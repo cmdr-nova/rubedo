@@ -977,10 +977,17 @@ class AcpOverlayTest(unittest.TestCase):
             503,
             "overlay_installed_reload_failed",
         )
+        # Kill the attachment owner and wait until its supervisor has
+        # registered the replacement: the next request must meet the new
+        # owner, not the gap between the two.
         Inspection(self.app).evaluate(
             "Call(erlang, apply, [fun() -> Pid = whereis(albedo_acp_attachments), "
             "Ref = monitor(process, Pid), exit(Pid, kill), "
-            "receive {'DOWN', Ref, process, Pid, _} -> ok after 5000 -> error(actor_alive) end end, []])"
+            "receive {'DOWN', Ref, process, Pid, _} -> ok after 5000 -> error(actor_alive) end, "
+            "Wait = fun Wait(Left) -> case whereis(albedo_acp_attachments) of "
+            "New when is_pid(New), New =/= Pid -> ok; "
+            "_ when Left > 0 -> timer:sleep(10), Wait(Left - 1); "
+            "_ -> error(actor_not_restarted) end end, Wait(500) end, []])"
         )
         # No required server identities remain, but the runtime still has the
         # original tools. Missing attachment state must force a reload anyway.
