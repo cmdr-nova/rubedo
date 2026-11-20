@@ -691,10 +691,13 @@ fn wake(sub: Sub) -> #(Sub, List(Int)) {
 // ---- competing publishers -----------------------------------------------------
 
 /// Publishers in separate processes race the reader's drains through the
-/// compare-and-swap. Without overflow every event arrives exactly once and
-/// each publisher's events keep their order; with overflow nothing arrives
-/// twice. 4 publishers of 60 events stay under the count limit, so they
-/// must never overflow.
+/// compare-and-swap. Admission is bounded (docs/http-streams.md: "bounded
+/// nonblocking admission"): a swap that loses `cas_attempts` times in a row
+/// overflows the subscriber, so contention may overflow a queue under its
+/// limits, and the client then refreshes. Either way nothing arrives twice
+/// and each publisher's delivered events are its first ones, in order;
+/// without overflow every event arrives. The exact limits without
+/// contention are a_queue_overflows_one_past_either_limit_test's.
 pub fn competing_publishers_lose_and_repeat_nothing_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   let generator =
@@ -733,25 +736,23 @@ pub fn competing_publishers_lose_and_repeat_nothing_test_() -> albedo_property.T
   let total = publishers * each
   assert list.length(list.unique(received)) == list.length(received)
   case overflowed {
-    True -> {
-      assert total > event_limit
-    }
+    True -> Nil
     False -> {
       assert list.length(received) == total
-      upto(1, publishers)
-      |> list.each(fn(publisher) {
-        let prefix = int.to_string(publisher) <> ":"
-        let own =
-          list.filter(received, string.starts_with(_, prefix))
-          |> list.map(fn(text) {
-            let assert Ok(n) =
-              int.parse(string.drop_start(text, string.length(prefix)))
-            n
-          })
-        assert own == upto(1, each)
-      })
     }
   }
+  upto(1, publishers)
+  |> list.each(fn(publisher) {
+    let prefix = int.to_string(publisher) <> ":"
+    let own =
+      list.filter(received, string.starts_with(_, prefix))
+      |> list.map(fn(text) {
+        let assert Ok(n) =
+          int.parse(string.drop_start(text, string.length(prefix)))
+        n
+      })
+    assert own == upto(1, list.length(own))
+  })
 }
 
 /// Drain on each wake until every publisher finished and the queue is empty,
