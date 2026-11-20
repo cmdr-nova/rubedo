@@ -26,17 +26,20 @@ import gleam/option.{type Option, None, Some}
 import gleam/string
 import qcheck.{type Generator}
 
+/// A held writer gate.
+type WriterGate
+
 @external(erlang, "albedo_writer_step", "start")
-fn hold_writer(store: store.Store) -> String
+fn hold_writer(store: store.Store) -> WriterGate
 
 @external(erlang, "albedo_writer_step", "hold_before")
-fn hold_before(pattern: String) -> String
+fn hold_before(gate: WriterGate, pattern: String) -> String
 
 @external(erlang, "albedo_writer_step", "queued")
-fn queued(pattern: String) -> String
+fn queued(gate: WriterGate, pattern: String) -> String
 
 @external(erlang, "albedo_writer_step", "release")
-fn release_writer() -> String
+fn release_writer(gate: WriterGate) -> String
 
 type When {
   /// While the provider holds step `step`'s reply.
@@ -140,6 +143,7 @@ fn post(harness: h.Harness, index: Int, kind: mail_value.Kind) -> Nil {
 /// Post `when`'s letters from another process and wait until they queue
 /// behind the held writer.
 fn behind_gate(
+  gate: WriterGate,
   harness: h.Harness,
   letters: List(#(Int, #(When, mail_value.Kind))),
   when: When,
@@ -148,7 +152,7 @@ fn behind_gate(
     False -> Nil
     True -> {
       process.spawn(fn() { post_all(harness, letters, when) })
-      assert queued("-post/") == "queued"
+      assert queued(gate, "-post/") == "queued"
     }
   }
 }
@@ -281,18 +285,18 @@ pub fn mail_that_arrives_during_a_turn_is_always_read_test() -> Nil {
       True -> {
         // Hold the writer, let the last reply through, and post behind the
         // gate while the turn's end, then its forward, wait to commit.
-        assert hold_writer(runtime.ledger(harness.host)) == "held"
+        let gate = hold_writer(runtime.ledger(harness.host))
         process.send(release, Nil)
-        assert hold_before("-finish_turn/") == "held"
-        behind_gate(harness, letters, InFinish)
+        assert hold_before(gate, "-finish_turn/") == "held"
+        behind_gate(gate, harness, letters, InFinish)
         case at(InForward) {
           True -> {
-            assert hold_before("-answer_parent/") == "held"
-            behind_gate(harness, letters, InForward)
+            assert hold_before(gate, "-answer_parent/") == "held"
+            behind_gate(gate, harness, letters, InForward)
           }
           False -> Nil
         }
-        assert release_writer() == "released"
+        assert release_writer(gate) == "released"
         Nil
       }
     }

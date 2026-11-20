@@ -2,35 +2,38 @@
 %% a held gate, so a test can act inside the window that run's commit opens.
 %% The gate is a run that blocks the writer; the coordinator lets the writer
 %% through one batch at a time and reads the queued runs' callback names.
+%%
+%% Each gate is the coordinator pid `start` returns. Test modules run in
+%% parallel, so a gate must not be found by a registered name: two held at
+%% once would collide.
 -module(albedo_writer_step).
--export([start/1, hold_before/1, queued/1, release/0]).
-
--define(NAME, albedo_writer_step_gate).
+-export([start/1, hold_before/2, queued/2, release/1]).
 
 %% Hold `Store`'s writer now; nothing queued after this runs until a release.
+%% Returns once the gate holds the writer, or fails with the reason the
+%% coordinator stopped. How long holding takes depends on what the writer is
+%% running, which the test's own deadline bounds.
 start(Store) ->
     Caller = self(),
-    Pid = spawn(fun() -> init(Caller, Store) end),
+    {Pid, Monitor} = spawn_monitor(fun() -> init(Caller, Store) end),
     receive
-        {started, Pid} -> <<"held">>
-    after 10000 -> error(gate_start_timeout)
+        {started, Pid} ->
+            demonitor(Monitor, [flush]),
+            Pid;
+        {'DOWN', Monitor, process, Pid, Reason} ->
+            error({gate_failed, Reason})
     end.
 
 %% Let the writer through, one batch at a time, until a run whose callback
 %% names Pattern is queued behind the gate.
-hold_before(Pattern) -> ask({hold_before, Pattern}).
+hold_before(Gate, Pattern) -> ask(Gate, {hold_before, Pattern}).
 
 %% Wait until a run whose callback names Pattern is queued behind the gate.
-queued(Pattern) -> ask({queued, Pattern}).
+queued(Gate, Pattern) -> ask(Gate, {queued, Pattern}).
 
-release() ->
-    case whereis(?NAME) of
-        undefined -> <<"absent">>;
-        _ -> ask(release)
-    end.
+release(Gate) -> ask(Gate, release).
 
-ask(Request) ->
-    Pid = whereis(?NAME),
+ask(Pid, Request) ->
     Monitor = monitor(process, Pid),
     Pid ! {Request, self(), Monitor},
     receive
@@ -43,7 +46,6 @@ ask(Request) ->
     end.
 
 init(Caller, Store) ->
-    true = register(?NAME, self()),
     Writer = {element(2, Store), 'albedo_sdk@store':owner(Store)},
     Gate = enter(gate(Writer)),
     Caller ! {started, self()},
