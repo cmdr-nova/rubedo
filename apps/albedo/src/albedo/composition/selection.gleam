@@ -108,8 +108,10 @@ pub fn exclusive(
 /// The built-in defaults with the user's global choices from the `enabled`
 /// section of extensions.json applied. An unreadable file keeps the built-in
 /// defaults so a bad edit cannot make every session fail to open.
-fn global_defaults(built_in: List(String)) -> List(String) {
-  let chosen = global_choices()
+fn global_defaults(
+  built_in: List(String),
+  chosen: dict.Dict(String, Bool),
+) -> List(String) {
   let kept =
     list.filter(built_in, fn(name) { dict.get(chosen, name) != Ok(False) })
   let added =
@@ -146,18 +148,30 @@ pub fn resolved_defaults(
   installed: List(extension.Extension),
   built_in: List(String),
 ) -> List(String) {
-  defaults_among(compaction_names(installed), built_in)
+  defaults_with(installed, built_in, global_choices())
 }
 
-/// `resolved_defaults` with the installed compaction strategies named.
+/// `resolved_defaults` with the global choices, the `enabled` section of
+/// extensions.json, passed in.
+pub fn defaults_with(
+  installed: List(extension.Extension),
+  built_in: List(String),
+  chosen: dict.Dict(String, Bool),
+) -> List(String) {
+  defaults_among(compaction_names(installed), built_in, chosen)
+}
+
+/// `defaults_with` with the installed compaction strategies named.
 fn defaults_among(
   strategies: List(String),
   built_in: List(String),
+  chosen: dict.Dict(String, Bool),
 ) -> List(String) {
-  let chosen = global_choices()
-  exclusive(global_defaults(built_in), list.contains(strategies, _), fn(name) {
-    dict.get(chosen, name) == Ok(True)
-  })
+  exclusive(
+    global_defaults(built_in, chosen),
+    list.contains(strategies, _),
+    fn(name) { dict.get(chosen, name) == Ok(True) },
+  )
 }
 
 fn compaction_names(installed: List(extension.Extension)) -> List(String) {
@@ -179,7 +193,10 @@ pub fn capability(
   let strategies = compaction_names(installed)
   sdk_selection.Selection(
     enabled_by_default: fn(name) {
-      list.contains(defaults_among(strategies, default_enabled), name)
+      list.contains(
+        defaults_among(strategies, default_enabled, global_choices()),
+        name,
+      )
     },
     session_allows: fn(db, session, name) {
       case overrides(db, session) {

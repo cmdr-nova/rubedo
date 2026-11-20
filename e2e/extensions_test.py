@@ -869,7 +869,8 @@ class ExtensionTests(unittest.TestCase):
     def test_python_is_in_every_session_whatever_a_saved_selection_says(self):
         """python was a deselectable extension. Choices an earlier release saved
         for it, omitting it or listing it, still give the session the python
-        tool and a kernel, and a client may still send one."""
+        tool and a kernel. selection_test checks that a new global default
+        for it is accepted and changes nothing."""
         omits, lists = self.sid, self.app.session()
 
         def saved(app):
@@ -904,18 +905,12 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotIn(
             "python", [row["id"] for row in candidates if row["kind"] == "extension"]
         )
-        # A client of an earlier release may still send a choice for it.
+        # A client of an earlier release may still send a session choice for
+        # it, which is accepted and recorded nowhere.
         for enabled in (False, True):
             self.change({"selection": {"extensions": {"python": enabled}}}, lists)
-        with self.app.api("/settings/extensions") as response:
-            etag = response.headers["ETag"]
-        self.app.api(
-            "/settings/extensions",
-            {"defaults": {"python": True}},
-            method="PATCH",
-            headers={"If-Match": etag},
-        ).close()
-        runs_python(lists)
+        snapshot = self.get(f"/sessions/{lists}?tail=0")
+        self.assertNotIn("python", snapshot["selection"]["effective"]["extensions"])
 
     # exclusive: restarts the daemon
     @exclusive
