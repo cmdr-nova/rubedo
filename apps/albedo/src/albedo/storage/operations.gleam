@@ -1240,18 +1240,24 @@ fn cancel_rows_in(
 
 /// Each call removes at most 128 terminal receipts; pending work never ages out.
 pub fn prune(ledger: store.Store) -> Result(Nil, String) {
+  prune_at(ledger, usage.now())
+}
+
+/// `prune` as of `now`, in milliseconds, so a test can age receipts past
+/// retention without waiting a week.
+pub fn prune_at(ledger: store.Store, now: Int) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     use _ <- result.try(
       store.run(
         db,
         "DELETE FROM operations WHERE id IN (SELECT id FROM operations WHERE terminal_at IS NOT NULL AND terminal_at<? ORDER BY terminal_at LIMIT 128)",
-        [sqlight.int(usage.now() - retention_ms)],
+        [sqlight.int(now - retention_ms)],
       ),
     )
     store.run(
       db,
       "DELETE FROM input_turns WHERE id IN (SELECT t.id FROM input_turns t WHERE t.ended_at<? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=t.session) AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.turn_id=t.id) LIMIT 128)",
-      [sqlight.int(usage.now() - retention_ms)],
+      [sqlight.int(now - retention_ms)],
     )
   })
 }

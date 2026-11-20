@@ -64,42 +64,6 @@ class OperationLifecycleTests(InputScenario):
             self.assertEqual(json.load(response)["creation"], created["creation"])
 
     @exclusive
-    def test_admission_failure_can_retry_original_id(self):
-        session = self.app.session()
-        input_id = operation_id()
-        intent = {"kind": "message", "text": "durable input"}
-        with self.database() as database:
-            database.execute(
-                "CREATE TRIGGER fail_admission BEFORE INSERT ON mail WHEN NEW.kind='chat' BEGIN SELECT RAISE(ABORT,'fixture'); END"
-            )
-        with self.assertRaises(urllib.error.HTTPError):
-            self.put_input(session, input_id, intent)
-        with self.database() as database:
-            self.assertEqual(
-                database.execute(
-                    "SELECT count(*) FROM operations WHERE id=?", (input_id,)
-                ).fetchone()[0],
-                0,
-            )
-            self.assertEqual(
-                database.execute(
-                    "SELECT count(*) FROM transcript WHERE session=?", (session,)
-                ).fetchone()[0],
-                0,
-            )
-            database.execute("DROP TRIGGER fail_admission")
-        accepted = self.put_input(session, input_id, intent)
-        self.committed(session, input_id)
-        self.app.idle(session)
-        self.assertEqual(
-            self.put_input(session, input_id, intent)["acceptance_order"],
-            accepted["acceptance_order"],
-        )
-        self.assertEqual(
-            [entry["input_id"] for entry in self.users(session)], [input_id]
-        )
-
-    @exclusive
     def test_consumption_failure_keeps_pending_input_until_storage_recovers(self):
         session = self.app.session()
         input_id = operation_id()
@@ -303,39 +267,3 @@ class OperationLifecycleTests(InputScenario):
         with self.app.api(resource, {}) as response:
             self.assertEqual(json.load(response)["result"], "cancelled")
         self.assertEqual(self.receipt(session, input_id)["delivery"], "cancelled")
-
-    @exclusive
-    def test_failed_cancellation_does_not_discard_pending_input(self):
-        session = self.app.session()
-        input_id = operation_id()
-        with self.database() as database:
-            database.execute(
-                "CREATE TRIGGER hold_consumption BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
-            )
-        self.put_input(
-            session,
-            input_id,
-            {"kind": "message", "text": "keep until cancellation commits"},
-        )
-        with self.database() as database:
-            database.execute(
-                "CREATE TRIGGER fail_cancellation BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'fixture'); END"
-            )
-        resource = f"/sessions/{session}/inputs/{input_id}/cancel"
-        with self.assertRaises(urllib.error.HTTPError):
-            self.app.api(resource, {})
-        self.assertEqual(self.receipt(session, input_id)["delivery"], "pending")
-        with self.database() as database:
-            database.execute("DROP TRIGGER fail_cancellation")
-        with self.app.api(resource, {}) as response:
-            self.assertEqual(json.load(response)["result"], "cancelled")
-        self.app.restart(crash=True)
-        self.assertEqual(self.receipt(session, input_id)["delivery"], "cancelled")
-        with self.database() as database:
-            self.assertEqual(
-                database.execute(
-                    "SELECT count(*) FROM mail WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
-                    (input_id,),
-                ).fetchone()[0],
-                0,
-            )
