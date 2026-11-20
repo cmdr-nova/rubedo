@@ -48,7 +48,10 @@ The libraries are the ones the project allows. Do not add another.
   wraps `qcheck.run` and takes the property's gate budget. Add `albedo_property`
   and `qcheck` under a package's `[dev_dependencies]`, then run
   `test/packages.sh sync <name>` to lock them. Its failure message starts with
-  `ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`.
+  `ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. A property or model that
+  outlasts eunit's default limit returns `albedo_property.within(seconds, body)`
+  from a function named `..._test_`, rather than building eunit's timeout tuple
+  itself.
 - Python: import [test/hypothesis_profiles.py](../test/hypothesis_profiles.py)
   before using Hypothesis. It loads the `gate` profile, derandomized with no
   example database, or the `discovery` profile, with its example database under

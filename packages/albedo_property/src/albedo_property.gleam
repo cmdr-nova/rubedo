@@ -89,3 +89,19 @@ pub fn budget(
     _, _ -> Error(Nil)
   }
 }
+
+/// An eunit test with its own time limit, as `within` returns it.
+pub type Timed =
+  #(atom.Atom, Int, fn() -> Nil)
+
+/// An eunit test with its own time limit, for a test that runs longer than
+/// eunit's default. Return it from a function whose name ends in `_test_`:
+///
+/// ```gleam
+/// pub fn a_long_model_test_() -> albedo_property.Timed {
+///   albedo_property.within(120, fn() { ... })
+/// }
+/// ```
+pub fn within(seconds: Int, body: fn() -> Nil) -> Timed {
+  #(atom.create("timeout"), seconds, body)
+}
