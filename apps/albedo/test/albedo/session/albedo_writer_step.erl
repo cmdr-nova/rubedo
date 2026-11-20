@@ -1,14 +1,16 @@
-%% Step the ledger writer one queue at a time until a chosen run waits behind
+%% Step a store's writer one queue at a time until a chosen run waits behind
 %% a held gate, so a test can act inside the window that run's commit opens.
--module(albedo_writer_step_probe).
--export([start/0, hold_before/1, queued/1, release/0]).
+%% The gate is a run that blocks the writer; the coordinator lets the writer
+%% through one batch at a time and reads the queued runs' callback names.
+-module(albedo_writer_step).
+-export([start/1, hold_before/1, queued/1, release/0]).
 
--define(NAME, albedo_writer_step).
+-define(NAME, albedo_writer_step_gate).
 
-%% Hold the writer now; nothing queued after this runs until a release.
-start() ->
+%% Hold `Store`'s writer now; nothing queued after this runs until a release.
+start(Store) ->
     Caller = self(),
-    Pid = spawn(fun() -> init(Caller) end),
+    Pid = spawn(fun() -> init(Caller, Store) end),
     receive
         {started, Pid} -> <<"held">>
     after 10000 -> error(gate_start_timeout)
@@ -40,9 +42,8 @@ ask(Request) ->
     after 30000 -> error(step_timeout)
     end.
 
-init(Caller) ->
+init(Caller, Store) ->
     true = register(?NAME, self()),
-    Store = ledger(),
     Writer = {element(2, Store), 'albedo_sdk@store':owner(Store)},
     Gate = enter(gate(Writer)),
     Caller ! {started, self()},
@@ -137,13 +138,3 @@ enter(Ref) ->
 open({_, Pid}, Ref) -> Pid ! {open, Ref}.
 
 deadline() -> erlang:monotonic_time(millisecond) + 20000.
-
-ledger() ->
-    [Name] = [
-        Candidate
-     || Candidate <- registered(),
-        lists:prefix("albedo_registry", atom_to_list(Candidate))
-    ],
-    Registry = 'gleam@erlang@process':named_subject(Name),
-    {ok, Runtime} = 'albedo@session@registry':host(Registry),
-    'albedo@runtime':ledger(Runtime).
