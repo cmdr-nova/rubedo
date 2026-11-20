@@ -35,8 +35,18 @@ fn tables() -> store.Store {
   db
 }
 
+/// Run `run` on the store's connection. A failed check inside the store's
+/// process would end the store, and with it every later test that shares
+/// the module's process, so it is carried out and raised here.
 fn on(db: store.Store, run: fn(sqlight.Connection) -> a) -> a {
-  store.query(db, run)
+  let outcome =
+    store.query(db, fn(connection) {
+      albedo_protect.rescue(fn() { run(connection) })
+    })
+  case outcome {
+    Ok(value) -> value
+    Error(crash) -> albedo_protect.raise(crash)
+  }
 }
 
 pub fn channels_are_numbered_per_bot_and_keep_the_names_they_learn_test() -> Nil {
@@ -191,10 +201,10 @@ const names = ["general", "General", "random", "café"]
 
 const guilds = ["Lab", "lab", "Garden"]
 
-fn op() -> Generator(Op) {
+fn ops() -> List(#(Int, Generator(Op))) {
   let bot = pick(bots)
   let channel = pick(channel_ids)
-  qcheck.from_weighted_generators(
+  [
     #(3, {
       use bot <- qcheck.bind(bot)
       use id <- qcheck.bind(channel)
@@ -202,42 +212,40 @@ fn op() -> Generator(Op) {
       use guild <- qcheck.map(maybe(guilds))
       MeetChannel(bot, id, name, guild)
     }),
-    [
-      #(3, {
-        use bot <- qcheck.bind(bot)
-        use channel <- qcheck.bind(channel)
-        use id <- qcheck.bind(pick(["900", "901", "902"]))
-        use author <- qcheck.bind(maybe(["Ann", "Bo"]))
-        use excerpt <- qcheck.map(maybe(["hello", "later"]))
-        MeetMessage(bot, channel, id, author, excerpt)
-      }),
-      #(3, {
-        use bot <- qcheck.bind(bot)
-        use text <- qcheck.map(
-          qcheck.from_generators(pick(["c1", "C2", "c3", "c9", " c1 "]), [
-            qcheck.map(pick(names), fn(name) { name }),
-            qcheck.map(pick(names), fn(name) { "#" <> name }),
-            qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
-              guild <> "/" <> name
-            }),
-            qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
-              guild <> "/#" <> name
-            }),
-            qcheck.return("12345678901234567"),
-          ]),
-        )
-        FindChannel(bot, text)
-      }),
-      #(2, {
-        use bot <- qcheck.bind(bot)
-        use channel <- qcheck.bind(channel)
-        use text <- qcheck.map(
-          pick(["1", "2", "3", "#2", " 1 ", "0", "x", "900000000000000001"]),
-        )
-        FindMessage(bot, channel, text)
-      }),
-    ],
-  )
+    #(3, {
+      use bot <- qcheck.bind(bot)
+      use channel <- qcheck.bind(channel)
+      use id <- qcheck.bind(pick(["900", "901", "902"]))
+      use author <- qcheck.bind(maybe(["Ann", "Bo"]))
+      use excerpt <- qcheck.map(maybe(["hello", "later"]))
+      MeetMessage(bot, channel, id, author, excerpt)
+    }),
+    #(3, {
+      use bot <- qcheck.bind(bot)
+      use text <- qcheck.map(
+        qcheck.from_generators(pick(["c1", "C2", "c3", "c9", " c1 "]), [
+          qcheck.map(pick(names), fn(name) { name }),
+          qcheck.map(pick(names), fn(name) { "#" <> name }),
+          qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
+            guild <> "/" <> name
+          }),
+          qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
+            guild <> "/#" <> name
+          }),
+          qcheck.return("12345678901234567"),
+        ]),
+      )
+      FindChannel(bot, text)
+    }),
+    #(2, {
+      use bot <- qcheck.bind(bot)
+      use channel <- qcheck.bind(channel)
+      use text <- qcheck.map(
+        pick(["1", "2", "3", "#2", " 1 ", "0", "x", "900000000000000001"]),
+      )
+      FindMessage(bot, channel, text)
+    }),
+  ]
 }
 
 /// ASCII case folding, as the store compares names.
@@ -247,25 +255,13 @@ fn folded(text: String) -> String {
 
 pub fn refs_match_a_model_test_() -> albedo_property.Timed {
   use <- albedo_property.within(120)
-  use ops <- albedo_property.run(
-    300,
-    qcheck.generic_list(op(), qcheck.bounded_int(0, 40)),
-  )
+  use ops <- albedo_property.run(300, albedo_property.sequence(ops(), 0, 40))
   let db = tables()
-  // A failed check inside the store's process would end the store instead
-  // of the test, so it is carried out and raised here.
-  let outcome =
-    on(db, fn(connection) {
-      albedo_protect.rescue(fn() {
-        list.fold(ops, Model(dict.new(), dict.new()), fn(model, op) {
-          step(connection, model, op)
-        })
-      })
-    })
-  case outcome {
-    Ok(_) -> Nil
-    Error(crash) -> albedo_protect.raise(crash)
-  }
+  use connection <- on(db)
+  list.fold(ops, Model(dict.new(), dict.new()), fn(model, op) {
+    step(connection, model, op)
+  })
+  Nil
 }
 
 fn step(connection: sqlight.Connection, model: Model, op: Op) -> Model {
