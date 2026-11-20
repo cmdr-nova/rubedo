@@ -6,6 +6,10 @@
 //// table holds `{Ref, {Queue, Count, Bytes, Invalidated}}`. Every update
 //// compares and swaps the whole row. `Control` is an atomics array: cell 1
 //// latches overflow and cell 2 gates the wake.
+////
+//// A `Bus` names the pair of tables. The daemon publishes on `daemon()`; a
+//// test builds its own with `private` so other tests in the same VM cannot
+//// add events to its queues.
 
 import albedo_process/registry.{type Registry}
 import albedo_protect
@@ -42,10 +46,29 @@ type Subscriber =
 type Pending =
   #(Queue, Int, Int, Bool)
 
+/// The subscriber and queue tables publications go through.
+pub opaque type Bus {
+  Bus(subscribers: Atom, queues: Atom)
+}
+
+/// The daemon's bus, which every session and collection stream shares.
+pub fn daemon() -> Bus {
+  Bus(atom.create("albedo_bus"), atom.create("albedo_bus_queues"))
+}
+
+/// A bus of its own, on tables named after `name`, for a test that must see
+/// only its own publications. The tables live as long as the VM.
+pub fn private(name: String) -> Bus {
+  Bus(
+    atom.create("albedo_bus_" <> name),
+    atom.create("albedo_bus_queues_" <> name),
+  )
+}
+
 /// One subscriber's queue and the watcher that removes it when its owner
 /// exits.
 pub opaque type Subscription {
-  Subscription(ref: Reference, stop: Subject(Nil))
+  Subscription(bus: Bus, ref: Reference, stop: Subject(Nil))
 }
 
 type Watch {
@@ -56,6 +79,7 @@ type Watch {
 /// Subscribe `owner` to invalidations and mail, and to the activity of
 /// `sessions`. `notify` runs once per wake, in the publisher's process.
 pub fn subscribe_filtered(
+  bus: Bus,
   owner: Pid,
   notify: fn() -> Nil,
   sessions: List(String),
@@ -68,8 +92,8 @@ pub fn subscribe_filtered(
     process.spawn_unlinked(fn() {
       let stop = process.new_subject()
       let monitor = process.monitor(owner)
-      registry.register(queue_rows(), ref, #(queue_new(), 0, 0, False))
-      registry.register(subscriber_rows(), ref, #(
+      registry.register(queue_rows(bus), ref, #(queue_new(), 0, 0, False))
+      registry.register(subscriber_rows(bus), ref, #(
         owner,
         notify,
         control,
@@ -83,8 +107,8 @@ pub fn subscribe_filtered(
         |> process.selector_receive_forever
       case outcome {
         OwnerDown -> {
-          let _ = ets_delete(subscribers(), ref)
-          let _ = ets_delete(queues(), ref)
+          let _ = ets_delete(bus.subscribers, ref)
+          let _ = ets_delete(bus.queues, ref)
           Nil
         }
         Stopped -> process.demonitor_process(monitor)
@@ -99,7 +123,7 @@ pub fn subscribe_filtered(
   case outcome {
     Ok(stop) -> {
       process.demonitor_process(started)
-      Subscription(ref, stop)
+      Subscription(bus, ref, stop)
     }
     Error(_) -> panic as "subscription_failed"
   }
@@ -107,41 +131,31 @@ pub fn subscribe_filtered(
 
 /// Remove the queue and stop the owner watch.
 pub fn unsubscribe(subscription: Subscription) -> Nil {
-  let _ = ets_delete(subscribers(), subscription.ref)
-  let _ = ets_delete(queues(), subscription.ref)
+  let _ = ets_delete(subscription.bus.subscribers, subscription.ref)
+  let _ = ets_delete(subscription.bus.queues, subscription.ref)
   process.send(subscription.stop, Nil)
 }
 
-pub fn has_subscribers() -> Bool {
-  case decode.run(ets_info(subscribers(), atom.create("size")), decode.int) {
+pub fn has_subscribers(bus: Bus) -> Bool {
+  case decode.run(ets_info(bus.subscribers, atom.create("size")), decode.int) {
     Ok(size) -> size > 0
     Error(_) -> False
   }
-}
-
-/// Admit `event` to every subscriber.
-pub fn publish(event: String) -> Nil {
-  each_subscriber(fn(ref, subscriber) {
-    admit(
-      ref,
-      event,
-      size(event),
-      True,
-      subscriber.1,
-      subscriber.2,
-      cas_attempts,
-    )
-  })
 }
 
 /// An invalidation names sessions whose next events a subscriber must not
 /// miss while its own refresh is still reading the database. They join every
 /// filter as the invalidation is published, and the refresh later replaces
 /// the filter with the collection's exact members.
-pub fn publish_invalidate(event: String, sessions: List(String)) -> Nil {
-  each_subscriber(fn(ref, subscriber) {
-    widen_filter(ref, sessions, subscriber.1, subscriber.2, cas_attempts)
+pub fn publish_invalidate(
+  bus: Bus,
+  event: String,
+  sessions: List(String),
+) -> Nil {
+  each_subscriber(bus, fn(ref, subscriber) {
+    widen_filter(bus, ref, sessions, subscriber.1, subscriber.2, cas_attempts)
     admit(
+      bus,
       ref,
       event,
       size(event),
@@ -154,14 +168,15 @@ pub fn publish_invalidate(event: String, sessions: List(String)) -> Nil {
 }
 
 fn widen_filter(
+  bus: Bus,
   ref: Reference,
   sessions: List(String),
   notify: fn() -> Nil,
   control: Control,
   attempts: Int,
 ) -> Nil {
-  case attempts, lookup_subscriber(ref) {
-    0, _ -> overflow(ref, notify, control)
+  case attempts, lookup_subscriber(bus, ref) {
+    0, _ -> overflow(bus, ref, notify, control)
     _, Ok(previous) -> {
       let #(owner, notify, control, #(revision, filter)) = previous
       let wider =
@@ -169,9 +184,9 @@ fn widen_filter(
           dict.insert(kept, session, True)
         })
       let next = #(owner, notify, control, #(revision + 1, wider))
-      case replace(subscribers(), ref, previous, next) {
+      case replace(bus.subscribers, ref, previous, next) {
         True -> Nil
-        False -> widen_filter(ref, sessions, notify, control, attempts - 1)
+        False -> widen_filter(bus, ref, sessions, notify, control, attempts - 1)
       }
     }
     _, Error(Nil) -> Nil
@@ -181,7 +196,7 @@ fn widen_filter(
 /// Capture before reading the collection, not after. An invalidation that
 /// widens the filter during that read must survive its stale result.
 pub fn filter_revision(subscription: Subscription) -> Int {
-  case lookup_subscriber(subscription.ref) {
+  case lookup_subscriber(subscription.bus, subscription.ref) {
     Ok(#(_, _, _, #(revision, _))) -> revision
     Error(Nil) -> -1
   }
@@ -194,24 +209,26 @@ pub fn set_filter(
   revision: Int,
   sessions: List(String),
 ) -> Nil {
-  case lookup_subscriber(subscription.ref) {
+  case lookup_subscriber(subscription.bus, subscription.ref) {
     Ok(#(owner, notify, control, #(current, _)) as previous)
       if current == revision
     -> {
       let next = #(owner, notify, control, #(revision + 1, members(sessions)))
-      let _ = replace(subscribers(), subscription.ref, previous, next)
+      let _ =
+        replace(subscription.bus.subscribers, subscription.ref, previous, next)
       Nil
     }
     _ -> Nil
   }
 }
 
-pub fn publish_activity(session: String, event: String) -> Nil {
-  each_subscriber(fn(ref, subscriber) {
+pub fn publish_activity(bus: Bus, session: String, event: String) -> Nil {
+  each_subscriber(bus, fn(ref, subscriber) {
     let #(_, filter) = subscriber.3
     case dict.has_key(filter, session) {
       True ->
         admit(
+          bus,
           ref,
           event,
           size(event),
@@ -228,11 +245,12 @@ pub fn publish_activity(session: String, event: String) -> Nil {
 /// Mail crossing the selected scope remains visible at both ends. Unrelated
 /// mail never consumes a filtered subscriber's bounded queue.
 pub fn publish_mail(
+  bus: Bus,
   sender: Option(String),
   recipient: String,
   event: String,
 ) -> Nil {
-  each_subscriber(fn(ref, subscriber) {
+  each_subscriber(bus, fn(ref, subscriber) {
     let #(_, filter) = subscriber.3
     let interested =
       dict.has_key(filter, recipient)
@@ -243,6 +261,7 @@ pub fn publish_mail(
     case interested {
       True ->
         admit(
+          bus,
           ref,
           event,
           size(event),
@@ -259,6 +278,7 @@ pub fn publish_mail(
 /// `invalidates` marks a batch that requires a collection refresh, so a
 /// drain reports it without decoding the encoded events.
 fn admit(
+  bus: Bus,
   ref: Reference,
   event: String,
   bytes: Int,
@@ -269,18 +289,19 @@ fn admit(
 ) -> Nil {
   case atomics_get(control, overflowed), attempts {
     1, _ -> Nil
-    _, 0 -> overflow(ref, notify, control)
+    _, 0 -> overflow(bus, ref, notify, control)
     _, _ ->
-      case lookup_pending(ref) {
+      case lookup_pending(bus, ref) {
         Error(Nil) -> Nil
         Ok(previous) -> {
           let #(queue, count, held, invalidated) = previous
           case count + 1 > event_limit || held + bytes > byte_limit {
             True ->
-              case replace(queues(), ref, previous, previous) {
-                True -> overflow(ref, notify, control)
+              case replace(bus.queues, ref, previous, previous) {
+                True -> overflow(bus, ref, notify, control)
                 False ->
                   admit(
+                    bus,
                     ref,
                     event,
                     bytes,
@@ -297,10 +318,11 @@ fn admit(
                 held + bytes,
                 invalidated || invalidates,
               )
-              case replace(queues(), ref, previous, next) {
+              case replace(bus.queues, ref, previous, next) {
                 True -> wake(notify, control)
                 False ->
                   admit(
+                    bus,
                     ref,
                     event,
                     bytes,
@@ -320,10 +342,15 @@ fn admit(
 /// The separate atomic latch makes overload finite even under competing
 /// publishers. A stale swap can only replace an existing row, so deletion
 /// prevents an in-progress admission from recreating an overflowed queue.
-fn overflow(ref: Reference, notify: fn() -> Nil, control: Control) -> Nil {
+fn overflow(
+  bus: Bus,
+  ref: Reference,
+  notify: fn() -> Nil,
+  control: Control,
+) -> Nil {
   case compare_exchange(control, overflowed, 0, 1) == ok() {
     True -> {
-      let _ = ets_delete(queues(), ref)
+      let _ = ets_delete(bus.queues, ref)
       wake(notify, control)
     }
     False -> Nil
@@ -343,14 +370,21 @@ fn wake(notify: fn() -> Nil, control: Control) -> Nil {
 /// A batch of encoded events and whether any came from an invalidation, or
 /// `Error(Nil)` when the queue overflowed.
 pub fn drain(subscription: Subscription) -> Result(#(List(String), Bool), Nil) {
-  case lookup_subscriber(subscription.ref) {
+  case lookup_subscriber(subscription.bus, subscription.ref) {
     Ok(#(_, notify, control, _)) ->
-      drain_queue(subscription.ref, notify, control, cas_attempts)
+      drain_queue(
+        subscription.bus,
+        subscription.ref,
+        notify,
+        control,
+        cas_attempts,
+      )
     Error(Nil) -> Ok(#([], False))
   }
 }
 
 fn drain_queue(
+  bus: Bus,
   ref: Reference,
   notify: fn() -> Nil,
   control: Control,
@@ -358,23 +392,23 @@ fn drain_queue(
 ) -> Result(#(List(String), Bool), Nil) {
   case atomics_get(control, overflowed), attempts {
     1, _ -> {
-      let _ = ets_delete(queues(), ref)
+      let _ = ets_delete(bus.queues, ref)
       Error(Nil)
     }
     _, 0 -> {
-      overflow(ref, notify, control)
+      overflow(bus, ref, notify, control)
       Error(Nil)
     }
     _, _ ->
-      case lookup_pending(ref) {
+      case lookup_pending(bus, ref) {
         Error(Nil) -> Ok(#([], False))
         Ok(previous) ->
-          case replace(queues(), ref, previous, #(queue_new(), 0, 0, False)) {
-            False -> drain_queue(ref, notify, control, attempts - 1)
+          case replace(bus.queues, ref, previous, #(queue_new(), 0, 0, False)) {
+            False -> drain_queue(bus, ref, notify, control, attempts - 1)
             True ->
               case atomics_get(control, overflowed) {
                 1 -> {
-                  let _ = ets_delete(queues(), ref)
+                  let _ = ets_delete(bus.queues, ref)
                   Error(Nil)
                 }
                 _ -> Ok(#(queue_to_list(previous.0), previous.3))
@@ -387,7 +421,7 @@ fn drain_queue(
 /// A periodic flush can overtake the wake already in the stream mailbox.
 /// Only consuming that wake permits rearming. Otherwise its gate stays set.
 pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
-  case lookup_subscriber(subscription.ref) {
+  case lookup_subscriber(subscription.bus, subscription.ref) {
     Ok(#(_, notify, control, _)) -> {
       case wake_consumed {
         True -> {
@@ -396,7 +430,10 @@ pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
         }
         False -> Nil
       }
-      case atomics_get(control, overflowed), lookup_pending(subscription.ref) {
+      case
+        atomics_get(control, overflowed),
+        lookup_pending(subscription.bus, subscription.ref)
+      {
         1, _ -> wake(notify, control)
         0, Ok(#(_, count, _, _)) if count > 0 -> wake(notify, control)
         _, _ -> Nil
@@ -480,20 +517,12 @@ pub fn notify_owner(session: String, notice: OwnerNotice) -> Nil {
 
 // ---- helpers --------------------------------------------------------------------
 
-fn subscribers() -> Atom {
-  atom.create("albedo_bus")
+fn subscriber_rows(bus: Bus) -> Registry(Reference, Subscriber) {
+  registry.new(bus.subscribers)
 }
 
-fn queues() -> Atom {
-  atom.create("albedo_bus_queues")
-}
-
-fn subscriber_rows() -> Registry(Reference, Subscriber) {
-  registry.new(subscribers())
-}
-
-fn queue_rows() -> Registry(Reference, Pending) {
-  registry.new(queues())
+fn queue_rows(bus: Bus) -> Registry(Reference, Pending) {
+  registry.new(bus.queues)
 }
 
 /// The table `albedo_running`: the owner of each session running a turn.
@@ -515,25 +544,27 @@ fn size(event: String) -> Int {
   bit_array.byte_size(bit_array.from_string(event))
 }
 
-fn each_subscriber(run: fn(Reference, Subscriber) -> Nil) -> Nil {
-  case ets_whereis(subscribers()) == atom.to_dynamic(atom.create("undefined")) {
+fn each_subscriber(bus: Bus, run: fn(Reference, Subscriber) -> Nil) -> Nil {
+  case
+    ets_whereis(bus.subscribers) == atom.to_dynamic(atom.create("undefined"))
+  {
     True -> Nil
     False ->
-      list.each(tab2list(subscribers()), fn(row: #(Reference, Subscriber)) {
+      list.each(tab2list(bus.subscribers), fn(row: #(Reference, Subscriber)) {
         run(row.0, row.1)
       })
   }
 }
 
-fn lookup_subscriber(ref: Reference) -> Result(Subscriber, Nil) {
-  case ets_lookup(subscribers(), ref) {
+fn lookup_subscriber(bus: Bus, ref: Reference) -> Result(Subscriber, Nil) {
+  case ets_lookup(bus.subscribers, ref) {
     [#(_, subscriber)] -> Ok(subscriber)
     _ -> Error(Nil)
   }
 }
 
-fn lookup_pending(ref: Reference) -> Result(Pending, Nil) {
-  case ets_lookup(queues(), ref) {
+fn lookup_pending(bus: Bus, ref: Reference) -> Result(Pending, Nil) {
+  case ets_lookup(bus.queues, ref) {
     [#(_, pending)] -> Ok(pending)
     _ -> Error(Nil)
   }

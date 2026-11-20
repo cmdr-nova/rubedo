@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 from harness import alive, latest_user
-from harness import Albedo, Provider, exclusive, python, text
-from stream_support import StreamProbe
+from harness import ROOT, Albedo, Provider, exclusive, python, text
+from inspect_support import Inspection
 
 
 def notes_for(app, session, cursor):
@@ -286,8 +286,8 @@ class IdleReapTests(unittest.TestCase):
         held, survivor = app.session(), app.session()
         self.turn(held, "remember held values")
         self.turn(survivor, "remember surviving values")
-        probe = StreamProbe(app)
-        result = probe.call("maintenance_json", f'[<<"{held}">>]')
+        probe = Inspection(app, ROOT / "e2e/albedo_maintenance_probe.erl")
+        result = probe.call_json("maintenance_json", f'[<<"{held}">>]')
         self.assertEqual(result["admitted"], 1)
         self.assertEqual(result["outcome"], "completed")
         saved = app.home / "kernels" / f"{survivor}.state"

@@ -1,209 +1,99 @@
-"""Unread TCP streams cannot retain unbounded activity or block model completion."""
+"""A reader that stops reading cannot hold up publication or other readers.
 
-from concurrent.futures import ThreadPoolExecutor
+The bounded queues and wake rule behind this are checked exactly in
+apps/albedo/test/albedo/observation/bus_queues_test.gleam. What only the
+assembled daemon shows is the socket: a client that stops reading a session
+stream and the collection stream while a long answer streams must not block
+the session's turn or a responsive collection reader, and a reconnect from the
+stalled cursor resets onto durable history rather than replaying a gap.
+"""
+
 import json
 import threading
 import unittest
 
-from harness import Albedo, Provider, exclusive_class, text, wait_until
-from stream_support import StreamProbe, unread_stream
+from harness import Albedo, Provider, latest_user, text
+from stream_support import unread_stream
+
+LONG_ANSWER = "session pressure " * 250000
+SHORT_ANSWER = "model completed under pressure"
 
 
-# exclusive: enables daemon inspection at startup and measures global subscribers
-@exclusive_class
 class StreamPressureTest(unittest.TestCase):
     def setUp(self):
-        self.provider = Provider(lambda _: text("model completed under pressure"))
+        def script(request):
+            if "long" in latest_user(request):
+                return text(LONG_ANSWER, delay=0.002)
+            return text(SHORT_ANSWER)
+
+        self.provider = Provider(script)
+        self.provider.chunk_size = 4096
         self.addCleanup(self.provider.close)
-        self.app = Albedo(
-            self.provider,
-            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
-        )
+        self.app = Albedo(self.provider)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-        self.probe = StreamProbe(self.app)
 
-    def test_stalled_agents_feed_is_bounded_while_responsive_feed_and_model_complete(
-        self,
-    ):
-        sessions = [self.app.session() for _ in range(8)]
-        stalled = unread_stream(self.app, "/sessions?scope=all")
-        self.addCleanup(stalled.close)
-        observed = []
+    def test_stalled_readers_block_neither_the_turn_nor_a_responsive_reader(self):
+        app = self.app
+        loud, quiet = app.session(), app.session()
+        before = app.stream_page(loud)
+        for stalled in (
+            unread_stream(app, f"/sessions/{loud}/events"),
+            unread_stream(app, "/sessions?scope=all"),
+        ):
+            self.addCleanup(stalled.close)
         ready = threading.Event()
         completed = threading.Event()
 
         def consume():
-            with self.app.api(
+            with app.api(
                 "/sessions?scope=all", headers={"Accept": "text/event-stream"}
             ) as response:
                 for line in response:
-                    if line.startswith(b"data: "):
-                        events = json.loads(line[6:])["events"]
-                        observed.extend(events)
-                        ready.set()
-                        if any(
+                    if not line.startswith(b"data: "):
+                        continue
+                    ready.set()
+                    for event in json.loads(line[6:])["events"]:
+                        if (
                             event["type"] == "activity"
+                            and event["data"]["session_id"] == quiet
                             and any(
-                                row["text"] == "model completed under pressure"
+                                row["text"] == SHORT_ANSWER
                                 for row in event["data"]["activity"]["lines"]
                             )
-                            for event in events
                         ):
                             completed.set()
                             return
 
         threading.Thread(target=consume, daemon=True).start()
         self.assertTrue(ready.wait(5), "responsive feed never subscribed")
-        ids = "[" + ",".join(f"<<{json.dumps(session)}>>" for session in sessions) + "]"
-        measured = self.probe.call("pressure_json", f"[{ids}]")
-        self.assertTrue(measured["pressure"], measured)
-        self.assertEqual(measured["blocked"], 1, measured)
-        self.app.prompt(
-            sessions[0], "complete while another subscriber is stalled"
-        ).close()
-        self.app.idle(sessions[0])
-        self.assertTrue(completed.wait(5), "responsive feed lost model completion")
-        self.assertLessEqual(measured["count"], 256, measured)
-        self.assertLessEqual(measured["bytes"], 1048576, measured)
-        self.assertLessEqual(measured["mailbox_bytes"], 1024, measured)
-        self.assertLessEqual(measured["mailbox"], 3, measured)
-        pressure_events = [
-            event
-            for event in observed
-            if event["type"] == "activity"
-            and event["data"]["activity"]["lines"]
-            and event["data"]["activity"]["lines"][0]["text"].startswith("pressure:")
-        ]
-        self.assertEqual(len(pressure_events), measured["published"])
-        for session in sessions:
-            self.assertEqual(
-                [
-                    int(event["data"]["activity"]["lines"][0]["text"].split(":", 3)[2])
-                    for event in pressure_events
-                    if event["data"]["session_id"] == session
-                ],
-                list(range(1, measured["published"] // len(sessions) + 1)),
-            )
-        self.assertFalse(any(event["type"] == "overflow" for event in observed))
-        with self.app.api(f"/sessions/{sessions[0]}?tail=0") as response:
-            snapshot = json.load(response)
-        self.assertEqual(snapshot["status"]["phase"], "idle")
-        stalled.close()
-        self.assertEqual(
-            self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
-        )
-
-    def test_idle_disconnects_remove_subscriptions_and_watchers_without_publication(
-        self,
-    ):
-        connection = unread_stream(self.app, "/sessions?scope=all")
-        self.assertEqual(self.probe.call("subscriptions_json")["subscribers"], 1)
-        connection.close()
-        self.assertEqual(
-            self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
-        )
-        session = self.app.session()
-        connection = unread_stream(self.app, f"/sessions/{session}/events")
-        connection.close()
-        measured = self.probe.call(
-            "session_removed_json", f"[<<{json.dumps(session)}>>]"
-        )
-        self.assertEqual(measured["watchers"], 0, measured)
-
-    def test_agent_count_byte_and_oversize_limits_emit_only_overflow_then_close(self):
-        session = self.app.session()
-        for name, count, size in (
-            ("count", 257, 16),
-            ("bytes", 128, 16384),
-            ("oversize", 1, 1048577),
-        ):
-            with (
-                self.subTest(limit=name),
-                self.app.api(
-                    "/sessions?scope=all", headers={"Accept": "text/event-stream"}
-                ) as response,
-            ):
-                initial = next(line for line in response if line.startswith(b"data: "))
-                self.assertEqual(json.loads(initial[6:])["events"][0]["type"], "ready")
-                measured = self.probe.call(
-                    "burst_json", f"[[<<{json.dumps(session)}>>],{count},{size}]"
-                )
-                batches = [
-                    json.loads(line[6:])
-                    for line in response
-                    if line.startswith(b"data: ")
-                ]
-                self.assertEqual(
-                    batches, [{"events": [{"type": "overflow", "data": {}}]}]
-                )
-                self.assertEqual(measured["overflow"], 1, measured)
-                self.assertLessEqual(measured["count"], 256, measured)
-                self.assertLessEqual(measured["bytes"], 1048576, measured)
-                if name == "count":
-                    self.assertEqual(measured["count"], 256, measured)
-                elif name == "bytes":
-                    self.assertLess(measured["count"], 256, measured)
-                else:
-                    self.assertEqual(measured["bytes"], 0, measured)
-            self.assertEqual(
-                self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
-            )
-        self.app.prompt(session, "model continues after overflow").close()
-        self.app.idle(session)
-        with self.app.api(f"/sessions/{session}?tail=0") as response:
-            snapshot = json.load(response)
-        self.assertEqual(snapshot["status"]["phase"], "idle")
-
-    def test_stalled_session_has_one_wake_and_reconnect_resets_durable_history(self):
-        session = self.app.session()
-        before = self.app.stream_page(session)
-        connection = unread_stream(self.app, f"/sessions/{session}/events")
-        self.addCleanup(connection.close)
-        self.provider.chunk_size = 4096
-        self.provider.script = lambda _: text("session pressure " * 250000, delay=0.002)
-        # The send timeout closes the stalled stream about a second after it
-        # blocks, so the probe finds its owner and samples before the prompt
-        # rather than after a cold inspection node boots under load.
-        ready = self.app.workspace / "session-pressure-sampling"
-        client_port = connection.getsockname()[1]
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            sampled = pool.submit(
-                self.probe.call,
-                "session_pressure_json",
-                f"[<<{json.dumps(session)}>>,{client_port},<<{json.dumps(str(ready))}>>]",
-            )
-            wait_until(
-                lambda: ready.exists() or sampled.done(),
-                40,
-                "session pressure probe never sampled",
-            )
-            if not ready.exists():
-                sampled.result()
-                self.fail("session pressure probe returned before sampling")
-            self.app.prompt(session, "durable prompt under session pressure").close()
-            measured = sampled.result(timeout=40)
-        self.assertEqual(measured["blocked"], 1, measured)
-        self.assertLessEqual(measured["wakes"], 1, measured)
-        self.app.idle(session)
-        recovered = self.app.stream_page(session, before, tail=2)
+        app.prompt(loud, "a long durable prompt under pressure").close()
+        app.prompt(quiet, "short").close()
+        app.idle(quiet)
+        self.assertTrue(completed.wait(10), "responsive feed lost model completion")
+        app.idle(loud)
+        recovered = app.stream_page(loud, before, tail=2)
         self.assertEqual(recovered["generation"], before["generation"])
         self.assertEqual(recovered["events"][0]["type"], "reset")
+        self.assertLessEqual(len(json.dumps(recovered).encode()), 1048576)
+        # The reset carries the newest history; the prompt sits on the page
+        # before it, behind the long answer.
         snapshot = recovered["snapshot"]
         self.assertIsNotNone(snapshot["history"]["older"])
         earliest = min(entry["position"] for entry in snapshot["history"]["items"])
-        with self.app.api(
-            f"/sessions/{session}/history?before={earliest}&limit=2"
-        ) as response:
-            earlier = json.load(response)
+        with app.api(f"/sessions/{loud}/history?before={earliest}&limit=2") as response:
+            history = json.load(response)
         self.assertIn(
-            "durable prompt under session pressure",
+            "a long durable prompt under pressure",
             [
                 part["text"]
-                for entry in earlier["items"]
+                for entry in history["items"]
                 if entry["kind"] == "user"
                 for part in entry["content"]
                 if part["kind"] == "text"
             ],
         )
-        self.assertLessEqual(len(json.dumps(recovered).encode()), 1048576)
+
+
+if __name__ == "__main__":
+    unittest.main()

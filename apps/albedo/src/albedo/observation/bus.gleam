@@ -18,11 +18,12 @@ pub fn invalidate(
   session_ids: List(String),
   scope_dirty: Bool,
 ) -> Nil {
-  case bus_queues.has_subscribers() {
+  case bus_queues.has_subscribers(bus_queues.daemon()) {
     False -> Nil
     True -> {
       let truncated = list.length(urls) > 200 || list.length(session_ids) > 200
       bus_queues.publish_invalidate(
+        bus_queues.daemon(),
         json.object([
           #("type", json.string("invalidate")),
           #(
@@ -45,9 +46,9 @@ pub fn invalidate(
 }
 
 pub fn activity(session: String, encode: fn() -> String) -> Nil {
-  case bus_queues.has_subscribers() {
+  case bus_queues.has_subscribers(bus_queues.daemon()) {
     False -> Nil
-    True -> bus_queues.publish_activity(session, encode())
+    True -> bus_queues.publish_activity(bus_queues.daemon(), session, encode())
   }
 }
 
@@ -113,6 +114,7 @@ pub fn mailed(
     name -> Some(scalar_prefix(name, 100))
   }
   bus_queues.publish_mail(
+    bus_queues.daemon(),
     sender,
     recipient,
     json.object([
@@ -158,7 +160,7 @@ pub fn subscribe_filtered(
   notify: fn() -> Nil,
   session_ids: List(String),
 ) -> Subscription {
-  bus_queues.subscribe_filtered(owner, notify, session_ids)
+  bus_queues.subscribe_filtered(bus_queues.daemon(), owner, notify, session_ids)
 }
 
 /// Remove the queue and stop its owner monitor before the owner exits.

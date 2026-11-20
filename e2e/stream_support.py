@@ -1,17 +1,6 @@
-"""Unread stream fixtures and bounded subscriber inspection for E2E tests."""
+"""A stream connection that reads its first batch and then stops reading."""
 
 import socket
-
-from harness import ROOT
-from inspect_support import Inspection
-
-
-class StreamProbe:
-    def __init__(self, app):
-        self.inspection = Inspection(app, ROOT / "e2e/albedo_stream_pressure_probe.erl")
-
-    def call(self, function, arguments="[]"):
-        return self.inspection.call_json(function, arguments)
 
 
 def unread_stream(app, path):
