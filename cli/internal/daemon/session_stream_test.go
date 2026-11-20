@@ -18,7 +18,7 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			var requests atomic.Int32
 			callbackCause := errors.New("consumer stopped")
-			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/sessions/test/events" || r.Header.Get("Accept") != "text/event-stream" {
 					t.Errorf("wrong subscription %s %s", r.URL, r.Header.Get("Accept"))
 				}
@@ -93,7 +93,7 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 
 func TestSessionUnknownEventsAdvanceCursorAndCancellationClearsIt(t *testing.T) {
 	var requests atomic.Int32
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch requests.Add(1) {
 		case 1:
@@ -125,7 +125,7 @@ func TestSessionUnknownEventsAdvanceCursorAndCancellationClearsIt(t *testing.T) 
 func TestResetProgressPrecedesLaterTerminalEvent(t *testing.T) {
 	snapshot := canonicalSession("test", generationA, 0)
 	snapshot["current_progress"] = []any{canonicalProgress("progress-a")}
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeBatch(w, map[string]any{"generation": generationA, "cursor": 1, "snapshot": snapshot, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, canonicalEvent("tool_progress", 1, map[string]any{"progress": nil})}})
 	})
@@ -150,7 +150,7 @@ func TestResetProgressPrecedesLaterTerminalEvent(t *testing.T) {
 }
 
 func TestProgressOverflowIsRejectedBeforeCallbacks(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		events := []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}
 		for i := range 33 {

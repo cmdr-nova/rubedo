@@ -18,7 +18,7 @@ import (
 // extension page edit another session or broaden access to platform settings.
 func TestDeclaredSessionMutationStaysInsideCapturedSession(t *testing.T) {
 	var delivered atomic.Int32
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		delivered.Add(1)
 		fast := r.Method == http.MethodPatch && r.URL.Path == "/sessions/owner/fast-mode"
 		title := r.Method == http.MethodPost && r.URL.Path == "/sessions/owner/title-generation"
@@ -61,7 +61,7 @@ func TestDeclaredSessionMutationStaysInsideCapturedSession(t *testing.T) {
 
 func TestDeclaredActionRejectsOverlappingBodyBindingsBeforeDelivery(t *testing.T) {
 	var delivered atomic.Int32
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		delivered.Add(1)
 		_, _ = w.Write([]byte(`{}`))
 	})
@@ -85,7 +85,7 @@ func TestDeclaredActionRejectsOverlappingBodyBindingsBeforeDelivery(t *testing.T
 
 func TestDeclaredActionDeliversSiblingAndEscapedBodyKeys(t *testing.T) {
 	var delivered atomic.Int32
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -128,7 +128,7 @@ func TestDeclaredActionHonorsSuccessStatusWithoutRouteGuessing(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var calls atomic.Int32
-			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				w.WriteHeader(scenario.response)
 				_, _ = io.WriteString(w, `{}`)
@@ -164,7 +164,7 @@ func TestDeclaredActionCapturesRowBindingsAndValidatesResult(t *testing.T) {
 	for _, scenario := range []string{"valid", "bad result", "bad schema"} {
 		t.Run(scenario, func(t *testing.T) {
 			var calls atomic.Int32
-			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.Method != http.MethodPatch || r.URL.String() != "/extensions/custom/items/row-a" || r.Header.Get("If-Match") != `"seen"` {
 					t.Errorf("displayed binding not captured: %s %s %v", r.Method, r.URL, r.Header)
@@ -214,7 +214,7 @@ func TestAdvertisedInputCommandUsesChosenInputResource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut || !strings.HasPrefix(r.URL.Path, "/sessions/s/inputs/") {
 			t.Errorf("input command used another contract: %s %s", r.Method, r.URL)
 		}
@@ -238,7 +238,7 @@ func TestAdvertisedInputCommandUsesChosenInputResource(t *testing.T) {
 
 func TestDeclaredReadActionKeepsItsCapturedFilterOnRefresh(t *testing.T) {
 	reads := 0
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("read caused a mutation: %s", r.Method)
 		}

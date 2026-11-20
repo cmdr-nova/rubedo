@@ -35,6 +35,7 @@ func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			reportCalls := 0
+			// The malformed case answers a report no daemon sends, on purpose.
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/server" {
 					var resource map[string]any
@@ -86,7 +87,7 @@ func TestStorageCommandKeepsOnlineFailuresWithoutLocalFallback(t *testing.T) {
 
 func TestStorageCommandCancellationDoesNotInspectLocalStorage(t *testing.T) {
 	started := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
 			_, _ = w.Write([]byte(testwire.Server))
 			return

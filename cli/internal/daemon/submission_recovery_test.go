@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"albedo/cli/internal/testwire"
 )
 
 func TestSubmissionRecoversRejectedInputWithoutReplay(t *testing.T) {
@@ -185,7 +187,7 @@ func TestCompactSessionRetainsUnresolvedAdmission(t *testing.T) {
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		first.CompareAndSwap(nil, &path)
-		if *first.Load() != path || r.Header.Get("Albedo-Attachment-Token") != "holder" {
+		if *first.Load() != path || r.Header.Get("Albedo-Attachment-Token") != testwire.AttachmentToken {
 			t.Errorf("unexpected recovery request %s", path)
 		}
 		if !ready.Load() {
@@ -202,11 +204,11 @@ func TestCompactSessionRetainsUnresolvedAdmission(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(path, "/sessions/s/compactions/"), "session_id": "s", "state": "completed", "result": map[string]any{"state": "unchanged", "selection_applied": false, "effective_strategy": nil, "observation": nil, "failure": nil}})
 	})
-	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", "holder"); err == nil {
+	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", testwire.AttachmentToken); err == nil {
 		t.Fatal("expected uncertain admission")
 	}
 	ready.Store(true)
-	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", "holder"); err != nil {
+	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", testwire.AttachmentToken); err != nil {
 		t.Fatal(err)
 	}
 }

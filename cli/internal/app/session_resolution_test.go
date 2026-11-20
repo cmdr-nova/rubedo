@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -69,12 +68,11 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var paths []string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, r.URL.RequestURI())
 				w.Header().Set("Content-Type", "application/json")
 				if scenario.status != 0 {
-					w.WriteHeader(scenario.status)
-					_ = json.NewEncoder(w).Encode(map[string]any{"status": scenario.status, "code": "resource_not_found", "detail": "refused"})
+					testwire.WriteProblem(w, scenario.status, "resource_not_found", "refused")
 					return
 				}
 				if r.URL.Path == "/sessions" {
@@ -132,7 +130,7 @@ func TestPrepareOpenReusesBootstrapReads(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var paths []string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, r.URL.RequestURI())
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
@@ -158,8 +156,7 @@ func TestPrepareOpenReusesBootstrapReads(t *testing.T) {
 						return
 					}
 					if scenario.status != 0 {
-						w.WriteHeader(scenario.status)
-						_ = json.NewEncoder(w).Encode(map[string]any{"status": scenario.status, "code": "resource_not_found", "detail": "refused"})
+						testwire.WriteProblem(w, scenario.status, "resource_not_found", "refused")
 						return
 					}
 					captured := testwire.Session(scenario.selected, testwire.GenerationA, 0)

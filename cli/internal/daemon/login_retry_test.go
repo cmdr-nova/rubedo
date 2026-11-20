@@ -12,7 +12,7 @@ import (
 func TestLoginRetryFreezesAdvertisedFlowAndSecretFields(t *testing.T) {
 	values := map[string]json.RawMessage{"tenant": json.RawMessage(`"original"`), "secret": json.RawMessage(`"one-time-secret"`)}
 	var admitted []string
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/auth/logins/chosen-login" {
 			t.Errorf("changed login identity: %s", r.URL)
 		}

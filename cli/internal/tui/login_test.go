@@ -45,9 +45,7 @@ func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (LoginModel, *
 		switch {
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/auth/accounts/"):
 			if deleteStatus != http.StatusNoContent {
-				w.Header().Set("Content-Type", "application/problem+json")
-				w.WriteHeader(deleteStatus)
-				_, _ = w.Write([]byte(`{"code":"account_in_use","detail":"Provider account is referenced by a saved profile."}`))
+				testwire.WriteProblem(w, deleteStatus, "account_in_use", "Provider account is referenced by a saved profile.")
 				return
 			}
 			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/auth/accounts/"))
@@ -59,11 +57,9 @@ func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (LoginModel, *
 				t.Errorf("patch body is not JSON: %s", data)
 			}
 			patches = append(patches, body)
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"code":"stale","detail":"refused by the test"}`))
+			testwire.WriteProblem(w, http.StatusPreconditionFailed, "precondition_failed", "refused by the test")
 		case r.URL.Path == "/auth" && !listing:
-			w.WriteHeader(http.StatusServiceUnavailable)
+			testwire.WriteProblem(w, http.StatusServiceUnavailable, "daemon_unavailable", "not now")
 		case r.URL.Path == "/auth":
 			accounts := []any{}
 			for _, a := range accountsFixture() {

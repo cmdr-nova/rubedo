@@ -11,7 +11,7 @@ import (
 func TestCollectionReadyOverflowAndAtomicValidation(t *testing.T) {
 	for _, bad := range []bool{false, true} {
 		t.Run(fmt.Sprint(bad), func(t *testing.T) {
-			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/sessions" || r.Header.Get("Accept") != "text/event-stream" {
 					t.Errorf("wrong collection route %s", r.URL)
 				}

@@ -7,25 +7,24 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"sync/atomic"
 	"testing"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
 )
 
 func TestStopDaemonDoesNotRecoverAuthenticationRefusal(t *testing.T) {
 	var shutdowns, healthProbes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/server/shutdown":
 			shutdowns.Add(1)
 			if request.Method != http.MethodPost || request.Header.Get("Authorization") != "Bearer old" {
 				t.Errorf("unexpected shutdown attempt: %s %q", request.Method, request.Header.Get("Authorization"))
 			}
-			writer.WriteHeader(http.StatusForbidden)
-			_, _ = writer.Write([]byte(`{"code":"authentication_required","detail":"invalid bearer"}`))
+			testwire.WriteProblem(writer, http.StatusForbidden, "authentication_required", "invalid bearer")
 		case "/server":
 			healthProbes.Add(1)
 			_, _ = writer.Write([]byte(`{"instance_id":"replacement","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":null,"digest":null,"extensions":[],"quota":[],"notices":[]}`))

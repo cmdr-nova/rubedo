@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -28,14 +27,14 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseLogin := func() { releaseOnce.Do(func() { close(release) }) }
 	var opened, shutdown atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/server":
 			_, _ = io.WriteString(w, testwire.Server)
 		case r.URL.Path == "/settings":
 			_ = json.NewEncoder(w).Encode(testwire.Settings())
 		case r.URL.Path == "/auth":
-			_, _ = io.WriteString(w, `{"providers":[{"id":"provider","label":"Provider","detail":"","kind":"model","flows":["browser"],"fields":[]}],"accounts":[]}`)
+			_, _ = io.WriteString(w, `{"providers":[{"id":"provider","label":"Provider","detail":"","kind":"model","flows":["browser"],"fields":[],"terms":null}],"accounts":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/auth/logins/"):
 			id := strings.TrimPrefix(r.URL.Path, "/auth/logins/")
 			if r.Method == http.MethodDelete {

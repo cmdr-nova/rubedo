@@ -15,7 +15,7 @@ const discordBotJSON = `{"id":"b1","session_id":"s","name":"albedo","owner_id":"
 
 func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 	var seen []string
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		seen = append(seen, r.Method+" "+r.URL.String()+" "+r.Header.Get("Content-Type")+" "+string(body))
 		switch {
@@ -61,7 +61,7 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 }
 
 func TestDiscordBotsRefuseAnUnknownState(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"items":[`+strings.Replace(discordBotJSON, `"online"`, `"sleeping"`, 1)+`]}`)
 	})
 	if bots, err := ListDiscordBots(t.Context(), conn); err == nil {
@@ -70,7 +70,7 @@ func TestDiscordBotsRefuseAnUnknownState(t *testing.T) {
 }
 
 func TestDiscordDeletionMustNameWhatItDeleted(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"deleted":"someone-else"}`)
 	})
 	if err := RemoveDiscordDM(t.Context(), conn, "b1", "90351110224678913"); err == nil {

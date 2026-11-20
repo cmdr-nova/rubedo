@@ -35,7 +35,7 @@ func pagePart(entry, field string, offset int, text string, complete bool) map[s
 // passes content requests to the test handler.
 func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 	t.Helper()
-	return controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	return uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/sessions/s/history":
 			image := map[string]any{"mime_type": "image/png", "width": 1, "height": 1, "original_bytes": 3, "reference": map[string]any{"url": "/sessions/s/history/u/image-0", "field": "image-0", "bytes": 3}}

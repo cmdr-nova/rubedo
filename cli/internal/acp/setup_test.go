@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testwire"
 )
 
 type setupBackend struct {
@@ -66,9 +66,9 @@ func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistor
 }
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	s, wire := testSession(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/events") {
-			w.WriteHeader(http.StatusNotFound)
+			testwire.WriteProblem(w, http.StatusNotFound, "session_not_found", "no such session")
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -23,14 +22,13 @@ import (
 
 func commandTestConnection(t *testing.T, handler http.HandlerFunc) *daemon.Connection {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
 			_, _ = w.Write([]byte(testwire.Server))
 			return
 		}
 		handler(w, r)
 	}))
-	t.Cleanup(server.Close)
 	conn, err := daemon.Attach(t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
 	if err != nil {
 		t.Fatal(err)

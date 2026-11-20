@@ -29,12 +29,13 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/testwire"
 )
 
 // suite is the process-wide fixture: one daemon, one provider server, one
 // hermetic home. A restart scenario must update daemonPID.
 var suite struct {
-	contract *wireContract
+	contract *testwire.Checker
 	conn     *daemon.Connection
 	provider *fakeProvider
 	root     string // the albedo repository
@@ -63,14 +64,12 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	report, ok := shutdown()
-	suite.contract.mu.Lock()
-	if failures := suite.contract.failures; len(failures) != 0 {
+	if failures := suite.contract.Failures(); len(failures) != 0 {
 		for _, failure := range failures {
 			fmt.Fprintln(os.Stderr, "OpenAPI:", failure)
 		}
 		code = 1
 	}
-	suite.contract.mu.Unlock()
 	fmt.Printf("go e2e suite: %s, %s\n", time.Since(started).Round(time.Millisecond), report)
 	if !ok {
 		code = 1
@@ -83,7 +82,7 @@ func bootSuite() (func() (string, bool), error) {
 	if err != nil {
 		return nil, err
 	}
-	suite.contract, err = loadWireContract(root)
+	suite.contract, err = testwire.NewChecker()
 	if err != nil {
 		return nil, fmt.Errorf("loading OpenAPI contract: %w", err)
 	}
@@ -151,7 +150,7 @@ func bootSuite() (func() (string, bool), error) {
 	}
 	suite.daemonPID = snap.Pid
 	client := suite.conn.HTTPClient()
-	client.Transport = contractTransport{upstream: client.Transport, contract: suite.contract}
+	client.Transport = suite.contract.Transport(client.Transport)
 	return teardown, nil
 }
 

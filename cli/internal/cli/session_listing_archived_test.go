@@ -9,14 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
 func TestListedIDDistinguishesArchivedRoot(t *testing.T) {
 	ids := []string{"019c1234-5678-7000-8000-000000000001", "019c1234-5680-7000-8000-000000000002"}
-	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	peer := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/sessions" {
 			t.Errorf("unexpected request %s", r.URL)
 			http.NotFound(w, r)

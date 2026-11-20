@@ -13,13 +13,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -82,7 +82,7 @@ func TestUsageReadsTheWeekBeforeTheDay(t *testing.T) {
 	totals := func(calls int) string {
 		return fmt.Sprintf(`"calls":%d,"errors":0,"input_tokens":%d,"cached_input_tokens":0,"cache_creation_tokens":0,"output_tokens":%d,"reasoning_tokens":0`, calls, calls*100, calls*10)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
 			fmt.Fprint(w, usageCapabilities)
 			return

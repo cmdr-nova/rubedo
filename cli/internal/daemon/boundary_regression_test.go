@@ -71,7 +71,7 @@ func TestSessionReadValidatesRequiredAndNullableMembers(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			session := canonicalSession("s", generationA, 0)
 			scenario.change(session)
-			conn := controlledConnection(t, func(w http.ResponseWriter, request *http.Request) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, request *http.Request) {
 				if request.URL.RequestURI() != "/sessions/s?tail=0" {
 					t.Errorf("unexpected session read %s", request.URL)
 				}
@@ -109,7 +109,7 @@ func TestSessionChangeRejectsMissingNestedMembers(t *testing.T) {
 
 func TestModelPagingRejectsRepeatedTokens(t *testing.T) {
 	calls := 0
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls == 1 && r.URL.Query().Get("next") != "" || calls == 2 && r.URL.Query().Get("next") != "same" {
 			t.Errorf("wrong cursor at page %d: %s", calls, r.URL)

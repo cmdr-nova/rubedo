@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testwire"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -41,7 +42,7 @@ func TestACPInputRecoversLostAckWithToken(t *testing.T) {
 		id := strings.TrimPrefix(r.URL.Path, "/sessions/s/inputs/")
 		if r.Method == http.MethodPut {
 			admissions.Add(1)
-			if r.Header.Get("Albedo-Attachment-Token") != "private" {
+			if r.Header.Get("Albedo-Attachment-Token") != testwire.AttachmentToken {
 				t.Error("attachment token missing")
 			}
 			var body protocol.ACPPromptInputRequest
@@ -59,7 +60,7 @@ func TestACPInputRecoversLostAckWithToken(t *testing.T) {
 		lookups.Add(1)
 		_ = json.NewEncoder(w).Encode(canonicalInput("s", id, "acp_prompt", "pending"))
 	})
-	handle, err := NewACPInput("s", "private", []json.RawMessage{json.RawMessage(`{"type":"text","text":"hello"}`)})
+	handle, err := NewACPInput("s", testwire.AttachmentToken, []json.RawMessage{json.RawMessage(`{"type":"text","text":"hello"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,6 +29,22 @@ it runs.
 | 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                          | `contracts`                                                                       |
 | 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `cli/test/e2e`                                    | `python e2e`, `go e2e`                                                            |
 
+## Fake daemons in Go
+
+A Go test that stands in for the daemon starts its fake with
+[`testwire.NewDaemon`](../cli/internal/testwire/exchange.go). Every exchange is
+checked against [`docs/openapi.yaml`](../docs/openapi.yaml): the route, its
+query and required header parameters, the request body, the status, and the
+JSON, problem, or SSE response. A drift fails the test at cleanup. So a client
+request the daemon would refuse fails in the unit test, and a fixture cannot
+drift from what the daemon sends. Answer refusals with `testwire.WriteProblem`.
+The Go end-to-end suite checks its requests to the real daemon with the same
+checker through `Checker.Transport`.
+
+Use a plain `httptest` server only for a fake that answers what no daemon sends
+on purpose, such as a malformed batch, an older protocol, or an extension route
+that the contract leaves to its declaration. Say so in a comment.
+
 ## Seeds and budgets
 
 Every property library runs under one convention, through its own mechanism:

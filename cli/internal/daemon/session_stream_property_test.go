@@ -83,7 +83,7 @@ func TestSessionStreamCommitsOnlyWholeValidBatches(t *testing.T) {
 		var mu sync.Mutex
 		var problems []string
 		requests := 0
-		conn := controlledConnection(t, func(w http.ResponseWriter, req *http.Request) {
+		conn := uncheckedConnection(t, func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			mu.Lock()
 			requests++

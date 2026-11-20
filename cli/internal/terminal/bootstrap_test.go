@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -48,7 +47,7 @@ func TestPreparedStartupReusesReadsAndRefreshesNoticeValidator(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			settingsReads, sessionLists := 0, 0
 			acknowledged := false
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/server":
 					var resource map[string]any

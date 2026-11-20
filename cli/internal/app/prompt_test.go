@@ -19,7 +19,7 @@ func promptTestConnection(server *httptest.Server) *daemon.Connection {
 	return daemon.NewConnection(daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
 }
 func TestPromptRequiresDurableInputCapabilityBeforeCreatingASession(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/server" {
 			t.Errorf("unsupported prompt issued %s", r.URL)
 		}
@@ -38,11 +38,11 @@ func TestPromptRequiresDurableInputCapabilityBeforeCreatingASession(t *testing.T
 	}
 }
 func promptEntry(id, text, run string, position int64) map[string]any {
-	return map[string]any{"id": id, "position": position, "kind": "assistant", "created_at": nil, "input_id": nil, "turn_id": run, "checkpoint_id": nil, "content_complete": true, "content": []any{map[string]any{"kind": "text", "text": text}}, "tool": nil}
+	return map[string]any{"id": id, "position": position, "kind": "assistant", "created_at": nil, "input_id": nil, "turn_id": run, "checkpoint_id": nil, "phase": "final", "content_complete": true, "content": []any{map[string]any{"kind": "text", "text": text}}, "tool": nil}
 }
 func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) {
 	submitted := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
@@ -55,7 +55,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 			w.(http.Flusher).Flush()
 			id := <-submitted
 			input := testwire.Input("test", id, "message", "committed")
-			input["turn"] = map[string]any{"id": "combined", "state": "running", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false, "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
+			input["turn"] = map[string]any{"id": "combined", "state": "running", "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
 			events := []any{testwire.Event("input", 1, map[string]any{"input": input}), testwire.Event("message", 2, map[string]any{"entry": promptEntry("m1", "before retry", "combined", 1)}), testwire.Event("error", 3, map[string]any{"run_id": "combined", "code": "temporary", "message": "temporary failure"}), testwire.Event("retry", 4, map[string]any{"run_id": "combined", "attempt": 2, "reason": map[string]any{"code": "retry", "detail": "retrying"}, "delay_ms": 0}), testwire.Event("message", 5, map[string]any{"entry": promptEntry("m2", "combined final answer", "combined", 2)}), testwire.Event("turn_completed", 6, map[string]any{"run_id": "combined", "state": "completed", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false})}
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 6, "events": events})
 			w.(http.Flusher).Flush()
@@ -75,7 +75,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 }
 func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 	submitted, cancelled := make(chan string, 1), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
@@ -118,7 +118,7 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 			submitted, cancelled := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 					w.Header().Set("Content-Type", "text/event-stream")
@@ -135,8 +135,11 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 						t.Error("cleanup reused cancelled context")
 					}
 					id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/"), "/cancel")
-					w.WriteHeader(fixture.status)
-					_ = json.NewEncoder(w).Encode(map[string]any{"input": testwire.Input("test", id, "message", "committed"), "result": fixture.outcome})
+					if fixture.status != http.StatusOK {
+						testwire.WriteProblem(w, fixture.status, "daemon_unavailable", "cleanup failed")
+					} else {
+						_ = json.NewEncoder(w).Encode(map[string]any{"input": testwire.Input("test", id, "message", "committed"), "result": fixture.outcome})
+					}
 					close(cancelled)
 				default:
 					t.Errorf("unexpected operation %s %s", r.Method, r.URL)

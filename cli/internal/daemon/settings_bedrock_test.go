@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"albedo/cli/internal/config"
+	"albedo/cli/internal/testwire"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -58,8 +59,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 				if sent["protocol"] != "chat_completions" || sent["extension"] != "bedrock" {
 					t.Errorf("save changed replay: %v", sent)
 				}
-				w.WriteHeader(http.StatusConflict)
-				_, _ = io.WriteString(w, `{"type":"about:blank","title":"Changed","status":409,"code":"profile_exists","detail":"fixture refusal"}`)
+				testwire.WriteProblem(w, http.StatusConflict, "profile_exists", "fixture refusal")
 			})
 			got, err := ProviderProfiles(t.Context(), conn)
 			if err != nil {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestLoadedCommandsRemainReadableWhenDiscoveryFails(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/sessions/s/catalog" {
 			t.Errorf("unexpected catalog request: %s %s", r.Method, r.URL)
 		}
@@ -44,7 +44,7 @@ func TestLoadedCommandsRemainReadableWhenDiscoveryFails(t *testing.T) {
 }
 
 func TestLoadedPageUsesDeclaredReadWhenDiscoveryFails(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sessions/s":
 			_ = json.NewEncoder(w).Encode(canonicalSession("s", generationA, 0))
@@ -67,7 +67,7 @@ func TestLoadedPageUsesDeclaredReadWhenDiscoveryFails(t *testing.T) {
 }
 
 func TestColdCommandsReportDiscoveryFailure(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"discovery":null,"discovery_failure":{"code":"discovery_unavailable","detail":"unavailable"},"loaded":{"revision":null,"next":null,"commands":[]}}`))
 	})
 	_, err := ListSessionCommands(t.Context(), conn, "s")
