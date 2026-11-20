@@ -39,6 +39,38 @@ if command == "print-disabled":
         "systems.albedo.daemon-" + hashlib.sha256(str(root).encode()).hexdigest()[:16]
     )
 state = root / (role + "-service-stub.json")
+
+
+def started(pid: int) -> str | None:
+    """When process `pid` started, or None when there is none. A pid the
+    system hands out again after the service exited has another start, so
+    a recorded pid is signalled only while its start still matches: the
+    stub runs beside every other suite of the gate, and a stale pid could
+    belong to any of their processes."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat.rsplit(") ", 1)[1].split()[19]
+    except (OSError, IndexError):
+        pass
+    if sys.platform == "darwin":
+        found = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True
+        ).stdout.strip()
+        return found or None
+    return None
+
+
+def recorded(child: int) -> dict[str, object]:
+    """The fields that identify a service process the stub started."""
+    return {"pid": child, "started": started(child)}
+
+
+def same(record: dict) -> bool:
+    """Whether the record's process is still the one the stub started."""
+    pid = record.get("pid")
+    return bool(pid) and started(pid) == record.get("started")
+
+
 with (root / "service-stub.log").open("a") as log:
     log.write(json.dumps(args) + "\n")
 if (root / "service-stub-fail").exists():
@@ -68,12 +100,7 @@ def darwin_daemon() -> None:
     loaded = root / "daemon-launchd-loaded.plist"
     path = Path.home() / "Library/LaunchAgents" / (label + ".plist")
     record = json.loads(state.read_text()) if state.exists() else {}
-    pid = int(record.get("pid", 0))
-    if pid:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            pid = 0
+    pid = int(record.get("pid", 0)) if same(record) else 0
     if command == "print-disabled":
         if loaded.exists():
             label = plistlib.loads(loaded.read_bytes())["Label"]
@@ -167,7 +194,9 @@ def darwin_daemon() -> None:
                     start_new_session=True,
                 )
             state.write_text(
-                json.dumps({"pid": child.pid, "runs": int(record.get("runs", 0)) + 1})
+                json.dumps(
+                    recorded(child.pid) | {"runs": int(record.get("runs", 0)) + 1}
+                )
             )
     else:
         sys.exit(f"unexpected launchctl mutation: {args}")
@@ -214,7 +243,7 @@ if role == "daemon" or command == "daemon-reload":
     record = json.loads(daemon_state.read_text()) if daemon_state.exists() else {}
 
     def live(pid):
-        if not pid:
+        if not pid or not same(record):
             return False
         try:
             # An exited, unreaped process is a zombie with one thread. A Go
@@ -371,7 +400,8 @@ if role == "daemon" or command == "daemon-reload":
                 )
             daemon_state.write_text(
                 json.dumps(
-                    {"pid": child.pid, "invocation": str(child.pid), "path": str(path)}
+                    recorded(child.pid)
+                    | {"invocation": str(child.pid), "path": str(path)}
                 )
             )
         gate = root / "start-reply-gate"
@@ -402,13 +432,13 @@ if command == "print":
         print(args[-1] + " = {\n\tstate = running\n}")
     sys.exit(0 if record else 113)
 if command in {"stop", "bootout"}:
-    if record:
+    if same(record):
         os.kill(record["pid"], signal.SIGTERM)
         for _ in range(300):
             if not (root / (role + ".json")).exists():
                 break
             time.sleep(0.02)
-        state.unlink()
+    state.unlink(missing_ok=True)
     sys.exit(0)
 if command == "disable":
     (root / (role + "-enabled")).unlink(missing_ok=True)
@@ -457,4 +487,4 @@ with (root / (role + ".log")).open("ab") as log:
     process = subprocess.Popen(
         argv, env=env, stdout=log, stderr=log, start_new_session=True
     )
-state.write_text(json.dumps({"pid": process.pid, "path": str(path)}))
+state.write_text(json.dumps(recorded(process.pid) | {"path": str(path)}))
