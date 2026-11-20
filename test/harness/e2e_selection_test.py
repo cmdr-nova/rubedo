@@ -13,6 +13,17 @@ import e2e_select  # noqa: E402
 
 
 class E2ESelectionTests(unittest.TestCase):
+    def test_every_smoke_method_exists(self):
+        # A renamed or moved scenario left in SMOKE fails only the default
+        # local gate, which --full and CI never run.
+        for target in e2e_select.SMOKE:
+            with self.subTest(target=target):
+                path, _, name = target.partition(":")
+                source = (e2e_select.E2E / path).read_text()
+                cls, _, method = name.partition(".")
+                self.assertRegex(source, rf"(?m)^class {cls}\b")
+                self.assertRegex(source, rf"(?m)^    def {method}\(")
+
     def test_changed_file_supersedes_its_smoke_method_at_any_budget(self):
         module = "daemon_test.py"
         smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))

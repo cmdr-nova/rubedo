@@ -22,7 +22,7 @@ DURATIONS = (
 CAP_SECONDS = 90.0
 SMOKE = [
     "daemon_test.py:DaemonTest.test_history_pages_recover_older_turns_once",
-    "python_test.py:PythonToolsTests.test_cells_get_the_api_a_model_reaches_for",
+    "python_test.py:PythonToolsTests.test_results_reach_the_model_as_a_json_line_then_the_output",
     "agents_test.py:AgentsTests.test_reply_and_external_id_mail",
     "lifecycle_test.py:LifecycleTest.test_restart_confirmation_cannot_replace_a_newer_daemon",
     # Every extension's instructions and every plugin module meet here.
