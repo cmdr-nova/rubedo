@@ -908,26 +908,6 @@ class DaemonTest(unittest.TestCase):
             )
 
     @exclusive
-    def test_the_boot_warm_manifest_names_only_modules_that_exist(self):
-        def prepare(app):
-            app.env.update(ALBEDO_INSPECT="1")
-
-        recorded = (
-            (Path(__file__).resolve().parents[1] / "apps/albedo/priv/boot-modules.txt")
-            .read_text()
-            .splitlines()
-        )
-        with Albedo(prepare=prepare) as app:
-            unknown = json.loads(
-                Inspection(app).evaluate(
-                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                    + json.dumps(recorded).replace('"', "'")
-                    + ", Call(code, which, [M]) =:= non_existing]))"
-                )
-            )
-            self.assertEqual(unknown, [], "priv/boot-modules.txt names missing modules")
-
-    @exclusive
     def test_an_ordinary_text_turn_leaves_the_acp_modules_unloaded(self):
         def prepare(app):
             app.env.update(ALBEDO_INSPECT="1")

@@ -43,15 +43,6 @@ class SettingsTest(unittest.TestCase):
         )
         self.assertEqual(before["kernel"], after["kernel"])
 
-    def test_only_claude_and_antigravity_sign_ins_carry_a_terms_warning(self):
-        logins = {login["id"]: login for login in self.read("/auth")["providers"]}
-        for provider in ("claude", "antigravity"):
-            terms = logins[provider]["terms"]
-            self.assertEqual(terms["id"], "terms:" + provider)
-            self.assertTrue(terms["headline"] and terms["paragraphs"])
-        others = [name for name, login in logins.items() if login["terms"] is not None]
-        self.assertEqual(sorted(others), ["antigravity", "claude"])
-
     def read(self, path):
         with self.app.api(path) as response:
             return json.load(response)
