@@ -178,7 +178,12 @@ fn allowed(name: Dynamic, config: Dynamic) -> Bool {
   selected && !list.contains(disabled, name)
 }
 
-fn tool_operations(
+/// The operations a server's listed `tools` become under `config`: the
+/// selected ones in server order, at most 256, with an HTTP server's tools
+/// whose `x-mcp-header` annotations are invalid left out. Error when a tool
+/// is not an object or more than 256 are selected. Public so its policy can
+/// be checked without a connection.
+pub fn tool_operations(
   name: String,
   tools: List(Dynamic),
   timeout: Int,
