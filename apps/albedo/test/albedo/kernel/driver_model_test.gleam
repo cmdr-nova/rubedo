@@ -182,6 +182,9 @@ fn fake_link(ledger: Subject(LedgerMessage)) -> link.Link {
 }
 
 fn start() -> Harness {
+  // Every test runs in this one process: what an earlier driver wrote to
+  // its relay, such as the close of a kernel it ended, is not this one's.
+  let _ = drain(launch.commands(process.self(), process.self()), [])
   let ledger = ledger()
   // Timers go nowhere: the test delivers each tick itself.
   let nowhere = process.new_subject()
@@ -531,6 +534,15 @@ fn alive(pid: Int) -> Bool {
   == "yes"
 }
 
+/// Whether the driver, ending its kernel, closed its relay: the last thing
+/// it wrote there. Taking it leaves nothing for the next test.
+fn closed_relay() -> Bool {
+  case list.last(drain(launch.commands(process.self(), process.self()), [])) {
+    Ok(launch.Close) -> True
+    _ -> False
+  }
+}
+
 @external(erlang, "os", "cmd")
 fn os_cmd(command: charlist.Charlist) -> charlist.Charlist
 
@@ -650,6 +662,7 @@ pub fn a_kernel_spinning_in_native_code_is_backgrounded_then_held_to_its_deadlin
       driver.FromTimer(driver.BackstopKill("s/spin", running.timer)),
     )
   assert ended == driver.Halt
+  assert closed_relay()
   assert !alive(pid)
 }
 
@@ -666,6 +679,7 @@ pub fn a_kernel_asleep_with_nothing_bounding_it_is_ended_at_the_idle_limit_test(
   let limit = wedge.idle_limit_ms()
   // The first ping goes out at 5 s and the window opens at the first miss.
   let assert Error(ended_at) = silent_until(harness, limit + 30_000, pid, none)
+  assert closed_relay()
   assert ended_at >= limit + 10_000
   assert ended_at <= limit + 15_000
   assert !alive(pid)
