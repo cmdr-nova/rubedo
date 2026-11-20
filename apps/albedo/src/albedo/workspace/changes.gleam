@@ -21,7 +21,6 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ports
 import albedo_ports/subprocess
-import albedo_sdk/hosts
 import albedo_sdk/location
 import gleam/bit_array
 import gleam/bool
@@ -943,7 +942,9 @@ fn remote_find(
       #("dir", json.string(dir)),
       #("plans", json.object([])),
     ])
-  use answer <- result.try(gather(host, request, hosts.exists_ms))
+  // Finding the checkout is a step of this answer, so it gets the answer's
+  // deadline rather than the folder picker's quick existence probe.
+  use answer <- result.try(gather(host, request, deadline_ms + gather_slack_ms))
   let decoder = {
     use directory <- decode.field("directory", decode.bool)
     use exists <- decode.optional_field(
