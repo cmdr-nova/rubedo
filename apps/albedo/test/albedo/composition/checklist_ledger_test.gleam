@@ -1,0 +1,270 @@
+//// The checklist ledger against a model over generated histories of adds,
+//// checks and session deletes in two sessions (ledger.gleam: at most 50
+//// open items, the 50 most recently checked kept, 500-scalar texts). The
+//// defects: an add past the open limit stored or the state changed by the
+//// refusal, a checked item dropped by creation order instead of completion
+//// order, a re-check that moves an item's completion, an item of another
+//// session or a deleted one checked, a listing out of order, and a delete
+//// that reaches the other session. Histories run long enough that both
+//// limits bind. The ledger is a store owner, so an in-memory store is the
+//// cheapest place to see it.
+
+import albedo/storage/core_store
+import albedo_ext_checklist/ledger
+import albedo_property
+import albedo_sdk/storage
+import albedo_sdk/store
+import gleam/dict.{type Dict}
+import gleam/int
+import gleam/list
+import gleam/string
+import qcheck.{type Generator}
+
+type Text {
+  Plain(n: Int)
+  /// Only whitespace.
+  Blank
+  /// One scalar past the limit.
+  Long
+  /// Exactly at the limit once trimmed.
+  AtLimit
+}
+
+type Op {
+  Add(session: Int, text: Text)
+  /// `count` plain adds in a row, so the open limit binds.
+  Burst(session: Int, count: Int)
+  /// Checks the item created `back` items before the newest, of either
+  /// session, or an id nothing has when there is none.
+  Check(session: Int, back: Int)
+  /// Checks the session's `count` oldest open items, so the checked limit
+  /// binds.
+  Sweep(session: Int, count: Int)
+  Forget(session: Int)
+}
+
+type Book {
+  /// Open items oldest first; checked items in completion order, oldest
+  /// first.
+  Book(open: List(#(Int, String)), done: List(#(Int, String)))
+}
+
+type Model {
+  Model(books: Dict(Int, Book), created: List(Int))
+}
+
+fn session_name(session: Int) -> String {
+  "session-" <> int.to_string(session)
+}
+
+fn session() -> Generator(Int) {
+  qcheck.from_weighted_generators(#(4, qcheck.return(0)), [
+    #(1, qcheck.return(1)),
+  ])
+}
+
+fn op() -> Generator(Op) {
+  qcheck.from_weighted_generators(
+    #(
+      10,
+      qcheck.map2(session(), qcheck.bounded_int(0, 1000), fn(session, n) {
+        Add(session, Plain(n))
+      }),
+    ),
+    [
+      #(1, qcheck.map(session(), fn(session) { Add(session, Blank) })),
+      #(1, qcheck.map(session(), fn(session) { Add(session, Long) })),
+      #(1, qcheck.map(session(), fn(session) { Add(session, AtLimit) })),
+      #(
+        3,
+        qcheck.map2(session(), qcheck.bounded_int(1, 60), fn(session, count) {
+          Burst(session, count)
+        }),
+      ),
+      #(
+        8,
+        qcheck.map2(session(), qcheck.bounded_int(0, 40), fn(session, back) {
+          Check(session, back)
+        }),
+      ),
+      #(
+        3,
+        qcheck.map2(session(), qcheck.bounded_int(1, 40), fn(session, count) {
+          Sweep(session, count)
+        }),
+      ),
+      #(1, qcheck.map(session(), Forget)),
+    ],
+  )
+}
+
+fn raw(text: Text) -> String {
+  case text {
+    Plain(n) ->
+      case n % 3 {
+        0 -> "item " <> int.to_string(n)
+        1 -> "  item " <> int.to_string(n) <> "\n"
+        _ -> "é " <> int.to_string(n)
+      }
+    Blank -> " \t\n "
+    Long -> string.repeat("é", ledger.max_text + 1)
+    AtLimit -> "  " <> string.repeat("é", ledger.max_text) <> "  "
+  }
+}
+
+pub fn the_ledger_matches_a_model_over_long_histories_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(600)
+  use ops <- albedo_property.run(
+    40,
+    qcheck.generic_list(op(), qcheck.bounded_int(0, 120)),
+  )
+  let assert Ok(opened) = store.start(":memory:", "", core_store.tables())
+  let scope = storage.new(opened, "checklist", ledger.tables)
+  let assert Ok(Nil) = ledger.initialise(scope)
+  let empty = Book([], [])
+  let model = Model(dict.from_list([#(0, empty), #(1, empty)]), [])
+  list.fold(ops, model, fn(model, op) {
+    let model = step(scope, model, op)
+    compare(scope, model, 0)
+    compare(scope, model, 1)
+    model
+  })
+  store.close(opened)
+}
+
+fn book(model: Model, session: Int) -> Book {
+  let assert Ok(book) = dict.get(model.books, session)
+  book
+}
+
+fn step(scope: storage.Storage, model: Model, op: Op) -> Model {
+  case op {
+    Add(session, text) -> {
+      let answer = ledger.add(scope, session_name(session), raw(text))
+      let trimmed = string.trim(raw(text))
+      let current = book(model, session)
+      case text {
+        Blank | Long -> {
+          let assert Error(ledger.Invalid(_)) = answer
+          model
+        }
+        _ ->
+          case list.length(current.open) >= ledger.max_open {
+            True -> {
+              assert answer == Error(ledger.Full)
+              model
+            }
+            False -> {
+              let assert Ok(item) = answer
+              assert item.text == trimmed
+              assert !item.done
+              assert item.session == session_name(session)
+              // Ids are never reused, even after a delete.
+              assert !list.contains(model.created, item.id)
+              let current =
+                Book(
+                  ..current,
+                  open: list.append(current.open, [#(item.id, trimmed)]),
+                )
+              Model(
+                dict.insert(model.books, session, current),
+                list.append(model.created, [item.id]),
+              )
+            }
+          }
+      }
+    }
+    Burst(session, count) ->
+      int.range(from: 0, to: count, with: model, run: fn(model, n) {
+        step(scope, model, Add(session, Plain(n)))
+      })
+    Sweep(session, count) ->
+      book(model, session).open
+      |> list.take(count)
+      |> list.fold(model, fn(model, pair) {
+        check(scope, model, session, pair.0)
+      })
+    Check(session, back) -> {
+      let id = case list.drop(list.reverse(model.created), back) {
+        [id, ..] -> id
+        [] -> 1_000_000 + back
+      }
+      check(scope, model, session, id)
+    }
+    Forget(session) -> {
+      let assert Ok(Nil) =
+        storage.query(scope, fn(db) { ledger.forget(db, session_name(session)) })
+      Model(..model, books: dict.insert(model.books, session, Book([], [])))
+    }
+  }
+}
+
+fn check(scope: storage.Storage, model: Model, session: Int, id: Int) -> Model {
+  let answer = ledger.check(scope, session_name(session), id)
+  let current = book(model, session)
+  case list.key_find(current.open, id), list.key_find(current.done, id) {
+    Ok(text), _ -> {
+      let assert Ok(item) = answer
+      assert item.id == id && item.done && item.text == text
+      let done = list.append(current.done, [#(id, text)])
+      let excess = list.length(done) - ledger.max_done
+      let done = list.drop(done, int.max(excess, 0))
+      let current =
+        Book(list.filter(current.open, fn(pair) { pair.0 != id }), done)
+      Model(..model, books: dict.insert(model.books, session, current))
+    }
+    Error(Nil), Ok(text) -> {
+      // A second check changes nothing, not even the completion order.
+      let assert Ok(item) = answer
+      assert item.id == id && item.done && item.text == text
+      model
+    }
+    Error(Nil), Error(Nil) -> {
+      assert answer == Error(ledger.NotFound)
+      model
+    }
+  }
+}
+
+fn compare(scope: storage.Storage, model: Model, session: Int) -> Nil {
+  let book = book(model, session)
+  let name = session_name(session)
+  let assert Ok(open) = ledger.open(scope, name)
+  assert list.map(open, fn(item) { #(item.id, item.text) }) == book.open
+  // Open items first, then checked ones, newest first within each.
+  let assert Ok(items) = ledger.items(scope, name)
+  let by_id_desc = fn(pairs: List(#(Int, String))) {
+    list.sort(pairs, fn(a, b) { int.compare(b.0, a.0) })
+  }
+  assert list.map(items, fn(item) { #(item.id, item.text, item.done) })
+    == list.append(
+      by_id_desc(book.open) |> list.map(fn(pair) { #(pair.0, pair.1, False) }),
+      by_id_desc(book.done) |> list.map(fn(pair) { #(pair.0, pair.1, True) }),
+    )
+}
+
+/// Checking the oldest item last keeps it over items created after it but
+/// checked earlier: retention follows completion, not creation.
+pub fn retention_follows_completion_order_test() -> Nil {
+  let assert Ok(opened) = store.start(":memory:", "", core_store.tables())
+  let scope = storage.new(opened, "checklist", ledger.tables)
+  let assert Ok(Nil) = ledger.initialise(scope)
+  let assert Ok(old) = ledger.add(scope, "s", "first created, last checked")
+  let ids =
+    int.range(from: 0, to: ledger.max_done, with: [], run: fn(ids, n) {
+      let assert Ok(item) = ledger.add(scope, "s", "done " <> int.to_string(n))
+      let assert Ok(_) = ledger.check(scope, "s", item.id)
+      [item.id, ..ids]
+    })
+    |> list.reverse
+  let assert [first_done, ..] = ids
+  // Checking an item again does not refresh it.
+  let assert Ok(_) = ledger.check(scope, "s", first_done)
+  let assert Ok(_) = ledger.check(scope, "s", old.id)
+  let assert Ok(items) = ledger.items(scope, "s")
+  let kept = list.map(items, fn(item) { item.id })
+  assert list.contains(kept, old.id)
+  assert !list.contains(kept, first_done)
+  assert list.length(kept) == ledger.max_done
+  store.close(opened)
+}
