@@ -9,23 +9,25 @@ take a path and timeout and return a `Saved` report. A busy kernel answers
 
 ## Saved namespace
 
-[`save_state`](../python/albedo_state.py) excludes names beginning with `_` and
-injected names. It records module import names, serializes other values with
-`dill` when available or `pickle` otherwise, and stores captured definition
-source separately. Each value is serialized on its own, so a reference from one
-value to a class or function bound to another top-level name is saved as that
-name. Restore loads values in the order those references need and binds each to
-the restored object. An instance therefore stays an instance of its class's
-name, and a replayed class definition does not replace the loaded class. The
-[kernel project](../python/pyproject.toml) includes `dill` so its locked
-environment can restore values saved by older kernels that had `dill` installed.
-On Python 3.15 and newer, the project pins an upstream dill revision because
-0.4.1 cannot save closures on 3.15. Before returning to a released version,
-verify that a fresh kernel on the same Python minor can restore and call a
-closure that captures a local value. New snapshots include the writer’s CPython
-cache tag (for example, `cpython-311`) in `writer_python`. Older snapshots omit
-this field. The snapshot also records the working directory and added `sys.path`
-entries. It writes a temporary file and replaces the destination.
+[`save_state`](../python/albedo_state.py) excludes the values of names beginning
+with `_` and injected names. It records module import names, serializes other
+values with `dill` when available or `pickle` otherwise, and stores captured
+definition source separately. Each value is serialized on its own, so a
+reference from one value to a class or function bound to another top-level name
+is saved as that name. Restore loads values in the order those references need
+and binds each to the restored object. An instance therefore stays an instance
+of its class's name, and a replayed class definition does not replace the loaded
+class. The [kernel project](../python/pyproject.toml) includes `dill` so its
+locked environment can restore values saved by older kernels that had `dill`
+installed. On Python 3.15 and newer, the project pins an upstream dill revision
+because 0.4.1 cannot save closures on 3.15. Before returning to a released
+version, verify that a fresh kernel on the same Python minor can restore and
+call a closure that captures a local value. New snapshots include the writer’s
+CPython cache tag (for example, `cpython-311`) in `writer_python`. Older
+snapshots omit this field. The snapshot also records the working directory and
+added `sys.path` entries. It writes a temporary file and replaces the
+destination. Definition source is saved whatever its name, so a private helper
+that a saved function calls comes back with it.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
 Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.

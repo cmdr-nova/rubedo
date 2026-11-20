@@ -1,4 +1,9 @@
-"""A restarted kernel gets back its helpers, not only its variables.
+"""A kernel restored after a daemon upgrade gets back its source and state.
+
+What a snapshot keeps and restores is the kernel's own and is checked in a
+kernel with no daemon (test/harness/kernel_snapshot_test.py). These need
+the daemon: the release that writes the snapshot, the restore across
+interpreter minors, and the resting checkpoint.
 
 Saved state is written when an idle kernel is released and read when the next
 turn opens a new one, so these scenarios run through the real daemon: the
@@ -18,95 +23,13 @@ from harness import alive, before_note, latest_user, turn_notes, wait_until
 from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
-BIG_DEFINITION = "def big():\n    return '" + "x" * 40000 + "'\n"
-
-DEFINE = (
-    "import json\n"
-    "import os.path\n"
-    "import xml.dom\n"
-    "def helper(x):\n    return x * 2\n"
-    "class Box:\n    def __init__(self, v):\n        self.v = v\n"
-    "boxed = Box(9)\n"
-    "answer = 7\n"
-    "double = lambda x: x * 2\n"
-    "def rebound():\n    return 1\n"
-    "if answer:\n    rebound = 5\n" + BIG_DEFINITION + "blob = bytes(9 * 1024 * 1024)\n"
-)
-FAIL = (
-    "def survivor():\n    return 'alive'\n"
-    "pass\n"
-    "raise RuntimeError('boom')\n"
-    "def never_ran():\n    return 'unreachable'\n"
-)
-RECALL = (
-    "import __main__, pickle\n"
-    "assert __main__.answer == 7 and not hasattr(__main__, 'ARCHIVES')\n"
-    "assert pickle.loads(pickle.dumps(Box(11))).v == 11\n"
-    "print('RESULT', helper(21), Box(3).v, boxed.v, json.dumps([1]), answer, rebound,\n"
-    "      survivor(), os.path.basename('a/b'), xml.dom.__name__,\n"
-    "      'big' in globals(), 'blob' in globals(), 'never_ran' in globals())\n"
-    "print('LAMBDA', double(21))"
-)
-
-
-DECORATED = """def add(amount):
-    def decorate(fn):
-        return lambda: fn() + amount
-    return decorate
-
-def multiply(factor):
-    def decorate(fn):
-        return lambda: fn() * factor
-    return decorate
-
-def add_async(fn):
-    async def wrapped():
-        return await fn() + 100
-    return wrapped
-
-def mark(cls):
-    cls.value += 100
-    return cls
-
-noise = '''unrelated
-@not_a_decorator
-'''
-@(
-    add(100)
-)
-# Keep stacked decorators in their original order.
-@multiply(
-    10
-)
-def decorated():
-    return 7
-
-@add_async
-async def decorated_async():
-    return 8
-
-@mark
-class Decorated:
-    value = 9
-
-print('DECORATED', decorated(), await decorated_async(), Decorated.value)
-"""
-RECALL_DECORATED = (
-    "print('DECORATED', decorated(), await decorated_async(), Decorated.value)"
-)
 
 
 # exclusive: requires the daemon-wide idle-kernel timing knob
 @exclusive
 class KernelStateTests(unittest.TestCase):
     def setUp(self):
-        self.cells = {
-            "define": DEFINE,
-            "fail": FAIL,
-            "recall": RECALL,
-            "decorated": DECORATED,
-            "recall decorated": RECALL_DECORATED,
-        }
+        self.cells = {}
 
         def script(request):
             if request["input"][-1].get("role") == "user":
@@ -154,21 +77,6 @@ class KernelStateTests(unittest.TestCase):
         )
 
     @exclusive
-    def test_helpers_classes_imports_and_failed_cells_survive_a_restart(self):
-        session = self.app.session()
-        self.turn(session, "define")
-        self.released(session)
-        self.turn(session, "fail")
-        self.released(session)
-        self.turn(session, "recall")
-        output = self.outputs()
-        # Dill keeps big() even though its source exceeds the definition cap.
-        self.assertIn("RESULT 42 3 9 [1] 7 5 alive b xml.dom True False False", output)
-        # Lambdas have no saved definition source to replay.
-        self.assertIn("LAMBDA 42", output)
-        # The second restore has no new losses to report.
-        self.assertEqual(latest_user(self.provider.requests[-2]["request"]), "recall")
-
     def test_upgrade_recovers_source_and_preserves_the_original_after_checkpoint(self):
         self.cells.update(
             {
@@ -247,22 +155,6 @@ class KernelStateTests(unittest.TestCase):
                 self.assertEqual(backup.read_bytes(), original)
                 self.turn(session, "next turn")
                 self.assertIn("ALIVE 42", self.outputs())
-
-    def test_decorated_definitions_keep_behavior_after_release(self):
-        session = self.app.session()
-        self.turn(session, "decorated")
-        self.assertIn(
-            "DECORATED 170 108 109",
-            self.provider.requests[-1]["request"]["input"][-1]["output"],
-        )
-        # A second release also exercises registration of replayed definitions.
-        for _ in range(2):
-            self.released(session)
-            self.turn(session, "recall decorated")
-            self.assertIn(
-                "DECORATED 170 108 109",
-                self.provider.requests[-1]["request"]["input"][-1]["output"],
-            )
 
 
 @exclusive
