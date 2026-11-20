@@ -1,11 +1,16 @@
-"""Command mutations share conditional edits' checks, persistence, and context reset."""
+"""Saved reasoning intent reaches the provider wire through a real adapter.
+
+The command and configuration rules (refusals, defaults left alone, busy
+sessions, restarts) are checked in process by
+apps/albedo/test/albedo/session/session_configure_test.gleam against the
+effort the runtime resolves; here a real OpenAI-compatible adapter encodes it,
+across a model switch and a restart, and a summary asks for medium.
+"""
 
 import json
-import threading
 import unittest
 
-from harness import Albedo, Provider, ROOT, exclusive_class, text
-from inspect_support import Inspection
+from harness import Albedo, Provider, exclusive_class, text
 
 
 @exclusive_class
@@ -17,7 +22,6 @@ class SessionConfigureTest(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
         def prepare(app):
-            app.daemon.env["ALBEDO_INSPECT"] = "1"
             catalog = {
                 "fixture-cloud": {
                     "api": self.provider.url,
@@ -55,9 +59,6 @@ class SessionConfigureTest(unittest.TestCase):
         ).__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
-        self.inspection = Inspection(
-            self.app, ROOT / "e2e/albedo_session_configure_probe.erl"
-        )
 
     def read(self, path):
         with self.app.api(path) as response:
@@ -66,92 +67,11 @@ class SessionConfigureTest(unittest.TestCase):
     def configuration(self):
         return self.read(f"/sessions/{self.session}/configuration")
 
-    def defaults(self):
-        return self.read("/settings/providers")
-
-    def invoke(self, method, *values):
-        arguments = [self.session, *values]
-        erl = ", ".join(
-            "null" if value is None else f"<<{json.dumps(value)}>>"
-            for value in arguments
-        )
-        return self.inspection.call_json(method, f"[{erl}]")
-
-    def model(self, model, provider=None, effort=None):
-        return self.invoke("model", model, provider, effort)
-
     def turn(self):
         self.app.prompt(self.session, "prepare a request").close()
         self.app.idle(self.session)
 
-    def context(self):
-        return self.read(f"/sessions/{self.session}/context")
-
-    def test_commands_change_only_session_and_reset_prepared_context(self):
-        self.turn()
-        self.assertEqual(self.context()["state"], "ready")
-        defaults_before = self.defaults()
-        cursor = self.app.stream_page(self.session)
-        selected = self.model("second")["ok"]
-        self.assertEqual((selected["model"], selected["effort"]), ("second", "inherit"))
-        self.assertEqual(self.context()["state"], "pending")
-        changes = self.app.stream_page(self.session, cursor)["events"]
-        invalidated = {
-            event["data"]["kind"] for event in changes if event["type"] == "invalidate"
-        }
-        self.assertTrue({"session", "context"}.issubset(invalidated), changes)
-        new = self.read(f"/sessions/{self.app.session()}")
-        self.assertEqual(new["model"], "first")
-        self.assertEqual(self.defaults(), defaults_before)
-
-        self.turn()
-        defaults = self.defaults()
-        self.assertEqual(
-            self.invoke("effort", " LOW ")["error"],
-            "unsupported reasoning effort: low; available: medium, high",
-        )
-        self.assertEqual(self.context()["state"], "ready")
-        changed = self.invoke("effort", " MEDIUM ")["ok"]
-        self.assertEqual(changed["effort"], "medium")
-        self.assertEqual(self.defaults(), defaults)
-        # Effort is not part of the prepared request's sections: a session
-        # without a kernel may rebuild its context on demand.
-        self.assertIn(self.context()["state"], ("pending", "ready"))
-
-        before = self.configuration()
-        rejected = self.model("third", effort="high")
-        self.assertIn("unsupported reasoning effort", rejected["error"])
-        self.assertEqual(self.configuration(), before)
-        self.assertEqual(self.defaults(), defaults)
-        self.invoke("effort", "high")
-        before = self.configuration()
-        self.assertIn("unsupported reasoning effort", self.model("third")["error"])
-        self.assertEqual(self.configuration(), before)
-        self.assertEqual(
-            self.model("third", effort="default")["ok"]["effort"], "default"
-        )
-        self.assertEqual(self.configuration()["effort"], "default")
-
-        # HTTP edits share mutation validation, but never remember defaults.
-        route = f"/sessions/{self.session}/configuration"
-        with self.app.api(route) as response:
-            json.load(response)
-            etag = response.headers["ETag"]
-        defaults = self.defaults()
-        with self.app.api(
-            route,
-            {"model": "second", "effort": "high"},
-            method="PATCH",
-            headers={"If-Match": etag},
-        ) as response:
-            json.load(response)
-        self.assertEqual(self.defaults(), defaults)
-        self.turn()
-        self.assertEqual(
-            self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
-        )
-
-    def test_default_intent_reaches_provider_and_bypasses_profile_override(self):
+    def test_default_intent_reaches_the_wire_across_a_switch_and_a_restart(self):
         # A profile override applies to inheritance, but never to an explicit
         # request for the model's own default. Unknown defaults omit the wire
         # control instead of guessing from the catalog's effort order.
@@ -175,6 +95,20 @@ class SessionConfigureTest(unittest.TestCase):
         self.turn()
         self.assertEqual(
             self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+        # `default` survives a model switch and a restart.
+        self.app.patch_session(self.session, {"effort": "default"})
+        self.app.patch_session(self.session, {"model": "third"})
+        self.assertEqual(self.configuration()["effort"], "default")
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
+        )
+        self.app.restart()
+        self.assertEqual(self.configuration()["effort"], "default")
+        self.turn()
+        self.assertNotIn(
+            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
         )
 
     def summary_effort(self, user_text):
@@ -216,78 +150,6 @@ class SessionConfigureTest(unittest.TestCase):
             self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
         )
         self.assertEqual(self.summary_effort("prepare a request"), "medium")
-
-    def test_legacy_null_effort_keeps_omission_after_restart(self):
-        self.app.patch_session(self.session, {"effort": None})
-        self.turn()
-        self.assertNotIn(
-            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
-        )
-        self.app.restart()
-        self.assertIsNone(self.configuration()["effort"])
-        self.turn()
-        self.assertNotIn(
-            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
-        )
-
-    def test_unsupported_inherited_profile_override_leaves_model_unchanged(self):
-        before = self.configuration()
-        rejected = self.model("third")
-        self.assertIn("unsupported", rejected["error"])
-        self.assertEqual(self.configuration(), before)
-
-    def test_model_default_intent_survives_model_switch_and_restart(self):
-        self.app.patch_session(self.session, {"effort": "default"})
-        selected = self.model("third")["ok"]
-        self.assertEqual((selected["model"], selected["effort"]), ("third", "default"))
-        self.turn()
-        self.assertNotIn(
-            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
-        )
-        self.app.restart()
-        self.assertEqual(self.configuration()["effort"], "default")
-        self.turn()
-        self.assertNotIn(
-            "effort", self.provider.requests[-1]["request"].get("reasoning", {})
-        )
-
-    def test_commands_reject_even_unchanged_values_during_a_turn(self):
-        entered, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
-
-        def script(_request):
-            entered.set()
-            release.wait(20)
-            return text("done")
-
-        self.provider.script = script
-        self.app.prompt(self.session, "hold the turn").close()
-        self.assertTrue(entered.wait(10))
-        before, defaults = self.configuration(), self.defaults()
-        try:
-            self.assertEqual(
-                self.model("first")["error"], "model must be nonempty and session idle"
-            )
-            self.assertEqual(
-                self.invoke("effort", "high")["error"],
-                "switching effort requires an idle session",
-            )
-            self.assertEqual(self.configuration(), before)
-            self.assertEqual(self.defaults(), defaults)
-            route = f"/sessions/{self.session}/configuration"
-            with self.app.api(route) as response:
-                json.load(response)
-                etag = response.headers["ETag"]
-            with self.app.api(
-                route,
-                {"model": "first", "effort": before["effort"]},
-                method="PATCH",
-                headers={"If-Match": etag},
-            ) as response:
-                json.load(response)
-        finally:
-            release.set()
-            self.app.idle(self.session)
 
 
 if __name__ == "__main__":

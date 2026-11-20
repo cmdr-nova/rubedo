@@ -1,0 +1,204 @@
+//// A session's model and effort commands, against a provider catalog.
+////
+//// Defects: a command that changes the saved provider defaults instead of
+//// only the session, or keeps a prepared request built for the old model; a
+//// refused model or effort that still changes the configuration; an effort
+//// the new model does not list accepted, including the profile's inherited
+//// one; a busy session accepting a model or effort command, even an
+//// unchanged one; saved intent (`default`, or a legacy null) that a restart
+//// or model switch turns into a different request effort. The commands go
+//// through `command_state`, as the kernel's `commands` binding calls them,
+//// on the in-process harness; the effort each request asks for is read off
+//// the scripted provider. The resolution rules themselves are a property in
+//// runtime/effort_test.
+
+import albedo/history/conversation
+import albedo/observation/context_snapshot
+import albedo/runtime
+import albedo/session
+import albedo/session/command_state
+import albedo/session/session_configuration as config
+import albedo/support/turn_harness as h
+import albedo_file
+import albedo_model as types
+import albedo_property
+import albedo_sdk/command
+import gleam/erlang/process
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+
+fn catalog() -> h.Catalog {
+  h.Catalog(
+    [
+      #("first", [types.Low, types.High]),
+      #("second", [types.Medium, types.High]),
+      #("third", [types.Low, types.Medium]),
+    ],
+    Some("high"),
+  )
+}
+
+fn state(harness: h.Harness, op: command.StateOp) -> Result(String, String) {
+  case command_state.context(harness.id).state(op) {
+    Ok(value) -> Ok(json.to_string(value))
+    Error(error) -> Error(command.state_error_text(error))
+  }
+}
+
+fn select(
+  harness: h.Harness,
+  model: String,
+  effort: Option(String),
+) -> Result(String, String) {
+  state(harness, command.ModelSelect(model, None, effort))
+}
+
+fn configuration(harness: h.Harness) -> config.Configuration {
+  let assert Ok(captured) =
+    conversation.capture(runtime.ledger(harness.host), harness.id)
+  captured.configuration
+}
+
+fn defaults(harness: h.Harness) -> BitArray {
+  let assert Ok(bytes) = albedo_file.read(harness.home <> "/config.json")
+  bytes
+}
+
+fn prepared(harness: h.Harness) -> Bool {
+  let assert Ok(snapshot) = session.prepared_context(harness.session, None)
+  context_snapshot.identity(snapshot) != None
+}
+
+/// Run a turn and return the effort its request asked for.
+fn turn_effort(harness: h.Harness) -> Option(types.Effort) {
+  h.push(harness, [h.text("done")])
+  let _ = h.say(harness, "prepare a request")
+  h.idle(harness, 30_000)
+  let assert Ok(last) = list.last(h.efforts(harness))
+  last
+}
+
+fn patch(harness: h.Harness, effort: Option(Option(String))) -> Nil {
+  let current = configuration(harness)
+  let assert Ok(_) =
+    session.change_configuration(
+      harness.session,
+      config.Version(current.revision, current.family.revision),
+      config.Patch(
+        name: None,
+        provider_profile: None,
+        model: None,
+        effort:,
+        fast: None,
+        cyber_access: None,
+        context_window: None,
+        pinned: None,
+        archived: None,
+        pin_before: None,
+        selection: config.SelectionPatch(None, None, None, None),
+        catalog_revision: None,
+      ),
+      None,
+    )
+  Nil
+}
+
+pub fn commands_change_only_the_session_and_its_prepared_request_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let harness = h.start_with_catalog([], [], catalog())
+  let saved = defaults(harness)
+  assert turn_effort(harness) == Some(types.High)
+  assert prepared(harness)
+  let assert Ok(selected) = select(harness, "second", None)
+  assert string.contains(selected, "\"model\":\"second\"")
+  assert string.contains(selected, "\"effort\":\"inherit\"")
+  assert !prepared(harness)
+  assert defaults(harness) == saved
+  let _ = turn_effort(harness)
+
+  assert state(harness, command.EffortSelect(" LOW "))
+    == Error("unsupported reasoning effort: low; available: medium, high")
+  assert prepared(harness)
+  let assert Ok(changed) = state(harness, command.EffortSelect(" MEDIUM "))
+  assert string.contains(changed, "\"effort\":\"medium\"")
+  assert defaults(harness) == saved
+
+  // A refusal leaves the configuration as it was.
+  let before = configuration(harness)
+  let assert Error(rejected) = select(harness, "third", Some("high"))
+  assert string.contains(rejected, "unsupported reasoning effort")
+  assert configuration(harness) == before
+  let assert Ok(_) = state(harness, command.EffortSelect("high"))
+  let before = configuration(harness)
+  let assert Error(rejected) = select(harness, "third", None)
+  assert string.contains(rejected, "unsupported reasoning effort")
+  assert configuration(harness) == before
+  let assert Ok(_) = select(harness, "third", Some("default"))
+  assert configuration(harness).effort == Some("default")
+  assert configuration(harness).model == "third"
+  assert defaults(harness) == saved
+  h.stop(harness)
+}
+
+/// `default` asks for the model's own default: no effort on the wire, past
+/// the profile's override, across a model switch and a restart. An explicit
+/// level is sent as is, and `inherit` returns to the profile's.
+pub fn saved_intent_survives_a_switch_and_a_restart_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let harness = h.start_with_catalog([], [], catalog())
+  assert turn_effort(harness) == Some(types.High)
+  patch(harness, Some(Some("default")))
+  assert turn_effort(harness) == None
+  patch(harness, Some(Some("low")))
+  assert turn_effort(harness) == Some(types.Low)
+  patch(harness, Some(Some("inherit")))
+  assert turn_effort(harness) == Some(types.High)
+  patch(harness, Some(Some("default")))
+  let assert Ok(_) = select(harness, "third", None)
+  assert configuration(harness).effort == Some("default")
+  assert turn_effort(harness) == None
+  let harness = h.restart(harness)
+  assert configuration(harness).effort == Some("default")
+  assert turn_effort(harness) == None
+  h.stop(harness)
+}
+
+/// A legacy null effort keeps omitting the effort after a restart.
+pub fn a_legacy_null_effort_keeps_omission_after_a_restart_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let harness = h.start_with_catalog([], [], catalog())
+  patch(harness, Some(None))
+  assert turn_effort(harness) == None
+  let harness = h.restart(harness)
+  assert configuration(harness).effort == None
+  assert turn_effort(harness) == None
+  h.stop(harness)
+}
+
+/// While a turn runs, model and effort commands are refused even when they
+/// change nothing, and the configuration and defaults stay as they were.
+pub fn commands_refuse_even_unchanged_values_during_a_turn_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let reached = process.new_subject()
+  let harness =
+    h.start_with_catalog(
+      [h.Reply([], h.Waits(reached, h.text_turn("done")))],
+      [],
+      catalog(),
+    )
+  let _ = h.say(harness, "hold the turn")
+  let assert Ok(release) = process.receive(reached, 20_000)
+  let before = configuration(harness)
+  let saved = defaults(harness)
+  assert select(harness, "first", None)
+    == Error("model must be nonempty and session idle")
+  assert state(harness, command.EffortSelect("high"))
+    == Error("switching effort requires an idle session")
+  assert configuration(harness) == before
+  assert defaults(harness) == saved
+  process.send(release, Nil)
+  h.idle(harness, 30_000)
+  h.stop(harness)
+}

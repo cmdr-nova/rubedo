@@ -24,6 +24,7 @@ import albedo_sdk/history
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/transcript
+import gleam/bit_array
 import gleam/dynamic
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -52,9 +53,13 @@ pub type Ending {
 
 /// What the script server answers and keeps.
 pub opaque type ScriptMessage {
-  Next(request: types.Request, reply: Subject(Option(Reply)))
+  Next(
+    request: types.Request,
+    effort: Option(types.Effort),
+    reply: Subject(Option(Reply)),
+  )
   Push(List(Reply))
-  Requests(reply: Subject(List(types.Request)))
+  Requests(reply: Subject(List(#(types.Request, Option(types.Effort)))))
   NextTitle(request: types.Request, reply: Subject(Option(Reply)))
   PushTitles(List(Reply))
   TitleRequests(reply: Subject(List(types.Request)))
@@ -167,20 +172,20 @@ fn script_server(replies: List(Reply)) -> Subject(ScriptMessage) {
 fn serve(
   inbox: Subject(ScriptMessage),
   replies: List(Reply),
-  requests: List(types.Request),
+  requests: List(#(types.Request, Option(types.Effort))),
   titles: List(Reply),
   asked: List(types.Request),
 ) -> Nil {
   case process.receive_forever(inbox) {
-    Next(request, reply) ->
+    Next(request, effort, reply) ->
       case replies {
         [next, ..rest] -> {
           process.send(reply, Some(next))
-          serve(inbox, rest, [request, ..requests], titles, asked)
+          serve(inbox, rest, [#(request, effort), ..requests], titles, asked)
         }
         [] -> {
           process.send(reply, None)
-          serve(inbox, [], [request, ..requests], titles, asked)
+          serve(inbox, [], [#(request, effort), ..requests], titles, asked)
         }
       }
     Push(more) ->
@@ -209,7 +214,10 @@ fn serve(
   }
 }
 
-fn upstream(script: Subject(ScriptMessage)) -> extension.Upstream {
+fn upstream(
+  script: Subject(ScriptMessage),
+  effort: Option(types.Effort),
+) -> extension.Upstream {
   extension.Upstream(
     endpoint: "scripted",
     protocol: types.Responses,
@@ -223,7 +231,8 @@ fn upstream(script: Subject(ScriptMessage)) -> extension.Upstream {
             Some(reply) -> Some(reply)
             None -> Some(text("Harness title"))
           }
-        False -> process.call(script, 5000, fn(reply) { Next(request, reply) })
+        False ->
+          process.call(script, 5000, fn(reply) { Next(request, effort, reply) })
       }
       case reply {
         None -> Error(types.ConnectionError("the script has no more replies"))
@@ -280,10 +289,33 @@ fn play(
   }
 }
 
-/// The extension that answers model requests for provider `scripted`.
+/// The models a harness's provider offers, each with the reasoning efforts
+/// it lists, and the effort its saved profile asks for. The session starts
+/// on the first model. With no models, the provider offers
+/// `scripted-model` and leaves efforts to the (empty) global catalog.
+pub type Catalog {
+  Catalog(models: List(#(String, List(types.Effort))), effort: Option(String))
+}
+
+/// The extension that answers model requests for provider `scripted`, and
+/// lists `catalog`'s efforts for its models.
 pub fn provider_extension(
   script: Subject(ScriptMessage),
+  catalog: Catalog,
 ) -> extension.Extension {
+  let rules = case catalog.models {
+    [] -> []
+    models -> [
+      extension.ProfileModelPlugin(
+        extension.ProfileModel(
+          efforts: fn(_home, _profile, model) {
+            list.key_find(models, model) |> option.from_result
+          },
+          replay: fn(_, _, _) { Ok(Nil) },
+        ),
+      ),
+    ]
+  }
   extension.Extension(
     "scripted",
     "a scripted model provider for in-process tests",
@@ -293,12 +325,13 @@ pub fn provider_extension(
         provider,
         fn(context) {
           case context.provider == provider {
-            True -> Some(Ok(upstream(script)))
+            True -> Some(Ok(upstream(script, context.effort)))
             False -> None
           }
         },
         None,
       )),
+      ..rules
     ],
     extension.no_initialise,
     tables: [],
@@ -312,6 +345,19 @@ pub fn start(
   replies: List(Reply),
   extensions: List(extension.Extension),
 ) -> Harness {
+  start_with_catalog(replies, extensions, Catalog([], None))
+}
+
+/// `start`, with a provider that offers `catalog`.
+pub fn start_with_catalog(
+  replies: List(Reply),
+  extensions: List(extension.Extension),
+  catalog: Catalog,
+) -> Harness {
+  let model = case catalog.models {
+    [#(first, _), ..] -> first
+    [] -> model
+  }
   let home = temporary_workspace()
   let workspace = temporary_workspace()
   let script = script_server(replies)
@@ -321,17 +367,41 @@ pub fn start(
   host_memory.set_kernel_budget(256 * 1024)
   let _ = make_dir(home <> "/kernels")
   // The session resolves its provider through a saved profile.
+  let profile =
+    json.object([
+      #("extension", json.string("scripted")),
+      #("model", json.string(model)),
+      #("protocol", json.string("responses")),
+      ..case catalog.effort {
+        Some(effort) -> [#("effort", json.string(effort))]
+        None -> []
+      }
+    ])
   let assert Ok(Nil) =
-    albedo_file.write_private(home <> "/config.json", <<
-      "{\"active\":\"scripted\",\"providers\":{\"scripted\":{\"extension\":\"scripted\",\"model\":\"scripted-model\",\"protocol\":\"responses\"}}}":utf8,
-    >>)
+    albedo_file.write_private(
+      home <> "/config.json",
+      bit_array.from_string(
+        json.to_string(
+          json.object([
+            #("active", json.string("scripted")),
+            #("providers", json.object([#("scripted", profile)])),
+          ]),
+        ),
+      ),
+    )
   let assert Ok(host) =
     runtime.start_with_extensions(home <> "/albedo.db", [
-      provider_extension(script),
+      provider_extension(script, catalog),
       ..extensions
     ])
   session_fixture.initialise(host)
   let id = "session-" <> int.to_string(int.random(1_000_000_000))
+  // A new session inherits its profile's effort, as one created over HTTP
+  // does; without a catalog it keeps the legacy omission earlier tests use.
+  let effort = case catalog.models {
+    [] -> None
+    _ -> Some("inherit")
+  }
   let info =
     session_info.Info(
       id,
@@ -342,7 +412,7 @@ pub fn start(
       types.Responses,
       session_info.Idle,
       None,
-      None,
+      effort,
       False,
       None,
     )
@@ -422,7 +492,13 @@ pub fn title_requests(harness: Harness) -> List(types.Request) {
 
 /// Every request the provider was sent, oldest first.
 pub fn requests(harness: Harness) -> List(types.Request) {
-  process.call(harness.script, 5000, Requests)
+  process.call(harness.script, 5000, Requests) |> list.map(fn(sent) { sent.0 })
+}
+
+/// The reasoning effort the runtime resolved for each request, oldest
+/// first: what a provider adapter encodes on the wire.
+pub fn efforts(harness: Harness) -> List(Option(types.Effort)) {
+  process.call(harness.script, 5000, Requests) |> list.map(fn(sent) { sent.1 })
 }
 
 /// Send a person's message, as `PUT /sessions/{id}/inputs/{input}` does.
