@@ -44,7 +44,10 @@ import gleam/result
 import gleam/string
 import sqlight
 
-/// How long a letter waits for its daemon before it bounces (scaled).
+/// How long a letter waits for its daemon before it bounces: a day of wall
+/// clock, compared with the wall-clock time it was queued. It is not a timer,
+/// so a test time scale does not shorten it; a test passes `bounce_expired`
+/// the time it needs instead.
 const bounce_after_ms = 86_400_000
 
 /// How long one collect call waits for a letter before it answers empty.
@@ -422,7 +425,7 @@ pub fn sweep(db: store.Store) -> Nil {
 /// undelivered a day after it was queued. `sweep` passes the clock; a test
 /// passes the time it needs.
 pub fn bounce_expired(db: store.Store, now: Int) -> Nil {
-  let cutoff = now - albedo_clock.delay_ms(bounce_after_ms)
+  let cutoff = now - bounce_after_ms
   let expired =
     store.read(
       db,
