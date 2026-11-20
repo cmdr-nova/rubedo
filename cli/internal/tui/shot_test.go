@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // shotTerminal makes the styles what a catppuccin terminal that reported its
@@ -101,5 +104,42 @@ func TestShotGallery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEveryShotStateFitsItsTerminal draws every registered state at every
+// shot size and checks what a terminal can show: something drawn, no more rows
+// than the terminal has, and no row wider than it. A row past the width wraps
+// and pushes the frame down; a frame taller than the terminal scrolls its top
+// away. The gallery itself stays a manual review tool.
+func TestEveryShotStateFitsItsTerminal(t *testing.T) {
+	for _, screen := range slices.Sorted(maps.Keys(shotScreens)) {
+		for _, state := range shotScreens[screen] {
+			// The folder states settle their picker with real waits for
+			// ticks, so they draw side by side. Other states may swap
+			// package settings while they draw, so they take turns.
+			t.Run(screen+"/"+state.name, func(t *testing.T) {
+				if screen == "folders" {
+					t.Parallel()
+				}
+				for _, size := range shotSizes {
+					view := state.view(size.width, size.height)
+					if view == "" {
+						t.Errorf("drew nothing at %s", size.name)
+						continue
+					}
+					rows := strings.Split(view, "\n")
+					if len(rows) > size.height {
+						t.Errorf("at %s draws %d rows in %d", size.name, len(rows), size.height)
+					}
+					for index, row := range rows {
+						if width := ansi.StringWidth(row); width > size.width {
+							t.Errorf("at %s: row %d is %d cells wide in %d: %q", size.name, index, width, size.width, ansi.Strip(row))
+							break
+						}
+					}
+				}
+			})
+		}
 	}
 }

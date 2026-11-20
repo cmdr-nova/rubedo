@@ -36,10 +36,3 @@ func (ns *Notices) Clear()                    { *ns = nil }
 func (ns Notices) HasError() bool {
 	return slices.ContainsFunc(ns, func(n Notice) bool { return n.Error })
 }
-
-func (ns Notices) ChromeRows() int {
-	if len(ns) == 0 {
-		return 0
-	}
-	return len(ns) + 1
-}

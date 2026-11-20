@@ -64,11 +64,15 @@ func TestTUICdMovesTheSessionThroughThePicker(t *testing.T) {
 	if got := daemonSession(t, id).Workspace; !same(got, filepath.Join(root, "other")) || !same(d.App.Chat.Workspace, got) {
 		t.Fatalf("/cd ../other left the daemon at %q and the chat at %q", got, d.App.Chat.Workspace)
 	}
-	// The chat offers linking the folder it left, as a command to paste.
-	view := d.View()
-	_, offered, ok := strings.Cut(view, "/link add ")
+	// The chat offers linking the folder it left, as a command to paste. A
+	// path wider than the terminal wraps, so read the notice, not the frame.
+	var notices []string
+	for _, notice := range d.App.Chat.Notices {
+		notices = append(notices, notice.Message)
+	}
+	_, offered, ok := strings.Cut(strings.Join(notices, "\n"), "/link add ")
 	if !ok {
-		t.Fatalf("moving did not offer /link add:\n%s", view)
+		t.Fatalf("moving did not offer /link add:\n%s", d.View())
 	}
 	offered = strings.Fields(offered)[0]
 	if !same(offered, filepath.Join(root, "picked")) {

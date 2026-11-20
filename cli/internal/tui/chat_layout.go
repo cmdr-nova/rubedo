@@ -112,7 +112,7 @@ func (m ChatModel) inputRows() int {
 		return 4 + m.effortVisibleRows() // breathing room, title, source, choices, keys
 	}
 	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
-	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth()))
+	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth())) + len(m.editRows(m.chatWidth()))
 }
 
 // chipHeight is the rows the attachment strip takes above the composer.
@@ -148,7 +148,7 @@ func (p pane) View() string {
 }
 
 func (m ChatModel) chromeRows() int {
-	return m.inputRows() + m.Notices.ChromeRows()
+	return m.inputRows() + m.noticeChromeRows()
 }
 
 func (m *ChatModel) syncLayout() {

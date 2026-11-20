@@ -241,7 +241,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		firstRow := 2 + m.Notices.ChromeRows()
+		firstRow := 2 + m.noticeChromeRows()
 		mouse := msg.Mouse()
 		point := func() Point {
 			screen := max(0, min(m.Viewport.Height()-1, mouse.Y-firstRow))
