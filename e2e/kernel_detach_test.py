@@ -87,14 +87,96 @@ class KernelDetachTests(unittest.TestCase):
         return results[-1]
 
     @exclusive
-    def test_variables_survive_graceful_and_crash_restarts(self):
-        first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
+    def test_a_kernel_carries_on_across_restarts_drops_and_sigterm(self):
+        """One kernel, its namespace and its job through every way the daemon
+        lets go of it: graceful and crash restarts, a connection dropped
+        mid-cell, and SIGTERM. Each restart's first request says what carried
+        on, once."""
+        first = self.cell("import os\nsurvivor = 41\nos.getpid()")
+        kernel = first["value"]
+        self.app.restart()
+        self.cells.append("survivor")
+        self.app.prompt(self.session, "run it").close()
+        self.app.idle(self.session)
+        self.assertIn(
+            "The python kernel reattached; its variables and jobs carried on."
+            " Nothing was running.",
+            self.last_prompt(),
+        )
+
+        # A live job keeps the kernel between turns and rides the notice.
+        started = self.cell(
+            "import asyncio\nhold = run('sleep', '120')\n"
+            "await asyncio.sleep(0.3)\nhold.id"
+        )
+        job = started["value"].strip("'\"")
         self.app.restart()
         after_stop = self.cell("survivor += 1\n(survivor, os.getpid())")
-        self.assertEqual(after_stop["value"], f"(42, {first['value']})")
+        self.assertEqual(after_stop["value"], f"(42, {kernel})")
+        prompt = self.last_prompt()
+        self.assertIn("<system-notice>The python kernel reattached", prompt)
+        self.assertIn("Jobs still running: " + job, prompt)
+        self.assertIn("sleep 120", prompt)
+        self.cell("pass")
+        self.assertNotIn("The python kernel reattached", self.last_prompt())
+
         self.app.restart(crash=True)
         after_crash = self.cell("survivor += 1\n(survivor, os.getpid())")
-        self.assertEqual(after_crash["value"], f"(43, {first['value']})")
+        self.assertEqual(after_crash["value"], f"(43, {kernel})")
+
+        # The kernel drops the daemon's connection from its side a second in;
+        # the cell's result still arrives, over no bridge.
+        self.assertEqual(bridges(self.app.home), [], "a local kernel kept a bridge")
+        slept = self.cell(
+            "import socket, sys, threading\n"
+            "link = sys.modules['albedo_cells'].LINK\n"
+            "threading.Timer(1, link.connection.shutdown, [socket.SHUT_RDWR]).start()\n"
+            "threading.Event().wait(3)\nprint('woke')\nos.getpid()"
+        )
+        self.assertEqual(slept["status"], "ok", slept)
+        self.assertEqual(slept["output"].strip(), "woke")
+        self.assertEqual(slept["value"], kernel)
+        self.assertEqual(bridges(self.app.home), [])
+
+        # SIGTERM closes the session's shell command and keeps its kernel:
+        # kernel jobs survive detach, a person's shell command does not.
+        marker = self.app.workspace / "sigterm-shell-pid"
+        command_id = harness.operation_id()
+        with self.app.api(
+            f"/sessions/{self.session}/shell-commands/{command_id}",
+            {"command": "echo $$ > sigterm-shell-pid; exec sleep 120"},
+            method="PUT",
+        ) as response:
+            json.load(response)
+        harness.wait_until(
+            lambda: marker.exists() and marker.read_text().strip(),
+            10,
+            "the shell command did not start",
+        )
+        shell_pid = int(marker.read_text())
+        self.addCleanup(kill, shell_pid)
+        log = self.app.home / "daemon.log"
+        offset = log.stat().st_size
+        pid = self.app.connection["pid"]
+        os.kill(pid, signal.SIGTERM)
+        # The first signal may already have ended the VM.
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+        # The backstop forces a halt after 15 s, with room for scheduling.
+        if not self.app.daemon._gone(timeout=20):
+            self.fail("the daemon outlived SIGTERM")
+        tail = log.read_text(errors="replace")[offset:]
+        drains = [line for line in tail.splitlines() if line.startswith("shutdown: ")]
+        self.assertEqual(len(drains), 1, tail)
+        self.assertNotIn("SIGTERM received - shutting down", tail)
+        # The shell helper finishes group cleanup after its daemon port closes.
+        harness.wait_until(
+            lambda: not alive(shell_pid), 10, "the session shell outlived the drain"
+        )
+        # The daemon is gone already, so restarting only boots the next one.
+        self.app.restart()
+        after = self.cell("survivor += 1\n(survivor, os.getpid())")
+        self.assertEqual(after["value"], f"(44, {kernel})")
         notes = [
             part["text"]
             for entry in self.app.history(self.session)["items"]
@@ -134,51 +216,6 @@ class KernelDetachTests(unittest.TestCase):
         survivor, pid = ast.literal_eval(after["value"])
         self.assertEqual(survivor, 42)
         self.assertNotEqual(pid, kernel)
-
-    @exclusive
-    def test_sigterm_stops_shell_commands_and_preserves_the_kernel(self):
-        """SIGTERM closes the session's shell command and keeps its kernel."""
-        first = self.cell(HOLD + "import os\nsurvivor = 41\nos.getpid()")
-        # Kernel run jobs intentionally survive detach. A human shell command
-        # belongs to the session and must stop when the drain closes it.
-        marker = self.app.workspace / "sigterm-shell-pid"
-        command_id = harness.operation_id()
-        with self.app.api(
-            f"/sessions/{self.session}/shell-commands/{command_id}",
-            {"command": "echo $$ > sigterm-shell-pid; exec sleep 120"},
-            method="PUT",
-        ) as response:
-            json.load(response)
-        harness.wait_until(
-            lambda: marker.exists() and marker.read_text().strip(),
-            10,
-            "the shell command did not start",
-        )
-        shell_pid = int(marker.read_text())
-        self.addCleanup(kill, shell_pid)
-        self.assertTrue(alive(shell_pid))
-        log = self.app.home / "daemon.log"
-        offset = log.stat().st_size
-        pid = self.app.connection["pid"]
-        os.kill(pid, signal.SIGTERM)
-        # The first signal may already have ended the VM.
-        with suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGTERM)
-        # The backstop forces a halt after 15 s, with room for scheduling.
-        if not self.app.daemon._gone(timeout=20):
-            self.fail("the daemon outlived SIGTERM")
-        tail = log.read_text(errors="replace")[offset:]
-        drains = [line for line in tail.splitlines() if line.startswith("shutdown: ")]
-        self.assertEqual(len(drains), 1, tail)
-        self.assertNotIn("SIGTERM received - shutting down", tail)
-        # The shell helper finishes group cleanup after its daemon port closes.
-        harness.wait_until(
-            lambda: not alive(shell_pid), 10, "the session shell outlived the drain"
-        )
-        # The daemon is gone already, so restarting only boots the next one.
-        self.app.restart()
-        after = self.cell("survivor += 1\n(survivor, os.getpid())")
-        self.assertEqual(after["value"], f"(42, {first['value']})")
 
     @exclusive
     def test_a_daemon_booted_on_a_copy_of_the_database_leaves_its_kernels_alone(self):
@@ -350,22 +387,6 @@ class KernelDetachTests(unittest.TestCase):
                 db.execute("SELECT count(*) FROM kernel_orphans").fetchone(), (0,)
             )
 
-    @exclusive
-    def test_a_connection_dropped_mid_cell_still_delivers_the_result(self):
-        first = self.cell(HOLD + "import os\nos.getpid()")
-        self.assertEqual(bridges(self.app.home), [], "a local kernel kept a bridge")
-        # The kernel drops the daemon's connection from its side a second in.
-        slept = self.cell(
-            "import socket, sys, threading\n"
-            "link = sys.modules['albedo_cells'].LINK\n"
-            "threading.Timer(1, link.connection.shutdown, [socket.SHUT_RDWR]).start()\n"
-            "threading.Event().wait(3)\nprint('woke')\nos.getpid()"
-        )
-        self.assertEqual(slept["status"], "ok", slept)
-        self.assertEqual(slept["output"].strip(), "woke")
-        self.assertEqual(slept["value"], first["value"])
-        self.assertEqual(bridges(self.app.home), [])
-
     def test_concurrent_jobs_keep_running_and_deadlines_count_wall_time(self):
         # Legacy admission settings must not throttle new kernels.
         self.app.daemon.env.update(
@@ -405,33 +426,6 @@ class KernelDetachTests(unittest.TestCase):
             item["content"] for item in request["input"] if item.get("role") == "user"
         ][-1]
 
-    def test_a_restart_tells_the_model_what_the_kernel_is_still_running(self):
-        started = self.cell(
-            "import asyncio, os\nj = run('sleep', '120')\n"
-            "await asyncio.sleep(0.3)\n(os.getpid(), j.id)"
-        )
-        kernel, job = (
-            part.strip(" '\"") for part in started["value"].strip("()").split(",")
-        )
-        self.app.restart()
-
-        # The next turn runs on the reattached kernel, and its request says
-        # the kernel carried on and names the job still running, so a live
-        # handle is not mistaken for one the restart killed.
-        self.cells.append("import os\nos.getpid()")
-        self.app.prompt(self.session, "run it").close()
-        self.app.idle(self.session)
-        prompt = self.last_prompt()
-        self.assertIn("<system-notice>The python kernel reattached", prompt)
-        self.assertIn("Jobs still running: " + job, prompt)
-        self.assertIn("sleep 120", prompt)
-        self.assertEqual(self.cell("import os\nos.getpid()")["value"], str(int(kernel)))
-        # The notice rides the first request after the reattach, once.
-        self.cells.append("import os\nos.getpid()")
-        self.app.prompt(self.session, "run it").close()
-        self.app.idle(self.session)
-        self.assertNotIn("The python kernel reattached", self.last_prompt())
-
     def test_a_job_ending_after_a_restart_wakes_its_idle_session(self):
         started = self.cell("j = run('sleep', '4')\nj.id")
         job = started["value"].strip("'\"")
@@ -468,19 +462,6 @@ class KernelDetachTests(unittest.TestCase):
         prompt = self.last_prompt()
         self.assertIn("<system-notice>The python kernel restarted", prompt)
         self.assertIn(f"Jobs stopped by the restart: {handle} (sleep 300)", prompt)
-
-    @exclusive
-    def test_a_restart_tells_the_model_when_nothing_was_running(self):
-        self.cell("survivor = 1")
-        self.app.restart()
-        self.cells.append("survivor")
-        self.app.prompt(self.session, "run it").close()
-        self.app.idle(self.session)
-        self.assertIn(
-            "The python kernel reattached; its variables and jobs carried on."
-            " Nothing was running.",
-            self.last_prompt(),
-        )
 
 
 if __name__ == "__main__":
