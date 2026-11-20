@@ -167,6 +167,7 @@ fn fake_link(ledger: Subject(LedgerMessage)) -> link.Link {
   link.Link(
     persist: fn(_, _, _, _) { Ok(Nil) },
     ack: fn(_) { Nil },
+    number: fn(_) { Ok(Nil) },
     pending: fn() { [] },
     call: fn(id) { process.call(ledger, 1000, fn(reply) { Claim(id, reply) }) },
     reply: fn(id, _, _, _) {

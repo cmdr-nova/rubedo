@@ -39,6 +39,7 @@ pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
     link.Link(
       persist: fn(_, _, _, _) { Ok(Nil) },
       ack: fn(_) { Nil },
+      number: fn(_) { Ok(Nil) },
       pending: fn() { [] },
       call: fn(_) { link.Fresh },
       reply: fn(_, _, _, _) { Ok(Nil) },
@@ -124,6 +125,7 @@ pub fn unconfirmed_cleanup_retains_job_groups_test() -> Nil {
     link.Link(
       persist: fn(_, _, _, _) { Ok(Nil) },
       ack: fn(_) { Nil },
+      number: fn(_) { Ok(Nil) },
       pending: fn() { [] },
       call: fn(_) { link.Fresh },
       reply: fn(_, _, _, _) { Ok(Nil) },

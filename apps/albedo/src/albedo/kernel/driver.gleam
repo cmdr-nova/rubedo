@@ -2301,9 +2301,9 @@ fn hello(greeting: Dynamic, state: State) -> State {
       ),
     )
   let acked = skew(greeting, acknowledged(wire.ack_of(greeting), greeted))
-  // Replies to replayable calls are never saved, so the stored last seq can
-  // lag what the kernel has seen. Numbering on from it would make the
-  // kernel drop the next frames as repeats.
+  // A record an older daemon wrote did not count replies to replayable
+  // calls, so its last seq can lag what the kernel has seen. Numbering on
+  // from it would make the kernel drop the next frames as repeats.
   let state = State(..acked, out: int.max(acked.out, acked.kack))
   case state.stale {
     // Frames written for another protocol mean nothing to this kernel: they
@@ -2690,7 +2690,9 @@ pub fn host_reply(id: String, reply: String, state: State) -> State {
   let frame = wire.encode(wire.Reply(id:, value: reply))
   let persisted = case dict.get(state.calls, id) {
     // Lost with the daemon, it is answered again when the kernel resends.
-    Ok(True) -> Ok(Nil)
+    // Its seq is still recorded: a restarted daemon that numbered its next
+    // frame from below it would have the kernel drop that frame as a repeat.
+    Ok(True) -> link_number(state, seq)
     _ -> link_reply(state, id, seq, frame)
   }
   case persisted {
@@ -3476,6 +3478,10 @@ fn link_persist(
       state.link.persist(seq, frame, undropped(state), cell)
     }),
   )
+}
+
+fn link_number(state: State, seq: Int) -> Result(Nil, String) {
+  persisted(guarded(state, fn() { state.link.number(seq) }))
 }
 
 fn link_reply(

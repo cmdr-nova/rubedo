@@ -188,6 +188,7 @@ fn failing_link(
   link.Link(
     persist: fn(_, _, _, _) { persist },
     ack: fn(_) { Nil },
+    number: fn(_) { Ok(Nil) },
     pending: fn() { [] },
     call: fn(_) { call },
     reply: fn(_, _, _, _) { reply },
@@ -310,4 +311,33 @@ pub fn a_reply_too_deep_for_the_kernel_fails_its_call_test() -> Nil {
       decode.success(#(ok, code))
     })
   Nil
+}
+
+pub fn a_restarted_daemon_numbers_past_an_unsaved_reply_test() -> Nil {
+  // A replayable call's reply is never saved: the kernel resends the call to
+  // a restarted daemon. Its seq must still count, or the restarted daemon
+  // numbers its next frame (the next cell's execute) at a seq the kernel has
+  // already seen, and the kernel drops that cell as a repeat.
+  let #(ledger, record) = recorded()
+  let state =
+    driver.detached(
+      process.self(),
+      link.bind(ledger, record),
+      fn(_, _) { "{\"ok\":true,\"value\":null}" },
+      "k1",
+    )
+  let assert Ok(body) =
+    json.parse(
+      "{\"type\":\"call\",\"id\":\"c1\",\"method\":\"cells.started\",\"args\":{\"id\":\"cell-1\"}}",
+      decode.dynamic,
+    )
+  let handled = driver.handle_frame(kernel_frame.read(body), state)
+  let assert Ok(driver.HostReply("c1", answer)) =
+    process.receive(driver.ticks(process.self()), 2000)
+  let replied = driver.host_reply("c1", answer, handled)
+  assert replied.out == 1
+  link.pending(ledger, record) |> should.equal([])
+  let assert option.Some(restarted) = link.find(ledger, "s")
+  assert restarted.out_seq == 1
+  store.close(ledger)
 }

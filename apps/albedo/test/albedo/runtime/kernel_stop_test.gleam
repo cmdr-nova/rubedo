@@ -58,6 +58,7 @@ fn detached_kernel() -> Pid {
       link.Link(
         persist: fn(_, _, _, _) { Ok(Nil) },
         ack: fn(_) { Nil },
+        number: fn(_) { Ok(Nil) },
         pending: fn() { [] },
         call: fn(_) { link.Fresh },
         reply: fn(_, _, _, _) { Ok(Nil) },

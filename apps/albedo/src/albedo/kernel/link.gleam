@@ -79,6 +79,10 @@ pub type Link {
     persist: fn(Int, String, Int, Option(#(String, String))) ->
       Result(Nil, String),
     ack: fn(Int) -> Nil,
+    /// Records that a frame with this seq went out unsaved, so a restarted
+    /// daemon numbers its next frame past it. The kernel drops a frame whose
+    /// seq it has already seen.
+    number: fn(Int) -> Result(Nil, String),
     pending: fn() -> List(#(Int, String)),
     call: fn(String) -> CallState,
     reply: fn(String, Int, String, Int) -> Result(Nil, String),
@@ -737,6 +741,11 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
       outcome
     },
     ack: fn(upto) { log(ack(storage, record, upto)) },
+    number: fn(seq) {
+      let outcome = number(storage, record, seq)
+      log(outcome)
+      outcome
+    },
     pending: fn() { pending(storage, record) },
     call: fn(id) { call(storage, record, id) },
     reply: fn(id, seq, frame, acked) {
@@ -790,13 +799,7 @@ fn insert(
         (SELECT 1 FROM kernel_records WHERE session=?1 AND kernel=?2)",
     list.append(kernel, [sqlight.int(seq), sqlight.text(frame)]),
   ))
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE kernel_records SET out_seq=max(out_seq,?) WHERE kernel=?",
-      [sqlight.int(seq), sqlight.text(record.kernel)],
-    ),
-  )
+  use _ <- result.try(count_sent(db, record, seq))
   store.run(
     db,
     "DELETE FROM kernel_outbox WHERE session=?1 AND kernel=?2 AND seq IN (
@@ -807,6 +810,32 @@ fn insert(
       WHERE n > ?3 OR (n > 1 AND total > ?4))",
     list.append(kernel, [sqlight.int(outbox_frames), sqlight.int(outbox_bytes)]),
   )
+}
+
+fn count_sent(
+  db: sqlight.Connection,
+  record: Record,
+  seq: Int,
+) -> Result(Nil, String) {
+  store.run(
+    db,
+    "UPDATE kernel_records SET out_seq=max(out_seq,?) WHERE kernel=?",
+    [
+      sqlight.int(seq),
+      sqlight.text(record.kernel),
+    ],
+  )
+}
+
+/// A frame numbered `seq` went out without a saved copy, as the reply to a
+/// replayable call does. The kernel will drop any later frame numbered at or
+/// below it, so the next daemon must number on from here.
+pub fn number(
+  storage: store.Store,
+  record: Record,
+  seq: Int,
+) -> Result(Nil, String) {
+  store.query(storage, fn(db) { count_sent(db, record, seq) })
 }
 
 pub fn persist(

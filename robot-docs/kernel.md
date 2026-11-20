@@ -369,6 +369,14 @@ pending frames. The ledger distinguishes a fresh call, an answered call, and a
 call started by an earlier daemon whose effects are unknown. The latter is not
 evidence that the call had no effect.
 
+The kernel drops a daemon frame whose sequence number it has already seen, so a
+restarted daemon must number on from the last frame the kernel could have
+received. The record keeps that number for every frame sent, including the reply
+to `cells.started`, which is not saved because the kernel resends that call and
+the host answers it again. Do not send a sequenced frame without recording its
+number. A restarted daemon that numbered its next cell's `execute` below it
+would have that cell dropped as a repeat and left running.
+
 The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it
 cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses NaN and
