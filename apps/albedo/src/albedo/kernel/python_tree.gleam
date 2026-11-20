@@ -112,13 +112,22 @@ pub fn fallback_paths() -> Result(#(String, String), Nil) {
 /// until `release` is called for the same run directory. An error when the
 /// tree is gone or the claim cannot be written.
 pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
+  claim_in(good_root(), bridge, run_dir)
+}
+
+/// `claim` against the saved trees under `root`.
+pub fn claim_in(
+  root: String,
+  bridge: String,
+  run_dir: String,
+) -> Result(Nil, String) {
   let tree = dirname(bridge)
   let claimed =
-    albedo_file.with_lock(good_root(), albedo_file.Forever, fn() {
+    albedo_file.with_lock(root, albedo_file.Forever, fn() {
       case albedo_file.is_regular(bridge) {
         False -> Error("the saved python tree " <> tree <> " is gone")
         True -> {
-          let marker = claim_path(run_dir)
+          let marker = claim_path(root, run_dir)
           use _ <- result.try(
             written(ensure_dir(marker), "make " <> dirname(marker))
             |> result.map_error(describe),
@@ -141,16 +150,21 @@ pub fn claim(bridge: String, run_dir: String) -> Result(Nil, String) {
 /// if it made one. Only the daemon's confirmation that the kernel and its
 /// jobs are gone may call this.
 pub fn release(run_dir: String) -> Nil {
-  albedo_file.delete(claim_path(run_dir))
+  release_in(good_root(), run_dir)
 }
 
-fn claim_path(run_dir: String) -> String {
-  join_all(good_root(), [claims_dir, basename(run_dir)])
+/// `release` against the saved trees under `root`.
+pub fn release_in(root: String, run_dir: String) -> Nil {
+  albedo_file.delete(claim_path(root, run_dir))
+}
+
+fn claim_path(root: String, run_dir: String) -> String {
+  join_all(root, [claims_dir, basename(run_dir)])
 }
 
 /// The saved trees that kernels claim.
-fn claimed() -> List(String) {
-  let claims = join(good_root(), claims_dir)
+fn claimed(root: String) -> List(String) {
+  let claims = join(root, claims_dir)
   case file_info.list(claims) {
     Ok(names) ->
       list.filter_map(names, fn(name) {
@@ -183,7 +197,13 @@ pub fn primary(bridge: String) -> Bool {
 pub fn keep(bridge: String, bundle: String) -> Nil {
   case primary(bridge) {
     True -> {
-      process.spawn_unlinked(fn() { save(dirname(bridge), bundle) })
+      process.spawn_unlinked(fn() {
+        case save_in(good_root(), dirname(bridge), bundle) {
+          Ok(Nil) -> Nil
+          Error(reason) ->
+            log.warning("albedo_python: kernel tree save failed: " <> reason)
+        }
+      })
       Nil
     }
     False -> Nil
@@ -261,8 +281,15 @@ type Saved {
   Failed(String)
 }
 
-fn save(directory: String, bundle: String) -> Nil {
-  let root = good_root()
+/// Save the tree at `directory`, whose bundle digest is `bundle`, under
+/// `root`, name it the newest, and prune: the saved trees besides it and the
+/// claimed ones are cut to the newest four. A tree edited while it was
+/// copied is not saved, and is no error.
+pub fn save_in(
+  root: String,
+  directory: String,
+  bundle: String,
+) -> Result(Nil, String) {
   let saved = {
     use _ <- result.try(store(root, directory, bundle))
     let next = join(root, ".good-" <> unique())
@@ -277,9 +304,8 @@ fn save(directory: String, bundle: String) -> Nil {
     prune(root, bundle)
   }
   case saved {
-    Ok(Nil) | Error(Changed) -> Nil
-    Error(Failed(reason)) ->
-      log.warning("albedo_python: kernel tree save failed: " <> reason)
+    Ok(Nil) | Error(Changed) -> Ok(Nil)
+    Error(Failed(reason)) -> Error(reason)
   }
 }
 
@@ -380,7 +406,7 @@ fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
       )
     }),
   )
-  let claimed = claimed()
+  let claimed = claimed(root)
   names
   |> list.filter(fn(name) {
     scalars.length(name) == 64
