@@ -270,13 +270,16 @@ applications.
 
 The daemon captures its identity once before moving code paths into
 `code-cache`, including an unknown identity if hashing fails. It keeps that boot
-identity for its lifetime. Standbys accept only the versioned seal and retain
-their captured identity through handover. The CLI uses the same seal validation
-and recipe. Older running daemons still report their old root-only digest, so an
-updated CLI sees a difference and uses the existing restart confirmation. This
-does not change service ownership, ACP attachment, nonterminal attachment, or
-restart recovery. Restart interrupts active work and preserves saved sessions
-through the existing recovery flow.
+identity for its lifetime. It removes `code-cache` as the last step before it
+halts, so the shutdown can still load any module it booted with after a package
+upgrade deleted the install, and it halts however the steps before it end.
+Standbys accept only the versioned seal and retain their captured identity
+through handover. The CLI uses the same seal validation and recipe. Older
+running daemons still report their old root-only digest, so an updated CLI sees
+a difference and uses the existing restart confirmation. This does not change
+service ownership, ACP attachment, nonterminal attachment, or restart recovery.
+Restart interrupts active work and preserves saved sessions through the existing
+recovery flow.
 
 ## Client development
 

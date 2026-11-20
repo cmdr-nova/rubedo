@@ -260,24 +260,33 @@ pub fn watch_parent(parent: String) -> Nil {
 /// `cpu_sup` is stopped first, which tells its port program to quit.
 /// Otherwise the program reports the VM's disappearance into the log.
 pub fn shutdown() -> Nil {
-  // Built before the snapshot goes: a module first loaded after cleanup
-  // would have no code path left to load from.
-  let supervisor = atom.create("os_mon_sup")
-  let child = atom.create("cpu_sup")
-  let handler_id = std_handler()
-  boot_code.cleanup()
-  let _ = albedo_protect.attempt(fn() { terminate_child(supervisor, child) })
-  list.each(handler_config(), fn(handler) {
-    case decode.run(handler, handler_id) {
-      Ok(id) -> {
-        let _ = filesync(id)
-        Nil
-      }
-      Error(_) -> Nil
-    }
-  })
-  standby_handover.flush()
-  halt(0)
+  // The code snapshot goes last, just before the halt: a module first loaded
+  // after it, such as the formatter a caught crash is described with, has
+  // nowhere left to load from once a package upgrade deleted the install.
+  // And the VM halts however the steps before it end.
+  albedo_protect.finally(
+    run: fn() {
+      let _ =
+        albedo_protect.attempt(fn() {
+          terminate_child(atom.create("os_mon_sup"), atom.create("cpu_sup"))
+        })
+      let handler_id = std_handler()
+      list.each(handler_config(), fn(handler) {
+        case decode.run(handler, handler_id) {
+          Ok(id) -> {
+            let _ = filesync(id)
+            Nil
+          }
+          Error(_) -> Nil
+        }
+      })
+      standby_handover.flush()
+    },
+    after: fn() {
+      boot_code.cleanup()
+      halt(0)
+    },
+  )
 }
 
 /// The id of a `logger_std_h` handler configuration.

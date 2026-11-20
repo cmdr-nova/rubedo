@@ -869,6 +869,11 @@ class DaemonTest(unittest.TestCase):
                 "warning",
                 [n["kind"] for n in notices if n["id"].startswith("runtime-removed-")],
             )
+            # It still stops on its own, and takes its copy of the code with
+            # it: the halt once needed an OTP module only the copy still had,
+            # after the copy was already deleted.
+            self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
+            self.assertFalse((app.home / "code-cache").exists())
 
     @exclusive
     def test_an_ordinary_text_turn_leaves_the_acp_modules_unloaded(self):
