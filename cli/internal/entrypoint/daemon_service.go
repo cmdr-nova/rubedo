@@ -228,6 +228,11 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	}
 	observation := view.Observation
 	installationClass := view.Class
+	// A removal that could not reload left the old definition loaded.
+	removed := view.Unit.RemovedButLoaded(observation)
+	if removed {
+		installationClass = localdaemon.UnloadedService
+	}
 	loadedDrift := observation.LoadedDefinition.Executable != "" && !localdaemon.SameServiceDefinition(observation.Definition, observation.LoadedDefinition)
 	if observation.File == loginservice.OwnedFile && observation.Problem == "" && (observation.Properties["NeedDaemonReload"] == "yes" || loadedDrift) {
 		loaded := observation
@@ -319,7 +324,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	if class != localdaemon.ManagedService && class != localdaemon.ServiceIdle && class != localdaemon.StandaloneBeside {
 		return fail(errors.New("service state changed during installation; inspect with albedo daemon status"))
 	}
-	newInstallation := view.Class == localdaemon.NoService || view.Class == localdaemon.UnloadedService
+	newInstallation := view.Class == localdaemon.NoService || view.Class == localdaemon.UnloadedService || removed
 	running := reloaded.Discovery.Kind == localdaemon.Running
 	if !running && newInstallation {
 		attemptedStartOrEnable = true
@@ -379,6 +384,13 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	}
 	if view.Class == localdaemon.NoService {
 		return "no daemon service is installed", nil
+	}
+	if view.Unit.RemovedButLoaded(view.Observation) {
+		// An earlier uninstall removed the file but could not reload.
+		if err = view.Unit.Reload(ctx); err != nil {
+			return "", fmt.Errorf("service file already removed but reload failed: %w", err)
+		}
+		return "removed daemon service; kernels are kept and the next albedo starts standalone", nil
 	}
 	if view.Class != localdaemon.ManagedService && view.Class != localdaemon.ServiceIdle && view.Class != localdaemon.StandaloneBeside && view.Class != localdaemon.UnloadedService {
 		return "", view.MutationError()

@@ -129,6 +129,11 @@ enable, the installer may restore its unchanged file if the original process is
 unchanged and no job appeared. After either attempt, it leaves configuration in
 place and reports what it could observe.
 
+An uninstall that removed the file but whose reload failed leaves the old
+definition loaded with no process. Running `albedo daemon uninstall` again
+finishes the removal with a reload, and `albedo daemon install` treats the home
+as a first installation.
+
 ### macOS agents installed by the CLI
 
 On macOS, `install` creates one LaunchAgent per Albedo home. It requires an

@@ -378,6 +378,17 @@ func (s DaemonUnit) loadedContract(observation Observation) (Definition, string)
 	return loaded, ""
 }
 
+// RemovedButLoaded reports this CLI's unit whose file is gone while the
+// manager still holds the definition it loaded from that file, disabled and
+// with no process or job, as an uninstall whose daemon-reload failed leaves
+// it. Only a daemon-reload remains to finish the removal, and a new file may
+// replace it. A unit still enabled lost its file some other way; without the
+// file its enablement cannot be undone, so it stays unsupported.
+func (s DaemonUnit) RemovedButLoaded(observation Observation) bool {
+	p := observation.Properties
+	return !s.declarative && observation.File == AbsentFile && observation.Problem == "" && p["LoadState"] == "loaded" && p["FragmentPath"] == s.path && p["MainPID"] == "0" && p["Job"] == "" && p["UnitFileState"] != "enabled"
+}
+
 var ErrServiceFileNotOwned = errors.New("service file is not owned by albedo")
 
 func (observation Observation) FileOwnershipError() error {
