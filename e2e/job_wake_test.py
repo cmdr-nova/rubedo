@@ -1,4 +1,5 @@
-"""Unread background job results wake idle sessions once, even across idle reaping."""
+"""Unread background job results wake idle sessions once, even across idle
+reaping and a daemon restart."""
 
 import json
 import os
@@ -97,6 +98,15 @@ class JobWakeCase(unittest.TestCase):
     def users(self):
         return [latest_user(record["request"]) for record in self.provider.requests]
 
+    def wake_requests(self):
+        return [user for user in self.users() if "background job finished" in user]
+
+    def job_api(self, session, tail, **query):
+        path = f"/extensions/run/sessions/{session}/jobs/{tail}"
+        if query:
+            path += "?" + urllib.parse.urlencode(query)
+        return json.loads(self.app.api(path).read())
+
 
 class JobWakeTests(JobWakeCase):
     def test_an_unread_job_wakes_an_idle_session_once(self):
@@ -166,9 +176,6 @@ class JobWakeTests(JobWakeCase):
         self.assertEqual(self.queue(session)["items"], [])
         time.sleep(2.5)
         self.assertEqual(len(self.wake_requests()), 2, self.users())
-
-    def wake_requests(self):
-        return [user for user in self.users() if "background job finished" in user]
 
     def check_running(self, session):
         kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
@@ -287,19 +294,13 @@ class JobWakeTests(JobWakeCase):
             self.app.api(f"/extensions/run/sessions/{session}/jobs").read()
         )
 
-    def job_api(self, session, tail, **query):
-        path = f"/extensions/run/sessions/{session}/jobs/{tail}"
-        if query:
-            path += "?" + urllib.parse.urlencode(query)
-        return json.loads(self.app.api(path).read())
-
 
 # exclusive: changes daemon idle sweep timing
 @exclusive
 class IdleSweepTests(JobWakeCase):
     idle_seconds = IDLE_SECONDS
 
-    def test_live_job_survives_idle_kernel_sweep(self):
+    def test_live_job_survives_idle_kernel_sweep_and_restart(self):
         session = self.app.session()
         self.app.prompt(session, "start a slow job, detached").close()
         self.app.idle(session)
@@ -309,3 +310,20 @@ class IdleSweepTests(JobWakeCase):
         self.app.idle(session)
         self.assertEqual(len(self.users()), 3)
         self.assertIn("background job finished", self.users()[2])
+
+        # A job that ends after a restart still wakes its session: the restart
+        # leaves the session idle and unloaded, and only its kernel comes back.
+        self.job_gate = self.app.workspace / "job-release-restart"
+        os.mkfifo(self.job_gate)
+        self.app.prompt(session, "start a slow job").close()
+        self.app.idle(session)
+        job = next(
+            item["id"]
+            for item in self.job_api(session, "recent")["items"]
+            if item["state"] == "running"
+        )
+        self.app.restart()
+        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: len(self.wake_requests()) >= 2)
+        self.app.idle(session)
+        self.assertIn(job, self.wake_requests()[-1])
