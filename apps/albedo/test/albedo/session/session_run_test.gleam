@@ -345,63 +345,30 @@ fn call(
   }
 }
 
-/// qcheck draws a seed and a length; a linear congruential generator
-/// expands them so every call meets every behaviour.
+/// One to ten steps, every call meeting every behaviour
+/// (`albedo_property.sequence`).
 fn steps() -> qcheck.Generator(List(Step)) {
-  use #(seed, length) <- qcheck.map(qcheck.tuple2(
-    qcheck.bounded_int(0, 1_000_000),
-    qcheck.bounded_int(1, 10),
-  ))
-  expand(seed, length, [])
-}
-
-fn expand(seed: Int, left: Int, steps: List(Step)) -> List(Step) {
-  case left {
-    0 -> list.reverse(steps)
-    _ -> {
-      let #(a, seed) = roll(seed, 12)
-      let #(b, seed) = roll(seed, 7)
-      let step = case a {
-        0 -> Raise
-        _ -> {
-          let assert Ok(call) =
-            list.drop(
-              [
-                CallPublish,
-                CallPublish,
-                CallProgress,
-                CallRunning,
-                CallCommit,
-                CallDrain,
-              ],
-              a % 6,
-            )
-            |> list.first
-          let assert Ok(behaviour) =
-            list.drop(
-              [
-                Answer(True),
-                Answer(False),
-                Stall,
-                Die,
-                AckThenStop,
-                AckLate,
-                RaiseThenAnswer,
-              ],
-              b,
-            )
-            |> list.first
-          Send(call, behaviour)
-        }
-      }
-      expand(seed, left - 1, [step, ..steps])
-    }
-  }
-}
-
-fn roll(seed: Int, n: Int) -> #(Int, Int) {
-  let seed = { seed * 1_103_515_245 + 12_345 } % 2_147_483_648
-  #({ seed / 65_536 } % n, seed)
+  let call =
+    qcheck.from_weighted_generators(#(3, qcheck.return(CallPublish)), [
+      #(2, qcheck.return(CallProgress)),
+      #(2, qcheck.return(CallRunning)),
+      #(2, qcheck.return(CallCommit)),
+      #(2, qcheck.return(CallDrain)),
+    ])
+  let behaviour =
+    qcheck.from_generators(qcheck.return(Answer(True)), [
+      qcheck.return(Answer(False)),
+      qcheck.return(Stall),
+      qcheck.return(Die),
+      qcheck.return(AckThenStop),
+      qcheck.return(AckLate),
+      qcheck.return(RaiseThenAnswer),
+    ])
+  albedo_property.sequence(
+    [#(1, qcheck.return(Raise)), #(11, qcheck.map2(call, behaviour, Send))],
+    1,
+    10,
+  )
 }
 
 /// Each call's outcome follows the documented policy, and the owner

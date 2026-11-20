@@ -89,76 +89,38 @@ type Model {
   )
 }
 
-/// qcheck's choice among generators leans on its size parameter, which
-/// kept generated histories to a few ops and states. So qcheck draws a seed
-/// and a length, and a linear congruential generator expands them: every op
-/// is drawn in proportion to its weight. Shrinking shortens the history.
+/// Histories of three to fourteen operations, each drawn in proportion to
+/// its weight (`albedo_property.sequence`). Shrinking shortens the history.
 fn ops() -> Generator(List(Op)) {
-  use #(seed, length) <- qcheck.map(qcheck.tuple2(
-    qcheck.bounded_int(0, 1_000_000),
-    qcheck.bounded_int(3, 14),
-  ))
-  expand(seed, length, [])
-}
-
-fn expand(seed: Int, left: Int, ops: List(Op)) -> List(Op) {
-  case left {
-    0 -> list.reverse(ops)
-    _ -> {
-      let #(op, seed) = draw(seed)
-      expand(seed, left - 1, [op, ..ops])
-    }
-  }
-}
-
-fn next(seed: Int) -> Int {
-  { seed * 1_103_515_245 + 12_345 } % 2_147_483_648
-}
-
-/// A value below `n` and the next seed.
-fn roll(seed: Int, n: Int) -> #(Int, Int) {
-  let seed = next(seed)
-  #({ seed / 65_536 } % n, seed)
-}
-
-fn pick(choices: List(#(Int, a)), roll: Int) -> a {
-  case choices {
-    [#(weight, value), ..rest] ->
-      case roll < weight || rest == [] {
-        True -> value
-        False -> pick(rest, roll - weight)
-      }
-    [] -> panic as "no choices"
-  }
-}
-
-fn weighted(seed: Int, choices: List(#(Int, a))) -> #(a, Int) {
-  let total = list.fold(choices, 0, fn(sum, choice) { sum + choice.0 })
-  let #(value, seed) = roll(seed, total)
-  #(pick(choices, value), seed)
-}
-
-fn draw(seed: Int) -> #(Op, Int) {
-  let #(reply, seed) = weighted(seed, [#(2, Named), #(1, Fails), #(3, Held)])
-  let #(n, seed) = roll(seed, 3)
-  let #(make, seed) =
-    weighted(seed, [
-      #(4, fn() { Human(reply) }),
-      #(1, fn() { Note }),
-      #(2, fn() {
-        Person(case n {
-          2 -> None
-          n -> Some(n)
-        })
-      }),
-      #(2, fn() { ModelRename(n % 2) }),
-      #(2, fn() { Regenerate(reply) }),
-      #(3, fn() { Release }),
-      #(1, fn() { Interrupt }),
-      #(2, fn() { Restart(reply) }),
-      #(1, fn() { Archive(n == 0) }),
+  let reply =
+    qcheck.from_weighted_generators(#(2, qcheck.return(Named)), [
+      #(1, qcheck.return(Fails)),
+      #(3, qcheck.return(Held)),
     ])
-  #(make(), seed)
+  let n = qcheck.bounded_int(0, 2)
+  albedo_property.sequence(
+    [
+      #(4, qcheck.map(reply, Human)),
+      #(1, qcheck.return(Note)),
+      #(
+        2,
+        qcheck.map(n, fn(n) {
+          Person(case n {
+            2 -> None
+            n -> Some(n)
+          })
+        }),
+      ),
+      #(2, qcheck.map(n, fn(n) { ModelRename(n % 2) })),
+      #(2, qcheck.map(reply, Regenerate)),
+      #(3, qcheck.return(Release)),
+      #(1, qcheck.return(Interrupt)),
+      #(2, qcheck.map(reply, Restart)),
+      #(1, qcheck.map(n, fn(n) { Archive(n == 0) })),
+    ],
+    3,
+    14,
+  )
 }
 
 fn person_name(n: Int) -> String {

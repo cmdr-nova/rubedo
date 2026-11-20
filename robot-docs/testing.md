@@ -67,7 +67,10 @@ The libraries are the ones the project allows. Do not add another.
   `ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`. A property or model that
   outlasts eunit's default limit returns `albedo_property.within(seconds, body)`
   from a function named `..._test_`, rather than building eunit's timeout tuple
-  itself.
+  itself. Draw operation histories for a model with
+  `albedo_property.sequence(choices, min, max)`, not `qcheck.generic_list` over
+  `qcheck.from_weighted_generators`: qcheck chains each case's seed into the
+  next, so a gate budget sees fewer histories and fewer operation values.
 - Python: import [test/hypothesis_profiles.py](../test/hypothesis_profiles.py)
   before using Hypothesis. It loads the `gate` profile, derandomized with no
   example database, or the `discovery` profile, with its example database under

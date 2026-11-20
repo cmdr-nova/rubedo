@@ -5,6 +5,8 @@ import albedo_property.{Budget}
 import albedo_protect
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/process
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleeunit
@@ -40,4 +42,76 @@ pub fn a_failure_still_fails_with_the_seed_and_shrunk_value_test() -> Nil {
   )
   // qcheck shrinks the counterexample to the boundary.
   assert string.contains(report, "10")
+}
+
+type Op {
+  Op(Int)
+}
+
+/// Histories follow the weights, and within a gate-sized budget every
+/// choice draws every value its own generator offers. qcheck's
+/// `generic_list` over `from_weighted_generators` chains each case's seed
+/// into the next, so 60 cases of this shape reached 25 of the 32 values.
+pub fn sequences_follow_the_weights_and_vary_test() -> Nil {
+  let weights = [2, 3, 1, 2, 3, 1, 2, 3]
+  let generator =
+    albedo_property.sequence(
+      list.index_map(weights, fn(weight, k) {
+        #(
+          weight,
+          qcheck.map(qcheck.bounded_int(0, 3), fn(n) { Op(k * 10 + n) }),
+        )
+      }),
+      3,
+      14,
+    )
+  let me = process.new_subject()
+  albedo_property.run(60, generator, fn(history) { process.send(me, history) })
+  let histories = drain(me, [])
+  let ops = list.flatten(histories)
+  assert list.length(list.unique(ops)) == 32
+  assert list.all(histories, fn(h) {
+    list.length(h) >= 3 && list.length(h) <= 14
+  })
+  let total = list.length(ops)
+  list.index_map(weights, fn(weight, k) {
+    let drawn = list.count(ops, fn(op) { op_kind(op) == k })
+    let expected = total * weight / 17
+    assert drawn * 100 >= expected * 60 && drawn * 100 <= expected * 140
+  })
+  Nil
+}
+
+fn op_kind(op: Op) -> Int {
+  let Op(n) = op
+  n / 10
+}
+
+fn drain(
+  inbox: process.Subject(List(Op)),
+  drawn: List(List(Op)),
+) -> List(List(Op)) {
+  case process.receive(inbox, 0) {
+    Ok(history) -> drain(inbox, [history, ..drawn])
+    Error(Nil) -> list.reverse(drawn)
+  }
+}
+
+/// A failing history shrinks to a short one that still fails.
+pub fn sequences_shrink_by_length_test() -> Nil {
+  let generator =
+    albedo_property.sequence(
+      [#(1, qcheck.return(Op(0))), #(1, qcheck.return(Op(1)))],
+      0,
+      30,
+    )
+  let assert Error(crash) =
+    albedo_protect.rescue(fn() {
+      albedo_property.run(200, generator, fn(ops) {
+        assert list.count(ops, fn(op) { op == Op(1) }) < 3
+      })
+    })
+  let assert Ok(report) =
+    decode.run(crash.reason, decode.at([atom.create("message")], decode.string))
+  assert string.contains(report, "Op(1), Op(1)")
 }

@@ -14,6 +14,7 @@ import albedo_protect
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import qcheck
@@ -104,4 +105,75 @@ pub type Timed =
 /// ```
 pub fn within(seconds: Int, body: fn() -> Nil) -> Timed {
   #(atom.create("timeout"), seconds, body)
+}
+
+/// Operation histories of `min` to `max` operations, each drawn from
+/// `choices` in proportion to its weight, for model-based properties.
+///
+/// `qcheck.generic_list` over `qcheck.from_weighted_generators` builds each
+/// case from the seed the previous one left, so consecutive cases repeat
+/// one history with an operation added, and the drawn mix drifts from the
+/// weights: a gate budget of a few dozen cases then sees a few histories.
+/// Here qcheck draws only a length and a seed; the operations are expanded
+/// from the seed with a generator of their own, each from its choice's
+/// generator. Shrinking shortens the history and keeps its prefix; the
+/// operations themselves do not shrink.
+pub fn sequence(
+  choices: List(#(Int, qcheck.Generator(a))),
+  min: Int,
+  max: Int,
+) -> qcheck.Generator(List(a)) {
+  let total = list.fold(choices, 0, fn(sum, choice) { sum + choice.0 })
+  let assert True = total > 0 && min >= 0 && max >= min
+    as "sequence needs a positive total weight and 0 <= min <= max"
+  use #(length, seed) <- qcheck.map(qcheck.tuple2(
+    qcheck.bounded_int(min, max),
+    qcheck.bounded_int(0, 2_147_483_646),
+  ))
+  expand(choices, total, length, mix(seed), [])
+}
+
+fn expand(
+  choices: List(#(Int, qcheck.Generator(a))),
+  total: Int,
+  left: Int,
+  state: Int,
+  drawn: List(a),
+) -> List(a) {
+  case left {
+    0 -> list.reverse(drawn)
+    _ -> {
+      let state = step(state)
+      let pick = { state / 65_536 } % total
+      let state = step(state)
+      let assert #([value, ..], _) =
+        qcheck.generate(chosen(choices, pick), 1, qcheck.seed(state / 65_536))
+      expand(choices, total, left - 1, state, [value, ..drawn])
+    }
+  }
+}
+
+fn chosen(
+  choices: List(#(Int, qcheck.Generator(a))),
+  pick: Int,
+) -> qcheck.Generator(a) {
+  case choices {
+    [#(weight, generator), ..rest] ->
+      case pick < weight || rest == [] {
+        True -> generator
+        False -> chosen(rest, pick - weight)
+      }
+    [] -> panic as "sequence needs at least one choice"
+  }
+}
+
+/// A 64-bit linear congruential step (Knuth's MMIX constants).
+fn step(state: Int) -> Int {
+  { state * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407 }
+  % 18_446_744_073_709_551_616
+}
+
+/// Spread a small seed over the state so nearby seeds diverge at once.
+fn mix(seed: Int) -> Int {
+  step(step(seed + 0x9E37_79B9))
 }
