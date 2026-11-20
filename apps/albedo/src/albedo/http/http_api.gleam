@@ -145,18 +145,29 @@ pub fn read_chunked(
 ) -> Result(Body, mist.ReadError) {
   case body_source(connection) {
     Error(Nil) -> Error(mist.MalformedBody)
-    Ok(#(buffered, receive)) -> {
-      let source = Source(receive, albedo_clock.monotonic_ms() + 15_000)
-      case chunks(source, buffered, limit, []) {
+    Ok(#(buffered, receive)) ->
+      case decode_chunked(buffered, receive, limit) {
         Ok(#(body, rest)) -> Ok(Body(body, rest != <<>>))
         Error(Malformed) -> Error(mist.MalformedBody)
         Error(TooLarge) -> Error(mist.ExcessBody)
       }
-    }
   }
 }
 
-type ChunkError {
+/// Decode a chunked body of at most `limit` bytes from the bytes already
+/// `buffered` and then `receive(amount, timeout_ms)`, within 15 seconds.
+/// Answers the body and the bytes that followed its trailers. `read_chunked`
+/// is the only production caller; tests feed it wire bytes directly.
+pub fn decode_chunked(
+  buffered: BitArray,
+  receive: fn(Int, Int) -> Result(BitArray, Dynamic),
+  limit: Int,
+) -> Result(#(BitArray, BitArray), ChunkError) {
+  let source = Source(receive, albedo_clock.monotonic_ms() + 15_000)
+  chunks(source, buffered, limit, [])
+}
+
+pub type ChunkError {
   TooLarge
   Malformed
 }
