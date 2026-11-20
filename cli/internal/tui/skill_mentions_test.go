@@ -23,6 +23,10 @@ func TestSkillMentionAtFollowsTheDaemonsProseRules(t *testing.T) {
 		{name: "fence not closed by an indented run", input: "```\n    ```\n$re"},
 		{name: "indented run opens no fence", input: "    ~~~\n    code\n\n$re", want: true},
 		{name: "indented code", input: "    $re"},
+		// The daemon reads the last line as ```$re, a fence line with text
+		// after the run, which does not close the fence.
+		{name: "a run before the mention closes no fence", input: "```\n```$re"},
+		{name: "a run before the mention opens a fence", input: "```$re"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

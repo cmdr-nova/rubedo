@@ -56,7 +56,8 @@ func skillMentionProse(prefix string) bool {
 	fence := ""
 	ticks := 0
 	indented := false
-	for line := range strings.SplitSeq(prefix, "\n") {
+	lines := strings.Split(prefix, "\n")
+	for index, line := range lines {
 		content := strings.TrimLeft(line, " ")
 		indented = len(line)-len(content) >= 4 || strings.HasPrefix(content, "\t")
 		marks, info := "", ""
@@ -64,7 +65,9 @@ func skillMentionProse(prefix string) bool {
 			marks, info = fenceMarker(content)
 		}
 		if fence != "" {
-			if strings.HasPrefix(marks, fence[:1]) && len(marks) >= len(fence) && info == "" {
+			// The mention follows on the last line, so the daemon reads that
+			// run with text after it: not a closing fence.
+			if strings.HasPrefix(marks, fence[:1]) && len(marks) >= len(fence) && info == "" && index < len(lines)-1 {
 				fence = ""
 			}
 			continue

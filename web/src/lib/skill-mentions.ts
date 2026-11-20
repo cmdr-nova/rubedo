@@ -31,12 +31,21 @@ function prose(prefix: string): boolean {
   let fence = '';
   let ticks = 0;
   let indented = false;
-  for (const line of prefix.split('\n')) {
+  const lines = prefix.split('\n');
+  for (const [index, line] of lines.entries()) {
     const content = line.replace(/^ +/, '');
     indented = line.length - content.length >= 4 || content.startsWith('\t');
     const [marks, info] = indented ? ['', ''] : fenceMarker(content);
     if (fence) {
-      if (marks[0] === fence[0] && marks.length >= fence.length && !info)
+      // The mention follows on the last line, so the daemon reads that run
+      // with text after it: not a closing fence.
+      const last = index === lines.length - 1;
+      if (
+        marks[0] === fence[0] &&
+        marks.length >= fence.length &&
+        !info &&
+        !last
+      )
         fence = '';
       continue;
     }
