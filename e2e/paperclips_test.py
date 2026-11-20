@@ -4,7 +4,12 @@ reach the model — with a reply recorded on the vent and delivered to the
 session that filed it.
 
 Each scenario has an isolated daemon because the model's bounded global
-listing has no page cursor. Sessions within a scenario still share one ledger."""
+listing has no page cursor. Sessions within a scenario still share one ledger.
+
+What the ledger keeps (refused vents, titles, a model's resolution against
+the user's own decision, stale edits, ids, order) is checked over generated
+operation sequences in apps/albedo/test/albedo/composition/paperclips_test.gleam,
+as are the tool's refusals of an unknown topic or an empty message."""
 
 import ast
 import json
@@ -41,23 +46,6 @@ RESOLVE = (
     "        print('resolved:', v['status'], v['resolution'])\n"
     "    except Exception as error:\n"
     "        print('refused:', error)"
-)
-
-TITLELESS = (
-    "v = await vent('bug', 'wires crossed somewhere deep in the stack')\nprint(v['id'])"
-)
-
-REJECTED = (
-    "try:\n"
-    "    await vent('nonsense', 'no such topic')\n"
-    "except Exception as error:\n"
-    "    print('rejected:', error)\n"
-    "try:\n"
-    "    await vent('bug', '   ')\n"
-    "except Exception as error:\n"
-    "    print('rejected:', error)\n"
-    "print([v['id'] for v in await vents()"
-    " if v['message'] in ('no such topic', '   ')])"
 )
 
 
@@ -405,36 +393,3 @@ class PaperclipsTests(unittest.TestCase):
             finally:
                 if vent_id is not None:
                     self.remove_vents(app, session, [vent_id])
-
-    def test_a_titleless_vent_takes_its_title_from_the_message(self):
-        provider = scripting([TITLELESS])
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            vent_id = None
-            try:
-                app.prompt(session, "vent").close()
-                app.idle(session)
-                vent_id = filed_id(app, session)
-                row = vent_row(paperclips_page(app), vent_id)
-                self.assertEqual(
-                    row["title"], "wires crossed somewhere deep in the stack"
-                )
-                self.assertIn("wires crossed", row["message"])
-            finally:
-                if vent_id is not None:
-                    self.remove_vents(app, session, [vent_id])
-
-    def test_a_vent_needs_a_known_topic_and_a_message(self):
-        provider = scripting([REJECTED])
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            app.prompt(session, "vent something").close()
-            app.idle(session)
-            results = python_results(app, session)
-            self.assertEqual(results[0]["status"], "ok", results[0])
-            # both attempts were rejected — the whitespace message included
-            self.assertEqual(results[0]["output"].count("rejected:"), 2)
-            # and neither left a vent in the global ledger
-            self.assertTrue(results[0]["output"].strip().endswith("[]"))
