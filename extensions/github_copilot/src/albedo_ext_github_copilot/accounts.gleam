@@ -229,10 +229,7 @@ pub fn discovery(
 }
 
 pub fn expire(access: Access) -> Nil {
-  memo.remove(
-    sessions(),
-    fingerprint(github_token(credentials.value(access.account))),
-  )
+  forget(github_token(credentials.value(access.account)))
 }
 
 pub fn mark(
@@ -450,6 +447,15 @@ fn sessions() -> memo.Memo(Session) {
 }
 
 fn token(github: String) -> Result(Session, String) {
+  token_with(github, mint)
+}
+
+/// The Copilot session for `github`: the minted one while it lasts, else one
+/// `mint` makes, which also caches it until it expires.
+pub fn token_with(
+  github: String,
+  mint: fn(String) -> Result(Session, String),
+) -> Result(Session, String) {
   case github {
     "" -> Error("This GitHub Copilot account has no GitHub token; run /login")
     _ ->
@@ -457,6 +463,39 @@ fn token(github: String) -> Result(Session, String) {
         Ok(value) -> Ok(value)
         Error(Nil) -> mint(github)
       }
+  }
+}
+
+/// Forget the session minted for `github`, as a rejected one is.
+pub fn forget(github: String) -> Nil {
+  memo.remove(sessions(), fingerprint(github))
+}
+
+/// Cache `session` for `github` until `until`, as a successful mint does.
+pub fn remember(github: String, session: Session, until: Int) -> Nil {
+  memo.put_until(sessions(), fingerprint(github), session, until:)
+}
+
+/// When a minted session stops being reused, in Unix milliseconds: a minute
+/// before GitHub says to refresh it (`refresh_in` seconds) or before it
+/// expires (`expires_at`, seconds or milliseconds), never before `now`, and
+/// 24 minutes from `now` when the response names neither.
+pub fn session_until(now: Int, refresh_in: Int, expires_at: Int) -> Int {
+  case refresh_in {
+    0 ->
+      case expires_at {
+        0 -> now + 1_440_000
+        value ->
+          int.max(
+            now,
+            case value > 100_000_000_000 {
+              True -> value
+              False -> value * 1000
+            }
+              - 60_000,
+          )
+      }
+    seconds -> now + int.max(seconds * 1000 - 60_000, 1000)
   }
 }
 
@@ -490,25 +529,8 @@ fn mint(github: String) -> Result(Session, String) {
       case token {
         "" -> Error("GitHub returned an incomplete Copilot token response.")
         _ -> {
-          let now = albedo_clock.system_ms()
-          let expires = case relative {
-            0 ->
-              case absolute {
-                0 -> now + 1_440_000
-                value ->
-                  int.max(
-                    now,
-                    {
-                      case value > 100_000_000_000 {
-                        True -> value
-                        False -> value * 1000
-                      }
-                    }
-                      - 60_000,
-                  )
-              }
-            seconds -> now + int.max(seconds * 1000 - 60_000, 1000)
-          }
+          let expires =
+            session_until(albedo_clock.system_ms(), relative, absolute)
           let value =
             Session(token, case model_catalog.root(endpoint) {
               "" -> default_endpoint

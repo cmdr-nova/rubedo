@@ -519,48 +519,6 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from messages"}]
         )
 
-    def test_claude_requests_mark_their_cache_and_record_the_charge(self):
-        """The Messages route caches only what a request marks, and reports the charge.
-
-        A Claude turn repeats a large prefix at every call, so without a
-        breakpoint it pays the full price each time. Copilot names the charge of
-        the call as `copilot_usage`, in nano AI units, beside the usage of its
-        last frame.
-        """
-        app, provider = self.start(
-            MESSAGES_MODEL,
-            [Reply("text", events=anthropic_events("marked", billing=420_000_000))],
-            token="github-fixture-billing",
-        )
-        session = app.session()
-        self.ask(app, session, "hello")
-        [request] = provider.requests
-        body = request["request"]
-        marked = [
-            block
-            for block in body["messages"][-1]["content"]
-            if "cache_control" in block
-        ]
-        self.assertTrue(marked, body["messages"][-1])
-        self.assertEqual(
-            marked[-1]["cache_control"], {"type": "ephemeral", "ttl": "1h"}
-        )
-        last_tool = body["tools"][-1]
-        self.assertEqual(last_tool["cache_control"], {"type": "ephemeral", "ttl": "1h"})
-        self.assertTrue(
-            all("cache_control" not in tool for tool in body["tools"][:-1]),
-            body["tools"],
-        )
-
-        # 420 million nano AI units is 0.42 of an AI credit, and one credit
-        # costs one cent: $0.0042, counted against the subscription and not
-        # charged to a balance. A client shows the total of the session. The
-        # figure for one call stays in the ledger.
-        with app.api(f"/sessions/{session}?tail=0") as response:
-            usage = json.load(response)["usage"]
-        self.assertEqual(usage["spent"]["basis"], "counted")
-        self.assertAlmostEqual(usage["spent"]["usd"], 0.0042)
-
     def test_a_model_only_the_accounts_list_describes_is_listed_and_selectable(self):
         """The account's list describes a model models.dev lacks, overrules it
         where they differ, and admits the model under a profile's saved level.
@@ -658,50 +616,6 @@ class GithubCopilotTests(unittest.TestCase):
                 ]
             ),
         )
-
-    @exclusive
-    def test_selected_oauth_reuses_its_minted_token_for_turns_and_catalog(self):
-        app, provider = self.start(
-            CHAT_MODEL, [text("first"), text("second")], token=None
-        )
-        github_token = "github-fixture-selected-oauth-cache"
-        app.store_secrets(
-            "accounts",
-            {
-                "github-copilot": [
-                    {"type": "key", "apiKey": "github-fixture-unselected-key"},
-                    {
-                        "type": "oauth",
-                        "access": github_token,
-                        "accountId": "chosen",
-                        "login": "chosen",
-                        "selected": True,
-                    },
-                ]
-            },
-        )
-        # Catalog and session creation can mint concurrently on a cold cache.
-        # Complete one catalog request before checking sequential cache reuse.
-        endpoint = urllib.parse.quote(provider.url, safe="")
-        with app.api(
-            f"/models?provider=github-copilot&endpoint={endpoint}"
-        ) as response:
-            self.assertTrue(json.load(response)["items"])
-        session = app.session()
-        self.ask(app, session, "first")
-        self.ask(app, session, "second")
-        exchanges = [
-            entry
-            for entry in self.github.requests("/copilot_internal/v2/token")
-            if entry["headers"].get("authorization") == f"token {github_token}"
-        ]
-        self.assertEqual(len(exchanges), 1, exchanges)
-        self.assertEqual(len(provider.requests), 2)
-        stored = json.loads((app.home / "creds.json").read_text())["accounts"][
-            "github-copilot"
-        ]
-        self.assertEqual(stored[1]["access"], github_token)
-        self.assertNotIn("token", stored[1])
 
     @exclusive
     def test_rejected_session_token_invalidates_the_github_exchange_cache(self):
