@@ -88,13 +88,6 @@ class CellBackgroundTests(unittest.TestCase):
                 if self.read_before_idle:
                     code += f"\nawait cell_done.wait()\nprint(output.read({self.cell_id!r}))"
                 return python(code)
-            if "cancel itself" in user:
-                return python(
-                    "own = next(c['id'] for c in await cells.list() if c['status'] == 'started')\n"
-                    "print(await cells.cancel(own))"
-                )
-            if "still alive" in user:
-                return python("print('alive')")
             if "cancel cell" in user:
                 return python(f"print(await cells.cancel({self.cell_id!r}))")
             if "inspect cell" in user:
@@ -133,16 +126,6 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertIn("instead of polling or sleeping", result["output"])
         self.assertIn("wake automatically", result["output"])
         return session
-
-    def test_a_cell_that_cancels_itself_leaves_the_kernel_running(self):
-        session = self.app.session()
-        self.prompt(session, "cancel itself")
-        self.assertEqual(
-            self.results[-1].get("status"), "interrupted", self.results[-1]
-        )
-        self.prompt(session, "still alive")
-        self.assertEqual(self.results[-1].get("status"), "ok", self.results[-1])
-        self.assertEqual(self.results[-1]["output"].strip(), "alive")
 
     def test_cell_wakes_once_and_keeps_its_capture_separate(self):
         session = self.start()
@@ -242,15 +225,6 @@ class CellBackgroundTests(unittest.TestCase):
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
         self.assertEqual(self.wakes(), [])
-
-    def test_a_cancel_names_the_jobs_the_cell_leaves_running(self):
-        self.with_job = True
-        session = self.start()
-        self.prompt(session, "cancel cell")
-        output = self.results[1]["output"]
-        self.assertIn("started jobs that the cancel leaves running", output)
-        self.assertIn("(sleep 30)", output)
-        self.assertEqual(output.strip().splitlines()[-1], "True")
 
     def test_synchronous_cell_returns_early_and_keeps_its_deadline(self):
         self.synchronous = True

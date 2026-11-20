@@ -186,5 +186,43 @@ class CellApiTest(unittest.TestCase):
         self.assertLess(slept["duration"], 5)
 
 
+class BackgroundCellTest(unittest.TestCase):
+    """Cancelling cells, including a backgrounded one and the cell itself."""
+
+    def setUp(self) -> None:
+        # The daemon answers cells.list from its journal: here, the cell that
+        # asks is the one started cell.
+        self.kernel = Kernel(
+            env={"ALBEDO_CELL_BACKGROUND_SECONDS": "0.5"},
+            host=lambda method, args: (
+                [{"id": f"s/c{self.kernel.cells}", "status": "started"}]
+                if method == "cells.list"
+                else None
+            ),
+        )
+        self.addCleanup(self.kernel.close)
+
+    def test_a_cell_that_cancels_itself_leaves_the_kernel_running(self):
+        cancelled = self.kernel.execute(
+            "own = next(c['id'] for c in await cells.list() if c['status'] == 'started')\n"
+            "print(await cells.cancel(own))"
+        )
+        self.assertEqual(cancelled["status"], "interrupted", cancelled)
+        alive = self.kernel.execute("print('alive')")
+        self.assertEqual(alive["output"].strip(), "alive")
+
+    def test_a_cancel_names_the_jobs_the_cell_leaves_running(self):
+        started = self.kernel.execute(
+            "held = run('sleep', '30')\nimport asyncio\nawait asyncio.Event().wait()"
+        )
+        self.assertEqual(started["status"], "backgrounded", started)
+        output = self.kernel.execute(f"print(await cells.cancel({started['id']!r}))")[
+            "output"
+        ]
+        self.assertIn("started jobs that the cancel leaves running", output)
+        self.assertIn("(sleep 30)", output)
+        self.assertEqual(output.strip().splitlines()[-1], "True")
+
+
 if __name__ == "__main__":
     unittest.main()
