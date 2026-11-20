@@ -37,8 +37,9 @@ without ssh.
 A [`relays.Relay`](../apps/albedo/src/albedo/transfer/relays.gleam) is the
 target daemon's home and two functions: send one HTTP call, and close.
 `relays.connect` builds one over ssh, and the move steps that reach a target
-take that connector as a parameter (`moves.finish_with`), so a test can hand
-them a relay that calls a daemon in the same VM or fails as ssh does.
+take that connector as a parameter (`moves.preflight_with`,
+`moves.finish_with`), so a test can hand them a relay that calls a daemon in the
+same VM or fails as ssh does.
 
 `location.label` and `location.to_json` show a remote host's alias, with `user@`
 only when it differs from the user ssh config picks for it. The SDK formats

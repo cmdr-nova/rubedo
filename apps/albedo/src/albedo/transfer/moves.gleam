@@ -633,6 +633,18 @@ pub fn preflight(
   session: String,
   target: String,
 ) -> Result(Preflight, Refusal) {
+  preflight_with(ledger, home_dir, adapters, session, target, relays.connect)
+}
+
+/// `preflight`, reaching the target through `connect`.
+pub fn preflight_with(
+  ledger: store.Store,
+  home_dir: String,
+  adapters: List(transfer.Adapter),
+  session: String,
+  target: String,
+  connect: relays.Connector,
+) -> Result(Preflight, Refusal) {
   use #(ssh_target, parsed) <- result.try(relays.remote(target))
   let host = relays.host_name(parsed)
   let found = Preflight(False, None, None, host, None, None, [], [])
@@ -650,7 +662,7 @@ pub fn preflight(
     None, Ok(sessions) -> {
       let found = Preflight(..found, sessions:)
       case
-        relays.connect(
+        connect(
           ssh_target,
           host,
           preflight_ssh_ms,
