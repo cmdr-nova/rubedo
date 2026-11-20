@@ -94,25 +94,46 @@ fn follow_renames(
   }
 }
 
-/// Follows profiles renamed while this session was loaded: its own provider
-/// and the rows it holds in memory.
+/// Follows profiles renamed or deleted while this session was loaded: its own
+/// provider and the rows it holds in memory. A rename `#(from, to)` with `to`
+/// `conversation.retired` deletes `from`.
 pub fn rename_profiles(
   state: session_state.State(message),
   renames: List(#(String, String)),
 ) -> session_state.State(message) {
-  let rename = fn(name) { list.key_find(renames, name) |> result.unwrap(name) }
   let history =
     option.map(
       state.history,
       list.map(_, fn(entry) {
-        transcript.Entry(..entry, provider: option.map(entry.provider, rename))
+        transcript.Entry(
+          ..entry,
+          provider: option.map(entry.provider, row_profile(renames, _)),
+        )
       }),
     )
+  let provider = case list.key_find(renames, state.info.provider) {
+    Ok(to) if to != conversation.retired -> to
+    _ -> state.info.provider
+  }
   session_state.State(
     ..state,
-    info: session_info.Info(..state.info, provider: rename(state.info.provider)),
+    info: session_info.Info(..state.info, provider:),
     history: history,
   )
+}
+
+/// The profile a loaded row tagged `name` belongs to after `renames`, as
+/// `conversation.rename_provider` and `retire_provider` note it in storage.
+/// A name a rename takes held no profile, so its rows' profile is gone.
+pub fn row_profile(renames: List(#(String, String)), name: String) -> String {
+  case list.key_find(renames, name) {
+    Ok(to) -> to
+    Error(Nil) ->
+      case list.any(renames, fn(rename) { rename.1 == name }) {
+        True -> conversation.retired
+        False -> name
+      }
+  }
 }
 
 /// The calls no result answers, which only the kernel that ran them can

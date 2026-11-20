@@ -67,6 +67,35 @@ profile's extension with that default instead of naming the extension again. Do
 not assume every provider setting is a secret or that a presence indicator
 returns the credential value.
 
+### Profile renames and deletions
+
+A `providers` patch's `renames` moves a profile, its key, and the default to a
+new name. A rename may not take a name a saved profile holds. Once the patch is
+published, [`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) moves
+the sessions on the profile through
+[`conversation.rename_provider`](../apps/albedo/src/albedo/history/conversation.gleam)
+and tells loaded sessions.
+
+Transcript rows belong to the profile that wrote them, not to its name. Sealed
+reasoning replays only to that profile. A row keeps the name it was written
+under, and each session with rows from a profile records a note in
+`session_profile_renames`: rows up to a sequence number tagged `from` belong to
+the profile now named `to`. A row's owner is the earliest note that covers it
+(`conversation.renamed`), and a fork copies rows tagged with their owner.
+
+A profile that is gone leaves its rows to no profile. Their notes name
+`conversation.retired`, the empty name, which no profile has:
+
+- A patch that deletes a profile (`profiles.<name>: null`) retires its rows
+  (`conversation.retire_provider`), so a profile created later with that name
+  does not take them over.
+- A rename first retires rows already tagged with the new name. No saved profile
+  holds that name, so those rows came from a profile deleted by hand or before
+  deletions were recorded. The renamed profile does not take them over.
+
+Sessions on a deleted profile keep naming it. Do not move rows between profiles
+by name alone.
+
 ## Typed extension updates
 
 [`settings.update`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam)

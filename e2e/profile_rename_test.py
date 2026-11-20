@@ -178,6 +178,35 @@ class ProfileRenameTest(unittest.TestCase):
         self.turn()
         self.assertEqual(self.replayed(), {"sealed-2"})
 
+    def test_a_profile_created_again_after_a_delete_keeps_none_of_its_reasoning(self):
+        # Rows follow the profile that wrote them: a new profile that takes a
+        # deleted one's name is another profile.
+        old = self.app.profile
+        providers, _ = self.read("/settings/providers")
+        fields = {
+            key: providers["profiles"][old][key]
+            for key in ("extension", "endpoint", "protocol", "model")
+        }
+        route = f"/sessions/{self.session}/configuration"
+        self.patch("/settings/providers", {"profiles": {"other": fields}})
+        self.patch(route, {"provider_profile": "other"})
+        self.patch(
+            "/settings/providers",
+            {"profiles": {old: None}, "default_profile": "other"},
+        )
+        self.patch(
+            "/settings/providers",
+            {"profiles": {old: fields | {"api_key": "k"}}},
+        )
+        self.patch(route, {"provider_profile": old})
+
+        self.turn()
+        self.assertEqual(self.provider.requests[-1]["authorization"], "Bearer k")
+        self.assertEqual(self.replayed(), set())
+        self.app.restart()
+        self.turn()
+        self.assertEqual(self.replayed(), {"sealed-2"})
+
     def test_a_rename_onto_a_taken_name_or_from_a_missing_one_changes_nothing(self):
         before, _ = self.read("/settings/providers")
         for renames, code in (

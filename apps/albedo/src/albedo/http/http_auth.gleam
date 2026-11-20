@@ -215,7 +215,8 @@ pub fn settings(
 }
 
 /// Sessions on a renamed profile take its new name, once the settings that
-/// rename it are published.
+/// rename it are published. Rows of a deleted profile are retired, so a
+/// profile that later takes its name does not take them over.
 fn follow_renames(
   registry: Subject(Message),
   host: runtime.Runtime,
@@ -233,18 +234,41 @@ fn follow_renames(
     )
     |> result.unwrap(dict.new())
     |> dict.to_list
-  let failed =
-    list.filter_map(renames, fn(rename) {
-      case
-        conversation.rename_provider(runtime.ledger(host), rename.0, rename.1)
-      {
-        Ok(_) -> Error(Nil)
-        Error(_) -> Ok(rename.0)
+  // A profile a rename moved away is not deleted by a null under its old name.
+  let deleted =
+    decode.run(
+      patch,
+      decode.optional_field(
+        "profiles",
+        dict.new(),
+        decode.dict(decode.string, decode.optional(decode.dynamic)),
+        decode.success,
+      ),
+    )
+    |> result.unwrap(dict.new())
+    |> dict.to_list
+    |> list.filter_map(fn(change) {
+      case change.1, list.key_find(renames, change.0) {
+        None, Error(Nil) -> Ok(#(change.0, conversation.retired))
+        _, _ -> Error(Nil)
       }
     })
-  case renames {
+  let changes = list.append(renames, deleted)
+  let ledger = runtime.ledger(host)
+  let failed =
+    list.filter_map(changes, fn(change) {
+      let saved = case change.1 == conversation.retired {
+        True -> conversation.retire_provider(ledger, change.0)
+        False -> conversation.rename_provider(ledger, change.0, change.1)
+      }
+      case saved {
+        Ok(Nil) -> Error(Nil)
+        Error(_) -> Ok(change.0)
+      }
+    })
+  case changes {
     [] -> Nil
-    _ -> registry.rename_profiles(registry, renames)
+    _ -> registry.rename_profiles(registry, changes)
   }
   list.map(failed, fn(name) {
     json.object([

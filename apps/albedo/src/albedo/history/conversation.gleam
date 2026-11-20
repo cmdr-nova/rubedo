@@ -1060,7 +1060,8 @@ pub fn assign_provider(
 }
 
 /// A session's note that its rows up to `through` tagged `from` were written
-/// by the profile now named `to`.
+/// by the profile now named `to`, or by a profile that is gone when `to` is
+/// `retired`.
 pub type ProfileRename {
   ProfileRename(from: String, to: String, through: Int)
 }
@@ -1071,6 +1072,11 @@ pub type ProfileRename {
 /// the rename instead, and its rows are read under the new name. The
 /// configuration revision moves too, so a client holding the old name reads
 /// again.
+///
+/// Rows belong to the profile that wrote them, not to its name. A rename never
+/// takes a name a profile holds, so rows already tagged `to` were written by a
+/// profile that is gone, and they are retired first: the renamed profile does
+/// not take them over.
 pub fn rename_provider(
   store: store.Store,
   from: String,
@@ -1078,6 +1084,7 @@ pub fn rename_provider(
 ) -> Result(Nil, String) {
   store.query(store, fn(db) {
     store.transaction(db, fn() {
+      use _ <- result.try(retire_in(db, to))
       // Notes already naming `from` now name `to`, so one note is one step.
       use _ <- result.try(
         store.run(
@@ -1102,6 +1109,38 @@ pub fn rename_provider(
   })
 }
 
+/// Retires a deleted profile's rows: they belong to no profile now, and a
+/// profile that later takes the name does not take them over.
+pub fn retire_provider(
+  store: store.Store,
+  name: String,
+) -> Result(Nil, String) {
+  store.query(store, fn(db) {
+    store.transaction(db, fn() { retire_in(db, name) })
+  })
+}
+
+/// Notes that rows tagged `name`, and rows a rename gave to `name`, belong to
+/// no profile (`retired`).
+fn retire_in(db: sqlight.Connection, name: String) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.run(
+      db,
+      "UPDATE session_profile_renames SET to_name=? WHERE to_name=?",
+      [sqlight.text(retired), sqlight.text(name)],
+    ),
+  )
+  store.run(
+    db,
+    "INSERT INTO session_profile_renames(session,from_name,to_name,through_seq) SELECT session,?,?,(SELECT COALESCE(MAX(seq),0) FROM transcript) FROM session_profiles WHERE provider=?",
+    [sqlight.text(name), sqlight.text(retired), sqlight.text(name)],
+  )
+}
+
+/// The profile name of a row whose profile is gone. No profile has an empty
+/// name, so such a row never replays to one.
+pub const retired = ""
+
 /// The renames a session noted, oldest first.
 pub fn profile_renames(
   store: store.Store,
@@ -1122,7 +1161,7 @@ pub fn profile_renames(
 
 /// The profile a row tagged `provider` at `seq` belongs to now: the earliest
 /// note that covers it, since a later one renamed a profile that reused the
-/// name.
+/// name. `retired` when that profile is gone.
 pub fn renamed(
   renames: List(ProfileRename),
   provider: String,

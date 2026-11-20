@@ -413,9 +413,11 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             Some(worker) -> session.rename_profiles(worker, renames)
             None -> Nil
           }
-          let provider =
-            list.key_find(renames, info.provider)
-            |> result.unwrap(info.provider)
+          // A deleted profile's sessions keep naming it, as the store does.
+          let provider = case list.key_find(renames, info.provider) {
+            Ok(to) if to != conversation.retired -> to
+            _ -> info.provider
+          }
           #(session_info.Info(..info, provider: provider), worker)
         })
       actor.continue(State(..state, sessions: sessions))
@@ -2143,8 +2145,9 @@ pub fn chat_name_changed(registry: Subject(Message)) -> Nil {
   process.send(registry, ChatNameChanged)
 }
 
-/// Tells every held session that saved profiles were renamed, once the store
-/// already names the new profiles.
+/// Tells every held session that saved profiles were renamed or deleted (a
+/// rename to `conversation.retired`), once the store already names the new
+/// profiles.
 pub fn rename_profiles(
   registry: Subject(Message),
   renames: List(#(String, String)),
