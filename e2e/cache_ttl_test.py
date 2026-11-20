@@ -11,6 +11,10 @@ facts, and the overrides from before it, cache-ttl.json and the cacheTtl
 setting, still apply. It writes extensions.json and the model-facts layers, so
 tests that change those layers are exclusive, on a home of their own.
 
+How layers merge by id, and that a layer naming one id twice is refused
+whole, is checked over generated layers in
+packages/albedo_sdk/test/albedo_sdk/model_facts_test.gleam.
+
 The remote layer's fetch is background (like the models catalog's), so the
 fixture provider serves the remote table on a loopback URL and the test waits
 for it to land; `/reload` fetches it synchronously. No live network is reached.
@@ -235,30 +239,6 @@ class CacheTtlTests(unittest.TestCase):
         self.assertTrue(self.layers(table)["local"]["loaded"])
         self.assertNotIn("deepseek-media", self.entries(table))
         self.assertEqual(self.resolved("&host=api.deepseek.com")["id"], "deepseek")
-
-    def test_duplicate_ids_reject_the_layer_and_retain_last_good_entries(self):
-        duplicate = {"entries": [sectioned(LOCAL_OVERRIDE)["entries"][0]] * 2}
-        write_atomic(self.local, duplicate)
-        table = self.table()
-        self.assertFalse(self.layers(table)["local"]["loaded"])
-        failure = self.layers(table)["local"]["error"]
-        self.assertEqual(set(failure), {"code", "detail"})
-        self.assertEqual(failure["code"], "cache_policy_layer_failed")
-        self.assertIn("duplicate id: deepseek", failure["detail"])
-        self.assertLessEqual(len(failure["detail"]), 4096)
-        self.assertFalse(any(entry["layer"] == "local" for entry in table["entries"]))
-        write_atomic(self.local, sectioned(LOCAL_OVERRIDE))
-        self.assertTrue(self.layers(self.table())["local"]["loaded"])
-        write_atomic(self.local, duplicate)
-        for _ in range(3):
-            table = self.table()
-            self.assertFalse(self.layers(table)["local"]["loaded"])
-            self.assertIn(
-                "duplicate id: deepseek", self.layers(table)["local"]["error"]["detail"]
-            )
-            self.assertEqual(self.entries(table)["deepseek"]["note"], "local override")
-        write_atomic(self.local, sectioned(LOCAL_OVERRIDE))
-        self.assertTrue(self.layers(self.table())["local"]["loaded"])
 
     def test_duplicate_remote_ids_are_rejected_before_replacement(self):
         session = self.app.session(name="cache ttl test")

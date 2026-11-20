@@ -5,15 +5,19 @@
 //// and section lookups catch one section's entry shadowing another's, without
 //// relying on the daemon-wide file cache or background fetch timing.
 
+import albedo_property
 import albedo_sdk/cache_ttl
 import albedo_sdk/context_limits
 import albedo_sdk/model_facts
 import gleam/dict
 import gleam/dynamic
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/order
 import gleam/string
 import gleeunit/should
+import qcheck
 
 fn words(alphabet: List(String), length: Int) -> List(String) {
   case length {
@@ -188,4 +192,124 @@ pub fn entries_in_the_old_table_shapes_read_as_their_section_test() -> Nil {
     )
   list.map(context.entries, fn(e) { #(e.id, e.context_tokens, e.note) })
   |> should.equal([#("old-context", 100_000, "kept")])
+}
+
+// Generated layers ------------------------------------------------------------
+
+/// Layers over a four-id domain, so most ids are overridden, some only once,
+/// in any order within a layer.
+fn layers_generator() -> qcheck.Generator(List(List(#(String, String)))) {
+  let pick = fn(values: List(String)) {
+    let assert [first, ..rest] = list.map(values, qcheck.return)
+    qcheck.from_generators(first, rest)
+  }
+  qcheck.generic_list(
+    qcheck.generic_list(
+      qcheck.tuple2(
+        pick(["a", "b", "c", "d"]),
+        pick(["fixed", "evict", "refresh"]),
+      ),
+      qcheck.bounded_int(0, 4),
+    ),
+    qcheck.bounded_int(1, 3),
+  )
+}
+
+/// The documented merge, recomputed: every id once, with the fields of the
+/// last layer that has it, ordered by the layer that first introduced it,
+/// newer introductions first, then by its place in that layer.
+fn merged_model(
+  layers: List(#(String, List(#(String, String)))),
+) -> List(#(String, String, String)) {
+  let indexed = list.index_map(layers, fn(layer, index) { #(index, layer) })
+  let ids =
+    list.flat_map(layers, fn(layer) { list.map(layer.1, fn(e) { e.0 }) })
+    |> list.unique
+  list.map(ids, fn(id) {
+    let defining =
+      list.filter_map(indexed, fn(layer) {
+        let #(index, #(name, entries)) = layer
+        list.index_map(entries, fn(e, position) { #(e, position) })
+        |> list.find(fn(e) { e.0.0 == id })
+        |> result_map(fn(e) { #(index, name, e.0.1, e.1) })
+      })
+    let assert Ok(#(intro, _, _, position)) = list.first(defining)
+    let assert Ok(#(_, name, policy, _)) = list.last(defining)
+    #(#(intro, position), #(id, name, policy))
+  })
+  |> list.sort(fn(a, b) {
+    int.compare(b.0.0, a.0.0)
+    |> order.break_tie(int.compare(a.0.1, b.0.1))
+  })
+  |> list.map(fn(entry) { entry.1 })
+}
+
+fn result_map(result: Result(a, Nil), f: fn(a) -> b) -> Result(b, Nil) {
+  case result {
+    Ok(value) -> Ok(f(value))
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+fn unique_ids(entries: List(#(String, String))) -> List(#(String, String)) {
+  list.fold(entries, [], fn(kept, e) {
+    case list.any(kept, fn(k: #(String, String)) { k.0 == e.0 }) {
+      True -> kept
+      False -> list.append(kept, [e])
+    }
+  })
+}
+
+pub fn merged_layers_keep_each_ids_newest_fields_in_place_test() -> Nil {
+  use generated <- albedo_property.run(300, layers_generator())
+  let layers =
+    list.index_map(generated, fn(entries, index) {
+      #("layer" <> int.to_string(index), unique_ids(entries))
+    })
+  cache(
+    list.map(layers, fn(layer) {
+      #(layer.0, list.map(layer.1, fn(e) { entry(e.0, e.1) }))
+    }),
+  )
+  |> list.map(fn(e) {
+    #(e.id, e.layer, case e.policy {
+      cache_ttl.Fixed -> "fixed"
+      cache_ttl.Evict -> "evict"
+      cache_ttl.Refresh -> "refresh"
+      cache_ttl.Unknown -> "unknown"
+    })
+  })
+  |> should.equal(merged_model(layers))
+}
+
+/// A layer that names one id twice is ambiguous and refused whole; one that
+/// does not keeps its entries in order.
+pub fn a_layer_with_a_duplicate_id_is_refused_whole_test() -> Nil {
+  use generated <- albedo_property.run(300, layers_generator())
+  let assert [entries, ..] = generated
+  let raw =
+    object([
+      #(
+        "entries",
+        dynamic.list(
+          list.map(entries, fn(e) {
+            object([
+              #("id", dynamic.string(e.0)),
+              #("cache", object([#("policy", dynamic.string(e.1))])),
+              #("evidence", dynamic.string("measured")),
+            ])
+          }),
+        ),
+      ),
+    ])
+  case model_facts.validate_layer(raw), unique_ids(entries) == entries {
+    Ok(validated), True ->
+      list.map(validated, fn(fields) {
+        let assert Ok(id) = dict.get(fields, "id")
+        id
+      })
+      |> should.equal(list.map(entries, fn(e) { dynamic.string(e.0) }))
+    Error(_), False -> Nil
+    _, _ -> should.fail()
+  }
 }
