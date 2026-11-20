@@ -300,6 +300,15 @@ type startupProgress struct {
 	logSize      int64
 	// logStart is the log's size when startup began.
 	logStart int64
+	// now is the clock the stall budget reads; nil is the wall clock.
+	now func() time.Time
+}
+
+func (progress *startupProgress) clock() time.Time {
+	if progress.now != nil {
+		return progress.now()
+	}
+	return time.Now()
 }
 
 // startupScale divides the startup budgets. Only this package's tests raise it:
@@ -366,17 +375,18 @@ func (progress *startupProgress) refusal(status int, home string) error {
 }
 
 func (progress *startupProgress) stalled() bool {
-	if time.Since(progress.lastCheck) < startupDelay(250*time.Millisecond) {
+	now := progress.clock()
+	if now.Sub(progress.lastCheck) < startupDelay(250*time.Millisecond) {
 		return false
 	}
-	progress.lastCheck = time.Now()
+	progress.lastCheck = now
 	if info, err := os.Stat(progress.logPath); err == nil {
 		if info.Size() > progress.logSize {
 			progress.lastProgress = progress.lastCheck
 		}
 		progress.logSize = info.Size()
 	}
-	return time.Since(progress.lastProgress) >= startupDelay(startupIdleTimeout)
+	return now.Sub(progress.lastProgress) >= startupDelay(startupIdleTimeout)
 }
 
 func acquireLauncher(ctx context.Context, homeDir string) (*os.File, error) {

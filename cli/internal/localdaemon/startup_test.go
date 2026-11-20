@@ -41,7 +41,7 @@ func TestStartupHelperProcess(t *testing.T) {
 		serveOnRecordedPort(home, mode)
 	}
 	if mode == "progress" {
-		for range 62 {
+		for range 5 {
 			fmt.Println("startup: controlled progress")
 			time.Sleep(startupDelay(time.Second))
 		}
@@ -151,10 +151,12 @@ func serveOnRecordedPort(home string, mode string) {
 }
 
 // scaleStartup runs this test's startup budgets, and its helper's, ten times faster.
-func scaleStartup(t *testing.T) {
-	startupScale = 10
+func scaleStartup(t *testing.T) { scaleStartupBy(t, 10) }
+
+func scaleStartupBy(t *testing.T, factor int) {
+	startupScale = time.Duration(factor)
 	t.Cleanup(func() { startupScale = 1 })
-	t.Setenv("ALBEDO_STARTUP_TEST_SCALE", "10")
+	t.Setenv("ALBEDO_STARTUP_TEST_SCALE", strconv.Itoa(factor))
 }
 
 func startupHelper(t *testing.T, mode string) string {
@@ -188,12 +190,13 @@ func startupHelper(t *testing.T, mode string) string {
 	return home
 }
 
-func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
+// Two launchers wait on one progressing daemon and both attach. How long a
+// logging daemon may take is TestStartupStallsOnlyAfterTheIdleBudget's.
+func TestLaunchWaitsForAProgressingDaemon(t *testing.T) {
 	scaleStartup(t)
 	home := startupHelper(t, "progress")
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	started := time.Now()
 	finished := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -208,9 +211,6 @@ func TestLaunchWaitsForProgressBeyondThirtySeconds(t *testing.T) {
 		if err := <-finished; err != nil {
 			t.Errorf("healthy progressing daemon did not finish startup: %v", err)
 		}
-	}
-	if time.Since(started) < startupDelay(startupIdleTimeout) {
-		t.Fatal("startup did not outlast the idle budget")
 	}
 }
 
@@ -260,8 +260,10 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 	}
 }
 
+// The launcher's wiring of the stall: the budget itself is
+// TestStartupStallsOnlyAfterTheIdleBudget's, so this one runs it shortest.
 func TestLaunchReportsStalledStartup(t *testing.T) {
-	scaleStartup(t)
+	scaleStartupBy(t, 100)
 	home := startupHelper(t, "stall")
 	_, err := Launch(t.Context(), LocalOptions{HomeDir: home})
 	var local *LocalError
