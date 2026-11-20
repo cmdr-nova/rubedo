@@ -39,12 +39,15 @@ implement these transitions.
 
 For TTLs over ten seconds, the interval is the smaller of 90% of the TTL and the
 TTL minus ten seconds. Shorter TTLs use 90%. The clock starts at request start
-or response finish according to the table entry. A tick after `latest_ms` is
-discarded. The cap is `max(0, floor(write / read) - 1)` pings, using default
-multipliers of 1.0 for writes and 0.1 for reads when necessary. A failed call or
-a ping without cached input after a cached original call ends the sequence.
-These are estimates based on table inputs, not a billing guarantee. See `plan`,
-`resolution`, `interval_ms`, `cap`, and `cache_lost` in the
+or response finish according to the table entry, of the latest send of the
+prefix: the turn call or the last answered ping. A turn that ends without a call
+of its own, such as one whose provider call failed, waits an interval from that
+send, not from the turn call. A tick after `latest_ms` is discarded. The cap is
+`max(0, floor(write / read) - 1)` pings, using default multipliers of 1.0 for
+writes and 0.1 for reads when necessary. A failed call or a ping without cached
+input after a cached original call ends the sequence. These are estimates based
+on table inputs, not a billing guarantee. See `plan`, `resolution`,
+`interval_ms`, `cap`, and `cache_lost` in the
 [warmer source](../extensions/warm/src/albedo_ext_warm/extension.gleam).
 
 ## Background requests and restoration

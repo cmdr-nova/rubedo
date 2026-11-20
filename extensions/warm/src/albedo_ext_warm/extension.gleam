@@ -205,14 +205,25 @@ fn ping(env: Env, warmer: Warmer) -> Warmer {
       let outcome = handle.call(request, call.prefix)
       let warmer = Warmer(..warmer, pings: warmer.pings + 1)
       case outcome {
-        Ok(compaction.Answer(usage:, ..)) ->
+        Ok(compaction.Answer(usage:, ..)) -> {
+          let finished = env.now()
+          // The ping is now the latest send of the prefix, so a turn that
+          // ends without a call of its own waits an interval from it.
+          let sent =
+            extension.SentCall(
+              ..call,
+              started_ms: started,
+              finished_ms: finished,
+            )
+          let warmer = Warmer(..warmer, sent: Some(#(handle, sent)))
           case cache_lost(call, usage), warmer.pings < plan.cap {
-            False, True -> schedule(env, warmer, plan, started, env.now())
+            False, True -> schedule(env, warmer, plan, started, finished)
             _, _ -> Nil
           }
-        Error(_) -> Nil
+          warmer
+        }
+        Error(_) -> warmer
       }
-      warmer
     }
   }
 }
