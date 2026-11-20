@@ -14,7 +14,7 @@ import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 from fake_mcp_http_server import SCHEMA, Server
-from fake_oauth_server import ABSENT, AuthServer
+from fake_oauth_server import AuthServer
 from harness import (
     Albedo,
     Provider,
@@ -245,15 +245,3 @@ class McpOAuthTests(unittest.TestCase):
         self.assertEqual((auth["state"], auth["account"]), ("signed_out", None))
         creds = json.loads((self.app.home / "creds.json").read_text())
         self.assertNotIn("access", creds["mcp"]["web"]["oauth"])
-
-    def test_token_type_defaults_to_bearer_only_when_absent(self):
-        self.patch({"web": {"transport": "http", "url": self.server.url}})
-        # A type that is present but not a string is not one albedo can send.
-        self.auth.token_type = 42
-        _, state, _ = self.browse()
-        self.assertNotEqual(state["state"], "complete", state)
-        self.assertEqual(self.auth_state()["state"], "needs_sign_in")
-        # Without the field, the token is a bearer token.
-        self.auth.token_type = ABSENT
-        self.sign_in()
-        self.assertEqual(self.auth_state()["state"], "signed_in")

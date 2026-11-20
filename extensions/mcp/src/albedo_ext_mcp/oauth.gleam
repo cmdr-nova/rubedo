@@ -1148,9 +1148,9 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
         Ok(tokens) ->
           case text(tokens, "access_token") {
             Some(_) ->
-              case token_type(tokens) {
-                Ok("bearer") -> Tokens(tokens)
-                _ ->
+              case sendable(tokens) {
+                True -> Tokens(tokens)
+                False ->
                   Refused(
                     "the authorization server issued a token albedo cannot send",
                   )
@@ -1165,6 +1165,12 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
       Unasked(described("the token request", status, answer))
     Error(reason) -> Unasked(reason)
   }
+}
+
+/// Whether a token response's fields describe a token albedo can send: a
+/// bearer token, in any case, or one with no `token_type` at all.
+pub fn sendable(tokens: Dict(String, Dynamic)) -> Bool {
+  token_type(tokens) == Ok("bearer")
 }
 
 /// The lowercase token type. Bearer is the default only when the field is

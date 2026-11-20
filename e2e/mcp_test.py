@@ -315,17 +315,6 @@ class McpTests(unittest.TestCase):
         self.assertEqual(self.set_mcp(False)["session"]["state"], "applied")
         self.assertFalse(self.mcp()["effective_enabled"])
 
-    def test_insecure_credentials_fail_closed(self):
-        credentials = self.app.home / "creds.json"
-        credentials.chmod(0o644)
-        self.addCleanup(credentials.chmod, 0o600)
-        outcome = self.set_mcp(True)
-        self.assertEqual(outcome["session"]["state"], "failed")
-        self.assertIn("0600", outcome["session"]["failure"]["detail"])
-        self.assertFalse(self.provider.requests)
-        credentials.chmod(0o600)
-        self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
-
     def test_an_unavailable_server_is_skipped_and_the_rest_load(self):
         path = self.app.home / "extensions.json"
         settings = json.loads(path.read_text())

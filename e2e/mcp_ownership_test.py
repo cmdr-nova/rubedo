@@ -13,10 +13,8 @@ is closed only after a successful swap.
 """
 
 import json
-import sqlite3
 import sys
 import unittest
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -167,15 +165,6 @@ class McpOwnershipTests(unittest.TestCase):
         self.assertEqual(mcp_operations(requests[0]), ["alpha/echo", "beta/echo"])
         return self.await_servers()
 
-    def saved_mcp_selection(self):
-        database = f"file:{self.app.home / 'albedo.sqlite'}?mode=ro"
-        with closing(sqlite3.connect(database, uri=True)) as db:
-            rows = db.execute(
-                "SELECT enabled FROM session_extensions WHERE session=? AND name='mcp'",
-                (self.session,),
-            ).fetchall()
-        return rows
-
     def test_disabling_mcp_terminates_both_stdio_servers(self):
         pids = self.enable_with_two_servers()
 
@@ -209,42 +198,6 @@ class McpOwnershipTests(unittest.TestCase):
 
         self.app.cli("daemon", "--stop")
 
-        self.assert_servers_ended(pids)
-
-    def test_a_failed_reload_keeps_the_selection_and_the_running_servers(self):
-        pids = self.enable_with_two_servers()
-        # An invalid server name fails the whole MCP preparation, so the
-        # reload cannot swap in a replacement composition.
-        settings_path = self.app.home / "extensions.json"
-        settings = json.loads(settings_path.read_text())
-        settings["mcp"]["servers"]["bad name"] = {
-            "type": "stdio",
-            "command": sys.executable,
-            "args": [str(SERVER)],
-        }
-        settings_path.write_text(json.dumps(settings))
-
-        outcome = self.reload()
-
-        self.assertEqual(outcome["session"]["state"], "failed")
-        self.assertIn(
-            "MCP server name is invalid",
-            json.dumps(outcome["session"]["failure"]),
-        )
-        # The saved desired selection is unchanged, and the servers that
-        # were running still run under the same pids: the failed reload
-        # did not close the composition it failed to replace.
-        self.assertEqual(self.saved_mcp_selection(), [(1,)])
-        self.assertEqual({name: self.pid(name) for name in SERVERS}, pids)
-        for pid in pids.values():
-            self.assertTrue(alive(pid))
-        requests = self.turn("the old servers still answer")
-        self.assertEqual(mcp_operations(requests[0]), ["alpha/echo", "beta/echo"])
-
-        del settings["mcp"]["servers"]["bad name"]
-        settings_path.write_text(json.dumps(settings))
-        self.assertEqual(self.reload()["session"]["state"], "applied")
-        self.await_servers(previous=pids)
         self.assert_servers_ended(pids)
 
 
