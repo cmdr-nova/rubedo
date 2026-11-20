@@ -1,11 +1,12 @@
-"""Moving a session between a local and a remote location.
+"""Moving a session between a local and a remote location, through its route.
 
-The location grammar, canonical keys and refused spellings are checked by
-property in apps/albedo/test/albedo/workspace/location_test.gleam, and the
-CLI's pass-through of remote workspaces by cli/internal/app/workspace_test.go.
-What stays here is the move route's wiring: it stores the parsed, canonical
-location and refuses an unusable one. The session area replaces this with a
-session_workspace test and deletes the file.
+This is the one scenario for the wiring the cheaper tests cannot reach: the
+`/sessions/{id}/workspace` route asks the live session actor, which checks the
+destination with `locations.workspace` and records its canonical spelling,
+and the session representation then shows the parsed location. The parsing,
+the refusals, and the recorded family intent under its validator are checked
+in apps/albedo/test/albedo/workspace/location_test.gleam and
+apps/albedo/test/albedo/session/workspace_move_test.gleam.
 """
 
 import json
