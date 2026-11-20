@@ -13,6 +13,7 @@ import albedo/contract/kernel_frames
 import albedo/contract/openapi_encodings
 import albedo/contract/peer.{type Peer}
 import albedo/contract/similarity
+import albedo/contract/skill_mentions
 import albedo_env
 import albedo_protect
 import gleam/dynamic/decode
@@ -52,7 +53,7 @@ fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
 }
 
 fn ops() -> List(peer.Op) {
-  kernel_frames.ops()
+  list.append(kernel_frames.ops(), skill_mentions.ops())
 }
 
 pub fn main() -> Nil {

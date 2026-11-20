@@ -157,6 +157,18 @@ the same [`testwire.Contract`](../cli/internal/testwire/openapi.go) the Go
 end-to-end suite uses for live responses. Extend its generators when an encoder
 gains a variant or a field.
 
+The `skill_mentions` contract checks that the TUI and web composers offer skill
+completion exactly where the daemon reads a mention
+([mentions.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam)).
+Its Python side,
+[skill_mentions_test.py](../test/contract/skill_mentions_test.py), generates
+drafts of fences, indented code, inline code, escapes, and astral text that end
+in a typed mention. The Gleam peer answers which completed names the daemon
+reads, and one Go process
+([mentioncheck](../cli/internal/tui/mentioncheck/main.go)) and one node process
+([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs)) answer
+where each composer offers completion, in runes and in UTF-16 units.
+
 To add a contract, follow these steps:
 
 1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its

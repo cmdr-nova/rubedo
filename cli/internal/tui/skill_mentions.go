@@ -38,6 +38,14 @@ func skillMentionAt(input string, cursor int) (skillMention, bool) {
 	return skillMention{start: start, end: end, prefix: string(chars[start+1 : cursor])}, true
 }
 
+// SkillMentionAt reports the mention skillMentionAt finds as its rune offsets
+// and typed prefix, for the cross-language skill_mentions contract
+// (test/contract/skill_mentions_test.py).
+func SkillMentionAt(input string, cursor int) (prefix string, start, end int, ok bool) {
+	mention, ok := skillMentionAt(input, cursor)
+	return mention.prefix, mention.start, mention.end, ok
+}
+
 func skillNameRune(char rune) bool {
 	return char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-' || char == '_'
 }
