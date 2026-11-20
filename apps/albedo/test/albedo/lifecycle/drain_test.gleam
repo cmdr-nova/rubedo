@@ -6,6 +6,7 @@
 import albedo/lifecycle/drain
 import albedo_clock
 import albedo_property
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -102,4 +103,32 @@ pub fn a_drain_halts_once_by_its_deadline_and_says_why_test_() -> albedo_propert
     // One halt only: it comes as the drain returns.
     assert process.receive(halts, 0) == Error(Nil)
   })
+}
+
+fn spin() -> Nil {
+  spin()
+}
+
+@external(erlang, "erlang", "system_info")
+fn system_info(item: atom.Atom) -> Int
+
+/// A drain with nothing to do ends at once. Under load the worker ran to its
+/// end before the caller monitored it, and the monitor's `noproc` read as a
+/// failed drain: "shutdown: starting failed (noproc)". Busy processes on
+/// every scheduler make that ordering common (about 1 in 3000 drains).
+pub fn a_drain_that_ends_at_once_is_a_finished_drain_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  let busy =
+    list.repeat(Nil, system_info(atom.create("schedulers")) * 2)
+    |> list.map(fn(_) { process.spawn_unlinked(spin) })
+  let halts = process.new_subject()
+  let failed =
+    list.repeat(Nil, 20_000)
+    |> list.filter(fn(_) {
+      drain.within(deadline_ms, process.send(halts, _), fn(_) { Nil })
+      process.receive(halts, 0) != Ok("shutdown: ")
+    })
+    |> list.length
+  list.each(busy, process.kill)
+  assert failed == 0
 }

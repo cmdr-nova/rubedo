@@ -27,8 +27,15 @@ pub fn within(
   drain: fn(fn(String, fn() -> Nil) -> Nil) -> Nil,
 ) -> Nil {
   let events = process.new_subject()
+  let ready = process.new_subject()
   let worker =
     process.spawn_unlinked(fn() {
+      // Nothing runs until the caller monitors this process: a drain that
+      // ended first would read as a process already gone (`noproc`), a
+      // failed drain, rather than a finished one.
+      let go = process.new_subject()
+      process.send(ready, go)
+      process.receive_forever(go)
       drain(fn(name, run) {
         process.send(events, StepStarted(name))
         let began = albedo_clock.monotonic_ms()
@@ -39,10 +46,12 @@ pub fn within(
         )
       })
     })
+  let monitor = process.monitor(worker)
+  process.send(process.receive_forever(ready), Nil)
   let selector =
     process.new_selector()
     |> process.select(events)
-    |> process.select_specific_monitor(process.monitor(worker), fn(down) {
+    |> process.select_specific_monitor(monitor, fn(down) {
       DrainDown(down.reason)
     })
   halt(
