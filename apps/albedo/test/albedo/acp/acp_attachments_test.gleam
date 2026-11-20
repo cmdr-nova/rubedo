@@ -16,10 +16,17 @@
 
 import albedo/acp/acp
 import albedo/acp/acp_attachments as attachments
+import albedo/acp/acp_session
+import albedo/http/http_acp
+import albedo/http/http_api
+import albedo/refusal
 import albedo/session/family
 import albedo/storage/core_store
 import albedo_property
 import albedo_sdk/editor_mcp
+import albedo_sdk/history
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -102,6 +109,62 @@ pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
   attachments.claim_unused("session", ledger, 1, "cleanup") |> should.be_error
   store.query(ledger, family.open_in(_, "session"))
   |> should.equal(Ok(Nil))
+  store.close(ledger)
+}
+
+/// Who may send input to, and cancel input in, a session: robot-docs/acp.md
+/// "Ownership and recovery". Over the whole domain of (ACP marker, input
+/// kind, token none / holding / not holding): an ACP prompt goes only to an
+/// ACP session from the holder (a lost token is attachment_lost), other
+/// input to an ACP session is acp_owned, and an ACP prompt to any other
+/// session is not_acp_session. Cancellation in an ACP session needs the
+/// holder's token and is attachment_lost otherwise; elsewhere it is open.
+pub fn input_and_cancellation_follow_the_ownership_table_test() -> Nil {
+  let assert Ok(ledger) =
+    store.start(
+      ":memory:",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, acp_overlay_identities TEXT NOT NULL DEFAULT '[]', input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions(id,deletion_id,acp,input_order,created_at) VALUES('editor',NULL,1,0,0),('plain',NULL,0,0,0);",
+      core_store.tables(),
+    )
+  let assert Ok(started) = attachments.start()
+  let holder = acp.Digest(<<7>>)
+  let assert Ok(Ok(_)) = attachments.attach(ledger, "editor", holder)
+  let prompt = http_api.AcpPromptInput([])
+  let message = http_api.MessageInput("hi", [], [], [], None)
+  list.each(["editor", "plain"], fn(session) {
+    let assert Ok(marker) = history.acp_marker(storage.host(ledger), session)
+    assert option.is_some(marker) == { session == "editor" }
+    list.each([None, Some(holder), Some(acp.Digest(<<8>>))], fn(token) {
+      let holds = token == Some(holder)
+      let code = fn(outcome: Result(Nil, sdk_http_api.Failure)) {
+        case outcome {
+          Ok(Nil) -> "ok"
+          Error(failure) -> failure.code
+        }
+      }
+      let expected_prompt = case session, token, holds {
+        "plain", _, _ -> "not_acp_session"
+        _, None, _ -> "acp_owned"
+        _, _, True -> "ok"
+        _, _, False -> "attachment_lost"
+      }
+      let expected_message = case session {
+        "plain" -> "ok"
+        _ -> "acp_owned"
+      }
+      assert code(http_acp.guard_input(marker, session, prompt, token))
+        == expected_prompt
+      assert code(http_acp.guard_input(marker, session, message, token))
+        == expected_message
+      let cancelled = acp_session.authorize_cancellation(ledger, session, token)
+      assert cancelled
+        == case session, holds {
+          "plain", _ | _, True -> Ok(Nil)
+          _, _ -> Error(refusal.AttachmentLost)
+        }
+    })
+  })
+  stop(started.pid)
   store.close(ledger)
 }
 

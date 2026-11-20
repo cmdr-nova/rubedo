@@ -415,16 +415,6 @@ class AcpAttachmentTest(unittest.TestCase):
             "invalid_request",
         )
 
-    def test_acp_prompt_is_refused_outside_acp_sessions(self):
-        editor = AcpClient(self.app)
-        plain = self.app.session()
-        refused(
-            self,
-            lambda: editor.prompt(plain, [{"type": "text", "text": "hi"}]),
-            409,
-            "not_acp_session",
-        )
-
     def test_resource_links_reject_invalid_uris_and_unknown_path(self):
         editor = AcpClient(self.app)
         session_id, _ = editor.create()
