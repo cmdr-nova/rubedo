@@ -670,6 +670,20 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.tail(lines=1).split(), ["2", "b"])
         self.assertEqual((await job.head(lines=1)).split(), ["1", "a"])
 
+    async def test_a_whole_read_of_control_bytes_crosses_whole(self):
+        # A whole read is at most 1 MiB, but JSON escapes a control byte to
+        # six: 1 MiB of them was refused as over the remote result ceiling,
+        # though the same read works locally.
+        rem = await self.connect()
+        self.addCleanup(rem.close)
+        job = rem.run(
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'\\x00' * 1048575)",
+        )
+        await job
+        self.assertEqual(await job.read(), "\x00" * 1048575)
+
     async def test_a_job_read_through_text_knows_how_it_ended(self):
         rem = await self.connect()
         self.addCleanup(rem.close)

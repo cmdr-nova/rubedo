@@ -1864,9 +1864,11 @@ def state_reply(
     }
 
 
-MAX_RESULT_BYTES = (
-    4 * 1024 * 1024
-)  # one invoke reply ceiling, below the 8 MiB frame guard
+# One invoke reply's value, encoded. The frame guard is 8 MiB; the rest holds
+# the envelope and a job's mirrored state (its escaped tail). A job's whole
+# read is at most 1 MiB, which JSON escapes to at most 6 MiB (\u0000 for each
+# control byte), so it crosses whole, as it reads locally.
+MAX_RESULT_BYTES = albedo_link.MAX_FRAME - 1024 * 1024
 
 
 def retain(value: object) -> str:

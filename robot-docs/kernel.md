@@ -402,6 +402,12 @@ reads them back exactly. A plain dict whose keys a JSON object cannot hold, or
 whose key set reads as a marker, crosses as its key and value pairs. That holds
 for results and for the arguments a remote call sends.
 
+A remote call's reply is one frame of at most 8 MiB. Its value may take up to 7
+MiB as encoded JSON, and the rest holds the envelope and a job's mirrored state.
+A larger value is refused with `RemoteValueError`. JSON escapes a control byte
+to six bytes, so a job's whole read, at most 1 MiB, stays under the ceiling and
+reads the same remotely as locally.
+
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
 either limit it drops the oldest frames. A dropped frame can be the reply to a
 host call. When the kernel sends that call again, the ledger reads it as
