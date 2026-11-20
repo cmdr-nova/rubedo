@@ -36,6 +36,11 @@ func ParseOrigin(text string) (*url.URL, error) {
 	if parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return nil, fmt.Errorf("origin %q: give only the scheme and host, without a path, query or fragment", text)
 	}
+	if port := parsed.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return nil, fmt.Errorf("origin %q: port %s is not a TCP port", text, port)
+		}
+	}
 	parsed.Host = canonicalHost(parsed)
 	parsed.Path, parsed.RawPath = "", ""
 	return parsed, nil
@@ -45,7 +50,7 @@ func ParseOrigin(text string) (*url.URL, error) {
 // the scheme's default port, and an IPv6 literal in brackets.
 func canonicalHost(u *url.URL) string {
 	host := hostKey(u.Hostname())
-	if port := u.Port(); port != "" && port != defaultPort(u.Scheme) {
+	if port := portNumber(u.Port()); port != "" && port != defaultPort(u.Scheme) {
 		return net.JoinHostPort(host, port)
 	}
 	if strings.Contains(host, ":") {
@@ -112,9 +117,18 @@ func defaultPort(scheme string) string {
 	return "443"
 }
 
+// portNumber writes a port as the number it names, as a browser serializes
+// it: 0443 is 443. Text that names no number is left as written.
+func portNumber(port string) string {
+	if number, err := strconv.ParseUint(port, 10, 16); err == nil {
+		return strconv.FormatUint(number, 10)
+	}
+	return port
+}
+
 // originPort is the port u is reached on: its own, or the scheme's default.
 func originPort(u *url.URL) string {
-	if port := u.Port(); port != "" {
+	if port := portNumber(u.Port()); port != "" {
 		return port
 	}
 	return defaultPort(u.Scheme)

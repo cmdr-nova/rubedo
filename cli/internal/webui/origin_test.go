@@ -25,6 +25,11 @@ func TestParseOriginPutsTheOriginInTheBrowserForm(t *testing.T) {
 		{name: "http default port", text: "http://albedo.example.ts.net:80", want: "http://albedo.example.ts.net"},
 		{name: "ipv6 default port", text: "https://[::1]:443", want: "https://[::1]"},
 		{name: "ipv6 other port", text: "https://[::1]:8443", want: "https://[::1]:8443"},
+		// A browser reads the port as a number: https://h:0443 is the origin
+		// https://h, and http://h:080 is http://h.
+		{name: "leading zero default port", text: "https://albedo.example.ts.net:0443", want: "https://albedo.example.ts.net"},
+		{name: "leading zero other port", text: "http://albedo.example.ts.net:08080", want: "http://albedo.example.ts.net:8080"},
+		{name: "port out of range", text: "https://albedo.example.ts.net:65536", wantErr: true},
 		{name: "empty", text: "", wantErr: true},
 		{name: "no scheme", text: "albedo.example.ts.net", wantErr: true},
 		{name: "no host", text: "https://", wantErr: true},
@@ -78,6 +83,9 @@ func TestSameOriginIgnoresHowTheOriginWasWritten(t *testing.T) {
 	}
 	if SameOrigin(header, otherScheme) {
 		t.Errorf("%q and %q differ in scheme", header, otherScheme)
+	}
+	if padded := (&url.URL{Scheme: "https", Host: "albedo.example.ts.net:0443"}); !SameOrigin(header, padded) {
+		t.Errorf("%q and %q are the same origin", header, padded)
 	}
 	if SameOrigin(header, nil) || !SameOrigin(nil, nil) {
 		t.Error("nil is no origin")
