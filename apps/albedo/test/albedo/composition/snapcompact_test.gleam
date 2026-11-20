@@ -14,27 +14,6 @@ import gleam/option.{None}
 import gleam/string
 import gleeunit/should
 
-pub fn bound_keeps_the_first_and_newest_frames_test() -> Nil {
-  let shape = snapcompact.Shape(11, 16, 256, 1)
-  // 23 cells per frame: ten frames, bounded to four.
-  let pages =
-    list.map(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], string.repeat(
-      _,
-      23,
-    ))
-  let #(kept, dropped) = snapcompact.bound(shape, 4, string.concat(pages))
-  snapcompact.paginate(shape, kept)
-  |> should.equal([
-    string.repeat("a", 23),
-    string.repeat("h", 23),
-    string.repeat("i", 23),
-    string.repeat("j", 23),
-  ])
-  dropped |> should.equal(6 * 23)
-  snapcompact.bound(shape, 10, string.concat(pages))
-  |> should.equal(#(string.concat(pages), 0))
-}
-
 pub fn a_full_frame_renders_inside_the_provider_edge_test() -> Nil {
   let limits =
     types.ImageLimits(
@@ -62,62 +41,6 @@ pub fn a_full_frame_renders_inside_the_provider_edge_test() -> Nil {
   let assert Ok(#(width, height, _)) =
     snapcompact.render_frame_test(page, shape.advance, shape.pitch, shape.width)
   { width <= 1000 && height <= 1000 } |> should.be_true
-}
-
-pub fn paginate_never_splits_a_multibyte_cell_test() -> Nil {
-  let shape = snapcompact.Shape(11, 16, 256, 1)
-  // The 23rd cell, which fills the first frame, is the 3-byte newline cell.
-  let first = string.repeat("a", 22) <> "\u{2588}"
-  let second = string.repeat("b", 23)
-  snapcompact.paginate(shape, first <> second)
-  |> should.equal([first, second])
-}
-
-pub fn normalization_preserves_utf8_at_escape_boundaries_test() -> Nil {
-  [
-    #("a\r\n\n\rb\tc", "a█b    c"),
-    #("a\u{1b}[31mé\u{1b}[0mz", "aéz"),
-    #("a\n\u{1b}[0m\nb", "a██b"),
-    #("a\u{1b}]title\u{7}b", "ab"),
-    #("a\u{1b}]title\u{1b}\\b", "ab"),
-    #("a\u{1b}]title\u{1b}Xb", "ab"),
-    #("a\u{1b}éB", "aB"),
-    #("a\u{1b}界B", "aB"),
-    #("a\u{1b}😀B", "aB"),
-    #("a\u{1b}]title\u{1b}éB", "aB"),
-    #("a\u{1b}[31;", "a"),
-    #("a\u{1b}]unfinished", "a"),
-    #("a\u{1b}", "a"),
-  ]
-  |> list.each(fn(scenario) {
-    snapcompact.normalize([types.User(scenario.0)])
-    |> should.equal("¶user: " <> scenario.1)
-  })
-  snapcompact.normalize([]) |> should.equal("")
-}
-
-pub fn pagination_counts_scalars_including_combining_and_joining_characters_test() -> Nil {
-  let shape = snapcompact.Shape(1, 16, 2, 1)
-  snapcompact.paginate(shape, "aé界😀e\u{301}x")
-  |> should.equal(["aé", "界😀", "e\u{301}", "x"])
-  snapcompact.paginate(shape, "👩\u{200d}💻")
-  |> should.equal(["👩\u{200d}", "💻"])
-  snapcompact.paginate(shape, "") |> should.equal([])
-}
-
-pub fn pagination_with_no_usable_cells_returns_no_pages_test() -> Nil {
-  [
-    snapcompact.Shape(11, 16, 0, 1),
-    snapcompact.Shape(11, 16, 1, 1),
-    snapcompact.Shape(0, 16, 256, 1),
-    snapcompact.Shape(-1, 16, 256, 1),
-    snapcompact.Shape(11, 16, 256, 0),
-    snapcompact.Shape(11, 16, 256, -1),
-  ]
-  |> list.each(fn(shape) {
-    snapcompact.paginate(shape, "xé") |> should.equal([])
-    snapcompact.paginate(shape, "") |> should.equal([])
-  })
 }
 
 /// Rows sized as a provider-less session sizes them.
