@@ -249,6 +249,14 @@ options from `vite.config.ts`. With the config's plugins, Vite pre-bundles the
 client's dependencies when its server starts, and CI's fresh `node_modules` has
 no cache for that work.
 
+A test signals only processes it can show are its own: a pid it started, or a
+command line that names its own scratch directory. Suites run side by side, and
+other gates may share the machine, so a pattern such as
+`pkill -f albedo_transfer_relay` ends other tests' work mid-call. The move
+scenarios drop their relays with `drop_relays` in
+[\_transfer_support.py](../e2e/_transfer_support.py), which matches the loopback
+host's home.
+
 ## Stalls in daemon logs
 
 A test that times out on a loaded machine needs evidence of where the time went.

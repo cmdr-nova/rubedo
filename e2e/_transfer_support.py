@@ -17,6 +17,8 @@ import json
 import os
 import shlex
 import shutil
+import signal
+import subprocess
 import sys
 import time
 import urllib.error
@@ -116,6 +118,24 @@ def loopback_ssh(app, root):
     app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
     app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
     return loopback
+
+
+def drop_relays(remote_home):
+    """Ends the transfer relays running on this loopback host, the ones whose
+    command line holds `remote_home`, as a dropped connection would. Relays
+    of other tests and other gates on the machine keep running: a pattern
+    that matched every relay would end their moves mid-call."""
+    listing = subprocess.run(
+        ["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True, check=True
+    ).stdout
+    home = os.path.join(remote_home, "")
+    for line in listing.splitlines():
+        pid, _, args = line.strip().partition(" ")
+        if "albedo_transfer_relay" in args and home in args:
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
 
 def wait_for(predicate, timeout=60, message="condition not met", every=0.1):

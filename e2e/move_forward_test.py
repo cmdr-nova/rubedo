@@ -14,7 +14,6 @@ through the long-poll the source keeps open.
 import json
 import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +21,7 @@ from contextlib import closing
 from pathlib import Path
 
 from _transfer_support import (
+    drop_relays,
     finish_move,
     idle,
     loopback_ssh,
@@ -275,7 +275,7 @@ class MoveForwardTests(Forwarding):
 
         # The long-poll survives its connection dying: the source opens it
         # again and the next letter still comes.
-        subprocess.run(["pkill", "-f", "albedo_transfer_relay"], check=False)
+        drop_relays(self.remote_home)
         self.execute(
             self.target, self.child, "await mail.submit('parent', 'after the drop')"
         )
