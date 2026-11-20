@@ -856,33 +856,6 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertIn("staging", seen)
 
     @exclusive
-    def test_a_bridge_killed_mid_cell_reattaches_over_ssh(self):
-        session = self.create(f"fakehost:{self.project}")["id"]
-        first = self.cell(session, HOLD + "import os\nos.getpid()")
-        (bridge,) = processes(
-            f"{self.remote_home}/.albedo-remote/", script="albedo_bridge.py"
-        )
-
-        def kill_bridge():
-            time.sleep(1)
-            os.kill(bridge, signal.SIGKILL)
-
-        slept = self.cell(
-            session,
-            "import threading\nthreading.Event().wait(3)\nprint('woke')\nos.getpid()",
-            during=kill_bridge,
-        )
-        self.assertEqual(slept["status"], "ok", slept)
-        self.assertEqual(slept["output"].strip(), "woke")
-        self.assertEqual(slept["value"], first["value"])
-        bridges = [
-            line
-            for line in self.ssh_log.read_text().splitlines()
-            if "albedo_bridge.py" in line
-        ]
-        self.assertGreaterEqual(len(bridges), 2, "the reattach did not go over ssh")
-
-    @exclusive
     def test_a_remote_kernel_outlives_a_daemon_restart(self):
         session = self.create(f"bootstrap:{self.project}")["id"]
         first = self.cell(
@@ -1031,13 +1004,40 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertIn("albedo_signal.py", self.ssh_log.read_text())
 
     @exclusive
-    def test_a_kernel_survives_ssh_being_down_while_the_daemon_restarts(self):
+    def test_a_remote_kernel_survives_its_bridge_dying_then_a_restart_with_ssh_down(
+        self,
+    ):
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(session, HOLD + "import os\nsurvivor = 41\nos.getpid()")
+        (bridge,) = processes(
+            f"{self.remote_home}/.albedo-remote/", script="albedo_bridge.py"
+        )
+
+        def kill_bridge():
+            time.sleep(1)
+            os.kill(bridge, signal.SIGKILL)
+
+        # The bridge dies mid-cell: the daemon reattaches over ssh and the
+        # cell finishes in the same kernel.
+        slept = self.cell(
+            session,
+            "import threading\nthreading.Event().wait(3)\nprint('woke')\nos.getpid()",
+            during=kill_bridge,
+        )
+        self.assertEqual(slept["status"], "ok", slept)
+        self.assertEqual(slept["output"].strip(), "woke")
+        self.assertEqual(slept["value"], first["value"])
+        bridges = [
+            line
+            for line in self.ssh_log.read_text().splitlines()
+            if "albedo_bridge.py" in line
+        ]
+        self.assertGreaterEqual(len(bridges), 2, "the reattach did not go over ssh")
+        # Then the daemon crashes while ssh is down, which comes back shortly
+        # after the next turn starts, while the startup attach and the turn's
+        # own attach are still retrying. The cell reaches the same kernel.
         self.down.touch()
         self.app.restart(crash=True)
-        # Back shortly after the turn starts, while the startup attach and
-        # the turn's own attach are still retrying.
         after = self.cell(
             session,
             "survivor += 1\n(survivor, os.getpid())",
