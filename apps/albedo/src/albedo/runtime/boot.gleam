@@ -921,7 +921,7 @@ const spare_quiet_ms = 60_000
 /// Spares are kept only while released sessions wake, since their opens are
 /// what adopt one; at rest there are none.
 fn wanted_spares(state: runtime_state.State) -> Int {
-  case albedo_clock.monotonic_ms() < state.spare_demand {
+  case state.now() < state.spare_demand {
     True -> state.spare_target
     False -> 0
   }
@@ -946,8 +946,7 @@ pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
   runtime_state.State(
     ..state,
     spare_timer: Some(timer),
-    spare_demand: albedo_clock.monotonic_ms()
-      + albedo_clock.delay_ms(spare_quiet_ms),
+    spare_demand: state.now() + albedo_clock.delay_ms(spare_quiet_ms),
   )
 }
 

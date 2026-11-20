@@ -432,6 +432,8 @@ pub type State {
     /// Boots a session's kernel over its composition, on a boot worker:
     /// `kernels.open_with_spare` in the daemon.
     open_kernel: KernelOpener,
+    /// Monotonic milliseconds, for `spare_demand`.
+    now: fn() -> Int,
   )
 }
 

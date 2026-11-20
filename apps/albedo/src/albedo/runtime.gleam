@@ -248,16 +248,39 @@ pub fn start_with_config(
   database: String,
   config: extensions.Config,
 ) -> Result(Runtime, actor.StartError) {
-  start_with_opener(database, config, kernels.open_with_spare)
+  start_with_options(database, config, default_options())
 }
 
-/// `start_with_config` with the function that opens each session's kernel,
-/// so a test can hold a boot, fail it, or hand back a kernel of its own.
-pub fn start_with_opener(
+/// What a runtime takes from its surroundings besides its store and
+/// extensions. A test replaces them to hold kernel boots and place time.
+pub type Options {
+  Options(
+    /// Opens each session's kernel on a boot worker.
+    open_kernel: runtime_state.KernelOpener,
+    /// Spares to keep warm while released sessions wake.
+    spares: Int,
+    /// Monotonic milliseconds, for how long spares stay wanted.
+    now: fn() -> Int,
+  )
+}
+
+/// The daemon's: real kernels, `ALBEDO_KERNEL_SPARES` spares (2 when
+/// unset), and the monotonic clock.
+pub fn default_options() -> Options {
+  Options(
+    open_kernel: kernels.open_with_spare,
+    spares: spare_target(),
+    now: albedo_clock.monotonic_ms,
+  )
+}
+
+/// `start_with_config` with `options` in place of the daemon's own.
+pub fn start_with_options(
   database: String,
   config: extensions.Config,
-  open_kernel: runtime_state.KernelOpener,
+  options: Options,
 ) -> Result(Runtime, actor.StartError) {
+  let Options(open_kernel:, spares:, now:) = options
   let installed = config.extensions
   let default_enabled = config.default_enabled
   // Extension setup includes schema creation and may wait on a busy disk.
@@ -346,9 +369,9 @@ pub fn start_with_opener(
         waiting: [],
         observing: 0,
         spares: [],
-        spare_target: spare_target(),
+        spare_target: spares,
         // Monotonic time may be negative: no demand is "until now".
-        spare_demand: albedo_clock.monotonic_ms(),
+        spare_demand: now(),
         warming: dict.new(),
         retired_spares: [],
         unconfirmed_spares: 0,
@@ -365,6 +388,7 @@ pub fn start_with_opener(
         deferred: dict.new(),
         working: dict.new(),
         open_kernel: open_kernel,
+        now: now,
       ))
       // Admitted workers are monitored; their exits arrive beside messages.
       |> actor.selecting(

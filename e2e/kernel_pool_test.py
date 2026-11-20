@@ -233,21 +233,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         self.assertTrue(self.ready().isdisjoint({first, second}))
 
-    # exclusive: runs the daemon's timers faster
-    @exclusive
-    def test_ready_spares_exit_after_a_scaled_quiet_minute(self):
-        # Establish a ready spare before starting the accelerated quiet window.
-        # Under load, boot and inspection can consume the entire five seconds.
-        self.boot()
-        self.ready()
-        self.inspect_runtime(
-            "Call(albedo_clock, set_scale, [12]), "
-            "Call('albedo@runtime', want_spares, [Runtime])"
-        )
-        wait_until(
-            lambda: not self.spare_pids(), 20, "ready spares outlived the quiet minute"
-        )
-
     def test_live_background_work_keeps_the_adopted_kernel(self):
         self.boot()
         self.ready()

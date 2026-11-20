@@ -7,7 +7,7 @@
 //// unowned or handed to a later turn as if it were asked for, and every
 //// waiter must get exactly one answer. E2E reached this by gating a real
 //// launcher on a fifo; here the runtime opens kernels through a test opener
-//// (`runtime.start_with_opener`) that holds each boot until the test
+//// (`runtime.start_with_options`) that holds each boot until the test
 //// releases it, every order of cancels and outcomes is replayed, and the
 //// kernel handed back is a real driver whose link reports each frame sent.
 
@@ -125,10 +125,14 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
   let sent = process.new_subject()
   let booted = process.new_subject()
   let assert Ok(host) =
-    runtime.start_with_opener(
+    runtime.start_with_options(
       ":memory:",
       extensions.Config([], []),
-      holding_opener(openings, sent, booted),
+      runtime.Options(
+        ..runtime.default_options(),
+        open_kernel: holding_opener(openings, sent, booted),
+        spares: 0,
+      ),
     )
   session_fixture.initialise(host)
   session_fixture.create(host, "booting", workspace)
