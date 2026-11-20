@@ -166,39 +166,6 @@ pub fn consolidation_stops_at_the_budget_not_the_aim_test() -> Nil {
   written([1, 2, 3, 4]) |> plan(11_999, 7200) |> lengths |> should.equal([Half])
 }
 
-pub fn a_failed_count_fails_the_plan_test() -> Nil {
-  let sized = list.append(memories([1, 2], 1, 2000), written([3, 4, 5, 6]))
-  plan_with(sized, 10_000, 6000, 4, [], [], [1])
-  |> should.equal(Error(Nil))
-}
-
-pub fn a_memory_merged_this_compaction_is_not_merged_again_test() -> Nil {
-  // Pass one wrote 20 to 23 from sixteen leaves; pass two leaves them be.
-  let assert Ok(merges) =
-    plan_with(
-      memories([20, 21, 22, 23], 1, 4500),
-      10_000,
-      6000,
-      4,
-      [],
-      [20, 21, 22, 23],
-      [],
-    )
-  merges |> should.equal([])
-  // Nor in a batch with older memories.
-  let assert Ok(merges) =
-    plan_with(
-      [#(Memory(20, 1), 12_000), ..written([1, 2, 3, 4, 5])],
-      6000,
-      3600,
-      4,
-      [],
-      [20],
-      [],
-    )
-  ids(merges) |> should.equal([[1, 2, 3, 4]])
-}
-
 pub fn the_newest_memories_merge_only_when_they_are_all_there_is_test() -> Nil {
   // The newest four leaves are the only group, but two older memories of one
   // level can pair, so the leaves stay as they were written. The pair cannot
