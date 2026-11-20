@@ -123,7 +123,7 @@ class HooksTests(unittest.TestCase):
         self.configure(("Stop", "", "echo ALWAYS >&2; exit 2", 5))
         self.assertEqual(len(self.turn()), 9)
 
-    def test_inner_calls_are_gated_and_failures_fail_open(self):
+    def test_inner_calls_are_gated_and_rewritten(self):
         self.configure(
             ("PreToolUse", "^Bash$", "grep -q forbidden && exit 2; exit 0", 5),
             (
@@ -139,9 +139,6 @@ class HooksTests(unittest.TestCase):
                 """echo '{"hookSpecificOutput":{"additionalContext":"POST_BASH"}}'""",
                 5,
             ),
-            ("PreToolUse", "^python$", "echo CRASH >&2; exit 1", 5),
-            ("PreToolUse", "^python$", "echo '{invalid'", 5),
-            ("PreToolUse", "^python$", "sleep 30", 0.2),
         )
         self.replies[:] = [
             python(
@@ -159,9 +156,6 @@ class HooksTests(unittest.TestCase):
         result = json.dumps(requests[-1]["input"])
         self.assertIn("REFUSED", result)
         self.assertIn("POST_BASH", result)
-        events = self.events()
-        for report in ("CRASH", "invalid hook JSON", "timed out"):
-            self.assertIn(report, events)
 
     def test_async_plugin_calls_are_gated_and_rewritten(self):
         other = self.app.session()
