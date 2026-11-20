@@ -142,17 +142,7 @@ pub fn start(
     |> supervisor.start
     |> result.map_error(string.inspect),
   )
-  case
-    install_sigterm_drain(
-      fn() {
-        process.send(
-          process.named_subject(name),
-          Shutdown(False, ordinary_drain_ms),
-        )
-      },
-      ordinary_drain_ms,
-    )
-  {
+  case install_sigterm_drain(sigterm_request(name), ordinary_drain_ms) {
     Ok(Nil) -> Nil
     Error(reason) -> io.println_error("sigterm: " <> reason)
   }
@@ -225,6 +215,19 @@ pub fn start(
 const listener_wait = 5000
 
 const ordinary_drain_ms = 5000
+
+/// What SIGTERM asks of the registry: its ordinary drain. The handler
+/// outlives the registry process it was installed beside, so it reaches the
+/// registry by name; one that kept the first pid would find it dead after a
+/// restart and skip the drain.
+pub fn sigterm_request(name: process.Name(Message)) -> fn() -> Nil {
+  fn() {
+    process.send(
+      process.named_subject(name),
+      Shutdown(False, ordinary_drain_ms),
+    )
+  }
+}
 
 @external(erlang, "albedo_sigterm", "install")
 fn install_sigterm_drain(

@@ -11,7 +11,6 @@ from pathlib import Path
 import resource
 import shutil
 import shlex
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -178,17 +177,16 @@ def delayed_request(app, method, path, body, headers):
 
 
 class DaemonTest(unittest.TestCase):
-    def test_server_reports_the_sealed_build_identity(self):
+    @exclusive
+    def test_a_cold_boot_reports_its_build_and_starts_no_interpreter(self):
+        # The sealed snapshot's digest is what /server reports, so a CLI can
+        # tell whether this daemon runs its build. With no kernel to resume,
+        # neither the boot nor a restart starts Python.
         assert harness._executable is not None
         stamp = Path(harness._executable).parent / "albedo" / ".build-digest-v2"
         expected = stamp.read_text().strip()
         self.assertRegex(expected, r"^[0-9a-f]{64}$")
-        with Albedo() as app:
-            with app.api("/server") as response:
-                self.assertEqual(json.load(response)["digest"], expected)
 
-    @exclusive
-    def test_empty_kernel_discovery_does_not_start_an_interpreter(self):
         def prepare(app):
             original = shutil.which("python3", path=app.env["PATH"])
             assert original is not None, "python3 is required by the E2E harness"
@@ -208,6 +206,8 @@ class DaemonTest(unittest.TestCase):
             )
 
         with Albedo(prepare=prepare) as app:
+            with app.api("/server") as response:
+                self.assertEqual(json.load(response)["digest"], expected)
             calls = app.root / "python-calls"
             self.assertFalse(
                 calls.exists(), calls.read_text() if calls.exists() else ""
@@ -259,67 +259,6 @@ class DaemonTest(unittest.TestCase):
             )
             self.assertIsNone(pages[-1]["older"])
 
-    # exclusive: restarts the daemon
-    @exclusive
-    def test_a_clean_restart_leaves_no_registry_crash_loop(self):
-        # Shutdown closes the store before the VM halts, and the supervisor
-        # may restart the registry inside that window; its init used to panic
-        # on the closed store ten times before the supervisor gave up. What
-        # holds the VM open long enough to lose the race is a models catalog
-        # fetch still in flight, so the restart runs against a local catalog
-        # that never answers; the fixture config itself stays, so later
-        # fixtures keep their provider.
-        provider = Provider(lambda _request: text("answer"))
-        self.addCleanup(provider.close)
-        catalog = held_catalog()
-        self.addCleanup(catalog.release)
-        with Albedo(provider) as app:
-            settings = json.loads((app.home / "extensions.json").read_text())
-            settings["models"] = {"url": catalog.url}
-            (app.home / "extensions.json").write_text(json.dumps(settings))
-            (app.home / "models.json").unlink(missing_ok=True)
-            log = app.home / "daemon.log"
-            before = log.stat().st_size if log.exists() else 0
-            app.restart()
-            app.restart()
-            tail = log.read_text(errors="replace")[before:]
-            for marker in ("Noproc", "reached_max_restart_intensity", "callee exited"):
-                self.assertNotIn(marker, tail)
-
-    # exclusive: enables daemon inspection, kills the registry and stops the daemon
-    @exclusive
-    def test_sigterm_after_a_registry_restart_still_drains(self):
-        # The signal handler outlives the registry it was installed beside, so
-        # it has to reach the registry by name: one that kept the first pid
-        # would find it dead and skip the drain.
-        with Albedo(
-            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
-        ) as app:
-            pid = app.connection["pid"]
-            restarted = Inspection(app).evaluate(
-                '[Name] = [N || N <- Call(erlang, registered, []), lists:prefix("albedo_registry$", atom_to_list(N))], '
-                "Old = Call(erlang, whereis, [Name]), "
-                "true = Call(erlang, exit, [Old, kill]), "
-                "Wait = fun W(0) -> error(registry_not_restarted); "
-                "W(Tries) -> case Call(erlang, whereis, [Name]) of "
-                "New when is_pid(New), New =/= Old -> New; "
-                "_ -> timer:sleep(20), W(Tries - 1) end end, "
-                'io:format("~w", [Wait(500)])'
-            )
-            self.assertTrue(restarted.startswith("<"), restarted)
-            log = app.home / "daemon.log"
-            offset = log.stat().st_size
-            os.kill(pid, signal.SIGTERM)
-            # The backstop forces a halt after 15 s, with room for scheduling.
-            if not app.daemon._gone(timeout=20):
-                self.fail("the daemon outlived SIGTERM")
-            tail = log.read_text(errors="replace")[offset:]
-            drains = [
-                line for line in tail.splitlines() if line.startswith("shutdown: ")
-            ]
-            self.assertEqual(len(drains), 1, tail)
-            self.assertNotIn("SIGTERM received - shutting down", tail)
-
     # exclusive: writes an unreadable transcript row and restarts the daemon
     @exclusive
     def test_an_unreadable_transcript_row_is_healed_at_startup(self):
@@ -370,15 +309,23 @@ class DaemonTest(unittest.TestCase):
                     (0,),
                 )
 
-    # exclusive: shuts down and restarts the daemon
+    # exclusive: holds the store's closing, shuts down and restarts the daemon
     @exclusive
-    def test_requests_during_a_restart_are_answered_not_crashed(self):
+    def test_restarts_under_load_leave_no_crash_loop(self):
         # Shutdown closes each session and then the store before the VM halts,
-        # and requests keep arriving meanwhile: ones queued behind the drain
-        # used to die with the registry ("callee exited"), and later ones
-        # found no registry at all. Kernels make the drain take a while, a
-        # held catalog fetch keeps the VM up past the store, and a second
-        # shutdown must not start a second drain.
+        # and work keeps running meanwhile. Each of these once crashed into a
+        # loop the log shows:
+        # - requests queued behind the drain died with the registry ("callee
+        #   exited"), and later ones found no registry at all;
+        # - the supervisor restarted the registry inside the window, and its
+        #   init panicked on the closed store until the supervisor gave up;
+        # - the Discord manager, which rereads its bots every two seconds,
+        #   read the closed store, crashed, and read again at once.
+        # Kernels make the drain take a while, a held catalog fetch keeps the
+        # VM up past the store, the probe holds the reader pool closing for
+        # three seconds so a timer tick lands in the close, and a second
+        # shutdown must not start a second drain. A second restart runs with
+        # the catalog still held.
         def script(request):
             called = any(
                 message.get("role") == "tool" for message in request["messages"]
@@ -389,7 +336,9 @@ class DaemonTest(unittest.TestCase):
         self.addCleanup(provider.close)
         catalog = held_catalog()
         self.addCleanup(catalog.release)
-        with Albedo(provider) as app:
+        with Albedo(
+            provider, prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")
+        ) as app:
             settings = json.loads((app.home / "extensions.json").read_text())
             settings["models"] = {"url": catalog.url}
             (app.home / "extensions.json").write_text(json.dumps(settings))
@@ -401,6 +350,10 @@ class DaemonTest(unittest.TestCase):
                 app.idle(session)
             log = app.home / "daemon.log"
             before = log.stat().st_size if log.exists() else 0
+            probe = Inspection(
+                app, Path(__file__).with_name("albedo_store_close_probe.erl")
+            )
+            self.assertEqual(probe.call_json("hold_json"), {"held": True})
 
             stop = threading.Event()
             paths = [
@@ -461,34 +414,15 @@ class DaemonTest(unittest.TestCase):
                 stop.set()
                 for worker in workers:
                     worker.join()
+            app.restart()
             tail = log.read_text(errors="replace")[before:]
             for marker in (
                 "Noproc",
                 "callee exited",
                 "Callee subject had no owner",
                 "reached_max_restart_intensity",
+                "the store stopped",
             ):
-                self.assertNotIn(marker, tail)
-
-    # exclusive: shuts down and restarts the daemon
-    @exclusive
-    def test_store_readers_on_a_timer_stop_before_the_store_closes(self):
-        # The Discord manager rereads its bots every two seconds, with or
-        # without a bot. Shutdown used to close the store under it: its next
-        # read crashed it, and each restart read again at once until its
-        # supervisor gave up (reached_max_restart_intensity). The probe holds
-        # the reader pool closing for three seconds, so a tick always lands
-        # in the close.
-        with Albedo(prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app:
-            probe = Inspection(
-                app, Path(__file__).with_name("albedo_store_close_probe.erl")
-            )
-            log = app.home / "daemon.log"
-            before = log.stat().st_size
-            self.assertEqual(probe.call_json("hold_json"), {"held": True})
-            app.restart()
-            tail = log.read_text(errors="replace")[before:]
-            for marker in ("the store stopped", "reached_max_restart_intensity"):
                 self.assertNotIn(marker, tail)
 
     def test_a_late_request_body_keeps_the_keep_alive_connection(self):
@@ -783,16 +717,22 @@ class DaemonTest(unittest.TestCase):
                     )
                     time.sleep(0.1)
 
-    # exclusive: runs the daemon on a private Erlang install and deletes it
+    # exclusive: runs the daemon on a private Erlang install and deletes it,
+    # and overwrites a beam it has not loaded
     @exclusive
-    def test_a_daemon_whose_erlang_install_is_deleted_keeps_publishing_settings(
-        self,
-    ):
-        # A package upgrade deletes the install a long-running daemon started
-        # from, and Erlang loads modules on first call: the first settings save
-        # afterwards (the TUI's /v) needed one nothing had loaded, failed with
-        # undef halfway through its publication, and left every settings read
-        # failing until a restart.
+    def test_boot_code_survives_install_changes(self):
+        # Erlang loads modules on first call, so the daemon keeps a copy of
+        # the code it booted with (boot_code). Three changes under a running
+        # daemon each once broke it:
+        # - a package upgrade deletes the install it started from: the first
+        #   settings save afterwards needed a module nothing had loaded,
+        #   failed with undef halfway through its publication, and left every
+        #   settings read failing until a restart;
+        # - a build rewrites a beam in place (Gleam 1.19 writes its compiled
+        #   forms to the same inode): a module first loaded afterwards ran the
+        #   new code beside the old;
+        # - an ordinary text turn must not load the ACP stack, which only an
+        #   editor connection needs.
         root = Path(
             subprocess.run(
                 ["erl", "-noshell", "-eval", "io:put_chars(code:root_dir()), halt()."],
@@ -802,23 +742,43 @@ class DaemonTest(unittest.TestCase):
             ).stdout
         )
 
+        def compile_probe(app, value):
+            source = app.root / "albedo_lazy_probe.erl"
+            source.write_text(
+                f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
+            )
+            compiled = app.root / "compiled"
+            compiled.mkdir(exist_ok=True)
+            subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
+            (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
+                (compiled / "albedo_lazy_probe.beam").read_bytes()
+            )
+
         def prepare(app):
             install = app.root / "erlang"
             shutil.copytree(root, install, symlinks=True)
             # A copy of the nix store keeps its read-only directories.
             for directory, _, _ in os.walk(install):
                 os.chmod(directory, 0o755)
+            ebin = app.root / "probe/ebin"
+            ebin.mkdir(parents=True)
+            (ebin / "probe.app").write_text(
+                '{application, probe, [{vsn, "1"}, {modules, [albedo_lazy_probe]}]}.\n'
+            )
+            compile_probe(app, "before")
             # erl finds its root from its own path, but nix's erl is a wrapper
             # that runs the original by absolute path; ERL_ROOTDIR wins in both.
             # This scenario verifies the real upgrade protection, not the test
             # daemon's normal fast boot mode.
             app.daemon.env.pop("ALBEDO_PRELOAD", None)
+            app.env["ERL_FLAGS"] += f" -pa {ebin}"
             app.daemon.env.update(
                 ALBEDO_INSPECT="1",
                 ERL_ROOTDIR=str(install),
                 PATH=f"{install / 'bin'}{os.pathsep}{app.daemon.env['PATH']}",
             )
 
+        modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
         with Albedo(prepare=prepare) as app:
             inspection = Inspection(app)
             deadline = time.monotonic() + 60
@@ -831,6 +791,49 @@ class DaemonTest(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, "preload never finished")
                 time.sleep(0.2)
             self.assertTrue(outcome.startswith("{ok,"), outcome)
+
+            # A beam rewritten after boot: the first call loads the boot copy.
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(code, is_loaded, [albedo_lazy_probe])])'
+                ),
+                "false",
+            )
+            compile_probe(app, "updated")
+            self.assertEqual(
+                inspection.evaluate(
+                    'io:format("~p", [Call(albedo_lazy_probe, value, [])])'
+                ),
+                "before",
+            )
+
+            # An ordinary text turn leaves the ACP modules, which exist,
+            # unloaded.
+            unknown = json.loads(
+                inspection.evaluate(
+                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                    + modules
+                    + ", Call(code, which, [M]) =:= non_existing]))"
+                )
+            )
+            self.assertEqual(
+                unknown, [], "ACP module names must refer to existing modules"
+            )
+            session = app.session()
+            app.prompt(session, "hello").close()
+            app.idle(session)
+            loaded = json.loads(
+                inspection.evaluate(
+                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                    + modules
+                    + ", Call(code, is_loaded, [M]) =/= false]))"
+                )
+            )
+            self.assertEqual(
+                loaded, [], "ordinary text turns must not load the ACP stack"
+            )
+
+            # The install it started from disappears.
             install = app.root / "erlang"
             self.assertEqual(
                 inspection.evaluate("io:put_chars(Call(code, root_dir, []))"),
@@ -869,87 +872,11 @@ class DaemonTest(unittest.TestCase):
                 "warning",
                 [n["kind"] for n in notices if n["id"].startswith("runtime-removed-")],
             )
-            # It still stops on its own, and takes its copy of the code with
+            # It still stops on its own and takes its copy of the code with
             # it: the halt once needed an OTP module only the copy still had,
             # after the copy was already deleted.
-            self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
-            self.assertFalse((app.home / "code-cache").exists())
-
-    @exclusive
-    def test_an_ordinary_text_turn_leaves_the_acp_modules_unloaded(self):
-        def prepare(app):
-            app.env.update(ALBEDO_INSPECT="1")
-
-        modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
-        with Albedo(prepare=prepare) as app:
-            inspection = Inspection(app)
-            unknown = json.loads(
-                inspection.evaluate(
-                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                    + modules
-                    + ", Call(code, which, [M]) =:= non_existing]))"
-                )
-            )
-            self.assertEqual(
-                unknown, [], "ACP module names must refer to existing modules"
-            )
-            session = app.session()
-            app.prompt(session, "hello").close()
-            app.idle(session)
-            loaded = json.loads(
-                inspection.evaluate(
-                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                    + modules
-                    + ", Call(code, is_loaded, [M]) =/= false]))"
-                )
-            )
-            self.assertEqual(
-                loaded, [], "ordinary text turns must not load the ACP stack"
-            )
-
-    @exclusive
-    def test_lazy_code_uses_the_boot_copy_after_a_build_overwrites_its_beam(self):
-        def compile_probe(app, value):
-            source = app.root / "albedo_lazy_probe.erl"
-            source.write_text(
-                f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
-            )
-            compiled = app.root / "compiled"
-            compiled.mkdir(exist_ok=True)
-            subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
-            # Gleam 1.19 writes its compiled ETF forms to this same inode.
-            (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
-                (compiled / "albedo_lazy_probe.beam").read_bytes()
-            )
-
-        def prepare(app):
-            ebin = app.root / "probe/ebin"
-            ebin.mkdir(parents=True)
-            (ebin / "probe.app").write_text(
-                '{application, probe, [{vsn, "1"}, {modules, [albedo_lazy_probe]}]}.\n'
-            )
-            compile_probe(app, "before")
-            app.daemon.env.pop("ALBEDO_PRELOAD", None)
-            app.env.update(ALBEDO_INSPECT="1")
-            app.env["ERL_FLAGS"] += f" -pa {ebin}"
-
-        with Albedo(prepare=prepare) as app:
-            inspection = Inspection(app)
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(code, is_loaded, [albedo_lazy_probe])])'
-                ),
-                "false",
-            )
-            compile_probe(app, "updated")
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(albedo_lazy_probe, value, [])])'
-                ),
-                "before",
-            )
             self.assertTrue((app.home / "code-cache").is_dir())
-            app.daemon.shutdown()
+            self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
             self.assertFalse((app.home / "code-cache").exists())
 
     @exclusive
