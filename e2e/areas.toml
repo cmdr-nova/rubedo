@@ -127,10 +127,6 @@
   "integration_test.py",
   "move_versions_test.py",
 ]
-"apps/albedo/src/albedo/runtime/admission.gleam" = ["kernel_stop_test.py"]
-"apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl" = [
-  "kernel_stop_test.py",
-]
 "apps/albedo/src/albedo/runtime/reload.gleam" = [
   "extensions_test.py",
   "kernel_upgrade_test.py",
@@ -315,7 +311,6 @@
   "kernel_pool_test.py",
   "kernel_fallback_test.py",
   "kernel_lazy_test.py",
-  "kernel_stop_test.py",
   "kernel_restart_test.py",
   "kernel_reset_test.py",
   "kernel_detach_test.py",
@@ -420,7 +415,6 @@
   "kernel_pool_test.py",
   "kernel_fallback_test.py",
   "kernel_lazy_test.py",
-  "kernel_stop_test.py",
   "kernel_restart_test.py",
   "kernel_reset_test.py",
   "kernel_detach_test.py",
