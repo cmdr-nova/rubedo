@@ -227,13 +227,18 @@ capture_lock_order(Session, Home) ->
     after
         ok = sys:resume(Owner)
     end,
-    %% A shared reader pool deadlocks the mutation against the four loans here.
+    %% A shared reader pool deadlocks the mutation against the four loans here,
+    %% and a deadlock never finishes, so the wait only has to outlast a slow
+    %% host: the loans take turns on one connection, each through the actor,
+    %% and four took over 5 s on a contended CI runner.
+    Deadline = erlang:monotonic_time(millisecond) + 60000,
     [
         receive
             captured -> ok
-        after 5000 ->
+        after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+            Stack = process_info(Owner, current_stacktrace),
             exit(Owner, kill),
-            error(capture_reader_lock_inversion)
+            error({capture_reader_lock_inversion, Stack})
         end
      || _ <- lists:seq(1, 4)
     ],

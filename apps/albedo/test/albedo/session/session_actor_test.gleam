@@ -133,7 +133,8 @@ pub fn unload_checks_children_without_blocking_the_parent_test() -> Nil {
   h.stop(harness)
 }
 
-pub fn capture_loans_cannot_exhaust_the_actors_reader_pool_test() -> Nil {
+pub fn capture_loans_cannot_exhaust_the_actors_reader_pool_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(90)
   let harness = h.start([], [])
   assert capture_lock_order(harness.session, harness.home) == "captured"
   h.stop(harness)
