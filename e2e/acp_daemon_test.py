@@ -6,6 +6,7 @@ Adapter-visible behavior belongs in acp_test.py.
 import base64
 import json
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import sys
@@ -16,6 +17,7 @@ import urllib.error
 
 from _imagegen_support import png
 from harness import (
+    ROOT,
     Albedo,
     Provider,
     exclusive,
@@ -117,6 +119,62 @@ class AcpClient:
             return input_id, json.load(response)
 
 
+def session_mutations():
+    """Every mutating operation under one session that docs/openapi.yaml
+    lists, as (operation id, method, path template). Read by indentation, so
+    the test needs no YAML parser."""
+    operations, path, method = [], None, None
+    for line in (ROOT / "docs/openapi.yaml").read_text().splitlines():
+        stripped = line.strip().rstrip(":")
+        if line.startswith("  /"):
+            path, method = stripped, None
+        elif line and not line.startswith(" "):
+            path = None
+        elif path and line.startswith("    ") and line[4] != " ":
+            method = (
+                stripped.upper()
+                if stripped in ("put", "post", "patch", "delete")
+                else None
+            )
+        elif path and method and stripped.startswith("operationId"):
+            if path.startswith("/sessions/{session_id}"):
+                operations.append((line.split(":", 1)[1].strip(), method, path))
+            method = None
+    return operations
+
+
+# Mutations any client may make to an editor's session, and why. Every other
+# mutating operation under /sessions/{session_id} must refuse a client that
+# does not hold the attachment, so a new route that forgets the ownership
+# check fails here until it is guarded or listed.
+OTHER_CLIENTS_MAY = {
+    "createSession": "creation takes the attachment token itself",
+    "deleteSession": "any client may delete a session; the adapter detaches",
+    "moveSessionToDaemon": "moving is an operator action on the whole session",
+    "interruptSession": "any client may stop a session",
+    "cancelInput": "cancelling is a stop; an ACP input checks the token itself",
+    "holdInput": "only a typed message waits to be held; ACP sessions admit none",
+    "releaseInput": "only a typed message waits to be held; ACP sessions admit none",
+    "editInput": "only a typed message can be edited; ACP sessions admit none",
+    "stopShellCommand": "stops only a command the guarded putShellCommand started",
+    "recordVisit": "a visit records that a client looked",
+    "generateSessionTitle": "a title is presentation, not execution",
+    "attachACPSession": "the attachment routes check the token themselves",
+    "releaseACPSession": "the attachment routes check the token themselves",
+    "renewACPSession": "the attachment routes check the token themselves",
+}
+
+# A body that passes validation, so the request reaches the ownership check.
+VALID_BODY = {
+    "putSideQuestion": {"question": "side question"},
+    "patchSideQuestion": {"dismissed": True},
+    "putShellCommand": {"command": "printf not-allowed"},
+    "putInput": {"kind": "message", "text": "from the terminal"},
+    "patchSession": {"model": "fixture-model"},
+    "patchFastMode": {"state": "off"},
+}
+
+
 def session_read(app, session_id):
     with app.api(f"/sessions/{session_id}?tail=0") as response:
         return json.load(response)
@@ -210,42 +268,42 @@ class AcpAttachmentTest(unittest.TestCase):
         refused(self, lambda: editor.attach(operation_id()), 404, "session_not_found")
 
     def test_other_clients_read_but_cannot_drive_an_acp_session(self):
-        editor = AcpClient(self.app)
-        session_id, _ = editor.create()
-        refused(
-            self,
-            lambda: self.app.prompt(session_id, "from the terminal"),
-            409,
-            "acp_owned",
-        )
-        refused(
-            self,
-            lambda: self.app.api(
-                f"/sessions/{session_id}/inputs/{operation_id()}",
-                {"kind": "acp_prompt", "blocks": [{"type": "text", "text": "hi"}]},
-                method="PUT",
-            ),
-            409,
-            "acp_owned",
-        )
-        shell_id = operation_id()
-        refused(
-            self,
-            lambda: self.app.api(
-                f"/sessions/{session_id}/shell-commands/{shell_id}",
-                {"command": "printf not-allowed"},
-                method="PUT",
-            ),
-            409,
-            "acp_owned",
-        )
-        refused(
-            self,
-            lambda: self.app.api(f"/sessions/{session_id}/shell-commands/{shell_id}"),
-            404,
-            "shell_command_not_found",
-        )
-        stranger = AcpClient(self.app)
+        editor, stranger = AcpClient(self.app), AcpClient(self.app)
+        session_id, created = editor.create()
+        bodies = [json.dumps(created)]
+        snapshot = session_read(self.app, session_id)
+        etag = snapshot["configuration_resource"]["etag"]
+        VALID_BODY["moveSessionWorkspace"] = {
+            "workspace": str(self.app.workspace),
+            "family_revision": snapshot["family_revision"],
+        }
+        swept = []
+        for operation, method, template in session_mutations():
+            if operation in OTHER_CLIENTS_MAY:
+                continue
+            swept.append(operation)
+            path = re.sub(
+                r"\{(\w+)\}",
+                lambda m: session_id if m[1] == "session_id" else operation_id(),
+                template,
+            )
+            for token, codes in (
+                ({}, {"acp_owned"}),
+                (stranger.headers(), {"acp_owned", "attachment_lost"}),
+            ):
+                with self.subTest(operation=operation, token=bool(token)):
+                    with self.assertRaises(urllib.error.HTTPError) as failure:
+                        self.app.api(
+                            path,
+                            VALID_BODY.get(operation, {}),
+                            method=method,
+                            headers={"If-Match": etag, **token},
+                        ).close()
+                    body = failure.exception.read()
+                    bodies.append(body.decode())
+                    self.assertEqual(failure.exception.code, 409, (operation, body))
+                    self.assertIn(json.loads(body)["code"], codes)
+        self.assertIn("putInput", swept)
         refused(
             self,
             lambda: stranger.prompt(session_id, [{"type": "text", "text": "hi"}]),
@@ -255,34 +313,14 @@ class AcpAttachmentTest(unittest.TestCase):
         refused(
             self,
             lambda: self.app.api(
-                f"/sessions/{session_id}/configuration",
-                {"model": "fixture-model"},
-                method="PATCH",
+                f"/sessions/{session_id}/shell-commands/{operation_id()}"
             ),
-            409,
-            "acp_owned",
+            404,
+            "shell_command_not_found",
         )
-        refused(
-            self,
-            lambda: self.app.api(f"/sessions/{session_id}/reload", {}, method="POST"),
-            409,
-            "acp_owned",
-        )
+        # The holder may compact; afterwards others still may not read or
+        # repeat its compaction.
         compaction = f"/sessions/{session_id}/compactions/{operation_id()}"
-        refused(
-            self,
-            lambda: self.app.api(compaction, {}, method="PUT"),
-            409,
-            "acp_owned",
-        )
-        refused(
-            self,
-            lambda: self.app.api(
-                compaction, {}, method="PUT", headers=stranger.headers()
-            ),
-            409,
-            "attachment_lost",
-        )
         with self.app.api(compaction, {}, method="PUT", headers=editor.headers()):
             pass
         refused(self, lambda: self.app.api(compaction), 409, "acp_owned")
@@ -325,9 +363,13 @@ class AcpAttachmentTest(unittest.TestCase):
             headers={"If-Match": etag},
         ):
             pass
-        self.assertEqual(
-            session_read(self.app, session_id)["name"], "renamed by the operator"
-        )
+        snapshot = session_read(self.app, session_id)
+        self.assertEqual(snapshot["name"], "renamed by the operator")
+        # The daemon keeps only a digest of the token: no response and no file
+        # in the home carries it.
+        bodies += [json.dumps(editor.attach(session_id)), json.dumps(snapshot)]
+        self.assertFalse([body for body in bodies if editor.token in body])
+        self.assertEqual(stored_with(self.app.home, editor.token), [])
 
     def test_fast_mode_belongs_to_the_editor(self):
         # Fast mode changes how the session's turns run and what they cost,
@@ -430,15 +472,6 @@ class AcpAttachmentTest(unittest.TestCase):
                 409,
                 "input_conflict",
             )
-
-    def test_token_never_reaches_responses_or_disk(self):
-        editor = AcpClient(self.app)
-        session_id, created = editor.create()
-        attached = editor.attach(session_id)
-        self.assertNotIn(editor.token, json.dumps(created))
-        self.assertNotIn(editor.token, json.dumps(attached))
-        self.assertNotIn(editor.token, json.dumps(session_read(self.app, session_id)))
-        self.assertEqual(stored_with(self.app.home, editor.token), [])
 
 
 class Gate:
