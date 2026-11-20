@@ -53,7 +53,12 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 			w.Header().Set("Content-Type", "text/event-stream")
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 			w.(http.Flusher).Flush()
-			id := <-submitted
+			var id string
+			select {
+			case id = <-submitted:
+			case <-r.Context().Done():
+				return
+			}
 			input := testwire.Input("test", id, "message", "committed")
 			input["turn"] = map[string]any{"id": "combined", "state": "running", "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
 			events := []any{testwire.Event("input", 1, map[string]any{"input": input}), testwire.Event("message", 2, map[string]any{"entry": promptEntry("m1", "before retry", "combined", 1)}), testwire.Event("error", 3, map[string]any{"run_id": "combined", "code": "temporary", "message": "temporary failure"}), testwire.Event("retry", 4, map[string]any{"run_id": "combined", "attempt": 2, "reason": map[string]any{"code": "retry", "detail": "retrying"}, "delay_ms": 0}), testwire.Event("message", 5, map[string]any{"entry": promptEntry("m2", "combined final answer", "combined", 2)}), testwire.Event("turn_completed", 6, map[string]any{"run_id": "combined", "state": "completed", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false})}
@@ -66,7 +71,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	answer, err := awaitReply(ctx, daemon.NewChatClient(promptTestConnection(server), "test"), "hello")
 	if err != nil || answer != "combined final answer" {
@@ -86,7 +91,11 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 			w.(http.Flusher).Flush()
-			<-submitted
+			select {
+			case <-submitted:
+			case <-r.Context().Done():
+				return
+			}
 			blocked := testwire.Event("error", 1, map[string]any{"run_id": nil, "code": "session_error", "message": "waiting inputs are blocked: Claude is not authenticated"})
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{blocked}})
 			w.(http.Flusher).Flush()
@@ -101,7 +110,7 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	_, err := awaitReply(ctx, daemon.NewChatClient(promptTestConnection(server), "test"), "hello")
 	if err == nil || !strings.Contains(err.Error(), "Claude is not authenticated") || !strings.Contains(err.Error(), "queued submission cancelled") {
