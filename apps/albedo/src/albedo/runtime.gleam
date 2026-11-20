@@ -248,6 +248,16 @@ pub fn start_with_config(
   database: String,
   config: extensions.Config,
 ) -> Result(Runtime, actor.StartError) {
+  start_with_opener(database, config, kernels.open_with_spare)
+}
+
+/// `start_with_config` with the function that opens each session's kernel,
+/// so a test can hold a boot, fail it, or hand back a kernel of its own.
+pub fn start_with_opener(
+  database: String,
+  config: extensions.Config,
+  open_kernel: runtime_state.KernelOpener,
+) -> Result(Runtime, actor.StartError) {
   let installed = config.extensions
   let default_enabled = config.default_enabled
   // Extension setup includes schema creation and may wait on a busy disk.
@@ -354,6 +364,7 @@ pub fn start_with_config(
         detaching: False,
         deferred: dict.new(),
         working: dict.new(),
+        open_kernel: open_kernel,
       ))
       // Admitted workers are monitored; their exits arrive beside messages.
       |> actor.selecting(

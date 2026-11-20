@@ -395,7 +395,7 @@ fn start(
       work(
         state,
         Some(request),
-        fn() { kernels.open_with_spare(owner, id, cached, spare) },
+        fn() { state.open_kernel(owner, id, cached, spare) },
         Report(
           runtime_state.Booted(id, generation, _),
           drop_if_booted("boot for a stopped runtime"),

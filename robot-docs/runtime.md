@@ -24,6 +24,14 @@ requests a kernel and calls its answer function when startup succeeds or fails.
 The synchronous `open_session` waits up to 180 seconds and returns
 `python.Unavailable` on timeout. Both paths validate the session ID.
 
+A boot worker opens the kernel through the state's `open_kernel`,
+`kernels.open_with_spare` in the daemon.
+[`runtime.start_with_opener`](../apps/albedo/src/albedo/runtime.gleam) takes
+another, so a test can hold a boot, fail it, or hand back a kernel of its own,
+as [kernel_open_test](../apps/albedo/test/albedo/runtime/kernel_open_test.gleam)
+does. A kernel that finishes booting after every waiter gave up is ended and
+never held.
+
 `reattach_session` asks the runtime to recover a recorded kernel without
 starting a replacement. A dead bridge handle does not prove the detached Python
 process has stopped. The runtime drops that stale handle before attempting

@@ -429,8 +429,17 @@ pub type State {
     deferred: Dict(String, List(Message)),
     /// Admitted workers by ticket, until their result or exit settles them.
     working: Dict(Reference, Work),
+    /// Boots a session's kernel over its composition, on a boot worker:
+    /// `kernels.open_with_spare` in the daemon.
+    open_kernel: KernelOpener,
   )
 }
+
+/// How a boot worker opens a session's kernel: the store, the session id,
+/// its composition, and a spare to adopt when one is ready.
+pub type KernelOpener =
+  fn(store.Store, String, Cached, Option(python.Spare)) ->
+    Result(Session, python.Error)
 
 /// Preparation and observation share four workers. Each class leaves one
 /// slot available to the other so slow preparation cannot block reads.
