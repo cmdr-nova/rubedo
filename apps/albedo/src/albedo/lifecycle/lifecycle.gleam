@@ -214,6 +214,16 @@ pub fn hold(connection: a) -> Nil {
 /// cannot leave its detached daemon behind, and say so in the log. The shell
 /// loop also ends if this VM dies first.
 pub fn watch_parent(parent: String) -> Nil {
+  watch_parent_with(parent, fn(line) {
+    io.println_error(line)
+    boot_code.cleanup()
+    init_stop()
+  })
+}
+
+/// `watch_parent`, calling `stop` with the line to log once the parent is
+/// gone or the watch ends. Nothing is watched unless `parent` is a pid.
+pub fn watch_parent_with(parent: String, stop: fn(String) -> Nil) -> Nil {
   case int.parse(parent) {
     Ok(pid) if pid > 0 -> {
       let script =
@@ -227,23 +237,17 @@ pub fn watch_parent(parent: String) -> Nil {
             albedo_ports.ExitStatus,
             albedo_ports.Hide,
           ])
-        case albedo_ports.exit_status(port) {
+        stop(case albedo_ports.exit_status(port) {
           0 ->
-            io.println_error(
-              "stopping: parent process "
-              <> int.to_string(pid)
-              <> " (ALBEDO_PARENT_PID) exited",
-            )
+            "stopping: parent process "
+            <> int.to_string(pid)
+            <> " (ALBEDO_PARENT_PID) exited"
           status ->
-            io.println_error(
-              "stopping: the watch on parent process "
-              <> int.to_string(pid)
-              <> " ended with status "
-              <> int.to_string(status),
-            )
-        }
-        boot_code.cleanup()
-        init_stop()
+            "stopping: the watch on parent process "
+            <> int.to_string(pid)
+            <> " ended with status "
+            <> int.to_string(status)
+        })
       })
       Nil
     }

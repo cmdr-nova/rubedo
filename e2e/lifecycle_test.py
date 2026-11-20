@@ -103,38 +103,34 @@ class TerminalCommand:
 # exclusive: owns daemon startup and restart behavior
 @exclusive
 class LifecycleTest(unittest.TestCase):
-    def test_a_daemon_whose_parent_exits_stops_and_says_why(self):
-        parent = subprocess.Popen(["sleep", "600"])
-        self.addCleanup(parent.wait)
-        self.addCleanup(parent.kill)
+    def test_a_launcher_run_without_the_cli_matches_it(self):
+        # The shipped launcher, started directly as a service manager would:
+        # a launch that cannot publish its discovery record exits and leaves
+        # the home free for the next one, which then uses the default home
+        # (mode 0700, daemon.json 0600), a generated token, and the CLI's VM
+        # limits, and honours ALBEDO_TOKEN and ERL_FLAGS on restart.
+        failed = {}
 
-        def prepare(app):
-            app.env["ALBEDO_PARENT_PID"] = str(parent.pid)
+        def start(daemon):
+            blocked = daemon.home / "daemon.json"
+            blocked.mkdir()
+            process = daemon.start_launcher()
+            failed["exit"] = process.wait(timeout=20)
+            failed["pid"] = process.pid
+            blocked.rmdir()
+            direct_start(daemon)
 
-        with Albedo(prepare=prepare) as app:
-            daemon = app.connection["pid"]
-            parent.kill()
-            parent.wait()
-            deadline = time.monotonic() + 20
-            while alive(daemon):
-                self.assertLess(time.monotonic(), deadline, "the daemon kept running")
-                time.sleep(0.1)
-            log = (app.home / "daemon.log").read_text(errors="replace")
-            self.assertIn(
-                f"stopping: parent process {parent.pid} (ALBEDO_PARENT_PID) exited",
-                log,
-            )
-
-    def test_standalone_default_home_authentication_and_vm_defaults_match_cli(self):
         def prepare(app):
             app.home = app.daemon.home = app.root / "user-home" / ".albedo"
             app.home.mkdir(mode=0o755)
             app.env.pop("ALBEDO_HOME")
             app.env.pop("ALBEDO_TOKEN", None)
             app.env["ALBEDO_INSPECT"] = "1"
-            app.daemon.boot_action = direct_start
+            app.daemon.boot_action = start
 
         with Albedo(prepare=prepare) as app:
+            self.assertNotEqual(failed["exit"], 0)
+            self.assertNotEqual(app.connection["pid"], failed["pid"])
             direct = dict(app.connection)
             self.assertGreaterEqual(len(direct["token"]), 32)
             self.assertEqual(stat.S_IMODE(app.home.stat().st_mode), 0o700)
@@ -467,22 +463,3 @@ class LifecycleTest(unittest.TestCase):
                 )
             )
             self.assertEqual(fixture["effect"].read_text(), "effect applied\n")
-
-    def test_failed_discovery_publication_exits_and_releases_home_for_retry(self):
-        captured = {}
-
-        def prepare(app):
-            def start(daemon):
-                blocked = app.home / "daemon.json"
-                blocked.mkdir()
-                process = daemon.start_launcher()
-                captured["exit"] = process.wait(timeout=20)
-                captured["pid"] = process.pid
-                blocked.rmdir()
-
-            app.daemon.boot_action = start
-
-        with Albedo(prepare=prepare) as app:
-            self.assertNotEqual(captured["exit"], 0)
-            self.assertNotEqual(app.connection["pid"], captured["pid"])
-            self.assertEqual(app.api("/server").status, 200)
