@@ -120,8 +120,58 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
     # exclusive: boots with the zygote on
     @exclusive
     @unittest.skipUnless(sys.platform == "linux", "fork names use Linux prctl")
-    def test_forked_process_name_changes_on_adoption(self):
-        self.assert_adopted_name("1")
+    def test_a_forked_spare_is_adopted_renamed_released_once_and_refilled(self):
+        """The spare a zygote forked is adopted by the first cell and named
+        a kernel; released at rest, it is replaced by a new spare, never
+        returned to the pool; and opens past the spares fork from the same
+        zygote."""
+        self.boot(zygote="1")
+        before = self.ready()
+        [spare] = before
+        zygote = self.zygote_of(spare)
+        self.assertIsNotNone(zygote, "the spare was not forked by a zygote")
+        self.assertEqual(process_name(spare), "albedo-spare")
+        # A live job keeps it from being released before its name is read.
+        first = self.value(
+            "import os\nhold = run('sleep', '120')\nsentinel = 41\nos.getpid()"
+        )
+        self.assertIn(first, before, "the first cell did not adopt a spare")
+        self.assertEqual(process_name(first), "albedo-kernel")
+        self.value("await hold.stop()\ndel hold\nos.getpid()")
+        wait_until(lambda: not alive(first), 15, "the resting kernel was not released")
+        next_spares = self.ready()
+        self.assertTrue(before.isdisjoint(next_spares))
+        second, sentinel = self.value("(os.getpid(), sentinel)")
+        self.assertIn(second, next_spares)
+        self.assertNotEqual(first, second)
+        self.assertEqual(sentinel, 41)
+        wait_until(
+            lambda: not alive(second), 15, "the adopted kernel returned to the pool"
+        )
+        self.assertTrue(self.ready().isdisjoint({first, second}))
+
+        # More opens at once than there are spares: each forks from the
+        # zygote rather than booting cold.
+        zygote = self.zygote_of(next(iter(self.ready())))
+        sessions = [self.app.session() for _ in range(3)]
+        for session in sessions:
+            # The kernel may be released once its turn ends, so it names its
+            # parent itself.
+            self.cells.append("import os\nos.getppid()")
+            self.app.prompt(session, "run it").close()
+        pids = []
+        for session in sessions:
+            self.session = session
+            self.app.idle(session)
+            [result] = [
+                json.loads(part["value"])
+                for entry in self.app.history(session)["items"]
+                if entry["kind"] == "tool_result"
+                for part in entry["content"]
+                if part["kind"] == "json" and part["field"] == "result"
+            ]
+            pids.append(ast.literal_eval(result["value"]))
+        self.assertEqual(set(pids), {zygote})
 
     def assert_adopted_name(self, zygote):
         self.boot(zygote=zygote)
@@ -214,23 +264,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         self.assertEqual(restored, (0, True))
 
-    def test_spare_is_adopted_released_once_and_refilled(self):
-        self.boot()
-        before = self.ready()
-        first = self.value("import os\nsentinel = 41\nos.getpid()")
-        self.assertIn(first, before, "the first cell did not adopt a spare")
-        wait_until(lambda: not alive(first), 15, "the resting kernel was not released")
-        next_spares = self.ready()
-        self.assertTrue(before.isdisjoint(next_spares))
-        second, sentinel = self.value("(os.getpid(), sentinel)")
-        self.assertIn(second, next_spares)
-        self.assertNotEqual(first, second)
-        self.assertEqual(sentinel, 41)
-        wait_until(
-            lambda: not alive(second), 15, "the adopted kernel returned to the pool"
-        )
-        self.assertTrue(self.ready().isdisjoint({first, second}))
-
     def test_live_background_work_keeps_the_adopted_kernel(self):
         self.boot()
         self.ready()
@@ -292,32 +325,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         parents = {self.zygote_of(pid) for pid in spares}
         self.assertEqual(len(parents), 1, parents)
         self.assertNotIn(None, parents, "a spare was started without the zygote")
-
-    # exclusive: boots with the zygote on
-    @exclusive
-    def test_opens_past_the_spares_fork_from_the_zygote(self):
-        self.boot(zygote="1")
-        [spare] = self.ready()
-        zygote = self.zygote_of(spare)
-        sessions = [self.app.session() for _ in range(3)]
-        for session in sessions:
-            # The kernel may be released once its turn ends, so it names its
-            # parent itself.
-            self.cells.append("import os\nos.getppid()")
-            self.app.prompt(session, "run it").close()
-        pids = []
-        for session in sessions:
-            self.session = session
-            self.app.idle(session)
-            [result] = [
-                json.loads(part["value"])
-                for entry in self.app.history(session)["items"]
-                if entry["kind"] == "tool_result"
-                for part in entry["content"]
-                if part["kind"] == "json" and part["field"] == "result"
-            ]
-            pids.append(ast.literal_eval(result["value"]))
-        self.assertEqual(set(pids), {zygote})
 
     # exclusive: boots with no spares
     @exclusive
