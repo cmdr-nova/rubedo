@@ -44,6 +44,9 @@ pub type Ending {
   /// The stream sends `reached` once its events are delivered, then waits
   /// until the run is stopped.
   Hangs(reached: Subject(Nil))
+  /// The stream sends `reached` a subject once its events are delivered,
+  /// and completes with `turn` when the test sends to that subject.
+  Waits(reached: Subject(Subject(Nil)), turn: types.Turn)
 }
 
 /// What the script server answers and keeps.
@@ -228,6 +231,12 @@ fn play(
       case ending {
         Ends(turn) -> Ok(turn)
         Fails(error) -> Error(error)
+        Waits(reached, turn) -> {
+          let release = process.new_subject()
+          process.send(reached, release)
+          let assert Ok(Nil) = process.receive(release, 60_000)
+          Ok(turn)
+        }
         Hangs(reached) -> {
           process.send(reached, Nil)
           // The worker selects the stop wake itself; this helper only waits
@@ -316,7 +325,10 @@ pub fn restart(harness: Harness) -> Harness {
 }
 
 pub fn stop(harness: Harness) -> Nil {
-  session.close(harness.session)
+  case session.alive(harness.session) {
+    True -> session.close(harness.session)
+    False -> Nil
+  }
   runtime.stop(harness.host)
   cleanup_workspace(harness.workspace)
   cleanup_workspace(harness.home)

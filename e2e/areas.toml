@@ -680,7 +680,6 @@
   "session_configure_test.py",
   "kernel_restart_test.py",
   "bus_filter_test.py",
-  "running_marks_test.py",
   "session_actor_test.py",
   "queue_test.py",
 ]
