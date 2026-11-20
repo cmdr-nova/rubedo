@@ -266,6 +266,18 @@ pub fn load_selected(
   home: String,
   scope: #(storage.Storage, String),
 ) -> Result(#(String, List(String)), String) {
+  load_with(project, home, fn() {
+    capability_preferences.load(settings.home(), Some(scope))
+  })
+}
+
+/// `load_selected` with the capability preferences read by `preferences`,
+/// which runs only when some file was discovered.
+pub fn load_with(
+  project: Result(String, String),
+  home: String,
+  preferences: fn() -> Result(capabilities.Preferences, String),
+) -> Result(#(String, List(String)), String) {
   let #(project, skipped) = case project {
     Ok(dir) -> #(dir, [])
     Error(why) -> #("", ["project instruction files skipped: " <> why])
@@ -275,10 +287,7 @@ pub fn load_selected(
     // An empty selection must not read or validate capability preferences.
     [] -> Ok(#("", skipped))
     _ -> {
-      use preferences <- result.try(capability_preferences.load(
-        settings.home(),
-        Some(scope),
-      ))
+      use preferences <- result.try(preferences())
       use selected <- result.try(select(ordered(files), preferences))
       use #(loaded, warnings) <- result.try(read(selected, Instructions))
       Ok(#(render(loaded), list.append(skipped, warnings)))

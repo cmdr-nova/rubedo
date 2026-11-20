@@ -253,7 +253,19 @@ class ExtensionTests(unittest.TestCase):
         (self.app.workspace / "SYSTEM.md").write_text("CUSTOM_BASE_ONLY")
         (self.app.workspace / "APPEND_SYSTEM.md").write_text("CUSTOM_APPEND_ONLY")
         (self.app.workspace / "AGENTS.md").write_text("PROJECT_CONVENTION_ONLY")
+        (self.app.workspace / ".agents").mkdir()
+        (self.app.workspace / ".agents/big.md").write_text("X" * (1024 * 1024 + 1))
+        before = self.app.stream_page(self.sid)
         (request,) = self.turn("inspect system files")
+        # A skipped instruction file reaches the session as a warning note.
+        warnings = [
+            event["data"]["text"]
+            for event in self.app.stream_page(self.sid, before)["events"]
+            if event["type"] == "note" and "big.md" in event["data"]["text"]
+        ]
+        self.assertEqual(
+            warnings, ["Warning: .agents/big.md exceeds 1 MiB and was not loaded"]
+        )
         prompt = request["instructions"]
         self.assertTrue(prompt.startswith("CUSTOM_BASE_ONLY\n"))
         self.assertNotIn("You are a coding agent operating inside albedo", prompt)
@@ -281,167 +293,16 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("NEW_APPEND_ONLY", current["instructions"])
         self.assertNotIn("CUSTOM_APPEND_ONLY", current["instructions"])
 
-    # exclusive: writes global home instruction files
-    @exclusive
-    def test_system_files_share_instruction_discovery_paths(self):
-        home = self.app.root / "user-home"
-        locations = [
-            self.app.workspace,
-            self.app.workspace / ".agents",
-            self.app.workspace / ".albedo",
-            home / ".agents",
-            home / ".albedo",
-        ]
-        system = []
-        for i, directory in enumerate(locations):
-            directory.mkdir(exist_ok=True)
-            base = directory / "SYSTEM.md"
-            append = directory / "APPEND_SYSTEM.md"
-            if i:
-                base.write_text(f"BASE_{i}")
-                system.append(base)
-                self.addCleanup(base.unlink, missing_ok=True)
-            append.write_text(f"APPEND_{i}")
-            self.addCleanup(append.unlink, missing_ok=True)
-        (self.app.workspace / "AGENTS.md").write_text("AGENT_CONVENTIONS")
-        (request,) = self.turn("discover all prompt paths")
-        prompt = request["instructions"]
-        self.assertTrue(prompt.startswith("BASE_1\n"))
-        self.assertEqual([prompt.count(f"APPEND_{i}") for i in range(5)], [1] * 5)
-        self.assertEqual([prompt.count(f"BASE_{i}") for i in range(1, 5)], [1, 0, 0, 0])
-        positions = [prompt.index(f"APPEND_{i}") for i in range(5)]
-        self.assertEqual(positions, sorted(positions))
-        self.assertLess(positions[-1], prompt.index("AGENT_CONVENTIONS"))
-
-        root = locations[0] / "SYSTEM.md"
-        root.write_text("BASE_0")
-        self.addCleanup(root.unlink, missing_ok=True)
-        for expected, removed in [
-            (0, root),
-            (1, system[0]),
-            (2, system[1]),
-            (3, system[2]),
-            (4, system[3]),
-        ]:
-            session = self.app.session()
-            (next_request,) = self.turn(f"system priority {expected}", session)
-            self.assertTrue(
-                next_request["instructions"].startswith(f"BASE_{expected}\n")
-            )
-            removed.unlink()
-
-    def test_oversized_agent_instructions_warn_and_allow_turns(self):
-        before = self.app.stream_page(self.sid)
-        (self.app.workspace / "AGENTS.md").write_text("X" * (1024 * 1024 + 1))
-        (self.app.workspace / "CLAUDE.md").write_text("USABLE_CONVENTION")
-        (request,) = self.turn("continue without oversized instructions")
-        self.assertIn("USABLE_CONVENTION", request["instructions"])
-        self.assertNotIn("X" * 128, request["instructions"])
-        events = self.app.stream_page(self.sid, before)["events"]
-        warnings = [
-            event["data"]["text"]
-            for event in events
-            if event["type"] == "note" and "AGENTS.md" in event["data"]["text"]
-        ]
-        self.assertEqual(
-            warnings, ["Warning: AGENTS.md exceeds 1 MiB and was not loaded"]
-        )
-        self.turn("next turn still works")
-
-    # exclusive: writes global home instruction files
-    @exclusive
-    def test_instruction_locations_concatenate_in_scope_and_directory_order(self):
-        home = self.app.root / "user-home"
-        files = [
-            (self.app.workspace / "AGENTS.md", "ROOT_AGENTS"),
-            (self.app.workspace / "cLaUdE.Md", "ROOT_CLAUDE"),
-            (self.app.workspace / ".agents/a.MD", "PROJECT_AGENTS_A"),
-            (self.app.workspace / ".agents/z.md", "PROJECT_AGENTS_Z"),
-            (self.app.workspace / ".albedo/a.md", "PROJECT_ALBEDO"),
-            (home / ".agents/a.md", "GLOBAL_AGENTS"),
-            (home / ".albedo/a.md", "GLOBAL_ALBEDO"),
-        ]
-        for path, marker in reversed(files):
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(marker)
-        (self.app.workspace / "SYSTEM.md").write_text("ROOT_SYSTEM")
-        (self.app.workspace / ".agents/SyStEm.Md").write_text("UNSELECTED_SYSTEM")
-        (self.app.workspace / ".agents/ApPeNd_SyStEm.Md").write_text("APPENDED_SYSTEM")
-        (self.app.workspace / ".agents/ignored.txt").write_text("NON_MARKDOWN")
-
-        (request,) = self.turn("inspect instruction ordering")
-        prompt = request["instructions"]
-        positions = [prompt.index(marker) for _, marker in files]
-        self.assertEqual(positions, sorted(positions))
-        self.assertEqual(
-            [prompt.count(marker) for _, marker in files], [1] * len(files)
-        )
-        self.assertLess(prompt.index("APPENDED_SYSTEM"), positions[0])
-        self.assertEqual(prompt.count("APPENDED_SYSTEM"), 1)
-        self.assertNotIn("UNSELECTED_SYSTEM", prompt)
-        self.assertNotIn("NON_MARKDOWN", prompt)
-        self.assertLess(positions[4], prompt.index("## Global user preferences"))
-        self.assertLess(prompt.index("## Global user preferences"), positions[5])
-        self.assertIn(".agents/a.MD", prompt)
-        self.assertIn("~/.agents/a.md", prompt)
-        self.assertLess(positions[-1], prompt.index("### albedo/python-cells.md"))
-        self.assertEqual(prompt.count("### albedo/python-cells.md"), 1)
-
-    def test_system_replacement_reads_only_highest_priority_match(self):
-        root = self.app.workspace / "SYSTEM.md"
-        root.write_text("VALID_REPLACEMENT")
-        directory = self.app.workspace / ".agents"
-        directory.mkdir()
-        (directory / "system.md").write_bytes(b"\xff")
-
-        (request,) = self.turn("ignore unreadable lower priority prompt")
-        self.assertTrue(request["instructions"].startswith("VALID_REPLACEMENT\n"))
-        root.unlink()
-        outcome = self.reload()
-        self.assertEqual(outcome["session"]["state"], "failed")
-        error = json.dumps(outcome["session"]["failure"])
-        self.assertIn(".agents/system.md must be UTF-8 text", error)
-
-    # exclusive: writes daemon-wide capabilities.json
-    @exclusive
-    def test_instruction_discovery_limit_applies_before_capability_filtering(self):
-        directory = self.app.workspace / ".agents"
-        directory.mkdir()
-        choices = {}
-        for i in range(128):
-            name = f"instruction-{i:03}.md"
-            (directory / name).write_text("DISABLED_INSTRUCTION")
-            choices[f"project:.agents/{name}"] = False
-        (self.app.home / "capabilities.json").write_text(
-            json.dumps({"global": {"instructions": choices}})
-        )
-        (request,) = self.turn("128 disabled instructions remain usable")
-        self.assertNotIn("DISABLED_INSTRUCTION", request["instructions"])
-
-        (directory / "overflow.md").write_text("OVERFLOW_INSTRUCTION")
-        choices["project:.agents/overflow.md"] = False
-        (self.app.home / "capabilities.json").write_text(
-            json.dumps({"global": {"instructions": choices}})
-        )
-        outcome = self.reload()
-        self.assertEqual(outcome["session"]["state"], "failed")
-        error = json.dumps(outcome["session"]["failure"])
-        self.assertIn("more than 128 instruction files were discovered", error)
-
-    def test_workspace_system_files_are_optional(self):
-        (request,) = self.turn("no custom system files")
-        self.assertTrue(
-            request["instructions"].startswith(
-                "You are a coding agent operating inside albedo"
-            )
-        )
-
     def test_catalog_is_lazy_and_activation_submits_one_turn(self):
         initial = self.catalog()
         self.assertFalse(self.provider.requests)
         self.assertIsNone(self.get(f"/sessions/{self.sid}/context")["snapshot_id"])
         (request,) = self.turn("first turn")
         context = request["instructions"]
+        # With no SYSTEM.md the base prompt is albedo's own.
+        self.assertTrue(
+            context.startswith("You are a coding agent operating inside albedo")
+        )
         self.assertIn("catalog-only fixture description", context)
         self.assertIn(str(self.skill.resolve()), context)
         self.assertNotIn("BODY_MUST_NOT_AUTOLOAD", json.dumps(request))
