@@ -433,9 +433,10 @@ fn percent_decode(path: String) -> Result(String, Nil) {
 fn unescape(rest: BitArray, decoded: BitArray) -> Result(BitArray, Nil) {
   case rest {
     <<"%":utf8, high, low, rest:bytes>> -> {
+      // base16 takes hex digits only; `int.base_parse` would read `+A` as 10.
       use digits <- result.try(bit_array.to_string(<<high, low>>))
-      use byte <- result.try(int.base_parse(digits, 16))
-      unescape(rest, <<decoded:bits, byte:8>>)
+      use byte <- result.try(bit_array.base16_decode(digits))
+      unescape(rest, <<decoded:bits, byte:bits>>)
     }
     <<"%":utf8, _:bytes>> -> Error(Nil)
     <<byte, rest:bytes>> -> unescape(rest, <<decoded:bits, byte>>)
