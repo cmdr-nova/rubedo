@@ -25,7 +25,13 @@ pub fn sigterm_reaches_the_registry_restarted_under_its_name_test() -> Nil {
   let first = process.spawn_unlinked(holder)
   let assert Ok(Nil) = process.receive(ready, 2000)
   let request = server.sigterm_request(name)
+  // The name frees only once `first` has exited, which kill does not wait for.
+  let gone = process.monitor(first)
   process.kill(first)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(gone, fn(down) { down })
+    |> process.selector_receive(2000)
   let second = process.spawn_unlinked(holder)
   let assert Ok(Nil) = process.receive(ready, 2000)
   request()
