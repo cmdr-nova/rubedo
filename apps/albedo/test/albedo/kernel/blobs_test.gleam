@@ -1,10 +1,13 @@
-//// e2e cannot make a restart lose chosen parts, so these feed them one at a time
+//// e2e cannot make a restart lose chosen parts, so these feed them one at a
+//// time: a clip reaches the cell's result whole or as an image error, never
+//// in part.
 
 import albedo/kernel as python
 import albedo/kernel/blobs
 import albedo/kernel/frame as kernel_frame
 import albedo/kernel/wire
 import albedo_model as types
+import albedo_property
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -13,6 +16,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import gleam/string
+import qcheck
 
 fn part(
   id: String,
@@ -64,24 +68,6 @@ fn clip(digest: String) -> json.Json {
   json.object([#("clip", json.string(digest))])
 }
 
-fn images(received: kernel_frame.Frame) -> List(String) {
-  let assert Ok(entries) =
-    decode.run(received.body, decode.at(["images"], decode.list(decode.string)))
-  entries
-}
-
-pub fn parts_in_order_put_the_whole_clip_in_its_place_test() -> Nil {
-  let held =
-    blobs.new()
-    |> blobs.add(part("c1", "d1", 0, 2, <<"RIFF":utf8>>))
-    |> blobs.add(part("c1", "d1", 1, 2, <<"WAVE":utf8>>))
-  let #(resolved, held) =
-    blobs.resolve(held, done("c1", [clip("d1"), json.string("cGljdHVyZQ==")]))
-  assert images(resolved)
-    == [bit_array.base64_encode(<<"RIFFWAVE":utf8>>, True), "cGljdHVyZQ=="]
-  assert blobs.size(held) == 0
-}
-
 pub fn a_clip_missing_its_first_parts_is_an_image_error_test() -> Nil {
   // d1's part 0 was acked before a restart, so the kernel never resends it
   let held =
@@ -101,13 +87,6 @@ pub fn a_clip_missing_its_first_parts_is_an_image_error_test() -> Nil {
     second,
     "image 2: clip d2 did not reach albedo whole",
   )
-}
-
-pub fn a_finished_cell_drops_the_parts_it_left_test() -> Nil {
-  let held = blobs.new() |> blobs.add(part("c1", "d1", 0, 2, <<1, 2, 3>>))
-  assert blobs.size(held) == 3
-  let #(_, held) = blobs.resolve(held, done("c1", []))
-  assert blobs.size(held) == 0
 }
 
 pub fn held_parts_stay_within_the_outbox_bound_test() -> Nil {
@@ -165,4 +144,108 @@ pub fn a_video_keeps_the_fps_it_was_shown_at_test() -> Nil {
   assert types.clip_fps(second) == Some(2.0)
   assert outcome.image_errors
     == ["image 3: only a video takes fps", "image 4: fps must be a number"]
+}
+
+/// Two clips of one to three parts, delivered in a generated order with
+/// gaps, repeats and restarts, as a reattach that resends some parts does.
+fn delivery() -> qcheck.Generator(#(List(Int), List(#(Int, Int)))) {
+  // Clip 0 always comes in parts, so parts can go missing or out of order.
+  use sizes <- qcheck.bind(
+    qcheck.tuple2(qcheck.bounded_int(2, 3), qcheck.bounded_int(1, 3))
+    |> qcheck.map(fn(sizes) { [sizes.0, sizes.1] }),
+  )
+  let sent =
+    qcheck.generic_list(
+      qcheck.tuple2(qcheck.bounded_int(0, 1), qcheck.bounded_int(0, 2)),
+      qcheck.bounded_int(0, 10),
+    )
+  qcheck.map(sent, fn(sent) { #(sizes, sent) })
+}
+
+/// The bytes of part `index` of clip `clip`.
+fn bytes_of(clip: Int, index: Int) -> BitArray {
+  <<clip, index, clip, index>>
+}
+
+/// What the cell's result should show for a clip: the documented rule is
+/// that a part out of order drops the clip and part 0 starts it over, so it
+/// is whole exactly when its last run from part 0 reached every part.
+fn expected(
+  parts: Int,
+  clip: Int,
+  sent: List(#(Int, Int)),
+) -> Result(BitArray, Nil) {
+  let next =
+    list.fold(sent, Error(Nil), fn(next, part) {
+      case part {
+        #(c, 0) if c == clip -> Ok(1)
+        #(c, index) if c == clip ->
+          case next {
+            Ok(expected) if expected == index -> Ok(index + 1)
+            _ -> Error(Nil)
+          }
+        _ -> next
+      }
+    })
+  case next {
+    Ok(got) if got == parts ->
+      Ok(bit_array.concat(list.map(int_range(parts), bytes_of(clip, _))))
+    _ -> Error(Nil)
+  }
+}
+
+fn int_range(count: Int) -> List(Int) {
+  list.index_map(list.repeat(Nil, count), fn(_, index) { index })
+}
+
+pub fn a_clip_is_placed_whole_or_as_an_error_never_in_part_test() -> Nil {
+  use #(sizes, sent) <- albedo_property.run(300, delivery())
+  let held =
+    list.fold(sent, blobs.new(), fn(held, delivered) {
+      let #(clip, index) = delivered
+      let assert Ok(parts) = list_at(sizes, clip)
+      blobs.add(
+        held,
+        part(
+          "c1",
+          "d" <> int.to_string(clip),
+          index,
+          parts,
+          bytes_of(clip, index),
+        ),
+      )
+    })
+  let #(resolved, held) =
+    blobs.resolve(held, done("c1", [clip("d0"), clip("d1")]))
+  assert blobs.size(held) == 0
+  // Each place holds the clip's base64, or an error that says so.
+  let placed =
+    decode.run(
+      resolved.body,
+      decode.at(
+        ["images"],
+        decode.list(
+          decode.one_of(
+            decode.string
+              |> decode.then(fn(text) {
+                case bit_array.base64_decode(text) {
+                  Ok(data) -> decode.success(Ok(data))
+                  Error(Nil) -> decode.failure(Error(Nil), "base64")
+                }
+              }),
+            [
+              decode.at(["error"], decode.string)
+              |> decode.map(fn(_) { Error(Nil) }),
+            ],
+          ),
+        ),
+      ),
+    )
+  let wanted =
+    list.index_map(sizes, fn(parts, clip) { expected(parts, clip, sent) })
+  assert placed == Ok(wanted) as string.inspect(#(sizes, sent, placed))
+}
+
+fn list_at(items: List(a), index: Int) -> Result(a, Nil) {
+  list.drop(items, index) |> list.first
 }
