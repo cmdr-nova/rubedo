@@ -127,7 +127,9 @@ A failed or cancelled install can leave a running service or enablement links.
 Inspect its status before changing anything by hand. Before trying start or
 enable, the installer may restore its unchanged file if the original process is
 unchanged and no job appeared. After either attempt, it leaves configuration in
-place and reports what it could observe.
+place and reports what it could observe. Running `install` again reloads a unit
+file the user manager has not loaded, such as one left by an install whose own
+reload failed.
 
 An uninstall that removed the file but whose reload failed leaves the old
 definition loaded with no process. Running `albedo daemon uninstall` again

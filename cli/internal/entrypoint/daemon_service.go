@@ -301,7 +301,9 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("service installation incomplete: %w; %s", cause, details)
 	}
-	if changed || loadedDrift || observation.Properties["NeedDaemonReload"] != "no" {
+	// A file the manager has not loaded needs a reload even when unchanged,
+	// as after an install whose own reload failed.
+	if changed || loadedDrift || observation.Properties["NeedDaemonReload"] != "no" || view.Class == localdaemon.UnloadedService {
 		if err = view.Unit.Reload(ctx); err != nil {
 			return fail(err)
 		}
