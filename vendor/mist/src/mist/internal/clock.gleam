@@ -26,7 +26,10 @@ pub type EtsOpts {
 }
 
 pub fn start(_type, _args) -> Result(Pid, actor.StartError) {
-  actor.new_with_initialiser(500, fn(subject) {
+  // albedo: the initialiser only creates a table and sends a message, so the
+  // deadline can only expire on loading this code from a stalled disk at
+  // boot, and expiring it stops the VM. Stock mist allows 500 ms.
+  actor.new_with_initialiser(60_000, fn(subject) {
     ets_new(MistClock, [Set, Protected, NamedTable, ReadConcurrency(True)])
     process.send(subject, SetTime)
     subject
