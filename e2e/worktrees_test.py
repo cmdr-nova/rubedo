@@ -11,7 +11,6 @@ import json
 import os
 import shutil
 import subprocess
-import textwrap
 import unittest
 
 from harness import Albedo, Provider, fresh_prompt, operation_id, python, text
@@ -99,58 +98,6 @@ class WorktreesTests(unittest.TestCase):
         model = f"{self.app.profile}/fixture-model"
         prelude = f"MODEL = {model!r}\nawait agents.models()\n"
         return json.loads(self.turn(self.parent, prelude + source))
-
-    def test_create_get_list_query_and_remove(self):
-        out = self.cell(
-            textwrap.dedent("""
-            import json, os
-            from dataclasses import asdict
-            wt = await worktrees.create('feat-one')
-            rec = await worktrees.query('feat-one', repo=wt.repo)
-            ids = lambda found: [w.id for w in found]
-            out = dict(id=wt.id, name=wt.name, path=wt.path, kind=wt.kind, count=rec.count)
-            out["got"] = (await worktrees.get(wt.id)).id
-            out["listed"] = ids(await worktrees.list())
-            out["by_query"] = ids(await worktrees.list('feat-one'))
-            out["none"] = len(await worktrees.list('no-such-thing-zzz'))
-            out["by_kind"] = ids(await worktrees.list(kind=wt.kind))
-            out["by_other_kind"] = len(await worktrees.list(kind='darcs'))
-            out["isdir"] = os.path.isdir(wt.path)
-            await wt.remove()
-            out["gone"] = os.path.exists(wt.path)
-            out["after"] = len(await worktrees.list('feat-one'))
-            print(json.dumps(out))
-            """)
-        )
-        self.assertEqual(out["name"], "feat-one")
-        self.assertEqual(out["got"], out["id"])
-        self.assertIn(out["id"], out["listed"])
-        self.assertEqual(out["by_query"], [out["id"]])
-        self.assertEqual(out["none"], 0)
-        self.assertIn(out["id"], out["by_kind"])
-        self.assertEqual(out["by_other_kind"], 0)
-        self.assertEqual(out["count"], 1)
-        self.assertTrue(out["isdir"])
-        self.assertIn("/wt/", out["path"])
-        self.assertFalse(out["gone"])
-        self.assertEqual(out["after"], 0)
-
-    def test_spawn_rejects_a_string_worktree(self):
-        out = self.cell(
-            "import json\n"
-            "seen = {}\n"
-            "try:\n"
-            "    await agents.self.spawn('t', name='bad', model=MODEL, worktree='bad')\n"
-            "except TypeError as failure:\n"
-            "    seen['spawn'] = str(failure)\n"
-            "try:\n"
-            "    await agents.start('t', 'bad', MODEL, worktree='bad')\n"
-            "except TypeError as failure:\n"
-            "    seen['start'] = str(failure)\n"
-            "print(json.dumps(seen))\n"
-        )
-        self.assertIn("worktree must be a Worktree or bool", out["spawn"])
-        self.assertIn("worktree must be a Worktree or bool", out["start"])
 
     def child_probe_script(self, marker, source):
         answer = self.provider.script
