@@ -1,0 +1,70 @@
+//// Request-only repair of provider replay. Stored output remains unchanged.
+
+import albedo_json/fields
+import albedo_model as types
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/result
+
+/// Keep valid arguments verbatim; replace malformed JSON in function calls.
+/// Other replay fields and the stored item are left intact.
+pub fn repair(item: types.ReplayItem) -> types.ReplayItem {
+  let protocol = types.replay_protocol(item)
+  let value = types.replay_value(item)
+  let repaired = case protocol {
+    types.Responses -> {
+      use <- fields.require(fields.string(value, "type") == Ok("function_call"))
+      repair_arguments(value)
+    }
+    types.ChatCompletions -> {
+      use calls <- result.try(fields.list(value, "tool_calls"))
+      use calls <- result.map(repair_calls(calls, False, []))
+      put(value, "tool_calls", dynamic.list(calls))
+    }
+  }
+  case repaired {
+    Ok(value) -> types.replay_item(protocol, value)
+    Error(Nil) -> item
+  }
+}
+
+fn repair_calls(
+  calls: List(Dynamic),
+  changed: Bool,
+  kept: List(Dynamic),
+) -> Result(List(Dynamic), Nil) {
+  case calls {
+    [] if changed -> Ok(list.reverse(kept))
+    [] -> Error(Nil)
+    [call, ..rest] -> {
+      let repaired = {
+        use function <- result.try(fields.object(call, "function"))
+        use function <- result.map(repair_arguments(function))
+        put(call, "function", function)
+      }
+      case repaired {
+        Ok(call) -> repair_calls(rest, True, [call, ..kept])
+        Error(Nil) -> repair_calls(rest, changed, [call, ..kept])
+      }
+    }
+  }
+}
+
+fn repair_arguments(object: Dynamic) -> Result(Dynamic, Nil) {
+  use arguments <- result.try(fields.string(object, "arguments"))
+  case json.parse(arguments, decode.dynamic) {
+    Ok(_) -> Error(Nil)
+    Error(_) -> Ok(put(object, "arguments", dynamic.string("{}")))
+  }
+}
+
+fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
+  let assert Ok(fields) = fields.object_fields(object)
+  dict.insert(fields, key, value)
+  |> dict.to_list
+  |> list.map(fn(pair) { #(dynamic.string(pair.0), pair.1) })
+  |> dynamic.properties
+}

@@ -17,6 +17,7 @@ import albedo_model.{
 } as types
 import albedo_model/refusal as openai_refusal
 import albedo_openai.{type Client}
+import albedo_openai/replay
 import albedo_openai/request as request_encoding
 import albedo_openai/stream as reducer
 import albedo_sdk/network_context
@@ -232,6 +233,7 @@ fn encode_input(input: Input) -> Result(Option(Json), types.Error) {
 /// left out; nothing albedo asks for produces one, and this guards against a
 /// provider change rather than a loss the model caused.
 fn replayed(item: types.ReplayItem) -> Option(Json) {
+  let item = replay.repair(item)
   case types.inspect_item(item, decode.at(["type"], decode.string)) {
     Ok(kind) ->
       case list.contains(input_item_types, kind) {

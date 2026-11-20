@@ -18,6 +18,7 @@ from typing import Any
 import unittest
 
 from harness import Albedo, Provider, Reply, cell_output, exclusive_class, python, text
+from provider_events import chat_events
 
 MESSAGES_MODEL = "claude-go-fixture"
 GEMINI_MODEL = "gemini-go-fixture"
@@ -203,6 +204,28 @@ class ProviderProtocolTests(unittest.TestCase):
         self.assertTrue(call["call_id"])
         self.assertEqual(result["call_id"], call["call_id"])
         self.assertEqual(cell_output(result["output"]), "42\n")
+
+    def test_bridge_repairs_malformed_chat_call_when_switching_to_responses(
+        self,
+    ) -> None:
+        invalid = '{"code":"# wait</｜DSML｜ parameter>'
+        call = Reply("python")
+        replies = [
+            Reply("python", events=list(chat_events(call, invalid, "bad-call", 1024))),
+            text("recovered"),
+        ]
+        app, provider = self.start(CHAT_MODEL, lambda _request: replies)
+        session = app.session()
+        self.turn(app, session, "run a cell")
+        self.use(app, session, RESPONSES_MODEL)
+        self.turn(app, session, "continue")
+        items = provider.requests[-1]["request"]["input"]
+        [call] = [item for item in items if item.get("type") == "function_call"]
+        [result] = [
+            item for item in items if item.get("type") == "function_call_output"
+        ]
+        self.assertEqual((call["call_id"], call["arguments"]), ("bad-call", "{}"))
+        self.assertEqual(result["call_id"], "bad-call")
 
     def test_request_ledger_marks_only_explicit_messages_cache_breakpoints(
         self,

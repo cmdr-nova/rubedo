@@ -3,6 +3,7 @@ import albedo_model.{
   ChatCompletions, InvalidRequest, Replay, Responses, ToolOutput, User,
   UserImage,
 } as types
+import albedo_openai/replay
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -254,7 +255,8 @@ fn encode_input(
           ])
         ChatCompletions -> chat_tool_message(id, text, images)
       })
-    Replay(item) ->
+    Replay(item) -> {
+      let item = replay.repair(item)
       case types.replay_protocol(item) == protocol {
         True if reasoning ->
           Ok(case types.replay_has(item, "reasoning_content") {
@@ -265,6 +267,7 @@ fn encode_input(
         True -> Ok(types.replay_json(item))
         False -> Error(InvalidRequest("cannot replay output across protocols"))
       }
+    }
   }
 }
 

@@ -91,6 +91,16 @@ Missing image usage does not establish that a call consumed no quota or incurred
 no charge. See [image generation](imagegen.md) for request identifiers and
 recovery rules.
 
+## Tool call replay
+
+The OpenAI-compatible
+[request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)
+repairs malformed JSON in stored tool-call arguments to `"{}"` when sending Chat
+Completions or Responses input. Valid argument strings are sent unchanged, and
+the stored replay remains unchanged. The Responses bridge and Perplexity's
+[wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam) use the
+same repair. The tool result still records the rejected call.
+
 ## Retries after accepted timeouts
 
 A timeout after the provider accepts a request allows one retry. The next
