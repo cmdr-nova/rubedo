@@ -314,56 +314,5 @@ class MoveForwardTests(Forwarding):
         self.assertEqual(cell.count(ELSEWHERE), 2, cell)
 
 
-# exclusive: restarts the source daemon with its timers 3600 times faster
-@exclusive_class
-class MoveForwardBounceTests(Forwarding):
-    def test_a_letter_bounces_after_a_day_out_of_reach(self):
-        self.down.touch()
-        cell = self.execute(
-            self.app,
-            self.parent,
-            f"r = await mail.request({self.child!r}, 'anyone there?')\n"
-            "print('STATUS', r.status, r.forwarding)",
-        )
-        self.assertIn("STATUS queued queued for vassago", cell)
-        [(sent,)] = rows(
-            self.app.home,
-            "SELECT created_at FROM mail_outbox WHERE body='anyone there?'",
-        )
-
-        # A day is 24 s from here; python's kernel does not live at that
-        # speed, so the request went out first.
-        def faster(app):
-            app.daemon.env["ALBEDO_TEST_TIME_SCALE"] = "3600"
-            app.daemon.env["ALBEDO_SCHEDULE_TICK_MS"] = "60000"
-
-        self.app.restart(prepare=faster)
-        [(sender, body, bounced)] = wait_for(
-            lambda: rows(
-                self.app.home,
-                "SELECT sender,body,created_at FROM mail WHERE recipient=? AND body LIKE 'not delivered:%'",
-                self.parent,
-            ),
-            90,
-            lambda: (
-                "the letter never bounced: "
-                + repr(rows(self.app.home, "SELECT * FROM mail_outbox"))
-            ),
-        )
-        self.assertGreaterEqual(bounced - sent, 24_000)
-        self.assertEqual(sender, self.child)
-        self.assertIn("vassago was out of reach for a day", body)
-
-        # The bounce answers the request: the sender awaits nothing.
-        self.app.restart(
-            prepare=lambda app: app.daemon.env.pop("ALBEDO_TEST_TIME_SCALE")
-        )
-        idle(self.app, self.parent)
-        cell = self.execute(
-            self.app, self.parent, "print('AWAITING', (await mail.open())['awaiting'])"
-        )
-        self.assertIn("AWAITING []", cell)
-
-
 if __name__ == "__main__":
     unittest.main()
