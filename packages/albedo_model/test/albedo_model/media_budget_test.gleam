@@ -1,6 +1,16 @@
+//// A history over its clip budget keeps the newest clips that fit, every
+//// picture, and none past the per-clip cap, each dropped clip named in a
+//// note; trimming again changes nothing. The property replays generated
+//// histories against a newest-first greedy model; the examples fix the
+//// boundary and the cap's wording.
+
 import albedo_model as types
+import albedo_property
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
+import qcheck
 
 fn clip(hash: String) -> types.Image {
   let assert Ok(image) =
@@ -20,60 +30,6 @@ fn picture() -> types.Image {
   let assert Ok(image) =
     types.stored_image("image/png", "p", 1024, fn() { Error(Nil) }, 8, 8, 700)
   image
-}
-
-pub fn older_clips_past_the_budget_become_a_note_test() -> Nil {
-  let assert [
-    types.UserImage(first, first_images),
-    types.User(_),
-    types.ToolOutput(_, output, kept),
-  ] =
-    types.within_clip_budget(
-      [
-        types.UserImage("first", [clip("a"), picture()]),
-        types.User("between"),
-        types.ToolOutput("call", "out", [clip("b"), clip("c")]),
-      ],
-      types.any_images,
-    )
-  assert output == "out"
-  assert list.length(kept) == 2
-  assert first
-    == "first\n[1 clip(s) omitted: newer clips fill this request's media budget]"
-  assert first_images == [picture()]
-}
-
-pub fn a_message_left_without_images_is_text_test() -> Nil {
-  let assert [types.User(text), _, _] =
-    types.within_clip_budget(
-      [
-        types.UserImage("old", [clip("a")]),
-        types.UserImage("new", [clip("b")]),
-        types.UserImage("newest", [clip("c")]),
-      ],
-      types.any_images,
-    )
-  assert text
-    == "old\n[1 clip(s) omitted: newer clips fill this request's media budget]"
-}
-
-pub fn a_smaller_wire_budget_keeps_fewer_clips_test() -> Nil {
-  let limits =
-    types.ImageLimits(
-      ..types.any_images,
-      clip_budget: types.max_clip_encoded_bytes,
-    )
-  let assert [types.User(old), types.User(_), types.UserImage(_, [_])] =
-    types.within_clip_budget(
-      [
-        types.UserImage("old", [clip("a")]),
-        types.UserImage("new", [clip("b")]),
-        types.UserImage("newest", [clip("c")]),
-      ],
-      limits,
-    )
-  assert old
-    == "old\n[1 clip(s) omitted: newer clips fill this request's media budget]"
 }
 
 pub fn a_clip_past_the_wires_cap_is_left_out_test() -> Nil {
@@ -108,4 +64,207 @@ pub fn clips_that_fill_the_budget_exactly_fit_test() -> Nil {
     )
   assert reason
     == "these clips take 26.7 MiB, and the session's clips already hold 40 MiB of the 64 MiB one request carries"
+}
+
+// Generated histories ----------------------------------------------------------
+
+/// A clip of `size` encoded bytes and `bytes` decoded ones, or a picture.
+type Media {
+  Clip(size: Int, bytes: Int)
+  Picture
+}
+
+fn media_generator() -> qcheck.Generator(Media) {
+  let mib = 1_048_576
+  let pick = fn(values: List(a)) {
+    let assert [first, ..rest] = list.map(values, qcheck.return)
+    qcheck.from_generators(first, rest)
+  }
+  qcheck.from_weighted_generators(#(1, qcheck.return(Picture)), [
+    #(4, {
+      use size <- qcheck.bind(
+        pick([mib, 4 * mib, 9 * mib, types.max_clip_encoded_bytes]),
+      )
+      use large <- qcheck.map(qcheck.bool())
+      Clip(size, case large {
+        True -> 12 * mib
+        False -> mib
+      })
+    }),
+  ])
+}
+
+type Row {
+  Said(List(Media))
+  Ran(List(Media))
+  Plain
+}
+
+fn row_generator() -> qcheck.Generator(Row) {
+  let media = qcheck.generic_list(media_generator(), qcheck.bounded_int(0, 3))
+  qcheck.from_generators(qcheck.map(media, Said), [
+    qcheck.map(media, Ran),
+    qcheck.return(Plain),
+  ])
+}
+
+fn image(media: Media, label: String) -> types.Image {
+  let assert Ok(image) = case media {
+    Picture ->
+      types.stored_image(
+        "image/png",
+        label,
+        1024,
+        fn() { Error(Nil) },
+        8,
+        8,
+        700,
+      )
+    Clip(size, bytes) ->
+      types.stored_image(
+        "audio/wav",
+        label,
+        size,
+        fn() { Error(Nil) },
+        0,
+        0,
+        bytes,
+      )
+  }
+  image
+}
+
+fn input(row: Row, index: Int) -> types.Input {
+  let label = int.to_string(index)
+  let images = fn(media: List(Media)) {
+    list.index_map(media, fn(m, at) {
+      image(m, label <> "." <> int.to_string(at))
+    })
+  }
+  case row {
+    Said(media) -> types.UserImage("said " <> label, images(media))
+    Ran(media) ->
+      types.ToolOutput("call " <> label, "ran " <> label, images(media))
+    Plain -> types.User("plain " <> label)
+  }
+}
+
+fn limits_generator() -> qcheck.Generator(types.ImageLimits) {
+  let mib = 1_048_576
+  let pick = fn(values: List(a)) {
+    let assert [first, ..rest] = list.map(values, qcheck.return)
+    qcheck.from_generators(first, rest)
+  }
+  use budget <- qcheck.bind(
+    pick([0, 5 * mib, 13 * mib, types.request_clip_budget]),
+  )
+  use cap <- qcheck.map(pick([10 * mib, types.max_clip_bytes]))
+  types.ImageLimits(
+    ..types.any_images,
+    clip_budget: budget,
+    max_clip_bytes: cap,
+  )
+}
+
+/// The trim worked out newest first: a picture stays, a clip past the cap
+/// goes, and a clip stays while it still fits what newer clips left.
+fn model(
+  inputs: List(types.Input),
+  limits: types.ImageLimits,
+) -> List(types.Input) {
+  let #(_, trimmed) =
+    list.fold(list.reverse(inputs), #(0, []), fn(acc, input) {
+      let #(spent, done) = acc
+      let trim = fn(images: List(types.Image)) {
+        let #(spent, kept, large, dropped) =
+          list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
+            let #(spent, kept, large, dropped) = acc
+            let #(mime_type, _, _, bytes) = types.image_meta(image)
+            case mime_type {
+              "image/png" -> #(spent, [image, ..kept], large, dropped)
+              _ ->
+                case bytes > limits.max_clip_bytes {
+                  True -> #(spent, kept, large + 1, dropped)
+                  False ->
+                    case spent + types.image_size(image) <= limits.clip_budget {
+                      True -> #(
+                        spent + types.image_size(image),
+                        [image, ..kept],
+                        large,
+                        dropped,
+                      )
+                      False -> #(spent, kept, large, dropped + 1)
+                    }
+                }
+            }
+          })
+        let note =
+          note(
+            large,
+            "this model takes clips of at most "
+              <> types.mebibytes(limits.max_clip_bytes),
+          )
+          <> note(dropped, "newer clips fill this request's media budget")
+        #(spent, kept, note)
+      }
+      case input {
+        types.UserImage(text, images) -> {
+          let #(spent, kept, note) = trim(images)
+          let trimmed = case note, kept {
+            "", _ -> input
+            _, [] -> types.User(text <> note)
+            _, _ -> types.UserImage(text <> note, kept)
+          }
+          #(spent, [trimmed, ..done])
+        }
+        types.ToolOutput(id, output, images) -> {
+          let #(spent, kept, note) = trim(images)
+          let trimmed = case note {
+            "" -> input
+            _ -> types.ToolOutput(id, output <> note, kept)
+          }
+          #(spent, [trimmed, ..done])
+        }
+        _ -> #(spent, [input, ..done])
+      }
+    })
+  trimmed
+}
+
+fn note(count: Int, why: String) -> String {
+  case count {
+    0 -> ""
+    _ -> "\n[" <> int.to_string(count) <> " clip(s) omitted: " <> why <> "]"
+  }
+}
+
+fn kept_clip_bytes(inputs: List(types.Input)) -> Int {
+  list.flat_map(inputs, fn(input) {
+    case input {
+      types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+      _ -> []
+    }
+  })
+  |> list.filter(fn(image) {
+    string.starts_with({ types.image_meta(image) }.0, "audio/")
+  })
+  |> list.fold(0, fn(sum, image) { sum + types.image_size(image) })
+}
+
+pub fn a_trimmed_history_keeps_the_newest_clips_that_fit_test() -> Nil {
+  let cases =
+    qcheck.tuple2(
+      qcheck.generic_list(row_generator(), qcheck.bounded_int(0, 6)),
+      limits_generator(),
+    )
+  use #(rows, limits) <- albedo_property.run(300, cases)
+  let inputs = list.index_map(rows, input)
+  let trimmed = types.within_clip_budget(inputs, limits)
+  trimmed |> should_equal(model(inputs, limits))
+  { kept_clip_bytes(trimmed) <= limits.clip_budget } |> should_equal(True)
+  types.within_clip_budget(trimmed, limits) |> should_equal(trimmed)
+}
+
+fn should_equal(a: a, b: a) -> Nil {
+  assert a == b
 }
