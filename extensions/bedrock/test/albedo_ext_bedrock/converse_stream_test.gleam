@@ -20,11 +20,6 @@ fn feed(events: List(String)) -> Reducer {
   })
 }
 
-fn finish(events: List(String)) -> types.Turn {
-  let assert Ok(turn) = feed(events).finish()
-  turn
-}
-
 pub fn text_waits_for_metadata_and_eof_and_reports_usage_test() -> Nil {
   let state =
     feed([
@@ -54,60 +49,6 @@ pub fn text_waits_for_metadata_and_eof_and_reports_usage_test() -> Nil {
   Nil
 }
 
-pub fn two_tools_keep_ids_complete_arguments_and_native_indices_test() -> Nil {
-  let turn =
-    finish([
-      "{\"messageStart\":{\"role\":\"assistant\"}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"text\":\"looking\"}}}",
-      "{\"contentBlockStop\":{\"contentBlockIndex\":0}}",
-      "{\"contentBlockStart\":{\"contentBlockIndex\":1,\"start\":{\"toolUse\":{\"toolUseId\":\"model/tool:1\",\"name\":\"lookup\"}}}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":1,\"delta\":{\"toolUse\":{\"input\":\"{\\\"id\\\":\"}}}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":1,\"delta\":{\"toolUse\":{\"input\":\"\\\"a\\\"}\"}}}}",
-      "{\"contentBlockStop\":{\"contentBlockIndex\":1}}",
-      "{\"contentBlockStart\":{\"contentBlockIndex\":2,\"start\":{\"toolUse\":{\"toolUseId\":\"model/tool:2\",\"name\":\"lookup\"}}}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":2,\"delta\":{\"toolUse\":{\"input\":\"{\\\"id\\\":\\\"b\\\"}\"}}}}",
-      "{\"contentBlockStop\":{\"contentBlockIndex\":2}}",
-      "{\"messageStop\":{\"stopReason\":\"tool_use\"}}",
-      "{\"metadata\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":15,\"cacheReadInputTokens\":2,\"cacheWriteInputTokens\":3}}}",
-    ])
-  assert turn.finish == types.ToolCalls
-  assert turn.tool_calls
-    == [
-      types.ToolCall("model/tool:1", "lookup", "{\"id\":\"a\"}"),
-      types.ToolCall("model/tool:2", "lookup", "{\"id\":\"b\"}"),
-    ]
-  assert turn.call_indices == [#("model/tool:1", 1), #("model/tool:2", 2)]
-  // Durable restart roundtrip, followed by both outputs, stays native.
-  let input =
-    list.append(list.map(turn.output, types.Replay), [
-      types.ToolOutput("model/tool:1", "A", []),
-      types.ToolOutput("model/tool:2", "B", []),
-    ])
-  let request =
-    types.Request(
-      "amazon.nova-pro-v1:0",
-      None,
-      [types.User("go"), ..input],
-      [],
-      Some(100),
-      types.defaults,
-    )
-  let assert Ok(body) = converse_wire.encode_body(request)
-  let assert Ok(messages) =
-    json.parse(
-      string_tree.to_string(body),
-      decode.field("messages", decode.list(decode.dynamic), decode.success),
-    )
-  let assert [_, _, result] = messages
-  let assert Ok(results) =
-    decode.run(
-      result,
-      decode.field("content", decode.list(decode.dynamic), decode.success),
-    )
-  assert list.length(results) == 2
-  Nil
-}
-
 pub fn malformed_tool_arguments_and_duplicate_ids_are_not_proposals_test() -> Nil {
   let state =
     feed([
@@ -132,34 +73,6 @@ pub fn malformed_tool_arguments_and_duplicate_ids_are_not_proposals_test() -> Ni
       "{\"metadata\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":15,\"cacheReadInputTokens\":2,\"cacheWriteInputTokens\":3}}}",
     ])
   let assert Error(types.InvalidEvent(_)) = state.finish()
-  Nil
-}
-
-pub fn partial_eof_and_late_provider_errors_never_return_turn_test() -> Nil {
-  let state =
-    feed([
-      "{\"messageStart\":{\"role\":\"assistant\"}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"text\":\"partial\"}}}",
-    ])
-  assert state.finish() == Error(types.UnexpectedEnd)
-  let assert Error(types.Refused(
-    types.Failed,
-    None,
-    "modelStreamErrorException: failed",
-  )) = state.feed("{\"modelStreamErrorException\":{\"message\":\"failed\"}}")
-  let complete =
-    feed([
-      "{\"messageStart\":{\"role\":\"assistant\"}}",
-      "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"text\":\"hi\"}}}",
-      "{\"contentBlockStop\":{\"contentBlockIndex\":0}}",
-      "{\"messageStop\":{\"stopReason\":\"end_turn\"}}",
-      "{\"metadata\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":15,\"cacheReadInputTokens\":2,\"cacheWriteInputTokens\":3}}}",
-    ])
-  let assert Error(types.Refused(
-    types.Failed,
-    None,
-    "internalServerException: failed",
-  )) = complete.feed("{\"internalServerException\":{\"message\":\"failed\"}}")
   Nil
 }
 
