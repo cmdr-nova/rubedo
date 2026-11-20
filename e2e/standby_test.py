@@ -100,8 +100,27 @@ class StandbyTests(unittest.TestCase):
         self.assertFalse(os.path.exists(standby["socket"]))
         record = json.loads((second.home / "daemon.json").read_text())
         self.assertEqual(record["digest"], snapshot_digest())
-        # The CLI left the next launch a standby of its own.
-        self.standbys.ready(other_than={standby["pid"]})
+        # The CLI left the next launch a standby of its own, and of two
+        # launches racing for it exactly one takes it.
+        left = self.standbys.ready(other_than={standby["pid"]})
+        racers = [self.standbys.daemon(f"racer-{n}") for n in range(2)]
+        failures = []
+
+        def boot(daemon):
+            try:
+                daemon.boot()
+            except BaseException as error:
+                failures.append(error)
+
+        threads = [threading.Thread(target=boot, args=(daemon,)) for daemon in racers]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(failures, [])
+        pids = [pid(daemon) for daemon in racers]
+        self.assertEqual(pids.count(left["pid"]), 1, pids)
+        self.assertEqual(len(set(pids)), 2, pids)
 
         provider = Provider(lambda _: text("from the handed-over daemon"))
         try:
@@ -157,28 +176,6 @@ class StandbyTests(unittest.TestCase):
         self.assertNotEqual(pid(current), foreign["pid"])
         self.assertTrue(alive(foreign["pid"]))
         self.assertTrue(os.path.exists(foreign["socket"]))
-
-    def test_two_launches_racing_for_one_standby_hand_it_to_one(self):
-        self.standbys.daemon("first").boot()
-        standby = self.standbys.ready()
-        racers = [self.standbys.daemon(f"racer-{n}") for n in range(2)]
-        failures = []
-
-        def boot(daemon):
-            try:
-                daemon.boot()
-            except BaseException as error:
-                failures.append(error)
-
-        threads = [threading.Thread(target=boot, args=(daemon,)) for daemon in racers]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(failures, [])
-        pids = [pid(daemon) for daemon in racers]
-        self.assertEqual(pids.count(standby["pid"]), 1, pids)
-        self.assertEqual(len(set(pids)), 2, pids)
 
     def test_a_standby_ends_with_the_process_that_started_it(self):
         parent = subprocess.Popen(["sleep", "120"])
