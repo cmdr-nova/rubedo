@@ -533,17 +533,6 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("[older conversation summary;", json.dumps(sent))
         self.assertEqual(second["input"][: len(sent)], sent)
 
-    def test_every_shipped_skill_loads(self):
-        self.reload()
-        shipped = sorted(
-            path.name
-            for path in (
-                Path(__file__).parents[1] / "apps/albedo/priv/skills"
-            ).iterdir()
-        )
-        listed = {c["slash_name"] for c in self.commands()}
-        self.assertEqual([name for name in shipped if f"/{name}" not in listed], [])
-
     def test_builtin_skill_is_listed_and_yields_to_a_workspace_skill_of_the_same_name(
         self,
     ):
