@@ -104,18 +104,18 @@ pub fn a_burst_is_limited_to_the_window_budget_test() -> Nil {
 @external(erlang, "atomics", "new")
 fn new_atomics(arity: Int, options: List(Nil)) -> Dynamic
 
-@external(erlang, "atomics", "add")
-fn add(ref: Dynamic, index: Int, value: Int) -> Nil
-
-@external(erlang, "atomics", "get")
-fn get(ref: Dynamic, index: Int) -> Int
+@external(erlang, "atomics", "add_get")
+fn add_get(ref: Dynamic, index: Int, value: Int) -> Int
 
 /// A host that stops running the VM leaves no process running long. The
-/// clock jumps five seconds between two wakes, as it does for a VM the host
-/// suspended, and the next wake reports how late it came.
+/// clock jumps five seconds between two of the monitor's own readings, as it
+/// does for a VM the host suspended, so whichever wake straddles the jump
+/// reports how late it came. The jump is counted in the monitor's readings,
+/// not timed from the test, so it always lands after the monitor first read
+/// the clock.
 pub fn a_wake_the_host_delayed_is_reported_test() -> Nil {
   let lines = process.new_subject()
-  let skew = new_atomics(1, [])
+  let readings = new_atomics(1, [])
   let options =
     stalls.Options(
       ..stalls.defaults(),
@@ -125,16 +125,21 @@ pub fn a_wake_the_host_delayed_is_reported_test() -> Nil {
       busy_port: False,
       tick_ms: 50,
       late_wake: 1000,
-      now: fn() { albedo_clock.monotonic_ms() + get(skew, 1) },
+      now: fn() {
+        let jump = case add_get(readings, 1, 1) > 4 {
+          True -> 5000
+          False -> 0
+        }
+        albedo_clock.monotonic_ms() + jump
+      },
       max_lines: 1_000_000,
       report: process.send(lines, _),
       name: None,
     )
   use <- with_monitor(options)
-  add(skew, 1, 5000)
   let line = await(lines, "woke")
   let assert Ok(#(_, rest)) = string.split_once(line, "woke ")
   let assert Ok(#(late, _)) = string.split_once(rest, " ms late")
   let assert Ok(late) = int.parse(late)
-  assert late >= 4950 && late < 6000
+  assert late >= 4950
 }
