@@ -19,19 +19,23 @@ import mist/internal/http.{
   ServerSentEvents, Websocket,
 }
 
+/// albedo: the connection keeps its idle time, which `mist.idle_timeout`
+/// sets for the whole server.
 pub type State {
-  State(idle_timer: Option(process.Timer))
+  State(idle_timer: Option(process.Timer), idle_ms: Int)
 }
 
-/// How long a connection may wait for its next request before it is closed.
+/// How long a connection may wait for its next request before it is closed,
+/// unless the builder says otherwise.
 /// albedo: shared with the close `handler.init` arms for the first request.
 pub const idle_ms = 10_000
 
 pub fn initial_state() -> State {
-  State(idle_timer: None)
+  State(idle_timer: None, idle_ms: idle_ms)
 }
 
 pub fn call(
+  state: State,
   req: Request(Connection),
   handler: Handler,
   sender: Subject(handler.Message(user_message)),
@@ -60,7 +64,7 @@ pub fn call(
           _ -> panic as "This shouldn't ever happen 🤞"
         }
         |> result.replace_error(Ok(Nil))
-        |> result.try(close_or_set_timer(_, req.body, sender))
+        |> result.try(close_or_set_timer(_, req.body, sender, state.idle_ms))
       }
     }
   })
@@ -101,6 +105,7 @@ fn close_or_set_timer(
   resp: response.Response(BytesTree),
   conn: Connection,
   sender: Subject(handler.Message(user_message)),
+  idle_ms: Int,
 ) -> Result(State, Result(Nil, String)) {
   // If the handler explicitly says to close the connection, we should
   // probably listen to them
@@ -111,7 +116,7 @@ fn close_or_set_timer(
     }
     _ -> {
       let timer = process.send_after(sender, idle_ms, Internal(Close))
-      Ok(State(idle_timer: Some(timer)))
+      Ok(State(idle_timer: Some(timer), idle_ms: idle_ms))
     }
   }
 }

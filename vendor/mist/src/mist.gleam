@@ -30,6 +30,7 @@ import mist/internal/http.{
   Chunked as InternalChunked, File as InternalFile,
   ServerSentEvents as InternalServerSentEvents, Websocket as InternalWebsocket,
 }
+import mist/internal/http/handler as http_handler
 import mist/internal/next
 import mist/internal/websocket.{
   type HandlerMessage, type WebsocketConnection as InternalWebsocketConnection,
@@ -414,6 +415,8 @@ pub opaque type Builder(request_body, response_body) {
     interface: String,
     ipv6_support: Bool,
     tls_options: Option(TlsOptions),
+    // albedo: how long a connection may wait for its next request.
+    idle_ms: Int,
   )
 }
 
@@ -440,7 +443,14 @@ pub fn new(handler: fn(Request(in)) -> Response(out)) -> Builder(in, out) {
       io.println(message)
     },
     tls_options: None,
+    idle_ms: http_handler.idle_ms,
   )
+}
+
+/// albedo: close a connection that sends no request, its first or its next,
+/// within `ms` milliseconds (10 s by default).
+pub fn idle_timeout(builder: Builder(in, out), ms: Int) -> Builder(in, out) {
+  Builder(..builder, idle_ms: ms)
 }
 
 /// Assign a different listening port to the service.
@@ -540,7 +550,7 @@ pub fn start(
     supervision.supervisor(fn() {
       fn(req) { convert_body_types(builder.handler(req)) }
       |> handler.with_func(factory_name)
-      |> glisten.new(handler.init, _)
+      |> glisten.new(handler.init(builder.idle_ms), _)
       |> glisten.bind(builder.interface)
       |> fn(handler) {
         case builder.ipv6_support {

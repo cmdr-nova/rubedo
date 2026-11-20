@@ -33,8 +33,18 @@ pub fn new_state(subj: Subject(SendMessage)) -> State {
   Http1(http_handler.initial_state(), subj)
 }
 
+/// albedo: takes the server's idle time, so `mist.idle_timeout` reaches both
+/// the first request's close and the kept-alive ones.
 pub fn init(
+  idle_ms: Int,
+) -> fn(glisten.Connection(SendMessage)) ->
+  #(State, Option(Selector(SendMessage))) {
+  fn(conn) { init_with(conn, idle_ms) }
+}
+
+fn init_with(
   conn: glisten.Connection(SendMessage),
+  idle_ms: Int,
 ) -> #(State, Option(Selector(SendMessage))) {
   let subj = process.new_subject()
   let selector =
@@ -42,10 +52,12 @@ pub fn init(
     |> process.select(subj)
   // albedo: a connection that never sends its first request is closed after
   // the same idle time as a kept-alive one; the first packet cancels this.
-  let timer =
-    process.send_after(conn.subject, http_handler.idle_ms, Internal(Close))
+  let timer = process.send_after(conn.subject, idle_ms, Internal(Close))
 
-  #(Http1(http_handler.State(idle_timer: Some(timer)), subj), Some(selector))
+  #(
+    Http1(http_handler.State(idle_timer: Some(timer), idle_ms:), subj),
+    Some(selector),
+  )
 }
 
 pub fn with_func(
@@ -153,7 +165,7 @@ pub fn with_func(
         |> result.try(fn(req) {
           case req {
             http.Http1Request(req, version) ->
-              http_handler.call(req, handler, sender, version)
+              http_handler.call(state, req, handler, sender, version)
               |> result.map(fn(new_state) {
                 Http1(state: new_state, self: self)
               })

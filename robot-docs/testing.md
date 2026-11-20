@@ -309,6 +309,9 @@ those failures. A passing run prints these lines, each from the named test:
   `giving the listener up` come from
   `a_bounded_listener_stops_after_its_failed_restarts_test` in
   [listener_test](../apps/albedo/test/albedo/http/listener_test.gleam).
+  `listener was killed` also comes from
+  `a_killed_listener_comes_back_on_its_port_test_` there, with the crash reports
+  of the mist tree it kills.
 - `kernel_cleanup_failed` with `plugin cleanup did not finish within 1.5 s`
   comes from `hard_timeout_requires_explicit_reset_test` in
   [runtime_test](../apps/albedo/test/albedo/runtime/runtime_test.gleam). Its

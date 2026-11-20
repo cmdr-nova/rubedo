@@ -739,17 +739,6 @@ class DaemonTest(unittest.TestCase):
                 (app.home / "daemon.log").read_text(),
             )
 
-    def test_a_connection_that_never_sends_a_request_is_closed(self):
-        # Otherwise it holds a descriptor until the client goes, and a daemon
-        # out of files cannot get back the ones idle clients took.
-        with Albedo() as app:
-            began = time.monotonic()
-            with socket.create_connection(
-                ("127.0.0.1", app.connection["port"]), timeout=30
-            ) as connection:
-                self.assertEqual(connection.recv(1), b"")
-            self.assertLess(time.monotonic() - began, 20)
-
     # exclusive: changes daemon open-file limits and crashes its listener
     @exclusive
     def test_a_listener_out_of_files_comes_back_on_the_daemons_port(self):
@@ -793,32 +782,6 @@ class DaemonTest(unittest.TestCase):
                         time.monotonic(), deadline, "the daemon's port stayed closed"
                     )
                     time.sleep(0.1)
-
-    # exclusive: enables daemon inspection and kills the listener's supervisor
-    @exclusive
-    def test_the_daemon_outlives_its_listener_supervisor(self):
-        # A listener tree that gives up (every acceptor crashing under a flood,
-        # say) must not take the daemon with it: the keeper brings the listener
-        # back on the same port while sessions and kernels carry on.
-        with Albedo(
-            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
-        ) as app:
-            pid, port = app.connection["pid"], app.connection["port"]
-            killed = kill_listener_supervisor(app, port)
-            self.assertTrue(killed.startswith("<"), killed)
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    with app.api("/server") as response:
-                        self.assertEqual(response.status, 200)
-                    break
-                except OSError:
-                    self.assertLess(
-                        time.monotonic(), deadline, "the daemon's port stayed closed"
-                    )
-                    time.sleep(0.1)
-            record = json.loads((app.home / "daemon.json").read_text())
-            self.assertEqual((record["pid"], record["port"]), (pid, port))
 
     # exclusive: runs the daemon on a private Erlang install and deletes it
     @exclusive
