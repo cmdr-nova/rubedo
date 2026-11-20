@@ -1,4 +1,7 @@
-/* A test-only VFS: preserve SQLite's file layout and replace only xSync. */
+/* A test-only VFS: preserve SQLite's file layout and replace only xSync.
+ * While <gate>.<main|wal>.block exists, a sync of that kind of file writes
+ * <gate>.<kind>.entered and waits, so a test can hold a checkpoint or a
+ * commit inside fsync. test/sync_gate.gleam builds and loads it. */
 #define _POSIX_C_SOURCE 200809L
 #include <dlfcn.h>
 #include <erl_nif.h>
@@ -117,4 +120,4 @@ static ERL_NIF_TERM installed(ErlNifEnv *env, int argc,
 }
 
 static ErlNifFunc functions[] = {{"installed", 0, installed, 0}};
-ERL_NIF_INIT(albedo_storage_sync_nif, functions, load, NULL, NULL, NULL)
+ERL_NIF_INIT(albedo_sqlite_sync_gate, functions, load, NULL, NULL, NULL)

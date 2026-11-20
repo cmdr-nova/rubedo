@@ -11,7 +11,6 @@
     kernel_waiting/1,
     queued/2,
     fill_wal/0,
-    tiny_write/1,
     wal_path/0,
     grow_wal/0,
     pulse/0
@@ -234,18 +233,6 @@ fill_wal() ->
         ),
         <<"filled">>
     end).
-
-tiny_write(Path) ->
-    Ledger = ledger(),
-    spawn(fun() ->
-        {ok, nil} = 'albedo_sdk@store':write(
-            Ledger,
-            <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
-            []
-        ),
-        ok = file:write_file(Path, <<"committed">>)
-    end),
-    <<"started">>.
 
 wal_path() ->
     'albedo_sdk@store':snapshot(ledger(), fun(Db) ->

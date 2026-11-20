@@ -10,14 +10,12 @@ from harness import (
     Albedo,
     Provider,
     ROOT,
-    exclusive,
     exclusive_class,
     python,
     text,
     wait_until,
 )
 from inspect_support import Inspection
-from storage_sync_support import StorageSync
 
 
 @exclusive_class
@@ -215,43 +213,6 @@ class StorageConcurrencyTest(unittest.TestCase):
             finally:
                 probe.call("release")
                 wait_until(lambda: not ready.exists(), 10, "readers gate did not close")
-
-    # exclusive: boots with a storage sync probe loaded
-    @exclusive
-    def test_checkpoint_sync_does_not_hold_the_committing_writer(self):
-        gates = []
-
-        def prepare(app):
-            gates.append(StorageSync(app))
-
-        with Albedo(self.provider, prepare=prepare) as app:
-            gate = gates[0]
-            probe = Inspection(app, ROOT / "e2e/albedo_storage_concurrency_probe.erl")
-            session = app.session()
-            committed = app.home / "tiny-write-committed"
-            try:
-                gate.arm("main")
-                probe.call("fill_wal")
-                probe.call("tiny_write", f"[<<{json.dumps(str(committed))}>>]")
-                gate.wait_entered()
-                # This is a real SQLite database sync, not an actor sleep. On
-                # the old writer the one-row INSERT owns this checkpoint.
-                wait_until(
-                    committed.exists,
-                    3,
-                    "a one-row commit is waiting for the checkpoint's database sync",
-                )
-                for route in (
-                    f"/sessions/{session}?tail=0",
-                    f"/sessions/{session}/status",
-                    "/sessions?scope=roots",
-                ):
-                    with app.api(route) as response:
-                        self.assertEqual(response.status, 200)
-                app.prompt(session, "commit while the disk sync is stalled").close()
-                app.idle(session)
-            finally:
-                gate.release()
 
     def test_checkpoint_reuses_wal_after_a_reader_releases(self):
         def prepare(app):
