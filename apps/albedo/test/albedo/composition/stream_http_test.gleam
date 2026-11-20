@@ -19,6 +19,13 @@ type Fixture
 @external(erlang, "albedo_stream_http_fixture", "start")
 fn start() -> Fixture
 
+@external(erlang, "albedo_stream_http_fixture", "start")
+fn start_silent(mode: Silent) -> Fixture
+
+type Silent {
+  Silent
+}
+
 @external(erlang, "albedo_stream_http_fixture", "url")
 fn url(fixture: Fixture) -> String
 
@@ -98,6 +105,35 @@ pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
     fn(_) { types.Continue },
   )
   |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 300)))
+}
+
+/// A provider that accepts the connection and never sends its headers
+/// times out awaiting headers: the request was never accepted, so the retry
+/// ladder may send it again in full (provider_timeout_test keeps the case of
+/// silence after the headers).
+pub fn silence_before_the_headers_times_out_awaiting_headers_test() -> Nil {
+  prepare_transport()
+  let fixture = start_silent(Silent)
+  use <- albedo_protect.finally(after: fn() { stop(fixture) })
+  let outcome =
+    albedo_openai.exchange(
+      albedo_openai.Exchange(
+        url(fixture),
+        [],
+        string_tree.new(),
+        timeout_ms: 300,
+        first_event_timeout_ms: None,
+        max_event_bytes: 65_536,
+        require_event_stream: True,
+        refusal: refusal.openai,
+      ),
+      direct(),
+      reducer.reducer(types.Responses),
+      fn(_) { types.Continue },
+    )
+  outcome |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 300)))
+  let assert Error(types.Timeout(phase, _)) = outcome
+  types.accepted(phase) |> should.be_false
 }
 
 fn prepare_transport() -> Nil {

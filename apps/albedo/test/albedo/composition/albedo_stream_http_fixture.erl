@@ -2,13 +2,16 @@
 
 %% A loopback server for stream_http's own budgets: it answers one request
 %% with an event stream that sends only SSE comments, every 50 ms, until the
-%% client hangs up.
--export([start/0, url/1, stop/1]).
+%% client hangs up. `start(silent)` reads the request and never answers it.
+-export([start/0, start/1, url/1, stop/1]).
 
 start() ->
+    start(pings).
+
+start(Mode) ->
     {ok, Listen} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true}]),
     {ok, {_Address, Port}} = inet:sockname(Listen),
-    Pid = spawn(fun() -> serve(Listen) end),
+    Pid = spawn(fun() -> serve(Mode, Listen) end),
     ok = gen_tcp:controlling_process(Listen, Pid),
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1/responses", [Port])),
     {fixture, Pid, URL}.
@@ -19,7 +22,14 @@ stop({fixture, Pid, _URL}) ->
     exit(Pid, shutdown),
     nil.
 
-serve(Listen) ->
+serve(silent, Listen) ->
+    {ok, Socket} = gen_tcp:accept(Listen, 10000),
+    gen_tcp:close(Listen),
+    ok = read_head(Socket, <<>>),
+    receive
+        stop -> gen_tcp:close(Socket)
+    end;
+serve(pings, Listen) ->
     {ok, Socket} = gen_tcp:accept(Listen, 10000),
     gen_tcp:close(Listen),
     ok = read_head(Socket, <<>>),
