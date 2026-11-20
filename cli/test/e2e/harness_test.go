@@ -672,6 +672,9 @@ func waitIdle(t *testing.T, session, profile string, wantRequests int) {
 	t.Helper()
 	connection := conn(t)
 	deadline := time.Now().Add(60 * time.Second)
+	// A turn against the fake provider settles in milliseconds, so the poll
+	// starts short and backs off to 100 ms for a slow one.
+	pause := 5 * time.Millisecond
 	for {
 		status, err := daemon.NewChatClient(connection, session).GetStatus(context.Background())
 		if err != nil {
@@ -685,7 +688,8 @@ func waitIdle(t *testing.T, session, profile string, wantRequests int) {
 			t.Fatalf("session %s never settled after %d provider requests (got %d)",
 				session, wantRequests, seen)
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(pause)
+		pause = min(2*pause, 100*time.Millisecond)
 	}
 }
 
