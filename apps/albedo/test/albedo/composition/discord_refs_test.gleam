@@ -1,16 +1,25 @@
 //// The numbers a session addresses Discord by. E2E drives the happy path
 //// through a bot; the rules that need two servers sharing a channel name, two
 //// bots sharing a store, or a message edited into a longer text are checked
-//// here against the tables.
+//// here against the tables. The model test replays generated meetings of
+//// channels and messages by two bots, with names learnt late or not at all,
+//// and lookups by handle, name, server and name, number and snowflake,
+//// against a map per bot. The examples stay as named regressions.
 
 import albedo/storage/core_store
 import albedo_ext_discord/ingest
 import albedo_ext_discord/refs
+import albedo_property
+import albedo_protect
 import albedo_sdk/store
-import gleam/option.{None, Some}
+import gleam/dict.{type Dict}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
+import qcheck.{type Generator}
 import sqlight
 
 fn tables() -> store.Store {
@@ -127,4 +136,269 @@ pub fn a_preview_is_one_short_line_test() -> Nil {
   let assert Some(cut) = ingest.preview(long)
   string.ends_with(cut, "…") |> should.be_true
   string.length(cut) |> should.equal(81)
+}
+
+type Op {
+  MeetChannel(
+    bot: String,
+    id: String,
+    name: Option(String),
+    guild: Option(String),
+  )
+  MeetMessage(
+    bot: String,
+    channel: String,
+    id: String,
+    author: Option(String),
+    excerpt: Option(String),
+  )
+  FindChannel(bot: String, text: String)
+  FindMessage(bot: String, channel: String, text: String)
+}
+
+type Known {
+  Known(ref: Int, name: Option(String), guild: Option(String))
+}
+
+type Met {
+  Met(number: Int, id: String, author: Option(String), excerpt: Option(String))
+}
+
+type Model {
+  Model(
+    channels: Dict(#(String, String), Known),
+    messages: Dict(#(String, String, String), Met),
+  )
+}
+
+fn pick(values: List(a)) -> Generator(a) {
+  let assert [first, ..] = values
+  qcheck.from_generators(qcheck.return(first), list.map(values, qcheck.return))
+}
+
+/// Mostly known, sometimes not yet.
+fn maybe(values: List(String)) -> Generator(Option(String)) {
+  qcheck.from_weighted_generators(#(1, qcheck.return(None)), [
+    #(3, qcheck.map(pick(values), Some)),
+  ])
+}
+
+const bots = ["b1", "b2"]
+
+const channel_ids = ["11", "22", "33"]
+
+const names = ["general", "General", "random", "café"]
+
+const guilds = ["Lab", "lab", "Garden"]
+
+fn op() -> Generator(Op) {
+  let bot = pick(bots)
+  let channel = pick(channel_ids)
+  qcheck.from_weighted_generators(
+    #(3, {
+      use bot <- qcheck.bind(bot)
+      use id <- qcheck.bind(channel)
+      use name <- qcheck.bind(maybe(names))
+      use guild <- qcheck.map(maybe(guilds))
+      MeetChannel(bot, id, name, guild)
+    }),
+    [
+      #(3, {
+        use bot <- qcheck.bind(bot)
+        use channel <- qcheck.bind(channel)
+        use id <- qcheck.bind(pick(["900", "901", "902"]))
+        use author <- qcheck.bind(maybe(["Ann", "Bo"]))
+        use excerpt <- qcheck.map(maybe(["hello", "later"]))
+        MeetMessage(bot, channel, id, author, excerpt)
+      }),
+      #(3, {
+        use bot <- qcheck.bind(bot)
+        use text <- qcheck.map(
+          qcheck.from_generators(pick(["c1", "C2", "c3", "c9", " c1 "]), [
+            qcheck.map(pick(names), fn(name) { name }),
+            qcheck.map(pick(names), fn(name) { "#" <> name }),
+            qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
+              guild <> "/" <> name
+            }),
+            qcheck.map2(pick(guilds), pick(names), fn(guild, name) {
+              guild <> "/#" <> name
+            }),
+            qcheck.return("12345678901234567"),
+          ]),
+        )
+        FindChannel(bot, text)
+      }),
+      #(2, {
+        use bot <- qcheck.bind(bot)
+        use channel <- qcheck.bind(channel)
+        use text <- qcheck.map(
+          pick(["1", "2", "3", "#2", " 1 ", "0", "x", "900000000000000001"]),
+        )
+        FindMessage(bot, channel, text)
+      }),
+    ],
+  )
+}
+
+/// ASCII case folding, as the store compares names.
+fn folded(text: String) -> String {
+  string.lowercase(text)
+}
+
+pub fn refs_match_a_model_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  use ops <- albedo_property.run(
+    300,
+    qcheck.generic_list(op(), qcheck.bounded_int(0, 40)),
+  )
+  let db = tables()
+  // A failed check inside the store's process would end the store instead
+  // of the test, so it is carried out and raised here.
+  let outcome =
+    on(db, fn(connection) {
+      albedo_protect.rescue(fn() {
+        list.fold(ops, Model(dict.new(), dict.new()), fn(model, op) {
+          step(connection, model, op)
+        })
+      })
+    })
+  case outcome {
+    Ok(_) -> Nil
+    Error(crash) -> albedo_protect.raise(crash)
+  }
+}
+
+fn step(connection: sqlight.Connection, model: Model, op: Op) -> Model {
+  case op {
+    MeetChannel(bot, id, name, guild) -> {
+      let known = case dict.get(model.channels, #(bot, id)) {
+        Ok(known) ->
+          Known(
+            known.ref,
+            option.or(name, known.name),
+            option.or(guild, known.guild),
+          )
+        // Numbered per bot, from one.
+        Error(Nil) -> {
+          let count =
+            dict.keys(model.channels)
+            |> list.filter(fn(key) { key.0 == bot })
+            |> list.length
+          Known(count + 1, name, guild)
+        }
+      }
+      let assert Ok(channel) = refs.channel(connection, bot, id, name, guild)
+      assert channel == refs.Channel(known.ref, known.name, known.guild)
+      Model(..model, channels: dict.insert(model.channels, #(bot, id), known))
+    }
+    MeetMessage(bot, channel, id, author, excerpt) -> {
+      let met = case dict.get(model.messages, #(bot, channel, id)) {
+        Ok(met) ->
+          Met(
+            met.number,
+            id,
+            // A value learnt now replaces the one recorded; none keeps it.
+            option.or(author, met.author),
+            option.or(excerpt, met.excerpt),
+          )
+        Error(Nil) -> {
+          let count =
+            dict.keys(model.messages)
+            |> list.filter(fn(key) { key.0 == bot && key.1 == channel })
+            |> list.length
+          Met(count + 1, id, author, excerpt)
+        }
+      }
+      let assert Ok(message) =
+        refs.message(connection, bot, channel, id, None, author, excerpt)
+      assert #(message.number, message.author, message.excerpt)
+        == #(met.number, met.author, met.excerpt)
+      Model(
+        ..model,
+        messages: dict.insert(model.messages, #(bot, channel, id), met),
+      )
+    }
+    FindChannel(bot, text) -> {
+      let assert Ok(found) = refs.resolve_channel(connection, bot, text)
+      let mine =
+        dict.to_list(model.channels)
+        |> list.filter(fn(entry) { entry.0.0 == bot })
+        |> list.sort(fn(a, b) { int.compare({ a.1 }.ref, { b.1 }.ref) })
+      let trimmed = string.trim(text)
+      // A handle is c and a number, in either case; anything else is a name.
+      let handle = case string.lowercase(trimmed) {
+        "c" <> digits -> int.parse(digits)
+        _ -> Error(Nil)
+      }
+      let matching = case trimmed, handle {
+        "12345678901234567", _ -> Error(trimmed)
+        _, Ok(ref) ->
+          Ok(list.filter(mine, fn(entry) { ref == { entry.1 }.ref }))
+        _, Error(Nil) -> {
+          let #(guild, name) = case string.split_once(trimmed, "/") {
+            Ok(#(guild, name)) -> #(Some(guild), name)
+            Error(Nil) -> #(None, trimmed)
+          }
+          let name = case name {
+            "#" <> rest -> rest
+            _ -> name
+          }
+          Ok(
+            list.filter(mine, fn(entry) {
+              let known = entry.1
+              option.map(known.name, folded) == Some(folded(name))
+              && case guild {
+                None -> True
+                Some(guild) ->
+                  option.map(known.guild, folded) == Some(folded(guild))
+              }
+            }),
+          )
+        }
+      }
+      case matching, found {
+        Error(snowflake), refs.Found(id) -> {
+          assert id == snowflake
+        }
+        Ok([]), refs.Unknown -> Nil
+        Ok([entry]), refs.Found(id) -> {
+          assert id == entry.0.1
+        }
+        Ok([_, _, ..] as many), refs.Ambiguous(described) -> {
+          // Every candidate is offered, by handle, in handle order.
+          assert list.map(described, fn(text) {
+              let assert [handle, ..] = string.split(text, " ")
+              handle
+            })
+            == list.map(many, fn(entry) { refs.handle({ entry.1 }.ref) })
+        }
+        _, _ -> panic as { "resolved " <> text <> " wrongly" }
+      }
+      model
+    }
+    FindMessage(bot, channel, text) -> {
+      let assert Ok(found) =
+        refs.resolve_message(connection, bot, channel, text)
+      let trimmed = string.trim(text)
+      let number = case trimmed {
+        "#" <> rest -> int.parse(rest)
+        _ -> int.parse(trimmed)
+      }
+      let expected = case trimmed, number {
+        "900000000000000001", _ -> Some(trimmed)
+        _, Ok(number) ->
+          dict.to_list(model.messages)
+          |> list.find(fn(entry) {
+            entry.0.0 == bot
+            && entry.0.1 == channel
+            && { entry.1 }.number == number
+          })
+          |> result.map(fn(entry) { { entry.1 }.id })
+          |> option.from_result
+        _, Error(Nil) -> None
+      }
+      assert found == expected
+      model
+    }
+  }
 }
