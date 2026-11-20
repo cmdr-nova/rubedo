@@ -27,6 +27,7 @@ import albedo/history/history
 import albedo/kernel as python
 import albedo/kernel/link
 import albedo/kernel/migrations/cell_images
+import albedo/lifecycle/drain
 import albedo/lifecycle/maintenance
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
@@ -493,7 +494,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       let host = state.host
       withdraw_host(process.self())
       process.spawn_unlinked(fn() {
-        drain_within(deadline_ms, fn(step) {
+        drain.within(deadline_ms, halt, fn(step) {
           case stop_kernels {
             True -> Nil
             False ->
@@ -1622,6 +1623,13 @@ fn agent_op(
   }
 }
 
+/// How the daemon ends once its drain does: the drain's line in the log, then
+/// the VM's halt.
+fn halt(line: String) -> Nil {
+  io.println(line)
+  lifecycle.shutdown()
+}
+
 /// The registry remembering a session, live or not.
 fn holding(
   state: State,
@@ -1629,85 +1637,6 @@ fn holding(
   pair: #(conversation.Info, Option(session.Session)),
 ) -> State {
   State(..state, sessions: dict.insert(state.sessions, id, pair))
-}
-
-type DrainEvent {
-  StepStarted(String)
-  StepDone(String, Int)
-  DrainDown(process.ExitReason)
-}
-
-/// Run `drain` in its own process, then halt the VM. A step still running at
-/// the deadline, or one that fails, is named in the log and the daemon halts
-/// without it: kernels outlive a daemon that stops hard, and the transcript is
-/// already durable.
-fn drain_within(
-  deadline_ms: Int,
-  drain: fn(fn(String, fn() -> Nil) -> Nil) -> Nil,
-) -> Nil {
-  let events = process.new_subject()
-  let worker =
-    process.spawn_unlinked(fn() {
-      drain(fn(name, run) {
-        process.send(events, StepStarted(name))
-        let began = albedo_clock.monotonic_ms()
-        run()
-        process.send(
-          events,
-          StepDone(name, albedo_clock.monotonic_ms() - began),
-        )
-      })
-    })
-  let selector =
-    process.new_selector()
-    |> process.select(events)
-    |> process.select_specific_monitor(process.monitor(worker), fn(down) {
-      DrainDown(down.reason)
-    })
-  io.println(
-    await_drain(
-      selector,
-      albedo_clock.monotonic_ms() + deadline_ms,
-      deadline_ms,
-      "starting",
-      [],
-    ),
-  )
-  lifecycle.shutdown()
-}
-
-/// The line the log keeps about this drain.
-fn await_drain(
-  selector: process.Selector(DrainEvent),
-  deadline: Int,
-  deadline_ms: Int,
-  current: String,
-  done: List(String),
-) -> String {
-  let left = int.max(0, deadline - albedo_clock.monotonic_ms())
-  case process.selector_receive(selector, left) {
-    Ok(StepStarted(name)) ->
-      await_drain(selector, deadline, deadline_ms, name, done)
-    Ok(StepDone(name, ms)) ->
-      await_drain(selector, deadline, deadline_ms, "past " <> name, [
-        name <> " " <> int.to_string(ms) <> " ms",
-        ..done
-      ])
-    Ok(DrainDown(process.Normal)) ->
-      "shutdown: " <> string.join(list.reverse(done), ", ")
-    Ok(DrainDown(reason)) ->
-      "shutdown: "
-      <> current
-      <> " failed ("
-      <> string.inspect(reason)
-      <> "); stopping without it"
-    Error(Nil) ->
-      "shutdown: still "
-      <> current
-      <> " at the "
-      <> int.to_string(deadline_ms)
-      <> " ms deadline; stopping without it"
-  }
 }
 
 fn watch(worker: session.Session) -> Nil {
