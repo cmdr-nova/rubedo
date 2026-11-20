@@ -4,13 +4,22 @@
 //// session or the image store reported smaller or larger than it is. Both
 //// projections run on a plain SQLite connection, so no daemon is needed.
 
+import albedo/history/conversation
+import albedo/runtime
+import albedo/session/registry
 import albedo/storage/storage_cli
 import albedo/storage/storage_report
+import albedo_model as types
 import albedo_property
+import albedo_sdk/session_info
+import albedo_sdk/store
 import gleam/bit_array
+import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import qcheck.{type Generator}
 import sqlight
@@ -195,3 +204,108 @@ fn offline(db: sqlight.Connection) -> #(List(#(String, Int)), Int) {
     })
   #(list.sort(read.0, fn(a, b) { string.compare(a.0, b.0) }), read.1)
 }
+
+/// The daemon's report reads a session's prompt and transcript in one
+/// snapshot: while a writer keeps moving bytes between them, each report
+/// counts the session's committed total, never half of one commit. The
+/// store is file-backed, so reports read on its reader pool while the writer
+/// commits.
+pub fn a_report_reads_one_snapshot_while_the_store_changes_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(host) = runtime.start_with_extensions(path, [])
+  let ledger = runtime.ledger(host)
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let assert Ok(_) =
+    conversation.create(
+      ledger,
+      session_info.Info(
+        "s",
+        "fixture",
+        "/w",
+        "fixture",
+        "fixture",
+        types.Responses,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+      ),
+    )
+  let assert Ok(_) =
+    store.write(
+      ledger,
+      "INSERT INTO transcript(session,payload,row_class) VALUES('s',zeroblob(2048),'user')",
+      [],
+    )
+  let assert Ok(_) =
+    store.write(
+      ledger,
+      "INSERT INTO session_prompts(session,kind,instructions,context) VALUES('s','pinned','',zeroblob(1024))",
+      [],
+    )
+  let home = path <> ".home"
+  let _ = ensure_path(home <> "/")
+  let done = process.new_subject()
+  let stops = process.new_subject()
+  process.spawn(fn() {
+    let stop = process.new_subject()
+    process.send(stops, stop)
+    move_bytes(ledger, stop, done, 0)
+  })
+  let assert Ok(stop) = process.receive(stops, 5000)
+  let reports =
+    list.map(list.repeat(Nil, 40), fn(_) {
+      let assert Ok(observed) = storage_report.observe(ledger, home)
+      list.map(observed.database.sessions, fn(s) { #(s.id, s.bytes) })
+    })
+  process.send(stop, Nil)
+  let assert Ok(commits) = process.receive(done, 10_000)
+  assert commits > 0
+  assert list.all(reports, fn(found) { found == [#("s", 3072)] })
+  runtime.stop(host)
+  cleanup(path)
+}
+
+fn move_bytes(
+  ledger: store.Store,
+  stop: process.Subject(Nil),
+  done: process.Subject(Int),
+  commits: Int,
+) -> Nil {
+  case process.receive(stop, 0) {
+    Ok(Nil) -> process.send(done, commits)
+    Error(Nil) -> {
+      let size = case commits % 2 {
+        0 -> 1024
+        _ -> 2048
+      }
+      let assert Ok(_) =
+        store.query(ledger, fn(db) {
+          store.transaction(db, fn() {
+            let assert Ok(_) =
+              store.run(
+                db,
+                "UPDATE session_prompts SET context=zeroblob(?) WHERE session='s' AND kind='pinned'",
+                [sqlight.int(size)],
+              )
+            store.run(
+              db,
+              "UPDATE transcript SET payload=zeroblob(?) WHERE session='s'",
+              [sqlight.int(3072 - size)],
+            )
+          })
+        })
+      move_bytes(ledger, stop, done, commits + 1)
+    }
+  }
+}
+
+@external(erlang, "albedo_runtime_test_support", "temporary_database")
+fn temporary_database() -> String
+
+@external(erlang, "albedo_runtime_test_support", "cleanup")
+fn cleanup(path: String) -> Nil
+
+@external(erlang, "filelib", "ensure_path")
+fn ensure_path(path: String) -> dynamic.Dynamic
