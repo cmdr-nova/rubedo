@@ -2,11 +2,10 @@
 
 Catches: a call whose counts never reach the hourly totals, a failed attempt
 counted as tokens or not counted at all, a total that shrinks when a session is
-deleted (the request rows go with it), a store from before the totals existed
-that starts with an empty summary instead of its history, a trigger that is not
-installed again after the backfill, an hour stamped after today counted in
-the lines but not the days, and days that begin at UTC midnight instead
-of the client's. None of this is visible from one session's request records.
+deleted (the request rows go with it). None of this is visible from one
+session's request records. The backfill of a store from before the totals is
+checked on a reference daemon's store in
+apps/albedo/test/albedo/storage/reference_store_test.gleam.
 
 The query half catches a window or selector the route accepts out of range,
 and a value that a percent-decoded query turns into a different value (a `+`
@@ -68,7 +67,7 @@ def millis(timestamp):
     return int(instant(timestamp).timestamp() * 1000)
 
 
-# exclusive: it reads totals across the whole daemon and restarts it on an older store
+# exclusive: it reads totals across the whole daemon
 @exclusive
 class UsageSummaryTests(unittest.TestCase):
     def setUp(self):
@@ -217,26 +216,6 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertEqual(self.totals(self.usage()), before)
         self.delete_session(second)
         self.assertEqual(self.totals(self.usage()), before)
-
-    def test_a_store_from_before_the_totals_is_backfilled_and_counts_on_afterwards(
-        self,
-    ):
-        self.run_prompts("first", "second")
-        before = self.totals(self.usage())
-        database = self.app.home / "albedo.sqlite"
-
-        def older_store(_app=None):
-            with sqlite3.connect(database) as db:
-                db.execute("DROP TRIGGER provider_requests_usage")
-                db.execute("DROP TABLE usage_hours")
-
-        self.app.restart(prepare=older_store)
-        self.assertEqual(self.totals(self.usage()), before)
-        # The trigger is back: a call after the upgrade is counted once.
-        self.run_prompts("first")
-        after = self.totals(self.usage())
-        self.assertEqual(after["calls"], before["calls"] + 1)
-        self.assertEqual(after["input_tokens"], before["input_tokens"] + 100)
 
     def test_the_window_is_bounded_and_checked(self):
         self.assertEqual(len(self.usage()["days"]), 7)
