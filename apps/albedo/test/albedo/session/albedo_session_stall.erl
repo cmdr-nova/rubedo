@@ -10,7 +10,10 @@
     responsive/1,
     wait_queued/2,
     announce/1,
-    capture_lock_order/1
+    hold_readers/1,
+    release_readers/1,
+    wait_capture/0,
+    capture_lock_order/2
 ]).
 
 suspend(Pid) ->
@@ -29,6 +32,14 @@ start(Session, Kind, Reply) ->
             case Kind of
                 capture ->
                     'albedo@session':capture(Session);
+                unload ->
+                    'gleam@otp@actor':call(
+                        Session, 30000, fun(R) -> {unload, R} end
+                    );
+                release ->
+                    'gleam@otp@actor':call(
+                        Session, 40000, fun(R) -> {release, R, false} end
+                    );
                 awaited ->
                     Observe = 'gleam@otp@actor':call(
                         Session, 5000, fun(R) -> {read_awaited, R} end
@@ -55,6 +66,64 @@ wait_queued(Pid, Tag) ->
     wait(fun() ->
         {messages, Messages} = process_info(Pid, messages),
         lists:any(fun(Message) -> tagged(Message, Tag) end, Messages)
+    end).
+
+%% Occupy every reader in `Ledger`'s pool with an open snapshot until
+%% `release_readers` is called on the returned gate.
+hold_readers(Ledger) ->
+    Parent = self(),
+    Gate = spawn(fun() ->
+        Self = self(),
+        _ = [
+            spawn(fun() ->
+                'albedo_sdk@store':snapshot(Ledger, fun(_) ->
+                    Self ! {entered, self()},
+                    receive
+                        release -> nil
+                    after 60000 -> nil
+                    end
+                end)
+            end)
+         || _ <- lists:seq(1, 4)
+        ],
+        %% The callback may run in a pool process; release where it runs.
+        Readers = [
+            receive
+                {entered, Reader} -> Reader
+            end
+         || _ <- lists:seq(1, 4)
+        ],
+        Parent ! {readers_held, self()},
+        receive
+            release -> [Reader ! release || Reader <- Readers]
+        end
+    end),
+    receive
+        {readers_held, Gate} -> Gate
+    after 10000 -> error(readers_not_held)
+    end.
+
+release_readers(Gate) ->
+    Gate ! release,
+    nil.
+
+%% Wait until a session or runtime call waits for a reader.
+wait_capture() ->
+    wait(fun() ->
+        lists:any(
+            fun(Pid) ->
+                case process_info(Pid, current_stacktrace) of
+                    {current_stacktrace, Stack} ->
+                        Modules = [M || {M, _, _, _} <- Stack],
+                        lists:member(albedo_sqlite@readers, Modules) andalso
+                            (lists:member('albedo@session', Modules) orelse
+                                lists:member('albedo@runtime', Modules));
+                    _ ->
+                        false
+                end
+            end,
+            processes()
+        )
     end).
 
 announce(Session) ->
@@ -85,7 +154,10 @@ tagged(Message, Tag) when is_tuple(Message) ->
 tagged(_, _) ->
     false.
 
-capture_lock_order(Session) ->
+%% `Home` names the harness's home: only its store's reader pools count, as
+%% other tests' runtimes start and stop in the same VM.
+capture_lock_order(Session, Home) ->
+    Own = filename:basename(Home),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
     Captures = [
         begin
@@ -131,7 +203,8 @@ capture_lock_order(Session) ->
         Admissions = [
             {Pid, Label}
          || Pid <- processes(),
-            {albedo_sqlite_readers, Label} <- [proc_lib:get_label(Pid)]
+            {albedo_sqlite_readers, Label} <- [proc_lib:get_label(Pid)],
+            binary:match(Label, Own) =/= nomatch
         ],
         %% Every queued read is dispatched before this admission-owner barrier.
         [_ = sys:get_state(Pid) || {Pid, _} <- Admissions],

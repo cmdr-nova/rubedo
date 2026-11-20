@@ -980,8 +980,11 @@ pub fn interrupt_captured(
   actor.call(session, 5000, InterruptCaptured(run_id, through_input_order, _))
 }
 
+/// How long a client's read of a session waits for the actor to answer.
+pub const read_timeout_ms = 5000
+
 pub fn capture(session: Session) -> Result(Capture, Refusal) {
-  actor_call.try_call(session, 5000, ReadCapture)
+  actor_call.try_call(session, read_timeout_ms, ReadCapture)
   |> result.replace_error(refusal.Unavailable("session capture unavailable"))
   |> result.flatten
   |> result.try(fn(observe) { observe() })
@@ -998,13 +1001,13 @@ pub fn reload(session: Session) -> Result(session_extensions.Reloaded, String) {
 
 /// Capture collection facts without inspecting a kernel or composing plugins.
 pub fn summary(session: Session) -> Result(Summary, String) {
-  actor_call.try_call(session, 5000, ReadSummary)
+  actor_call.try_call(session, read_timeout_ms, ReadSummary)
   |> result.replace_error("session summary unavailable")
 }
 
 /// The live facts alone: what a watching client's footer draws.
 pub fn status_read(session: Session) -> Result(StatusRead, String) {
-  actor_call.try_call(session, 5000, ReadStatus)
+  actor_call.try_call(session, read_timeout_ms, ReadStatus)
   |> result.replace_error("session status unavailable")
   |> result.try(fn(observe) { observe() })
 }

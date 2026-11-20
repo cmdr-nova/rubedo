@@ -136,10 +136,7 @@
   "kernel_upgrade_test.py",
   "kernel_swap_wakes_test.py",
 ]
-"apps/albedo/src/albedo/runtime/requests.gleam" = [
-  "session_delete_test.py",
-  "session_actor_test.py",
-]
+"apps/albedo/src/albedo/runtime/requests.gleam" = ["session_delete_test.py"]
 "apps/albedo/src/albedo/runtime/shared.gleam" = []
 "apps/albedo/src/albedo/session/family.gleam" = [
   "agents_test.py",
@@ -680,7 +677,6 @@
   "session_configure_test.py",
   "kernel_restart_test.py",
   "bus_filter_test.py",
-  "session_actor_test.py",
   "queue_test.py",
 ]
 # Core's operations on its own tables, which the SDK's reads call
@@ -965,7 +961,6 @@
 "packages/albedo_sqlite/**" = [
   "storage_test.py",
   "storage_concurrency_test.py",
-  "session_actor_test.py",
   "session_status_test.py",
   "daemon_test.py",
 ]

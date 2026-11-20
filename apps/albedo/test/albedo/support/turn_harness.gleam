@@ -9,6 +9,7 @@
 //// is a fake of the unit under test: only the provider is scripted.
 
 import albedo/history/conversation
+import albedo/lifecycle/host_memory
 import albedo/runtime
 import albedo/session
 import albedo/session/session_activity
@@ -286,7 +287,10 @@ pub fn start(
   let home = temporary_workspace()
   let workspace = temporary_workspace()
   let script = script_server(replies)
-  // The daemon makes the folder its kernels save state into at startup.
+  // The daemon makes the folder its kernels save state into at startup,
+  // and sets the kernel memory budget. Without one every resting kernel
+  // counts as under pressure and is released at once.
+  host_memory.set_kernel_budget(256 * 1024)
   let _ = make_dir(home <> "/kernels")
   // The session resolves its provider through a saved profile.
   let assert Ok(Nil) =
@@ -317,6 +321,35 @@ pub fn start(
   let assert Ok(_) = conversation.create(runtime.ledger(host), info)
   let assert Ok(worker) = session.start(host, info, home)
   Harness(host, home, workspace, id, script, worker)
+}
+
+/// Create a child of the harness session named `name`, as an agent spawn
+/// commits it, without starting its actor. Returns the child's id.
+pub fn child(harness: Harness, name: String) -> String {
+  let id = harness.id <> "-" <> name
+  let info =
+    session_info.Info(
+      id,
+      name,
+      harness.workspace,
+      provider,
+      model,
+      types.Responses,
+      session_info.Idle,
+      None,
+      None,
+      False,
+      None,
+    )
+  let assert Ok(_) =
+    conversation.create_child(
+      runtime.ledger(harness.host),
+      info,
+      harness.id,
+      name,
+      "",
+    )
+  id
 }
 
 /// Stop the session actor and start another on the same store, as a daemon
