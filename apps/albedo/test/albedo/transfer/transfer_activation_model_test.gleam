@@ -256,7 +256,13 @@ fn wait(target: Daemon, id: String, expected: State, tries: Int) -> State {
   let assert Ok(status) = transfers.status(target.ledger, target.home, id)
   let reached = case status {
     transfers.Status(state: Active, ..) -> Some(Live)
-    transfers.Status(state: Cancelled, ..) -> Some(Gone)
+    // The worker removes a cancelled import's staged files after it
+    // records the state; a cancel is done once they are gone.
+    transfers.Status(state: Cancelled, ..) ->
+      case is_dir(target.home <> "/transfers/" <> id <> "/import") {
+        True -> None
+        False -> Some(Gone)
+      }
     transfers.Status(state: Importing, error: Some(_), ..)
       if expected == Stopped
     -> Some(Stopped)
@@ -362,3 +368,6 @@ fn sqlight_text(text: String) -> sqlight.Value {
 fn int_decoder() -> decode.Decoder(Int) {
   decode.field(0, decode.int, decode.success)
 }
+
+@external(erlang, "filelib", "is_dir")
+fn is_dir(path: String) -> Bool
