@@ -1,8 +1,14 @@
 //// Names the process behind a stall. The VM allows one system monitor. This
 //// one reports long garbage collections, long schedules, very large heaps and
-//// busy ports, at most `max_lines` lines per window, then says how many it
-//// left out as the window closes. Its mailbox is bounded: a burst is counted
-//// and dropped, never queued without limit.
+//// busy ports, local and distribution ones, at most `max_lines` lines per
+//// window, then says how many it left out as the window closes. Its mailbox
+//// is bounded: a burst is counted and dropped, never queued without limit.
+////
+//// A host that stops running the VM at all (an oversubscribed CI runner, a
+//// suspended process, swapping) leaves no process running long, so the
+//// monitor also wakes every `tick_ms` and reports a wake that came
+//// `late_wake` or more after it was due. A slow store query beside such a line
+//// waited on the host, not on the query.
 ////
 //// `erlang:system_monitor` and the process and term inspection behind each
 //// line have no Gleam library, so they are bound here directly.
@@ -28,7 +34,15 @@ pub type Options {
     long_schedule: Int,
     /// Report heaps larger than this, in words.
     large_heap: Int,
+    /// Report busy ports and busy distribution ports.
     busy_port: Bool,
+    /// How often the monitor wakes to measure its own lateness, in
+    /// milliseconds.
+    tick_ms: Int,
+    /// Report a wake this many milliseconds late or more.
+    late_wake: Int,
+    /// Monotonic milliseconds.
+    now: fn() -> Int,
     max_lines: Int,
     window_ms: Int,
     /// Called with each line.
@@ -46,6 +60,9 @@ pub fn defaults() -> Options {
     long_schedule: 250,
     large_heap: 4 * 1024 * 1024,
     busy_port: True,
+    tick_ms: 250,
+    late_wake: 1000,
+    now: albedo_clock.monotonic_ms,
     max_lines: 10,
     window_ms: 10_000,
     report: log,
@@ -86,6 +103,8 @@ type Event {
   Stalled(Dynamic)
   /// The window that started at this time closed.
   Closed(Int)
+  /// The monitor woke this many milliseconds after it was due.
+  Late(Int)
 }
 
 type Window {
@@ -98,7 +117,10 @@ fn init(watching: process.Subject(Result(Nil, Nil)), options: Options) -> Nil {
     to_dynamic(#(atom.create("long_schedule"), options.long_schedule)),
     to_dynamic(#(atom.create("large_heap"), options.large_heap)),
     ..case options.busy_port {
-      True -> [atom.to_dynamic(atom.create("busy_port"))]
+      True -> [
+        atom.to_dynamic(atom.create("busy_port")),
+        atom.to_dynamic(atom.create("busy_dist_port")),
+      ]
       False -> []
     }
   ]
@@ -113,58 +135,101 @@ fn init(watching: process.Subject(Result(Nil, Nil)), options: Options) -> Nil {
       mapping: Stalled,
     )
     |> process.select_map(closed, Closed)
-  loop(options, events, closed, Window(albedo_clock.monotonic_ms(), 0, 0))
+  let now = options.now()
+  loop(options, events, closed, Window(now, 0, 0), now + options.tick_ms)
 }
 
+/// `due` is when the next wake should come.
 fn loop(
   options: Options,
   events: process.Selector(Event),
   closed: process.Subject(Int),
   window: Window,
+  due: Int,
 ) -> Nil {
-  case process.selector_receive_forever(events) {
-    Stalled(event) -> {
-      let now = albedo_clock.monotonic_ms()
-      let window = roll(options, now, window)
-      let overloaded = message_queue_len() > max_queue
-      case window.lines < options.max_lines && !overloaded {
-        True -> {
-          options.report(describe(event))
-          loop(
+  let event = case
+    process.selector_receive(events, int.max(0, due - options.now()))
+  {
+    Ok(event) -> event
+    Error(Nil) -> Late(options.now() - due)
+  }
+  case event {
+    Late(late) -> {
+      let due = options.now() + options.tick_ms
+      case late >= options.late_wake {
+        True ->
+          report(
             options,
             events,
             closed,
-            Window(..window, lines: window.lines + 1),
+            window,
+            due,
+            format(
+              "stall: the monitor woke ~b ms late: neither the VM nor the host ran it",
+              [
+                to_dynamic(late),
+              ],
+            ),
           )
-        }
-        False -> {
-          // The first drop arms the window's close, which reports the count
-          // even if no stall follows.
-          case window.dropped {
-            0 -> {
-              let delay = int.max(0, window.since + options.window_ms - now)
-              let _ = process.send_after(closed, delay, window.since)
-              Nil
-            }
-            _ -> Nil
-          }
-          loop(
-            options,
-            events,
-            closed,
-            Window(..window, dropped: window.dropped + 1),
-          )
-        }
+        False -> loop(options, events, closed, window, due)
       }
     }
+    Stalled(event) ->
+      report(options, events, closed, window, due, describe(event))
     Closed(since) if since == window.since ->
       loop(
         options,
         events,
         closed,
         roll(options, since + options.window_ms, window),
+        due,
       )
-    Closed(_) -> loop(options, events, closed, window)
+    Closed(_) -> loop(options, events, closed, window, due)
+  }
+}
+
+/// Report `line` within the window's budget, or count it as left out.
+fn report(
+  options: Options,
+  events: process.Selector(Event),
+  closed: process.Subject(Int),
+  window: Window,
+  due: Int,
+  line: String,
+) -> Nil {
+  let now = options.now()
+  let window = roll(options, now, window)
+  let overloaded = message_queue_len() > max_queue
+  case window.lines < options.max_lines && !overloaded {
+    True -> {
+      options.report(line)
+      loop(
+        options,
+        events,
+        closed,
+        Window(..window, lines: window.lines + 1),
+        due,
+      )
+    }
+    False -> {
+      // The first drop arms the window's close, which reports the count
+      // even if no stall follows.
+      case window.dropped {
+        0 -> {
+          let delay = int.max(0, window.since + options.window_ms - now)
+          let _ = process.send_after(closed, delay, window.since)
+          Nil
+        }
+        _ -> Nil
+      }
+      loop(
+        options,
+        events,
+        closed,
+        Window(..window, dropped: window.dropped + 1),
+        due,
+      )
+    }
   }
 }
 

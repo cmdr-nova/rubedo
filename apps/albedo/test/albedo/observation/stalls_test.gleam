@@ -1,11 +1,14 @@
 //// The VM's one system monitor cannot be driven through the HTTP API: this
-//// proves a stall names its labelled process and a burst stays bounded.
+//// proves a stall names its labelled process, a late wake is reported, and a
+//// burst stays bounded.
 
 import albedo/observation/stalls
+import albedo_clock
 import albedo_process
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/list
 import gleam/option.{None}
 import gleam/string
@@ -96,4 +99,42 @@ pub fn a_burst_is_limited_to_the_window_budget_test() -> Nil {
     })
   })
   assert until_left_out(lines, 0) <= 10
+}
+
+@external(erlang, "atomics", "new")
+fn new_atomics(arity: Int, options: List(Nil)) -> Dynamic
+
+@external(erlang, "atomics", "add")
+fn add(ref: Dynamic, index: Int, value: Int) -> Nil
+
+@external(erlang, "atomics", "get")
+fn get(ref: Dynamic, index: Int) -> Int
+
+/// A host that stops running the VM leaves no process running long. The
+/// clock jumps five seconds between two wakes, as it does for a VM the host
+/// suspended, and the next wake reports how late it came.
+pub fn a_wake_the_host_delayed_is_reported_test() -> Nil {
+  let lines = process.new_subject()
+  let skew = new_atomics(1, [])
+  let options =
+    stalls.Options(
+      ..stalls.defaults(),
+      large_heap: 1_000_000_000,
+      long_gc: 3_600_000,
+      long_schedule: 3_600_000,
+      busy_port: False,
+      tick_ms: 50,
+      late_wake: 1000,
+      now: fn() { albedo_clock.monotonic_ms() + get(skew, 1) },
+      max_lines: 1_000_000,
+      report: process.send(lines, _),
+      name: None,
+    )
+  use <- with_monitor(options)
+  add(skew, 1, 5000)
+  let line = await(lines, "woke")
+  let assert Ok(#(_, rest)) = string.split_once(line, "woke ")
+  let assert Ok(#(late, _)) = string.split_once(rest, " ms late")
+  let assert Ok(late) = int.parse(late)
+  assert late >= 4950 && late < 6000
 }

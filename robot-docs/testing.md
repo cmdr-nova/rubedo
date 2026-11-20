@@ -246,6 +246,27 @@ options from `vite.config.ts`. With the config's plugins, Vite pre-bundles the
 client's dependencies when its server starts, and CI's fresh `node_modules` has
 no cache for that work.
 
+## Stalls in daemon logs
+
+A test that times out on a loaded machine needs evidence of where the time went.
+Every daemon starts the stall monitor in
+[stalls.gleam](../apps/albedo/src/albedo/observation/stalls.gleam), which logs
+`stall:` lines beside the store's warnings for a slow commit
+(`store: committing ... took N ms`) and a slow query
+(`store: one query held the store N ms`):
+
+- A long garbage collection or a long schedule names the process, by its label
+  where it has one.
+- A busy port or busy distribution port names the port.
+- `the monitor woke N ms late` means nothing in the VM ran for that long,
+  because the host did not schedule it (an oversubscribed runner, a suspended
+  process, swapping) or the VM's schedulers were all busy.
+
+A slow store line next to a late wake waited on the host. One without any
+`stall:` line is the query or the disk. Each window logs at most ten lines and
+then counts what it left out. Read the failing test's daemon log before changing
+a deadline.
+
 ## The shared home in `gleam test`
 
 [albedo_test_runner](../apps/albedo/test/albedo_test_runner.erl) runs test
