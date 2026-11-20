@@ -220,18 +220,18 @@ fn op() -> Generator(Op) {
   ])
 }
 
-fn key(id: Int) -> String {
-  "input-" <> int.to_string(id)
+fn key(session: String, id: Int) -> String {
+  session <> "/input-" <> int.to_string(id)
 }
 
-fn submission(id: Int, text: String) -> turn.Submission {
+fn submission(session: String, id: Int, text: String) -> turn.Submission {
   turn.Submission(
     text,
     text,
     "",
     turn.Chat,
     [],
-    Some(key(id)),
+    Some(key(session, id)),
     None,
     None,
     [],
@@ -245,7 +245,13 @@ type Model {
   Model(waiting: List(#(Int, String)), used: List(Int))
 }
 
-fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
+fn apply(
+  db: store.Store,
+  session: String,
+  model: Model,
+  op: Op,
+  step: Int,
+) -> Model {
   let text = "message " <> int.to_string(step)
   case op {
     Post(id) | PostFirst(id) -> {
@@ -254,8 +260,9 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
         _ -> False
       }
       let posted = case first {
-        True -> inbox.post_first(db, "s", "you", submission(id, text))
-        False -> inbox.post(db, "s", "you", submission(id, text))
+        True ->
+          inbox.post_first(db, session, "you", submission(session, id, text))
+        False -> inbox.post(db, session, "you", submission(session, id, text))
       }
       case list.contains(model.used, id) {
         // A key already stored is not stored again.
@@ -276,7 +283,11 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
     Arrange(ids) -> {
       let ids = list.unique(ids)
       let assert Ok(Nil) =
-        store.query(db, mail.arrange_in(_, "s", list.map(ids, key)))
+        store.query(db, mail.arrange_in(
+          _,
+          session,
+          list.map(ids, key(session, _)),
+        ))
       let front =
         list.filter_map(ids, fn(id) {
           list.find(model.waiting, fn(row) { row.0 == id })
@@ -288,10 +299,10 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
     Drop(ids) -> {
       let ids = list.unique(ids)
       let assert Ok(dropped) =
-        store.query(db, mail.drop_in(_, "s", list.map(ids, key)))
+        store.query(db, mail.drop_in(_, session, list.map(ids, key(session, _))))
       let expected =
         list.filter(ids, fn(id) { list.any(model.waiting, fn(r) { r.0 == id }) })
-      assert dropped == list.map(expected, key)
+      assert dropped == list.map(expected, key(session, _))
       Model(
         ..model,
         waiting: list.filter(model.waiting, fn(row) {
@@ -301,7 +312,8 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
     }
     Edit(id) -> {
       let edited = "edited " <> text
-      let assert Ok(replaced) = inbox.replace(db, "s", submission(id, edited))
+      let assert Ok(replaced) =
+        inbox.replace(db, session, submission(session, id, edited))
       let waits = list.any(model.waiting, fn(row) { row.0 == id })
       assert replaced == waits
       Model(
@@ -316,19 +328,20 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
     }
     Take(ids) -> {
       let ids = list.unique(ids)
-      let assert Ok(taken) = inbox.take(db, "s", list.map(ids, key))
+      let assert Ok(taken) =
+        inbox.take(db, session, list.map(ids, key(session, _)))
       // The rows that still wait, in the order the caller named them.
       let expected =
         list.filter_map(ids, fn(id) {
           list.find(model.waiting, fn(row) { row.0 == id })
         })
       assert list.map(taken, fn(s) { #(s.submission_id, s.text) })
-        == list.map(expected, fn(row) { #(Some(key(row.0)), row.1) })
+        == list.map(expected, fn(row) { #(Some(key(session, row.0)), row.1) })
       let assert Ok(Nil) =
         store.query(db, mail.receive(
           _,
-          "s",
-          list.map(expected, fn(r) { key(r.0) }),
+          session,
+          list.map(expected, fn(r) { key(session, r.0) }),
         ))
       Model(
         ..model,
@@ -340,26 +353,39 @@ fn apply(db: store.Store, model: Model, op: Op, step: Int) -> Model {
   }
 }
 
+/// The cases share one store, each in a session of its own: preparing the
+/// schema took most of a case's time, and under a loaded suite 150 fresh
+/// stores outlasted eunit's limit.
 pub fn the_stored_queue_matches_a_list_test() -> Nil {
-  let generator = qcheck.generic_list(op(), qcheck.bounded_int(0, 40))
-  use ops <- albedo_property.run(150, generator)
   let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   let assert Ok(Nil) = conversation.initialise(db)
   let assert Ok(Nil) = family.initialise(db)
-  let _ =
-    list.index_fold(ops, Model([], []), fn(model, op, step) {
-      let model = apply(db, model, op, step)
-      let assert Ok(#(items, total)) = inbox.items(db, "s", 3)
-      assert total == list.length(model.waiting)
-      assert list.map(items, fn(item) { item.id })
-        == list.take(model.waiting, 3) |> list.map(fn(row) { key(row.0) })
-      let assert Ok(all) = mail.queued(db, "s")
-      assert list.map(all, fn(row) { #(row.letter.id, row.display) })
-        == list.map(model.waiting, fn(row) { #(key(row.0), Some(row.1)) })
-      model
-    })
+  let generator = qcheck.generic_list(op(), qcheck.bounded_int(0, 40))
+  {
+    use ops <- albedo_property.run(150, generator)
+    let session = "s" <> int.to_string(unique_integer())
+    let _ =
+      list.index_fold(ops, Model([], []), fn(model, op, step) {
+        let model = apply(db, session, model, op, step)
+        let assert Ok(#(items, total)) = inbox.items(db, session, 3)
+        assert total == list.length(model.waiting)
+        assert list.map(items, fn(item) { item.id })
+          == list.take(model.waiting, 3)
+          |> list.map(fn(row) { key(session, row.0) })
+        let assert Ok(all) = mail.queued(db, session)
+        assert list.map(all, fn(row) { #(row.letter.id, row.display) })
+          == list.map(model.waiting, fn(row) {
+            #(key(session, row.0), Some(row.1))
+          })
+        model
+      })
+    Nil
+  }
   store.close(db)
 }
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer() -> Int
 
 fn check(holds: Bool) -> Nil {
   assert holds
