@@ -8,9 +8,10 @@ versions ran each case through a daemon, a fake provider and a model turn.
 """
 
 from pathlib import Path
+from typing import cast
 import unittest
 
-from kernel_owner_support import Kernel
+from kernel_owner_support import HostError, Kernel
 
 
 class CellApiTest(unittest.TestCase):
@@ -222,6 +223,95 @@ class BackgroundCellTest(unittest.TestCase):
         self.assertIn("started jobs that the cancel leaves running", output)
         self.assertIn("(sleep 30)", output)
         self.assertEqual(output.strip().splitlines()[-1], "True")
+
+    def test_a_backgrounded_cell_is_interrupted_at_its_original_deadline(self):
+        # Backgrounding returns the turn early but keeps the cell's own
+        # deadline, whether the cell awaits or blocks the kernel's loop.
+        cells = {
+            "awaits": "import asyncio\nawait asyncio.Event().wait()",
+            "blocks": "import threading\nthreading.Event().wait(30)",
+        }
+        for kind, code in cells.items():
+            with self.subTest(kind):
+                cell = f"s/{kind}"
+                self.kernel.send(
+                    {"type": "execute", "id": cell, "code": code, "timeout_ms": 1800}
+                )
+                outcomes = [
+                    self.kernel.wait_for(
+                        lambda f: f["type"] == "done" and f["id"] == cell
+                    )["status"]
+                    for _ in range(2)
+                ]
+                self.assertEqual(outcomes, ["backgrounded", "interrupted"])
+                wake = self.kernel.wait_for(
+                    lambda f: f["type"] == "call" and f["method"] == "cells.completed"
+                )
+                self.kernel.answer(wake)
+                self.assertIn(f"{cell}: status=interrupted", wake["args"]["text"])
+
+    def test_stopping_a_backgrounded_cell_promotes_the_job_it_leaves(self):
+        # The owner stops a backgrounded cell as a job (the jobs view's stop):
+        # the cell is interrupted, and the job it started keeps running as
+        # a job of its own rather than a child of a cell that is gone.
+        started = self.kernel.execute(
+            "# wait with child job\n"
+            "held = run('sleep', '30')\nimport asyncio\nawait asyncio.Event().wait()"
+        )
+        self.assertEqual(started["status"], "backgrounded", started)
+        cell = started["id"]
+        self.kernel.send({"type": "job_stop", "id": cell})
+        stopped = self.kernel.wait_for(
+            lambda f: f["type"] == "job_stop" and f["id"] == cell
+        )
+        self.assertTrue(stopped["ok"], stopped)
+        ended = self.kernel.wait_for(lambda f: f["type"] == "done" and f["id"] == cell)
+        self.assertEqual(ended["status"], "interrupted", ended)
+        self.kernel.send({"type": "job_list", "id": "list"})
+        listing = self.kernel.wait_for(
+            lambda f: f["type"] == "job_list" and f["id"] == "list"
+        )
+        running = [job for job in listing["jobs"] if job["state"] == "running"]
+        self.assertEqual(
+            [(job["kind"], job["command"], job["parent_id"]) for job in running],
+            [("command", "sleep 30", None)],
+            listing,
+        )
+
+
+class UnjournaledResultTest(unittest.TestCase):
+    def test_a_result_the_journal_refuses_is_announced_as_not_journaled(self):
+        # A durable cell's result goes to the journal (cells.finish) before
+        # its wake. When the journal refuses it, the wake says so, and the
+        # cell's output keeps the result and why it is unconfirmed.
+        calls: list[tuple[str, object]] = []
+
+        def host(method, args):
+            calls.append((method, args))
+            if method == "cells.finish":
+                raise HostError("failed", "journal write refused")
+            return None
+
+        kernel = Kernel(env={"ALBEDO_CELL_BACKGROUND_SECONDS": "0.5"}, host=host)
+        self.addCleanup(kernel.close)
+        started = kernel.execute(
+            "import asyncio\ngate = asyncio.Event()\nawait gate.wait()\n"
+            "print('after detach')\n{'answer': 42}",
+            durable=True,
+        )
+        self.assertEqual(started["status"], "backgrounded", started)
+        cell = started["id"]
+        kernel.execute("gate.set()")
+        while not any(method == "cells.completed" for method, _ in calls):
+            kernel.answer(kernel.wait_for(lambda f: f["type"] == "call"))
+        [wake] = [args for method, args in calls if method == "cells.completed"]
+        self.assertIn(
+            f"{cell}: status=ok, result not journaled", cast(dict, wake)["text"]
+        )
+        shown = kernel.execute(f"print(output.read({cell!r}))")["output"]
+        self.assertIn("could not be journaled: journal write refused", shown)
+        self.assertIn("{'answer': 42}", shown)
+        self.assertEqual(shown.count("after detach"), 1, shown)
 
 
 if __name__ == "__main__":

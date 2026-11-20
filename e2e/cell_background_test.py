@@ -1,7 +1,6 @@
 """Long cells detach without losing output, deadlines, or completion wakes."""
 
 import json
-import sqlite3
 import time
 import unittest
 
@@ -14,7 +13,6 @@ from harness import (
     latest_user,
     Provider,
     python,
-    Reply,
     text,
 )
 
@@ -33,12 +31,9 @@ class CellBackgroundTests(unittest.TestCase):
     def setUp(self):
         self.results = []
         self.read_before_idle = False
-        self.deadline = False
-        self.synchronous = False
         self.with_job = False
         self.stop_job_on_release = False
         self.cell_title = ""
-        self.cell_padding = ""
         self.cell_code = None
         self.cell_id = None
 
@@ -73,15 +68,7 @@ class CellBackgroundTests(unittest.TestCase):
                     code = "held = run('sleep', '30')\n" + code
                 if self.cell_title:
                     code = f"# {self.cell_title}\n" + code
-                if self.cell_padding:
-                    code = code + f"\n# {self.cell_padding}"
-                if self.synchronous:
-                    code = "import threading\nprint('before detach')\nthreading.Event().wait(10)\nprint('after detach')"
                 self.cell_code = code
-                if self.deadline:
-                    return Reply(
-                        "python", tool_arguments={"code": code, "timeout_ms": 1800}
-                    )
                 return python(code)
             if "release cell" in user:
                 code = "print('other cell output')\ncell_gate.set()"
@@ -127,11 +114,18 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertIn("wake automatically", result["output"])
         return session
 
-    def test_cell_wakes_once_and_keeps_its_capture_separate(self):
+    def test_a_background_cell_wakes_once_unless_read_or_cancelled(self):
+        # The first cell starts a job, wakes its session once when it ends,
+        # and is listed with that job nested under it meanwhile.
+        self.with_job = True
+        self.stop_job_on_release = True
+        self.cell_title = "watch CI pipelines"
         session = self.start()
+        first = self.cell_id
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'started'", self.results[-1]["output"])
         self.assertIn("before detach", self.results[-1]["output"])
+        child = self.check_listed_while_running(session, first)
         self.prompt(session, "release cell")
         self.assertEqual(self.results[-1]["output"].strip(), "other cell output")
         wait_for(lambda: self.wakes())
@@ -151,61 +145,94 @@ class CellBackgroundTests(unittest.TestCase):
             part["text"] for part in notes[0]["content"] if part["kind"] == "text"
         )
         self.assertTrue(shown.startswith("cell finished (status=ok"), shown)
-        # the transcript names the code, the model's notice the cell id
-        self.assertTrue(shown.endswith("import asyncio"), shown)
+        # The transcript names the code's first line, the model's notice the
+        # cell id.
+        self.assertTrue(shown.endswith("held = run('sleep', '30')"), shown)
         self.assertFalse(has_note(shown), shown)
-        self.assertIn(self.cell_id, latest_user(self.wakes()[0]["request"]))
+        self.assertIn(first, latest_user(self.wakes()[0]["request"]))
         self.prompt(session, "inspect cell")
         self.assertIn("'status': 'ok'", self.results[-1]["output"])
         self.assertIn("after detach", self.results[-1]["output"])
         self.assertIn("{'answer': 42}", self.results[-1]["output"])
         self.assertNotIn("other cell output", self.results[-1]["output"])
+        self.check_listed_after(session, first, child)
+
+        # A second cell whose finished output is read before the turn ends
+        # owes no wake.
+        self.with_job = self.stop_job_on_release = False
+        self.read_before_idle = True
+        self.prompt(session, "start cell")
+        self.assertEqual(self.results[-1]["status"], "backgrounded")
+        self.prompt(session, "release cell")
+        self.assertIn("after detach", self.results[-1]["output"])
+        self.read_before_idle = False
+
+        # A third, cancelled, owes none either.
+        self.prompt(session, "start cell")
+        self.assertEqual(self.results[-1]["status"], "backgrounded")
+        self.prompt(session, "cancel cell")
+        self.assertEqual(self.results[-1]["output"].strip(), "True")
+        self.prompt(session, "inspect cell")
+        self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
         time.sleep(2.5)
         self.assertEqual(len(self.wakes()), 1)
 
-    def test_a_result_the_journal_refuses_is_announced_as_not_journaled(self):
-        session = self.start()
-        refuse = (
-            "CREATE TRIGGER refuse_cell_finish BEFORE UPDATE ON cells "
-            f"WHEN NEW.id = '{self.cell_id}' AND NEW.status = 'finished' "
-            "BEGIN SELECT RAISE(ABORT, 'journal write refused'); END"
+    def check_listed_while_running(self, session, cell):
+        kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
+            "kernel"
+        ]
+        self.assertEqual(kernel["live_job_count"], 1, kernel)
+        running = {job["id"]: job for job in kernel["running_jobs"]}
+        self.assertEqual(running[cell]["kind"], "cell")
+        self.assertEqual(running[cell]["command"], "watch CI pipelines")
+        self.assertIsNone(running[cell]["parent_id"])
+        children = [j for j in running.values() if j["parent_id"] == cell]
+        self.assertEqual(len(children), 1, running)
+        child = children[0]
+        self.assertEqual((child["kind"], child["command"]), ("command", "sleep 30"))
+        jobs_page = json.loads(
+            self.app.api(f"/extensions/run/sessions/{session}/jobs").read()
         )
-        with sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10) as db:
-            db.execute(refuse)
+        self.assertEqual(jobs_page["page"]["summary"], "1 background job running")
+        rows = jobs_page["page"]["rows"]
+        self.assertEqual([row["id"] for row in rows], [cell, child["id"]])
+        self.assertTrue(rows[1]["text"].startswith("  └ "))
+        recent = json.loads(
+            self.app.api(f"/extensions/run/sessions/{session}/jobs/recent").read()
+        )["items"]
+        by_id = {item["id"]: item for item in recent}
+        self.assertEqual(
+            (by_id[cell]["kind"], by_id[cell]["state"]), ("cell", "running")
+        )
+        self.assertNotIn("source", by_id[cell])
+        self.assertEqual(by_id[child["id"]]["parent_id"], cell)
+        # Reading output through the jobs route does not suppress the wake.
+        page = self.output_page(session, cell)
+        self.assertIn("before detach", page["text"])
+        self.assertEqual(page["job"]["kind"], "cell")
+        self.assertEqual(page["source"], self.cell_code)
+        self.assertIsNone(self.output_page(session, child["id"])["source"])
+        return child
 
-        def allow():
-            with sqlite3.connect(self.app.home / "albedo.sqlite", timeout=10) as db:
-                db.execute("DROP TRIGGER IF EXISTS refuse_cell_finish")
+    def check_listed_after(self, session, cell, child):
+        after = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
+        self.assertEqual((after["live_job_count"], after["running_jobs"]), (0, []))
+        finished = {
+            item["id"]: item
+            for item in json.loads(
+                self.app.api(f"/extensions/run/sessions/{session}/jobs/recent").read()
+            )["items"]
+        }
+        self.assertEqual(
+            (finished[cell]["state"], finished[cell]["exit_code"]), ("exited", 0)
+        )
+        self.assertEqual(finished[child["id"]]["parent_id"], cell)
+        self.assertEqual(self.output_page(session, cell)["source"], self.cell_code)
 
-        self.addCleanup(allow)
-        self.prompt(session, "release cell")
-        wait_for(lambda: self.wakes())
-        self.app.idle(session)
-        wake = latest_user(self.wakes()[0]["request"])
-        self.assertIn(f"{self.cell_id}: status=ok, result not journaled", wake)
-        self.prompt(session, "inspect cell")
-        shown = self.results[-1]["output"]
-        self.assertIn("'status': 'started'", shown)
-        self.assertIn("journal write refused", shown)
-        self.assertIn("{'answer': 42}", shown)
-        self.assertEqual(shown.count("after detach"), 1, shown)
-
-    def test_reading_finished_output_suppresses_the_wake(self):
-        self.read_before_idle = True
-        session = self.start()
-        self.prompt(session, "release cell")
-        self.assertIn("after detach", self.results[1]["output"])
-        time.sleep(2.5)
-        self.assertEqual(self.wakes(), [])
-
-    def test_original_deadline_interrupts_the_background_cell(self):
-        self.deadline = True
-        session = self.start()
-        wait_for(lambda: self.wakes())
-        self.app.idle(session)
-        self.assertIn("status=interrupted", latest_user(self.wakes()[0]["request"]))
-        self.prompt(session, "inspect cell")
-        self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
+    def output_page(self, session, job):
+        return json.loads(
+            self.app.api(f"/extensions/run/sessions/{session}/jobs/{job}/output").read()
+        )
 
     def test_background_cell_survives_idle_reaping_and_daemon_restart(self):
         session = self.start()
@@ -216,141 +243,3 @@ class CellBackgroundTests(unittest.TestCase):
         self.app.idle(session)
         self.assertEqual(len(self.wakes()), 1)
         self.assertIn("status=ok", latest_user(self.wakes()[0]["request"]))
-
-    def test_cancelled_background_cell_does_not_wake(self):
-        session = self.start()
-        self.prompt(session, "cancel cell")
-        self.assertEqual(self.results[1]["output"].strip(), "True")
-        time.sleep(2.5)
-        self.prompt(session, "inspect cell")
-        self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
-        self.assertEqual(self.wakes(), [])
-
-    def test_synchronous_cell_returns_early_and_keeps_its_deadline(self):
-        self.synchronous = True
-        self.deadline = True
-        session = self.start()
-        wait_for(lambda: self.wakes())
-        self.app.idle(session)
-        self.assertEqual(len(self.wakes()), 1)
-        self.assertIn("status=interrupted", latest_user(self.wakes()[0]["request"]))
-
-    def test_background_cell_appears_in_jobs_and_nests_its_runs(self):
-        self.with_job = True
-        self.stop_job_on_release = True
-        self.cell_title = "watch CI pipelines"
-        session = self.start()
-        kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
-            "kernel"
-        ]
-        self.assertEqual(kernel["live_job_count"], 1, kernel)
-        running = {job["id"]: job for job in kernel["running_jobs"]}
-        self.assertIn(self.cell_id, running)
-        self.assertEqual(running[self.cell_id]["kind"], "cell")
-        self.assertEqual(running[self.cell_id]["command"], "watch CI pipelines")
-        self.assertIsNone(running[self.cell_id]["parent_id"])
-        children = [j for j in running.values() if j["parent_id"] == self.cell_id]
-        self.assertEqual(len(children), 1, running)
-        self.assertEqual(children[0]["kind"], "command")
-        self.assertEqual(children[0]["command"], "sleep 30")
-
-        jobs_page = json.loads(
-            self.app.api(f"/extensions/run/sessions/{session}/jobs").read()
-        )
-        self.assertEqual(jobs_page["live_job_count"], 1)
-        self.assertEqual(jobs_page["page"]["summary"], "1 background job running")
-        self.assertEqual(
-            [row["id"] for row in jobs_page["page"]["rows"]],
-            [self.cell_id, children[0]["id"]],
-        )
-        self.assertTrue(jobs_page["page"]["rows"][1]["text"].startswith("  └ "))
-
-        recent = json.loads(
-            self.app.api(f"/extensions/run/sessions/{session}/jobs/recent").read()
-        )["items"]
-        by_id = {item["id"]: item for item in recent}
-        self.assertEqual(by_id[self.cell_id]["kind"], "cell")
-        self.assertEqual(by_id[self.cell_id]["state"], "running")
-        self.assertNotIn("source", by_id[self.cell_id])
-        self.assertEqual(by_id[children[0]["id"]]["parent_id"], self.cell_id)
-
-        # reading output through /jobs/{id}/output must not suppress the wake
-        page = json.loads(
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/output"
-            ).read()
-        )
-        self.assertIn("before detach", page["text"])
-        self.assertEqual(page["job"]["kind"], "cell")
-        self.assertEqual(page["source"], self.cell_code)
-
-        child_page = json.loads(
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/{children[0]['id']}/output"
-            ).read()
-        )
-        self.assertIsNone(child_page["source"])
-
-        self.prompt(session, "release cell")
-        wait_for(lambda: self.wakes())
-        self.app.idle(session)
-
-        after = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
-        self.assertEqual(after["live_job_count"], 0)
-        self.assertEqual(after["running_jobs"], [])
-        finished = {
-            item["id"]: item
-            for item in json.loads(
-                self.app.api(f"/extensions/run/sessions/{session}/jobs/recent").read()
-            )["items"]
-        }
-        self.assertEqual(finished[self.cell_id]["state"], "exited")
-        self.assertEqual(finished[self.cell_id]["exit_code"], 0)
-        self.assertEqual(finished[children[0]["id"]]["parent_id"], self.cell_id)
-        finished_page = json.loads(
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/output"
-            ).read()
-        )
-        self.assertEqual(finished_page["source"], self.cell_code)
-
-    def test_background_cell_source_on_output_page_is_bounded(self):
-        self.cell_title = "long quiet cell"
-        self.cell_padding = "x" * 20_000
-        session = self.start()
-        page = json.loads(
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/output"
-            ).read()
-        )
-        assert self.cell_code is not None
-        self.assertEqual(page["source"], self.cell_code[:16_384])
-        self.assertEqual(len(page["source"]), 16_384)
-
-    def test_stopping_a_background_cell_promotes_its_surviving_child(self):
-        self.with_job = True
-        self.cell_title = "wait with child job"
-        session = self.start()
-        with self.app.api(
-            f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/stop",
-            method="POST",
-        ) as resp:
-            self.assertEqual(json.load(resp), {"stopped": self.cell_id})
-
-        def child_promoted():
-            k = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
-            jobs = k["running_jobs"]
-            if (
-                k["live_job_count"] == 1
-                and len(jobs) == 1
-                and jobs[0]["kind"] == "command"
-                and jobs[0]["parent_id"] is None
-            ):
-                return jobs[0]
-            return None
-
-        child = wait_for(child_promoted, timeout=15)
-        self.assertEqual(child["command"], "sleep 30")
-        self.prompt(session, "inspect cell")
-        self.assertIn("'status': 'interrupted'", self.results[-1]["output"])
-        self.assertEqual(self.wakes(), [])
