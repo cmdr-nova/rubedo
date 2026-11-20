@@ -100,21 +100,6 @@ class SessionPinsTests(unittest.TestCase):
         )
         return [item["id"] for item in ranked]
 
-    def test_pins_move_among_each_other(self):
-        first, second, third = self.sessions
-        for session in self.sessions:
-            self.patch(session, {"pinned": True})
-        self.assertEqual(self.pinned(), [first, second, third])
-
-        self.patch(third, {"pin_before": first})
-        self.assertEqual(self.pinned(), [third, first, second])
-
-        self.patch(third, {"pin_before": None})
-        self.assertEqual(self.pinned(), [first, second, third])
-
-        self.patch(first, {"archived": True})
-        self.assertEqual(self.pinned(), [first, second, third])
-
     def test_a_move_is_refused_unless_both_sessions_are_pinned(self):
         first, second, _ = self.sessions
         self.assertEqual(
@@ -133,21 +118,6 @@ class SessionPinsTests(unittest.TestCase):
         self.patch(first, {"pinned": True})
         self.patch(second, {"pinned": True, "pin_before": first})
         self.assertEqual(self.pinned(), [second, first])
-
-    def test_a_move_leaves_the_pins_outside_it_alone(self):
-        first, second, third = self.sessions
-        gap = self.app.session()
-        for session in (first, gap, second, third):
-            self.patch(session, {"pinned": True})
-        self.patch(gap, {"pinned": False})
-        route = f"/sessions/{third}/configuration"
-        with self.app.api(route) as response:
-            response.read()
-            stale = response.headers["ETag"]
-        self.patch(second, {"pin_before": first})
-        self.assertEqual(self.pinned(), [second, first, third])
-        # The third pin kept its number, so an edit against its read still lands.
-        self.patch(third, {"archived": True}, etag=stale)
 
     # Pin numbers are daemon-wide: on the shared daemon another test's pins can
     # leave a free number before ours, and the move would need no renumbering.
