@@ -61,8 +61,10 @@ pub fn staging_follows_the_received_bytes_model_test() -> Nil {
 }
 
 fn staging_cases(source: Daemon, target: Daemon) -> Nil {
+  // Each case exports and imports a whole session, so the gate runs few;
+  // test/discovery.sh runs many more.
   use #(texts, ops) <- albedo_property.run(
-    40,
+    8,
     qcheck.tuple2(
       qcheck.generic_list(
         qcheck.map(qcheck.bounded_int(0, 30), fn(n) { string_of(n) }),

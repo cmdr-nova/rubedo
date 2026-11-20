@@ -75,7 +75,9 @@ pub fn activation_cancel_and_resume_follow_the_model_test() -> Nil {
 }
 
 fn activation_cases(source: Daemon, target: Daemon) -> Nil {
-  use case_ <- albedo_property.run(40, case_())
+  // Each case runs whole transfers, so the gate runs few;
+  // test/discovery.sh runs many more.
+  use case_ <- albedo_property.run(8, case_())
   let id = transfer_pair.transfer_id()
   let moved = "moved-" <> id
   transfer_pair.session(source, moved, "/source", case_.texts)
