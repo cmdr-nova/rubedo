@@ -1,5 +1,12 @@
 //// Catches framing bugs at exact byte splits that HTTP E2E cannot control.
+////
+//// A property generates whole streams (data, event, id, retry, comment and
+//// unknown fields with multibyte text, LF, CRLF and CR endings, an optional
+//// BOM) and requires every split into chunks to yield the events the stream
+//// specifies. The named examples pin spec clauses the generator does not
+//// aim at.
 
+import albedo_property
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/int
@@ -8,6 +15,7 @@ import gleam/option
 import gleam/result
 import gleam/string
 import gleeunit
+import qcheck
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -67,27 +75,6 @@ fn bytes(input: BitArray) -> List(BitArray) {
     <<byte, rest:bytes>> -> [<<byte>>, ..bytes(rest)]
     _ -> []
   }
-}
-
-pub fn every_two_chunk_partition_preserves_events_test() -> Nil {
-  let input = <<
-    0xEF,
-    0xBB,
-    0xBF,
-    "event: update\rdata:  \u{0301}hé\r\ndata: two\nignored: value\nid: bad\u{0000}\nretry: invalid\n\rdata\r\rdata: last":utf8,
-  >>
-  let expected = [
-    sse.Event("update", " \u{0301}hé\ntwo"),
-    sse.Event("", ""),
-    sse.Event("", "last"),
-  ]
-  int.range(0, bit_array.byte_size(input), with: Nil, run: fn(_, offset) {
-    let assert Ok(first) = bit_array.slice(input, 0, offset)
-    let assert Ok(second) =
-      bit_array.slice(input, offset, bit_array.byte_size(input) - offset)
-    assert decode_chunks([first, <<>>, second], 1024) == Ok(expected)
-  })
-  assert decode_chunks(bytes(input), 1024) == Ok(expected)
 }
 
 pub fn large_fragmented_line_is_assembled_without_changing_data_test() -> Nil {
@@ -161,4 +148,139 @@ pub fn a_combining_mark_after_the_colon_is_field_data_test() -> Nil {
       "event:\u{0301}update\ndata:\u{0301}: value\n\n":utf8,
     >>)
   assert events == [sse.Event("\u{0301}update", "\u{0301}: value")]
+}
+
+// ---- generated streams ------------------------------------------------------------
+
+/// One line of a generated stream. Blank lines end an event.
+type Line {
+  Data(String)
+  Name(String)
+  Comment(String)
+  Id(String)
+  Retry(Int)
+  Unknown(String)
+  Blank
+}
+
+/// Field text: spaces, colons, two- to four-byte characters and a combining
+/// mark, but no line break or NUL.
+fn value() -> qcheck.Generator(String) {
+  qcheck.string_from(
+    qcheck.from_generators(qcheck.codepoint_from_strings("a", []), [
+      qcheck.codepoint_from_strings(" ", []),
+      qcheck.codepoint_from_strings(":", []),
+      qcheck.codepoint_from_strings("é", ["€", "𝄞", "\u{0301}"]),
+      qcheck.printable_ascii_codepoint(),
+    ]),
+  )
+}
+
+fn line() -> qcheck.Generator(Line) {
+  qcheck.from_weighted_generators(#(5, qcheck.map(value(), Data)), [
+    #(2, qcheck.map(value(), Name)),
+    #(1, qcheck.map(value(), Comment)),
+    #(1, qcheck.map(value(), Id)),
+    #(1, qcheck.map(qcheck.bounded_int(0, 9999), Retry)),
+    #(1, qcheck.map(value(), Unknown)),
+    #(4, qcheck.constant(Blank)),
+  ])
+}
+
+fn encode_line(line: Line) -> String {
+  case line {
+    Data(text) -> "data: " <> text
+    Name(text) -> "event: " <> text
+    Comment(text) -> ":" <> text
+    Id(text) -> "id: " <> text
+    Retry(n) -> "retry: " <> int.to_string(n)
+    Unknown(text) -> "unknown: " <> text
+    Blank -> ""
+  }
+}
+
+/// The events the stream specifies: a blank line dispatches the data lines
+/// since the last one, joined by newlines, under the last event name. This
+/// parser also dispatches an event the input ends inside.
+fn dispatched(lines: List(Line)) -> List(sse.Event) {
+  let #(events, name, data) =
+    list.fold(lines, #([], "", []), fn(state, line) {
+      let #(events, name, data) = state
+      case line {
+        Data(text) -> #(events, name, [text, ..data])
+        Name(text) -> #(events, text, data)
+        Blank ->
+          case data {
+            [] -> #(events, "", [])
+            _ -> #(
+              [sse.Event(name, string.join(list.reverse(data), "\n")), ..events],
+              "",
+              [],
+            )
+          }
+        _ -> state
+      }
+    })
+  let events = case data {
+    [] -> events
+    _ -> [sse.Event(name, string.join(list.reverse(data), "\n")), ..events]
+  }
+  list.reverse(events)
+}
+
+/// The lines with line endings: each one LF, CRLF or CR. A blank line's LF
+/// after a CR would read as one CRLF, so it takes a CR there instead.
+fn encode(lines: List(Line), endings: List(Int), bom: Bool) -> BitArray {
+  let #(text, _) =
+    list.index_fold(lines, #("", ""), fn(state, line, index) {
+      let #(text, previous) = state
+      let ending = case
+        list.drop(endings, index) |> list.first |> result.unwrap(0)
+      {
+        0 -> "\n"
+        1 -> "\r\n"
+        _ -> "\r"
+      }
+      let ending = case previous, line, ending {
+        "\r", Blank, "\n" -> "\r"
+        _, _, _ -> ending
+      }
+      #(text <> encode_line(line) <> ending, ending)
+    })
+  case bom {
+    True -> <<0xEF, 0xBB, 0xBF, text:utf8>>
+    False -> <<text:utf8>>
+  }
+}
+
+/// `input` cut at `cuts`, with an empty chunk at each repeated cut.
+fn split(input: BitArray, cuts: List(Int)) -> List(BitArray) {
+  let size = bit_array.byte_size(input)
+  let cuts =
+    cuts
+    |> list.map(fn(cut) { cut % { size + 1 } })
+    |> list.sort(int.compare)
+  let #(chunks, last) =
+    list.fold(cuts, #([], 0), fn(state, cut) {
+      let #(chunks, start) = state
+      let assert Ok(chunk) = bit_array.slice(input, start, cut - start)
+      #([chunk, ..chunks], cut)
+    })
+  let assert Ok(rest) = bit_array.slice(input, last, size - last)
+  list.reverse([rest, ..chunks])
+}
+
+pub fn any_split_of_a_generated_stream_yields_its_events_test() -> Nil {
+  let generator =
+    qcheck.tuple4(
+      qcheck.list_from(line()),
+      qcheck.list_from(qcheck.bounded_int(0, 2)),
+      qcheck.bool(),
+      qcheck.list_from(qcheck.bounded_int(0, 100_000)),
+    )
+  use #(lines, endings, bom, cuts) <- albedo_property.run(400, generator)
+  let input = encode(lines, endings, bom)
+  let expected = Ok(dispatched(lines))
+  assert decode_chunks([input], 1_000_000) == expected
+  assert decode_chunks(split(input, cuts), 1_000_000) == expected
 }
