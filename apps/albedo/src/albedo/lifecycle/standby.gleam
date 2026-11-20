@@ -245,7 +245,13 @@ fn max_fds() -> Dynamic {
   proplist_value(atom.create("max_fds"), first)
 }
 
-fn merge(
+/// The environment a cold launch would have given the daemon, sorted by
+/// name: `given` is the CLI's environment now, `launched` the one it started
+/// this standby with, and `current` what the launcher scripts made of
+/// `launched`. Each change the scripts made (a value left, prepended to,
+/// added, or removed) is carried over to `given`; a change it cannot carry,
+/// or an `ERL_` variable that differs, is an error naming the variable.
+pub fn merge(
   given: Dict(String, String),
   current: Dict(String, String),
   launched: Dict(String, String),
