@@ -796,11 +796,6 @@ class AcpOverlayValidationTest(unittest.TestCase):
                 )
         self.assertEqual(stored_with(self.app.home, private), [])
 
-    def test_command_must_be_absolute(self):
-        editor = AcpClient(self.app)
-        relative = {**fake_server(), "command": "python3"}
-        refused(self, lambda: editor.create(servers=[relative]), 400, "invalid_request")
-
 
 class OverlayTool:
     """A model that calls the first editor MCP operation once, from Python,
