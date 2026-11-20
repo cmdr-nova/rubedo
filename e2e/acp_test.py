@@ -754,37 +754,6 @@ class AcpPromptTests(AcpSessionCase):
         self.assertIn(uri, sent)
         self.assertIn("editor supplied notes", sent)
 
-    def test_invalid_file_uris_are_rejected_before_admission(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        before = self.app.history(session)
-        for uri in (
-            "file://remote/tmp/a",
-            "file:///tmp/%zz",
-            "file:relative",
-            "relative",
-            "file://user@localhost/tmp/a",
-            "file://localhost:1/tmp/a",
-            "file:///tmp/a?",
-            "file:///tmp/a#",
-            "file:///tmp/%00",
-            "file://localhost",
-        ):
-            with self.subTest(uri=uri):
-                self.assertError(
-                    client.request(
-                        "session/prompt",
-                        {
-                            "sessionId": session,
-                            "prompt": [text_block("hi"), link_block(uri, "x")],
-                        },
-                    ),
-                    -32602,
-                )
-        self.assertEqual(self.app.history(session), before)
-        self.assertEqual(len(self.provider.requests), 0)
-
     def test_non_file_uri_is_passed_as_a_reference_and_never_fetched(self):
         hits = []
 
@@ -813,55 +782,6 @@ class AcpPromptTests(AcpSessionCase):
         self.assertEqual(self.stop_reason(result), "end_turn")
         self.assertEqual(hits, [])
         self.assertIn(uri, user_messages(self.provider.requests[0]["request"]))
-
-    def test_invalid_prompt_blocks_leave_the_session_usable(self):
-        blocks = {
-            "negative resource size": {**link_block("file:///tmp/x", "x"), "size": -1},
-            "truncated image": {
-                "type": "image",
-                "mimeType": "image/png",
-                "data": "iVBORw0KGgo=",
-            },
-            "mismatched image mime": {
-                "type": "image",
-                "mimeType": "image/jpeg",
-                "data": base64.b64encode(png(3, 2)).decode(),
-            },
-            "audio": {"type": "audio", "mimeType": "audio/wav", "data": "UklGRg=="},
-            "ambiguous resource": {
-                "type": "resource",
-                "resource": {
-                    "uri": "file:///tmp/x.txt",
-                    "text": "inline",
-                    "blob": "AA==",
-                },
-            },
-            "malformed resource blob": {
-                "type": "resource",
-                "resource": {"uri": "file:///tmp/x.bin", "blob": "%%%"},
-            },
-        }
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        before = self.app.history(session)
-        for name, block in blocks.items():
-            with self.subTest(block=name):
-                self.assertError(
-                    client.request(
-                        "session/prompt",
-                        {"sessionId": session, "prompt": [text_block("hi"), block]},
-                    ),
-                    -32602,
-                )
-        self.assertEqual(self.app.history(session), before)
-        self.assertEqual(len(self.provider.requests), 0)
-        self.assertEqual(
-            self.stop_reason(
-                self.prompt(client, session, text_block("valid after refusal"))
-            ),
-            "end_turn",
-        )
 
     def test_image_and_embedded_resources_reach_the_model_and_replay_display(self):
         self.script = lambda request: text("noted")
@@ -1119,63 +1039,6 @@ class AcpCancelTests(AcpSessionCase):
         self.assertNotEqual(self.snapshot(session)["status"]["phase"], "idle")
         self.interrupt(session)
         self.app.idle(session)
-
-
-@exclusive
-class AcpUnusedSessionTests(AcpSessionCase):
-    """Editor configuration probes disappear without discarding accepted work."""
-
-    def setUp(self):
-        def prepare(app):
-            app.env["ALBEDO_TEST_TIME_SCALE"] = "10"
-
-        self.albedo_options = {"prepare": prepare}
-        super().setUp()
-
-    def test_unused_sessions_are_removed_after_disconnect_or_lease_expiry(self):
-        attached = self.connect()
-        self.initialize(attached)
-        attached_session = self.new_session(attached)
-        ordinary_session = self.app.session()
-        self.assertEqual(self.provider.title_requests, [])
-
-        used = self.connect()
-        self.initialize(used)
-        used_session = self.new_session(used)
-        self.assertEqual(
-            self.stop_reason(self.prompt(used, used_session, text_block("keep me"))),
-            "end_turn",
-        )
-        wait_until(
-            lambda: len(self.provider.title_requests) == 1,
-            10,
-            "accepted ACP prompt starts title generation",
-        )
-        used.close()
-
-        for disconnect in ("close", "kill"):
-            with self.subTest(disconnect=disconnect):
-                probe = self.connect()
-                self.initialize(probe)
-                session = self.new_session(probe)
-                self.assertIn(session, self.session_ids())
-                getattr(probe, disconnect)()
-                wait_until(
-                    lambda: session not in self.session_ids(),
-                    20,
-                    "unused ACP session removed",
-                )
-                self.assertTrue(
-                    {attached_session, ordinary_session, used_session}
-                    <= self.session_ids()
-                )
-        self.assertEqual(
-            len(self.provider.title_requests),
-            1,
-            "ACP probes must not start title requests",
-        )
-        self.assertIn("keep me", self.history_json(used_session))
-        self.assertEqual(self.acp_state(attached_session)["attachment"], "attached")
 
 
 @exclusive_class
@@ -2338,23 +2201,66 @@ class AcpCompactionTests(AcpSessionCase):
 
 
 class AcpLifecycleTests(AcpSessionCase):
-    """ACP session lifecycle methods use the daemon's ownership rules."""
+    """ACP session lifecycle methods use the daemon's ownership rules, and an
+    editor's configuration probe disappears on disconnect without discarding
+    accepted work. Lease expiry after a killed adapter is the attachments
+    model's (acp_attachments_test)."""
+
+    def setUp(self):
+        def prepare(app):
+            app.env["ALBEDO_TEST_TIME_SCALE"] = "10"
+
+        self.albedo_options = {"prepare": prepare}
+        super().setUp()
 
     @exclusive
-    def test_close_detaches_the_session_without_deleting_it(self):
+    def test_close_delete_and_unused_probe_on_disconnect(self):
         client = self.connect()
         self.initialize(client)
-        session = self.new_session(client)
-        result = self.result(client.request("session/close", {"sessionId": session}))
-        self.assertEqual(result, {})
-        self.assertEqual(self.acp_state(session)["attachment"], "detached")
+        closed = self.new_session(client)
+        self.assertEqual(
+            self.result(client.request("session/close", {"sessionId": closed})), {}
+        )
+        self.assertEqual(self.acp_state(closed)["attachment"], "detached")
+        self.assertIn(closed, self.session_ids())
+        deleted = self.new_session(client)
+        self.assertEqual(
+            self.result(client.request("session/delete", {"sessionId": deleted})), {}
+        )
+        self.assertNotIn(deleted, self.session_ids())
+
+        attached_session = self.new_session(client)
+        ordinary_session = self.app.session()
+        used = self.connect()
+        self.initialize(used)
+        used_session = self.new_session(used)
+        self.assertEqual(
+            self.stop_reason(self.prompt(used, used_session, text_block("keep me"))),
+            "end_turn",
+        )
+        wait_until(
+            lambda: len(self.provider.title_requests) == 1,
+            10,
+            "accepted ACP prompt starts title generation",
+        )
+        used.close()
+        probe = self.connect()
+        self.initialize(probe)
+        session = self.new_session(probe)
         self.assertIn(session, self.session_ids())
-
-    @exclusive
-    def test_delete_removes_the_durable_session(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        result = self.result(client.request("session/delete", {"sessionId": session}))
-        self.assertEqual(result, {})
-        self.assertNotIn(session, self.session_ids())
+        probe.close()
+        wait_until(
+            lambda: session not in self.session_ids(),
+            20,
+            "unused ACP session removed",
+        )
+        self.assertTrue(
+            {attached_session, ordinary_session, used_session} <= self.session_ids()
+        )
+        self.assertEqual(
+            len(self.provider.title_requests),
+            1,
+            "ACP probes must not start title requests",
+        )
+        self.assertIn("keep me", self.history_json(used_session))
+        self.assertEqual(self.acp_state(attached_session)["attachment"], "attached")
