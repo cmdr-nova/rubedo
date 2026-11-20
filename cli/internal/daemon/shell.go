@@ -82,7 +82,7 @@ func GetShellCommand(ctx context.Context, conn *Connection, session, id string) 
 
 func StopShellCommand(ctx context.Context, conn *Connection, session, id string) (ShellCommand, error) {
 	var result ShellCommand
-	err := executeMutation(ctx, conn, operation{Name: "stop shell command", Method: http.MethodPost, Path: fmt.Sprintf("/sessions/%s/shell-commands/%s/stop", url.PathEscape(session), url.PathEscape(id)), Body: struct{}{}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+	err := executeMutation(ctx, conn, operation{Name: "stop shell command", Method: http.MethodPost, Path: fmt.Sprintf("/sessions/%s/shell-commands/%s/stop", url.PathEscape(session), url.PathEscape(id)), Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		var err error
 		result, err = decodeShellCommand(data)
 		if err == nil && result.ID != id {

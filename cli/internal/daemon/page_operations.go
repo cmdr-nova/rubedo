@@ -196,8 +196,9 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 		}
 		headers.Set("If-Match", text)
 	}
+	// GET and DELETE take a body only when the action declares one.
 	var body any
-	if method != http.MethodGet || len(declared.Body) > 0 {
+	if (method != http.MethodGet && method != http.MethodDelete) || len(declared.Body) > 0 {
 		if err := validateBodyBindings(declared.Body); err != nil {
 			return nil, err
 		}
