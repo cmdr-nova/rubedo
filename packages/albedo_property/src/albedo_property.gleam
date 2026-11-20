@@ -9,6 +9,7 @@
 ////
 //// Use it from tests only: add it under `[dev_dependencies]`.
 
+import albedo_clock
 import albedo_env
 import albedo_protect
 import gleam/dynamic/decode
@@ -177,3 +178,69 @@ fn step(state: Int) -> Int {
 fn mix(seed: Int) -> Int {
   step(step(seed + 0x9E37_79B9))
 }
+
+/// `run` for a property whose failing cases are slow, such as a model that
+/// waits out a deadline before it can report a mismatch. qcheck shrinks a
+/// failure without limit, so such a property can outlast its eunit bound
+/// and time out instead of failing. Once a case has failed and `shrink_ms`
+/// have passed since, the remaining shrink candidates are skipped (counted
+/// as passing), so the report names the smallest failing value found by
+/// then, never one that did not fail.
+pub fn run_shrinking_for(
+  gate_cases: Int,
+  shrink_ms: Int,
+  generator: qcheck.Generator(a),
+  property: fn(a) -> Nil,
+) -> Nil {
+  let failed_at = new_cell()
+  run(gate_cases, generator, fn(value) {
+    let spent = case read_cell(failed_at) {
+      Some(at) -> monotonic_ms() - at > shrink_ms
+      None -> False
+    }
+    case spent {
+      True -> Nil
+      False ->
+        case albedo_protect.rescue(fn() { property(value) }) {
+          Ok(Nil) -> Nil
+          Error(crash) -> {
+            case read_cell(failed_at) {
+              None -> write_cell(failed_at, monotonic_ms())
+              Some(_) -> Nil
+            }
+            albedo_protect.raise(crash)
+          }
+        }
+    }
+  })
+}
+
+/// The property runs in the calling process, so the time of its first
+/// failure is kept in that process's dictionary under a fresh key.
+type Key
+
+fn new_cell() -> Key {
+  make_ref()
+}
+
+fn read_cell(key: Key) -> Option(Int) {
+  decode.run(get(key), decode.int) |> option.from_result
+}
+
+fn write_cell(key: Key, value: Int) -> Nil {
+  let _ = put(key, value)
+  Nil
+}
+
+fn monotonic_ms() -> Int {
+  albedo_clock.monotonic_ms()
+}
+
+@external(erlang, "erlang", "make_ref")
+fn make_ref() -> Key
+
+@external(erlang, "erlang", "get")
+fn get(key: Key) -> decode.Dynamic
+
+@external(erlang, "erlang", "put")
+fn put(key: Key, value: Int) -> decode.Dynamic

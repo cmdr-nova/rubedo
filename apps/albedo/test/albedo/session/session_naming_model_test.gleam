@@ -452,7 +452,9 @@ fn initial_model() -> Model {
 
 pub fn naming_follows_its_model_test_() -> albedo_property.Timed {
   use <- albedo_property.within(600)
-  use ops <- albedo_property.run(30, ops())
+  // A failing case waits out its convergence bound, so shrinking is bounded
+  // in time: a defect fails the test rather than outlasting its eunit limit.
+  use ops <- albedo_property.run_shrinking_for(30, 60_000, ops())
   let harness = h.start([], [])
   let initial = initial_model()
   let #(world, _) =

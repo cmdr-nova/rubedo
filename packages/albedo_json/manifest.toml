@@ -8,8 +8,9 @@
 
 packages = [
   { name = "albedo_bytes", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_crypto", "gleam_erlang", "gleam_stdlib"], source = "local", path = "../albedo_bytes" },
+  { name = "albedo_clock", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "../albedo_clock" },
   { name = "albedo_env", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "../albedo_env" },
-  { name = "albedo_property", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_env", "albedo_protect", "gleam_erlang", "gleam_stdlib", "qcheck"], source = "local", path = "../albedo_property" },
+  { name = "albedo_property", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_env", "albedo_protect", "gleam_erlang", "gleam_stdlib", "qcheck"], source = "local", path = "../albedo_property" },
   { name = "albedo_protect", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "../albedo_protect" },
   { name = "exception", version = "2.1.1", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "exception", source = "hex", outer_checksum = "6BDEA95248093599391C3B5DF1835C5C6A86C353C2F99CE539B450E3432FE117" },
   { name = "gleam_crypto", version = "1.6.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "gleam_crypto", source = "hex", outer_checksum = "2DE9E4EF53CF6FEE049D4F765731F7178F7A11AEFAE00EEE63BF7536B354AD3F" },

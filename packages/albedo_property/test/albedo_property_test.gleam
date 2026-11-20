@@ -115,3 +115,26 @@ pub fn sequences_shrink_by_length_test() -> Nil {
     decode.run(crash.reason, decode.at([atom.create("message")], decode.string))
   assert string.contains(report, "Op(1), Op(1)")
 }
+
+/// A failure whose cases are slow still fails promptly: shrinking stops
+/// once its budget is spent, at a value that failed.
+pub fn a_slow_failure_stops_shrinking_at_its_budget_test() -> Nil {
+  let assert Error(crash) =
+    albedo_protect.rescue(fn() {
+      albedo_property.run_shrinking_for(
+        50,
+        200,
+        qcheck.bounded_int(0, 1_000_000),
+        fn(n) {
+          process.sleep(50)
+          assert n < 10
+        },
+      )
+    })
+  let assert Ok(report) =
+    decode.run(crash.reason, decode.at([atom.create("message")], decode.string))
+  assert string.starts_with(
+    report,
+    "property failed with ALBEDO_PROPERTY_SEED=",
+  )
+}
