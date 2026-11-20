@@ -1,0 +1,163 @@
+//// The Discord manager's lifecycle with its bot processes replaced: an
+//// injected opener records each launch and hands the test the line
+//// callback the real process would write to.
+////
+//// Defects: a bot whose process reported a fatal failure (a rejected
+//// token) restarted by a later reconciliation; a fatal bot not restarted
+//// once its token changes or it is disabled and enabled again; a line the
+//// old process wrote before a disable that turns the disabled bot back to
+//// connecting or reconnecting. These replaced the fatal-close and
+//// line-in-flight cases of e2e/discord_test.py, which needed a real bot
+//// against a fake gateway, a three-second sleep, and an inspection probe
+//// that held the reader.
+
+import albedo/history/conversation
+import albedo/session/inbox
+import albedo/storage/core_store
+import albedo_ext_discord/ledger
+import albedo_ext_discord/manager
+import albedo_ext_discord/port
+import albedo_model as types
+import albedo_sdk/session_info
+import albedo_sdk/storage
+import albedo_sdk/store
+import gleam/erlang/process.{type Subject}
+import gleam/list
+import gleam/option.{None}
+
+const bot = "bot-1"
+
+/// One launch: the token it was given and its line callback.
+type Launch {
+  Launch(token: String, line: fn(String) -> Nil)
+}
+
+fn opener(launches: Subject(Launch)) -> port.Opener {
+  fn(env, on_line) {
+    let assert Ok(token) = list.key_find(env, "ALBEDO_DISCORD_TOKEN")
+    let pid = process.spawn_unlinked(fn() { process.sleep_forever() })
+    process.send(launches, Launch(token, on_line))
+    Ok(
+      port.Bot(pid, fn(_, _) { Error("fake bot") }, fn() { process.kill(pid) }),
+    )
+  }
+}
+
+fn start() -> #(store.Store, manager.Manager, Subject(Launch)) {
+  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(_) = conversation.initialise(db)
+  let assert Ok(_) =
+    conversation.create(
+      db,
+      session_info.Info(
+        "s",
+        "discord",
+        "/tmp",
+        "scripted",
+        "m",
+        types.Responses,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+      ),
+    )
+  let scope = storage.new(db, "discord", ledger.tables)
+  let assert Ok(Nil) = ledger.initialise(scope, inbox.extension_inbox())
+  write(
+    db,
+    "INSERT INTO discord_bots(id,session,name,token,owner_id) VALUES('"
+      <> bot
+      <> "','s','bot','token-a','100000000000000001')",
+  )
+  let launches = process.new_subject()
+  let gateway = manager.new()
+  let assert Ok(_) =
+    manager.start_with(
+      gateway,
+      scope,
+      inbox.extension_inbox(),
+      fn(_, _, _) { Nil },
+      fn() { True },
+      opener(launches),
+    )
+  #(db, gateway, launches)
+}
+
+fn write(db: store.Store, sql: String) -> Nil {
+  let assert Ok(_) = store.write(db, sql, [])
+  Nil
+}
+
+fn launched(launches: Subject(Launch)) -> Launch {
+  let assert Ok(launch) = process.receive(launches, 5000)
+  launch
+}
+
+/// No launch happened: reconciliation launches synchronously, so after
+/// `reconcile` any launch is already in the mailbox.
+fn none_launched(launches: Subject(Launch)) -> Nil {
+  assert process.receive(launches, 0) == Error(Nil)
+}
+
+fn state(gateway: manager.Manager) -> String {
+  manager.status(gateway, bot).state
+}
+
+fn stop(gateway: manager.Manager) -> Nil {
+  let assert Ok(pid) = manager.pid(gateway)
+  // The actor is linked to the test process that started it.
+  process.unlink(pid)
+  process.kill(pid)
+}
+
+pub fn a_fatal_bot_stays_down_until_its_token_changes_test() -> Nil {
+  let #(db, gateway, launches) = start()
+  let first = launched(launches)
+  assert first.token == "token-a"
+  first.line("{\"type\":\"fatal\",\"detail\":\"the token was rejected\"}")
+  first.line("{\"type\":\"exited\",\"status\":1}")
+  assert state(gateway) == "failed"
+  manager.reconcile(gateway)
+  manager.reconcile(gateway)
+  none_launched(launches)
+  assert state(gateway) == "failed"
+  // A new token is a new chance.
+  write(db, "UPDATE discord_bots SET token='token-b'")
+  manager.reconcile(gateway)
+  let second = launched(launches)
+  assert second.token == "token-b"
+  second.line("{\"type\":\"fatal\",\"detail\":\"rejected again\"}")
+  second.line("{\"type\":\"exited\",\"status\":1}")
+  manager.reconcile(gateway)
+  none_launched(launches)
+  // So is disabling and enabling it.
+  write(db, "UPDATE discord_bots SET enabled=0")
+  manager.reconcile(gateway)
+  assert state(gateway) == "disabled"
+  none_launched(launches)
+  write(db, "UPDATE discord_bots SET enabled=1")
+  manager.reconcile(gateway)
+  let third = launched(launches)
+  assert third.token == "token-b"
+  stop(gateway)
+}
+
+pub fn a_line_from_before_a_disable_cannot_undo_it_test() -> Nil {
+  let #(db, gateway, launches) = start()
+  let first = launched(launches)
+  first.line("{\"type\":\"status\",\"state\":\"online\"}")
+  assert state(gateway) == "online"
+  write(db, "UPDATE discord_bots SET enabled=0")
+  manager.reconcile(gateway)
+  assert state(gateway) == "disabled"
+  // The closed process's last words arrive after the disable.
+  first.line("{\"type\":\"status\",\"state\":\"reconnecting\"}")
+  first.line("{\"type\":\"exited\",\"status\":1}")
+  assert state(gateway) == "disabled"
+  manager.reconcile(gateway)
+  assert state(gateway) == "disabled"
+  none_launched(launches)
+  stop(gateway)
+}

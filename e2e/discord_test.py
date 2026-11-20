@@ -12,8 +12,7 @@ import unittest
 import urllib.error
 
 from discord_fake_support import FakeDiscord
-from harness import ROOT, Albedo, Provider, exclusive, python, text, wait_until
-from inspect_support import Inspection
+from harness import Albedo, Provider, exclusive, python, text, wait_until
 from network_support import TunnelProxy, patch_network
 
 
@@ -512,40 +511,6 @@ class DiscordTests(unittest.TestCase):
             visible(self.requests()[self.first_seen("reacted 👍")]),
         )
 
-    def test_a_fatal_close_stops_the_bot_until_its_token_changes(self):
-        self.fake.reject_token()
-        with self.app.api(
-            "/extensions/discord/bots",
-            {
-                "session_id": self.session,
-                "name": "helper",
-                "token": self.fake.token,
-                "owner_id": OWNER,
-            },
-        ) as response:
-            bot = json.load(response)
-        self.route = "/extensions/discord/bots/" + bot["id"]
-        self.wait_state("failed")
-        self.assertIn("token", self.bot()["detail"])
-        connections = self.fake.connections
-        time.sleep(3)
-        self.assertEqual(self.fake.connections, connections, "a fatal bot reconnected")
-        with self.assertRaises(urllib.error.HTTPError) as offline:
-            self.app.api(self.route + "/guilds")
-        self.assertEqual(offline.exception.code, 503)
-        with self.assertRaises(urllib.error.HTTPError) as stale:
-            self.app.api(
-                self.route,
-                {"revision": bot["revision"] + 5, "enabled": False},
-                method="PATCH",
-            )
-        self.assertEqual(stale.exception.code, 412)
-        with self.app.api(
-            self.route, {"revision": bot["revision"], "enabled": False}, method="PATCH"
-        ) as response:
-            patched = json.load(response)
-        self.assertEqual((patched["enabled"], patched["state"]), (False, "disabled"))
-
     def test_the_manager_restarts_with_the_store_after_a_daemon_restart(self):
         # A graceful restart closes the store, which stops the manager it
         # registered with, and boots a new store whose startup registers a
@@ -565,26 +530,6 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(sent["content"], "pong")
         self.app.idle(self.session, timeout=40)
         self.assertIn("SENT c1 online albedo-bot", visible(self.requests()[-1]))
-
-    def test_a_line_in_flight_cannot_undo_a_disable(self):
-        bot = self.create_bot()
-        probe = Inspection(self.app, ROOT / "e2e/albedo_discord_reader_probe.erl")
-        probe.call("hold", f'[<<"{bot["id"]}">>]')
-        try:
-            # The helper reports "reconnecting"; the held reader forwards it only
-            # after the manager has already disabled the bot.
-            self.fake.drop_connection()
-            time.sleep(1)
-            with self.app.api(
-                self.route,
-                {"revision": bot["revision"], "enabled": False},
-                method="PATCH",
-            ) as response:
-                self.assertEqual(json.load(response)["state"], "disabled")
-        finally:
-            probe.call("release")
-        time.sleep(1)
-        self.assertEqual(self.bot()["state"], "disabled")
 
 
 if __name__ == "__main__":

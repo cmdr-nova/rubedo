@@ -87,6 +87,8 @@ type State {
     /// Whether the discord extension is enabled for sessions without their
     /// own choice, which is what mounts its service.
     enabled: fn() -> Bool,
+    /// Starts a bot process: `port.open` outside tests.
+    open: port.Opener,
     self: Subject(Message),
     bots: Dict(String, Live),
     generation: Int,
@@ -123,6 +125,18 @@ pub fn start(
   invalidate: Invalidate,
   enabled: fn() -> Bool,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  start_with(manager, db, inbox, invalidate, enabled, port.open)
+}
+
+/// `start`, with bot processes started by `open`.
+pub fn start_with(
+  manager: Manager,
+  db: storage.Storage,
+  inbox: input.Inbox,
+  invalidate: Invalidate,
+  enabled: fn() -> Bool,
+  open: port.Opener,
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
@@ -131,6 +145,7 @@ pub fn start(
         inbox,
         invalidate,
         enabled,
+        open,
         self,
         dict.new(),
         0,
@@ -383,7 +398,7 @@ fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
   let self = state.self
   let state = State(..state, generation: generation)
   case
-    port.open(
+    state.open(
       [
         #("ALBEDO_DISCORD_TOKEN", live.token),
         #("ALBEDO_OUTBOUND_PROXY", json.to_string(network.encode(route))),
