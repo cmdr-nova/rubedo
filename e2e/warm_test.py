@@ -5,19 +5,23 @@ provider cache would expire.
 Catches: pings that rebuild the request instead of repeating the one the turn
 sent (which would compact or summarize), ping request rows that do not carry
 the turn's prefix identity, pings that commit or publish anything, warming
-that never stops at its budget, warming that continues after the waking work
-finished, a session let go cold while its job runs on a remote host its
-kernel cannot list, warming kept up for a job that was started as a service,
-a parent let go cold while its child sits between turns on a build of its
-own, and a submit that cannot get through while a ping holds the session.
-None of this is observable from the transcript alone; the provider and the
-request rows are the witnesses.
+that continues after the waking work finished, a session let go cold while
+its job runs on a remote host its kernel cannot list, warming kept up for a
+job that was started as a service, a parent let go cold while its child sits
+between turns on a build of its own, and a submit that cannot get through
+while a ping holds the session. None of this is observable from the
+transcript alone; the provider and the request rows are the witnesses.
+
+When pings go out (the budget, the interval, stale and late ticks, a lost
+cache, compaction) is the warmer's own decision, checked without a daemon by
+the model in extensions/warm/test/albedo_ext_warm/warmer_model_test.gleam.
+Turning the extension off globally or for one session is composition
+selection, which composition's selection tests own.
 """
 
 import json
 import os
 import sqlite3
-from datetime import datetime
 import threading
 import time
 import unittest
@@ -38,12 +42,6 @@ from harness import (
 # A warm ping repeats the turn's request with this output limit; turns now carry
 # the model's own ceiling, so the limit itself tells a ping from a turn.
 PING_TOKENS = 16
-
-
-def milliseconds(timestamp):
-    return round(
-        datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp() * 1000
-    )
 
 
 # A prefix big enough to matter: 4096 cached tokens against the 1024 floor.
@@ -87,10 +85,11 @@ CACHE_TTL = {
 }
 
 
-# At TIME_SCALE=5, this leaves 20 real seconds for a slow daemon restart:
-# pings are due after 18s and dropped after 20s. The ordinary 20s logical
-# TTL would expire after only 4 real seconds. The 1s idle and unload sweeps
-# run before the first ping. The budget is floor(1.0 / 0.1) - 1 = 9 pings.
+# At RESTART_TIME_SCALE=10, this leaves 11 real seconds for a slow daemon
+# restart: pings are due 9s after the turn's send and dropped after 11s. The
+# ordinary 20s logical TTL would expire after only 2 real seconds. The 1s idle
+# and unload sweeps run before the first ping. The budget is
+# floor(1.0 / 0.1) - 1 = 9 pings.
 RESTART_TTL = {
     **CACHE_TTL,
     "entries": [
@@ -104,6 +103,7 @@ RESTART_TTL = {
 # Past a restarted session's first ping, had there been one.
 RESTART_QUIET_SECONDS = 100
 TIME_SCALE = 5
+RESTART_TIME_SCALE = 10
 
 
 def fast_seconds(seconds):
@@ -295,39 +295,6 @@ job.id"""
             if request.get("max_output_tokens") != PING_TOKENS
         ]
 
-    def assert_no_pings(self, parent, child):
-        time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.requests("/parent/")), 1)
-        self.assertEqual([row["kind"] for row in self.rows(parent)], ["turn"])
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
-    def test_the_warmer_is_off_when_disabled_globally(self):
-        settings = json.loads((self.app.home / "extensions.json").read_text())
-        settings["enabled"]["warm"] = False
-        (self.app.home / "extensions.json").write_text(json.dumps(settings))
-        self.assert_no_pings(*self.swarm())
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
-    def test_a_session_that_disables_the_warmer_is_not_pinged(self):
-        parent = self.app.session(name="warm test")
-        with self.app.api(f"/sessions/{parent}/configuration") as response:
-            json.load(response)
-            revision = response.headers["ETag"]
-        with self.app.api(
-            f"/sessions/{parent}/configuration",
-            {"selection": {"extensions": {"warm": False}}},
-            method="PATCH",
-            headers={"If-Match": revision},
-        ) as response:
-            self.assertFalse(
-                json.load(response)["resource"]["value"]["selection"]["extensions"][
-                    "warm"
-                ]
-            )
-        self.assert_no_pings(*self.swarm(parent))
-
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
     def test_the_warmer_survives_a_kernel_restart_and_ends_when_disabled(self):
@@ -403,80 +370,6 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_pings_repeat_the_last_request_and_stop_at_the_budget(self):
-        parent, child = self.swarm()
-        before = self.history(parent)
-
-        def two_pings():
-            found = self.pings(self.requests("/parent/"))
-            return found if len(found) == 2 else None
-
-        pings = wait_for(two_pings)
-        turn = self.requests("/parent/")[0]
-        for ping in pings:
-            # A ping is the turn's request as sent, with only the output
-            # budget lowered — the Responses protocol's minimum.
-            self.assertEqual(ping, {**turn, "max_output_tokens": PING_TOKENS})
-
-        # The request rows carry the same prefix identity and cache marks as
-        # the turn they repeat, and never a transcript row of their own. A
-        # ping's row is written after its stream ends, so the provider can see
-        # the second ping before the daemon records it.
-        def settled_rows():
-            rows = self.rows(parent)
-            background = [row for row in rows if row["kind"] == "background"]
-            return rows if len(background) == len(pings) else None
-
-        rows = wait_for(settled_rows)
-        self.assertEqual(
-            [row["kind"] for row in rows], ["turn"] + ["background"] * len(pings)
-        )
-        head = rows[0]
-        for row in rows[1:]:
-            self.assertEqual(row["head_hash"], head["head_hash"])
-            self.assertEqual(row["input_count"], head["input_count"])
-            self.assertEqual(row["replaced_input_count"], head["replaced_input_count"])
-            self.assertEqual(row["projection_hash"], head["projection_hash"])
-            self.assertEqual(row["cache_marks"], head["cache_marks"])
-            self.assertEqual(row["cached_tokens"]["observed"], 4096)
-            self.assertEqual(row["transcript_positions"], [])
-            self.assertEqual(row["outcome"], "completed")
-            self.assertEqual(row["provider_profile"], "orchestrator")
-            self.assertEqual(row["model"], "fixture-model")
-        # A ping paid 4096 cached tokens: the hit the TTL model predicted.
-        # Each ping is due an interval after the send before it, timed from
-        # the moment the warmer sent it, which its request row stamps a little
-        # later: rows apart from the turn's are bounded from the turn's.
-        interval = TTL_SECONDS * 900 / TIME_SCALE
-        self.assertGreaterEqual(
-            milliseconds(rows[1]["started_at"]),
-            milliseconds(rows[0]["started_at"]) + interval,
-        )
-        self.assertGreaterEqual(
-            milliseconds(rows[2]["started_at"]),
-            milliseconds(rows[0]["started_at"]) + 2 * interval,
-        )
-
-        # The transcript is untouched by warming.
-        self.assertEqual(self.history(parent), before)
-
-        # The budget is spent: no third ping past another interval.
-        time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.pings(self.requests("/parent/"))), 2)
-
-        # Once the scout finishes, nothing new is scheduled either.
-        self.gate.set()
-        self.app.idle(child)
-        self.app.idle(parent)
-        time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.pings(self.requests("/parent/"))), 2)
-        # The scout's answer woke the parent with an ordinary turn.
-        turns = self.turns("/parent/")
-        self.assertEqual(len(turns), 2)
-        self.assertIn("scout finished", json.dumps(turns[1]))
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
     def test_a_submit_during_warming_answers_and_warming_ends_with_the_children(self):
         parent, child = self.swarm()
 
@@ -514,9 +407,34 @@ job.id"""
 
     def assert_warm_until_the_job_ends(self, remote):
         parent, gate = self.job(service=False, remote=remote)
+        before = self.history(parent)
         pings = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
         turn = self.turns("/parent/")[-1]
+        # A ping is the turn's request as sent, with only the output budget
+        # lowered to the Responses protocol's minimum.
         self.assertEqual(pings[0], {**turn, "max_output_tokens": PING_TOKENS})
+        # Its request row carries the prefix identity and cache marks of the
+        # turn call it repeats, and no transcript row: the provider sees the
+        # ping before the daemon writes its row.
+        rows = wait_for(
+            lambda: (rows := self.rows(parent))[-1]["kind"] == "background" and rows
+        )
+        head = [row for row in rows if row["kind"] == "turn"][-1]
+        row = rows[-1]
+        for field in (
+            "head_hash",
+            "input_count",
+            "replaced_input_count",
+            "projection_hash",
+            "cache_marks",
+            "provider_profile",
+            "model",
+        ):
+            self.assertEqual(row[field], head[field], field)
+        self.assertEqual(row["cached_tokens"]["observed"], 4096)
+        self.assertEqual(row["transcript_positions"], [])
+        self.assertEqual(row["outcome"], "completed")
+        self.assertEqual(self.history(parent), before)
 
         # The job's end wakes the parent with an ordinary turn, and warming
         # ends with the work that kept it up.
@@ -590,7 +508,11 @@ job.id"""
                 service=wait == "service", remote=wait == "remote job"
             )
         turn = self.turns("/parent/")[-1]
-        self.app.restart()
+        self.app.restart(
+            prepare=lambda app: app.env.update(
+                ALBEDO_TEST_TIME_SCALE=str(RESTART_TIME_SCALE)
+            )
+        )
         before = len(self.provider.requests)
         return (
             parent,
@@ -645,7 +567,7 @@ job.id"""
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
         self.app.restart(
             prepare=lambda app: app.env.update(
-                ALBEDO_TEST_TIME_SCALE="5",
+                ALBEDO_TEST_TIME_SCALE=str(RESTART_TIME_SCALE),
                 ALBEDO_IDLE_SECONDS="1",
                 ALBEDO_UNLOAD_SECONDS="1",
             )
@@ -691,5 +613,5 @@ job.id"""
     @exclusive
     def test_a_restart_does_not_warm_a_session_with_only_a_service(self):
         _, _, _, pings = self.restarted_pings("service")
-        time.sleep(fast_seconds(RESTART_QUIET_SECONDS))
+        time.sleep(RESTART_QUIET_SECONDS / RESTART_TIME_SCALE)
         self.assertEqual(pings(), [])
