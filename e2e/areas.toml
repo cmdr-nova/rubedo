@@ -64,15 +64,11 @@
   "links_test.py",
   "memory_test.py",
 ]
-"apps/albedo/src/albedo/workspace/local_run.gleam" = [
-  "worktrees_test.py",
-  "folders_test.py",
-]
+"apps/albedo/src/albedo/workspace/local_run.gleam" = ["worktrees_test.py"]
 "apps/albedo/src/albedo/workspace/locations.gleam" = [
   "links_test.py",
   "worktrees_test.py",
   "move_test.py",
-  "folders_test.py",
 ]
 "apps/albedo/src/albedo/workspace/project_files.gleam" = [
   "skills_test.py",
@@ -535,7 +531,6 @@
   "settings_test.py",
   "skills_test.py",
   "prompt_test.py",
-  "folders_test.py",
   "mcp_test.py",
   "python_test.py",
 ]
@@ -577,10 +572,7 @@
   "work_test.py",
   "memory_test.py",
 ]
-"packages/albedo_sdk/src/albedo_sdk/local_command.gleam" = [
-  "worktrees_test.py",
-  "folders_test.py",
-]
+"packages/albedo_sdk/src/albedo_sdk/local_command.gleam" = ["worktrees_test.py"]
 "extensions/worktrees/src/albedo_ext_worktrees/**" = ["worktrees_test.py"]
 "extensions/jj/src/albedo_ext_jj/**" = ["worktrees_test.py"]
 "extensions/git/src/albedo_ext_git/**" = ["worktrees_test.py"]
@@ -686,10 +678,7 @@
   "transfer_activation_test.py",
 ]
 # The bounded waits on /server's slow extras and local folder reads.
-"packages/albedo_process/src/albedo_process/within.gleam" = [
-  "daemon_test.py",
-  "folders_test.py",
-]
+"packages/albedo_process/src/albedo_process/within.gleam" = ["daemon_test.py"]
 "packages/albedo_process/src/albedo_process/memo.gleam" = [
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
@@ -1318,7 +1307,6 @@
 ]
 "packages/albedo_sdk/src/albedo_sdk/hosts.gleam" = [
   "links_test.py",
-  "folders_test.py",
   "remote_kernels_test.py",
 ]
 
