@@ -1819,6 +1819,9 @@ pub fn fast_mode(
         )
       }
       Patch -> {
+        // Fast mode changes how turns run and what they cost, so an ACP
+        // session's editor owns it, as it owns the model.
+        use _ <- result.try(http_acp.guard_unless_holder(registry, id, req))
         use state <- result.try(
           sdk_http_api.body(req, ["state"], {
             use state <- decode.field("state", decode.string)
@@ -2296,7 +2299,7 @@ pub fn compaction(
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    use _ <- result.try(http_acp.guard_compaction(registry, id, req))
+    use _ <- result.try(http_acp.guard_unless_holder(registry, id, req))
     case req.method {
       http.Get -> {
         use receipt <- result.try(

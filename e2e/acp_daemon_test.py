@@ -329,6 +329,27 @@ class AcpAttachmentTest(unittest.TestCase):
             session_read(self.app, session_id)["name"], "renamed by the operator"
         )
 
+    def test_fast_mode_belongs_to_the_editor(self):
+        # Fast mode changes how the session's turns run and what they cost,
+        # like the configuration's model; only the attachment holder may set it.
+        editor, stranger = AcpClient(self.app), AcpClient(self.app)
+        session_id, _ = editor.create()
+        with self.app.api(f"/sessions/{session_id}/fast-mode") as response:
+            etag = response.headers["ETag"]
+
+        def patch(headers):
+            return self.app.api(
+                f"/sessions/{session_id}/fast-mode",
+                {"state": "off"},
+                method="PATCH",
+                headers={"If-Match": etag, **headers},
+            )
+
+        refused(self, lambda: patch({}), 409, "acp_owned")
+        refused(self, lambda: patch(stranger.headers()), 409, "attachment_lost")
+        with patch(editor.headers()) as response:
+            self.assertEqual(response.status, 200)
+
     def test_acp_prompt_is_refused_outside_acp_sessions(self):
         editor = AcpClient(self.app)
         plain = self.app.session()

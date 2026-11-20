@@ -6860,7 +6860,9 @@ type ClientInterface interface {
 	// fast mode supported; unknown capability is not inferred. Disabling is
 	// always allowed. `toggle` inverts the state protected by If-Match; replaying
 	// a successful toggle with the old ETag is refused rather than toggling twice.
-	// This setting can affect provider billing.
+	// This setting can affect provider billing, so the editor of an ACP session
+	// owns it: another client gets 409 `acp_owned`, and a token that no
+	// longer holds the attachment gets 409 `attachment_lost`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6874,7 +6876,9 @@ type ClientInterface interface {
 	// fast mode supported; unknown capability is not inferred. Disabling is
 	// always allowed. `toggle` inverts the state protected by If-Match; replaying
 	// a successful toggle with the old ETag is refused rather than toggling twice.
-	// This setting can affect provider billing.
+	// This setting can affect provider billing, so the editor of an ACP session
+	// owns it: another client gets 409 `acp_owned`, and a token that no
+	// longer holds the attachment gets 409 `attachment_lost`.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -10096,7 +10100,9 @@ func (c *Client) GetFastMode(ctx context.Context, sessionID ID, reqEditors ...Re
 // fast mode supported; unknown capability is not inferred. Disabling is
 // always allowed. `toggle` inverts the state protected by If-Match; replaying
 // a successful toggle with the old ETag is refused rather than toggling twice.
-// This setting can affect provider billing.
+// This setting can affect provider billing, so the editor of an ACP session
+// owns it: another client gets 409 `acp_owned`, and a token that no
+// longer holds the attachment gets 409 `attachment_lost`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10120,7 +10126,9 @@ func (c *Client) PatchFastModeWithBody(ctx context.Context, sessionID ID, params
 // fast mode supported; unknown capability is not inferred. Disabling is
 // always allowed. `toggle` inverts the state protected by If-Match; replaying
 // a successful toggle with the old ETag is refused rather than toggling twice.
-// This setting can affect provider billing.
+// This setting can affect provider billing, so the editor of an ACP session
+// owns it: another client gets 409 `acp_owned`, and a token that no
+// longer holds the attachment gets 409 `attachment_lost`.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //

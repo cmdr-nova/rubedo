@@ -597,7 +597,9 @@ export interface paths {
          *     fast mode supported; unknown capability is not inferred. Disabling is
          *     always allowed. `toggle` inverts the state protected by If-Match; replaying
          *     a successful toggle with the old ETag is refused rather than toggling twice.
-         *     This setting can affect provider billing.
+         *     This setting can affect provider billing, so the editor of an ACP session
+         *     owns it: another client gets 409 `acp_owned`, and a token that no
+         *     longer holds the attachment gets 409 `attachment_lost`.
          */
         patch: operations["patchFastMode"];
         trace?: never;

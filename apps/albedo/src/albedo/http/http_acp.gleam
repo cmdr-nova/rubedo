@@ -81,9 +81,10 @@ pub fn guard(
   }
 }
 
-/// Compaction is a mutation, but the editor that holds an ACP session may ask
-/// for it. Other clients keep the ordinary ownership refusal.
-pub fn guard_compaction(
+/// A change the editor that holds an ACP session may make, such as
+/// compaction or fast mode. Other clients keep the ordinary ownership refusal,
+/// and a token that no longer holds the attachment is refused as lost.
+pub fn guard_unless_holder(
   registry: Subject(Message),
   id: String,
   req: request.Request(a),
