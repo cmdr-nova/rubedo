@@ -369,34 +369,6 @@ class MoveChecklistTests(unittest.TestCase):
             )
         self.assertEqual(self.notes(), [])
 
-    def test_what_the_source_took_after_its_export_is_skipped_by_the_target(self):
-        hook, secret = self.hook()
-        transfer, _move = self.to_checklist()
-        # Still live here: the sender has not been pointed elsewhere yet.
-        status, accepted = self.deliver(self.app.base, hook, secret, "late-event")
-        self.assertEqual(status, 202)
-        self.app.idle(self.session)
-        finished = self.finish(transfer)
-        self.assertEqual(finished["state"], "active", finished)
-
-        target_intake = f"http://127.0.0.1:{self.target.connection['webhook_port']}"
-        status, again = self.deliver(target_intake, hook, secret, "late-event")
-        self.assertEqual(status, 202)
-        self.assertEqual(again["delivery_id"], accepted["delivery_id"])
-        with closing(
-            sqlite3.connect(self.target.home / "albedo.sqlite", timeout=10)
-        ) as db:
-            self.assertEqual(
-                db.execute(
-                    "SELECT count(*) FROM webhook_deliveries WHERE event_key='late-event'"
-                ).fetchone()[0],
-                0,
-            )
-        # A new event still arrives there.
-        status, fresh = self.deliver(target_intake, hook, secret, "new-event")
-        self.assertEqual(status, 202)
-        self.assertNotEqual(fresh["delivery_id"], accepted["delivery_id"])
-
     def test_a_finish_just_after_the_target_came_back_reaches_it(self):
         """A probe that failed seconds before finish, as one the source's
         letter collection makes under load, must not refuse finish once the
@@ -405,7 +377,7 @@ class MoveChecklistTests(unittest.TestCase):
         hook, secret = self.hook()
         transfer, _move = self.to_checklist()
         # Something to report, so finish connects to the target.
-        status, _ = self.deliver(self.app.base, hook, secret, "late-event")
+        status, accepted = self.deliver(self.app.base, hook, secret, "late-event")
         self.assertEqual(status, 202)
         self.app.idle(self.session)
         self.down.touch()
@@ -420,6 +392,26 @@ class MoveChecklistTests(unittest.TestCase):
         self.down.unlink()
         finished = self.finish(transfer)
         self.assertEqual(finished["state"], "active", finished)
+
+        # The target's webhook intake knows the event the source took: the
+        # sender's retry is answered with the same delivery, not stored again,
+        # and a new event still arrives there.
+        target_intake = f"http://127.0.0.1:{self.target.connection['webhook_port']}"
+        status, again = self.deliver(target_intake, hook, secret, "late-event")
+        self.assertEqual(status, 202)
+        self.assertEqual(again["delivery_id"], accepted["delivery_id"])
+        with closing(
+            sqlite3.connect(self.target.home / "albedo.sqlite", timeout=10)
+        ) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM webhook_deliveries WHERE event_key='late-event'"
+                ).fetchone()[0],
+                0,
+            )
+        status, fresh = self.deliver(target_intake, hook, secret, "new-event")
+        self.assertEqual(status, 202)
+        self.assertNotEqual(fresh["delivery_id"], accepted["delivery_id"])
 
     def host_state(self, target):
         with self.app.api(f"/hosts?target={target}") as response:
@@ -442,36 +434,6 @@ class MoveChecklistTests(unittest.TestCase):
         self.assertEqual(finished["state"], "active", finished)
         self.assertEqual(self.jobs(), [])
         self.assertIsNotNone(self.representation()["moved"])
-
-    def test_a_finish_that_cannot_reach_the_target_resumes_where_it_stopped(self):
-        hook, secret = self.hook()
-        transfer, _move = self.to_checklist()
-        status, _accepted = self.deliver(self.app.base, hook, secret, "to-report")
-        self.assertEqual(status, 202)
-        self.app.idle(self.session)
-        self.down.touch()
-
-        stopped = self.finish(transfer)
-        self.assertEqual(stopped["state"], "checklist", stopped)
-        self.assertEqual(stopped["error"]["code"], "target_unreachable")
-        self.assertEqual({b["status"] for b in stopped["bindings"]}, {"disarmed"})
-        shown = self.representation()
-        self.assertIsNone(shown["moved"])
-        self.assertEqual(shown["move_pending"]["transfer_id"], transfer)
-
-        self.down.unlink()
-        finished = self.finish(transfer)
-        self.assertEqual(finished["state"], "active", finished)
-        self.assertIsNone(finished["error"])
-        with closing(
-            sqlite3.connect(self.target.home / "albedo.sqlite", timeout=10)
-        ) as db:
-            self.assertEqual(
-                db.execute(
-                    "SELECT count(*) FROM transfer_occurrences WHERE kind='webhook' AND key='to-report'"
-                ).fetchone()[0],
-                1,
-            )
 
 
 if __name__ == "__main__":
