@@ -36,19 +36,15 @@ import time
 from typing import Literal
 
 from provider_events import (
-    antigravity_events,
     chat_events,
     gemini_events,
     messages_events,
     responses_events,
 )
 
-# Gemini names the model in the path. Cloud Code Assist's
-# `/v1internal:streamGenerateContent` has no model segment and is not this
-# format: its chunks are wrapped in a service envelope.
+# Gemini names the model in the path.
 GEMINI_PATH = re.compile(r"/models/([^/:]+):streamGenerateContent$")
 EVENTS = {
-    "antigravity": antigravity_events,
     "chat": chat_events,
     "responses": responses_events,
     "messages": messages_events,
@@ -84,14 +80,9 @@ def gemini_model(path: str) -> str | None:
 
 def wire_format(
     path: str,
-) -> Literal["chat", "messages", "gemini", "responses", "antigravity"]:
+) -> Literal["chat", "messages", "gemini", "responses"]:
     """The stream format of the endpoint a request reached."""
-    route, _, query = path.partition("?")
-    if (
-        re.fullmatch(r"/t/[0-9]+/v1internal:streamGenerateContent", route)
-        and query == "alt=sse"
-    ):
-        return "antigravity"
+    route = path.partition("?")[0]
     if route.endswith("chat/completions"):
         return "chat"
     if route.endswith("/messages"):
@@ -341,9 +332,7 @@ class Provider:
             "model": gemini_model(self.path) or request.get("model"),
             "request": request,
         }
-        title = title_input(
-            request.get("request", {}) if wire == "antigravity" else request
-        )
+        title = title_input(request)
         with owner._lock:
             recorded = owner.title_requests if title is not None else owner.requests
             recorded.append(record)

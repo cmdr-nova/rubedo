@@ -3,6 +3,7 @@
 import albedo_ext_antigravity/accounts
 import albedo_ext_antigravity/catalog
 import albedo_ext_antigravity/extension as antigravity
+import albedo_ext_antigravity/identity
 import albedo_ext_antigravity/stream
 import albedo_ext_antigravity/wire
 import albedo_model as types
@@ -1024,4 +1025,13 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
       decode.string,
     )
     == "XHIGH"
+}
+
+/// Only the reference version names its build: another version's build number
+/// is unknown, and sending the reference one would misreport the client.
+pub fn only_the_reference_version_names_its_build_test() -> Nil {
+  assert identity.user_agent_for("2.32.1")
+    == "antigravity/hub/2.32.1 (aidev_client; os_type=darwin; arch=arm64; cl=1021296516)"
+  assert identity.user_agent_for("9.8.7")
+    == "antigravity/hub/9.8.7 (aidev_client; os_type=darwin; arch=arm64)"
 }

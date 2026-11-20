@@ -236,9 +236,7 @@ fn direct(
 }
 
 /// Every call into httpc, which starts inets and ssl and sets httpc's
-/// address family first. The offline Antigravity test fixture replaces this
-/// function in its private build and refuses a build where another function
-/// calls httpc, so keep every httpc call here.
+/// address family first.
 fn exchange(
   method: Atom,
   request: Dynamic,

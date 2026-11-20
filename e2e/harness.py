@@ -4,9 +4,8 @@ A provider is a scripted model (``fake_provider.py``, re-exported here): its
 callback receives each decoded request and returns ``text(...)``,
 ``python(...)``, ``error(...)``, or a custom ``Reply``. Streaming wire
 formats are served, picked by the request path: Chat Completions, OpenAI
-Responses, Anthropic Messages, Gemini ``generateContent`` and Cloud Code Assist.
-The Antigravity scenarios use a guarded private transport snapshot. Shared
-protocol tests do not establish provider authentication or service behaviour.
+Responses, Anthropic Messages and Gemini ``generateContent``. Shared protocol
+tests do not establish provider authentication or service behaviour.
 ``Provider(catalog=...)`` also serves a local models catalog. ``Albedo`` gives each fixture a separate workspace and
 provider route on one shared HTTP server, on the daemon the runner gave its
 test. Tests share one daemon and keep to their own profile; an ``@exclusive``

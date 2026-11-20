@@ -217,7 +217,7 @@ pub fn open_method(
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, timeout_ms)
-  case parse_url(destination(url, headers), method, options) {
+  case parse_url(url, method, options) {
     Ok(request) -> {
       let #(headers, body) = encode_body(headers, body)
       case connection(request, headers, body, timeout_ms) {
@@ -246,7 +246,7 @@ pub fn open_once(
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, timeout_ms)
-  case parse_url(destination(url, headers), "POST", options) {
+  case parse_url(url, "POST", options) {
     Ok(request) -> {
       let #(headers, body) = encode_body(headers, body)
       case fresh(request, headers, body, timeout_ms) {
@@ -1149,13 +1149,6 @@ type Nomatch {
 
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic
-
-// The URL a request goes to, which is `url` itself. The offline Antigravity
-// fixture (e2e/antigravity_support.py) replaces this function in the
-// generated Erlang of a private build to route its requests to a local server.
-fn destination(url: String, _headers: List(#(String, String))) -> String {
-  url
-}
 
 fn load(ref: Reference) -> Option(State) {
   let value = get(AlbedoHttpState(ref))

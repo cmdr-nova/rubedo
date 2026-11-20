@@ -149,11 +149,7 @@ and one digest part, computed over the whole body. Its writer reports a refused
 send as `SendError`, so the error keeps the socket reason, and a broken body
 rule as a typed `Invalid`. The
 [native adapter](../packages/albedo_http/src/albedo_http_ffi.erl) keeps only the
-receive that waits on one socket and the walk over untyped body iodata. The
-client's `destination` function returns the request URL unchanged. The offline
-Antigravity fixture in [`antigravity_support`](../e2e/antigravity_support.py)
-replaces it in the compiled module of a private build to route requests to a
-local server.
+receive that waits on one socket and the walk over untyped body iodata.
 
 Albedo builds its two kinds of part on that interface. A stored image's payload
 is a deferred part of its known base64 size, which

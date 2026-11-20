@@ -15,6 +15,7 @@ import albedo_ext_antigravity/stream
 import albedo_ext_antigravity/transfer
 import albedo_ext_antigravity/wire
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_sdk/credentials
 import albedo_sdk/extension
@@ -146,6 +147,28 @@ const scopes = [
 fn resolve(
   context: extension.ModelContext,
 ) -> Option(Result(extension.Upstream, String)) {
+  resolve_with(context, fn(exchange, reducer, on_event) {
+    albedo_openai.exchange(
+      exchange,
+      network_context.transport(),
+      reducer,
+      on_event,
+    )
+  })
+}
+
+/// Sends one encoded exchange and reduces its response: the production send
+/// is `albedo_openai.exchange` over the network transport.
+pub type Send =
+  fn(albedo_openai.Exchange, Reducer, fn(types.Event) -> types.Control) ->
+    Result(types.Turn, types.Error)
+
+/// `resolve` with `send` in place of the network, so a test sees each
+/// exchange the encoder produced and answers it.
+pub fn resolve_with(
+  context: extension.ModelContext,
+  send: Send,
+) -> Option(Result(extension.Upstream, String)) {
   use <- rotation.require_provider(
     context,
     "antigravity",
@@ -167,6 +190,7 @@ fn resolve(
     context.profile,
     catalog.model(context.home, context.model, context.effort),
     user_agent(context.home),
+    send,
   )
 }
 
@@ -229,6 +253,7 @@ fn upstream(
   profile: String,
   model: catalog.Model,
   user_agent: String,
+  send_exchange: Send,
 ) -> extension.Upstream {
   let meter = catalog.meter(model)
   rotation.upstream(
@@ -273,12 +298,7 @@ fn upstream(
             [],
             replay,
           ))
-          albedo_openai.exchange(
-            exchange,
-            network_context.transport(),
-            stream.reducer(resolved_model),
-            on_event,
-          )
+          send_exchange(exchange, stream.reducer(resolved_model), on_event)
         }
         // Earlier turns of another effort tier replay their signatures to
         // keep the cached prefix. Should Google ever refuse those, the

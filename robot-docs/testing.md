@@ -316,29 +316,22 @@ adapters, migrations, and the core tables in `conversation.gleam` and
 `./test.sh --full`. Run it directly after adding a column or table that a
 transfer carries.
 
-## Offline Antigravity scenarios
+## Antigravity upstream
 
-[`antigravity_test.py`](../e2e/antigravity_test.py) drives the real adapter
-through a private copy of the runner's sealed daemon. The
-[fixture](../e2e/antigravity_support.py) replaces the
-[`albedo_http`](workspace-packages.md) client's `destination` function and the
-buffered client's `exchange`, its only call into httpc, in that copy and reseals
-it before boot. The fixture refuses a build in which another function of
-`albedo_http/buffered` calls httpc. Production endpoints and profile settings
-remain unchanged.
-
-The [route guard](../e2e/albedo_antigravity_offline.erl) accepts only the exact
-inference URL, the dummy bearer token, and the fixture's marked home. The
-compiled destination is a numeric route on the loopback fake provider. Other
-streaming destinations and non-streaming provider HTTP calls are refused. The
-[safety probe](../test/harness/antigravity_offline_test.py) checks refusals
-before socket acquisition, including malformed headers.
-
-Run `nix develop -c python3 e2e/run.py antigravity_test.py` for adapter
-scenarios. They cover tool execution, title-request separation, usage, restart
-replay, cancellation, and conditional signature fallback. Fixture signatures
-check preservation, not Google's cryptographic validation. OAuth, Google TLS,
-live quotas and acceptance of genuine signatures require separate live checks.
+Antigravity sends to one fixed Google route, which no loopback fake can stand in
+for.
+[`antigravity_upstream_test`](../apps/albedo/test/albedo/composition/antigravity_upstream_test.gleam)
+drives the real adapter in process instead, through
+[`resolve_with`](../extensions/antigravity/src/albedo_ext_antigravity/extension.gleam):
+a scripted send records each exchange the encoder produced and answers it with
+Cloud Code Assist frames, which the real stream reducer reads, or with a failure
+status and body. The test checks the route, identity headers, request counter,
+signed tool replay, the one portable resend after a refused cross-effort replay,
+title requests, limit marks, and suspension. The daemon's transcript persistence
+and restart replay are generic, and the provider protocol scenarios cover them.
+Fixture signatures check preservation, not Google's cryptographic validation.
+OAuth, Google TLS, live quotas and acceptance of genuine signatures need live
+checks under `test/manual`.
 
 ## Manual web review
 
