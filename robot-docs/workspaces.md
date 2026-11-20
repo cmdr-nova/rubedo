@@ -24,6 +24,14 @@ fail when the host or directory is unavailable.
 unreachable host returns an error, not a missing-folder result. The remote probe
 and gather retain their separate time bounds.
 
+[`ssh`](../apps/albedo/src/albedo/workspace/ssh.gleam) caches each host's probe
+answer: a ready host for a minute and a failure for five seconds, so repeated
+reads of an unreachable host do not each wait on ssh. `ssh.ready` answers that
+cached failure. A relay to another daemon, which a move, its finish, and letter
+forwarding open, connects through `ssh.reach` instead: a cached failure starts a
+new probe, so an action taken after the host came back is not refused on an
+answer from before.
+
 `location.label` and `location.to_json` show a remote host's alias, with `user@`
 only when it differs from the user ssh config picks for it. The SDK formats
 without reading anything: the caller passes that lookup. `locations.label` and

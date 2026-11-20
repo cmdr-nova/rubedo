@@ -119,7 +119,7 @@ pub fn connect(
 ) -> Result(Relay, Trouble) {
   waiting("connecting to " <> host <> " over ssh")
   use found <- result.try(
-    ssh.ready(ssh_target, ssh_ms)
+    ssh.reach(ssh_target, ssh_ms)
     |> result.map_error(fn(failure) {
       case failure {
         hosts.Unsupported(_) ->

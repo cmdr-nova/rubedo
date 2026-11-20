@@ -73,6 +73,20 @@ pub fn ready(target: String, wait_ms: Int) -> Result(Host, Failure) {
   }
 }
 
+/// The host for a connection about to be made: a recent ready answer, or
+/// what a probe started (or joined) now finds. Unlike `ready`, a failure
+/// cached in the last few seconds is not answered again: a move or a finish
+/// that connects now must not be refused for a host that came back since.
+pub fn reach(target: String, wait_ms: Int) -> Result(Host, Failure) {
+  case
+    actor_call.try_call(server(), wait_ms, Reach(target, _))
+    |> result.replace_error(Nil)
+  {
+    Ok(answer) -> decoded(answer)
+    Error(Nil) -> Error(Warming)
+  }
+}
+
 /// Bring an original snapshot into the daemon's archive before the old
 /// remote run directory is removed. The helper verifies its digest on disk.
 pub fn fetch_snapshot(
@@ -354,6 +368,8 @@ const call_ms = 5000
 
 type Message {
   Probe(target: String, reply: Subject(String))
+  /// As `Probe`, but a cached failure is probed again.
+  Reach(target: String, reply: Subject(String))
   Peek(target: String, reply: Subject(Result(String, Nil)))
   Observe(target: String, refresh: Bool, reply: Subject(Result(String, Bool)))
   Step(target: String, reply: Subject(String))
@@ -438,6 +454,18 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           process.send(reply, answer)
           actor.continue(state)
         }
+        Error(Nil) -> actor.continue(start(state, target, Some(reply)))
+      }
+    Reach(target, reply) ->
+      case fresh(state, target) {
+        Ok(answer) ->
+          case is_ready(answer) {
+            True -> {
+              process.send(reply, answer)
+              actor.continue(state)
+            }
+            False -> actor.continue(start(state, target, Some(reply)))
+          }
         Error(Nil) -> actor.continue(start(state, target, Some(reply)))
       }
     Peek(target, reply) ->
@@ -537,11 +565,15 @@ fn start(
 }
 
 fn ttl(answer: String) -> Int {
-  let state = json.parse(answer, decode.at(["state"], decode.string))
-  case state {
-    Ok("ready") -> ready_ms
-    _ -> failed_ms
+  case is_ready(answer) {
+    True -> ready_ms
+    False -> failed_ms
   }
+}
+
+/// Whether a probe's answer found the host ready.
+fn is_ready(answer: String) -> Bool {
+  json.parse(answer, decode.at(["state"], decode.string)) == Ok("ready")
 }
 
 /// The probe's answer is its last line. A step line before it is passed on

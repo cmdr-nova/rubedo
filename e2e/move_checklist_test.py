@@ -376,7 +376,8 @@ class MoveChecklistTests(unittest.TestCase):
         status, accepted = self.deliver(self.app.base, hook, secret, "late-event")
         self.assertEqual(status, 202)
         self.app.idle(self.session)
-        self.assertEqual(self.finish(transfer)["state"], "active")
+        finished = self.finish(transfer)
+        self.assertEqual(finished["state"], "active", finished)
 
         target_intake = f"http://127.0.0.1:{self.target.connection['webhook_port']}"
         status, again = self.deliver(target_intake, hook, secret, "late-event")
@@ -395,6 +396,35 @@ class MoveChecklistTests(unittest.TestCase):
         status, fresh = self.deliver(target_intake, hook, secret, "new-event")
         self.assertEqual(status, 202)
         self.assertNotEqual(fresh["delivery_id"], accepted["delivery_id"])
+
+    def test_a_finish_just_after_the_target_came_back_reaches_it(self):
+        """A probe that failed seconds before finish, as one the source's
+        letter collection makes under load, must not refuse finish once the
+        target is back: finish probes again instead of answering the cached
+        failure."""
+        hook, secret = self.hook()
+        transfer, _move = self.to_checklist()
+        # Something to report, so finish connects to the target.
+        status, _ = self.deliver(self.app.base, hook, secret, "late-event")
+        self.assertEqual(status, 202)
+        self.app.idle(self.session)
+        self.down.touch()
+        with self.app.api("/hosts/vassago/probe", {}) as response:
+            observation = json.load(response)
+        observation = wait_for(
+            lambda: (host := self.host_state("vassago")) != "probing" and host,
+            15,
+            "the probe never answered",
+        )
+        self.assertEqual(observation, "unreachable")
+        self.down.unlink()
+        finished = self.finish(transfer)
+        self.assertEqual(finished["state"], "active", finished)
+
+    def host_state(self, target):
+        with self.app.api(f"/hosts?target={target}") as response:
+            [host] = json.load(response)["items"]
+        return host["state"]
 
     def test_a_checklist_left_for_later_survives_a_restart_and_finishes(self):
         self.schedule("recurring", "nightly digest", 86400, 86400)
