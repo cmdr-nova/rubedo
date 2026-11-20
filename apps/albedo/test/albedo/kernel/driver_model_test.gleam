@@ -529,13 +529,33 @@ fn stand_in() -> Int {
   pid
 }
 
+/// Whether the stand-in still runs. A killed one is a zombie until init
+/// reaps it, which `kill -0` still finds.
 fn alive(pid: Int) -> Bool {
-  os_cmd(charlist.from_string(
-    "kill -0 " <> int.to_string(pid) <> " 2>/dev/null && echo yes",
-  ))
-  |> charlist.to_string
-  |> string.trim
-  == "yes"
+  case
+    os_cmd(charlist.from_string(
+      "ps -o stat= -p " <> int.to_string(pid) <> " 2>/dev/null",
+    ))
+    |> charlist.to_string
+    |> string.trim
+  {
+    "" -> False
+    "Z" <> _ -> False
+    _ -> True
+  }
+}
+
+/// Whether the stand-in ends. The driver's kill is sent before it halts, but
+/// the OS delivers it when the process next runs, so this waits for
+/// that; eunit's limit bounds a stand-in that never ends.
+fn stops(pid: Int) -> Bool {
+  case alive(pid) {
+    False -> True
+    True -> {
+      process.sleep(10)
+      stops(pid)
+    }
+  }
 }
 
 /// Whether the driver, ending its kernel, closed its relay: the last thing
@@ -667,7 +687,7 @@ pub fn a_kernel_spinning_in_native_code_is_backgrounded_then_held_to_its_deadlin
     )
   assert ended == driver.Halt
   assert closed_relay()
-  assert !alive(pid)
+  assert stops(pid)
 }
 
 /// A kernel found busy since a restart (no hello, its process still there)
@@ -689,5 +709,5 @@ pub fn a_kernel_asleep_with_nothing_bounding_it_is_ended_at_the_idle_limit_test(
   assert closed_relay()
   assert ended_at >= limit + 10_000
   assert ended_at <= limit + 15_000
-  assert !alive(pid)
+  assert stops(pid)
 }
