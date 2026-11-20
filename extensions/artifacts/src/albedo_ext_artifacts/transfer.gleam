@@ -23,7 +23,12 @@ pub fn adapter() -> transfer.Adapter {
         Table("artifact_state", 1, artifacts),
         Table("artifact_errors", 1, artifacts),
       ],
-      [],
+      [
+        transfer.Excluded(
+          "artifact_uploads",
+          "when this daemon last saw each file uploaded; it only spares an in-flight save's files from this daemon's deletes",
+        ),
+      ],
     ),
     shifts: [Shift("artifact_errors", "id", RowId("artifact_errors"))],
     shared: ["artifact_files"],

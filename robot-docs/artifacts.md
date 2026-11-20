@@ -27,8 +27,17 @@ files, asks the host which hashes are missing, and uploads missing content.
 The [ledger](../extensions/artifacts/src/albedo_ext_artifacts/ledger.gleam) owns
 artifact metadata, versions, file manifests, content hashes, state, and recorded
 failures. `valid_path` and `valid_title` validate inputs. `save` records a
-version. The
-[RPC handler](../extensions/artifacts/src/albedo_ext_artifacts/rpc.gleam)
+version.
+
+Files are stored once by SHA-256 and shared between artifacts. A save uploads
+its files first and names them in a version afterwards, so `missing` and `put`
+mark each hash they report or store in `artifact_uploads`. `delete` removes the
+files that no version names and that no save marked in the last hour. Do not
+collect files by references alone: another session's save may be between its
+uploads and its version. An abandoned upload is removed by the first delete
+after its mark expires.
+
+The [RPC handler](../extensions/artifacts/src/albedo_ext_artifacts/rpc.gleam)
 connects kernel calls to the ledger.
 
 ## Serving and isolation

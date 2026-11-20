@@ -27,8 +27,8 @@ pub type Store =
 
 /// The tables the artifacts extension creates.
 pub const tables = [
-  "artifacts", "artifact_versions", "artifact_files", "artifact_state",
-  "artifact_errors",
+  "artifacts", "artifact_versions", "artifact_files", "artifact_uploads",
+  "artifact_state", "artifact_errors",
 ]
 
 pub type Error {
@@ -93,6 +93,12 @@ pub const state_limit = 1_048_576
 
 const kept_failures = 20
 
+/// How long a file a save uploaded, or found already stored, outlives every
+/// version that named it. A save names its files only after uploading them,
+/// so a delete in between must not collect them. An abandoned upload is
+/// collected by the first delete after this window.
+const upload_grace_ms = 3_600_000
+
 pub fn initialise(ledger: Store) -> Result(Nil, String) {
   storage.query(ledger, storage.exec(_, schema))
 }
@@ -125,6 +131,10 @@ CREATE TABLE IF NOT EXISTS artifact_files (
  hash TEXT PRIMARY KEY,
  size INTEGER NOT NULL,
  data BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artifact_uploads (
+ hash TEXT PRIMARY KEY,
+ at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS artifact_state (
  artifact TEXT PRIMARY KEY,
@@ -325,7 +335,9 @@ pub fn valid_title(title: String) -> Result(String, Error) {
   }
 }
 
-/// The hashes among `hashes` no stored file has, in the order given.
+/// The hashes among `hashes` no stored file has, in the order given. The
+/// stored ones are marked uploaded now, so a delete keeps them for the save
+/// that will name them.
 pub fn missing(
   store: Store,
   hashes: List(String),
@@ -338,15 +350,24 @@ pub fn missing(
     list.length(hashes) > file_count_limit,
     Error(Invalid("a version holds at most 2000 files")),
   )
+  let now = albedo_clock.system_ms()
   use stored <- result.try(
-    storage.snapshot(store, fn(db) {
-      list.try_map(hashes |> list.unique, fn(hash) {
-        storage.rows(
-          db,
-          "SELECT hash FROM artifact_files WHERE hash=?",
-          [sqlight.text(hash)],
-          decode.field(0, decode.string, decode.success),
-        )
+    storage.query(store, fn(db) {
+      storage.transaction(db, fn() {
+        list.try_map(hashes |> list.unique, fn(hash) {
+          use found <- result.try(storage.rows(
+            db,
+            "SELECT hash FROM artifact_files WHERE hash=?",
+            [sqlight.text(hash)],
+            decode.field(0, decode.string, decode.success),
+          ))
+          // The caller will name these without uploading them.
+          use _ <- result.map(case found {
+            [] -> Ok(Nil)
+            _ -> mark_upload(db, hash, now)
+          })
+          found
+        })
       })
     })
     |> storage_error,
@@ -355,7 +376,20 @@ pub fn missing(
   Ok(list.filter(hashes, fn(hash) { !list.contains(stored, hash) }))
 }
 
-/// Stores one file's bytes under their hash; storing them again is a no-op.
+fn mark_upload(
+  db: sqlight.Connection,
+  hash: String,
+  now: Int,
+) -> Result(Nil, String) {
+  storage.run(
+    db,
+    "INSERT INTO artifact_uploads(hash,at) VALUES(?,?) ON CONFLICT(hash) DO UPDATE SET at=excluded.at",
+    [sqlight.text(hash), sqlight.int(now)],
+  )
+}
+
+/// Stores one file's bytes under their hash and marks them uploaded now;
+/// storing them again only renews the mark.
 pub fn put(
   store: Store,
   expected: String,
@@ -371,11 +405,16 @@ pub fn put(
     Error(Invalid("the file's bytes do not match its hash")),
   )
   storage.query(store, fn(db) {
-    storage.run(
-      db,
-      "INSERT OR IGNORE INTO artifact_files(hash,size,data) VALUES(?,?,?)",
-      [sqlight.text(expected), sqlight.int(size), sqlight.blob(data)],
-    )
+    storage.transaction(db, fn() {
+      use _ <- result.try(
+        storage.run(
+          db,
+          "INSERT OR IGNORE INTO artifact_files(hash,size,data) VALUES(?,?,?)",
+          [sqlight.text(expected), sqlight.int(size), sqlight.blob(data)],
+        ),
+      )
+      mark_upload(db, expected, albedo_clock.system_ms())
+    })
   })
   |> storage_error
 }
@@ -830,9 +869,10 @@ pub fn failures(store: Store, id: String) -> Result(List(Failure), Error) {
 }
 
 /// Removes an artifact, its versions, state and failures, and every file no
-/// other version still names.
+/// other version still names and no save uploaded within `upload_grace_ms`.
 pub fn delete(store: Store, id: String) -> Result(Nil, Error) {
   use _ <- result.try(get(store, id))
+  let cutoff = albedo_clock.system_ms() - upload_grace_ms
   storage.query(store, fn(db) {
     storage.transaction(db, fn() {
       use _ <- result.try(
@@ -846,9 +886,14 @@ pub fn delete(store: Store, id: String) -> Result(Nil, Error) {
           fn(sql) { storage.run(db, sql, [sqlight.text(id)]) },
         ),
       )
+      use _ <- result.try(
+        storage.run(db, "DELETE FROM artifact_uploads WHERE at<=?", [
+          sqlight.int(cutoff),
+        ]),
+      )
       storage.run(
         db,
-        "DELETE FROM artifact_files WHERE hash NOT IN (SELECT json_extract(m.value,'$.hash') FROM artifact_versions v, json_each(v.manifest) m)",
+        "DELETE FROM artifact_files WHERE hash NOT IN (SELECT json_extract(m.value,'$.hash') FROM artifact_versions v, json_each(v.manifest) m) AND hash NOT IN (SELECT hash FROM artifact_uploads)",
         [],
       )
     })
