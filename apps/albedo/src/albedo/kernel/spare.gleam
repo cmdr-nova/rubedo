@@ -762,7 +762,14 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
           case
             zygote_ready(selector, albedo_clock.monotonic_ms() + startup_ms)
           {
-            Ok(Nil) -> zygote_loop(owner, watch, port, path)
+            Ok(Nil) ->
+              zygote_loop(
+                owner,
+                watch,
+                port,
+                path,
+                albedo_clock.delay_ms(zygote_idle_ms),
+              )
             Error(reason) -> native.log(ZygoteFailed(reason))
           }
           native.close(port)
@@ -800,27 +807,43 @@ type Zygote {
   OwnerGone
 }
 
-/// It exits once a minute passes with no fork asked of it. The next spare
+/// Serve fork requests for the zygote on `port`, listening at `path`, until
+/// `idle_ms` pass without one, the port closes, or `owner` exits; the
+/// daemon's zygote waits a minute. A test runs it over a port of its own.
+pub fn serve_zygote(owner: Pid, port: Port, path: String, idle_ms: Int) -> Nil {
+  zygote_loop(owner, process.monitor(owner), port, path, idle_ms)
+}
+
+/// The path the zygote served by `holder` listens at, as a fork asks for it.
+pub fn zygote_path_of(holder: Pid) -> Option(String) {
+  zygote_ask(holder, AnyAsker)
+}
+
+/// It exits once `idle_ms` pass with no fork asked of it. The next spare
 /// starts another.
-fn zygote_loop(owner: Pid, watch: Monitor, port: Port, path: String) -> Nil {
+fn zygote_loop(
+  owner: Pid,
+  watch: Monitor,
+  port: Port,
+  path: String,
+  idle_ms: Int,
+) -> Nil {
   let selector =
     process.new_selector()
     |> process.select_map(zygote_calls(process.self()), Path)
     |> process.select_specific_monitor(watch, fn(_) { OwnerGone })
     |> native.select(native.port_to_dynamic(port), PortEvent)
-  case
-    process.selector_receive(selector, albedo_clock.delay_ms(zygote_idle_ms))
-  {
+  case process.selector_receive(selector, idle_ms) {
     Ok(Path(PathRequest(reply, asker))) -> {
       process.send(reply, case asker {
         AnyAsker -> Some(path)
         OwnerAsker(asking) if asking == owner -> Some(path)
         OwnerAsker(_) -> None
       })
-      zygote_loop(owner, watch, port, path)
+      zygote_loop(owner, watch, port, path, idle_ms)
     }
     Ok(PortEvent(native.Closed)) | Ok(OwnerGone) | Error(Nil) -> Nil
-    Ok(PortEvent(_)) -> zygote_loop(owner, watch, port, path)
+    Ok(PortEvent(_)) -> zygote_loop(owner, watch, port, path, idle_ms)
   }
 }
 

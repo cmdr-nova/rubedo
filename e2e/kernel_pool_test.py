@@ -31,7 +31,7 @@ from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, zygote=None, scale=None):
+    def boot(self, *, spares=1, zygote=None):
         self.cells = []
 
         def script(request):
@@ -54,8 +54,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 app.env["ALBEDO_KERNEL_BUDGET_MB"] = "0"
             if zygote is not None:
                 app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
-            if scale is not None:
-                app.env["ALBEDO_TEST_TIME_SCALE"] = scale
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
@@ -294,17 +292,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         parents = {self.zygote_of(pid) for pid in spares}
         self.assertEqual(len(parents), 1, parents)
         self.assertNotIn(None, parents, "a spare was started without the zygote")
-
-    # exclusive: boots with the zygote on and a scaled clock
-    @exclusive
-    def test_zygote_exits_after_a_scaled_idle_minute(self):
-        # At scale 6 its minute without a fork is 10 s; unscaled it would
-        # outlive the 40 s wait.
-        self.boot(zygote="1", scale="6")
-        [spare] = self.ready()
-        zygote = self.zygote_of(spare)
-        self.assertIsNotNone(zygote, "the spare was not forked by a zygote")
-        wait_until(lambda: not alive(zygote), 40, "the idle zygote outlived its minute")
 
     # exclusive: boots with the zygote on
     @exclusive
