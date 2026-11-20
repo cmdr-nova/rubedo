@@ -10,57 +10,92 @@ from harness import Albedo, Provider, Reply, exclusive, text
 from stream_replay_test import restart_actor
 
 
-def tool_events(calls, ready, release, *, chunk_size=7, complete=True):
+def tool_events(
+    protocol,
+    calls,
+    ready,
+    release,
+    *,
+    chunk_size=7,
+    complete=True,
+):
     """Pause the actual provider after argument fragments, before execution."""
     arguments = {index: json.dumps({"code": code}) for index, _, code in calls}
-    yield {"type": "response.created", "response": {"id": "progress-response"}}
-    for index, identity, _ in calls:
-        yield {
-            "type": "response.output_item.added",
-            "output_index": index,
-            "item": {
-                "id": f"item-{index}",
-                "type": "function_call",
-                "call_id": identity,
-                "name": "python",
-            },
-        }
+    if protocol == "responses":
+        yield {"type": "response.created", "response": {"id": "progress-response"}}
+        for index, identity, _ in calls:
+            yield {
+                "type": "response.output_item.added",
+                "output_index": index,
+                "item": {
+                    "id": f"item-{index}",
+                    "type": "function_call",
+                    "call_id": identity,
+                    "name": "python",
+                },
+            }
     for offset in range(0, max(map(len, arguments.values())), chunk_size):
         for index, identity, _ in calls:
             fragment = arguments[index][offset : offset + chunk_size]
-            if fragment:
+            if not fragment:
+                continue
+            if protocol == "responses":
                 yield {
                     "type": "response.function_call_arguments.delta",
                     "output_index": index,
                     "delta": fragment,
+                }
+            else:
+                call = {"index": index, "function": {"arguments": fragment}}
+                if offset == 0:
+                    call.update(
+                        id=identity,
+                        type="function",
+                        function={"name": "python", "arguments": fragment},
+                    )
+                yield {
+                    "id": "progress-response",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"tool_calls": [call]},
+                            "finish_reason": None,
+                        }
+                    ],
                 }
     ready.set()
     if not release.wait(30):
         raise AssertionError("test did not release the provider")
     if not complete:
         raise ConnectionResetError("scripted provider stream ended before completion")
-    output = [
-        {"id": f"gap-{index}", "type": "reasoning", "summary": []}
-        for index in range(max(arguments) + 1)
-    ]
-    for index, identity, _ in calls:
-        output[index] = {
-            "id": f"item-{index}",
-            "type": "function_call",
-            "call_id": identity,
-            "name": "python",
-            "arguments": arguments[index],
-            "status": "completed",
+    if protocol == "responses":
+        output = [
+            {"id": f"gap-{index}", "type": "reasoning", "summary": []}
+            for index in range(max(arguments) + 1)
+        ]
+        for index, identity, _ in calls:
+            output[index] = {
+                "id": f"item-{index}",
+                "type": "function_call",
+                "call_id": identity,
+                "name": "python",
+                "arguments": arguments[index],
+                "status": "completed",
+            }
+        yield {
+            "type": "response.completed",
+            "response": {
+                "id": "progress-response",
+                "status": "completed",
+                "output": output,
+                "usage": {"input_tokens": 10, "output_tokens": 20},
+            },
         }
-    yield {
-        "type": "response.completed",
-        "response": {
+    else:
+        yield {
             "id": "progress-response",
-            "status": "completed",
-            "output": output,
-            "usage": {"input_tokens": 10, "output_tokens": 20},
-        },
-    }
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+        }
 
 
 def current_progress(app, session, predicate):
@@ -80,7 +115,7 @@ class ToolProgressTests(unittest.TestCase):
         self.addCleanup(release.set)
         reply = Reply(
             "python",
-            events=tool_events(calls, ready, release, **options),
+            events=tool_events("responses", calls, ready, release, **options),
         )
         return reply, ready, release
 
