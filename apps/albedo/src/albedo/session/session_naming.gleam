@@ -216,13 +216,13 @@ pub fn maybe_start(
     None, turn.Chat -> Some(submission.display)
     _, _ -> None
   }
-  case human {
-    None -> state
-    Some(raw) ->
-      case claim(state), string.trim(raw), state.title_job {
-        Ok(True), text, None if text != "" ->
+  case option.map(human, string.trim) {
+    None | Some("") -> state
+    Some(text) ->
+      case claim(state, state.title_job == None) {
+        Ok(True) ->
           start_job(state, Some(order), Some(scalars.take(text, 2000)), on_done)
-        _, _, _ -> state
+        _ -> state
       }
   }
 }
@@ -327,11 +327,15 @@ pub fn finish(
   }
 }
 
-fn claim(state: State(m)) -> Result(Bool, String) {
+/// The first human message claims the session's one initial attempt. It is
+/// left pending (2) only when it starts one: an unnamed root session with no
+/// title job running. Otherwise the attempt is settled (1) at once, so a
+/// reload never resumes a title nobody started.
+fn claim(state: State(m), idle: Bool) -> Result(Bool, String) {
   store.query(runtime.ledger(state.host), store.rows(
     _,
-    "UPDATE sessions SET auto_title_attempted=2 WHERE id=? AND auto_title_attempted=0 RETURNING COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id)",
-    [sqlight.text(state.info.id)],
+    "UPDATE sessions SET auto_title_attempted=CASE WHEN ?2 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id) THEN 2 ELSE 1 END WHERE id=?1 AND auto_title_attempted=0 RETURNING auto_title_attempted=2",
+    [sqlight.text(state.info.id), sqlight.bool(idle)],
     decode.field(0, sqlight.decode_bool(), decode.success),
   ))
   |> result.map(fn(rows) { rows == [True] })

@@ -137,11 +137,13 @@ One title worker runs per session through
 Newer naming intent, including no-op names and model/profile switches,
 supersedes pending results. The generation is actor-local;
 `auto_title_attempted` is set to `2` when the first accepted human message
-claims an initial attempt and `1` when it settles or a user stop cancels it. On
-reload, `resume_initial` retries only sessions left at `2` (never forks, rewound
-archives, or settled attempts). Closing the session cancels its title worker.
-Stop cancels an initial title only within the captured input boundary. See
-[commands](commands.md).
+claims an initial attempt and `1` when it settles or a user stop cancels it. A
+first human message that starts no attempt, because the session is already named
+or a title job is running, sets it to `1` at once. A message with no text claims
+nothing. On reload, `resume_initial` retries only sessions left at `2` (never
+forks, rewound archives, or settled attempts). Closing the session cancels its
+title worker. Stop cancels an initial title only within the captured input
+boundary. See [commands](commands.md).
 
 ## Related pages
 

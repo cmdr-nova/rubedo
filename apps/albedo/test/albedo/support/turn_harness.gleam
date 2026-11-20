@@ -55,6 +55,8 @@ pub opaque type ScriptMessage {
   Next(request: types.Request, reply: Subject(Option(Reply)))
   Push(List(Reply))
   Requests(reply: Subject(List(types.Request)))
+  NextTitle(reply: Subject(Option(Reply)))
+  PushTitles(List(Reply))
 }
 
 pub type Harness {
@@ -155,7 +157,7 @@ fn script_server(replies: List(Reply)) -> Subject(ScriptMessage) {
   process.spawn(fn() {
     let inbox = process.new_subject()
     process.send(ready, inbox)
-    serve(inbox, replies, [])
+    serve(inbox, replies, [], [])
   })
   let assert Ok(inbox) = process.receive(ready, 5000)
   inbox
@@ -165,24 +167,38 @@ fn serve(
   inbox: Subject(ScriptMessage),
   replies: List(Reply),
   requests: List(types.Request),
+  titles: List(Reply),
 ) -> Nil {
   case process.receive_forever(inbox) {
     Next(request, reply) ->
       case replies {
         [next, ..rest] -> {
           process.send(reply, Some(next))
-          serve(inbox, rest, [request, ..requests])
+          serve(inbox, rest, [request, ..requests], titles)
         }
         [] -> {
           process.send(reply, None)
-          serve(inbox, [], [request, ..requests])
+          serve(inbox, [], [request, ..requests], titles)
         }
       }
-    Push(more) -> serve(inbox, list.append(replies, more), requests)
+    Push(more) -> serve(inbox, list.append(replies, more), requests, titles)
     Requests(reply) -> {
       process.send(reply, list.reverse(requests))
-      serve(inbox, replies, requests)
+      serve(inbox, replies, requests, titles)
     }
+    NextTitle(reply) ->
+      case titles {
+        [next, ..rest] -> {
+          process.send(reply, Some(next))
+          serve(inbox, replies, requests, rest)
+        }
+        [] -> {
+          process.send(reply, None)
+          serve(inbox, replies, requests, [])
+        }
+      }
+    PushTitles(more) ->
+      serve(inbox, replies, requests, list.append(titles, more))
   }
 }
 
@@ -192,9 +208,14 @@ fn upstream(script: Subject(ScriptMessage)) -> extension.Upstream {
     protocol: types.Responses,
     stream: fn(request, on_event) {
       let reply = case is_title(request) {
-        // Title generation is its own request; answer it apart from the
-        // script, so a test scripts only its turns.
-        True -> Some(text("Harness title"))
+        // Title generation is its own request, answered from its own
+        // script, so a test scripts only its turns; with none pushed it is
+        // "Harness title".
+        True ->
+          case process.call(script, 5000, NextTitle) {
+            Some(reply) -> Some(reply)
+            None -> Some(text("Harness title"))
+          }
         False -> process.call(script, 5000, fn(reply) { Next(request, reply) })
       }
       case reply {
@@ -380,6 +401,11 @@ pub fn stop(harness: Harness) -> Nil {
 
 pub fn push(harness: Harness, replies: List(Reply)) -> Nil {
   process.send(harness.script, Push(replies))
+}
+
+/// Answer the next title requests with `replies`, in order.
+pub fn push_titles(harness: Harness, replies: List(Reply)) -> Nil {
+  process.send(harness.script, PushTitles(replies))
 }
 
 /// Every request the provider was sent, oldest first.
