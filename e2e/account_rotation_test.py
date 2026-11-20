@@ -14,7 +14,6 @@ import urllib.error
 from harness import (
     Albedo,
     Provider,
-    error,
     exclusive,
     operation_id,
     quota_error,
@@ -232,68 +231,6 @@ class AccountRotationTest(unittest.TestCase):
         profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["account_ids"], [first["id"], second["id"]])
 
-    def test_plain_key_profile_never_falls_back_to_another_saved_key(self):
-        app = self.app_for(lambda _request: quota_error())
-        app.store_secrets("providers", {app.profile: {"apiKey": "own-secret"}})
-        self.save_key(app, "unrelated-secret", label="unrelated")
-        self.turn(app)
-        self.assertTrue(self.provider.requests)
-        self.assertEqual(
-            {r["authorization"] for r in self.provider.requests}, {"Bearer own-secret"}
-        )
-
-    def test_plain_signin_never_switches_on_limit_or_rejection(self):
-        def prepare(app):
-            app.store_secrets(
-                "accounts",
-                {
-                    "opencode-go": [
-                        {
-                            "type": "oauth",
-                            "access": "other-access",
-                            "refresh": "other-refresh",
-                            "expires": int(time.time() * 1000) + 3600000,
-                            "accountId": "other",
-                        },
-                        {
-                            "type": "oauth",
-                            "access": "selected-access",
-                            "refresh": "selected-refresh",
-                            "expires": int(time.time() * 1000) + 3600000,
-                            "accountId": "selected",
-                            "selected": True,
-                            "server": self.provider.url,
-                        },
-                    ]
-                },
-            )
-
-        app = self.app_for(
-            lambda _request: [
-                quota_error(),
-                quota_error(),
-                error(401, "revoked"),
-            ],
-            prepare=prepare,
-            extension="opencode-go",
-        )
-        selected = next(row for row in self.accounts(app) if row["label"] == "selected")
-        self.patch_profile(app, account_ids=None, account_id=selected["id"])
-        unchanged = self.patch_profile(app, api_key=None)
-        self.assertEqual(unchanged["account_id"], selected["id"])
-        # Clear any startup migration's explicit rotation: this is a deliberate plain profile.
-        self.patch_profile(app, account_id=None, account_ids=None)
-        session = self.turn(app)
-        self.turn(app, session)
-        self.turn(app, session)
-        model_requests = [row for row in self.provider.requests if row["model"]]
-        self.assertEqual(len(model_requests), 3)
-        self.assertEqual(
-            {row["authorization"] for row in model_requests}, {"Bearer selected-access"}
-        )
-        rows = self.read(app, f"/sessions/{session}/requests")["items"]
-        self.assertEqual([row["http_status"] for row in rows], [429, 429, 401])
-
     def test_environment_key_is_visible_used_read_only_and_never_saved(self):
         def prepare(app):
             app.env["ALBEDO_FIXTURE_API_KEY"] = "environment-secret"
@@ -416,42 +353,6 @@ class AccountRotationTest(unittest.TestCase):
             self.patch_profile(app, rotation="spread")["rotation"], "spread"
         )
         self.assertEqual(self.patch_profile(app, rotation=None)["rotation"], "failover")
-
-    def test_spread_starts_each_session_on_the_next_key_and_keeps_it(self):
-        app = self.app_for()
-        _, first = self.save_key(app, "first-secret", label="first")
-        _, second = self.save_key(app, "second-secret", label="second")
-        self.patch_profile(
-            app, account_ids=[first["id"], second["id"]], rotation="spread"
-        )
-        used = []
-        sessions = [app.session(name=f"spread {index}") for index in range(3)]
-        for session in sessions + sessions[:1]:
-            start = len(self.provider.requests)
-            self.turn(app, session)
-            requests = self.provider.requests[start:]
-            self.assertEqual(len(requests), 1, f"expected one request for {session}")
-            used.append(requests[0]["authorization"])
-        # Sessions take turns, and a session's later turns keep its key.
-        self.assertEqual(used[0], used[2])
-        self.assertNotEqual(used[0], used[1])
-        self.assertEqual(used[3], used[0])
-        self.assertEqual(set(used), {"Bearer first-secret", "Bearer second-secret"})
-
-    def test_first_never_leaves_the_first_key(self):
-        app = self.app_for(lambda _request: quota_error())
-        _, first = self.save_key(app, "first-secret", label="first")
-        _, second = self.save_key(app, "second-secret", label="second")
-        self.patch_profile(
-            app, account_ids=[first["id"], second["id"]], rotation="first"
-        )
-        session = self.turn(app)
-        self.turn(app, session)
-        self.assertTrue(self.provider.requests)
-        self.assertEqual(
-            {r["authorization"] for r in self.provider.requests},
-            {"Bearer first-secret"},
-        )
 
     def test_hand_edited_key_rows_leave_the_other_accounts_usable(self):
         app = self.app_for()

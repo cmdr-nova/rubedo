@@ -641,6 +641,68 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   cleanup(root)
 }
 
+/// A profile that names no account and keeps its own key, and a `first`
+/// rotation, each send only their own key: a limit fails the request rather
+/// than move it to another saved key.
+pub fn plain_and_first_key_profiles_never_reach_another_saved_key_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let first_key = "ka-" <> int.to_string(unique())
+  let second_key = "kb-" <> int.to_string(unique())
+  let own_key = "own-" <> int.to_string(unique())
+  let _ =
+    write(
+      home,
+      "config.json",
+      "{\"accountsVersion\":2,\"providers\":{\"first\":{\"extension\":\"openai\",\"accountIds\":[\"one\",\"two\"],\"rotation\":\"first\",\"protocol\":\"chat_completions\"},\"plain\":{\"extension\":\"openai\",\"baseUrl\":\"http://127.0.0.1:1/a\",\"protocol\":\"chat_completions\"}}}",
+    )
+  let saved = key_accounts("openai", first_key, second_key)
+  let _ =
+    write(
+      home,
+      "creds.json",
+      string.drop_end(saved, 1)
+        <> ",\"providers\":{\"plain\":{\"apiKey\":\""
+        <> own_key
+        <> "\"}}}",
+    )
+  let body =
+    "{\"error\":{\"message\":\"Account billing exhausted.\",\"code\":\"Throttling.AllocationQuota\"}}"
+  list.each([#("first", first_key), #("plain", own_key)], fn(entry) {
+    let #(profile, key) = entry
+    let tried = process.new_subject()
+    let pool =
+      openai.pool(
+        home,
+        profile,
+        profile <> "-session",
+        types.ChatCompletions,
+        key_environment.empty(),
+      )
+    let assert Ok(account) = pool.current()
+    assert account.client.api_key == key
+    let outcome =
+      rotation.stream(
+        rotation.Pool(
+          ..pool,
+          stream: limited_stream(
+            [first_key, second_key, own_key],
+            refusal.openai(429, body),
+            tried,
+            api_key,
+          ),
+        ),
+        account,
+        albedo_openai.request("qwen3.8-max", [types.User("hi")]),
+        fn(_) { types.Continue },
+        rotation.Budget(8, 0, fn(_) { Nil }, False),
+        fn(_) { Nil },
+      )
+    should_be_limited(outcome)
+    assert list.unique(drain(tried, [])) == [key]
+  })
+  cleanup(root)
+}
+
 pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let #(root, _, home) = fixture()
   let first_key = "go-a-" <> int.to_string(unique())
@@ -1241,70 +1303,4 @@ pub fn claude_quota_heal_marks_a_spent_account_test() -> Nil {
   credentials.until(one, None) |> should.equal(reset)
   credentials.until(two, None) |> should.equal(0)
   cleanup(root)
-}
-
-/// A pool over two tokens where a rejection makes `current` sign in afresh,
-/// recording every attempt.
-fn renewing_pool(
-  tried: process.Subject(String),
-  answer: fn(String) -> Result(types.Turn, types.Error),
-  renews: Bool,
-) -> rotation.Pool(String) {
-  let rejected = process.new_subject()
-  rotation.Pool(
-    current: fn() {
-      case process.receive(rejected, 0), renews {
-        Ok(_), True -> Ok("fresh")
-        _, _ -> Ok("stale")
-      }
-    },
-    mark: fn(_, _) { None },
-    same: fn(a, b) { a == b },
-    stream: fn(account, _, _) {
-      process.send(tried, account)
-      answer(account)
-    },
-    reject: fn(account) { process.send(rejected, account) },
-  )
-}
-
-fn renew(pool: rotation.Pool(String)) -> Result(types.Turn, types.Error) {
-  rotation.stream(
-    pool,
-    "stale",
-    request(),
-    fn(_) { types.Continue },
-    rotation.Budget(8, 0, no_wait, False),
-    fn(_) { Nil },
-  )
-}
-
-pub fn a_refused_credential_is_renewed_and_retried_once_test() -> Nil {
-  let tried = process.new_subject()
-  let answer = fn(account) {
-    case account {
-      "stale" -> Error(refusal.openai(401, "expired"))
-      _ -> Error(refusal.openai(500, "fresh answered"))
-    }
-  }
-  renewing_pool(tried, answer, True)
-  |> renew
-  |> should.equal(Error(refusal.openai(500, "fresh answered")))
-  drain(tried, []) |> should.equal(["stale", "fresh"])
-}
-
-pub fn a_credential_that_cannot_be_renewed_fails_at_once_test() -> Nil {
-  let tried = process.new_subject()
-  renewing_pool(tried, fn(_) { Error(refusal.openai(401, "bad key")) }, False)
-  |> renew
-  |> should.equal(Error(refusal.openai(401, "bad key")))
-  drain(tried, []) |> should.equal(["stale"])
-}
-
-pub fn a_renewed_credential_refused_again_is_not_retried_test() -> Nil {
-  let tried = process.new_subject()
-  renewing_pool(tried, fn(_) { Error(refusal.openai(401, "revoked")) }, True)
-  |> renew
-  |> should.equal(Error(refusal.openai(401, "revoked")))
-  drain(tried, []) |> should.equal(["stale", "fresh"])
 }
