@@ -74,13 +74,10 @@ await_rebind(Kernel, Deadline) ->
 %% Trace identifies the exact worker's result without consuming the suspended
 %% runtime's mailbox. Its presence, not worker readiness, establishes this race.
 release_and_await_finished(Worker, Runtime, Release) ->
-    Process = 'gleam@erlang@process',
-    erlang:trace_pattern(
-        {Process, send, 2},
-        [{['_', {finished, '_', '_', '_'}], [], [{return_trace}]}],
-        [local]
-    ),
-    erlang:trace(Worker, true, [call, send, {tracer, self()}]),
+    %% Only the worker's send flag is traced: a call trace pattern is
+    %% VM-wide, and a parallel copy of this test turning it off would lose
+    %% this one's barrier.
+    erlang:trace(Worker, true, [send, {tracer, self()}]),
     try
         Release(),
         Message =
@@ -88,18 +85,27 @@ release_and_await_finished(Worker, Runtime, Release) ->
                 {trace, Worker, send, {_, {finished, _, _, _}} = Finished, Runtime} -> Finished
             after 15000 -> error(worker_result_not_sent)
             end,
-        %% The send trace is emitted before the send finishes. Its function
-        %% return is the barrier that the result has actually been enqueued.
-        receive
-            {trace, Worker, return_from, {Process, send, 2}, _} -> ok
-        after 15000 -> error(worker_result_send_did_not_finish)
-        end,
-        {messages, Messages} = process_info(Runtime, messages),
-        true = lists:member(Message, Messages),
-        nil
+        %% The trace may arrive before the message is enqueued. The runtime
+        %% is suspended, so once the result is in its mailbox it stays there.
+        await_queued(Runtime, Message, erlang:monotonic_time(millisecond) + 15000)
     after
-        erlang:trace(Worker, false, [call, send]),
-        erlang:trace_pattern({Process, send, 2}, false, [local])
+        erlang:trace(Worker, false, [send])
+    end.
+
+await_queued(Runtime, Message, Deadline) ->
+    {messages, Messages} = process_info(Runtime, messages),
+    case lists:member(Message, Messages) of
+        true ->
+            nil;
+        false ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    receive
+                    after 1 -> await_queued(Runtime, Message, Deadline)
+                    end;
+                false ->
+                    error(worker_result_send_did_not_finish)
+            end
     end.
 
 %% The real runtime admits a real monitored work item. Only interpreter
