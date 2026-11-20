@@ -919,9 +919,11 @@ pub type Daemon {
     upstream: fn(String, String, String) -> Result(Upstream, String),
     /// Catalog model ids for a provider extension and endpoint.
     models: fn(String, Option(String)) -> List(String),
-    /// The reasoning efforts a saved profile accepts for a model, the list
-    /// sessions check theirs against.
-    efforts: fn(String, String) -> List(types.Effort),
+    /// A reader of the reasoning efforts each saved profile accepts for a
+    /// model, the list sessions check theirs against. Each call reads the
+    /// saved profiles once; ask the reader it returns for every profile and
+    /// model of one answer.
+    efforts: fn() -> fn(String, String) -> List(types.Effort),
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.
@@ -1313,9 +1315,11 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     },
     efforts: {
       use refusal <- gate(extension, capability.Models, daemon.efforts)
-      fn(_, _) {
-        let _ = refusal()
-        []
+      fn() {
+        fn(_, _) {
+          let _ = refusal()
+          []
+        }
       }
     },
     sessions: {

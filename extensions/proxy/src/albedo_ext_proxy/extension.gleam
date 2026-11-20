@@ -17,6 +17,7 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/projection
 import albedo_sdk/python_repair
 import gleam/bytes_tree
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/http.{type Method, Get, Post}
@@ -137,9 +138,23 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
     list.reverse(usable),
     list.take(list.reverse(broken), 200),
   )
+  // One read of the saved profiles serves every entry: a listing reads
+  // nothing per profile or model, so its cost grows with what it lists.
+  let endpoints =
+    configuration.every_settings(
+      daemon.home,
+      decode.optional_field("baseUrl", "", decode.string, decode.success),
+    )
+    |> result.unwrap(dict.new())
+  let efforts = daemon.efforts()
   let ids =
     list.flat_map(profiles, fn(profile) {
-      let catalog = case endpoint(daemon, profile) {
+      let endpoint =
+        dict.get(endpoints, profile.name)
+        |> result.try(fn(found) { found })
+        |> result.unwrap("")
+        |> extension.clean_endpoint
+      let catalog = case endpoint {
         option.None -> daemon.models(profile.extension, option.None)
         option.Some(_) -> []
       }
@@ -147,7 +162,7 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
         [] -> [profile.model]
         models -> models
       }
-      |> list.map(entry(daemon, profile, _))
+      |> list.map(entry(efforts, profile, _))
     })
   let fields = [
     #("object", json.string("list")),
@@ -187,14 +202,14 @@ fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
     configuration.named(daemon.home, name)
     |> result.replace_error("unknown model " <> id),
   )
-  entry(daemon, profile, case model {
+  entry(daemon.efforts(), profile, case model {
     "" -> profile.model
     model -> model
   })
 }
 
 fn entry(
-  daemon: extension.Daemon,
+  efforts: fn(String, String) -> List(types.Effort),
   profile: configuration.Provider,
   model: String,
 ) -> Json {
@@ -205,24 +220,11 @@ fn entry(
     #("owned_by", json.string(profile.extension)),
     #(
       "efforts",
-      json.array(daemon.efforts(profile.name, model), fn(effort) {
+      json.array(efforts(profile.name, model), fn(effort) {
         json.string(types.effort_name(effort))
       }),
     ),
   ])
-}
-
-fn endpoint(
-  daemon: extension.Daemon,
-  profile: configuration.Provider,
-) -> option.Option(String) {
-  configuration.settings(
-    daemon.home,
-    profile.name,
-    decode.optional_field("baseUrl", "", decode.string, decode.success),
-  )
-  |> result.unwrap("")
-  |> extension.clean_endpoint
 }
 
 fn complete(
@@ -256,7 +258,7 @@ fn complete(
     use _ <- result.try(chat.check_effort(
       model,
       completion.request.options.effort,
-      daemon.efforts(profile.name, model),
+      daemon.efforts()(profile.name, model),
     ))
     use upstream <- result.try(daemon.upstream(
       profile.name,

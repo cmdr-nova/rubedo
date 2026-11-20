@@ -2433,25 +2433,63 @@ pub fn profile_efforts(
   provider: String,
   model: String,
 ) -> List(types.Effort) {
-  case profile_effort_override(runtime, home, profile, model) {
-    Some(efforts) -> efforts
-    None -> {
-      let endpoint =
-        configuration.settings(home, profile, {
-          use url <- decode.optional_field("baseUrl", "", decode.string)
-          decode.success(url)
-        })
-        |> result.unwrap("")
-        |> extension.clean_endpoint
-      model_efforts(runtime, provider, model, endpoint)
+  let endpoint =
+    configuration.settings(home, profile, decode.dynamic)
+    |> result.map(saved_endpoint)
+    |> result.unwrap("")
+  efforts_for(runtime, home, profile, provider, endpoint, model)
+}
+
+/// A reader of the efforts each saved profile accepts for a model, over one
+/// read of the saved profiles. A listing of every profile's models asks it
+/// once per model, so it must not read the settings again.
+pub fn profile_efforts_reader(
+  runtime: Runtime,
+  home: String,
+) -> fn(String, String) -> List(types.Effort) {
+  let saved =
+    configuration.every_settings(home, decode.dynamic)
+    |> result.unwrap(dict.new())
+  fn(profile, model) {
+    let #(provider, endpoint) = case dict.get(saved, profile) {
+      Ok(Ok(settings)) -> #(saved_extension(settings), saved_endpoint(settings))
+      _ -> #(configuration.default_extension(), "")
     }
+    efforts_for(runtime, home, profile, provider, endpoint, model)
   }
 }
 
-fn profile_extension(home: String, profile: String) -> String {
-  configuration.settings(
-    home,
-    profile,
+fn efforts_for(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  endpoint: String,
+  model: String,
+) -> List(types.Effort) {
+  case effort_override(runtime, home, profile, provider, model) {
+    Some(efforts) -> efforts
+    None ->
+      model_efforts(
+        runtime,
+        provider,
+        model,
+        extension.clean_endpoint(endpoint),
+      )
+  }
+}
+
+fn saved_endpoint(settings: decode.Dynamic) -> String {
+  decode.run(
+    settings,
+    decode.optional_field("baseUrl", "", decode.string, decode.success),
+  )
+  |> result.unwrap("")
+}
+
+fn saved_extension(settings: decode.Dynamic) -> String {
+  decode.run(
+    settings,
     decode.optional_field(
       "extension",
       configuration.default_extension(),
@@ -2459,6 +2497,12 @@ fn profile_extension(home: String, profile: String) -> String {
       decode.success,
     ),
   )
+  |> result.unwrap(configuration.default_extension())
+}
+
+fn profile_extension(home: String, profile: String) -> String {
+  configuration.settings(home, profile, decode.dynamic)
+  |> result.map(saved_extension)
   |> result.unwrap(configuration.default_extension())
 }
 
@@ -2471,9 +2515,25 @@ pub fn profile_effort_override(
   provider: String,
   model: String,
 ) -> option.Option(List(types.Effort)) {
+  effort_override(
+    runtime,
+    home,
+    provider,
+    profile_extension(home, provider),
+    model,
+  )
+}
+
+fn effort_override(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+) -> option.Option(List(types.Effort)) {
   installed(runtime)
-  |> extension.profile_model(profile_extension(home, provider))
-  |> option.then(fn(rules) { rules.efforts(home, provider, model) })
+  |> extension.profile_model(provider)
+  |> option.then(fn(rules) { rules.efforts(home, profile, model) })
 }
 
 /// Why saved reasoning intent cannot be resolved.

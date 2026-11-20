@@ -20,7 +20,11 @@ custom endpoint lists its saved model. Other profiles use the provider catalog
 when available and otherwise list the saved model. The response can include a
 nonstandard `errors` field for unusable profiles. Each entry carries a
 nonstandard `efforts` field: the reasoning efforts its model takes, the list a
-chat request's effort is checked against, empty for a model that takes none.
+chat request's effort is checked against, empty for a model that takes none. The
+listing reads the saved profiles once, through one `Daemon.efforts` reader and
+one `every_settings` read, so its cost grows with the entries it lists. Do not
+read a profile's settings per entry: on a daemon with hundreds of profiles that
+made the listing quadratic and slower than a client's timeout.
 
 `GET /extensions/proxy/v1/models/{id}` returns the same entry for one
 `<profile>/<model>` id, such as `claude/claude-haiku-5-5`; the slash may be sent

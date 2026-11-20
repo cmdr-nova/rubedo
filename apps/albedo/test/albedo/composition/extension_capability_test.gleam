@@ -277,7 +277,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     inbox.extension_inbox(),
     fn(_, _, _) { Error("host upstream") },
     fn(_, _) { [] },
-    fn(_, _) { [] },
+    fn() { fn(_, _) { [] } },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },

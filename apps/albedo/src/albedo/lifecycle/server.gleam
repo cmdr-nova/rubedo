@@ -38,7 +38,6 @@ import albedo/session/command_state
 import albedo/session/inbox
 import albedo/session/registry.{type Config, type Message, Config, Shutdown}
 import albedo/session/session_control
-import albedo/session/session_provider
 import albedo/settings/settings
 import albedo/storage/active_output_store
 import albedo/transfer/moves
@@ -768,9 +767,7 @@ fn daemon(
       |> result.map_error(runtime.upstream_error_text)
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
-    fn(profile, model) {
-      session_provider.model_efforts(host, config.home, profile, model)
-    },
+    fn() { runtime.profile_efforts_reader(host, config.home) },
     fn() { registry.list(registry) |> result.unwrap([]) },
     fn() { runtime.global(host) |> result.map(extension.searches) },
     bus.invalidate,

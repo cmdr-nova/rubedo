@@ -948,9 +948,9 @@ same type:
   `post_in` answer `input.Failed` with that text, and `intake_port` answers
   `Error(Nil)`, as it does while the listener is down. The job book's reads
   answer `Unavailable` with that text.
-- `Daemon.models`, `Daemon.efforts`, `Daemon.sessions`, and the selection's
-  `raised_caps` answer an empty list, and both `session_allows` and
-  `enabled_by_default` answer `False`. `invalidate` and `tell_refused` do
+- `Daemon.models`, the reader `Daemon.efforts` returns, `Daemon.sessions`, and
+  the selection's `raised_caps` answer an empty list, and both `session_allows`
+  and `enabled_by_default` answer `False`. `invalidate` and `tell_refused` do
   nothing. `hook_gone` answers the refusal text as its description, and
   `intake_url` answers `None`.
 - The two provider lists on `host.Context` have no failing path, so a denied
