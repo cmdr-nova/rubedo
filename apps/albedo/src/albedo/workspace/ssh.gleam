@@ -67,7 +67,37 @@ pub const boot_wait_ms = 610_000
 
 /// The host, probed now unless a recent answer is cached.
 pub fn ready(target: String, wait_ms: Int) -> Result(Host, Failure) {
-  case probe(target, wait_ms) {
+  ready_in(Cache(server()), target, wait_ms)
+}
+
+/// The probe cache a daemon shares, or one a test starts with its own
+/// prober.
+pub opaque type Cache {
+  Cache(Subject(Message))
+}
+
+/// Probes `target`, telling `step` what it is doing past connecting, and
+/// answers the probe's JSON line. The daemon's runs `albedo_ssh.py probe`.
+pub type Prober =
+  fn(String, fn(String) -> Nil) -> String
+
+/// A cache of its own, probing with `prober`, for a test to drive.
+pub fn start_cache(prober: Prober) -> Cache {
+  let assert Ok(actor.Started(data:, ..)) = cache_actor(prober) |> actor.start
+  Cache(data)
+}
+
+/// `ready` on `cache`.
+pub fn ready_in(
+  cache: Cache,
+  target: String,
+  wait_ms: Int,
+) -> Result(Host, Failure) {
+  let Cache(subject) = cache
+  case
+    actor_call.try_call(subject, wait_ms, Probe(target, _))
+    |> result.replace_error(Nil)
+  {
     Ok(answer) -> decoded(answer)
     Error(Nil) -> Error(Warming)
   }
@@ -78,8 +108,18 @@ pub fn ready(target: String, wait_ms: Int) -> Result(Host, Failure) {
 /// cached in the last few seconds is not answered again: a move or a finish
 /// that connects now must not be refused for a host that came back since.
 pub fn reach(target: String, wait_ms: Int) -> Result(Host, Failure) {
+  reach_in(Cache(server()), target, wait_ms)
+}
+
+/// `reach` on `cache`.
+pub fn reach_in(
+  cache: Cache,
+  target: String,
+  wait_ms: Int,
+) -> Result(Host, Failure) {
+  let Cache(subject) = cache
   case
-    actor_call.try_call(server(), wait_ms, Reach(target, _))
+    actor_call.try_call(subject, wait_ms, Reach(target, _))
     |> result.replace_error(Nil)
   {
     Ok(answer) -> decoded(answer)
@@ -102,7 +142,13 @@ pub fn fetch_snapshot(
 /// The host as a recent probe found it, without waiting: a stale or missing
 /// answer starts a probe in the background and reads as still warming.
 pub fn known(target: String) -> Result(Host, Failure) {
-  case peek(target) {
+  known_in(Cache(server()), target)
+}
+
+/// `known` on `cache`.
+pub fn known_in(cache: Cache, target: String) -> Result(Host, Failure) {
+  let Cache(subject) = cache
+  case process.call(subject, call_ms, Peek(target, _)) {
     Ok(answer) -> decoded(answer)
     Error(Nil) -> Error(Warming)
   }
@@ -386,20 +432,8 @@ type State {
     running: Dict(String, List(Subject(String))),
     /// What each running probe is doing past connecting.
     steps: Dict(String, String),
+    prober: Prober,
   )
-}
-
-/// A fresh answer, or the one a probe started (or joined) now gives within
-/// `wait_ms`. `Error(Nil)` means it is still warming.
-fn probe(target: String, wait_ms: Int) -> Result(String, Nil) {
-  actor_call.try_call(server(), wait_ms, Probe(target, _))
-  |> result.replace_error(Nil)
-}
-
-/// The cached answer, without waiting: a stale or missing one starts a probe
-/// and reads as still warming.
-fn peek(target: String) -> Result(String, Nil) {
-  process.call(server(), call_ms, Peek(target, _))
 }
 
 /// Cached facts and whether a probe is running. Only an explicit refresh
@@ -426,16 +460,7 @@ fn server() -> Subject(Message) {
   case process.named(name) {
     Ok(_) -> Nil
     Error(Nil) -> {
-      let started =
-        actor.new_with_initialiser(5000, fn(self) {
-          State(self, dict.new(), dict.new(), dict.new())
-          |> actor.initialised
-          |> actor.returning(self)
-          |> Ok
-        })
-        |> actor.on_message(handle)
-        |> actor.named(name)
-        |> actor.start
+      let started = cache_actor(run) |> actor.named(name) |> actor.start
       // A losing start finds the name taken; the winner serves.
       case started {
         Ok(actor.Started(pid:, ..)) -> process.unlink(pid)
@@ -444,6 +469,18 @@ fn server() -> Subject(Message) {
     }
   }
   process.named_subject(name)
+}
+
+fn cache_actor(
+  prober: Prober,
+) -> actor.Builder(State, Message, Subject(Message)) {
+  actor.new_with_initialiser(5000, fn(self) {
+    State(self, dict.new(), dict.new(), dict.new(), prober)
+    |> actor.initialised
+    |> actor.returning(self)
+    |> Ok
+  })
+  |> actor.on_message(handle)
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
@@ -556,8 +593,10 @@ fn start(
       )
     Error(Nil) -> {
       let server = state.self
+      let prober = state.prober
       process.spawn_unlinked(fn() {
-        process.send(server, Probed(target, run(target, server)))
+        let step = fn(step) { process.send(server, Stepped(target, step)) }
+        process.send(server, Probed(target, prober(target, step)))
       })
       State(..state, running: dict.insert(state.running, target, waiters))
     }
@@ -578,10 +617,10 @@ fn is_ready(answer: String) -> Bool {
 
 /// The probe's answer is its last line. A step line before it is passed on
 /// to the cache as it arrives.
-fn run(target: String, server: Subject(Message)) -> String {
+fn run(target: String, step: fn(String) -> Nil) -> String {
   let stepped = fn(line) {
     case json.parse(line, decode.at(["step"], decode.string)) {
-      Ok(step) -> process.send(server, Stepped(target, step))
+      Ok(name) -> step(name)
       Error(_) -> Nil
     }
   }

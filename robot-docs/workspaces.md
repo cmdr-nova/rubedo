@@ -30,7 +30,9 @@ reads of an unreachable host do not each wait on ssh. `ssh.ready` answers that
 cached failure. A relay to another daemon, which a move, its finish, and letter
 forwarding open, connects through `ssh.reach` instead: a cached failure starts a
 new probe, so an action taken after the host came back is not refused on an
-answer from before.
+answer from before. The daemon's cache probes through `albedo_ssh.py`;
+`ssh.start_cache` takes another prober, so a test drives the cache's rules
+without ssh.
 
 `location.label` and `location.to_json` show a remote host's alias, with `user@`
 only when it differs from the user ssh config picks for it. The SDK formats
