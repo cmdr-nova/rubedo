@@ -17,6 +17,7 @@ import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/charlist
 import gleam/int
 import gleam/list
 import gleam/option.{None}
@@ -28,8 +29,18 @@ pub type Daemon {
 
 /// A daemon with core's tables and no extensions, in a fresh home.
 pub fn start() -> Daemon {
+  // Export, staging and settling sync every segment file; memory-backed
+  // storage keeps that from dominating a property's budget.
+  let root = case is_dir("/dev/shm") {
+    True -> "/dev/shm"
+    False -> "/tmp"
+  }
   let home =
-    "/tmp/albedo-transfer-pair-" <> int.to_string(unique_integer([positive()]))
+    root
+    <> "/albedo-transfer-pair-"
+    <> charlist.to_string(os_getpid())
+    <> "-"
+    <> int.to_string(unique_integer([positive()]))
   let _ = ensure_path(home <> "/")
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)
@@ -147,8 +158,14 @@ fn positive() -> atom.Atom {
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(atom.Atom)) -> Int
 
+@external(erlang, "filelib", "is_dir")
+fn is_dir(path: String) -> Bool
+
 @external(erlang, "filelib", "ensure_path")
 fn ensure_path(path: String) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn delete_tree(path: String) -> Dynamic
+
+@external(erlang, "os", "getpid")
+fn os_getpid() -> charlist.Charlist
