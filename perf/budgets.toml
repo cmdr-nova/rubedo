@@ -273,10 +273,19 @@ floor = 20_000
 # warm-up: WAL frames, logs, state files (writes_shim.c). Checkpoint copies
 # into the database are left out because their timing varies. 275,866 to
 # 275,869 B in every run of three batches (L, M, N); 181,312 to 181,314
-# after session_prompts (P).
+# after session_prompts (P). CI's main-push records then step to 190,655 B
+# (the typed sizing and receipt batch before 31aed0fa2, which stores
+# measured sizes per turn) and to 199,729 B (35f7c4a4e, whose trigram index
+# is written with each turn's text). From 199,719 B on main since, single
+# runs read 198,895 to 200,650 B, the spread a CI job's own environment
+# gives every run in it: bcc776335 read 200,646 to 200,650 B, and the
+# test-only commit after it 199,719 B. The 200,000 B ceiling set at 181 KB
+# had 0.1% left and failed bcc776335 on that spread alone, so the ceiling
+# keeps the 10% margin it was set with; the baseline comparison (floor
+# 2,000 B) still catches a step like either of those.
 [metrics.disk_appended_per_turn]
 kind = "disk"
-ceiling = 200_000
+ceiling = 220_000
 floor = 2_000
 
 # One scaled hour of idle: 0 / 0 / 0 / 147 KB medians, single runs 0 to 180 KB,
