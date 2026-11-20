@@ -4,14 +4,15 @@
 //// synthetic credentials, a fixed UTC date and no network. The expected
 //// signatures were checked independently against botocore's SigV4Auth.
 
+import albedo_property
 import aws_sigv4.{Credentials, Request}
 import gleam/bit_array
-import gleam/crypto
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleeunit
+import qcheck.{type Generator}
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -61,34 +62,6 @@ fn authorization(headers: List(#(String, String))) -> String {
   header(headers, "authorization")
 }
 
-fn sha256_hex(text: String) -> String {
-  crypto.hash(crypto.Sha256, bit_array.from_string(text))
-  |> bit_array.base16_encode
-  |> string.lowercase
-}
-
-pub fn dates_the_request_and_lists_signed_headers_in_order_test() -> Nil {
-  let headers =
-    sign_as(
-      json_post("/anthropic/v1/messages", "{}"),
-      Credentials("AKIATEST", "topsecret", None),
-    )
-  assert list.map(headers, fn(header) { header.0 })
-    == [
-      "content-type",
-      "host",
-      "x-amz-content-sha256",
-      "x-amz-date",
-      "authorization",
-    ]
-  assert header(headers, "x-amz-date") == "20231114T221320Z"
-  assert header(headers, "x-amz-content-sha256") == sha256_hex("{}")
-  assert string.starts_with(
-    authorization(headers),
-    "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=",
-  )
-}
-
 pub fn adds_the_security_token_header_only_when_one_is_given_test() -> Nil {
   let request = json_post("/anthropic/v1/messages", "")
   let with_token = sign_as(request, Credentials("ak", "sk", Some("tok")))
@@ -100,24 +73,6 @@ pub fn adds_the_security_token_header_only_when_one_is_given_test() -> Nil {
     == Error(Nil)
 }
 
-pub fn signature_is_sensitive_to_the_body_and_the_secret_test() -> Nil {
-  let credentials = Credentials("AKIATEST", "topsecret", None)
-  let base = sign_as(json_post("/anthropic/v1/messages", "one"), credentials)
-  let different_body =
-    sign_as(json_post("/anthropic/v1/messages", "two"), credentials)
-  let different_secret =
-    sign_as(
-      json_post("/anthropic/v1/messages", "one"),
-      Credentials("AKIATEST", "othersecret", None),
-    )
-  assert authorization(base) != authorization(different_body)
-  assert authorization(base) != authorization(different_secret)
-  assert header(base, "x-amz-content-sha256")
-    != header(different_body, "x-amz-content-sha256")
-}
-
-/// Request headers are signed in SigV4's canonical form, and a header the
-/// signer owns cannot be signed twice.
 pub fn request_headers_are_canonicalized_and_cannot_replace_signer_headers_test() -> Nil {
   let credentials = Credentials("AKIATEST", "topsecret", None)
   let canonical =
@@ -260,4 +215,172 @@ pub fn signing_date_agrees_with_the_otp_calendar_test() -> Nil {
       )
     assert header(headers, "x-amz-date") == calendar_amz_date(seconds)
   })
+}
+
+// ---- properties ---------------------------------------------------------------
+
+type Signing {
+  Signing(
+    method: String,
+    path: String,
+    headers: List(#(String, String)),
+    body: String,
+    secret: String,
+    token: Option(String),
+    region: String,
+    seconds: Int,
+  )
+}
+
+/// One component a request signs, changed.
+type Change {
+  Method
+  Path
+  HeaderValue
+  Body
+  Secret
+  Region
+  Time
+}
+
+/// Header names are signed lowercased, values trimmed with inner spaces
+/// collapsed, and in sorted order, so neither the order the caller lists
+/// them in nor their case and spacing changes what is sent.
+pub fn header_order_case_and_spacing_do_not_change_the_signature_test() -> Nil {
+  use #(signing, seed) <- albedo_property.run(
+    200,
+    qcheck.tuple2(signing(), qcheck.small_non_negative_int()),
+  )
+  let messy =
+    Signing(
+      ..signing,
+      headers: signing.headers
+        |> rotate(seed)
+        |> list.index_map(fn(pair, index) {
+          case { index + seed } % 2 {
+            0 -> #(string.uppercase(pair.0), "  " <> spaced(pair.1) <> " ")
+            _ -> pair
+          }
+        }),
+    )
+  assert sign(messy) == sign(signing)
+}
+
+/// Changing any signed component changes the signature.
+pub fn every_signed_component_changes_the_signature_test() -> Nil {
+  use #(signing, change) <- albedo_property.run(
+    300,
+    qcheck.tuple2(signing(), change()),
+  )
+  let changed = case change {
+    Method -> Signing(..signing, method: other(signing.method, ["GET", "POST"]))
+    Path -> Signing(..signing, path: signing.path <> "x")
+    HeaderValue ->
+      Signing(..signing, headers: [
+        #("x-amz-target", "changed"),
+        ..list.filter(signing.headers, fn(h) { h.0 != "x-amz-target" })
+      ])
+    Body -> Signing(..signing, body: signing.body <> "!")
+    Secret -> Signing(..signing, secret: signing.secret <> "2")
+    Region ->
+      Signing(
+        ..signing,
+        region: other(signing.region, ["us-east-1", "eu-west-1"]),
+      )
+    Time -> Signing(..signing, seconds: signing.seconds + 1)
+  }
+  case
+    change == HeaderValue
+    && header_value(signing, "x-amz-target") == Ok("changed")
+  {
+    True -> Nil
+    False -> {
+      assert authorization(sign(changed)) != authorization(sign(signing))
+        as "a changed component left the signature as it was"
+    }
+  }
+}
+
+fn sign(signing: Signing) -> List(#(String, String)) {
+  aws_sigv4.sign(
+    Request(
+      method: signing.method,
+      host:,
+      path: signing.path,
+      headers: signing.headers,
+      body: bit_array.from_string(signing.body),
+    ),
+    Credentials("AKIATEST", signing.secret, signing.token),
+    region: signing.region,
+    service: "bedrock",
+    at: signing.seconds,
+  )
+}
+
+fn header_value(signing: Signing, name: String) -> Result(String, Nil) {
+  list.find(signing.headers, fn(h) { h.0 == name }) |> result_map_second
+}
+
+fn result_map_second(
+  found: Result(#(String, String), Nil),
+) -> Result(String, Nil) {
+  case found {
+    Ok(#(_, value)) -> Ok(value)
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+fn spaced(value: String) -> String {
+  string.replace(value, " ", "   ")
+}
+
+fn rotate(items: List(a), by: Int) -> List(a) {
+  case items {
+    [] -> []
+    _ -> {
+      let n = by % list.length(items)
+      list.append(list.drop(items, n), list.take(items, n))
+    }
+  }
+}
+
+fn other(value: String, choices: List(String)) -> String {
+  let assert Ok(found) = list.find(choices, fn(choice) { choice != value })
+  found
+}
+
+fn signing() -> Generator(Signing) {
+  use method <- qcheck.bind(one_of(["GET", "POST"]))
+  use path <- qcheck.bind(
+    one_of(["/", "/model/a%3Ab/invoke", "/x/../y", "/caf%C3%A9"]),
+  )
+  use names <- qcheck.bind(qcheck.generic_list(
+    one_of(["content-type", "x-amz-target", "accept", "x-custom"]),
+    qcheck.bounded_int(0, 4),
+  ))
+  use value <- qcheck.bind(one_of(["application/json", "a b", "v"]))
+  use body <- qcheck.bind(one_of(["", "{}", "{\"t\":\"é\"}"]))
+  use secret <- qcheck.bind(one_of(["topsecret", "other"]))
+  use token <- qcheck.bind(qcheck.option_from(one_of(["tok"])))
+  use region <- qcheck.bind(one_of(["us-east-1", "eu-west-1"]))
+  use seconds <- qcheck.map(qcheck.bounded_int(0, 4_000_000_000))
+  // Names are distinct without regard to case, as `Request` requires.
+  let headers = list.unique(names) |> list.map(fn(name) { #(name, value) })
+  Signing(method, path, headers, body, secret, token, region, seconds)
+}
+
+fn change() -> Generator(Change) {
+  qcheck.from_generators(qcheck.return(Method), [
+    qcheck.return(Path),
+    qcheck.return(HeaderValue),
+    qcheck.return(Body),
+    qcheck.return(Secret),
+    qcheck.return(Region),
+    qcheck.return(Time),
+  ])
+}
+
+fn one_of(values: List(String)) -> Generator(String) {
+  let assert [first, ..rest] = values
+  qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }

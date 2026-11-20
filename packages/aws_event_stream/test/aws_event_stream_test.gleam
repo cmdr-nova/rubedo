@@ -2,13 +2,14 @@
 //// daemon E2E cannot deterministically explore every split or typed header.
 //// These tests drive the public decoder with independently CRC-framed fixtures.
 
+import albedo_property
 import aws_event_stream as eventstream
 import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/result
-import gleam/string
 import gleeunit
+import qcheck.{type Generator}
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -79,63 +80,6 @@ fn check_message(message: eventstream.Message) -> Nil {
   assert eventstream.payload_text(message) == Ok("{\"text\":\"fox 🦊 café\"}")
 }
 
-pub fn every_two_chunk_split_decodes_a_complete_frame_test() -> Nil {
-  let bytes = event()
-  int.range(0, bit_array.byte_size(bytes) + 1, with: Nil, run: fn(_, offset) {
-    let assert <<first:bytes-size(offset), second:bytes>> = bytes
-    let assert Ok(#(decoder, before)) =
-      eventstream.feed(eventstream.new(), first)
-    let assert Ok(#(decoder, after)) = eventstream.feed(decoder, second)
-    let assert [message] = list.append(before, after)
-    check_message(message)
-    assert eventstream.finish(decoder) == Ok(Nil)
-  })
-}
-
-fn single_bytes(
-  decoder: eventstream.Decoder,
-  bytes: BitArray,
-  messages: List(eventstream.Message),
-) -> #(eventstream.Decoder, List(eventstream.Message)) {
-  case bytes {
-    <<>> -> #(decoder, messages)
-    <<byte, rest:bytes>> -> {
-      let assert Ok(#(decoder, next)) = eventstream.feed(decoder, <<byte>>)
-      single_bytes(decoder, rest, list.append(messages, next))
-    }
-    _ -> panic as "test fixture must contain complete bytes"
-  }
-}
-
-pub fn one_byte_fragments_cross_fragment_block_boundaries_test() -> Nil {
-  let large = bit_array.from_string("🦊" <> string.repeat("f", 1000))
-  let bytes = frame(text_header(":message-type", "event"), large)
-  let #(decoder, messages) = single_bytes(eventstream.new(), bytes, [])
-  let assert [message] = messages
-  assert message.payload == large
-  assert eventstream.finish(decoder) == Ok(Nil)
-}
-
-pub fn coalesced_frames_keep_their_order_and_partial_trailer_test() -> Nil {
-  let first = event()
-  let second = frame(text_header(":event-type", "metadata"), <<1, 2, 3>>)
-  let assert <<prefix:bytes-size(7), suffix:bytes>> = second
-  let assert Ok(#(decoder, messages)) =
-    eventstream.feed(eventstream.new(), <<
-      first:bits,
-      first:bits,
-      prefix:bits,
-    >>)
-  let assert [one, two] = messages
-  check_message(one)
-  check_message(two)
-  assert result.is_error(eventstream.finish(decoder))
-  let assert Ok(#(decoder, [message])) = eventstream.feed(decoder, suffix)
-  assert message.payload == <<1, 2, 3>>
-  assert eventstream.string_header(message, ":event-type") == Ok("metadata")
-  assert eventstream.finish(decoder) == Ok(Nil)
-}
-
 pub fn every_nonempty_incomplete_prefix_fails_at_eof_test() -> Nil {
   let bytes = event()
   int.range(1, bit_array.byte_size(bytes), with: Nil, run: fn(_, length) {
@@ -177,31 +121,6 @@ pub fn lengths_and_budget_fail_before_receiving_frame_body_test() -> Nil {
   check_message(message)
   assert eventstream.finish(decoder) == Ok(Nil)
   assert result.is_error(eventstream.feed(eventstream.new(), <<1:size(1)>>))
-}
-
-pub fn crc_corruption_in_prelude_payload_and_trailer_is_rejected_test() -> Nil {
-  let bytes = event()
-  let assert <<prelude:bytes-size(8), checksum:size(32), rest:bytes>> = bytes
-  assert result.is_error(
-    decode(<<prelude:bits, { checksum + 1 }:size(32), rest:bits>>),
-  )
-  let assert <<prefix:bytes-size(12), byte, rest:bytes>> = bytes
-  assert result.is_error(decode(<<prefix:bits, { byte + 1 }, rest:bits>>))
-  let assert <<_:size(32), headers:size(32), _:bytes>> = bytes
-  let payload_offset = headers + 12
-  let assert <<prefix:bytes-size(payload_offset), byte, rest:bytes>> = bytes
-  assert result.is_error(decode(<<prefix:bits, { byte + 1 }, rest:bits>>))
-  let last_offset = bit_array.byte_size(bytes) - 4
-  let assert <<content:bytes-size(last_offset), checksum:size(32)>> = bytes
-  assert result.is_error(decode(<<content:bits, { checksum + 1 }:size(32)>>))
-  // A valid event before a corrupt coalesced event cannot escape this feed.
-  assert result.is_error(
-    eventstream.feed(eventstream.new(), <<
-      bytes:bits,
-      content:bits,
-      0:size(32),
-    >>),
-  )
 }
 
 pub fn all_header_types_keep_signed_values_and_opaque_binary_data_test() -> Nil {
@@ -263,4 +182,148 @@ pub fn payload_utf8_validation_is_explicit_and_strict_test() -> Nil {
   })
   let assert Ok([message]) = decode(frame(<<>>, <<>>))
   assert eventstream.payload_text(message) == Ok("")
+}
+
+// ---- properties ---------------------------------------------------------------
+
+type Event {
+  Event(headers: List(#(String, String)), payload: BitArray)
+}
+
+/// Any frames, cut anywhere, including inside the prelude, a header, a
+/// UTF-8 sequence or the trailer, decode to the same messages in order.
+pub fn frames_decode_the_same_at_any_chunking_test() -> Nil {
+  use #(events, cuts) <- albedo_property.run(
+    300,
+    qcheck.tuple2(events(), cuts()),
+  )
+  let bytes = encode(events)
+  let #(decoder, messages) =
+    list.fold(pieces(bytes, cuts), #(eventstream.new(), []), fn(state, piece) {
+      let assert Ok(#(decoder, new)) = eventstream.feed(state.0, piece)
+      #(decoder, list.append(state.1, new))
+    })
+  assert eventstream.finish(decoder) == Ok(Nil)
+  assert list.map(messages, fn(message) {
+      #(
+        list.map(message.headers, fn(header) {
+          let assert eventstream.HeaderString(value) = header.1
+          #(header.0, value)
+        }),
+        message.payload,
+      )
+    })
+    == list.map(events, fn(event) { #(event.headers, event.payload) })
+}
+
+/// A stream with any one bit flipped never decodes in full: a CRC, a length
+/// or a header check fails, or the stream ends inside a frame.
+pub fn any_flipped_bit_is_refused_test() -> Nil {
+  use #(events, position) <- albedo_property.run(
+    300,
+    qcheck.tuple2(
+      qcheck.map(events(), fn(events) {
+        case events {
+          [] -> [Event([], <<1>>)]
+          _ -> events
+        }
+      }),
+      qcheck.small_non_negative_int(),
+    ),
+  )
+  let bytes = encode(events)
+  let bit = position % { bit_array.byte_size(bytes) * 8 }
+  let assert <<before:bits-size(bit), flipped:size(1), after:bits>> = bytes
+  let broken = <<before:bits, { 1 - flipped }:size(1), after:bits>>
+  assert result.is_error(decode(broken))
+    as "a stream with a flipped bit decoded"
+}
+
+/// No bytes crash the decoder or make it hang.
+pub fn arbitrary_bytes_never_crash_the_decoder_test() -> Nil {
+  use bytes <- albedo_property.run(
+    300,
+    qcheck.from_generators(qcheck.byte_aligned_bit_array(), [
+      qcheck.map2(events(), qcheck.byte_aligned_bit_array(), fn(events, tail) {
+        bit_array.append(encode(events), tail)
+      }),
+    ]),
+  )
+  let _ = decode(bytes)
+  let _ = eventstream.feed(eventstream.new_with_limit(16), bytes)
+  Nil
+}
+
+fn encode(events: List(Event)) -> BitArray {
+  events
+  |> list.map(fn(event) {
+    frame(
+      bit_array.concat(
+        list.map(event.headers, fn(header) { text_header(header.0, header.1) }),
+      ),
+      event.payload,
+    )
+  })
+  |> bit_array.concat
+}
+
+fn pieces(bytes: BitArray, cuts: List(Int)) -> List(BitArray) {
+  case cuts {
+    [] -> [bytes]
+    [size, ..rest] -> {
+      let total = bit_array.byte_size(bytes)
+      case size >= total {
+        True -> [bytes]
+        False -> {
+          let assert Ok(head) = bit_array.slice(bytes, 0, size)
+          let assert Ok(tail) = bit_array.slice(bytes, size, total - size)
+          [head, ..pieces(tail, rest)]
+        }
+      }
+    }
+  }
+}
+
+fn events() -> Generator(List(Event)) {
+  qcheck.generic_list(
+    qcheck.map2(
+      qcheck.generic_list(
+        qcheck.tuple2(
+          one_of([":message-type", ":event-type", ":content-type", "x"]),
+          one_of(["event", "contentBlockDelta", "café 🦊", ""]),
+        ),
+        qcheck.bounded_int(0, 3),
+      ),
+      qcheck.generic_byte_aligned_bit_array(
+        values_from: qcheck.bounded_int(0, 255),
+        byte_size_from: qcheck.bounded_int(0, 40),
+      ),
+      fn(headers, payload) {
+        // A message names each header once.
+        Event(dedupe(headers), payload)
+      },
+    ),
+    qcheck.bounded_int(0, 4),
+  )
+}
+
+fn dedupe(headers: List(#(String, String))) -> List(#(String, String)) {
+  list.fold(headers, [], fn(kept: List(#(String, String)), header) {
+    case list.any(kept, fn(other) { other.0 == header.0 }) {
+      True -> kept
+      False -> list.append(kept, [header])
+    }
+  })
+}
+
+fn cuts() -> Generator(List(Int)) {
+  qcheck.generic_list(
+    qcheck.from_generators(qcheck.bounded_int(1, 3), [qcheck.bounded_int(1, 60)]),
+    qcheck.bounded_int(0, 30),
+  )
+}
+
+fn one_of(values: List(String)) -> Generator(String) {
+  let assert [first, ..rest] = values
+  qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }

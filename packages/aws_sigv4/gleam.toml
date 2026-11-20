@@ -12,3 +12,5 @@ gleam_crypto = ">= 1.0.0 and < 2.0.0"
 
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
+qcheck = ">= 1.0.5 and < 2.0.0"
+albedo_property = { path = "../albedo_property" }
