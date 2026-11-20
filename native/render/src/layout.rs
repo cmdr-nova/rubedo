@@ -152,6 +152,7 @@ fn whole_pages(breaks: &[usize], max_rows: usize) -> Vec<std::ops::Range<usize>>
 mod tests {
     use super::*;
     use arborium_theme::theme::builtin;
+    use proptest::prelude::*;
 
     fn plain(source: &str, columns: usize) -> Vec<Row> {
         let colors = Colors::new(source, None, &builtin::github_light());
@@ -246,5 +247,100 @@ mod tests {
         let rows = plain(&"x\n".repeat(81), 79);
         assert_eq!(pages(&rows, 80), vec![0..41, 41..81]);
         assert_eq!(pages(&rows[..80], 80), vec![0..80]);
+    }
+
+    /// Source text mixing narrow, wide and zero-width characters, tabs,
+    /// spaces, control characters and both line endings.
+    fn source() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                Just("a"),
+                Just("漢"),
+                Just("😀"),
+                Just("e\u{301}"),
+                Just("\t"),
+                Just(" "),
+                Just("\u{1b}"),
+                Just("\n"),
+                Just("\r\n"),
+            ],
+            0..60,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    /// What a line shows, in order: every character but spaces, tabs and
+    /// zero-width marks, with control characters made visible.
+    fn shown(line: &str) -> String {
+        line.chars()
+            .filter_map(|ch| match ch {
+                ' ' | '\t' => None,
+                ch if ch.is_control() => Some('\u{FFFD}'),
+                ch if ch.width() == Some(0) => None,
+                ch => Some(ch),
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(256))]
+
+        // Each line starts one row and continues in the rows after it, no
+        // glyph runs past the columns unless it alone is wider, glyphs keep
+        // their order, and every visible character is drawn once.
+        #[test]
+        fn rows_fit_the_columns_and_draw_every_character(
+            source in source(),
+            columns in 1usize..8,
+        ) {
+            let rows = plain(&source, columns);
+            let lines = lines(&source);
+            let starts: Vec<usize> =
+                rows.iter().filter(|row| !row.continued).map(|row| row.line).collect();
+            prop_assert_eq!(starts, (1..=lines.len()).collect::<Vec<_>>());
+            prop_assert!(rows.windows(2).all(|pair| pair[0].line <= pair[1].line));
+            for row in &rows {
+                for glyph in &row.glyphs {
+                    let width = glyph.ch.width().unwrap_or(1);
+                    prop_assert!(glyph.column + width <= columns || glyph.column == 0);
+                }
+                prop_assert!(row
+                    .glyphs
+                    .windows(2)
+                    .all(|pair| pair[0].column < pair[1].column));
+            }
+            for (index, (_, line)) in lines.iter().enumerate() {
+                let drawn: String = rows
+                    .iter()
+                    .filter(|row| row.line == index + 1)
+                    .flat_map(|row| row.glyphs.iter().map(|glyph| glyph.ch))
+                    .collect();
+                prop_assert_eq!(drawn, shown(line));
+            }
+        }
+
+        // Pages cover the rows once, in order, each within the limit, and a
+        // page starts inside a line only when that line is taller than a page.
+        #[test]
+        fn pages_cover_the_rows_once_and_break_between_lines(
+            source in source(),
+            columns in 1usize..6,
+            max_rows in 1usize..6,
+        ) {
+            let rows = plain(&source, columns);
+            let pages = pages(&rows, max_rows);
+            let mut next = 0;
+            for page in &pages {
+                prop_assert_eq!(page.start, next);
+                prop_assert!(!page.is_empty() && page.len() <= max_rows);
+                if page.start < rows.len() && rows[page.start].continued {
+                    let line = rows[page.start].line;
+                    let tall = rows.iter().filter(|row| row.line == line).count();
+                    prop_assert!(tall > max_rows);
+                }
+                next = page.end;
+            }
+            prop_assert_eq!(next, rows.len());
+        }
     }
 }
