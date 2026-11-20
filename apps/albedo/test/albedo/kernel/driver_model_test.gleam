@@ -168,6 +168,7 @@ fn fake_link(ledger: Subject(LedgerMessage)) -> link.Link {
     persist: fn(_, _, _, _) { Ok(Nil) },
     ack: fn(_) { Nil },
     number: fn(_) { Ok(Nil) },
+    renumber: fn(_, _) { Ok(Nil) },
     pending: fn() { [] },
     call: fn(id) { process.call(ledger, 1000, fn(reply) { Claim(id, reply) }) },
     reply: fn(id, _, _, _) {
@@ -198,6 +199,8 @@ fn start() -> Harness {
         "model",
       ),
       conn: Some(driver.Relay(process.self())),
+      // A kernel that has greeted: frames go out as they are numbered.
+      greeted: True,
       clock: driver.Clock(
         now: fn() { 0 },
         wall: fn() { 0 },
@@ -674,7 +677,10 @@ pub fn a_kernel_asleep_with_nothing_bounding_it_is_ended_at_the_idle_limit_test(
   let pid = stand_in()
   let harness = start()
   let harness =
-    Harness(..harness, state: driver.State(..harness.state, busy: True))
+    Harness(
+      ..harness,
+      state: driver.State(..harness.state, busy: True, greeted: False),
+    )
   // No CPU across the silence: asleep.
   let none = fn(_) { 0 }
   let limit = wedge.idle_limit_ms()

@@ -348,6 +348,11 @@ pub type State {
     kack: Int,
     kdropped: Int,
     out: Int,
+    /// The first seq numbered since the kernel last greeted, if any. Those
+    /// frames have not been written: the hello says what the kernel has seen,
+    /// and they go out then, renumbered past it if a lagging record numbered
+    /// them below.
+    unsent: Option(Int),
     calls: Dict(String, Bool),
     stopping: Dict(String, List(StopWaiter)),
     asking: Dict(String, Asker),
@@ -420,6 +425,7 @@ pub fn detached(
     kack: 0,
     kdropped: 0,
     out: 0,
+    unsent: None,
     calls: dict.new(),
     stopping: dict.new(),
     asking: dict.new(),
@@ -2303,8 +2309,10 @@ fn hello(greeting: Dynamic, state: State) -> State {
   let acked = skew(greeting, acknowledged(wire.ack_of(greeting), greeted))
   // A record an older daemon wrote did not count replies to replayable
   // calls, so its last seq can lag what the kernel has seen. Numbering on
-  // from it would make the kernel drop the next frames as repeats.
-  let state = State(..acked, out: int.max(acked.out, acked.kack))
+  // from it would make the kernel drop the next frames as repeats, both
+  // those numbered from it before this hello and those after.
+  let acked = renumber_unsent(acked)
+  let state = State(..acked, out: int.max(acked.out, acked.kack), unsent: None)
   case state.stale {
     // Frames written for another protocol mean nothing to this kernel: they
     // are dropped, not replayed, and the kernel is swapped out.
@@ -2368,6 +2376,23 @@ fn hello(greeting: Dynamic, state: State) -> State {
         background_cells: background,
       )
     _, _ -> State(..tracked, cells:, background_cells: background)
+  }
+}
+
+/// Frames numbered while the kernel was not greeted were never written. If
+/// a lagging record numbered any at or below what the kernel has seen, move
+/// them all, in order, to just past it. A frame the link cannot renumber
+/// keeps its seq; the kernel will drop it, as it would have before.
+fn renumber_unsent(state: State) -> State {
+  case state.unsent {
+    Some(first) if first <= state.kack -> {
+      let by = state.kack + 1 - first
+      case persisted(guarded(state, fn() { state.link.renumber(first, by) })) {
+        Ok(Nil) -> State(..state, out: state.out + by)
+        Error(_) -> state
+      }
+    }
+    _ -> state
   }
 }
 
@@ -2692,12 +2717,13 @@ pub fn host_reply(id: String, reply: String, state: State) -> State {
     // Lost with the daemon, it is answered again when the kernel resends.
     // Its seq is still recorded: a restarted daemon that numbered its next
     // frame from below it would have the kernel drop that frame as a repeat.
-    Ok(True) -> link_number(state, seq)
+    // Until the kernel greets it is saved too, so the hello sends it.
+    Ok(True) if state.greeted -> link_number(state, seq)
     _ -> link_reply(state, id, seq, frame)
   }
   case persisted {
     Ok(Nil) -> {
-      write_envelope(state, seq, frame)
+      let state = deliver(state, seq, frame)
       State(
         ..state,
         calls: dict.delete(state.calls, id),
@@ -2802,10 +2828,28 @@ fn send_encoded(
   let seq = state.out + 1
   case link_persist(state, seq, frame, cell) {
     Ok(Nil) -> {
-      write_envelope(state, seq, frame)
+      let state = deliver(state, seq, frame)
       Ok(State(..state, out: seq, acked: state.in_seq, kdropped: state.kack))
     }
     Error(reason) -> Error(#(reason, state))
+  }
+}
+
+/// Writes a numbered frame to a greeted kernel. Until the kernel greets,
+/// the frame waits for the hello, which sends every frame the kernel has
+/// not seen: written now, under a seq a lagging record gave it, the kernel
+/// could drop it, or take it and then take it again renumbered.
+fn deliver(state: State, seq: Int, frame: String) -> State {
+  case state.greeted {
+    True -> {
+      write_envelope(state, seq, frame)
+      state
+    }
+    False ->
+      State(..state, unsent: case state.unsent {
+        None -> Some(seq)
+        kept -> kept
+      })
   }
 }
 
@@ -3601,6 +3645,12 @@ fn shutdown_state(
 fn request_shutdown(state: State) -> State {
   let frame = wire.encode(wire.Shutdown)
   case send_encoded(frame, state, None) {
+    // Nothing follows a shutdown to renumber it, so it goes out now even
+    // to a kernel that has not greeted.
+    Ok(sent) if !sent.greeted -> {
+      write_envelope(sent, sent.out, frame)
+      sent
+    }
     Ok(sent) -> sent
     Error(#(_, kept)) -> {
       let seq = kept.out + 1

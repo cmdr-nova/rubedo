@@ -377,6 +377,18 @@ the host answers it again. Do not send a sequenced frame without recording its
 number. A restarted daemon that numbered its next cell's `execute` below it
 would have that cell dropped as a repeat and left running.
 
+A record an older daemon wrote can still lag: it did not count those replies.
+The kernel's hello says what it has seen, so the driver writes no sequenced
+frame until the kernel greets. A frame numbered meanwhile, such as a cell sent
+while an attach could not reach a remote kernel, waits in the outbox, and the
+reply to `cells.started` is saved there too. At the hello, if a lagging record
+numbered any of those frames at or below what the kernel has seen, the driver
+renumbers them all, in order, past it with `Link.renumber`, then sends every
+frame the kernel has not seen. Writing such a frame before the hello could have
+the kernel drop it, or take it once under its first number and again under its
+new one. The shutdown request is the exception: nothing follows it, so it goes
+out at once.
+
 The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it
 cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses NaN and

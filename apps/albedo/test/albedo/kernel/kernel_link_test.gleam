@@ -5,15 +5,21 @@
 
 import albedo/kernel/driver
 import albedo/kernel/frame as kernel_frame
+import albedo/kernel/launch
 import albedo/kernel/link
+import albedo/kernel/native
 import albedo/storage/core_store
 import albedo_sdk/store
+import gleam/bit_array
+import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/json
+import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleam/string
 import gleeunit/should
 import sqlight
@@ -189,6 +195,7 @@ fn failing_link(
     persist: fn(_, _, _, _) { persist },
     ack: fn(_) { Nil },
     number: fn(_) { Ok(Nil) },
+    renumber: fn(_, _) { Ok(Nil) },
     pending: fn() { [] },
     call: fn(_) { call },
     reply: fn(_, _, _, _) { reply },
@@ -314,17 +321,21 @@ pub fn a_reply_too_deep_for_the_kernel_fails_its_call_test() -> Nil {
 }
 
 pub fn a_restarted_daemon_numbers_past_an_unsaved_reply_test() -> Nil {
-  // A replayable call's reply is never saved: the kernel resends the call to
-  // a restarted daemon. Its seq must still count, or the restarted daemon
+  // A replayable call's reply to a greeted kernel is not saved: the kernel
+  // resends the call to a restarted daemon. Its seq must still count, or the restarted daemon
   // numbers its next frame (the next cell's execute) at a seq the kernel has
   // already seen, and the kernel drops that cell as a repeat.
   let #(ledger, record) = recorded()
   let state =
-    driver.detached(
-      process.self(),
-      link.bind(ledger, record),
-      fn(_, _) { "{\"ok\":true,\"value\":null}" },
-      "k1",
+    driver.State(
+      ..driver.detached(
+        process.self(),
+        link.bind(ledger, record),
+        fn(_, _) { "{\"ok\":true,\"value\":null}" },
+        "k1",
+      ),
+      // The reply goes to a connected kernel that has greeted.
+      greeted: True,
     )
   let assert Ok(body) =
     json.parse(
@@ -339,5 +350,140 @@ pub fn a_restarted_daemon_numbers_past_an_unsaved_reply_test() -> Nil {
   link.pending(ledger, record) |> should.equal([])
   let assert option.Some(restarted) = link.find(ledger, "s")
   assert restarted.out_seq == 1
+  store.close(ledger)
+}
+
+/// The sequenced frames a driver wrote to its relay (this process), oldest
+/// first, as #(seq, frame type).
+fn written() -> List(#(Int, String)) {
+  let commands = launch.commands(process.self(), process.self())
+  written_from(commands, [])
+}
+
+fn written_from(
+  commands: Subject(launch.Command),
+  seen: List(#(Int, String)),
+) -> List(#(Int, String)) {
+  case process.receive(commands, 0) {
+    Error(Nil) -> list.reverse(seen)
+    Ok(launch.Command(data)) -> {
+      let text =
+        bytes_tree.to_bit_array(data)
+        |> bit_array.to_string
+        |> result.unwrap("")
+      let sequenced =
+        json.parse(text, {
+          use seq <- decode.field("seq", decode.int)
+          use kind <- decode.subfield(["frame", "type"], decode.string)
+          decode.success(#(seq, kind))
+        })
+      case sequenced {
+        Ok(frame) -> written_from(commands, [frame, ..seen])
+        Error(_) -> written_from(commands, seen)
+      }
+    }
+    Ok(_) -> written_from(commands, seen)
+  }
+}
+
+fn stepped(state: driver.State, message: driver.Message) -> driver.State {
+  let assert driver.Continue(next) = driver.step(state, message)
+  next
+}
+
+pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() -> Nil {
+  // An older daemon's record lags: it never counted its replies to
+  // replayable calls, so it says 0 frames went out where the kernel saw 3.
+  // The attach could not reach the kernel, and a cell queued meanwhile is
+  // numbered from the record. When the kernel's hello finally arrives, that
+  // cell must reach it once, numbered past 3, or the kernel drops it as a
+  // repeat and the cell never runs.
+  let _ = written()
+  let #(ledger, record) = recorded()
+  let state =
+    driver.State(
+      ..driver.detached(
+        process.self(),
+        link.bind(ledger, record),
+        fn(_, _) { "{}" },
+        "k1",
+      ),
+      conn: option.Some(driver.Relay(process.self())),
+    )
+  let cell = process.new_subject()
+  let state =
+    stepped(
+      state,
+      driver.FromCaller(driver.Execute(
+        cell,
+        "cell-1",
+        "{\"type\":\"execute\",\"id\":\"cell-1\",\"code\":\"pass\"}",
+        1000,
+        None,
+      )),
+    )
+  let hello =
+    json.object([
+      #(
+        "hello",
+        json.object([
+          #("protocol", json.int(driver.protocol)),
+          #("ack", json.int(3)),
+        ]),
+      ),
+    ])
+    |> json.to_string
+    |> bit_array.from_string
+  let state = stepped(state, driver.FromKernel(native.Data(hello)))
+  let executes = list.filter(written(), fn(frame) { frame.1 == "execute" })
+  assert executes == [#(4, "execute")]
+  assert list.map(link.pending(ledger, record), fn(frame) { frame.0 }) == [4]
+  assert state.out == 4
+  let assert option.Some(restarted) = link.find(ledger, "s")
+  assert restarted.out_seq == 4
+  store.close(ledger)
+}
+
+pub fn a_replayable_reply_before_the_hello_waits_for_it_test() -> Nil {
+  // The connection dropped while the call ran, and the new one has not been
+  // greeted. The kernel already has the call acknowledged and waits for the
+  // reply with no deadline, so the reply is saved for the hello to send.
+  let _ = written()
+  let #(ledger, record) = recorded()
+  let state =
+    driver.State(
+      ..driver.detached(
+        process.self(),
+        link.bind(ledger, record),
+        fn(_, _) { "{\"ok\":true,\"value\":null}" },
+        "k1",
+      ),
+      conn: option.Some(driver.Relay(process.self())),
+    )
+  let assert Ok(body) =
+    json.parse(
+      "{\"type\":\"call\",\"id\":\"c1\",\"method\":\"cells.started\",\"args\":{\"id\":\"cell-1\"}}",
+      decode.dynamic,
+    )
+  let handled = driver.handle_frame(kernel_frame.read(body), state)
+  let assert Ok(driver.HostReply("c1", answer)) =
+    process.receive(driver.ticks(process.self()), 2000)
+  let replied = driver.host_reply("c1", answer, handled)
+  assert list.map(link.pending(ledger, record), fn(frame) { frame.0 }) == [1]
+  let hello =
+    json.object([
+      #(
+        "hello",
+        json.object([
+          #("protocol", json.int(driver.protocol)),
+          #("ack", json.int(0)),
+        ]),
+      ),
+    ])
+    |> json.to_string
+    |> bit_array.from_string
+  let _ = stepped(replied, driver.FromKernel(native.Data(hello)))
+  assert list.filter(written(), fn(frame) { frame.1 == "reply" })
+    == [#(1, "reply")]
   store.close(ledger)
 }

@@ -25,6 +25,7 @@ fn reporting_link(listener: Subject(Heard)) -> link.Link {
     persist: fn(_, _, _, _) { Ok(Nil) },
     ack: fn(_) { Nil },
     number: fn(_) { Ok(Nil) },
+    renumber: fn(_, _) { Ok(Nil) },
     pending: fn() { [] },
     call: fn(_) { link.Fresh },
     reply: fn(_, _, _, _) { Ok(Nil) },

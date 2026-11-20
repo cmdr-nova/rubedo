@@ -85,6 +85,7 @@ fn fake_kernel(sent: Subject(Sent)) -> Pid {
         },
         ack: fn(_) { Nil },
         number: fn(_) { Ok(Nil) },
+        renumber: fn(_, _) { Ok(Nil) },
         pending: fn() { [] },
         call: fn(_) { link.Fresh },
         reply: fn(_, _, _, _) { Ok(Nil) },

@@ -83,6 +83,9 @@ pub type Link {
     /// daemon numbers its next frame past it. The kernel drops a frame whose
     /// seq it has already seen.
     number: fn(Int) -> Result(Nil, String),
+    /// Moves every frame numbered `from` or later up by `by`, keeping their
+    /// order, when the kernel turns out to have seen those numbers already.
+    renumber: fn(Int, Int) -> Result(Nil, String),
     pending: fn() -> List(#(Int, String)),
     call: fn(String) -> CallState,
     reply: fn(String, Int, String, Int) -> Result(Nil, String),
@@ -746,6 +749,11 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
       log(outcome)
       outcome
     },
+    renumber: fn(from, by) {
+      let outcome = renumber(storage, record, from, by)
+      log(outcome)
+      outcome
+    },
     pending: fn() { pending(storage, record) },
     call: fn(id) { call(storage, record, id) },
     reply: fn(id, seq, frame, acked) {
@@ -836,6 +844,44 @@ pub fn number(
   seq: Int,
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) { count_sent(db, record, seq) })
+}
+
+/// Moves the frames numbered `from` or later, and the record of the last
+/// seq sent, up by `by`. A daemon numbered them from a record that lagged
+/// what the kernel had seen, before the kernel's hello said so; none of
+/// them was written. Saved replies among them keep their call's claim.
+pub fn renumber(
+  storage: store.Store,
+  record: Record,
+  from: Int,
+  by: Int,
+) -> Result(Nil, String) {
+  let kernel = [sqlight.text(record.session), sqlight.text(record.kernel)]
+  store.query(storage, fn(db) {
+    // Through negative seqs, so no row meets another's old number.
+    use _ <- result.try(store.run(
+      db,
+      "UPDATE kernel_outbox SET seq=-(seq+?3) WHERE session=?1 AND kernel=?2 AND seq>=?4",
+      list.append(kernel, [sqlight.int(by), sqlight.int(from)]),
+    ))
+    use _ <- result.try(store.run(
+      db,
+      "UPDATE kernel_outbox SET seq=-seq WHERE session=?1 AND kernel=?2 AND seq<0",
+      kernel,
+    ))
+    use _ <- result.try(
+      store.run(
+        db,
+        "UPDATE kernel_calls SET reply_seq=reply_seq+? WHERE kernel=? AND reply_seq>=?",
+        [sqlight.int(by), sqlight.text(record.kernel), sqlight.int(from)],
+      ),
+    )
+    store.run(
+      db,
+      "UPDATE kernel_records SET out_seq=out_seq+? WHERE kernel=? AND out_seq>=?",
+      [sqlight.int(by), sqlight.text(record.kernel), sqlight.int(from)],
+    )
+  })
 }
 
 pub fn persist(
