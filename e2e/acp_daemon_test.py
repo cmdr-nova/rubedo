@@ -149,8 +149,7 @@ def session_mutations():
 # check fails here until it is guarded or listed.
 OTHER_CLIENTS_MAY = {
     "createSession": "creation takes the attachment token itself",
-    "deleteSession": "any client may delete a session; the adapter detaches",
-    "moveSessionToDaemon": "moving is an operator action on the whole session",
+    "deleteSession": "deleting ends a session like stopping it; the editor sees it go",
     "interruptSession": "any client may stop a session",
     "cancelInput": "cancelling is a stop; an ACP input checks the token itself",
     "holdInput": "only a typed message waits to be held; ACP sessions admit none",
