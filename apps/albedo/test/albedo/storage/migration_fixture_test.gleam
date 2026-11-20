@@ -10,6 +10,7 @@
 
 import albedo/history/conversation
 import albedo/storage/core_store
+import albedo/storage/mail
 import albedo/storage/migrations/effort_names
 import albedo/storage/migrations/transcript_kinds
 import albedo_file
@@ -199,3 +200,54 @@ fn temporary_database() -> String
 
 @external(erlang, "albedo_runtime_test_support", "cleanup")
 fn cleanup(path: String) -> Nil
+
+/// Startup numbers the waiting queue only when it adds the position column:
+/// an older inbox is ordered by arrival, and a queue that already has
+/// positions keeps them, including one put first.
+pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
+  let #(ledger, path) = reference_store("")
+  let assert Ok(Nil) = mail.initialise(ledger)
+  let letter = fn(id, created, position) {
+    let assert Ok(_) =
+      store.write(
+        ledger,
+        "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position,deliver) VALUES(?,?,'test','note',?,?,?,'attach')",
+        [
+          sqlight.text(id),
+          sqlight.text(session),
+          sqlight.text(id),
+          sqlight.int(created),
+          sqlight.int(position),
+        ],
+      )
+    Nil
+  }
+  // A letter put first (position 0) after an earlier one (position 1).
+  letter("earlier", 10, 1)
+  letter("prepended", 20, 0)
+  let assert Ok(Nil) = mail.initialise(ledger)
+  assert queue(ledger) == ["prepended", "earlier"]
+  // An older release's inbox had no positions.
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      store.exec(
+        db,
+        "DROP INDEX mail_waiting; ALTER TABLE mail DROP COLUMN position;",
+      )
+    })
+  let assert Ok(Nil) = mail.initialise(ledger)
+  assert queue(ledger) == ["earlier", "prepended"]
+  store.close(ledger)
+  cleanup(path)
+}
+
+fn queue(ledger: store.Store) -> List(String) {
+  let assert Ok(found) =
+    store.read(
+      ledger,
+      "SELECT id FROM mail WHERE recipient=? AND delivered_at IS NULL AND dropped_at IS NULL AND id IN ('earlier','prepended') ORDER BY position,created_at,id",
+      [sqlight.text(session)],
+      decode.field(0, decode.string, decode.success),
+    )
+  found
+}

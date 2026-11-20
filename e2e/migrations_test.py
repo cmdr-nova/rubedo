@@ -7,7 +7,6 @@ while the shared daemon is stopped, then exercised through its normal readers.
 import base64
 import hashlib
 import json
-import secrets
 import sqlite3
 import time
 import unittest
@@ -194,105 +193,6 @@ class MigrationsTest(unittest.TestCase):
             said = json.dumps(provider.requests[-1]["request"]["input"])
             self.assertIn("waited in the old table", said)
             self.assertIn("input_image", said)
-
-    def test_startup_orders_mail_only_when_adding_queue_positions(self):
-        provider = Provider(lambda _request: text("done"))
-        self.addCleanup(provider.close)
-        with Albedo(provider, protocol="responses") as app:
-            session = app.session()
-            app.prompt(session, "keep this session across restarts").close()
-            app.idle(session)
-            database = app.home / "albedo.sqlite"
-
-            def positioned_mail(_app):
-                with sqlite3.connect(database) as db:
-                    db.executemany(
-                        "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,"
-                        "position,deliver) VALUES(?,?,'test','note',?,?,?,'attach')",
-                        [
-                            ("earlier", session, "earlier", 10, 1),
-                            ("prepended", session, "prepended", 20, 0),
-                        ],
-                    )
-
-            def legacy_mail(_app):
-                with sqlite3.connect(database) as db:
-                    db.execute("DROP INDEX mail_waiting")
-                    db.execute("ALTER TABLE mail DROP COLUMN position")
-
-            def queue_ids():
-                with sqlite3.connect(database) as db:
-                    return [
-                        row[0]
-                        for row in db.execute(
-                            "SELECT id FROM mail WHERE recipient=?"
-                            " AND delivered_at IS NULL AND dropped_at IS NULL"
-                            " ORDER BY position,created_at,id",
-                            (session,),
-                        )
-                    ]
-
-            app.restart(crash=True, prepare=positioned_mail)
-            self.assertEqual(queue_ids(), ["prepended", "earlier"])
-            app.restart(crash=True, prepare=legacy_mail)
-            self.assertEqual(queue_ids(), ["earlier", "prepended"])
-
-    def test_webhook_deliveries_waiting_before_the_inbox_are_delivered_once(self):
-        provider = Provider(lambda _request: text("done"))
-        self.addCleanup(provider.close)
-        with Albedo(
-            provider,
-            protocol="responses",
-            prepare=lambda app: app.write_extensions({"enabled": {"webhooks": True}}),
-        ) as app:
-            database = app.home / "albedo.sqlite"
-            session = app.session()
-            with app.api(
-                "/extensions/webhooks/hooks",
-                {"name": "legacy-alerts", "session_id": session},
-            ) as response:
-                hook = json.load(response)["resource"]["value"]["id"]
-            delivery = secrets.token_hex(16)
-            body = b'{"status":"legacy delivery waited"}'
-
-            def legacy_delivery(_app):
-                # An older daemon kept an undelivered webhook only in its own
-                # table, with no inbox row.
-                with sqlite3.connect(database) as db:
-                    db.execute(
-                        "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256)"
-                        " VALUES(?,?,?,?,?,?)",
-                        (
-                            delivery,
-                            hook,
-                            "legacy-alerts",
-                            session,
-                            body,
-                            hashlib.sha256(body).hexdigest(),
-                        ),
-                    )
-                    # Nor had it recorded the upgrade that settles them.
-                    db.execute("DELETE FROM webhook_upgrades")
-
-            app.restart(prepare=legacy_delivery)
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and not provider.requests:
-                time.sleep(0.05)
-            app.idle(session)
-            self.assertEqual(len(provider.requests), 1)
-            self.assertIn("legacy delivery waited", json.dumps(provider.requests[0]))
-
-            app.restart()
-            app.idle(session)
-            with sqlite3.connect(database) as db:
-                self.assertEqual(
-                    db.execute(
-                        "SELECT count(*),max(delivered_at IS NOT NULL) FROM mail WHERE id=?",
-                        (delivery,),
-                    ).fetchone(),
-                    (1, 1),
-                )
-            self.assertEqual(len(provider.requests), 1)
 
     def test_session_prompts_leave_the_session_row_and_survive_restarts(self):
         provider = Provider(lambda _request: text("done"))

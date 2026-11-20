@@ -284,6 +284,9 @@ pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
     counted(db, fn() { webhooks.initialise(db, inbox.extension_inbox()) })
   migrated |> should.equal(Ok(Nil))
   { again < 10 } |> should.be_true
+  // Each delivery that waited without a letter has exactly one now.
+  ints(db, "SELECT count(*) FROM mail WHERE id LIKE 'waiting-%'")
+  |> should.equal([2])
   store.close(storage.ledger(db))
 }
 
