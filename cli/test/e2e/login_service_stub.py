@@ -228,10 +228,6 @@ if role == "daemon" or command == "daemon-reload":
         + ".service"
     )
     name = default_name if command == "daemon-reload" else service_name
-    registration_name = root / "daemon-unit-name"
-    registered_name = (
-        registration_name.read_text() if registration_name.exists() else default_name
-    )
     path = (
         Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
         / "systemd/user"
@@ -266,29 +262,12 @@ if role == "daemon" or command == "daemon-reload":
             loaded.write_text(path.read_text())
         else:
             loaded.unlink(missing_ok=True)
-        fault = root / "reload-fault.json"
-        if fault.exists():
-            options = json.loads(fault.read_text())
-            fault.unlink()
-            if options.get("external_edit"):
-                with path.open("a") as edited:
-                    edited.write("# external edit\n")
-            if options.get("companion"):
-                path.with_name("albedo.service").write_text(
-                    "[Unit]\nDescription=another registration\n"
-                )
-            if options.get("manager_unavailable"):
-                (root / "service-stub-fail").touch()
-            sys.exit("reload reply failed")
         sys.exit(0)
     if command == "show":
-        count_file = root / "show-count"
-        count = int(count_file.read_text()) + 1 if count_file.exists() else 1
-        count_file.write_text(str(count))
-        data = loaded.read_text() if loaded.exists() and name == registered_name else ""
+        data = loaded.read_text() if loaded.exists() and name == default_name else ""
         pid = (
             record.get("pid", 0)
-            if name == registered_name and live(record.get("pid"))
+            if name == default_name and live(record.get("pid"))
             else 0
         )
         values = {
@@ -358,24 +337,15 @@ if role == "daemon" or command == "daemon-reload":
                     "Environment": " ".join(json.dumps(entry) for entry in env),
                 }
             )
-        override = root / "daemon-properties.json"
-        if override.exists() and name == registered_name:
-            values.update(json.loads(override.read_text()))
-        if not pid and record and (root / "replacement-on-exit").exists():
-            values["InvocationID"] = "replacement-invocation"
         for key, value in values.items():
             print(key + "=" + value)
         sys.stdout.flush()
         sys.exit(0)
     if command in {"enable", "disable", "reset-failed"}:
-        if command == "reset-failed":
-            (root / "daemon-properties.json").unlink(missing_ok=True)
         if command == "enable":
             enabled.touch()
         elif command == "disable":
             enabled.unlink(missing_ok=True)
-        if (root / ("fail-after-" + command)).exists():
-            sys.exit("command partially applied")
         sys.exit(0)
     if command == "start":
         if not live(record.get("pid")):
@@ -404,13 +374,6 @@ if role == "daemon" or command == "daemon-reload":
                     | {"invocation": str(child.pid), "path": str(path)}
                 )
             )
-        gate = root / "start-reply-gate"
-        if gate.exists():
-            (root / "start-submitted").touch()
-            with gate.open() as stream:
-                stream.read()
-        if (root / "fail-after-start").exists():
-            sys.exit("start submitted but reply failed")
         sys.exit(0)
     if command == "stop":
         if live(record.get("pid")):
