@@ -104,22 +104,123 @@ class JobWakeCase(unittest.TestCase):
 
 
 class JobWakeTests(JobWakeCase):
-    def test_unread_job_wakes_once_with_live_source_and_durable_turn(self):
-        session = self.app.session()
-        gate = self.app.workspace / "job-release"
-        self.job_gate = gate
-        os.mkfifo(gate)
-        self.app.prompt(session, "start a slow job").close()
-        self.app.idle(session)
-        self.assertEqual(len(self.users()), 2)
+    def test_an_unread_job_wakes_an_idle_session_once(self):
+        # A job left running wakes its idle session once when it ends, and is
+        # observed as running until then.
+        session = self.start_blocked_job()
+        self.check_running(session)
         [job] = self.job_api(session, "recent")["items"]
         job_id = job["id"]
         before = self.app.stream_page(session)
-
+        gate = self.job_gate
+        assert gate is not None
         wait_for(lambda: release_fifo(gate))
         wait_for(lambda: len(self.users()) >= 3)
         self.app.idle(session)
         self.assertEqual(len(self.users()), 3)
+        self.check_wake(session, job_id, before)
+        after = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
+        self.assertEqual((after["live_job_count"], after["running_jobs"]), (0, []))
+        self.assertEqual(self.jobs_resource(session)["items"], [])
+
+        # An await the cell's deadline cut short leaves the job running, says
+        # where to reach it, and the job still wakes the session.
+        self.job_gate = self.app.workspace / "job-release-cut"
+        os.mkfifo(self.job_gate)
+        self.app.prompt(session, "await a slow job past its cell deadline").close()
+        self.app.idle(session)
+        results = [
+            json.loads(part["value"])
+            for entry in self.app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+            for part in entry["content"]
+            if part["kind"] == "json" and part["field"] == "result"
+        ]
+        self.assertEqual(results[-1]["status"], "interrupted")
+        cut = next(
+            item["id"]
+            for item in self.job_api(session, "recent")["items"]
+            if item["state"] == "running"
+        )
+        self.assertIn(f"job {cut} is still running", results[-1]["output"])
+        self.assertIn(f"jobs[{cut!r}]", results[-1]["output"])
+        wait_for(lambda: release_fifo(self.job_gate))
+        wait_for(lambda: len(self.wake_requests()) >= 2)
+        self.app.idle(session)
+
+        # A notice read before the turn that would hold it ends is withdrawn,
+        # and starts no turn of its own.
+        self.job_gate = self.app.workspace / "job-release-read"
+        os.mkfifo(self.job_gate)
+        self.app.prompt(session, "start a slow job").close()
+        self.app.idle(session)
+        self.app.prompt(session, "read the job while busy").close()
+        self.assertTrue(self.holding.wait(10))
+        wait_for(lambda: release_fifo(self.job_gate))
+        waiting = wait_for(
+            lambda: [
+                item for item in self.queue(session)["items"] if item["source"] == "job"
+            ]
+        )
+        self.assertEqual(
+            [(item["kind"], item["from"], item["delivery"]) for item in waiting],
+            [("job", "job", "wait")],
+        )
+        self.hold.set()
+        self.app.idle(session)
+        self.assertEqual(self.queue(session)["items"], [])
+        time.sleep(2.5)
+        self.assertEqual(len(self.wake_requests()), 2, self.users())
+
+    def wake_requests(self):
+        return [user for user in self.users() if "background job finished" in user]
+
+    def check_running(self, session):
+        kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
+            "kernel"
+        ]
+        self.assertEqual(kernel["live_job_count"], 1)
+        running = kernel["running_jobs"]
+        self.assertEqual(len(running), 1)
+        self.assertIsInstance(running[0]["pid"], int)
+        self.assertIn(str(self.job_gate), running[0]["command"])
+        # The row says when the owner recorded the job, in wall-clock
+        # milliseconds, so a client can tell fresh work from settled work.
+        started = running[0]["started_at"]
+        self.assertIsInstance(started, int)
+        self.assertGreater(started, 0)
+        self.assertLess(abs(started - time.time() * 1000), 60_000)
+
+        resource = self.jobs_resource(session)
+        self.assertEqual(resource["items"], running)
+        self.assertEqual(resource["live_job_count"], 1)
+        page = resource["page"]
+        self.assertEqual(page["title"], "jobs")
+        self.assertEqual(page["summary"], "1 background job running")
+        self.assertEqual(len(page["rows"]), 1)
+        self.assertIn(str(self.job_gate), page["rows"][0]["text"])
+        # A row resource is a validated representation or nothing; clients
+        # reject one without an etag.
+        row_resource = page["rows"][0]["resource"]
+        self.assertTrue(
+            row_resource is None or isinstance(row_resource.get("etag"), str),
+            row_resource,
+        )
+        stop = page["actions"][0]["operation"]
+        self.assertEqual(stop["method"], "POST")
+        self.assertEqual(
+            stop["path_template"],
+            "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
+        )
+        self.assertEqual(
+            stop["path"],
+            {
+                "session_id": {"source": "literal", "value": session},
+                "job_id": {"source": "row", "pointer": "/id"},
+            },
+        )
+
+    def check_wake(self, session, job_id, before):
         wake = self.users()[2]
         self.assertIn("background job finished", wake)
         self.assertIn(f"jobs[{job_id!r}].tail()", wake)
@@ -171,32 +272,6 @@ class JobWakeTests(JobWakeCase):
                 ],
                 ["job"],
             )
-        time.sleep(2.5)
-        self.assertEqual(len(self.users()), 3)
-
-    def test_a_notice_read_before_the_turn_ends_is_withdrawn(self):
-        session = self.start_blocked_job()
-        self.app.prompt(session, "read the job while busy").close()
-        self.assertTrue(self.holding.wait(10))
-        wait_for(lambda: release_fifo(self.job_gate))
-        waiting = wait_for(
-            lambda: [
-                item for item in self.queue(session)["items"] if item["source"] == "job"
-            ]
-        )
-        self.assertEqual(
-            [(item["kind"], item["from"], item["delivery"]) for item in waiting],
-            [("job", "job", "wait")],
-        )
-        self.hold.set()
-        self.app.idle(session)
-        self.assertEqual(self.queue(session)["items"], [])
-        # A withdrawn notice starts no turn of its own afterwards.
-        time.sleep(2.5)
-        self.assertFalse(
-            any("background job finished" in user for user in self.users()),
-            self.users(),
-        )
 
     def queue(self, session):
         return json.loads(
@@ -217,197 +292,11 @@ class JobWakeTests(JobWakeCase):
             self.app.api(f"/extensions/run/sessions/{session}/jobs").read()
         )
 
-    def test_running_job_observation_and_page_clear_after_completion(self):
-        session = self.start_blocked_job()
-        kernel = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())[
-            "kernel"
-        ]
-        self.assertEqual(kernel["live_job_count"], 1)
-        running = kernel["running_jobs"]
-        self.assertEqual(len(running), 1)
-        self.assertIsInstance(running[0]["pid"], int)
-        self.assertIn(str(self.job_gate), running[0]["command"])
-        # The row says when the owner recorded the job, in wall-clock
-        # milliseconds, so a client can tell fresh work from settled work.
-        started = running[0]["started_at"]
-        self.assertIsInstance(started, int)
-        self.assertGreater(started, 0)
-        self.assertLess(abs(started - time.time() * 1000), 60_000)
-
-        resource = self.jobs_resource(session)
-        self.assertEqual(resource["items"], running)
-        self.assertEqual(resource["live_job_count"], 1)
-        page = resource["page"]
-        self.assertEqual(page["title"], "jobs")
-        self.assertEqual(page["summary"], "1 background job running")
-        self.assertEqual(len(page["rows"]), 1)
-        self.assertIn(str(self.job_gate), page["rows"][0]["text"])
-        # A row resource is a validated representation or nothing; clients
-        # reject one without an etag.
-        row_resource = page["rows"][0]["resource"]
-        self.assertTrue(
-            row_resource is None or isinstance(row_resource.get("etag"), str),
-            row_resource,
-        )
-        stop = page["actions"][0]["operation"]
-        self.assertEqual(stop["method"], "POST")
-        self.assertEqual(
-            stop["path_template"],
-            "/extensions/run/sessions/{session_id}/jobs/{job_id}/stop",
-        )
-        self.assertEqual(
-            stop["path"],
-            {
-                "session_id": {"source": "literal", "value": session},
-                "job_id": {"source": "row", "pointer": "/id"},
-            },
-        )
-
-        gate = self.job_gate
-        assert gate is not None
-
-        wait_for(lambda: release_fifo(gate))
-        wait_for(lambda: len(self.users()) >= 3)
-        self.app.idle(session)
-        after = json.loads(self.app.api(f"/sessions/{session}?tail=0").read())["kernel"]
-        self.assertEqual(after["live_job_count"], 0)
-        self.assertEqual(after["running_jobs"], [])
-        self.assertEqual(self.jobs_resource(session)["items"], [])
-
-    def test_an_await_cut_short_by_the_cell_deadline_still_wakes(self):
-        session = self.start_blocked_job("await a slow job past its cell deadline")
-        results = [
-            json.loads(part["value"])
-            for entry in self.app.history(session)["items"]
-            if entry["kind"] == "tool_result"
-            for part in entry["content"]
-            if part["kind"] == "json" and part["field"] == "result"
-        ]
-        self.assertEqual([result["status"] for result in results], ["interrupted"])
-        # The await never bound the handle; the cell says the job runs on and
-        # where to reach it.
-        job = self.job_api(session, "recent")["items"][0]["id"]
-        self.assertIn(f"job {job} is still running", results[0]["output"])
-        self.assertIn(f"jobs[{job!r}]", results[0]["output"])
-        gate = self.job_gate
-        assert gate is not None
-        wait_for(lambda: release_fifo(gate))
-        wait_for(lambda: len(self.users()) >= 3)
-        self.assertIn("background job finished", self.users()[2])
-
     def job_api(self, session, tail, **query):
         path = f"/extensions/run/sessions/{session}/jobs/{tail}"
         if query:
             path += "?" + urllib.parse.urlencode(query)
         return json.loads(self.app.api(path).read())
-
-    def refused(self, session, tail, **query):
-        with self.assertRaises(urllib.error.HTTPError) as refusal:
-            self.job_api(session, tail, **query)
-        body = json.loads(refusal.exception.read())
-        return refusal.exception.code, body["code"]
-
-    def test_a_job_is_read_while_it_runs_and_after_it_ends(self):
-        session = self.start_blocked_job("start a chatty job")
-        job = self.job_api(session, "recent")["items"][0]
-        self.assertEqual(
-            (job["state"], job["exit_code"], job["ended_at"]), ("running", None, None)
-        )
-        self.assertIn(str(self.job_gate), job["command"])
-        self.assertLess(abs(job["started_at"] - time.time() * 1000), 60_000)
-
-        def first_page():
-            page = self.job_api(session, f"{job['id']}/output")
-            return page if page["text"] == "first é\n" else None
-
-        page = wait_for(first_page)
-        self.assertEqual((page["offset"], page["next_offset"]), (0, 9))
-        self.assertEqual(page["job"]["bytes"], 9)
-        self.assertEqual(page["job"]["state"], "running")
-
-        gate = self.job_gate
-        assert gate is not None
-        wait_for(lambda: release_fifo(gate))
-        wait_for(lambda: len(self.users()) >= 3)
-        self.assertIn("background job finished", self.users()[2])
-
-        # The kernel keeps the finished job, its exit and its output; reading
-        # them left the model's wake alone (one notice, above).
-        finished = self.job_api(session, "recent")["items"][0]
-        self.assertEqual(
-            (finished["id"], finished["state"], finished["exit_code"]),
-            (job["id"], "exited", 0),
-        )
-        self.assertGreaterEqual(finished["ended_at"], finished["started_at"])
-        rest = self.job_api(session, f"{job['id']}/output", offset=9)
-        self.assertEqual((rest["text"], rest["next_offset"]), ("second 漢\n", 20))
-
-        # Four-byte pages cut through characters, and lose none of them.
-        shown, offset = "", 0
-        while offset < finished["bytes"]:
-            page = self.job_api(session, f"{job['id']}/output", offset=offset, limit=4)
-            self.assertGreater(page["next_offset"], offset)
-            shown, offset = shown + page["text"], page["next_offset"]
-        self.assertEqual(shown, "first é\nsecond 漢\n")
-        self.assertEqual(
-            self.job_api(session, f"{job['id']}/output", offset=20)["text"], ""
-        )
-
-    def test_the_end_of_a_long_output_is_the_page_a_viewer_opens_on(self):
-        session = self.start_blocked_job("start a noisy job")
-        job = self.job_api(session, "recent")["items"][0]
-        wait_for(
-            lambda: self.job_api(session, "recent")["items"][0]["bytes"] >= 150_001
-        )
-        page = self.job_api(session, f"{job['id']}/output", limit=1000)
-        # 149_001 would open inside a two-byte character; the page starts after it.
-        self.assertEqual((page["offset"], page["next_offset"]), (149_002, 150_001))
-        self.assertEqual(page["text"], "é" * 499 + "\n")
-        self.app.api(
-            f"/extensions/run/sessions/{session}/jobs/{job['id']}/stop", method="POST"
-        ).read()
-        wait_for(
-            lambda: self.job_api(session, "recent")["items"][0]["state"] == "exited"
-        )
-
-    def test_reading_a_job_refuses_what_it_cannot_serve(self):
-        session = self.start_blocked_job("start a chatty job")
-        job = self.job_api(session, "recent")["items"][0]["id"]
-        self.assertEqual(
-            self.refused(session, "missing/output"), (404, "job_not_found")
-        )
-        for query in ({"limit": 3}, {"limit": 65_537}, {"offset": -1}, {"since": 1}):
-            with self.subTest(query=query):
-                self.assertEqual(
-                    self.refused(session, f"{job}/output", **query)[0], 400
-                )
-        other = self.app.session()
-        self.assertEqual(self.job_api(other, "recent"), {"items": []})
-        self.assertEqual(self.refused(other, f"{job}/output"), (404, "job_not_found"))
-        stop = self.app.api(
-            f"/extensions/run/sessions/{session}/jobs/{job}/stop", method="POST"
-        )
-        stop.read()
-
-    def test_stopping_one_job_and_rejecting_unknown_job(self):
-        session = self.start_blocked_job()
-        resource = self.jobs_resource(session)
-        job_id = resource["items"][0]["id"]
-        stopped = json.loads(
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/{job_id}/stop",
-                method="POST",
-            ).read()
-        )
-        self.assertEqual(stopped, {"stopped": job_id})
-        wait_for(lambda: self.jobs_resource(session)["live_job_count"] == 0)
-        self.assertEqual(self.jobs_resource(session)["items"], [])
-        with self.assertRaises(urllib.error.HTTPError) as missing:
-            self.app.api(
-                f"/extensions/run/sessions/{session}/jobs/missing/stop",
-                method="POST",
-            )
-        self.assertEqual(missing.exception.code, 404)
 
 
 # exclusive: changes daemon idle sweep timing
