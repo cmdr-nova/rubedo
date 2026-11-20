@@ -241,6 +241,31 @@ fn read_snapshot(path: String) -> Result(json.Json, String) {
 }
 
 fn copy_snapshot(path: String, scratch: String) -> Result(json.Json, String) {
+  snapshot_with(path, scratch, copy)
+}
+
+/// The offline report of the database at `path`, read from a copy of it and
+/// its WAL in `scratch`, or an error when the files changed while `copy`
+/// copied them. A file's identity alone cannot tell: its time has one-second
+/// precision, a checkpoint rewrites the database in place, and a restarted
+/// WAL is rewritten from its start at the same size. So each live file must
+/// also still hold exactly the bytes copied from it, read again after both
+/// copies; the live files are only read, never opened with SQLite, which
+/// would create `-shm` in the inspected home. A test passes a copy that lets
+/// a writer act between files.
+pub fn snapshot_with(
+  path: String,
+  scratch: String,
+  copy: fn(String, String) -> Result(Nil, String),
+) -> Result(json.Json, String) {
+  copy_files(path, scratch, copy)
+}
+
+fn copy_files(
+  path: String,
+  scratch: String,
+  copy: fn(String, String) -> Result(Nil, String),
+) -> Result(json.Json, String) {
   let sources = [path, path <> "-wal"]
   use before <- result.try(list.try_map(sources, identity))
   use _ <- result.try(case before {
@@ -260,7 +285,17 @@ fn copy_snapshot(path: String, scratch: String) -> Result(json.Json, String) {
     }),
   )
   use after <- result.try(list.try_map(sources, identity))
-  use _ <- result.try(case before == after {
+  use unchanged <- result.try(
+    list.zip(list.zip(sources, before), [snapshot, snapshot <> "-wal"])
+    |> list.try_fold(before == after, fn(unchanged, entry) {
+      let #(#(source, found), target) = entry
+      case unchanged, found {
+        False, _ | _, None -> Ok(unchanged)
+        True, Some(_) -> same_bytes(source, target)
+      }
+    }),
+  )
+  use _ <- result.try(case unchanged {
     True -> Ok(Nil)
     False ->
       Error(
@@ -269,6 +304,67 @@ fn copy_snapshot(path: String, scratch: String) -> Result(json.Json, String) {
   })
   read_snapshot(snapshot)
 }
+
+/// Whether the files at `a` and `b` hold the same bytes, read a mebibyte at
+/// a time.
+fn same_bytes(a: String, b: String) -> Result(Bool, String) {
+  use left <- result.try(
+    open_raw(a) |> result.replace_error("cannot read " <> a),
+  )
+  let outcome = case open_raw(b) {
+    Error(_) -> Error("cannot read " <> b)
+    Ok(right) -> {
+      let same = compare_chunks(left, right)
+      let _ = close_raw(right)
+      same
+    }
+  }
+  let _ = close_raw(left)
+  outcome
+}
+
+fn compare_chunks(left: Dynamic, right: Dynamic) -> Result(Bool, String) {
+  case read_raw(left, 1_048_576), read_raw(right, 1_048_576) {
+    Ok(Some(x)), Ok(Some(y)) if x == y -> compare_chunks(left, right)
+    Ok(None), Ok(None) -> Ok(True)
+    Ok(_), Ok(_) -> Ok(False)
+    Error(why), _ | _, Error(why) -> Error(why)
+  }
+}
+
+/// One read of `size` bytes from a raw file: `None` at its end.
+fn read_raw(file: Dynamic, size: Int) -> Result(Option(BitArray), String) {
+  let read = file_read(file, size)
+  case decode.run(read, decode.at([1], decode.bit_array)) {
+    Ok(bytes) -> Ok(Some(bytes))
+    Error(_) ->
+      case read == atom.to_dynamic(atom.create("eof")) {
+        True -> Ok(None)
+        False -> Error("cannot read the offline snapshot's sources")
+      }
+  }
+}
+
+fn open_raw(path: String) -> Result(Dynamic, Nil) {
+  decode.run(
+    file_open(path, [
+      atom.create("read"),
+      atom.create("raw"),
+      atom.create("binary"),
+    ]),
+    decode.at([1], decode.dynamic),
+  )
+  |> result.replace_error(Nil)
+}
+
+@external(erlang, "file", "open")
+fn file_open(path: String, modes: List(atom.Atom)) -> Dynamic
+
+@external(erlang, "file", "read")
+fn file_read(file: Dynamic, size: Int) -> Dynamic
+
+@external(erlang, "file", "close")
+fn close_raw(file: Dynamic) -> Dynamic
 
 fn with_database(
   path: String,
