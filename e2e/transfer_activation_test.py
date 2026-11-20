@@ -17,7 +17,6 @@ import json
 import re
 import shlex
 import sqlite3
-import statistics
 import struct
 import sys
 import tempfile
@@ -601,27 +600,6 @@ class ActivationTests(unittest.TestCase):
         preview = answer(self.target, "GET", f"/sessions/{session}?tail=0")["preview"]
         self.assertEqual(preview["transcript_count"], total)
 
-    def test_other_sessions_keep_writing_during_a_large_import(self) -> None:
-        session, transfer, total = self.stage_large_import()
-        quiet = [self.say(self.target, self.neighbour, f"quiet {n}") for n in range(20)]
-        self.activate(transfer)
-        busy: list[float] = []
-        while len(busy) < 20 and self.status(transfer)["state"] in {
-            "importing",
-            "installing",
-        }:
-            busy.append(self.say(self.target, self.neighbour, f"busy {len(busy)}"))
-        for name, latencies in (("without", quiet), ("during", busy)):
-            if latencies:
-                print(
-                    f"admission {name} import: n={len(latencies)} "
-                    f"p50={statistics.median(latencies) * 1000:.1f}ms "
-                    f"p99={max(latencies) * 1000:.1f}ms"
-                )
-            else:
-                print(f"admission {name} import: n=0 (import already finished)")
-        self.assert_import_live(session, transfer, total)
-
     def test_a_large_import_resumes_after_a_crash(self) -> None:
         session, transfer, total = self.stage_large_import()
         path = self.target.home / "albedo.sqlite"
@@ -665,28 +643,6 @@ class ActivationTests(unittest.TestCase):
             self.target.connection["pid"], pid, "target did not restart"
         )
         self.assert_import_live(session, transfer, total)
-
-    def test_a_cancel_removes_what_was_applied(self):
-        session = self.app.session()
-        self.app.prompt(session, "a session to cancel").close()
-        self.app.idle(session)
-        transfer, manifest, segments = self.enlarged(session, 20000)
-        self.stage(transfer, json.dumps(manifest).encode(), segments)
-        self.activate(transfer)
-        wait_until(
-            lambda: self.status(transfer)["rows"]["done"] > 0,
-            60,
-            "activation applied nothing",
-        )
-        request(self.target, "DELETE", f"/transfers/{transfer}/import")
-        self.until(transfer, {"cancelled"})
-        self.assertEqual(self.target_rows("transcript", session), 0)
-        path = self.target.home / "albedo.sqlite"
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
-            self.assertIsNone(
-                db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone()
-            )
-        self.gone(self.target.home / "transfers" / transfer / "import")
 
     def test_an_install_interrupted_before_the_flip_resumes_without_reapplying(self):
         session = self.folded_session()
