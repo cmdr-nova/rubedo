@@ -1,15 +1,14 @@
-"""A turn that ends with only reasoning, or nothing at all, and no tool call.
+"""`end_turn` and `no_reply` called from a real cell end a multi-cell turn
+cleanly, without the nudge a silent turn gets.
 
-Catches: such a turn ending silently (the user sees nothing and the agent
-stops mid-task), and the identical request being sent again, which buys
-another full reasoning pass that likely ends the same way. Gemini routes do
-this now and then; only the real loop decides what happens next.
+The nudge itself (asked once, never kept, an error when silent twice) is
+checked in process by apps/albedo/test/albedo/session/turn_transcript_test.gleam.
 """
 
 import json
 import unittest
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, python
 
 NUDGE = "your previous response ended with no reply and no tool call"
 
@@ -32,37 +31,6 @@ class SpeechlessTurnTest(unittest.TestCase):
             if line["kind"] == "error"
         ]
         return provider.requests, history, errors
-
-    def test_a_turn_with_only_reasoning_is_asked_once_for_its_answer(self):
-        requests, history, errors = self.run_turn(
-            lambda request: (
-                text("the answer")
-                if nudged(request)
-                else text("", reasoning="pondering quietly")
-            )
-        )
-        self.assertEqual(len(requests), 2)
-        self.assertFalse(nudged(requests[0]["request"]))
-        # The nudge goes out after the same history, never kept in it.
-        self.assertEqual(
-            requests[1]["request"]["input"][:-1], requests[0]["request"]["input"]
-        )
-        self.assertIn("the answer", history)
-        self.assertNotIn(NUDGE, history)
-        self.assertEqual(errors, [])
-
-    def test_a_model_that_stays_silent_ends_the_turn_with_an_error(self):
-        requests, _, errors = self.run_turn(
-            lambda _request: text("", reasoning="pondering quietly")
-        )
-        self.assertEqual(len(requests), 2)
-        self.assertEqual(
-            errors,
-            [
-                "fixture-model ended its turn without a reply or a tool call, even"
-                " when asked again; send a message to continue"
-            ],
-        )
 
     def test_end_turn_and_no_reply_finish_multi_cell_turns_cleanly(self):
         for call in ("await end_turn('done')", "await no_reply('alias')"):

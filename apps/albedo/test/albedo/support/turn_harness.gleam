@@ -1,0 +1,405 @@
+//// An in-process session with a scripted provider, for tier-2 tests of
+//// turns: the real runtime, session actor, model loop, and store, with the
+//// provider replaced by a script of replies.
+////
+//// `start` installs a `scripted` extension whose `ModelProviderPlugin`
+//// answers every model request from the script and records the request.
+//// Each test gets its own home, workspace, and SQLite file, so `restart`
+//// can stop the actor and start a new one on the same store. Nothing here
+//// is a fake of the unit under test: only the provider is scripted.
+
+import albedo/history/conversation
+import albedo/runtime
+import albedo/session
+import albedo/session/session_activity
+import albedo/session/session_fixture
+import albedo/session/turn
+import albedo/storage/operations
+import albedo_clock
+import albedo_file
+import albedo_model as types
+import albedo_sdk/extension
+import albedo_sdk/history
+import albedo_sdk/session_info
+import albedo_sdk/storage
+import albedo_sdk/transcript
+import gleam/dynamic
+import gleam/erlang/process.{type Subject}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+
+/// One scripted model reply: the events it streams, then how it ends.
+pub type Reply {
+  Reply(events: List(types.Event), ending: Ending)
+}
+
+pub type Ending {
+  /// The stream completes with this turn.
+  Ends(types.Turn)
+  /// The stream fails with this error after its events.
+  Fails(types.Error)
+  /// The stream sends `reached` once its events are delivered, then waits
+  /// until the run is stopped.
+  Hangs(reached: Subject(Nil))
+}
+
+/// What the script server answers and keeps.
+pub opaque type ScriptMessage {
+  Next(request: types.Request, reply: Subject(Option(Reply)))
+  Push(List(Reply))
+  Requests(reply: Subject(List(types.Request)))
+}
+
+pub type Harness {
+  Harness(
+    host: runtime.Runtime,
+    home: String,
+    workspace: String,
+    id: String,
+    script: Subject(ScriptMessage),
+    session: session.Session,
+  )
+}
+
+@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
+fn temporary_workspace() -> String
+
+@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
+fn cleanup_workspace(path: String) -> Nil
+
+const provider = "scripted"
+
+const model = "scripted-model"
+
+/// A text answer.
+pub fn text(body: String) -> Reply {
+  Reply([types.TextDelta(0, 0, body)], Ends(text_turn(body)))
+}
+
+/// A turn whose output is `body` as one assistant message.
+pub fn text_turn(body: String) -> types.Turn {
+  let output = case body {
+    "" -> []
+    _ -> [
+      types.replay_item(
+        types.Responses,
+        dynamic.properties([
+          #(dynamic.string("type"), dynamic.string("message")),
+          #(dynamic.string("role"), dynamic.string("assistant")),
+          #(
+            dynamic.string("content"),
+            dynamic.list([
+              dynamic.properties([
+                #(dynamic.string("type"), dynamic.string("output_text")),
+                #(dynamic.string("text"), dynamic.string(body)),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
+    ]
+  }
+  types.Turn(
+    response_id: None,
+    output:,
+    tool_calls: [],
+    usage: None,
+    finish: types.Complete,
+    thought_ms: None,
+    call_indices: [],
+  )
+}
+
+fn script_server(replies: List(Reply)) -> Subject(ScriptMessage) {
+  let ready = process.new_subject()
+  process.spawn(fn() {
+    let inbox = process.new_subject()
+    process.send(ready, inbox)
+    serve(inbox, replies, [])
+  })
+  let assert Ok(inbox) = process.receive(ready, 5000)
+  inbox
+}
+
+fn serve(
+  inbox: Subject(ScriptMessage),
+  replies: List(Reply),
+  requests: List(types.Request),
+) -> Nil {
+  case process.receive_forever(inbox) {
+    Next(request, reply) ->
+      case replies {
+        [next, ..rest] -> {
+          process.send(reply, Some(next))
+          serve(inbox, rest, [request, ..requests])
+        }
+        [] -> {
+          process.send(reply, None)
+          serve(inbox, [], [request, ..requests])
+        }
+      }
+    Push(more) -> serve(inbox, list.append(replies, more), requests)
+    Requests(reply) -> {
+      process.send(reply, list.reverse(requests))
+      serve(inbox, replies, requests)
+    }
+  }
+}
+
+fn upstream(script: Subject(ScriptMessage)) -> extension.Upstream {
+  extension.Upstream(
+    endpoint: "scripted",
+    protocol: types.Responses,
+    stream: fn(request, on_event) {
+      let reply = case is_title(request) {
+        // Title generation is its own request; answer it apart from the
+        // script, so a test scripts only its turns.
+        True -> Some(text("Harness title"))
+        False -> process.call(script, 5000, fn(reply) { Next(request, reply) })
+      }
+      case reply {
+        None -> Error(types.ConnectionError("the script has no more replies"))
+        Some(Reply(events, ending)) -> play(events, ending, on_event)
+      }
+    },
+    explain: fn(_) { None },
+    account: fn() { None },
+    cache_marks: fn(_) { [] },
+    images: types.any_images,
+    output: extension.NoCeiling,
+    resolved_effort: None,
+    count: None,
+  )
+}
+
+/// Whether `request` asks for a session title rather than a turn.
+pub fn is_title(request: types.Request) -> Bool {
+  case request.input {
+    [types.User(text)] -> string.contains(text, "\"task\":\"session_title\"")
+    _ -> False
+  }
+}
+
+fn play(
+  events: List(types.Event),
+  ending: Ending,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  case events {
+    [event, ..rest] ->
+      case on_event(event) {
+        types.Continue -> play(rest, ending, on_event)
+        types.Stop -> Error(types.Cancelled)
+      }
+    [] ->
+      case ending {
+        Ends(turn) -> Ok(turn)
+        Fails(error) -> Error(error)
+        Hangs(reached) -> {
+          process.send(reached, Nil)
+          // The worker selects the stop wake itself; this helper only waits
+          // to be abandoned.
+          process.sleep_forever()
+          Error(types.Cancelled)
+        }
+      }
+  }
+}
+
+/// The extension that answers model requests for provider `scripted`.
+pub fn provider_extension(
+  script: Subject(ScriptMessage),
+) -> extension.Extension {
+  extension.Extension(
+    "scripted",
+    "a scripted model provider for in-process tests",
+    [],
+    [
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        provider,
+        fn(context) {
+          case context.provider == provider {
+            True -> Some(Ok(upstream(script)))
+            False -> None
+          }
+        },
+        None,
+      )),
+    ],
+    extension.no_initialise,
+    tables: [],
+    uses: [],
+  )
+}
+
+/// Start a runtime and a session whose provider answers with `replies`,
+/// plus `extensions`.
+pub fn start(
+  replies: List(Reply),
+  extensions: List(extension.Extension),
+) -> Harness {
+  let home = temporary_workspace()
+  let workspace = temporary_workspace()
+  let script = script_server(replies)
+  // The session resolves its provider through a saved profile.
+  let assert Ok(Nil) =
+    albedo_file.write_private(home <> "/config.json", <<
+      "{\"active\":\"scripted\",\"providers\":{\"scripted\":{\"extension\":\"scripted\",\"model\":\"scripted-model\",\"protocol\":\"responses\"}}}":utf8,
+    >>)
+  let assert Ok(host) =
+    runtime.start_with_extensions(home <> "/albedo.db", [
+      provider_extension(script),
+      ..extensions
+    ])
+  session_fixture.initialise(host)
+  let id = "session-" <> int.to_string(int.random(1_000_000_000))
+  let info =
+    session_info.Info(
+      id,
+      "harness session",
+      workspace,
+      provider,
+      model,
+      types.Responses,
+      session_info.Idle,
+      None,
+      None,
+      False,
+      None,
+    )
+  let assert Ok(_) = conversation.create(runtime.ledger(host), info)
+  let assert Ok(worker) = session.start(host, info, home)
+  Harness(host, home, workspace, id, script, worker)
+}
+
+/// Stop the session actor and start another on the same store, as a daemon
+/// restart would.
+pub fn restart(harness: Harness) -> Harness {
+  session.close(harness.session)
+  let assert Ok(info) =
+    history.get(storage.host(runtime.ledger(harness.host)), harness.id)
+  let assert Ok(worker) = session.start(harness.host, info, harness.home)
+  Harness(..harness, session: worker)
+}
+
+pub fn stop(harness: Harness) -> Nil {
+  session.close(harness.session)
+  runtime.stop(harness.host)
+  cleanup_workspace(harness.workspace)
+  cleanup_workspace(harness.home)
+}
+
+pub fn push(harness: Harness, replies: List(Reply)) -> Nil {
+  process.send(harness.script, Push(replies))
+}
+
+/// Every request the provider was sent, oldest first.
+pub fn requests(harness: Harness) -> List(types.Request) {
+  process.call(harness.script, 5000, Requests)
+}
+
+/// Send a person's message, as `PUT /sessions/{id}/inputs/{input}` does.
+pub fn say(harness: Harness, text: String) -> String {
+  let input = uuid_v7()
+  let submission =
+    turn.Submission(
+      text,
+      text,
+      "harness",
+      turn.Chat,
+      [],
+      Some(input),
+      Some(input),
+      None,
+      [],
+      None,
+    )
+  let assert Ok(_) =
+    session.admit_durable(
+      harness.session,
+      operations.Request(input, input, operations.Message, harness.id, None),
+      submission,
+    )
+  input
+}
+
+/// A fresh lowercase UUIDv7, as clients name inputs.
+pub fn uuid_v7() -> String {
+  let stamp =
+    string.pad_start(
+      string.lowercase(int.to_base16(albedo_clock.system_ms())),
+      12,
+      "0",
+    )
+  let random = fn(digits) {
+    list.repeat(Nil, digits)
+    |> list.map(fn(_) { string.lowercase(int.to_base16(int.random(16))) })
+    |> string.concat
+  }
+  string.slice(stamp, 0, 8)
+  <> "-"
+  <> string.slice(stamp, 8, 4)
+  <> "-7"
+  <> random(3)
+  <> "-8"
+  <> random(3)
+  <> "-"
+  <> random(12)
+}
+
+/// Wait until the session rests, failing after `timeout_ms`.
+pub fn idle(harness: Harness, timeout_ms: Int) -> Nil {
+  let woken = process.new_subject()
+  let key = "harness-" <> int.to_string(int.random(1_000_000_000))
+  session.watch(harness.session, process.self(), key, fn() {
+    process.send(woken, Nil)
+  })
+  let result = await_idle(harness, woken, timeout_ms)
+  session.unwatch(harness.session, process.self(), key)
+  case result {
+    Ok(Nil) -> Nil
+    Error(Nil) ->
+      panic as {
+        "the session did not come to rest: "
+        <> string.inspect(session.summary(harness.session))
+      }
+  }
+  Nil
+}
+
+fn await_idle(
+  harness: Harness,
+  woken: Subject(Nil),
+  remaining: Int,
+) -> Result(Nil, Nil) {
+  let assert Ok(summary) = session.summary(harness.session)
+  case summary.status.phase, remaining > 0 {
+    session_activity.Idle, _ -> Ok(Nil)
+    _, False -> Error(Nil)
+    _, True -> {
+      // A watcher is woken on each published change; the bound only keeps
+      // a missed wake from hanging the test.
+      let _ = process.receive(woken, 50)
+      await_idle(harness, woken, remaining - 50)
+    }
+  }
+}
+
+/// The session's transcript, oldest first.
+pub fn transcript(harness: Harness) -> List(transcript.Entry) {
+  let assert Ok(entries) =
+    conversation.load_entries(runtime.ledger(harness.host), harness.id)
+  entries
+}
+
+/// A short description of each transcript entry, for assertions.
+pub fn describe(entry: transcript.Entry) -> String {
+  string.inspect(entry.input)
+}
+
+pub fn session_summary(harness: Harness) -> session.Summary {
+  let assert Ok(summary) = session.summary(harness.session)
+  summary
+}
