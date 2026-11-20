@@ -3,14 +3,20 @@
 Sessions and transcript rows name the profile they ran under, and sealed
 reasoning only replays to the profile that wrote it, so a rename that left any
 of them behind would strand a session or silently drop its reasoning.
+
+Which profile owns each row through renames, deletions, reused names and forks
+is checked without a daemon by the identity model in
+apps/albedo/test/albedo/history/profile_attribution_test.gleam, and the refused
+renames by settings_refusal_test. These scenarios keep what only the daemon
+wires: the settings patch reaching loaded sessions, the credential and the
+default, a restart, and a store from before session_profiles existed.
 """
 
 import json
 import sqlite3
 import unittest
-import urllib.error
 
-from harness import Albedo, Provider, Reply, exclusive, operation_id
+from harness import Albedo, Provider, Reply, exclusive
 
 
 def sealed_reply(sealed):
@@ -98,12 +104,11 @@ class ProfileRenameTest(unittest.TestCase):
         )
         self.assertEqual(self.replayed(), {"sealed-1"})
 
-    def test_a_session_reloaded_after_a_rename_keeps_its_reasoning(self):
-        self.rename({self.app.profile: "renamed"})
+        # Reloaded from storage, the session keeps the new name and its rows
+        # still replay to it.
         self.app.restart()
-
         self.turn()
-        self.assertEqual(self.replayed(), {"sealed-1"})
+        self.assertEqual(self.replayed(), {"sealed-1", "sealed-2"})
         configuration, _ = self.read(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["provider_profile"], "renamed")
 
@@ -139,45 +144,6 @@ class ProfileRenameTest(unittest.TestCase):
         )
         self.assertIn("sealed-1", self.replayed())
 
-    def test_a_branch_forked_after_a_rename_keeps_its_reasoning(self):
-        self.rename({self.app.profile: "renamed"})
-        checkpoint = [
-            entry["checkpoint_id"]
-            for entry in self.app.history(self.session)["items"]
-            if entry["kind"] == "assistant"
-        ][-1]
-        source, self.session = self.session, operation_id()
-        self.app.api(
-            f"/sessions/{self.session}",
-            {
-                "kind": "fork",
-                "source_session_id": source,
-                "checkpoint_id": checkpoint,
-            },
-            method="PUT",
-            headers={"If-None-Match": "*"},
-        ).close()
-
-        self.turn()
-        self.assertEqual(self.replayed(), {"sealed-1"})
-
-    def test_a_name_reused_after_a_rename_keeps_only_its_own_reasoning(self):
-        old = self.app.profile
-        providers, _ = self.read("/settings/providers")
-        reused = {
-            key: providers["profiles"][old][key]
-            for key in ("extension", "endpoint", "protocol", "model")
-        }
-        self.rename({old: "renamed"}, {old: reused | {"api_key": "k"}})
-        self.patch(f"/sessions/{self.session}/configuration", {"provider_profile": old})
-        self.turn()
-        self.assertEqual(self.provider.requests[-1]["authorization"], "Bearer k")
-        self.assertEqual(self.replayed(), set())
-        self.app.restart()
-
-        self.turn()
-        self.assertEqual(self.replayed(), {"sealed-2"})
-
     def test_a_profile_created_again_after_a_delete_keeps_none_of_its_reasoning(self):
         # Rows follow the profile that wrote them: a new profile that takes a
         # deleted one's name is another profile.
@@ -206,19 +172,6 @@ class ProfileRenameTest(unittest.TestCase):
         self.app.restart()
         self.turn()
         self.assertEqual(self.replayed(), {"sealed-2"})
-
-    def test_a_rename_onto_a_taken_name_or_from_a_missing_one_changes_nothing(self):
-        before, _ = self.read("/settings/providers")
-        for renames, code in (
-            ({"missing": "renamed"}, "unknown_profile"),
-            ({self.app.profile: self.app.profile}, "profile_exists"),
-        ):
-            with self.assertRaises(urllib.error.HTTPError) as refused:
-                self.rename(renames)
-            self.assertEqual(refused.exception.code, 409)
-            self.assertEqual(json.load(refused.exception)["code"], code)
-        after, _ = self.read("/settings/providers")
-        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":
