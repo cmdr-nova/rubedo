@@ -517,11 +517,14 @@ pub fn a_backgrounded_cell_is_interrupted_at_its_backstop_test() -> Nil {
 // Unresponsive kernels, on the test clock.
 
 /// A process to stand in for the kernel: the driver samples it, and ends it
-/// when the kernel is wedged.
+/// when the kernel is wedged. Its group must exist before the driver sees
+/// it: the driver's kill finds no group yet, counts the kernel ended, and
+/// the stand-in sleeps on. So it prints its pid from inside its new
+/// session, and the substitution reads until it has let go of the output.
 fn stand_in() -> Int {
   let assert Ok(pid) =
     os_cmd(charlist.from_string(
-      "setsid sleep 600 >/dev/null 2>&1 < /dev/null & echo $!",
+      "echo $(setsid sh -c 'echo $$; exec sleep 600 >/dev/null 2>&1' </dev/null &)",
     ))
     |> charlist.to_string
     |> string.trim
