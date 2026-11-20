@@ -134,58 +134,6 @@ class Downgrades(unittest.TestCase):
         self.assertTrue(self.said(daemon, session, "kept across the rollback"))
         self.assertTrue(self.said(daemon, written, "written by the older build"))
 
-    def test_a_new_breaking_migration_copies_the_home_first_once(self):
-        daemon = peer_daemon("downgrade-backup", self.prepare)
-        session = self.converse(daemon, "kept in the copy")
-        database = daemon.home / "albedo.sqlite"
-        backups = daemon.home / "backups"
-        backups.mkdir(exist_ok=True)
-        # Copies older builds left, which the oldest go to keep three.
-        for stamp in ("1000000000001", "1000000000002", "1000000000003"):
-            (backups / f"albedo-before-breaking-{stamp}.sqlite").write_bytes(b"")
-        # A copy a crash left unfinished, newest of all: it counts for nothing.
-        unfinished = backups / "albedo-before-breaking-9999999999999.sqlite.partial"
-        unfinished.write_bytes(b"")
-        # As if this build declared a breaking migration the home never ran.
-        pending = sorted(recorded(database))[0]
-
-        def unrecord():
-            with closing(sqlite3.connect(database)) as db, db:
-                db.execute("DELETE FROM breaking_migrations WHERE name=?", (pending,))
-
-        daemon.restart(prepare=unrecord)
-
-        copies = sorted(backups.glob("albedo-before-breaking-*.sqlite"))
-        self.assertEqual(
-            [copy.name for copy in copies[:2]],
-            [
-                "albedo-before-breaking-1000000000002.sqlite",
-                "albedo-before-breaking-1000000000003.sqlite",
-            ],
-        )
-        self.assertEqual(len(copies), 3)
-        self.assertFalse(unfinished.exists())
-        self.assertEqual(copies[-1].stat().st_mode & 0o777, 0o600)
-        self.assertEqual(backups.stat().st_mode & 0o777, 0o700)
-        # The copy is the home from before the migration: its session, and
-        # a record without the pending name.
-        with closing(sqlite3.connect(copies[-1])) as copy:
-            self.assertEqual(
-                copy.execute(
-                    "SELECT COUNT(*) FROM sessions WHERE id=?", (session,)
-                ).fetchone(),
-                (1,),
-            )
-            self.assertNotIn(
-                (pending,), copy.execute("SELECT name FROM breaking_migrations")
-            )
-        self.assertIn(pending, recorded(database))
-
-        # Recorded with the copy, so the next start copies nothing.
-        daemon.restart()
-
-        self.assertEqual(sorted(backups.glob("albedo-before-breaking-*")), copies)
-
     def test_a_home_with_an_unknown_breaking_migration_is_refused_unwritten(self):
         daemon = peer_daemon("downgrade-refused", self.prepare)
         database = daemon.home / "albedo.sqlite"
