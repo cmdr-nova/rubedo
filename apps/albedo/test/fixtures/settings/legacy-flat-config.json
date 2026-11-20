@@ -1,0 +1,8 @@
+{
+  "extension": "openai",
+  "baseUrl": "http://127.0.0.1:1/v1",
+  "model": "legacy",
+  "protocol": "responses",
+  "apiKey": "legacy-secret",
+  "custom": "keep"
+}

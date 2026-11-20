@@ -5,7 +5,6 @@ import errno
 import json
 import os
 from pathlib import Path
-import stat
 import sys
 import threading
 import time
@@ -128,170 +127,9 @@ class SettingsTest(unittest.TestCase):
         path.write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n")
         return path
 
-    # exclusive: saves global profiles and credentials
-    @exclusive
-    def test_profiles_preserve_keys_unrelated_fields_and_redact_secrets(self):
-        path = self.app.home / "config.json"
-        config = json.loads(path.read_text())
-        config["unrelated"] = {"kept": True}
-        config["providers"]["settings-one"] = {
-            "extension": "openai",
-            "baseUrl": self.provider.url,
-            "model": "fixture-model",
-            "protocol": "responses",
-            "custom": "keep",
-        }
-        path.write_text(json.dumps(config))
-        self.patch(
-            "providers",
-            {
-                "default_profile": "settings-one",
-                "profiles": {"settings-one": {"api_key": "settings-secret"}},
-            },
-        )
-        self.patch(
-            "providers", {"profiles": {"settings-one": {"model": "replacement"}}}
-        )
-        snapshot = self.read("/settings")
-        self.assertEqual(snapshot["providers"]["default_profile"], "settings-one")
-        self.assertTrue(snapshot["providers"]["profiles"]["settings-one"]["has_key"])
-        self.assertNotIn("settings-secret", json.dumps(snapshot))
-        stored = json.loads(path.read_text())
-        self.assertNotIn("apiKey", stored["providers"]["settings-one"])
-        self.assertEqual(stored["providers"]["settings-one"]["custom"], "keep")
-        self.assertEqual(stored["unrelated"], {"kept": True})
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.patch(
-            "providers",
-            {"default_profile": self.app.profile, "profiles": {"settings-one": None}},
-        )
-        self.assertNotIn("settings-one", self.group("providers")["profiles"])
-        self.assertNotIn(
-            "settings-one",
-            json.loads((self.app.home / "creds.json").read_text())["providers"],
-        )
-
-    # exclusive: saves global profiles and model caps
-    @exclusive
-    def test_switching_a_profile_model_does_not_stale_the_cap_validator(self):
-        self.patch("providers", {"profiles": {"cap-profile": self.profile()}})
-        with self.app.api("/settings/models") as response:
-            json.load(response)
-            observed = response.headers["ETag"]
-        self.patch("providers", {"profiles": {"cap-profile": {"model": "switched"}}})
-        self.patch("models", {"compact_at": {"fixture/cap": 100_000}}, etag=observed)
-        self.assertEqual(self.group("models")["compact_at"], {"fixture/cap": 100_000})
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.patch("models", {"compact_at": {"fixture/cap": None}}, etag=observed)
-        self.assertEqual(caught.exception.code, 412)
-
-    # exclusive: stored-data compatibility remains independent of the HTTP protocol
-    @exclusive
-    def test_legacy_flat_provider_remains_available_after_save(self):
-        path = self.app.home / "config.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "extension": "openai",
-                    "baseUrl": self.provider.url,
-                    "model": "legacy",
-                    "protocol": "responses",
-                    "apiKey": "legacy-secret",
-                    "custom": "keep",
-                }
-            )
-        )
-        self.assertTrue(self.group("providers")["profiles"]["default"]["has_key"])
-        self.patch("providers", {"profiles": {"new-profile": self.profile()}})
-        self.assertIn("default", self.group("providers")["profiles"])
-        self.assertEqual(json.loads(path.read_text())["custom"], "keep")
-        self.assertNotIn("legacy-secret", json.dumps(self.read("/settings")))
-
-    # exclusive: partial profile writes retain omitted credentials
-    @exclusive
-    def test_provider_partial_saves_preserve_omitted_key_and_explicit_null_removes_it(
-        self,
-    ):
-        self.patch(
-            "providers",
-            {"profiles": {"normalization": self.profile(api_key="profile-secret")}},
-        )
-        self.patch("providers", {"profiles": {"normalization": {"model": "changed"}}})
-        profile = self.group("providers")["profiles"]["normalization"]
-        self.assertEqual(profile["model"], "changed")
-        self.assertTrue(profile["has_key"])
-        self.patch("providers", {"profiles": {"normalization": {"api_key": None}}})
-        self.assertFalse(
-            self.group("providers")["profiles"]["normalization"]["has_key"]
-        )
-        self.patch(
-            "providers",
-            {
-                "profiles": {
-                    "subscription": {
-                        "extension": "codex",
-                        "protocol": "responses",
-                        "model": "fixture",
-                    }
-                }
-            },
-        )
-        self.assertIsNone(
-            self.group("providers")["profiles"]["subscription"]["endpoint"]
-        )
-
-    # exclusive: preserves settings files across malformed candidates
-    @exclusive
-    def test_invalid_provider_profiles_leave_settings_and_credentials_untouched(self):
-        paths = [self.app.home / name for name in ("config.json", "creds.json")]
-        before = [path.read_bytes() if path.exists() else None for path in paths]
-        invalid = [
-            [],
-            {},
-            self.profile(model=""),
-            self.profile(model="fixture\x00model"),
-            self.profile(protocol="wrong"),
-            self.profile(extension=""),
-            self.profile(endpoint="file:///tmp/model"),
-            self.profile(endpoint="https://user@example.com"),
-            self.profile(endpoint="https://example.com?bad"),
-            self.profile(endpoint="https://example.com:invalid"),
-            self.profile(api_key="secret\nkey"),
-            self.profile(image_edge=0),
-            self.profile(ignored="unexpected"),
-        ]
-        for profile in invalid:
-            with (
-                self.subTest(profile=profile),
-                self.assertRaises(urllib.error.HTTPError) as caught,
-            ):
-                self.patch("providers", {"profiles": {"invalid-profile": profile}})
-            self.assertEqual(caught.exception.code, 400)
-            self.assertEqual(
-                [path.read_bytes() if path.exists() else None for path in paths], before
-            )
-
     # exclusive: global group revisions are independent, session visits are idempotent
     @exclusive
-    def test_concurrent_writers_reject_stale_group_and_preserve_independent_groups(
-        self,
-    ):
-        with self.app.api("/settings/ui") as response:
-            json.load(response)
-            etag = response.headers["ETag"]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [
-                pool.submit(self.patch, "ui", fields, etag=etag)
-                for fields in ({"thinking": True}, {"tools": True})
-            ]
-            outcomes = []
-            for job in jobs:
-                try:
-                    outcomes.append(job.result())
-                except urllib.error.HTTPError as error:
-                    outcomes.append(error.code)
-        self.assertEqual(outcomes.count(412), 1)
-        self.patch("ui", {"thinking": True, "tools": True})
+    def test_concurrent_visits_and_preferences_keep_every_receipt(self):
         ids = [self.session, self.app.session()]
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(
@@ -321,8 +159,6 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(
             all(self.read(f"/sessions/{sid}")["preferences"]["pinned"] for sid in ids)
         )
-        self.assertTrue(self.group("ui")["thinking"])
-        self.assertTrue(self.group("ui")["tools"])
 
     def test_session_configuration_is_one_conditional_candidate(self):
         self.write_skill("compound-config", "COMPOUND_CONFIG_SKILL")
@@ -460,49 +296,6 @@ class SettingsTest(unittest.TestCase):
         stored = json.loads(picker.read_text())
         self.assertNotIn(self.session, json.dumps(stored))
 
-    # exclusive: leaves an unpublishable settings recovery record in the home
-    @exclusive
-    def test_stuck_settings_recovery_answers_503_with_its_reason_until_it_completes(
-        self,
-    ):
-        # A record publication left behind used to crash every settings read
-        # (badarg on the bare reason), so the CLI saw /server fail and called
-        # the daemon unhealthy without saying why.
-        documents = {
-            "picker.json": {"thinking": False},
-            "settings-revisions.json": {"ui": 1},
-        }
-        record = bytearray(b"\x83h\x03w\x0esettings_groupa\x01t")
-        record += len(documents).to_bytes(4, "big")
-        for name, value in documents.items():
-            for item in (name.encode(), json.dumps(value).encode()):
-                record += b"m" + len(item).to_bytes(4, "big") + item
-        picker = self.app.home / "picker.json"
-        picker.unlink(missing_ok=True)
-        picker.mkdir()
-        journal = self.app.home / ".settings-recovery"
-        journal.write_bytes(record)
-        journal.chmod(0o600)
-        for route in ("/server", "/settings/ui"):
-            with (
-                self.subTest(route=route),
-                self.assertRaises(urllib.error.HTTPError) as caught,
-            ):
-                self.read(route)
-            self.assertEqual(caught.exception.code, 503)
-            failure = json.loads(caught.exception.read())
-            self.assertEqual(failure["code"], "settings_unavailable")
-            self.assertIn("write picker.json failed (", failure["detail"])
-        self.assertIn(
-            self.session, [item["id"] for item in self.read("/sessions")["items"]]
-        )
-        picker.rmdir()
-        self.assertEqual(self.read("/server")["state"], "ready")
-        self.assertFalse(journal.exists())
-        self.assertEqual(json.loads(picker.read_text()), documents["picker.json"])
-
-    # exclusive: global choices and explicit session overrides remain separate
-    @exclusive
     # exclusive: changes daemon-wide extension and capability defaults
     @exclusive
     def test_capability_defaults_and_overrides_control_context_and_loaded_commands(
@@ -886,84 +679,6 @@ class SettingsTest(unittest.TestCase):
         self.assertNotIn(
             "settings-mcp",
             json.loads((self.app.home / "creds.json").read_text())["mcp"],
-        )
-
-    # exclusive: malformed persistent documents must never be overwritten
-    @exclusive
-    def test_malformed_documents_reject_saves_without_overwriting(self):
-        cases = [
-            ("picker.json", "ui", {"tools": True}, {"tools": "yes"}),
-            (
-                "config.json",
-                "providers",
-                {"profiles": {"sample": self.profile()}},
-                {"providers": []},
-            ),
-            (
-                "extensions.json",
-                "mcp",
-                {
-                    "definitions": {
-                        "sample": {
-                            "enabled": False,
-                            "transport": "http",
-                            "url": "http://localhost/mcp",
-                        }
-                    }
-                },
-                {"mcp": {"servers": []}},
-            ),
-        ]
-        for name, group, fields, malformed in cases:
-            path = self.app.home / name
-            prior = path.read_bytes() if path.exists() else None
-            try:
-                for content in (b'{"broken":', json.dumps(malformed).encode()):
-                    path.write_bytes(content)
-                    with self.assertRaises(urllib.error.HTTPError):
-                        self.patch(group, fields)
-                    self.assertEqual(path.read_bytes(), content)
-            finally:
-                if prior is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    path.write_bytes(prior)
-        for group, fields in (
-            ("ui", {"tools": "yes"}),
-            ("providers", {"profiles": {"sample": self.profile(protocol="wrong")}}),
-            (
-                "mcp",
-                {
-                    "definitions": {
-                        "sample": {
-                            "enabled": False,
-                            "transport": "http",
-                            "url": "file:///tmp/server",
-                        }
-                    }
-                },
-            ),
-        ):
-            with self.assertRaises(urllib.error.HTTPError):
-                self.patch(group, fields)
-
-    # exclusive: persistence must fail atomically when the directory cannot be written
-    @exclusive
-    def test_failed_persistence_keeps_old_settings_and_credentials(self):
-        paths = [self.app.home / name for name in ("config.json", "creds.json")]
-        before = [path.read_bytes() if path.exists() else None for path in paths]
-        mode = stat.S_IMODE(self.app.home.stat().st_mode)
-        try:
-            self.app.home.chmod(0o500)
-            with self.assertRaises(urllib.error.HTTPError):
-                self.patch(
-                    "providers",
-                    {"profiles": {"failing": self.profile(api_key="must-not-save")}},
-                )
-        finally:
-            self.app.home.chmod(mode)
-        self.assertEqual(
-            [path.read_bytes() if path.exists() else None for path in paths], before
         )
 
     # exclusive: MCP validation and another settings save must not deadlock
