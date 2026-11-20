@@ -37,39 +37,47 @@ pub fn autocommit_ends_inside_a_transaction_test() -> Nil {
 }
 
 /// esqlite finalizes a statement only when the garbage collector frees it,
-/// and `sqlight.close` leaves a connection with one outstanding open. The
-/// heap here is large enough that the query cannot trigger a collection, so
-/// its statement is still outstanding at the close. The close must still be
-/// the database's last: it moves the log into the file and removes the
-/// `-wal` and `-shm` files before it returns.
-pub fn close_is_complete_with_a_statement_left_to_the_collector_test() -> Nil {
+/// and `sqlight.close` leaves a connection with one outstanding open. The VM
+/// does not finalize what a collection frees during that collection: it
+/// queues each finalizer on a scheduler, and a close that does not wait for
+/// the queue can reach SQLite first. The queries here leave their statements
+/// to the close's collection, which runs on a dirty scheduler for a heap this
+/// large and queues their finalizers on scheduler 1, while the closer is bound
+/// to scheduler 2. The close must still be the database's last: it moves the
+/// log into the file and removes the `-wal` and `-shm` files before it
+/// returns.
+pub fn close_is_complete_with_statements_left_to_the_collector_test() -> Nil {
   use path <- database
-  let min_heap_size = atom.create("min_heap_size")
-  let previous = process_flag(min_heap_size, 1_000_000)
-  let _ = garbage_collect()
   // Loading a module collects the loading process's garbage, so the first
-  // round, which loads what it calls, may free the statement before the
+  // round, which loads what it calls, may free the statements before the
   // close. The second round runs with all of it loaded.
-  let _ = query_then_close(path <> ".load")
-  let left = query_then_close(path)
-  let _ = process_flag(min_heap_size, previous)
-  assert left == []
+  let _ = on_scheduler_2(large_heap, fn() { query_then_close(path <> ".load") })
+  assert on_scheduler_2(large_heap, fn() { query_then_close(path) }) == []
 }
 
 /// A process that borrows a connection leaves its statements in its own heap,
-/// which the owner's `close` cannot collect; `release` in the borrower
-/// finalizes them, so the owner's close is complete.
+/// which the owner's `close` cannot collect; `release` in the borrower frees
+/// them, and the owner's close waits for their finalizers, so it is complete.
 pub fn a_borrower_releases_what_it_ran_before_the_owner_closes_test() -> Nil {
   use path <- database
-  let _ = borrowed_then_closed(path <> ".load", True)
-  assert borrowed_then_closed(path, True) == []
+  let _ =
+    on_scheduler_2(small_heap, fn() { borrowed_then_closed(path <> ".load") })
+  assert on_scheduler_2(small_heap, fn() { borrowed_then_closed(path) }) == []
 }
 
+/// Statements each round leaves to the collector.
+const queries = 5000
+
+/// Words of heap that hold every statement of a round without a collection,
+/// past the size at which the VM collects on a dirty scheduler.
+const large_heap = 4_000_000
+
+const small_heap = 233
+
 /// Opens a WAL database at `path`, lends the connection to a live process
-/// that counts its rows, releasing it when `release` is set, then closes it
-/// from this process and answers which of its `-wal` and `-shm` files are
-/// left.
-fn borrowed_then_closed(path: String, release: Bool) -> List(String) {
+/// that counts its rows many times and releases it, then closes it from this
+/// process and answers which of its `-wal` and `-shm` files are left.
+fn borrowed_then_closed(path: String) -> List(String) {
   let assert Ok(connection) = sqlight.open(path)
   let assert Ok(Nil) =
     sqlight.exec(
@@ -78,19 +86,17 @@ fn borrowed_then_closed(path: String, release: Bool) -> List(String) {
     )
   let done = process.new_subject()
   let borrower =
-    process.spawn_unlinked(fn() {
-      // A large heap keeps the borrower from collecting on its own.
-      let _ = process_flag(atom.create("min_heap_size"), 1_000_000)
-      let counted = count(connection)
-      case release {
-        True -> albedo_sqlite.release(connection)
-        False -> Nil
-      }
-      process.send(done, counted)
-      // Stay alive: an exit would free the statements too.
-      process.sleep_forever()
-    })
-  assert process.receive(done, 5000) == Ok(Ok(3))
+    spawn_opt(
+      fn() {
+        let counted = count_many(connection)
+        albedo_sqlite.release(connection)
+        process.send(done, counted)
+        // Stay alive: an exit would free the statements too.
+        process.sleep_forever()
+      },
+      [Scheduler(2), MinHeapSize(large_heap)],
+    )
+  assert process.receive(done, 60_000) == Ok(True)
   let assert Ok(Nil) = albedo_sqlite.close(connection)
   let left =
     list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
@@ -98,8 +104,8 @@ fn borrowed_then_closed(path: String, release: Bool) -> List(String) {
   left
 }
 
-/// Queries a new WAL database at `path`, closes it, and answers which of its
-/// `-wal` and `-shm` files are left.
+/// Queries a new WAL database at `path` many times, closes it, and answers
+/// which of its `-wal` and `-shm` files are left.
 fn query_then_close(path: String) -> List(String) {
   let assert Ok(connection) = sqlight.open(path)
   let assert Ok(Nil) =
@@ -107,9 +113,38 @@ fn query_then_close(path: String) -> List(String) {
       "PRAGMA journal_mode=WAL; CREATE TABLE items (n INTEGER); INSERT INTO items VALUES (1), (2), (3)",
       connection,
     )
-  assert count(connection) == Ok(3)
+  assert count_many(connection)
   let assert Ok(Nil) = albedo_sqlite.close(connection)
   list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
+}
+
+/// Whether `queries` counts of the items each found all three.
+fn count_many(connection: sqlight.Connection) -> Bool {
+  list.repeat(Nil, queries)
+  |> list.all(fn(_) { count(connection) == Ok(3) })
+}
+
+/// `erlang:spawn_opt` options. `Scheduler` binds the process to one normal
+/// scheduler, an option the VM accepts but does not document.
+type SpawnOption {
+  Scheduler(Int)
+  MinHeapSize(Int)
+}
+
+@external(erlang, "erlang", "spawn_opt")
+fn spawn_opt(run: fn() -> Nil, options: List(SpawnOption)) -> process.Pid
+
+/// Runs `run` in a process bound to scheduler 2 with a heap of at least
+/// `heap` words, and answers its result.
+fn on_scheduler_2(heap: Int, run: fn() -> a) -> a {
+  let result = process.new_subject()
+  let _ =
+    spawn_opt(fn() { process.send(result, run()) }, [
+      Scheduler(2),
+      MinHeapSize(heap),
+    ])
+  let assert Ok(value) = process.receive(result, 60_000)
+  value
 }
 
 pub fn the_pool_reads_and_refuses_writes_test() -> Nil {
@@ -186,12 +221,6 @@ fn database(run: fn(String) -> Nil) -> Nil {
   let _ = del_dir_r(home)
   Nil
 }
-
-@external(erlang, "erlang", "process_flag")
-fn process_flag(flag: Atom, value: Int) -> Int
-
-@external(erlang, "erlang", "garbage_collect")
-fn garbage_collect() -> Bool
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool

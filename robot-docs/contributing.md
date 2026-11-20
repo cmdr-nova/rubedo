@@ -243,7 +243,9 @@ as a session actor running a capture on a lent reader, calls
 close collects only the owner's garbage. Do not use `sqlight.close`. It leaves a
 connection open while a statement waits for the garbage collector. If that is
 the database's last connection, its close removes the `-shm` and `-wal` files
-later, while other code may be reading them.
+later, while other code may be reading them. Collecting garbage just before
+`sqlight.close` does not fix this: the VM runs the finalizers a collection
+queues on a scheduler, after the close may have started.
 
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child

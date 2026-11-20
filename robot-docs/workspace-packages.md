@@ -126,17 +126,21 @@ package's name, so the module `albedo_process/memo` is the atom
   [`albedo_sqlite.close`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
   closes a connection before it returns. esqlite finalizes a statement only when
   the garbage collector frees it, and `sqlight.close` leaves a connection open
-  while one is outstanding, so `close` collects the calling process's garbage
-  first. Close every connection with it, from the process that ran its queries,
-  rather than with `sqlight.close`. A process that ran queries on a connection
-  it borrowed calls `albedo_sqlite.release` before handing it back, so the
-  owner's close is complete too. `albedo_sqlite/readers` is a pool of
-  `query_only` connections that runs queued callbacks in arrival order, and
-  `albedo_sqlite/checkpoint` backfills the WAL on a connection of its own with
-  passive checkpoints, never opening the `-shm` file. Both stop with the process
-  that started them, and a failed start is gleam_otp's `actor.StartError`. Each
-  one's `close` returns once its connections are closed. The pool's process is
-  labelled `albedo_sqlite_readers`.
+  while one is outstanding. A collection does not finalize what it frees: the VM
+  queues each finalizer on a scheduler and runs it later. So `close` collects
+  the calling process's garbage, waits until every scheduler has run the
+  finalizers queued so far, and only then closes. Close every connection with
+  it, from the process that ran its queries, rather than with `sqlight.close`. A
+  process that ran queries on a connection it borrowed calls
+  `albedo_sqlite.release` before handing it back. That collects the borrower's
+  garbage, and the owner's close waits for those finalizers too.
+  `albedo_sqlite/readers` is a pool of `query_only` connections that runs queued
+  callbacks in arrival order, and `albedo_sqlite/checkpoint` backfills the WAL
+  on a connection of its own with passive checkpoints, never opening the `-shm`
+  file. Both stop with the process that started them, and a failed start is
+  gleam_otp's `actor.StartError`. Each one's `close` returns once its
+  connections are closed. The pool's process is labelled
+  `albedo_sqlite_readers`.
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): what a
   canonical base64 PNG, JPEG or WebP says about itself. `inspect` reads its MIME
   type, dimensions and decoded size under a caller's byte limit and checks the
