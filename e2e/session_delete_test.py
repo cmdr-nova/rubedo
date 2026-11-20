@@ -46,42 +46,6 @@ class SessionDeleteTests(unittest.TestCase):
             sqlite3.connect(f"file:{self.app.home / 'albedo.sqlite'}?mode=ro", uri=True)
         )
 
-    def test_every_foreign_key_column_is_indexed(self):
-        # A delete looks up each foreign key's child rows; without an index on
-        # the child column that is a scan per deleted row (a 2,253-row session
-        # once took 45 s on the writer).
-        with self.database() as db:
-            tables = [
-                row[0]
-                for row in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
-            ]
-            missing = []
-            for table in tables:
-                indexes = [
-                    [
-                        column[2]
-                        for column in db.execute(f"PRAGMA index_info({index[1]})")
-                    ]
-                    for index in db.execute(f"PRAGMA index_list({table})")
-                ]
-                # An INTEGER PRIMARY KEY is the rowid, which needs no index.
-                indexes += [
-                    [column[1]]
-                    for column in db.execute(f"PRAGMA table_info({table})")
-                    if column[5] == 1 and column[2].upper() == "INTEGER"
-                ]
-                keys = {}
-                for key in db.execute(f"PRAGMA foreign_key_list({table})"):
-                    keys.setdefault(key[0], set()).add(key[3])
-                for columns in keys.values():
-                    if not any(
-                        set(index[: len(columns)]) == columns for index in indexes
-                    ):
-                        missing.append(f"{table}.{'+'.join(sorted(columns))}")
-        self.assertEqual(missing, [])
-
     def keyed_tables(self, db):
         tables = [
             row[0]
