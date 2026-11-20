@@ -1,6 +1,7 @@
 /// A failing account's backoff grows over hours before its caps apply, far
 /// past what an E2E poll can wait for.
-import albedo/accounts/quota.{Settings}
+import albedo/accounts/quota
+import albedo/accounts/quota_schedule.{Settings}
 import gleam/list
 import gleeunit/should
 

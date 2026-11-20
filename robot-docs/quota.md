@@ -4,7 +4,11 @@ The daemon polls supported accounts for provider-reported quota readings. These
 readings are separate from the token usage recorded for
 [provider requests](provider-requests.md).
 [`quota.gleam`](../apps/albedo/src/albedo/accounts/quota.gleam) owns discovery,
-scheduling, storage, and queries.
+storage, and queries, and runs the schedule that
+[`quota_schedule.gleam`](../apps/albedo/src/albedo/accounts/quota_schedule.gleam)
+decides. The schedule is pure: the poller passes it each tick, discovery and
+finished poll with the time, and starts the discovery and polls it answers. Keep
+scheduling rules there, not in the actor.
 
 ## Accounts
 
@@ -17,7 +21,7 @@ then asks the source of the extension each saved profile names for that
 profile's target. A target includes a provider, a non-secret account label, and
 credentials for the fetch. Discovery and individual polls run outside the poller
 actor. See
-[`enumerate` and `start_due`](../apps/albedo/src/albedo/accounts/quota.gleam),
+[`enumerate` and `run_effect`](../apps/albedo/src/albedo/accounts/quota.gleam),
 [provider contributions](plugins.md#provider-account-and-profile-contributions),
 and [authentication](auth.md).
 
@@ -43,7 +47,9 @@ based on the ordinary interval, with the exponent capped at six and the wait
 capped at one hour. When discovery removes an account, its in-flight poll can
 finish and record its reading. Only accounts still listed by discovery are
 scheduled again. See
-[`load_settings`, `wait_seconds`, and `is_busy`](../apps/albedo/src/albedo/accounts/quota.gleam).
+[`load_settings` and `is_busy`](../apps/albedo/src/albedo/accounts/quota.gleam),
+and
+[`tick`, `polled`, and `wait_seconds`](../apps/albedo/src/albedo/accounts/quota_schedule.gleam).
 
 ## Readings
 

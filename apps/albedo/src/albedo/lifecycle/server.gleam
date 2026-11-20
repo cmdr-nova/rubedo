@@ -1421,30 +1421,8 @@ fn protocol_server(
           0,
         ))
         use filter <- result.try(
-          case
-            list.key_find(parameters, "quota_provider"),
-            list.key_find(parameters, "quota_account"),
-            list.key_find(parameters, "quota_limit"),
-            list.key_find(parameters, "quota_since")
-          {
-            Ok(provider), Ok(account), Ok(limit_id), Ok(since_str) ->
-              case quota.parse_rfc3339(since_str) {
-                Ok(since_ms) ->
-                  Ok(quota.Trail(provider, account, limit_id, Some(since_ms)))
-                Error(_) -> Error(sdk_http_api.invalid("invalid quota_since"))
-              }
-            Ok(provider), Ok(account), Ok(limit_id), Error(_) ->
-              Ok(quota.Trail(provider, account, limit_id, None))
-            Error(_), Error(_), Error(_), Error(_) -> Ok(quota.Everything)
-            Error(_), Error(_), Error(_), Ok(_) ->
-              Error(sdk_http_api.invalid(
-                "quota_since requires quota_provider, quota_account, and quota_limit",
-              ))
-            _, _, _, _ ->
-              Error(sdk_http_api.invalid(
-                "quota_provider, quota_account, and quota_limit must all be provided together",
-              ))
-          },
+          quota.filter_from(parameters)
+          |> result.map_error(sdk_http_api.invalid),
         )
         use samples <- result.try(
           quota.history(runtime.ledger(host), filter, before, limit + 1)

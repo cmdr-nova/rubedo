@@ -13,6 +13,7 @@
 //// errors exactly as the feed reported them, never anything derived. Phase 2
 //// derives what it needs from these rows.
 
+import albedo/accounts/quota_schedule as schedule
 import albedo_clock
 import albedo_process
 import albedo_protect
@@ -40,11 +41,10 @@ import sqlight
 pub type Fetch =
   fn(String, json.Json, Int) -> Result(Report, String)
 
-pub type Settings {
-  Settings(poll_seconds: Int, busy_poll_seconds: Int, enabled: Bool)
-}
+pub type Settings =
+  schedule.Settings
 
-const default_settings = Settings(600, 120, True)
+const default_settings = schedule.Settings(600, 120, True)
 
 /// `$ALBEDO_HOME/extensions.json` under `"quota"`, read like any extension's
 /// settings, and re-read every round so changes apply without a restart.
@@ -57,7 +57,7 @@ fn load_settings() -> Settings {
       decode.int,
     )
     use enabled <- decode.optional_field("enabled", True, decode.bool)
-    decode.success(Settings(poll_seconds, busy_poll_seconds, enabled))
+    decode.success(schedule.Settings(poll_seconds, busy_poll_seconds, enabled))
   }
   settings.load("quota", decoder, default_settings)
   |> result.unwrap(default_settings)
@@ -66,7 +66,7 @@ fn load_settings() -> Settings {
 
 fn clamped(settings: Settings) -> Settings {
   let poll_seconds = int.clamp(settings.poll_seconds, 1, 86_400)
-  Settings(
+  schedule.Settings(
     poll_seconds,
     int.clamp(settings.busy_poll_seconds, 1, poll_seconds),
     settings.enabled,
@@ -130,22 +130,6 @@ pub type Message {
   Down(process.Down)
 }
 
-type Account {
-  Account(
-    /// provider <> "/" <> label: one polled account, never two polls at once.
-    key: String,
-    watched: Watched,
-    /// Wall-clock milliseconds for this account's next poll.
-    next_due: Int,
-    /// Consecutive failed polls, for backoff.
-    failures: Int,
-    /// The process polling now, so a crash frees the slot.
-    polling: Option(process.Pid),
-    /// Whether the latest discovery still lists this account.
-    listed: Bool,
-  )
-}
-
 type State {
   State(
     home: String,
@@ -153,13 +137,17 @@ type State {
     fetch: Fetch,
     /// Every installed extension's quota source, with its extension's name.
     sources: List(#(String, usage_feed.Source)),
-    accounts: Dict(String, Account),
+    /// When each account polls; the rules live in `quota_schedule`.
+    schedule: schedule.Schedule,
+    /// What each scheduled account polls.
+    watched: Dict(String, Watched),
+    /// The process polling each account now, so a crash frees its slot.
+    polls: Dict(process.Pid, String),
     self: Subject(Message),
     /// A tick is already scheduled.
     ticking: Bool,
     /// The process listing accounts now, so a crash cannot wedge it.
     enumerating: Option(process.Pid),
-    last_enumerated: Int,
     /// The runtime's key environment, for sources that poll key accounts.
     keys: KeyEnvironment,
   )
@@ -183,11 +171,12 @@ pub fn start(
         database,
         fetch,
         sources,
+        schedule.new(),
+        dict.new(),
         dict.new(),
         self,
         True,
         None,
-        0,
         keys,
       ))
       |> actor.returning(self)
@@ -202,120 +191,63 @@ pub fn start(
   |> actor.start
 }
 
+/// Runs the schedule's step for each message and starts what it asks for.
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  let settings = load_settings()
+  let now = albedo_clock.system_ms()
   case message {
-    Tick -> retick(State(..on_tick(state), ticking: False))
-    Enumerated(targets) ->
-      retick(merged(
-        State(..state, enumerating: None),
-        targets,
-        albedo_clock.system_ms(),
-      ))
+    Tick -> {
+      let #(next, effects) = schedule.tick(state.schedule, settings, now)
+      let state = State(..state, schedule: next, ticking: False)
+      let state = case settings.enabled {
+        False -> State(..state, watched: dict.new())
+        True -> state
+      }
+      list.fold(effects, state, fn(state, effect) {
+        run_effect(state, effect, now)
+      })
+      |> retick(settings)
+    }
+    Enumerated(targets) -> {
+      let listed =
+        list.map(targets, fn(watched) { #(key_of(watched.target), watched) })
+      let next =
+        schedule.enumerated(
+          state.schedule,
+          list.map(listed, fn(entry) { entry.0 }),
+          now,
+        )
+      // A gone account still polling keeps what it polls until it finishes.
+      let fresh = dict.from_list(listed)
+      let kept =
+        dict.filter(state.watched, fn(key, _) {
+          dict.has_key(next.slots, key) && !dict.has_key(fresh, key)
+        })
+      let watched = dict.merge(kept, fresh)
+      State(..state, schedule: next, watched:, enumerating: None)
+      |> retick(settings)
+    }
     Polled(key, failed, busy, attempted_at) ->
-      retick(finished(state, key, failed, busy, attempted_at))
-    Down(process.ProcessDown(_, pid, _)) -> retick(fell(state, pid))
+      finished(state, key, failed, busy, attempted_at, settings)
+      |> retick(settings)
+    Down(process.ProcessDown(_, pid, _)) ->
+      case state.enumerating, dict.get(state.polls, pid) {
+        Some(enumerating), _ if enumerating == pid ->
+          State(
+            ..state,
+            schedule: schedule.enumeration_ended(state.schedule),
+            enumerating: None,
+          )
+          |> retick(settings)
+        // A spawned poll that crashed never answers `Polled`: free its slot
+        // and back the account off, so a crashing feed cannot wedge the
+        // schedule.
+        _, Ok(key) ->
+          finished(state, key, True, False, now, settings) |> retick(settings)
+        _, Error(Nil) -> actor.continue(state)
+      }
     // The poller monitors processes only; a port is never one of them.
     Down(process.PortDown(_, _, _)) -> actor.continue(state)
-  }
-}
-
-fn on_tick(state: State) -> State {
-  let config = load_settings()
-  let now = albedo_clock.system_ms()
-  case config.enabled {
-    False -> State(..state, accounts: dict.new())
-    True -> {
-      let state = case
-        state.enumerating,
-        now - state.last_enumerated >= config.poll_seconds * 1000
-      {
-        None, True -> enumerate_now(state, now)
-        _, _ -> state
-      }
-      start_due(state, now)
-    }
-  }
-}
-
-/// Account discovery runs off the poller: a refresh may wait on the network.
-/// The attempt is what the cadence counts from, so a discovery that fails
-/// fast never spins.
-fn enumerate_now(state: State, now: Int) -> State {
-  let self = state.self
-  let home = state.home
-  let sources = state.sources
-  let keys = state.keys
-  let pid =
-    process.spawn_unlinked(fn() {
-      process.send(self, Enumerated(enumerate(home, sources, keys)))
-    })
-  let _ = process.monitor(pid)
-  State(..state, enumerating: Some(pid), last_enumerated: now)
-}
-
-/// New accounts poll at once; an account that is polling now finishes first,
-/// so its readings stay even if the account has since gone.
-fn merged(state: State, targets: List(Watched), now: Int) -> State {
-  let fresh =
-    list.fold(targets, dict.new(), fn(accounts, watched) {
-      let key = key_of(watched.target)
-      let account = case dict.get(state.accounts, key) {
-        Ok(existing) -> Account(..existing, watched:, listed: True)
-        Error(_) -> Account(key, watched, now, 0, None, True)
-      }
-      dict.insert(accounts, key, account)
-    })
-  let accounts =
-    dict.fold(state.accounts, fresh, fn(accounts, key, account) {
-      case dict.has_key(accounts, key), account.polling {
-        False, Some(_) ->
-          dict.insert(accounts, key, Account(..account, listed: False))
-        _, _ -> accounts
-      }
-    })
-  State(..state, accounts: accounts)
-}
-
-fn start_due(state: State, now: Int) -> State {
-  let fetch = state.fetch
-  let database = state.database
-  let self = state.self
-  dict.fold(state.accounts, state, fn(state, key, account) {
-    case account.next_due <= now, account.polling {
-      True, None -> {
-        let watched = account.watched
-        let home = state.home
-        let pid =
-          process.spawn_unlinked(fn() {
-            let #(failed, busy) = run(fetch, database, watched, home)
-            process.send(self, Polled(key, failed, busy, now))
-          })
-        let _ = process.monitor(pid)
-        State(
-          ..state,
-          accounts: dict.insert(
-            state.accounts,
-            key,
-            Account(..account, polling: Some(pid)),
-          ),
-        )
-      }
-      _, _ -> state
-    }
-  })
-}
-
-/// Seconds until an account's next poll: the busy cadence while any limit is
-/// at or above 80 percent or resets within fifteen minutes, the ordinary
-/// cadence otherwise, and after `failures` failed polls in a row a backoff
-/// that doubles six times at most and never waits past an hour.
-pub fn wait_seconds(settings: Settings, failures: Int, busy: Bool) -> Int {
-  case failures, busy {
-    0, True -> settings.busy_poll_seconds
-    0, False -> settings.poll_seconds
-    _, _ ->
-      settings.poll_seconds * int.bitwise_shift_left(1, int.min(failures, 6))
-      |> int.min(3600)
   }
 }
 
@@ -325,91 +257,73 @@ fn finished(
   failed: Bool,
   busy: Bool,
   attempted_at: Int,
+  settings: Settings,
 ) -> State {
-  case dict.get(state.accounts, key) {
-    Error(_) -> state
-    Ok(account) if !account.listed ->
-      State(..state, accounts: dict.delete(state.accounts, key))
-    Ok(account) -> {
-      let failures = case failed {
-        True -> account.failures + 1
-        False -> 0
-      }
-      let wait = wait_seconds(load_settings(), failures, busy)
-      State(
-        ..state,
-        accounts: dict.insert(
-          state.accounts,
-          key,
-          Account(
-            ..account,
-            failures: failures,
-            polling: None,
-            next_due: attempted_at + wait * 1000,
-          ),
-        ),
-      )
-    }
-  }
+  let next =
+    schedule.polled(state.schedule, key, failed, busy, attempted_at, settings)
+  State(
+    ..state,
+    schedule: next,
+    polls: dict.filter(state.polls, fn(_, polling) { polling != key }),
+    watched: case dict.has_key(next.slots, key) {
+      True -> state.watched
+      False -> dict.delete(state.watched, key)
+    },
+  )
 }
 
-/// A spawned poll that crashed never answers `Polled`: free its slot and
-/// back the account off, so a crashing feed cannot wedge the schedule.
-fn fell(state: State, pid: process.Pid) -> State {
-  case state.enumerating {
-    Some(enumerating) if enumerating == pid -> State(..state, enumerating: None)
-    _ ->
-      case
-        dict.to_list(state.accounts)
-        |> list.find(fn(entry) { entry.1.polling == Some(pid) })
-      {
-        Error(_) -> state
-        Ok(#(key, _)) ->
-          finished(state, key, True, False, albedo_clock.system_ms())
+/// Account discovery and each poll run off the poller: a refresh may wait on
+/// the network.
+fn run_effect(state: State, effect: schedule.Effect, now: Int) -> State {
+  let self = state.self
+  case effect {
+    schedule.Enumerate -> {
+      let home = state.home
+      let sources = state.sources
+      let keys = state.keys
+      let pid =
+        process.spawn_unlinked(fn() {
+          process.send(self, Enumerated(enumerate(home, sources, keys)))
+        })
+      let _ = process.monitor(pid)
+      State(..state, enumerating: Some(pid))
+    }
+    schedule.Poll(key) ->
+      case dict.get(state.watched, key) {
+        Error(Nil) -> finished(state, key, True, False, now, load_settings())
+        Ok(watched) -> {
+          let fetch = state.fetch
+          let database = state.database
+          let home = state.home
+          let pid =
+            process.spawn_unlinked(fn() {
+              let #(failed, busy) = run(fetch, database, watched, home)
+              process.send(self, Polled(key, failed, busy, now))
+            })
+          let _ = process.monitor(pid)
+          State(..state, polls: dict.insert(state.polls, pid, key))
+        }
       }
   }
 }
 
 /// One tick in flight at a time: the next is scheduled for whichever account
-/// or enumeration is soonest, so the busy cadence is honoured exactly.
-fn retick(state: State) -> actor.Next(State, Message) {
+/// or discovery is soonest, so the busy cadence is honoured exactly.
+fn retick(state: State, settings: Settings) -> actor.Next(State, Message) {
   case state.ticking {
     True -> actor.continue(state)
     False -> {
-      let _ = albedo_clock.send_after(state.self, tick_delay(state), Tick)
+      let delay =
+        schedule.delay(state.schedule, settings, albedo_clock.system_ms())
+      let _ = albedo_clock.send_after(state.self, delay, Tick)
       actor.continue(State(..state, ticking: True))
     }
   }
 }
 
-fn tick_delay(state: State) -> Int {
-  let config = load_settings()
-  case config.enabled {
-    False -> config.poll_seconds * 1000
-    True -> {
-      let now = albedo_clock.system_ms()
-      let due =
-        [
-          list.map(dict.values(state.accounts), fn(account) { account.next_due }),
-          [state.last_enumerated + config.poll_seconds * 1000],
-        ]
-        |> list.flatten
-      let delay = case minimum(due) {
-        None -> config.poll_seconds * 1000
-        Some(when) -> when - now
-      }
-      int.clamp(delay, 250, config.poll_seconds * 1000)
-    }
-  }
-}
-
-fn minimum(values: List(Int)) -> Option(Int) {
-  list.fold(values, None, fn(best, value) {
-    case best {
-      Some(current) -> Some(int.min(current, value))
-      None -> Some(value)
-    }
-  })
+/// Seconds until an account's next poll; see `quota_schedule.wait_seconds`.
+pub fn wait_seconds(settings: Settings, failures: Int, busy: Bool) -> Int {
+  schedule.wait_seconds(settings, failures, busy)
 }
 
 /// One poll of one account, off the poller: whatever comes back is recorded
@@ -511,7 +425,7 @@ pub fn initialise(database: store.Store) -> Result(Nil, String) {
 
 /// Only readings: one row per limit the report carried, or one row carrying
 /// the report's error when it carried none.
-fn record(
+pub fn record(
   database: store.Store,
   target: Target,
   plan: Option(String),
@@ -670,6 +584,37 @@ fn erlang_rfc3339_to_system_time(
   stamp: String,
   options: List(#(atom.Atom, atom.Atom)),
 ) -> Int
+
+/// The history filter a request's parameters name: every reading, or one
+/// account's limit when provider, account and limit all are given, from
+/// `quota_since` when that is given too. Anything else is refused.
+pub fn filter_from(
+  parameters: List(#(String, String)),
+) -> Result(Filter, String) {
+  case
+    list.key_find(parameters, "quota_provider"),
+    list.key_find(parameters, "quota_account"),
+    list.key_find(parameters, "quota_limit"),
+    list.key_find(parameters, "quota_since")
+  {
+    Ok(provider), Ok(account), Ok(limit_id), Ok(since) ->
+      case parse_rfc3339(since) {
+        Ok(since_ms) -> Ok(Trail(provider, account, limit_id, Some(since_ms)))
+        Error(_) -> Error("invalid quota_since")
+      }
+    Ok(provider), Ok(account), Ok(limit_id), Error(_) ->
+      Ok(Trail(provider, account, limit_id, None))
+    Error(_), Error(_), Error(_), Error(_) -> Ok(Everything)
+    Error(_), Error(_), Error(_), Ok(_) ->
+      Error(
+        "quota_since requires quota_provider, quota_account, and quota_limit",
+      )
+    _, _, _, _ ->
+      Error(
+        "quota_provider, quota_account, and quota_limit must all be provided together",
+      )
+  }
+}
 
 pub fn parse_rfc3339(stamp: String) -> Result(Int, Nil) {
   let opts = [#(atom.create("unit"), atom.create("millisecond"))]

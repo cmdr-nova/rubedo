@@ -1,30 +1,27 @@
-"""Quota readings land raw, each account keeps its own cadence, and failures back off.
+"""Quota readings land raw for every account the poller can see.
 
 The daemon-wide poller maps every account it can see — an OAuth account from
 creds.json, an API-key profile whose base url names a feed — onto provide-usage
-credentials and records each report as it came. This is the only place that
-wiring is visible from outside, so it is E2E: the usage core itself is a fake
-executable answering the `usage advance -` envelope (the real one needs
+credentials, records each report as it came, and heals Antigravity's limit
+marks from it. That wiring is visible only from outside: the usage core is a
+fake executable answering the `usage advance -` envelope (the real one needs
 accounts), pointed at by ALBEDO_USAGE_CORE with short poll settings.
 
-The cadence is asserted through the interval between one account's consecutive
-readings, not through poll counts over wall time: counts race the machine, and
-a hyper poll arriving a second late was read as "the busy cadence did not kick
-in" when the schedule was exactly as configured. The intervals are what the
-poller actually kept.
+The schedule itself (cadence, backoff, one poll per account at a time, a
+removed account's last poll) is quota_schedule_test's, and reading history
+back is quota_history_test's.
 """
 
 import json
 from datetime import datetime
 import os
-from pathlib import Path
 import stat
 import tempfile
 import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, text, wait_until
+from harness import Albedo, Provider, exclusive, text
 
 
 def milliseconds(timestamp):
@@ -277,10 +274,6 @@ class QuotaTests(unittest.TestCase):
             }
         )
 
-    def intervals(self, account):
-        times = self.observed(account)
-        return [later - earlier for earlier, later in zip(times, times[1:])]
-
     def fake_errors(self):
         try:
             with open(os.path.join(self.core.name, "fake-error.txt")) as errors:
@@ -296,7 +289,7 @@ class QuotaTests(unittest.TestCase):
             time.sleep(0.25)
         self.fail(message)
 
-    def test_readings_land_and_each_account_keeps_its_cadence(self):
+    def test_readings_land_raw_heal_marks_and_poll_again(self):
         # Readings land for every account: the OAuth account from creds.json,
         # the hyper-charm profile, and the deepseek profile.
         wanted = {
@@ -416,224 +409,31 @@ class QuotaTests(unittest.TestCase):
         # Only the poll could mark gpt-oss: no legacy mark and no 429 named it.
         self.assertEqual(creds["limitedMeters"]["gpt-oss"], self.gpt_oss_reset)
 
-        # Enough polls of each account to read a cadence off the intervals.
+        # The poller keeps polling: a second reading of the busy account
+        # arrives on the schedule the poller set itself. Its cadence, backoff
+        # and retirement rules are quota_schedule_test's.
         self.wait_for(
-            lambda: len(self.observed("charm-hyper")) >= 5,
-            60,
-            "the busy cadence never produced five polls: "
-            + json.dumps(self.intervals("charm-hyper"))
-            + self.fake_errors(),
+            lambda: len(self.observed("charm-hyper")) >= 2,
+            30,
+            "the busy account was never polled again: " + self.fake_errors(),
         )
-        self.wait_for(
-            lambda: len(self.observed("fixture-account")) >= 3,
-            60,
-            "the ordinary cadence never produced three polls: "
-            + json.dumps(self.intervals("fixture-account"))
-            + self.fake_errors(),
-        )
-        self.wait_for(
-            lambda: len(self.observed("deepseek-fixture")) >= 2,
-            60,
-            "the failure backoff never produced a second poll: "
-            + json.dumps(self.intervals("deepseek-fixture"))
-            + self.fake_errors(),
-        )
-
-        # The schedule as the poller kept it: one account's consecutive
-        # readings are one poll duration plus its wait, so each cadence shows
-        # up as an interval with generous bounds either side of its setting.
-        # The busy cadence (85 percent, resetting soon) is busyPollSeconds,
-        # the ordinary one is pollSeconds, and the failing account backs off
-        # past the ordinary cadence.
-        busy = self.intervals("charm-hyper")
-        ordinary = self.intervals("fixture-account")
-        backed_off = self.intervals("deepseek-fixture")
-
-        def median(values):
-            return sorted(values)[len(values) // 2]
-
-        message = (
-            f"busy {busy}, ordinary {ordinary}, backed off {backed_off}, "
-            f"fake errors {self.fake_errors()!r}"
-        )
-        self.assertGreaterEqual(median(busy), BUSY_SECONDS * 900, message)
-        self.assertLess(
-            median(busy),
-            POLL_SECONDS * 900,
-            message + " — the busy account polled at the ordinary cadence",
-        )
-        self.assertGreaterEqual(median(ordinary), POLL_SECONDS * 900, message)
-        self.assertLess(median(ordinary), POLL_SECONDS * 1700, message)
-        self.assertGreaterEqual(
-            min(backed_off),
-            POLL_SECONDS * 1800,
-            message + " — failures did not back off",
-        )
-
-        # The feed is the fake, so a driver failure ("usage is not built", the
-        # CLI crashing, the feed not finishing) is a bug in the host half, not
-        # weather. An exit-1 burst would surface here as readings carrying it.
-        failures = [
-            row
-            for row in self.samples()
-            if milliseconds(row["observed_at"]) > self.since
-            and row["error"]
-            and "usage" in row["error"]["detail"]
-        ]
-        self.assertEqual(failures, [], "the usage driver failed against the fake")
         self.assertEqual(self.fake_errors(), "")
 
-        # The latest reading per account and limit is the newest sample, and
-        # history pages from it by row id, newest first.
-        latest = {(r["provider"], r["limit_id"]): r for r in self.readings()}
-        with self.app.api("/server?include=quota_history&limit=200") as response:
-            page = json.load(response)["quota_history"]
-        samples = page["items"]
-        ids = [sample["sequence"] for sample in samples]
-        self.assertTrue(
-            all(later < earlier for earlier, later in zip(ids, ids[1:])),
-            f"history is not newest first: {ids}",
-        )
-        newest = max(
-            (s for s in samples if s["provider"] == "hyper"),
-            key=lambda s: s["sequence"],
-        )
-        self.assertEqual(
-            newest["observed_at"], latest[("hyper", "primary")]["observed_at"]
-        )
-        with self.app.api("/server?include=quota_history&limit=2") as response:
-            first = json.load(response)["quota_history"]
-        self.assertEqual(len(first["items"]), 2)
-        self.assertIsNotNone(first["next"])
-        with self.app.api(
-            f"/server?include=quota_history&limit=2&next={first['next']}"
-        ) as response:
-            older = json.load(response)["quota_history"]
-        self.assertTrue(older["items"])
-        self.assertTrue(
-            all(
-                sample["sequence"] < first["items"][-1]["sequence"]
-                for sample in older["items"]
-            ),
-            "quota continuation reached newer rows",
-        )
-
-        # An account that failed once and then answered has an old failure filed
-        # under the empty limit id. The latest readings drop it once a later
-        # reading of a real limit shows the account answering; deepseek, which
-        # never answers, keeps its failure.
-        self.wait_for(
-            lambda: any(
-                r["account_id"] != "fixture-account"
-                and r["provider"] == "anthropic"
-                and r["limit_id"] == "weekly"
-                for r in self.readings()
-            ),
-            40,
-            "the recovering account never answered",
-        )
-        recovered = [
-            r
-            for r in self.readings()
-            if r["provider"] == "anthropic" and r["account_id"] != "fixture-account"
-        ]
-        self.assertEqual(
-            [r["limit_id"] for r in recovered],
-            ["weekly"],
-            f"a failure the account recovered from is still its latest reading: {recovered}",
-        )
-        failures = [
-            (r["provider"], r["limit_id"]) for r in self.readings() if r["error"]
-        ]
-        self.assertIn(("deepseek", ""), failures)
-        self.assertTrue(
-            any(
-                row["limit_id"] == "" and row["error"]
-                for row in self.samples()
-                if row["provider"] == "anthropic"
-                and row["account_id"] != "fixture-account"
-            ),
-            "the recovering account never recorded the failure this checks is dropped",
-        )
-
-        # Filtered history returns only that limit's rows newest-first.
+        # History pages through the server's signed continuation, which is
+        # bound to the filter it was issued for. Paging and filtering are
+        # quota_history_test's.
         hyper_filter = (
             "quota_provider=hyper&quota_account=charm-hyper&quota_limit=primary"
         )
-        with self.app.api(
-            f"/server?include=quota_history&limit=200&{hyper_filter}"
-        ) as response:
-            hyper_history = json.load(response)["quota_history"]["items"]
-        self.assertGreaterEqual(len(hyper_history), 5)
-        self.assertTrue(
-            all(
-                s["provider"] == "hyper"
-                and s["account_id"] == "charm-hyper"
-                and s["limit_id"] == "primary"
-                for s in hyper_history
-            ),
-            "filtered history returned observations from other limits",
-        )
-        hyper_ids = [s["sequence"] for s in hyper_history]
-        self.assertTrue(
-            all(later < earlier for earlier, later in zip(hyper_ids, hyper_ids[1:])),
-            f"filtered history is not newest first: {hyper_ids}",
-        )
-
-        # quota_since in the future returns zero rows and next null.
-        future_since = "2099-01-01T00:00:00Z"
-        with self.app.api(
-            f"/server?include=quota_history&limit=200&{hyper_filter}&quota_since={future_since}"
-        ) as response:
-            future_page = json.load(response)["quota_history"]
-        self.assertEqual(future_page["items"], [])
-        self.assertIsNone(future_page["next"])
-
-        # since between two readings drops the older.
-        cutoff = hyper_history[1]["observed_at"]
-        with self.app.api(
-            f"/server?include=quota_history&limit=200&{hyper_filter}&quota_since={cutoff}"
-        ) as response:
-            bounded_items = json.load(response)["quota_history"]["items"]
-        self.assertTrue(
-            all(
-                milliseconds(s["observed_at"]) >= milliseconds(cutoff)
-                for s in bounded_items
-            ),
-            "quota_since kept observations older than cutoff",
-        )
-        bounded_ids = [s["sequence"] for s in bounded_items]
-        self.assertIn(hyper_history[0]["sequence"], bounded_ids)
-        self.assertIn(hyper_history[1]["sequence"], bounded_ids)
-        self.assertNotIn(hyper_history[-1]["sequence"], bounded_ids)
-
-        # Paging a filtered history with limit=1 follows next across all of that
-        # limit's rows with strictly decreasing sequence.
-        paged_seqs = []
-        next_cursor = None
-        while True:
-            cursor_param = f"&next={next_cursor}" if next_cursor else ""
-            with self.app.api(
-                f"/server?include=quota_history&limit=1&{hyper_filter}{cursor_param}"
-            ) as response:
-                page_data = json.load(response)["quota_history"]
-            self.assertEqual(len(page_data["items"]), 1)
-            paged_seqs.append(page_data["items"][0]["sequence"])
-            next_cursor = page_data["next"]
-            if not next_cursor:
-                break
-        self.assertEqual(paged_seqs, hyper_ids)
-        self.assertTrue(
-            all(later < earlier for earlier, later in zip(paged_seqs, paged_seqs[1:])),
-            "paged filtered sequence is not strictly decreasing",
-        )
-
-        # A cursor from one filter replayed on another is rejected 400.
         with self.app.api(
             f"/server?include=quota_history&limit=1&{hyper_filter}"
         ) as response:
             token = json.load(response)["quota_history"]["next"]
         self.assertIsNotNone(token)
+        with self.app.api(
+            f"/server?include=quota_history&limit=1&{hyper_filter}&next={token}"
+        ) as response:
+            self.assertEqual(len(json.load(response)["quota_history"]["items"]), 1)
         anthropic_filter = (
             "quota_provider=anthropic&quota_account=fixture-account&quota_limit=weekly"
         )
@@ -642,86 +442,3 @@ class QuotaTests(unittest.TestCase):
                 f"/server?include=quota_history&limit=1&{anthropic_filter}&next={token}"
             )
         self.assertEqual(cm.exception.code, 400)
-
-        # Partial filter (only quota_account) is 400.
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.app.api("/server?include=quota_history&quota_account=charm-hyper")
-        self.assertEqual(cm.exception.code, 400)
-
-        # quota_since without the trio is 400.
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.app.api(f"/server?include=quota_history&quota_since={future_since}")
-        self.assertEqual(cm.exception.code, 400)
-
-        # Bad since is 400.
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.app.api(
-                f"/server?include=quota_history&{hyper_filter}&quota_since=not-a-timestamp"
-            )
-        self.assertEqual(cm.exception.code, 400)
-
-        # Filter parameters require include=quota_history.
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.app.api(f"/server?{hyper_filter}")
-        self.assertEqual(cm.exception.code, 400)
-
-
-@exclusive
-class QuotaRetirementTest(unittest.TestCase):
-    def test_a_removed_account_finishes_its_in_flight_poll_once(self):
-        with tempfile.TemporaryDirectory(prefix="quota-retirement-") as folder:
-            root = Path(folder)
-            core = root / "usage"
-            core.write_text(FAKE_USAGE)
-            core.chmod(0o700)
-            started = root / "retired-started"
-            release = root / "release-retired"
-
-            def accounts(account):
-                return {
-                    "anthropic": [
-                        {
-                            "type": "oauth",
-                            "access": "fixture-access",
-                            "refresh": "fixture-refresh",
-                            "expires": int(time.time() * 1000) + 3600000,
-                            "accountId": account,
-                        }
-                    ]
-                }
-
-            def prepare(app):
-                app.env["ALBEDO_USAGE_CORE"] = str(core)
-                app.write_extensions(
-                    {"quota": {"pollSeconds": 3, "busyPollSeconds": 1}}
-                )
-                app.store_secrets("accounts", accounts("retired-account"))
-
-            def polls(app, account):
-                with app.api("/server?include=quota_history&limit=100") as response:
-                    rows = json.load(response)["quota_history"]["items"]
-                return [row for row in rows if row["account_id"] == account]
-
-            provider = Provider(lambda _: text("ok"))
-            with Albedo(provider, prepare=prepare) as app:
-                try:
-                    wait_until(started.exists, 15, "first poll is in flight")
-                    app.store_secrets("accounts", accounts("replacement-account"))
-                    # A replacement sample proves discovery ran while the
-                    # retired account's first poll was still blocked.
-                    wait_until(
-                        lambda: polls(app, "replacement-account"),
-                        15,
-                        "discovery sees the replacement account",
-                    )
-                finally:
-                    release.touch()
-                wait_until(
-                    lambda: polls(app, "retired-account"), 15, "in-flight sample lands"
-                )
-                wait_until(
-                    lambda: len(polls(app, "replacement-account")) >= 3,
-                    15,
-                    "poller advances through two more busy intervals",
-                )
-                self.assertEqual(len(polls(app, "retired-account")), 1)
