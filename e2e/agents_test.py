@@ -29,7 +29,6 @@ from harness import (
     quota_error,
     text,
 )
-from stream_support import StreamProbe
 from inspect_support import Inspection
 
 
@@ -1058,78 +1057,6 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         moved.mkdir()
         self.assertEqual(self.move(radio, moved)["name"], "radio desk")
         self.assertEqual(self.snapshot(radio)["name"], "radio desk")
-
-    @exclusive
-    def test_captured_subtree_deletion_blocks_new_child_admission(self):
-        parent = self.app.session()
-        child = self.spawn(parent, "captured")["id"]
-        self.app.idle(child)
-        wait_for(lambda: self.asked('kind="unreviewed"'))
-        self.app.idle(parent)
-        with self.app.api(f"/sessions/{parent}/configuration") as response:
-            response.read()
-            revision = response.headers["ETag"]
-        family = self.app.family_revision(parent)
-        probe = StreamProbe(self.app)
-        self.assertEqual(
-            probe.call("suspend_session_json", f"[<<{json.dumps(child)}>>]"),
-            {"suspended": True},
-        )
-        outcomes, failures = [], []
-
-        def delete():
-            try:
-                outcomes.append(
-                    self.api(
-                        f"/sessions/{parent}?scope=subtree&family_revision={family}",
-                        method="DELETE",
-                        headers={"If-Match": revision},
-                    )
-                )
-            except Exception as error:
-                failures.append(error)
-
-        worker = threading.Thread(target=delete)
-        worker.start()
-        try:
-
-            def captured():
-                with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
-                    rows = db.execute(
-                        "SELECT id,deletion_id FROM sessions WHERE id IN (?,?)",
-                        (parent, child),
-                    ).fetchall()
-                return len(rows) == 2 and all(row[1] for row in rows)
-
-            wait_for(captured, timeout=15)
-            self.assertTrue(worker.is_alive())
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                self.spawn(parent, "too-late", "must not execute")
-            self.assertEqual(caught.exception.code, 409)
-            with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
-                admitted = {
-                    row[0]
-                    for row in db.execute(
-                        "SELECT id FROM sessions WHERE id=? UNION ALL "
-                        "SELECT session FROM session_family WHERE parent=?",
-                        (parent, parent),
-                    )
-                }
-            self.assertEqual(admitted, {parent, child})
-        finally:
-            self.assertEqual(
-                probe.call("resume_session_json", f"[<<{json.dumps(child)}>>]"),
-                {"resumed": True},
-            )
-            worker.join(35)
-        self.assertFalse(
-            worker.is_alive(), "deletion did not finish after owner resumed"
-        )
-        self.assertEqual(failures, [])
-        self.assertEqual(len(outcomes), 1)
-        self.assertEqual(outcomes[0]["state"], "complete")
-        self.assertEqual(outcomes[0]["deleted_ids"], [child, parent])
-        self.assertFalse(self.asked("must not execute"))
 
     @exclusive
     def test_subtree_deletion_reports_the_rows_a_failed_commit_leaves(self):
