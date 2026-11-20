@@ -3,6 +3,7 @@
 import base64
 import json
 from pathlib import Path
+import selectors
 import shutil
 import subprocess
 import threading
@@ -51,20 +52,31 @@ class PhotonTests(unittest.TestCase):
         helper = shutil.which("albedo-photon")
         assert helper is not None, "the development shell must provide albedo-photon"
         server = subprocess.Popen(
-            ["node", FIXTURE / "server.cjs", Path(helper).resolve(), app.root]
+            ["node", FIXTURE / "server.cjs", Path(helper).resolve(), app.root],
+            stdout=subprocess.PIPE,
+            text=True,
         )
+        output = server.stdout
+        assert output is not None
+        self.addCleanup(output.close)
         self.addCleanup(server.wait)
         self.addCleanup(server.terminate)
-        address = app.root / "address"
-        cloud = app.root / "cloud"
-        wait_until(
-            lambda: address.exists() and cloud.exists(), 10, "fixture failed to bind"
-        )
+        # The fixture prints both endpoints once both listen. A wait on the
+        # pipe sees a line written before the deadline even when this thread
+        # runs again only after it, and ends at once if the fixture dies.
+        with selectors.DefaultSelector() as pipe:
+            pipe.register(output, selectors.EVENT_READ)
+            if not pipe.select(10):
+                raise AssertionError("fixture did not bind in 10 s")
+        line = output.readline()
+        if not line:
+            raise AssertionError(f"fixture exited with {server.wait()} before binding")
+        bound = json.loads(line)
         app.env.update(
             SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
             NIX_SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
         )
-        return address.read_text(), cloud.read_text()
+        return bound["address"], bound["cloud"]
 
     def test_text_and_resume(self):
         provider = Provider(self.respond)

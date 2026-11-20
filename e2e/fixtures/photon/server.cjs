@@ -173,6 +173,14 @@ server.addService(defs.MessageService.service, {
     });
   },
 });
+// Both endpoints go out on one stdout line once both listen: the test waits
+// on that line, which also ends at once if this process dies first.
+const bound = {};
+function announce() {
+  if (bound.address && bound.cloud) {
+    process.stdout.write(JSON.stringify(bound) + "\n");
+  }
+}
 const key = fs.readFileSync(path.join(__dirname, "localhost.key"));
 const cert = fs.readFileSync(path.join(__dirname, "localhost.pem"));
 server.bindAsync(
@@ -182,7 +190,8 @@ server.bindAsync(
   ]),
   (err, port) => {
     if (err) throw err;
-    fs.writeFileSync(path.join(state, "address"), "127.0.0.1:" + port);
+    bound.address = "127.0.0.1:" + port;
+    announce();
   },
 );
 
@@ -234,8 +243,6 @@ const cloud = http.createServer(async (request, response) => {
     .end(JSON.stringify({ succeed: true, data }));
 });
 cloud.listen(0, "127.0.0.1", () => {
-  fs.writeFileSync(
-    path.join(state, "cloud"),
-    `http://127.0.0.1:${cloud.address().port}`,
-  );
+  bound.cloud = `http://127.0.0.1:${cloud.address().port}`;
+  announce();
 });
