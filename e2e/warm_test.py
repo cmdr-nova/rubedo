@@ -31,6 +31,7 @@ from harness import (
     python,
     release_fifo,
     text,
+    wait_until,
 )
 
 
@@ -114,13 +115,7 @@ def release(gate):
 
 
 def wait_for(predicate, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.05)
-    raise AssertionError("warming never arrived")
+    return wait_until(predicate, timeout, "warming never arrived")
 
 
 class WarmTest(unittest.TestCase):

@@ -28,18 +28,13 @@ from harness import (
     python,
     quota_error,
     text,
+    wait_until,
 )
 from inspect_support import Inspection
 
 
 def wait_for(predicate, timeout=40):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.05)
-    raise AssertionError("agent event never arrived")
+    return wait_until(predicate, timeout, "agent event never arrived")
 
 
 REMINDER = "You have not answered your parent yet"

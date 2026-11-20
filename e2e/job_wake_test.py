@@ -17,6 +17,7 @@ from harness import (
     python,
     release_fifo,
     text,
+    wait_until,
 )
 
 # A daemon under this limit sweeps every half second, so the detached job
@@ -25,13 +26,7 @@ IDLE_SECONDS = 2
 
 
 def wait_for(predicate, timeout=40):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.1)
-    raise AssertionError("background job did not wake session")
+    return wait_until(predicate, timeout, "background job did not wake session")
 
 
 class JobWakeCase(unittest.TestCase):

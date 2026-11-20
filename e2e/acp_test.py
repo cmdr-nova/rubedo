@@ -182,12 +182,11 @@ def cancel_message(session):
 
 def wait_until_file(path, timeout):
     """Read a file once it exists, for a server that writes it as it starts."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists() and path.stat().st_size:
-            return path.read_text()
-        time.sleep(0.05)
-    raise AssertionError(f"{path} was not written")
+    return wait_until(
+        lambda: path.exists() and path.stat().st_size and path.read_text(),
+        timeout,
+        f"{path} was not written",
+    )
 
 
 def overlay_server(root):

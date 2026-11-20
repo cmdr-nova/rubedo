@@ -14,16 +14,12 @@ from harness import (
     Provider,
     python,
     text,
+    wait_until,
 )
 
 
 def wait_for(predicate, timeout=40):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if result := predicate():
-            return result
-        time.sleep(0.1)
-    raise AssertionError("background cell did not wake session")
+    return wait_until(predicate, timeout, "background cell did not wake session")
 
 
 @exclusive_class

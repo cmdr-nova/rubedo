@@ -846,12 +846,15 @@ def turn_notes(request):
 
 
 def wait_until(condition, seconds, message):
+    """Return the condition's first truthy value, polled until `seconds` pass."""
+    # Checked after every sleep: a waiter that runs again only past its
+    # deadline still sees a condition met while it waited.
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return
+    while not (value := condition()):
+        if time.monotonic() >= deadline:
+            raise AssertionError(message)
         time.sleep(0.1)
-    raise AssertionError(message)
+    return value
 
 
 def stored_with(home, value):

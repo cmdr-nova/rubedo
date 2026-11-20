@@ -8,7 +8,7 @@ import uuid
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, latest_user, python, text
+from harness import Albedo, Provider, exclusive, latest_user, python, text, wait_until
 
 LEAD = """try:
     await agents.self.spawn('guess', name='guess', model='alpha/fixture-guessed')
@@ -110,13 +110,9 @@ print('GONE', len([p for p in (await resources.query(session=agents.self.id)).pr
 
 
 def wait_for(predicate, timeout=60):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.05)
-    raise AssertionError(f"agent Python turn never arrived within {timeout}s")
+    return wait_until(
+        predicate, timeout, f"agent Python turn never arrived within {timeout}s"
+    )
 
 
 class AgentsPythonTests(unittest.TestCase):
