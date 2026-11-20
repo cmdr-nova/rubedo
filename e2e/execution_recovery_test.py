@@ -14,14 +14,23 @@ from harness import Albedo, Provider, exclusive, fresh_prompt, python, text, wai
 class CutOffCallTests(unittest.TestCase):
     """A call a crash cut off is answered by the kernel that ran its cell:
     with its result when the cell ended before the next turn, whichever of
-    the kernel's report and the turn reaches the daemon first, or as
-    backgrounded with a wake when it still runs."""
+    the kernel's report and the turn reaches the daemon first, as
+    backgrounded with a wake when it still runs, or as a stand-in when the
+    kernel cannot be heard, with the result journaled once it can."""
 
-    def provider(
-        self,
-        cell,
-        gate="while not pathlib.Path('go').exists():\n    await asyncio.sleep(0.02)\n",
-    ):
+    # Each "cut N" cell marks started-N, waits for go-N, then runs CELLS[N].
+    CELLS = {
+        1: "print('ended while albedo was down')\n"
+        "_ = pathlib.Path('ended-1').write_text('')",
+        2: "print('ended after the restart')",
+        3: "import ctypes, os\n"
+        "libc = ctypes.PyDLL(None)  # its calls keep the GIL from the link's reader\n"
+        "fd = libc.open(b'release', os.O_RDONLY)\n"
+        "libc.read(fd, ctypes.create_string_buffer(1), 1)\n"
+        "print('ended after the wedge')",
+    }
+
+    def provider(self):
         def reply(request):
             prompt = fresh_prompt(request)
             if not prompt:
@@ -34,11 +43,19 @@ class CutOffCallTests(unittest.TestCase):
                     f"while (info := await cells.info({prompt[6:]!r}))['status'] == 'started':\n"
                     "    await asyncio.sleep(0.05)\nprint(info['status'])"
                 )
-            if prompt == "cut":
+            if prompt.startswith("cut "):
+                n = int(prompt[4:])
+                gate = (
+                    ""
+                    if n == 3
+                    else f"while not pathlib.Path('go-{n}').exists():\n"
+                    "    await asyncio.sleep(0.02)\n"
+                )
                 return python(
-                    "import asyncio, pathlib\npathlib.Path('started').write_text('')\n"
+                    "import asyncio, pathlib\n"
+                    f"pathlib.Path('started-{n}').write_text('')\n"
                     + gate
-                    + cell
+                    + self.CELLS[n]
                 )
             return text("after")
 
@@ -46,52 +63,49 @@ class CutOffCallTests(unittest.TestCase):
         self.addCleanup(provider.close)
         return provider
 
-    def recovered(self, app, provider, prepare=None, reopened=None):
+    def recovered(self, app, provider, session, n, prepare=None):
         """The tool results the first turn after a crash sends, the crash
-        cutting off a cell that waits for `go` after older turns. `prepare`
-        runs while no daemon is up, `reopened` once the next one is."""
-        session = app.session()
-        for index in range(2):
-            app.prompt(session, f"earlier {index}").close()
-            app.idle(session)
-        app.prompt(session, "cut").close()
-        wait_until((app.workspace / "started").exists, 30, "the cell never started")
+        cutting off cell `n`. `prepare` runs while no daemon is up."""
+        app.prompt(session, f"cut {n}").close()
+        wait_until(
+            (app.workspace / f"started-{n}").exists, 30, "the cell never started"
+        )
         app.restart(crash=True, prepare=prepare)
-        if reopened is not None:
-            reopened(app)
         start = len(provider.requests)
         app.prompt(session, "after").close()
         app.idle(session, timeout=60)
-        return session, tool_results(provider.requests[start:])
+        return tool_results(provider.requests[start:])
 
     # exclusive: crashes the daemon
     @exclusive
-    def test_a_call_a_crash_cut_off_is_answered_by_its_kernel_after_older_turns(self):
-        def end_while_down(app):
-            (app.workspace / "go").write_text("")
-            wait_until((app.workspace / "ended").exists, 30, "the cell never ended")
-
-        provider = self.provider(
-            "print('ended while albedo was down')\n_ = pathlib.Path('ended').write_text('')"
-        )
+    def test_a_call_a_crash_cut_off_is_answered_by_the_kernel_that_ran_it(self):
+        provider = self.provider()
         with Albedo(provider) as app:
-            _, outputs = self.recovered(app, provider, end_while_down)
-        # Its result, not the stand-in naming the cell.
-        self.assertRegex(
-            outputs[-1],
-            r'^\{"status":"ok","duration":[0-9.]+,"at":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\nended while albedo was down\n$',
-            outputs,
-        )
+            session = app.session()
+            for index in range(2):
+                app.prompt(session, f"earlier {index}").close()
+                app.idle(session)
 
-    # exclusive: crashes the daemon
-    @exclusive
-    def test_a_cut_off_cell_still_running_is_backgrounded_and_wakes_its_session(self):
-        provider = self.provider("print('ended after the restart')")
-        with Albedo(provider) as app:
-            _, outputs = self.recovered(app, provider)
+            # The cell ended while the daemon was down: its result, after the
+            # older turns, not the stand-in naming the cell.
+            def end_while_down(app):
+                (app.workspace / "go-1").write_text("")
+                wait_until(
+                    (app.workspace / "ended-1").exists, 30, "the cell never ended"
+                )
+
+            outputs = self.recovered(app, provider, session, 1, end_while_down)
+            self.assertRegex(
+                outputs[-1],
+                r'^\{"status":"ok","duration":[0-9.]+,"at":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\nended while albedo was down\n$',
+                outputs,
+            )
+
+            # Still running: backgrounded, and it wakes the session at its end.
+            outputs = self.recovered(app, provider, session, 2)
             recovered = json.loads(outputs[-1].split("\n", 1)[0])
             self.assertEqual(recovered["status"], "backgrounded", outputs)
-            (app.workspace / "go").write_text("")
+            (app.workspace / "go-2").write_text("")
             wait_until(
                 lambda: any(
                     "background python cells finished" in str(message.get("content"))
@@ -102,41 +116,31 @@ class CutOffCallTests(unittest.TestCase):
                 30,
                 "the backgrounded cell never woke its session",
             )
+            app.idle(session, timeout=60)
 
-    # exclusive: crashes the daemon
-    @exclusive
-    def test_a_kernel_wedged_across_the_restart_leaves_the_stand_in_and_journals_the_result(
-        self,
-    ):
-        provider = self.provider(
-            "import ctypes, os\n"
-            "libc = ctypes.PyDLL(None)  # its calls keep the GIL from the link's reader\n"
-            "fd = libc.open(b'release', os.O_RDONLY)\n"
-            "libc.read(fd, ctypes.create_string_buffer(1), 1)\n"
-            "print('ended after the wedge')",
-            gate="",
-        )
-        writer = []
-
-        def wedged(app):
-            # Succeeds once the cell waits in open; it then waits in read,
-            # still holding the GIL, until the test writes.
-            try:
-                writer.append(
-                    os.open(app.workspace / "release", os.O_WRONLY | os.O_NONBLOCK)
-                )
-            except OSError:
-                return False
-            self.addCleanup(os.close, writer[0])
-            return True
-
-        with Albedo(provider) as app:
-            os.mkfifo(app.workspace / "release")
             # The kernel holds its GIL from before the crash until after the
-            # turn, so the restarted daemon never hears it say hello.
-            session, outputs = self.recovered(
+            # turn, so the restarted daemon never hears it say hello: the
+            # call gets a stand-in, and the journal its result later.
+            os.mkfifo(app.workspace / "release")
+            writer = []
+
+            def wedged(app):
+                # Succeeds once the cell waits in open; it then waits in
+                # read, still holding the GIL, until the test writes.
+                try:
+                    writer.append(
+                        os.open(app.workspace / "release", os.O_WRONLY | os.O_NONBLOCK)
+                    )
+                except OSError:
+                    return False
+                self.addCleanup(os.close, writer[0])
+                return True
+
+            outputs = self.recovered(
                 app,
                 provider,
+                session,
+                3,
                 lambda app: wait_until(
                     lambda: wedged(app), 30, "the cell never wedged"
                 ),
