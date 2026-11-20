@@ -2,8 +2,12 @@ package webui
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
+
+	"albedo/cli/internal/property"
+	"pgregory.net/rapid"
 )
 
 // TestManifestKeepsTheFlatWebJSONShape pins the on-disk contract: the TUI and a
@@ -46,17 +50,41 @@ func TestManifestKeepsTheFlatWebJSONShape(t *testing.T) {
 	}
 }
 
-// TestSameAllowComparesNetworksAsASet pins the conflict check's rule: the
-// flags are a set, and an address with trailing zeros is its CIDR, so a
-// second albedo web with the same networks in another order or spelling may
-// attach.
+// Networks by identity, each with spellings that name it: CIDR, the
+// trailing-zeros shorthand, and a host address inside the CIDR prefix.
+var allowNetworks = [][]string{
+	{"10.0.0.0/8", "10.0.0.0", "10.1.2.3/8"},
+	{"100.64.0.0/10", "100.64.0.0/10", "100.100.1.1/10"},
+	{"192.168.1.0/24", "192.168.1.0", "192.168.1.7/24"},
+	{"10.0.0.174/32", "10.0.0.174"},
+	{"0.0.0.0/0"},
+}
+
+func drawAllow(t *rapid.T, label string) (map[int]bool, []string) {
+	chosen := rapid.SliceOfDistinct(rapid.IntRange(0, len(allowNetworks)-1), rapid.ID[int]).Draw(t, label+" networks")
+	identities := map[int]bool{}
+	var written []string
+	for _, index := range chosen {
+		identities[index] = true
+		for range rapid.IntRange(1, 3).Draw(t, label+" repeats") {
+			written = append(written, rapid.SampledFrom(allowNetworks[index]).Draw(t, label+" spelling"))
+		}
+	}
+	permutation := rapid.Permutation(written).Draw(t, label+" order")
+	return identities, permutation
+}
+
+// TestSameAllowComparesNetworksAsASet generates two --allow lists from a few
+// networks, each written in any order, repeated, and in any spelling of the
+// network. A second albedo web may attach to the first exactly when both name
+// the same set of networks.
 func TestSameAllowComparesNetworksAsASet(t *testing.T) {
-	one := Options{Allow: []string{"10.0.0.0/8", "100.64.0.0/10"}}
-	other := Options{Allow: []string{"100.64.0.0/10", "10.0.0.0", "10.0.0.0/8"}}
-	if !one.SameAllow(other) {
-		t.Errorf("%v and %v allow the same networks", one.Allow, other.Allow)
-	}
-	if one.SameAllow(Options{Allow: []string{"192.168.0.0"}}) {
-		t.Error("a different network matched")
-	}
+	property.Check(t, func(t *rapid.T) {
+		left, leftWritten := drawAllow(t, "left")
+		right, rightWritten := drawAllow(t, "right")
+		want := maps.Equal(left, right)
+		if got := (Options{Allow: leftWritten}).SameAllow(Options{Allow: rightWritten}); got != want {
+			t.Fatalf("SameAllow(%q, %q) = %v, want %v", leftWritten, rightWritten, got, want)
+		}
+	})
 }

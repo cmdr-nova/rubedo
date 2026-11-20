@@ -14,9 +14,76 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/property"
 	"albedo/cli/internal/testwire"
+	"pgregory.net/rapid"
 )
 
+// TestSessionIDsResolveLikeALinearScan generates root listings from ids that
+// share prefixes, and requests that are a listed or unlisted full id (a child
+// is never listed), any prefix of one, an uppercased id, or an id that is
+// itself a prefix of another. A full id resolves to itself without a listing;
+// otherwise an exact listed id wins, a prefix resolves when exactly one listed
+// id starts with it, and is refused as ambiguous or missing otherwise.
+func TestSessionIDsResolveLikeALinearScan(t *testing.T) {
+	pool := []string{
+		"019c1234-5678-7000-8000-000000000001",
+		"019c1234-5678-7000-8000-000000000002",
+		"019c1234-5678-7abc-9000-000000000001",
+		"019d0000-0000-7000-a000-000000000000",
+		"019c1234",
+		"legacy-session",
+	}
+	full := map[string]bool{pool[0]: true, pool[1]: true, pool[2]: true, pool[3]: true}
+	property.Check(t, func(t *rapid.T) {
+		listed := rapid.SliceOfDistinct(rapid.SampledFrom(pool), rapid.ID[string]).Draw(t, "listed roots")
+		base := rapid.SampledFrom(pool).Draw(t, "base")
+		requested := base[:rapid.IntRange(1, len(base)).Draw(t, "prefix length")]
+		if rapid.Bool().Draw(t, "upper") {
+			requested = strings.ToUpper(requested)
+		}
+		got, err := resolveSessionID(requested, sessionsWithIDs(listed))
+		var matches []string
+		for _, id := range listed {
+			if strings.HasPrefix(id, requested) {
+				matches = append(matches, id)
+			}
+		}
+		switch {
+		case full[requested]:
+			if got != requested || err != nil {
+				t.Fatalf("full id %q resolved to %q, %v", requested, got, err)
+			}
+		case slices.Contains(listed, requested):
+			if got != requested || err != nil {
+				t.Fatalf("listed id %q resolved to %q, %v", requested, got, err)
+			}
+		case len(matches) == 1:
+			if got != matches[0] || err != nil {
+				t.Fatalf("prefix %q of %v resolved to %q, %v", requested, listed, got, err)
+			}
+		case len(matches) == 0:
+			if err == nil || !strings.Contains(err.Error(), "no session matches") {
+				t.Fatalf("prefix %q of nothing in %v resolved to %q, %v", requested, listed, got, err)
+			}
+		default:
+			if err == nil || !strings.Contains(err.Error(), "more than one session") {
+				t.Fatalf("ambiguous prefix %q of %v resolved to %q, %v", requested, matches, got, err)
+			}
+		}
+	})
+}
+
+func sessionsWithIDs(ids []string) []daemon.Session {
+	sessions := make([]daemon.Session, len(ids))
+	for i, id := range ids {
+		sessions[i] = daemon.Session{ID: id}
+	}
+	return sessions
+}
+
+// The full-id path reads the session without listing, keeps a refusal's
+// status, and names a missing full id; a prefix lists roots once.
 func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 	const id = "019c1234-5678-7000-8000-000000000001"
 	const sibling = "019c1234-5678-7000-8000-000000000002"
@@ -44,26 +111,6 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 			name: "prefix", requested: id[:8],
 			ids: []string{id}, wantID: id,
 			paths: []string{"/sessions?scope=roots&limit=200"},
-		},
-		{
-			name: "exact match wins", requested: id[:8],
-			ids: []string{id, id[:8]}, wantID: id[:8],
-			paths: []string{"/sessions?scope=roots&limit=200"},
-		},
-		{
-			name: "ambiguous prefix", requested: id[:8],
-			ids: []string{id, sibling}, wantError: "more than one session ID",
-			paths: []string{"/sessions?scope=roots&limit=200"},
-		},
-		{
-			name: "missing prefix", requested: "missing",
-			wantError: "no session matches",
-			paths:     []string{"/sessions?scope=roots&limit=200"},
-		},
-		{
-			name: "uppercase stays exact", requested: strings.ToUpper(id),
-			wantError: "no session matches",
-			paths:     []string{"/sessions?scope=roots&limit=200"},
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {

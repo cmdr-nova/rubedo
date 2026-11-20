@@ -3,11 +3,15 @@ package tui
 // These unit tests read Bubble Tea's title metadata, which the daemon E2E
 // tests cannot see: terminal capture holds only the rendered body.
 import (
-	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
-	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/property"
+	"pgregory.net/rapid"
 )
 
 func TestWindowTitleTracksActiveSession(t *testing.T) {
@@ -48,20 +52,44 @@ func TestWindowTitleTracksActiveSession(t *testing.T) {
 	assertTitle("Listing name", second.ID)
 }
 
+// TestWindowTitleSanitizesUntrustedNames generates session names from printable
+// text mixed with C0 and C1 controls, escape sequences, bidi overrides, line
+// separators, and wide runes. The title goes into an OSC payload, so it must
+// never carry a control or format rune, and the session ID at its end is never
+// cut while the name is capped.
 func TestWindowTitleSanitizesUntrustedNames(t *testing.T) {
-	for _, tc := range []struct{ name, want string }{
-		{"", "albedo [full-session-id]"},
-		{" \t\n\r\x00\x07\x1b\u009c\u202e ", "albedo [full-session-id]"},
-		{"\x1b[31mRose\x1b[0m\x07\r\n\t\u202e café", "Rose café — albedo [full-session-id]"},
-		{"Name\x1b]2;injected title\x07", "Name — albedo [full-session-id]"},
-		{"a\u009b31mb\u2028c\u2066d\u200be", "a31mbcde — albedo [full-session-id]"},
-		{strings.Repeat("界", 200), strings.Repeat("界", 120) + " — albedo [full-session-id]"},
-	} {
-		t.Run(strconv.Quote(tc.name), func(t *testing.T) {
-			got := windowTitle(titleWithID, &daemon.Session{ID: "full-session-id", Title: tc.name})
-			if got != tc.want {
-				t.Fatalf("title = %q, want %q", got, tc.want)
+	pieces := []string{"a", "Rose", " ", "café", "界", "🌹", "\x00", "\x07", "\t", "\n", "\r", "\x1b", "\x1b[31m", "\x1b]2;injected\x07", "\x1b\\", "\u009b", "\u009c", "\u0085", "\u202e", "\u2066", "\u200b", "\u2028", "\ufeff", "\x7f"}
+	property.Check(t, func(t *rapid.T) {
+		var name strings.Builder
+		for _, piece := range rapid.SliceOfN(rapid.SampledFrom(pieces), 0, 160).Draw(t, "name") {
+			name.WriteString(piece)
+		}
+		got := windowTitle(titleWithID, &daemon.Session{ID: "full-session-id", Title: name.String()})
+		shown, ok := strings.CutSuffix(got, "albedo [full-session-id]")
+		if !ok {
+			t.Fatalf("title %q lost its suffix", got)
+		}
+		if shown != "" {
+			shown, ok = strings.CutSuffix(shown, " — ")
+			if !ok || shown == "" {
+				t.Fatalf("title %q has no name before the suffix", got)
 			}
-		})
+		}
+		if count := utf8.RuneCountInString(shown); count > windowTitleNameLimit {
+			t.Fatalf("name of %d runes in %q", count, got)
+		}
+		for _, r := range got {
+			if r < 0x20 || (r >= 0x7f && r <= 0x9f) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+				t.Fatalf("title %q carries %U", got, r)
+			}
+		}
+	})
+}
+
+// A name of wide runes is cut by runes, not bytes or cells.
+func TestWindowTitleCutsANameByRunes(t *testing.T) {
+	got := windowTitle(titleWithID, &daemon.Session{ID: "full-session-id", Title: "\x1b[31m" + strings.Repeat("界", 200)})
+	if want := strings.Repeat("界", 120) + " — albedo [full-session-id]"; got != want {
+		t.Fatalf("title = %q, want %q", got, want)
 	}
 }
