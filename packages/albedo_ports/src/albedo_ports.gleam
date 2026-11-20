@@ -146,6 +146,29 @@ fn collect_loop(
   }
 }
 
+/// How a program ended, from the status `Exited` reports: "exited with status
+/// N", or for a signal, which the VM reports as 128 + its number, "was
+/// stopped by SIGTERM (status 143)". A shell whose last command a signal
+/// ended exits with the same status, so either way the signal ended the work.
+pub fn describe_exit(status: Int) -> String {
+  let signal = case status - 128 {
+    1 -> Ok("SIGHUP")
+    2 -> Ok("SIGINT")
+    3 -> Ok("SIGQUIT")
+    6 -> Ok("SIGABRT")
+    9 -> Ok("SIGKILL")
+    13 -> Ok("SIGPIPE")
+    14 -> Ok("SIGALRM")
+    15 -> Ok("SIGTERM")
+    _ -> Error(Nil)
+  }
+  case signal {
+    Ok(name) ->
+      "was stopped by " <> name <> " (status " <> int.to_string(status) <> ")"
+    Error(Nil) -> "exited with status " <> int.to_string(status)
+  }
+}
+
 /// How long until `deadline`, a monotonic time in milliseconds.
 pub fn remaining(deadline: Int) -> Int {
   int.max(0, deadline - albedo_clock.monotonic_ms())

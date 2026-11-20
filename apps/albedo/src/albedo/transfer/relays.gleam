@@ -466,7 +466,7 @@ fn frame(port: Port, deadline: Int) -> Result(BitArray, String) {
   case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
     Ok(albedo_ports.Data(data)) -> Ok(data)
     Ok(albedo_ports.Exited(status)) ->
-      Error("ssh exited with status " <> int.to_string(status))
+      Error("ssh " <> albedo_ports.describe_exit(status))
     Ok(_) -> frame(port, deadline)
     Error(Nil) -> Error("the target stopped answering")
   }
