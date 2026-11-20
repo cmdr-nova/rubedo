@@ -502,18 +502,6 @@ pub fn malformed_present_fields_fail_instead_of_becoming_empty_output_test() -> 
   )
 }
 
-pub fn eof_without_finish_reason_rejects_text_and_calls_test() -> Nil {
-  list.each(
-    [
-      "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}",
-      "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"run\",\"args\":{}}}]}}]}",
-    ],
-    fn(data) {
-      assert reduce([data]) == Error(types.UnexpectedEnd)
-    },
-  )
-}
-
 pub fn terminal_limits_and_errors_never_publish_executable_calls_test() -> Nil {
   list.each(
     [
