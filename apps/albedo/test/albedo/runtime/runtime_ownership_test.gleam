@@ -267,7 +267,6 @@ pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
       [owned("owned-a", notes, None), context_gate("gated", notes, release)],
       ["owned-a", "gated"],
     )
-  session_fixture.create(host, "victim", workspace)
   let reply = process.new_subject()
   prepare_async(host, "victim", workspace, reply)
   let #(_, preparer, resource) = await_started(notes)
@@ -290,7 +289,6 @@ pub fn runtime_killed_with_a_queued_result_ends_worker_and_resource_test() -> Ni
   let gate = new_gate()
   let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "queued", workspace)
   let reply = process.new_subject()
   prepare_async(host, "queued", workspace, reply)
   let #(_, worker, resource) = await_started(notes)
@@ -320,7 +318,6 @@ pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil
       [owned("owned-a", notes, None), context_gate("gated", notes, release)],
       ["owned-a", "gated"],
     )
-  session_fixture.create(host, "lost", workspace)
   let reply = process.new_subject()
   prepare_async(host, "lost", workspace, reply)
   let #(_, worker, resource) = await_started(notes)
@@ -329,7 +326,6 @@ pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil
   await_down(resource)
   let assert Ok(Error(_)) = process.receive(reply, 10_000)
   // The scheduler has its slot back: another session composes and answers.
-  session_fixture.create(host, "next", workspace)
   let second = process.new_subject()
   prepare_async(host, "next", workspace, second)
   let #(_, _, second_resource) = await_started(notes)
@@ -349,7 +345,6 @@ pub fn duplicate_finished_does_not_close_the_accepted_composition_test() -> Nil 
   let workspace = temporary_workspace()
   let notes = process.new_subject()
   let host = host([owned("owned-a", notes, None)], ["owned-a"])
-  session_fixture.create(host, "accepted", workspace)
   let reply = process.new_subject()
   prepare_async(host, "accepted", workspace, reply)
   let #(_, _, resource) = await_started(notes)
@@ -392,7 +387,6 @@ pub fn runtime_killed_after_adoption_ends_the_owned_resource_test() -> Nil {
   let workspace = temporary_workspace()
   let notes = process.new_subject()
   let host = killable_host([owned("owned-a", notes, None)], ["owned-a"])
-  session_fixture.create(host, "adopted", workspace)
   let reply = process.new_subject()
   prepare_async(host, "adopted", workspace, reply)
   let #(_, preparer, resource) = await_started(notes)
@@ -627,7 +621,6 @@ pub fn release_reset_reopen_forget_and_stop_close_at_the_right_time_test() -> Ni
   let workspace = temporary_workspace()
   let notes = process.new_subject()
   let host = host([owned("owned-a", notes, None)], ["owned-a"])
-  session_fixture.create(host, "steady", workspace)
   let assert Ok(_) = runtime.open_session(host, "steady", workspace)
   let #(_, _, resource) = await_started(notes)
   runtime.reset_session(host, "steady")
@@ -641,7 +634,6 @@ pub fn release_reset_reopen_forget_and_stop_close_at_the_right_time_test() -> Ni
   await_down(resource)
   // A later session composes fresh resources; stopping the runtime ends
   // those through the same close.
-  session_fixture.create(host, "second", workspace)
   let assert Ok(_) = runtime.peek_commands(host, "second", workspace)
   let #(_, _, second_resource) = await_started(notes)
   runtime.stop(host)
@@ -743,7 +735,6 @@ pub fn relay_requester_death_withdraws_without_runtime_probe_traffic_test() -> N
   let release = new_gate()
   let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "relay-death", workspace)
   let requester =
     process.spawn_unlinked(fn() {
       let _ = runtime.prepare_session(host, "relay-death", workspace)
@@ -769,7 +760,6 @@ pub fn requester_death_keeps_a_deferred_restart_intent_test() -> Nil {
   let release = new_gate()
   let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "restart-intent", workspace)
   let opened = process.new_subject()
   runtime.open_session_async(host, "restart-intent", workspace, process.send(
     opened,
@@ -819,7 +809,6 @@ pub fn ingress_is_bounded_before_the_runtime_can_receive_test() -> Nil {
   })
   admission_barrier(host)
   process.receive(replies, 0) |> should.equal(Error(Nil))
-  session_fixture.create(host, "after-burst", workspace)
   let next = process.new_subject()
   prepare_async(host, "after-burst", workspace, next)
   let assert Ok(Ok(_)) = process.receive(next, 10_000)
@@ -839,7 +828,6 @@ pub fn cancelling_active_preparation_ends_resources_and_answers_once_test() -> N
       ["owned-a", "gated"],
     )
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "cancel-active", workspace)
   let replies = process.new_subject()
   let assert Ok(ticket) =
     runtime.prepare_session_request(
@@ -883,7 +871,6 @@ pub fn cancelling_one_shared_requester_keeps_the_other_preparation_test() -> Nil
       ["owned-a", "gated"],
     )
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "shared", workspace)
   let first = process.new_subject()
   let second = process.new_subject()
   let assert Ok(ticket) =
@@ -914,7 +901,6 @@ pub fn cancellation_before_queued_result_settlement_retires_the_resource_test() 
   let gate = new_gate()
   let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "late", workspace)
   let replies = process.new_subject()
   let assert Ok(ticket) =
     runtime.prepare_session_request(host, "late", workspace, process.send(
@@ -944,11 +930,9 @@ pub fn queued_requester_death_withdraws_before_preparation_starts_test() -> Nil 
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let replies = process.new_subject()
   list.each(["one", "two", "three"], fn(id) {
-    session_fixture.create(host, id, workspace)
     prepare_async(host, id, workspace, replies)
     await_entered(notes, "gated")
   })
-  session_fixture.create(host, "dead-requester", workspace)
   let submitted = process.new_subject()
   let abandoned_reply = process.new_subject()
   let requester =
@@ -986,7 +970,6 @@ pub fn runtime_death_answers_accepted_preparation_once_test() -> Nil {
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "owner-death", workspace)
   let reply = process.new_subject()
   prepare_async(host, "owner-death", workspace, reply)
   await_entered(notes, "gated")
@@ -1006,7 +989,6 @@ pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
   let notes = process.new_subject()
   let host = killable_host([owned("owned-a", notes, None)], ["owned-a"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "retained", workspace)
   let ready = process.new_subject()
   prepare_async(host, "retained", workspace, ready)
   let #(_, _, resource) = await_started(notes)
@@ -1071,11 +1053,9 @@ pub fn shutdown_with_queued_preparations_settles_every_request_once_test() -> Ni
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let replies = process.new_subject()
   list.each(["shutdown-one", "shutdown-two", "shutdown-three"], fn(id) {
-    session_fixture.create(host, id, workspace)
     prepare_async(host, id, workspace, replies)
     await_entered(notes, "gated")
   })
-  session_fixture.create(host, "shutdown-queued", workspace)
   prepare_async(host, "shutdown-queued", workspace, replies)
   admission_barrier(host)
   let stopped = process.new_subject()
@@ -1211,7 +1191,6 @@ pub fn pending_cleanup_bounds_new_resource_allocation_test() -> Nil {
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
-  session_fixture.create(host, "cleanup-budget", workspace)
   let credits =
     list.repeat(Nil, 1000)
     |> list.filter_map(fn(_) {

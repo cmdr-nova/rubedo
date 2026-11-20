@@ -19,6 +19,7 @@ import albedo/runtime
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
+import albedo_property
 import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
@@ -102,9 +103,8 @@ fn fake_kernel(sent: Subject(Sent)) -> Pid {
 fn await_down(pid: Pid) -> Bool {
   let monitor = process.monitor(pid)
   process.new_selector()
-  |> process.select_specific_monitor(monitor, fn(_) { Nil })
-  |> process.selector_receive(10_000)
-  == Ok(Nil)
+  |> process.select_specific_monitor(monitor, fn(_) { True })
+  |> process.selector_receive_forever
 }
 
 /// The kernels the runtime holds, by session.
@@ -136,7 +136,10 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
       ),
     )
   session_fixture.initialise(host)
-  session_fixture.create(host, "booting", workspace)
+  // No conversation row: the preparation keys no saved settings, which
+  // parallel test modules rewrite in the shared home. A change during a
+  // preparation refuses it by design (robot-docs/runtime.md, "Preparation
+  // and kernels"), and every waiter would be answered with no boot.
   let answers =
     list.repeat(Nil, waiters)
     |> list.map(fn(_) {
@@ -148,8 +151,15 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
         ))
       #(ticket, answer)
     })
-  // Every waiter joins one boot.
-  let assert Ok(opening) = process.receive(openings, 10_000)
+  // Every waiter joins one boot, and none is answered before it starts.
+  let opening =
+    list.fold(
+      answers,
+      process.new_selector() |> process.select_map(openings, Ok),
+      fn(selector, waiter) { process.select_map(selector, waiter.1, Error) },
+    )
+    |> process.selector_receive_forever
+  let assert Ok(opening) = opening as "a waiter was answered before the boot"
   list.index_map(answers, fn(waiter, index) {
     case list.contains(cancelled, index) {
       True -> runtime.cancel_request_ticket(waiter.0)
@@ -161,7 +171,7 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
   list.index_map(answers, fn(waiter, index) {
     case list.contains(cancelled, index) {
       True -> {
-        let assert Ok(Error(_)) = process.receive(waiter.1, 10_000) as described
+        let assert Error(_) = process.receive_forever(waiter.1) as described
         Nil
       }
       False -> Nil
@@ -174,8 +184,7 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
   let kept = list.length(answers) > list.length(cancelled)
   let launched = case outcome {
     Ready -> {
-      let assert Ok(kernel) = process.receive(booted, 10_000)
-      [kernel]
+      [process.receive_forever(booted)]
     }
     Failed -> []
   }
@@ -184,9 +193,9 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
       case list.contains(cancelled, index) {
         True -> []
         False ->
-          case process.receive(waiter.1, 10_000), outcome {
-            Ok(Ok(session)), Ready -> [session.kernel]
-            Ok(Error(_)), Failed -> []
+          case process.receive_forever(waiter.1), outcome {
+            Ok(session), Ready -> [session.kernel]
+            Error(_), Failed -> []
             other, _ -> panic as string.inspect(#(described, other))
           }
       }
@@ -226,8 +235,11 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
 }
 
 /// Every order of one or two waiters, any of them cancelled, and either
-/// outcome.
-pub fn every_waiter_on_a_boot_gets_one_answer_and_an_unwanted_kernel_ends_test() -> Nil {
+/// outcome. Each wait is for the event it names, and the whole run is
+/// bounded once: twelve scenarios take under a second on an idle machine,
+/// and the limit only turns a lost event into a failure.
+pub fn every_waiter_on_a_boot_gets_one_answer_and_an_unwanted_kernel_ends_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
   list.each([Ready, Failed], fn(outcome) {
     scenario(1, [], outcome)
     scenario(1, [0], outcome)

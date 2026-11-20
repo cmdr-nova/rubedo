@@ -213,6 +213,23 @@ options from `vite.config.ts`. With the config's plugins, Vite pre-bundles the
 client's dependencies when its server starts, and CI's fresh `node_modules` has
 no cache for that work.
 
+## The shared home in `gleam test`
+
+[albedo_test_runner](../apps/albedo/test/albedo_test_runner.erl) runs test
+modules in parallel in one VM, and
+[albedo_test_home](../apps/albedo/test/albedo_test_home.erl) gives them all one
+`ALBEDO_HOME`. Modules that save settings write that home while others run. A
+composition preparation that keys a session's saved settings refuses when they
+change under it, by design (see
+[preparation and kernels](runtime.md#preparation-and-kernels)), and its waiters
+get "composition inputs changed" with no kernel booted.
+
+A runtime test whose subject is not composition should not give its session a
+conversation row. Without one the preparation keys no saved settings, as in
+[kernel_open_test](../apps/albedo/test/albedo/runtime/kernel_open_test.gleam).
+Do not retry a refused preparation to hide the race. A test that needs the row,
+such as a reload test, stays exposed to a settings write from another module.
+
 ## Expected reports in `gleam test`
 
 Some tests provoke failure paths on purpose, and the daemon code they drive logs

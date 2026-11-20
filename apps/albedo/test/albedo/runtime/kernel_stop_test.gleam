@@ -4,7 +4,10 @@
 ////
 //// The runtime opens kernels through a test opener (`start_with_options`)
 //// that hands back real drivers with no kernel behind them, so the test can
-//// suspend one and hold its stop at will. E2E reached this by suspending a
+//// suspend one and hold its stop at will. Its sessions have no conversation
+//// rows, so preparing them keys no saved settings: parallel test modules
+//// rewrite those in the shared home, and a change during a preparation
+//// refuses it by design (robot-docs/runtime.md, "Preparation and kernels"). E2E reached this by suspending a
 //// real kernel's driver through an inspected daemon.
 
 import albedo/composition/extensions
@@ -160,7 +163,6 @@ fn stop(
 /// holds only what the test sends next. A runtime read is a barrier for the
 /// runtime's work, and a call to the driver for the driver's.
 fn opened(host: runtime.Runtime, id: String, workspace: String) -> Pid {
-  session_fixture.create(host, id, workspace)
   let assert Ok(session) = runtime.open_session(host, id, workspace)
   let _ = runtime.observe_loaded(host, id, 5000)
   let _ = driver.stale(session.kernel)
@@ -186,7 +188,6 @@ pub fn a_slow_stop_blocks_only_its_own_session_test_() -> albedo_property.Timed 
     let host = host()
     let described = string.inspect(action)
     let kernel = opened(host, "slow", workspace)
-    session_fixture.create(host, "other", workspace)
     let assert True = suspend(kernel)
     let stopped = process.new_subject()
     process.spawn_unlinked(fn() {
@@ -250,7 +251,6 @@ pub fn an_expired_reset_still_runs_before_the_next_open_test_() -> albedo_proper
   use <- albedo_property.within(90)
   let workspace = temporary_workspace()
   let host = host()
-  session_fixture.create(host, "fifo", workspace)
   let writer = store.owner(runtime.ledger(host))
   let assert True = suspend(writer)
   let first = process.new_subject()
