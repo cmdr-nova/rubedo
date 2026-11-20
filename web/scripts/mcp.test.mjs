@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
+import { check, fc } from './property.mjs';
 
 const source = await readFile(
   new URL('../src/lib/settings/mcp.ts', import.meta.url),
@@ -271,14 +272,44 @@ test('splitCommand: quotes and escapes', () => {
   assert.deepEqual(splitCommand('  '), []);
 });
 
-test('joinCommand quotes only when needed, and round-trips', () => {
-  assert.equal(joinCommand('/bin/x', []), '/bin/x');
-  assert.equal(joinCommand('/bin/x', ['a b']), "/bin/x 'a b'");
-  assert.equal(joinCommand('/a b/x', []), "'/a b/x'");
-  assert.equal(joinCommand('x', ["it's"]), "x 'it'\\''s'");
-  assert.deepEqual(
-    splitCommand(joinCommand('python3', ['/a b/c.py', '--tag', 'two words'])),
-    ['python3', '/a b/c.py', '--tag', 'two words'],
+// The form shows a saved command and its arguments as one line and reads the
+// line back on save, so any arguments, including spaces, tabs, quotes,
+// backslashes, newlines, empty strings, and non-ASCII, must survive the trip.
+// A bare word stays bare, so an ordinary command line reads as typed.
+test('joinCommand and splitCommand round-trip any arguments', () => {
+  const piece = fc.constantFrom(
+    'a',
+    'b-c',
+    ' ',
+    '\t',
+    "'",
+    '"',
+    '\\',
+    '\n',
+    'é',
+    '𝄞',
+    '$x',
+    '--flag=1',
+  );
+  const arg = fc.array(piece, { maxLength: 4 }).map((parts) => parts.join(''));
+  check(
+    fc.property(
+      arg.filter((command) => command !== ''),
+      fc.array(arg, { maxLength: 4 }),
+      (command, args) => {
+        const line = joinCommand(command, args);
+        assert.deepEqual(splitCommand(line), [command, ...args]);
+        for (const word of [command, ...args]) {
+          if (/^[A-Za-z0-9_\-=$.\/@]+$/.test(word)) {
+            assert.ok(
+              line.split(' ').includes(word),
+              `${word} was quoted in ${line}`,
+            );
+          }
+        }
+      },
+    ),
+    300,
   );
 });
 

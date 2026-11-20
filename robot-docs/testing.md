@@ -80,6 +80,11 @@ The libraries are the ones the project allows. Do not add another.
   `rapid.Check`, and import it only from `_test.go` files. It maps the variables
   to rapid's `-rapid.seed` and `-rapid.checks`, which win when given, and turns
   off rapid's fail files. rapid prints the seed and the shrunk value.
+- Web: call `check` from [web/scripts/property.mjs](../web/scripts/property.mjs)
+  with a fast-check property and its gate budget, in place of `fc.assert`. It
+  maps the variables to fast-check's `seed` and `numRuns`. fast-check is a
+  development dependency of [web/package.json](../web/package.json) and never
+  reaches the build.
 - Rust: build a property's config with `crate::property::config(gate_cases)`
   from [native/render/src/property.rs](../native/render/src/property.rs). It
   sets proptest's `rng_seed` and `cases` and turns off `proptest-regressions`

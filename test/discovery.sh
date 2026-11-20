@@ -22,11 +22,14 @@ export ALBEDO_TEST_TMP="$out/scratch"
 export PYTHONPYCACHEPREFIX="$out/pycache"
 export ALBEDO_PROPERTY_CASES="$cases"
 
-# Python modules and Go packages that hold properties.
+# Python modules, Go packages, and web scripts that hold properties.
 mapfile -t python_suites < <(grep -l hypothesis_profiles test/harness/*_test.py e2e/*_test.py 2>/dev/null)
 mapfile -t go_packages < <(grep -rl 'albedo/cli/internal/property"' cli --include='*_test.go' | xargs -r -n1 dirname | sort -u | sed 's|^cli/|./|')
 
+mapfile -t web_suites < <(grep -l "from './property.mjs'" web/scripts/*.test.mjs 2>/dev/null)
+
 suites=(gleam packages contracts rust)
+((${#web_suites[@]})) && suites+=(web)
 ((${#python_suites[@]})) && suites+=(python)
 ((${#go_packages[@]})) && suites+=(go)
 
@@ -38,6 +41,7 @@ run_suite() {
   rust) cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml ;;
   python) python3 test/python_test_runner.py --jobs 4 "${python_suites[@]}" ;;
   go) go -C cli test -count=1 "${go_packages[@]}" ;;
+  web) node --test "${web_suites[@]}" ;;
   esac
 }
 
