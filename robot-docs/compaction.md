@@ -31,10 +31,13 @@ lengths into tokens itself. A request's size is the provider's count when its
 route has a count endpoint (`Upstream.count`), else the reported input and
 output of the request it continues plus an estimate of what came after, else an
 estimate of the whole request.
-[The loop](../apps/albedo/src/albedo/model_loop/loop.gleam) keeps how many
-inputs the measured request carried and their input chain, and a request
-continues it only while it starts with the same inputs. Rows are priced from the
-reported usage of the calls that wrote and first sent them
+[`measured`](../apps/albedo/src/albedo/model_loop/measured.gleam) owns that
+rule: what a reply's usage measured (how many inputs its request carried and
+their input chain, nothing when the reply reported no usage), and that a request
+continues it only while it starts with the same inputs.
+[The loop](../apps/albedo/src/albedo/model_loop/loop.gleam) keeps the value
+between steps and rebuilds it from the request ledger after a restart. Rows are
+priced from the reported usage of the calls that wrote and first sent them
 (`requests.row_costs`), else estimated.
 [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
 that estimates: a crude length measure, with clips priced by their route

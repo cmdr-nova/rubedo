@@ -10,6 +10,7 @@ import albedo/history/image_fit
 import albedo/history/tool_results
 import albedo/kernel/journal
 import albedo/kernel/result_view as python_view
+import albedo/model_loop/measured
 import albedo/model_loop/repetition
 import albedo/observation/events as view
 import albedo/observation/stream_trace
@@ -120,7 +121,7 @@ pub type Loop {
     profile: String,
     run_id: String,
     /// A measured baseline and how much history its count already covers.
-    reported: Option(ReportedUsage),
+    reported: Option(measured.ReportedUsage),
     /// Updates compaction progress until the prepared request clears it.
     report_compacting: fn(compaction.ProgressUpdate) -> Nil,
     /// Whether this run already told the session its window is too small
@@ -157,18 +158,6 @@ pub type Loop {
     /// request did not fit; a second refusal ends the turn.
     overflowed: Bool,
   )
-}
-
-/// The provider's reported total for the last request, the transcript rows it
-/// covered, and how many history inputs it carried (as the strategy projected
-/// them, its reply included) with their chain: a later request whose first
-/// `sent` inputs have the same chain continues it.
-pub type ReportedUsage {
-  ReportedUsage(tokens: Int, history_items: Int, sent: Int, chain: String)
-}
-
-fn carried(inputs: List(types.Input)) -> #(Int, String) {
-  #(list.length(inputs), requests.input_chain("", [], inputs))
 }
 
 /// Dependencies shared by turn, summarizer, and background provider calls.
@@ -347,7 +336,7 @@ pub fn run(
 fn restored_usage(
   state: Loop,
   inputs: List(transcript.Entry),
-) -> Option(ReportedUsage) {
+) -> Option(measured.ReportedUsage) {
   let restored = {
     use last <- result.try(
       requests.last_turn(runtime.ledger(state.host), state.session)
@@ -423,17 +412,15 @@ fn restored_usage(
       )
       |> result.replace_error(Nil),
     )
-    let #(sent, chain) =
-      carried(list.take(
+    measured.of_reply(
+      Some(usage),
+      list.take(
         projected.inputs,
         list.length(projected.inputs) - list.length(after_response),
-      ))
-    Ok(ReportedUsage(
-      usage.input_tokens + usage.output_tokens,
+      ),
       list.length(inputs) - list.length(after_response),
-      sent,
-      chain,
-    ))
+    )
+    |> option.to_result(Nil)
   }
   option.from_result(restored)
 }
@@ -598,17 +585,11 @@ fn converse(
       ..state,
       spent: 0,
       accepted_timeouts: 0,
-      reported: option.map(turn.usage, fn(usage) {
-        {
-          let #(sent, chain) = carried(list.append(history, replay))
-          ReportedUsage(
-            tokens: usage.input_tokens + usage.output_tokens,
-            history_items: list.length(inputs) + list.length(replay),
-            sent:,
-            chain:,
-          )
-        }
-      }),
+      reported: measured.of_reply(
+        turn.usage,
+        list.append(history, replay),
+        list.length(inputs) + list.length(replay),
+      ),
     )
   case turn.tool_calls {
     [] ->
@@ -1432,33 +1413,21 @@ fn sizing(
   }
   compaction.Sizing(
     request: fn(inputs) {
-      // The reported total covers `inputs` only while they start with what
-      // that request carried, as its strategy projected it.
-      let continues = case state.reported {
-        Some(usage) ->
-          carried(list.take(inputs, usage.sent)) == #(usage.sent, usage.chain)
-        None -> False
-      }
-      case counted(inputs), state.reported {
-        Some(tokens), _ ->
-          size.total([size.Measured(tokens, size.CountEndpoint)])
-        None, Some(usage) if continues ->
-          size.total([
-            size.Measured(usage.tokens, size.ReportedUsage),
-            size.estimate(route, list.drop(inputs, usage.sent)),
-          ])
-        None, _ -> {
+      measured.request_size(
+        counted(inputs),
+        state.reported,
+        inputs,
+        size.estimate(route, _),
+        fn() {
           let empty = request(state, prompt, [])
-          size.total([
-            size.estimate_request(
-              route,
-              option.unwrap(empty.instructions, ""),
-              empty.tools,
-              inputs,
-            ),
-          ])
-        }
-      }
+          size.estimate_request(
+            route,
+            option.unwrap(empty.instructions, ""),
+            empty.tools,
+            inputs,
+          )
+        },
+      )
     },
     inputs: fn(inputs) { row_sizes(state, route, original_entries, inputs) },
     image: fn(width, height) { size.estimate_image(route, width, height) },

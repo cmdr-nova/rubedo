@@ -1,10 +1,18 @@
-"""Compaction decisions use the last request's usage without corrupting replay."""
+"""Compaction decisions use the last request's usage without corrupting replay.
+
+How a request is sized from what earlier replies reported (a measurement used
+only while the request continues the measured one, new tool results added on,
+a reply without usage falling back to the estimate, a count endpoint winning)
+is checked over generated request sequences in
+apps/albedo/test/albedo/model_loop/measured_test.gleam. These scenarios keep
+the wiring: the measurement carried within a turn and across a restart, the
+count endpoint, a changed projection or model, and the transcript's row links."""
 
 import json
 import sqlite3
 import unittest
 
-from harness import Albedo, Provider, Reply, error, exclusive, text
+from harness import Albedo, Provider, Reply, exclusive, text
 
 
 class CompactionProviderUsageTest(unittest.TestCase):
@@ -21,19 +29,15 @@ class CompactionProviderUsageTest(unittest.TestCase):
         ).close()
         return session
 
-    def exercise(
-        self,
-        usage,
-        payload_size,
-        expect_compaction,
-        missing_after_low=False,
-        between_turns=lambda _app: None,
-        proportional=False,
-        history_words=4000,
-    ):
-        opaque = "opaque:" + "x" * payload_size
+    # exclusive: restarts the daemon between the turns
+    @exclusive
+    def test_low_usage_survives_a_daemon_restart(self):
+        """A reply's low reported usage sizes the next step of its turn, so a
+        large opaque replay is neither compacted nor re-estimated by its bytes,
+        and a new turn after a restart still continues that measurement."""
+        usage = {"input_tokens": 10, "output_tokens": 2}
+        opaque = "opaque:" + "x" * 400000
         summaries = []
-        followups = []
         observations = []
         armed = False
         called = 0
@@ -51,7 +55,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             if request.get("tool_choice") == "none" or replayed_summary:
                 summaries.append(called)
                 return text("older history summarized")
-            if armed and (called == 0 or (missing_after_low and called == 1)):
+            if armed and called == 0:
                 called += 1
                 response = {
                     "id": "response",
@@ -66,112 +70,62 @@ class CompactionProviderUsageTest(unittest.TestCase):
                         {
                             "type": "function_call",
                             "id": "call",
-                            "call_id": f"call-{called}",
+                            "call_id": "call-1",
                             "name": "python",
                             "arguments": '{"code":"print(123)"}',
                             "status": "completed",
                         },
                     ],
+                    "usage": usage,
                 }
-                if usage is not None and not (missing_after_low and called == 2):
-                    response["usage"] = usage
                 return Reply(
                     "raw", events=[{"type": "response.completed", "response": response}]
                 )
             if armed:
-                followups.append(called)
-            if armed and not expect_compaction:
                 with app.api(f"/sessions/{session}/context") as response:
                     observations.append(json.load(response)["compaction"])
             return text("done")
 
-        # The plain replies report measured sizes when asked. The scenarios whose
-        # replay carries a large encrypted blob stay flat: a provider counts
-        # that few tokens, not by its bytes.
-        provider = Provider(
-            reply,
-            chunk_size=64000,
-            usage="proportional" if proportional else "flat",
-        )
+        # The replay carries a large encrypted blob that a provider counts as
+        # few tokens, not by its bytes, so the plain replies stay flat.
+        provider = Provider(reply, chunk_size=64000, usage="flat")
         self.addCleanup(provider.close)
         with Albedo(provider, protocol="responses") as app:
             session = self.session_with_window(app)
             for prompt in ("older one", "older two", "older three"):
-                prompt += " history" * history_words
-                app.prompt(session, prompt).close()
+                app.prompt(session, prompt + " history" * 4000).close()
                 app.idle(session)
             summaries.clear()
             armed = True
             app.prompt(session, "run a tool").close()
             app.idle(session)
-            if missing_after_low:
-                self.assertEqual(called, 2)
-            if expect_compaction:
-                self.assertTrue(summaries)
-                self.assertEqual(summaries[0], 2 if missing_after_low else 1)
-                self.assertIn(called, followups)
-            self.assertEqual(called, 2 if missing_after_low else 1)
-            self.assertEqual(bool(summaries), expect_compaction)
-            if not expect_compaction:
-                self.assertTrue(observations)
-                size = observations[-1]["size"]
-                self.assertGreater(size["tokens"], 12)
-                self.assertLess(size["tokens"], 1000)
-                self.assertEqual(size["measured"]["source"], "reported_usage")
-                request = provider.requests[-1]["request"]
-                replay = [
-                    item for item in request["input"] if item.get("type") == "reasoning"
-                ]
-                self.assertTrue(
-                    any(item.get("encrypted_content") == opaque for item in replay)
+            self.assertEqual(called, 1)
+            self.assertEqual(summaries, [])
+            self.assertTrue(observations)
+            size = observations[-1]["size"]
+            self.assertGreater(size["tokens"], 12)
+            self.assertLess(size["tokens"], 1000)
+            self.assertEqual(size["measured"]["source"], "reported_usage")
+            request = provider.requests[-1]["request"]
+            replay = [
+                item for item in request["input"] if item.get("type") == "reasoning"
+            ]
+            self.assertTrue(
+                any(item.get("encrypted_content") == opaque for item in replay)
+            )
+            self.assertTrue(
+                any(
+                    item.get("type") == "function_call_output"
+                    for item in request["input"]
                 )
-                self.assertTrue(
-                    any(
-                        item.get("type") == "function_call_output"
-                        for item in request["input"]
-                    )
-                )
-                requests_before = len(provider.requests)
-                between_turns(app)
-                app.prompt(session, "keep going in a new turn").close()
-                app.idle(session)
-                self.assertFalse(
-                    summaries, "the new turn discarded usable provider usage"
-                )
-                self.assertGreater(len(provider.requests), requests_before)
-                self.assertIn("done", json.dumps(app.history(session)))
-
-    def test_low_usage_preserves_large_opaque_replay(self):
-        self.exercise({"input_tokens": 10, "output_tokens": 2}, 400000, False)
-
-    @exclusive
-    def test_low_usage_survives_a_daemon_restart(self):
-        self.exercise(
-            {"input_tokens": 10, "output_tokens": 2},
-            400000,
-            False,
-            between_turns=lambda app: app.restart(),
-        )
-
-    def test_high_usage_compacts_small_projection(self):
-        # Provider-shaped usage reaches the trigger on its own with the full
-        # history; half of it stays under, so the high report is what folds.
-        self.exercise(
-            {"input_tokens": 50000, "output_tokens": 2},
-            10,
-            True,
-            proportional=True,
-            history_words=2000,
-        )
-
-    def test_missing_usage_falls_back_to_estimate(self):
-        self.exercise(
-            {"input_tokens": 10, "output_tokens": 2},
-            60000,
-            True,
-            missing_after_low=True,
-            proportional=True,
-        )
+            )
+            requests_before = len(provider.requests)
+            app.restart()
+            app.prompt(session, "keep going in a new turn").close()
+            app.idle(session)
+            self.assertFalse(summaries, "the new turn discarded usable provider usage")
+            self.assertGreater(len(provider.requests), requests_before)
+            self.assertIn("done", json.dumps(app.history(session)))
 
     def test_high_usage_without_evictable_history_keeps_the_turn_running(self):
         def reply(request):
@@ -194,71 +148,6 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 json.dumps(app.history(session)),
             )
             self.assertEqual(len(provider.requests), 2)
-
-    def test_new_tool_results_are_counted_before_the_next_request(self):
-        armed = False
-        summaries = []
-        summaries_before_tools = []
-
-        def reply(request):
-            if request.get("tool_choice") == "none":
-                summaries.append(request)
-                return text("older history summarized")
-            if not armed:
-                return text("ready")
-            results = [
-                item
-                for item in request["input"]
-                if item.get("type") == "function_call_output"
-            ]
-            if results:
-                if not summaries:
-                    return error(400, "new tool results exceed the remaining context")
-                return text("continued after making room for the tool results")
-            summaries_before_tools.append(len(summaries))
-            calls = [
-                {
-                    "type": "function_call",
-                    "id": f"call-{index}",
-                    "call_id": f"call-{index}",
-                    "name": "python",
-                    "arguments": json.dumps({"code": "print('x' * 32000)"}),
-                    "status": "completed",
-                }
-                for index in range(2)
-            ]
-            return Reply(
-                "raw",
-                events=[
-                    {
-                        "type": "response.completed",
-                        "response": {
-                            "id": "response",
-                            "status": "completed",
-                            "output": calls,
-                            "usage": {"input_tokens": 35000, "output_tokens": 2},
-                        },
-                    }
-                ],
-            )
-
-        provider = Provider(reply, chunk_size=64000, usage="proportional")
-        self.addCleanup(provider.close)
-        with Albedo(provider, protocol="responses") as app:
-            session = self.session_with_window(app)
-            for prompt in ("older one", "older two", "older three"):
-                app.prompt(session, prompt + " history" * 4000).close()
-                app.idle(session)
-            summaries.clear()
-            armed = True
-            app.prompt(session, "run both tools").close()
-            app.idle(session)
-            self.assertTrue(summaries)
-            self.assertEqual(summaries_before_tools, [0])
-            self.assertIn(
-                "continued after making room for the tool results",
-                json.dumps(app.history(session)),
-            )
 
     def test_the_inspector_sizes_a_sent_request_by_its_reported_usage(self):
         # Without a count endpoint the request was estimated when prepared;
