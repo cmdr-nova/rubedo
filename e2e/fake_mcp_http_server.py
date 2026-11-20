@@ -458,3 +458,54 @@ def reply(id, result=None, error=None):
     body = {"jsonrpc": "2.0", "id": id}
     body["error" if error else "result"] = error or result
     return body
+
+
+def serve(arguments):
+    """Runs one server for a test in another process (the Gleam MCP client
+    conformance suite): prints its URL, then answers one JSON command per
+    stdin line with one JSON line. Commands: {"push": message},
+    {"tools": [...]}, {"seen": null}, {"answer": id}, {"streams": null},
+    {"expire": null}. EOF stops it."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--modern", action="store_true")
+    parser.add_argument("--no-get", action="store_true")
+    parser.add_argument("--tools")
+    parser.add_argument("--resources")
+    options = parser.parse_args(arguments)
+    server = Server(
+        modern=options.modern,
+        get=not options.no_get,
+        tools=json.loads(options.tools) if options.tools else None,
+        resources=json.loads(options.resources) if options.resources else None,
+    ).start()
+    print(json.dumps(server.url), flush=True)
+    for line in sys.stdin:
+        command = json.loads(line)
+        if "push" in command:
+            server.push(command["push"])
+            answer = None
+        elif "tools" in command:
+            server.tools = command["tools"]
+            answer = None
+        elif "seen" in command:
+            answer = server.seen
+        elif "answer" in command:
+            answer = server.answer(command["answer"])
+        elif "streams" in command:
+            answer = server.wait_for_stream()
+        elif "expire" in command:
+            server.expire_next_call.set()
+            answer = None
+        else:
+            answer = {"error": "unknown command"}
+        print(json.dumps(answer), flush=True)
+    server.stop()
+
+
+if __name__ == "__main__":
+    import sys
+
+    serve(sys.argv[1:])
