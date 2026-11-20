@@ -8,6 +8,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 type activityKind uint8
@@ -49,22 +51,10 @@ const (
 	lost
 )
 
-type stopReason string
-
-const (
-	stopEndTurn     stopReason = "end_turn"
-	stopMaxTokens   stopReason = "max_tokens"
-	stopMaxRequests stopReason = "max_turn_requests"
-	stopRefusal     stopReason = "refusal"
-	stopCancelled   stopReason = "cancelled"
-)
-
-type promptResult struct {
-	StopReason stopReason `json:"stopReason"`
+func promptEnded() sdk.PromptResponse { return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn} }
+func promptCancelled() sdk.PromptResponse {
+	return sdk.PromptResponse{StopReason: sdk.StopReasonCancelled}
 }
-
-func promptEnded() promptResult     { return promptResult{StopReason: stopEndTurn} }
-func promptCancelled() promptResult { return promptResult{StopReason: stopCancelled} }
 
 type effect interface {
 	apply(*session)
@@ -318,7 +308,7 @@ func (st *sessionState) cancelled(id string, a *activity, err error, receipt pro
 		if a == nil {
 			return st.admitQueued()
 		}
-		return st.finish(a, stopCancelled, nil)
+		return st.finish(a, sdk.StopReasonCancelled, nil)
 	case result == cancelNotPending, result == cancelInterruptRequested:
 		return nil
 	case result == cancelSharedRunning:
@@ -328,17 +318,17 @@ func (st *sessionState) cancelled(id string, a *activity, err error, receipt pro
 	}
 }
 
-func (st *sessionState) finish(a *activity, reason stopReason, failure error) []effect {
+func (st *sessionState) finish(a *activity, reason sdk.StopReason, failure error) []effect {
 	if st.active != a || a.phase == activityFinishing {
 		return nil
 	}
 	if a.cancelRequested && failure != nil {
-		reason, failure = stopCancelled, nil
+		reason, failure = sdk.StopReasonCancelled, nil
 	}
 	a.phase = activityFinishing
 	result := any(nil)
 	if failure == nil {
-		result = promptResult{StopReason: reason}
+		result = sdk.PromptResponse{StopReason: reason}
 	}
 	return []effect{finishEffect{activity: a, request: a.request, result: result, failure: failure}}
 }
@@ -418,7 +408,7 @@ func (st *sessionState) turnCompleted(turnID string, submissionIDs []string, out
 	}
 	switch outcome {
 	case daemon.OutcomeInterrupted:
-		return st.finish(st.active, stopCancelled, nil)
+		return st.finish(st.active, sdk.StopReasonCancelled, nil)
 	case daemon.OutcomeFailed:
 		failure := st.failure
 		if failure == nil {
@@ -426,7 +416,7 @@ func (st *sessionState) turnCompleted(turnID string, submissionIDs []string, out
 		}
 		return st.finish(st.active, "", failure)
 	default:
-		return st.finish(st.active, stopEndTurn, nil)
+		return st.finish(st.active, sdk.StopReasonEndTurn, nil)
 	}
 }
 
@@ -444,7 +434,7 @@ func (st *sessionState) completeCompact(a *activity, result daemon.CompactionRes
 		id := compactionID(sessionID, a.request.ID)
 		detail := boundedText(result.Failure.Detail, 4096)
 		if compactionEnabled {
-			effects = append(effects, updateEffect{update: compactionUpdate{Kind: updateCompaction, ID: id, Status: compactionFailed, Error: detail}})
+			effects = append(effects, updateEffect{update: sdk.SessionCompactionUpdate{SessionUpdate: string(updateCompaction), CompactionId: sdk.CompactionId(id), Status: sdk.CompactionStatusFailed, Error: sdk.PatchSet(detail)}})
 		}
 		effects = append(effects, updateEffect{update: chunkOf(updateAgentChunk, id, "Context compaction failed: "+detail)})
 	}

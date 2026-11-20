@@ -12,6 +12,7 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20261001125412-878653296cfd
 	github.com/charmbracelet/x/ansi v0.11.9
 	github.com/charmbracelet/x/term v0.2.2
+	github.com/coder/acp-go-sdk v0.20.0
 	github.com/doug/termtex v0.0.0-20260918165034-c407d5cf5251
 	github.com/google/jsonschema-go v0.4.3
 	github.com/klauspost/compress v1.20.1

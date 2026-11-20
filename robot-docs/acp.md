@@ -6,6 +6,11 @@ connection; accepted work belongs to the daemon, so an adapter that exits leaves
 its turns running. See [sessions](sessions.md) for the actor and stream it
 observes.
 
+The adapter uses Coder’s Go ACP SDK for protocol method names, initialization,
+session lists, and streamed payloads. Albedo owns stdin dispatch and the output
+queue so requests retain per-session arrival order and slow editors have bounded
+buffered output.
+
 ## Requests
 
 `requestRoutes` in [`server.go`](../cli/internal/acp/server.go) is the whole

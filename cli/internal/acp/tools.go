@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 const toolDisplayLimit = 256 * 1024
@@ -21,17 +23,17 @@ func toolDisplay(event daemon.StreamEvent) toolCall {
 		ID:        event.ProgressCallID,
 		Title:     title,
 		Name:      event.ToolName,
-		ToolKind:  toolOther,
-		Status:    toolStatus(event.ToolStatus),
+		ToolKind:  sdk.ToolKindOther,
+		Status:    sdk.ToolCallStatus(event.ToolStatus),
 		RawInput:  event.ToolArgs,
 		RawOutput: map[string]string{"result": event.ToolResult},
 		Content:   []any{wrappedText(event.ToolResult)},
-		Locations: []location{},
+		Locations: []sdk.ToolCallLocation{},
 	}
 	seen := map[string]bool{}
 	addLocation := func(path string) {
 		if path != "" && !seen[path] {
-			update.Locations = append(update.Locations, location{Path: path})
+			update.Locations = append(update.Locations, sdk.ToolCallLocation{Path: path})
 			seen[path] = true
 		}
 	}

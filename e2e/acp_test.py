@@ -384,11 +384,13 @@ class AcpWireTests(AcpCase):
             {"list", "resume", "close", "delete"}
             <= capabilities["sessionCapabilities"].keys()
         )
-        self.assertEqual(
-            capabilities["promptCapabilities"],
-            {"image": True, "embeddedContext": True, "audio": False},
-        )
-        self.assertEqual(capabilities["mcpCapabilities"], {"http": True, "sse": False})
+        prompt = capabilities["promptCapabilities"]
+        self.assertTrue(prompt["image"])
+        self.assertTrue(prompt["embeddedContext"])
+        self.assertFalse(prompt.get("audio", False))
+        mcp = capabilities["mcpCapabilities"]
+        self.assertTrue(mcp["http"])
+        self.assertFalse(mcp.get("sse", False))
         self.assertEqual(initialized["authMethods"], [])
         # The adapter exits before close returns, and it answers initialize
         # without contacting the daemon, so nothing can start after this.
@@ -967,11 +969,11 @@ class AcpPromptTests(AcpSessionCase):
         # The adapter writes in order, so this answer comes after any late update.
         self.result(client.request("session/list", {"cwd": str(self.workspace)}))
         late = [
-            message
+            message["params"]["update"]
             for message in client.messages()[after:]
             if message.get("method") == "session/update"
         ]
-        self.assertEqual(late, [])
+        self.assertEqual(turn_updates(late), [])
 
     def test_thinking_is_sent_as_agent_thought_chunks(self):
         self.script = lambda request: text("answer", reasoning="weighing options")

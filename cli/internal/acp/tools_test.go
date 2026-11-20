@@ -2,10 +2,13 @@ package acp
 
 import (
 	"encoding/json"
+
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 func TestToolDisplayBoundsEscapedJSON(t *testing.T) {
@@ -20,7 +23,7 @@ func TestToolDisplayBoundsEscapedJSON(t *testing.T) {
 func TestToolDisplayOldTraceAndMixedEvidence(t *testing.T) {
 	event := daemon.StreamEvent{ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{{Kind: "read", Target: "file"}}, Changes: []daemon.FileChange{{Path: "file", Kind: "diff", Diff: "@@ -1 +1 @@"}}}}
 	display := toolDisplay(event)
-	if display.ToolKind != toolOther {
+	if display.ToolKind != sdk.ToolKindOther {
 		t.Fatal(display)
 	}
 	encoded, _ := json.Marshal(display)

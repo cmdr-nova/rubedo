@@ -5,22 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"unicode/utf8"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 type method string
 
 const (
-	methodInitialize   method = "initialize"
-	methodAuthenticate method = "authenticate"
-	methodPrompt       method = "session/prompt"
-	methodCancel       method = "session/cancel"
-	methodList         method = "session/list"
-	methodNew          method = "session/new"
-	methodResume       method = "session/resume"
-	methodLoad         method = "session/load"
-	methodClose        method = "session/close"
-	methodDelete       method = "session/delete"
-	methodConfig       method = "session/set_config_option"
+	methodInitialize   method = sdk.AgentMethodInitialize
+	methodAuthenticate method = sdk.AgentMethodAuthenticate
+	methodPrompt       method = sdk.AgentMethodSessionPrompt
+	methodCancel       method = sdk.AgentMethodSessionCancel
+	methodList         method = sdk.AgentMethodSessionList
+	methodNew          method = sdk.AgentMethodSessionNew
+	methodResume       method = sdk.AgentMethodSessionResume
+	methodLoad         method = sdk.AgentMethodSessionLoad
+	methodClose        method = sdk.AgentMethodSessionClose
+	methodDelete       method = sdk.AgentMethodSessionDelete
+	methodConfig       method = sdk.AgentMethodSessionSetConfigOption
 )
 
 type rpcError struct {
@@ -77,64 +79,21 @@ func parse(line []byte) (request, *rpcError) {
 	return message, nil
 }
 
-type capability struct{}
-
-type promptCapabilities struct {
-	Image           bool `json:"image"`
-	Audio           bool `json:"audio"`
-	EmbeddedContext bool `json:"embeddedContext"`
-}
-
-type mcpCapabilities struct {
-	HTTP bool `json:"http"`
-	SSE  bool `json:"sse"`
-}
-
-type sessionCapabilities struct {
-	Resume capability `json:"resume"`
-	List   capability `json:"list"`
-	Close  capability `json:"close"`
-	Delete capability `json:"delete"`
-}
-
-type agentCapabilities struct {
-	LoadSession         bool                `json:"loadSession"`
-	PromptCapabilities  promptCapabilities  `json:"promptCapabilities"`
-	MCPCapabilities     mcpCapabilities     `json:"mcpCapabilities"`
-	SessionCapabilities sessionCapabilities `json:"sessionCapabilities"`
-}
-
-type agentInfo struct {
-	Name    string `json:"name"`
-	Title   string `json:"title"`
-	Version string `json:"version"`
-}
-
-type initializeResult struct {
-	ProtocolVersion   int               `json:"protocolVersion"`
-	AgentCapabilities agentCapabilities `json:"agentCapabilities"`
-	AuthMethods       []any             `json:"authMethods"`
-	AgentInfo         agentInfo         `json:"agentInfo"`
-}
-
-const protocolVersion = 1
-
-func initialize(version string) initializeResult {
-	return initializeResult{
-		ProtocolVersion: protocolVersion,
-		AgentCapabilities: agentCapabilities{
-			LoadSession:        true,
-			PromptCapabilities: promptCapabilities{Image: true, EmbeddedContext: true},
-			MCPCapabilities:    mcpCapabilities{HTTP: true},
-			SessionCapabilities: sessionCapabilities{
-				Resume: capability{},
-				List:   capability{},
-				Close:  capability{},
-				Delete: capability{},
+func initialize(version string) sdk.InitializeResponse {
+	return sdk.InitializeResponse{
+		ProtocolVersion: sdk.ProtocolVersionNumber,
+		AgentCapabilities: sdk.AgentCapabilities{
+			LoadSession: true, PromptCapabilities: sdk.PromptCapabilities{Image: true, EmbeddedContext: true},
+			McpCapabilities: sdk.McpCapabilities{Http: true},
+			SessionCapabilities: sdk.SessionCapabilities{
+				Resume: &sdk.SessionResumeCapabilities{},
+				List:   &sdk.SessionListCapabilities{},
+				Close:  &sdk.SessionCloseCapabilities{},
+				Delete: &sdk.SessionDeleteCapabilities{},
 			},
 		},
-		AuthMethods: []any{},
-		AgentInfo:   agentInfo{Name: "albedo", Title: "albedo", Version: version},
+		AuthMethods: []sdk.AuthMethod{},
+		AgentInfo:   &sdk.Implementation{Name: "albedo", Title: new("albedo"), Version: version},
 	}
 }
 

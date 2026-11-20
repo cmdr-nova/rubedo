@@ -3,11 +3,14 @@ package acp
 import (
 	"bytes"
 	"crypto/sha256"
+
 	"hash"
 	"strings"
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 type reconciler struct {
@@ -54,7 +57,7 @@ const (
 )
 
 func settled(status string) bool {
-	return toolStatus(status) == toolDone || toolStatus(status) == toolRefused
+	return sdk.ToolCallStatus(status) == sdk.ToolCallStatusCompleted || sdk.ToolCallStatus(status) == sdk.ToolCallStatusFailed
 }
 
 func (s *session) chunk(kind updateKind, id, text string) {
@@ -94,7 +97,7 @@ func (s *session) finishTool(event daemon.StreamEvent) {
 }
 
 func (s *session) update(update any) {
-	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
+	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": sdk.ClientMethodSessionUpdate, "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
 		s.adapter.cancel()
 	}
 }

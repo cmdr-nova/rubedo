@@ -8,13 +8,12 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 func (a *adapter) list(message request) {
-	var params struct {
-		Cwd    *string `json:"cwd"`
-		Cursor *string `json:"cursor"`
-	}
+	var params sdk.ListSessionsRequest
 	if decodeParams(message.Params, &params) != nil || params.Cwd != nil && !filepath.IsAbs(*params.Cwd) {
 		a.respond(message.ID, nil, invalidParams("cwd must be absolute"))
 		return
@@ -28,9 +27,9 @@ func (a *adapter) list(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	summaries := sessionList{Sessions: []sessionSummary{}}
+	summaries := sdk.ListSessionsResponse{Sessions: []sdk.SessionInfo{}}
 	for _, row := range page.Items {
-		summaries.Sessions = append(summaries.Sessions, sessionSummary{SessionID: row.ID, Cwd: row.Workspace, Title: row.Name, UpdatedAt: row.ActivityAt})
+		summaries.Sessions = append(summaries.Sessions, sdk.SessionInfo{SessionId: sdk.SessionId(row.ID), Cwd: row.Workspace, Title: &row.Name, UpdatedAt: row.ActivityAt})
 	}
 	summaries.NextCursor = page.Next
 	a.respond(message.ID, summaries, nil)

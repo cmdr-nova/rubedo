@@ -6,6 +6,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 func requestID(value string) request {
@@ -46,18 +48,18 @@ func effectName(item effect) string {
 	return "unknown"
 }
 
-func response(effects []effect) (promptResult, bool) {
+func response(effects []effect) (sdk.PromptResponse, bool) {
 	for _, item := range effects {
 		switch current := item.(type) {
 		case respondEffect:
-			result, ok := current.result.(promptResult)
+			result, ok := current.result.(sdk.PromptResponse)
 			return result, ok
 		case finishEffect:
-			result, ok := current.result.(promptResult)
+			result, ok := current.result.(sdk.PromptResponse)
 			return result, ok
 		}
 	}
-	return promptResult{}, false
+	return sdk.PromptResponse{}, false
 }
 
 func TestAcceptPromptQueuesBehindAnInheritedTurn(t *testing.T) {
@@ -89,7 +91,7 @@ func TestCancelAnswersCompactWithoutWaitingForTheDaemon(t *testing.T) {
 	}
 	effects = st.cancel()
 	result, ok := response(effects)
-	if !ok || result.StopReason != stopCancelled || st.active != nil {
+	if !ok || result.StopReason != sdk.StopReasonCancelled || st.active != nil {
 		t.Fatalf("compact cancel did not clear the activity: %+v", st)
 	}
 }
