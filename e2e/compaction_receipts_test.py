@@ -1,4 +1,11 @@
-"""Compaction identity survives response loss and daemon death without replay."""
+"""Compaction identity survives response loss and daemon death without replay.
+
+The receipt states themselves (a reused identity, a busy session, the
+64-compaction cap, a refused terminal write keeping the receipt running, an
+interruption, a late write after it) are checked against a model in
+apps/albedo/test/albedo/storage/compaction_receipts_test.gleam. These scenarios
+keep the HTTP routes, the session actor's retry of a refused terminal write,
+and daemon death."""
 
 import json
 import sqlite3
@@ -36,8 +43,7 @@ class CompactionReceiptsTest(unittest.TestCase):
                     json.load(response)["selection"]["extensions"]["rolling"]
                 )
 
-    @exclusive
-    def test_compaction_cap_deletion_and_expired_identity(self):
+    def test_a_receipt_outlives_its_session_and_an_expired_identity_is_gone(self):
         provider = Provider(lambda _: text("answer"))
         self.addCleanup(provider.close)
         with Albedo(provider) as app:
@@ -45,23 +51,6 @@ class CompactionReceiptsTest(unittest.TestCase):
             action = operation_id()
             route = f"/sessions/{session}/compactions/{action}"
             intent = {"strategy": "rolling"}
-            # Occupy all slots without starting 64 provider calls.
-            with sqlite3.connect(app.home / "albedo.sqlite") as db:
-                db.executemany(
-                    """
-                    INSERT INTO operations(id,fingerprint,kind,target,status,http_status,response,created_at)
-                    VALUES(?,'fixture','compaction',?,'accepted',202,'{}',?)
-                """,
-                    [
-                        (operation_id(), f"fixture-{index}", int(time.time() * 1000))
-                        for index in range(64)
-                    ],
-                )
-            with self.assertRaises(urllib.error.HTTPError) as full:
-                app.api(route, intent, method="PUT")
-            self.assertEqual(json.load(full.exception)["code"], "session_busy")
-            with sqlite3.connect(app.home / "albedo.sqlite") as db:
-                db.execute("DELETE FROM operations WHERE fingerprint='fixture'")
             result = app.compact(session, intent, action_id=action)
             with app.api(f"/sessions/{session}/configuration") as response:
                 etag = response.headers["etag"]
