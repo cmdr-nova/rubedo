@@ -48,9 +48,22 @@ pub fn host_name(target: location.Location) -> String {
   }
 }
 
+/// A connection to another daemon: its home, and how to send it one HTTP
+/// call and close it. `connect` makes one over ssh; a test makes one that
+/// calls an in-process daemon.
 pub type Relay {
-  Relay(port: Port, home: String)
+  Relay(
+    home: String,
+    send: fn(String, String, String, BitArray, Int) ->
+      Result(#(Int, BitArray), Trouble),
+    close: fn() -> Nil,
+  )
 }
+
+/// How a move or forwarding reaches a daemon: `connect`'s arguments, the
+/// ssh target and host, the ssh and relay deadlines, and a progress callback.
+pub type Connector =
+  fn(String, String, Int, Int, fn(String) -> Nil) -> Result(Relay, Trouble)
 
 /// Why a step did not finish: the target out of reach (tried again for as
 /// long as it takes), a step that failed in a way a retry may fix (tried a
@@ -88,7 +101,7 @@ pub fn reach(
   case checked {
     Ok(_) -> Ok(relay)
     Error(trouble) -> {
-      close(relay.port)
+      close(relay)
       Error(trouble)
     }
   }
@@ -155,13 +168,22 @@ pub fn connect(
       json.parse(text, greeting) |> result.replace_error(Nil)
     })
   {
-    Ok(#(None, Some(home))) -> Ok(Relay(port, home))
+    Ok(#(None, Some(home))) ->
+      Ok(
+        Relay(
+          home:,
+          send: fn(method, path, content_type, body, timeout_ms) {
+            send(port, method, path, content_type, body, timeout_ms)
+          },
+          close: fn() { close_port(port) },
+        ),
+      )
     Ok(#(Some(error), _)) -> {
-      close(port)
+      close_port(port)
       Error(Transport("no albedo daemon on " <> host <> ": " <> error))
     }
     _ -> {
-      close(port)
+      close_port(port)
       Error(Transport("the relay on " <> host <> " answered badly"))
     }
   }
@@ -170,6 +192,18 @@ pub fn connect(
 /// One HTTP call on the target: its status and body.
 pub fn call(
   relay: Relay,
+  method: String,
+  path: String,
+  content_type: String,
+  body: BitArray,
+  timeout_ms: Int,
+) -> Result(#(Int, BitArray), Trouble) {
+  relay.send(method, path, content_type, body, timeout_ms)
+}
+
+/// One HTTP call over a relay's port.
+fn send(
+  port: Port,
   method: String,
   path: String,
   content_type: String,
@@ -186,7 +220,7 @@ pub fn call(
     |> json.to_string
     |> bit_array.from_string
   use #(answer, bytes) <- result.try(
-    relay_call(relay.port, header, body, timeout_ms)
+    relay_call(port, header, body, timeout_ms)
     |> result.map_error(Transport),
   )
   let decoder = {
@@ -372,7 +406,7 @@ fn open(
   case frame(port, albedo_clock.monotonic_ms() + timeout_ms) {
     Ok(hello) -> Ok(#(port, hello))
     Error(why) -> {
-      close(port)
+      close_port(port)
       Error(why)
     }
   }
@@ -402,7 +436,7 @@ fn relay_call(
       case answer {
         Ok(_) -> answer
         Error(_) -> {
-          close(port)
+          close_port(port)
           answer
         }
       }
@@ -412,7 +446,11 @@ fn relay_call(
 
 /// Closes the relay's port and drops what it already sent, its exit status
 /// included, so none of it stays in the caller's mailbox.
-pub fn close(port: Port) -> Nil {
+pub fn close(relay: Relay) -> Nil {
+  relay.close()
+}
+
+fn close_port(port: Port) -> Nil {
   albedo_ports.close(port)
   flush(port)
 }

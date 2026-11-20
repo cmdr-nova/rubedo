@@ -34,6 +34,12 @@ answer from before. The daemon's cache probes through `albedo_ssh.py`;
 `ssh.start_cache` takes another prober, so a test drives the cache's rules
 without ssh.
 
+A [`relays.Relay`](../apps/albedo/src/albedo/transfer/relays.gleam) is the
+target daemon's home and two functions: send one HTTP call, and close.
+`relays.connect` builds one over ssh, and the move steps that reach a target
+take that connector as a parameter (`moves.finish_with`), so a test can hand
+them a relay that calls a daemon in the same VM or fails as ssh does.
+
 `location.label` and `location.to_json` show a remote host's alias, with `user@`
 only when it differs from the user ssh config picks for it. The SDK formats
 without reading anything: the caller passes that lookup. `locations.label` and

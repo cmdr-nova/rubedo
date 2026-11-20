@@ -663,7 +663,7 @@ pub fn preflight(
           let found = Preflight(..found, home: Some(relay.home))
           let answer =
             reached(ledger, home_dir, adapters, session, relay, found)
-          relays.close(relay.port)
+          relays.close(relay)
           Ok(answer)
         }
       }
@@ -949,7 +949,7 @@ fn drive(
         advance(driver, move, relay)
         |> result.map(fn(step) { #(relay, step) })
         |> result.map_error(fn(trouble) {
-          relays.close(relay.port)
+          relays.close(relay)
           trouble
         })
       }
@@ -990,7 +990,7 @@ fn drive(
     // Finished, failed, or the store gone with the daemon.
     _ ->
       case relay {
-        Some(relay) -> relays.close(relay.port)
+        Some(relay) -> relays.close(relay)
         None -> Nil
       }
   }
@@ -1025,7 +1025,7 @@ fn reach(driver: Driver, move: Move) -> Result(relays.Relay, relays.Trouble) {
       Ok(relay)
     }
     Error(trouble) -> {
-      relays.close(relay.port)
+      relays.close(relay)
       Error(trouble)
     }
   }
@@ -1632,11 +1632,21 @@ pub fn finish(
   adapters: List(transfer.Adapter),
   id: String,
 ) -> Result(Move, Refusal) {
+  finish_with(ledger, adapters, id, relays.connect)
+}
+
+/// `finish`, reaching the target through `connect`.
+pub fn finish_with(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  id: String,
+  connect: relays.Connector,
+) -> Result(Move, Refusal) {
   use move <- result.try(read(ledger, id))
   case move.state {
     Active -> Ok(move)
     Checklist -> {
-      let outcome = case finished(ledger, adapters, move) {
+      let outcome = case finished(ledger, adapters, move, connect) {
         Ok(_) -> Ok(Nil)
         Error(refusal) ->
           store.write(
@@ -1668,6 +1678,7 @@ fn finished(
   ledger: store.Store,
   adapters: List(transfer.Adapter),
   move: Move,
+  connect: relays.Connector,
 ) -> Result(Nil, Refusal) {
   use sessions <- result.try(sessions(ledger, move.id) |> storage)
   // Listed again: anything armed since the checklist was read goes too.
@@ -1703,7 +1714,7 @@ fn finished(
         <> " could not be disarmed; finish again to retry",
     )),
   )
-  use _ <- result.try(report(ledger, adapters, move, sessions))
+  use _ <- result.try(report(ledger, adapters, move, sessions, connect))
   use moved <- result.map(mark_moved(ledger, move, sessions) |> storage)
   // The live actors of these sessions refuse new input from now on.
   list.each(sessions, fn(session) {
@@ -1739,6 +1750,7 @@ fn report(
   adapters: List(transfer.Adapter),
   move: Move,
   sessions: List(String),
+  connect: relays.Connector,
 ) -> Result(Nil, Refusal) {
   use found <- result.try(
     occurrences(ledger, adapters, move.id, sessions) |> storage,
@@ -1750,13 +1762,7 @@ fn report(
   use #(ssh_target, parsed) <- result.try(relays.remote(move.target))
   let host = relays.host_name(parsed)
   use relay <- result.try(
-    relays.connect(
-      ssh_target,
-      host,
-      finish_ssh_ms,
-      finish_relay_ms,
-      relays.unobserved,
-    )
+    connect(ssh_target, host, finish_ssh_ms, finish_relay_ms, relays.unobserved)
     |> result.map_error(fn(trouble) {
       case trouble {
         relays.Transport(why) | relays.Flaky(why) -> unreachable(why)
@@ -1787,7 +1793,7 @@ fn report(
       body,
       decode.field("recorded", decode.int, decode.success),
     )
-  relays.close(relay.port)
+  relays.close(relay)
   case sent {
     Ok(_) -> Ok(Nil)
     Error(relays.Refused(refusal)) -> Error(refusal)
@@ -1920,7 +1926,7 @@ pub fn ask_moved(
         |> result.map_error(relays.describe),
       )
       let answer = relays.call_json(relay, "POST", path, body, decode.dynamic)
-      relays.close(relay.port)
+      relays.close(relay)
       answer |> result.map(Some) |> result.map_error(relays.describe)
     }
   }

@@ -299,7 +299,7 @@ fn pusher(
         )
         |> result.map(fn(acks) { #(relay, acks) })
         |> result.map_error(fn(trouble) {
-          relays.close(relay.port)
+          relays.close(relay)
           trouble
         })
       }
@@ -321,7 +321,7 @@ fn pusher(
 
 fn close(relay: Option(relays.Relay)) -> Nil {
   case relay {
-    Some(relay) -> relays.close(relay.port)
+    Some(relay) -> relays.close(relay)
     None -> Nil
   }
 }
@@ -722,7 +722,7 @@ fn collector(
     )
     |> result.map(fn(letters) { #(relay, letters) })
     |> result.map_error(fn(trouble) {
-      relays.close(relay.port)
+      relays.close(relay)
       trouble
     })
   }

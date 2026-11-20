@@ -18,6 +18,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/charlist
+import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
@@ -135,6 +136,52 @@ fn read_all(
         offset + size,
         bit_array.append(acc, chunk),
       )
+    }
+  }
+}
+
+/// Exports `session` from `source` and makes it live on `target` under a
+/// fresh transfer id, which it answers, as a move's copy and activation do.
+pub fn activated(source: Daemon, target: Daemon, session: String) -> String {
+  let id = transfer_id()
+  let assert Ok(manifest) =
+    transfers.export(source.ledger, source.home, adapters(source), id, session)
+  let assert Ok(_) =
+    transfers.stage(
+      target.ledger,
+      target.home,
+      adapters(target),
+      [],
+      id,
+      transfers.encode_manifest(manifest),
+      "/destination",
+    )
+  let _ =
+    list.index_map(exported_segments(source, id, manifest), fn(bytes, index) {
+      transfers.receive(target.ledger, target.home, id, index, 0, bytes)
+    })
+  let assert Ok(_) = transfers.ready(target.ledger, target.home, id)
+  let assert Ok(_) =
+    transfers.activate(
+      target.ledger,
+      target.home,
+      adapters(target),
+      id,
+      [],
+      fn(_) { Nil },
+    )
+  wait_active(target, id, 2000)
+  id
+}
+
+fn wait_active(target: Daemon, id: String, tries: Int) -> Nil {
+  let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+  case status.state, tries {
+    transfers.Active, _ -> Nil
+    _, 0 -> panic as "the import never went live"
+    _, _ -> {
+      process.sleep(5)
+      wait_active(target, id, tries - 1)
     }
   }
 }
