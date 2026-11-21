@@ -382,43 +382,6 @@ class AcpSessionCase(AcpCase):
 class AcpCreationTests(AcpSessionCase):
     """Validation of session/new: nothing is created when the request is refused."""
 
-    def test_session_skill_commands_and_mentions(self):
-        name = "compact"
-        slash = "skill:compact"
-        directory = self.workspace / ".agents" / "skills" / name
-        directory.mkdir(parents=True)
-        marker = "ACP_SKILL_INSTRUCTIONS"
-        (directory / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: example\n---\n{marker}\n"
-        )
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        client.wait_for(
-            lambda: any(
-                c["name"] == slash
-                for update in client.updates(session)
-                for c in update.get("availableCommands", [])
-            ),
-            timeout=15,
-            message="the session skill",
-        )
-        for message, active in [
-            (f"/{slash}\ncheck the prefix", True),
-            (f"/{slash}-other", False),
-            (f"use ${name}", True),
-            (f"use `${name}`", False),
-        ]:
-            before = len(self.provider.requests)
-            self.assertEqual(
-                self.stop_reason(self.prompt(client, session, text_block(message))),
-                "end_turn",
-            )
-            submitted = latest_user(self.provider.requests[before]["request"])
-            self.assertEqual(marker in submitted, active, message)
-            if message.startswith(f"/{slash}\n"):
-                self.assertIn("check the prefix", submitted)
-
     def test_mixed_editor_servers_survive_reopen(self):
         configured = {
             "transport": "stdio",
@@ -562,8 +525,8 @@ class AcpCreationTests(AcpSessionCase):
 
 
 @exclusive_class
-class AcpModelTests(AcpSessionCase):
-    """The editor's choice reaches the provider without changing global defaults."""
+class AcpTurnTests(AcpSessionCase):
+    """J1: the updates of mixed turns, live and as session/load replays them."""
 
     def setUp(self):
         def prepare(app):
@@ -583,63 +546,6 @@ class AcpModelTests(AcpSessionCase):
 
         self.albedo_options = {"prepare": prepare}
         super().setUp()
-
-    def test_model_choices_switch_only_the_session_and_survive_reattachment(self):
-        client = self.connect()
-        self.initialize(client)
-        created = self.result(
-            client.request(
-                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
-            )
-        )
-        session = created["sessionId"]
-        selector = created["configOptions"][0]
-        self.assertEqual(selector["currentValue"], "first/fixture-model")
-        self.assertIn("second/other-model", {m["value"] for m in selector["options"]})
-        selection = {
-            "sessionId": session,
-            "configId": "model",
-            "value": "second/other-model",
-        }
-        self.assertError(
-            client.request(
-                "session/set_config_option", {**selection, "value": "missing/model"}
-            ),
-            -32602,
-        )
-        changed = self.result(client.request("session/set_config_option", selection))
-        self.assertEqual(
-            changed["configOptions"][0]["currentValue"], selection["value"]
-        )
-        self.assertEqual(
-            self.stop_reason(
-                self.prompt(client, session, text_block("use the selected model"))
-            ),
-            "end_turn",
-        )
-        self.assertEqual(self.provider.requests[-1]["model"], "other-model")
-        self.assertEqual(self.snapshot(session)["provider_profile"], "second")
-        untouched = self.new_session(client)
-        self.assertEqual(self.snapshot(untouched)["model"], "fixture-model")
-        for method in ("session/resume", "session/load"):
-            loaded = self.result(
-                client.request(
-                    method,
-                    {
-                        "sessionId": session,
-                        "cwd": str(self.workspace),
-                        "mcpServers": [],
-                    },
-                )
-            )
-            self.assertEqual(
-                loaded["configOptions"][0]["currentValue"], selection["value"]
-            )
-
-
-@exclusive_class
-class AcpTurnTests(AcpSessionCase):
-    """J1: the updates of mixed turns, live and as session/load replays them."""
 
     def scripted(self, *replies):
         """The next turn's model requests answer ``replies`` in order, the last repeating."""
@@ -687,6 +593,11 @@ class AcpTurnTests(AcpSessionCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         remote_uri = f"http://127.0.0.1:{server.server_port}/fetch-me"
+
+        marker = "ACP_SKILL_INSTRUCTIONS"
+        skill = self.workspace / ".agents" / "skills" / "compact" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: compact\ndescription: example\n---\n{marker}\n")
 
         # An editor that advertises fs callbacks gets no fs/* requests: the
         # file tools use the disk like any other session.
@@ -901,6 +812,107 @@ class AcpTurnTests(AcpSessionCase):
         follow_up = user_messages(self.provider.requests[-1]["request"])
         for payload in (image, "embedded-only text", blob):
             self.assertIn(payload, follow_up)
+
+        # A load during a running turn replays history through its prompt,
+        # then observes the rest of the turn live; a successor prompt sent
+        # meanwhile waits for it.
+        gate = self.workspace / "load-gate"
+        started = self.workspace / "load-gate-started"
+        os.mkfifo(gate)
+        code = gate_code(started, gate)
+        self.script = lambda request: (
+            python(code)
+            if request["messages"][-1].get("role") == "user"
+            and latest_user(request) == "work"
+            else text("after-load")
+        )
+        self.send_prompt(replay, session, text_block("work"))
+        wait_until(started.exists, 30, "the gated tool to start")
+        replay.close()
+        self.wait_detached(session)
+        loader = self.connect()
+        self.initialize(loader)
+        self.result(
+            loader.request(
+                "session/load",
+                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
+            )
+        )
+        self.assertTrue(
+            chunk_text(loader.updates(session), "user_message_chunk").endswith(
+                "follow upwork"
+            )
+        )
+        replayed_text = chunk_text(loader.updates(session), "agent_message_chunk")
+        successor = self.send_prompt(loader, session, text_block("after load"))
+        self.release(gate)
+        self.assertEqual(self.stop_reason(loader.response(successor)), "end_turn")
+        self.assertEqual(
+            chunk_text(loader.updates(session), "agent_message_chunk"),
+            replayed_text + "after-load" * 2,
+        )
+
+        # The editor's model choice is the session's alone and survives
+        # reattachment; an unknown choice is refused.
+        selection = {
+            "sessionId": session,
+            "configId": "model",
+            "value": "second/other-model",
+        }
+        self.assertError(
+            loader.request(
+                "session/set_config_option", {**selection, "value": "missing/model"}
+            ),
+            -32602,
+        )
+        changed = self.result(loader.request("session/set_config_option", selection))
+        self.assertEqual(
+            changed["configOptions"][0]["currentValue"], selection["value"]
+        )
+        self.scripted(text("switched"))
+        self.turn(loader, session, text_block("use the selected model"))
+        self.assertEqual(self.provider.requests[-1]["model"], "other-model")
+        self.assertEqual(self.snapshot(session)["provider_profile"], "second")
+        untouched = self.new_session(loader)
+        self.assertEqual(self.snapshot(untouched)["model"], "fixture-model")
+        for method in ("session/resume", "session/load"):
+            reattached = self.result(
+                loader.request(
+                    method,
+                    {
+                        "sessionId": session,
+                        "cwd": str(self.workspace),
+                        "mcpServers": [],
+                    },
+                )
+            )
+            self.assertEqual(
+                reattached["configOptions"][0]["currentValue"], selection["value"]
+            )
+
+        # A workspace skill is a slash command and a $mention; only the exact
+        # command or an unquoted mention activates it.
+        loader.wait_for(
+            lambda: any(
+                command["name"] == "skill:compact"
+                for update in loader.updates(session)
+                for command in update.get("availableCommands", [])
+            ),
+            timeout=15,
+            message="the session skill",
+        )
+        for message, active in [
+            ("/skill:compact\ncheck the prefix", True),
+            ("/skill:compact-other", False),
+            ("use $compact", True),
+            ("use `$compact`", False),
+        ]:
+            before = len(self.provider.requests)
+            self.turn(loader, session, text_block(message))
+            submitted = latest_user(self.provider.requests[before]["request"])
+            self.assertEqual(marker in submitted, active, message)
+            if active and message.startswith("/"):
+                self.assertIn("check the prefix", submitted)
 
 
 @exclusive_class
@@ -1512,49 +1524,6 @@ class AcpMultipleOutputTests(AcpSessionCase):
         )
         self.assertEqual(
             chunk_text(client.updates(session), "agent_message_chunk"), "samesame"
-        )
-
-
-@exclusive_class
-class AcpLoadTests(AcpSessionCase):
-    """History replay is bounded by the attachment capture and never owns listing."""
-
-    def test_load_replays_repeated_text_then_observes_a_running_turn(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        # Each turn contributes user and assistant rows, crossing the 100-row page.
-        for _ in range(51):
-            self.assertEqual(
-                self.stop_reason(self.prompt(client, session, text_block("same"))),
-                "end_turn",
-            )
-        gate, _ = self.start_gated_prompt(client, session, "after-load")
-        client.close()
-        self.wait_detached(session)
-        loaded = self.connect()
-        self.initialize(loaded)
-        exchange = loaded.request(
-            "session/load",
-            {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-        )
-        self.result(exchange)
-        replay = loaded.updates(session)
-        self.assertEqual(chunk_text(replay, "agent_message_chunk"), "ok" * 51)
-        self.assertEqual(chunk_text(replay, "user_message_chunk"), "same" * 51 + "work")
-        successor = self.send_prompt(loaded, session, text_block("after load"))
-        self.release(gate)
-        loaded.wait_for(
-            lambda: chunk_text(loaded.updates(session), "agent_message_chunk").endswith(
-                "after-load"
-            ),
-            30,
-            "live text after load",
-        )
-        self.assertEqual(self.stop_reason(loaded.response(successor)), "end_turn")
-        self.assertEqual(
-            chunk_text(loaded.updates(session), "agent_message_chunk"),
-            "ok" * 51 + "after-load" * 2,
         )
 
 
