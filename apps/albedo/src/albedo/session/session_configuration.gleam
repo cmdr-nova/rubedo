@@ -609,7 +609,8 @@ pub fn context_window(
 }
 
 /// A known visit returns its original count, even after subsequent visits or
-/// session deletion. New identities increment and record together.
+/// session deletion. New identities increment and record together. A new
+/// identity for a session that does not exist is `SessionNotFound`.
 pub fn visit(
   ledger: store.Store,
   session_id: String,
@@ -639,15 +640,19 @@ pub fn visit(
         [] -> {
           let now = usage.now()
           use _ <- result.try(operations.validate_id(visit_id, now))
-          use count <- result.try({
-            store.one(
+          use counts <- result.try({
+            store.rows(
               db,
               "UPDATE sessions SET opens=opens+1 WHERE id=? RETURNING opens",
               [sqlight.text(session_id)],
               decode.field(0, decode.int, decode.success),
-              "session not found",
             )
             |> refusal.storage
+          })
+          // A missing session is final, not a store that may answer later.
+          use count <- result.try(case counts {
+            [count, ..] -> Ok(count)
+            [] -> Error(refusal.SessionNotFound)
           })
           use _ <- result.try({
             store.run(

@@ -639,7 +639,7 @@ export interface paths {
         get?: never;
         /**
          * Count one deliberate opening
-         * @description Visit ID is UUIDv7. Same identity increments once; reads and refreshes never count.
+         * @description Visit ID is UUIDv7. Same identity increments once and answers its original count again, even after the session is deleted; under another session it conflicts. Reads and refreshes never count.
          */
         put: operations["recordVisit"];
         post?: never;
@@ -8385,6 +8385,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];

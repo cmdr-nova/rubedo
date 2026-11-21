@@ -2204,11 +2204,14 @@ paths:
           $ref: '#/components/responses/Problem415'
         '404':
           $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
         '410':
           $ref: '#/components/responses/Problem410'
       description:
-        Visit ID is UUIDv7. Same identity increments once; reads and refreshes
-        never count.
+        Visit ID is UUIDv7. Same identity increments once and answers its
+        original count again, even after the session is deleted; under another
+        session it conflicts. Reads and refreshes never count.
       parameters:
         - name: visit_id
           in: path

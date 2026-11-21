@@ -7237,7 +7237,7 @@ type ClientInterface interface {
 
 	// RecordVisitWithBody Count one deliberate opening
 	//
-	// Visit ID is UUIDv7. Same identity increments once; reads and refreshes never count.
+	// Visit ID is UUIDv7. Same identity increments once and answers its original count again, even after the session is deleted; under another session it conflicts. Reads and refreshes never count.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7246,7 +7246,7 @@ type ClientInterface interface {
 
 	// RecordVisit Count one deliberate opening
 	//
-	// Visit ID is UUIDv7. Same identity increments once; reads and refreshes never count.
+	// Visit ID is UUIDv7. Same identity increments once and answers its original count again, even after the session is deleted; under another session it conflicts. Reads and refreshes never count.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10957,7 +10957,7 @@ func (c *Client) PutUploadWithBody(ctx context.Context, sessionID ID, uploadID U
 
 // RecordVisitWithBody Count one deliberate opening
 //
-// Visit ID is UUIDv7. Same identity increments once; reads and refreshes never count.
+// Visit ID is UUIDv7. Same identity increments once and answers its original count again, even after the session is deleted; under another session it conflicts. Reads and refreshes never count.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10976,7 +10976,7 @@ func (c *Client) RecordVisitWithBody(ctx context.Context, sessionID ID, visitID 
 
 // RecordVisit Count one deliberate opening
 //
-// Visit ID is UUIDv7. Same identity increments once; reads and refreshes never count.
+// Visit ID is UUIDv7. Same identity increments once and answers its original count again, even after the session is deleted; under another session it conflicts. Reads and refreshes never count.
 //
 // Takes a body of the `application/json` content type.
 //
