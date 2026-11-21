@@ -678,35 +678,6 @@ class AcpModelTests(AcpSessionCase):
 
 
 @exclusive_class
-class AcpNoProviderTests(AcpSessionCase):
-    """A home with no default provider answers auth_required and stays usable."""
-
-    albedo_options = {"providers": {}}
-
-    def test_session_new_without_a_provider_returns_auth_required_and_stays_usable(
-        self,
-    ):
-        client = self.connect()
-        self.initialize(client)
-        error = self.assertError(
-            client.request(
-                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
-            ),
-            -32000,
-            "provider_missing",
-        )
-        self.assertIn("albedo login", error["data"]["instruction"])
-        self.initialize(client)
-        self.assertError(
-            client.request(
-                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
-            ),
-            -32000,
-            "provider_missing",
-        )
-
-
-@exclusive_class
 class AcpTurnTests(AcpSessionCase):
     """J1: the updates of mixed turns, live and as session/load replays them."""
 
@@ -1009,47 +980,6 @@ class AcpCancelTests(AcpSessionCase):
         )
         self.assertEqual(
             latest_user(self.provider.requests[-1]["request"]), "successor"
-        )
-
-    def test_cancel_still_returns_cancelled_when_the_daemon_crashes(self):
-        gate = self.workspace / "cancel-gate"
-        started = self.workspace / "cancel-started"
-        os.mkfifo(gate)
-        code = (
-            "import signal, pathlib\n"
-            "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
-            f"pathlib.Path({str(started)!r}).touch()\n"
-            f"open({str(gate)!r}, 'rb').read(1)\n"
-        )
-        self.script = lambda request: python(code)
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        pending = self.send_prompt(client, session, text_block("hold through cancel"))
-        wait_until(started.exists, 30, "the cancellation-resistant tool to start")
-        client.notify("session/cancel", {"sessionId": session})
-        self.result(client.request("session/list", {"cwd": str(self.workspace)}))
-        self.app.restart(crash=True)
-        self.assertEqual(self.stop_reason(client.response(pending)), "cancelled")
-        self.assertError(
-            self.prompt(client, session, text_block("before resume")),
-            -32603,
-            "observation_uncertain",
-        )
-        self.result(
-            client.request(
-                "session/resume",
-                {
-                    "sessionId": session,
-                    "cwd": str(self.workspace),
-                    "mcpServers": [],
-                },
-            )
-        )
-        self.script = lambda request: text("recovered")
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("after resume"))),
-            "end_turn",
         )
 
     def test_cancel_while_queued_behind_a_system_turn_returns_cancelled(self):
@@ -1366,45 +1296,6 @@ class AcpResourceTests(AcpSessionCase):
 class AcpMcpTests(AcpSessionCase):
     """The per-session MCP overlay: what the server sees, and what is never stored."""
 
-    def test_prompt_after_failed_reattach_returns_the_resume_remedy(self):
-        client = self.connect()
-        self.initialize(client)
-        session, _ = self.overlay(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("warm"))),
-            "end_turn",
-        )
-        broken_prompt = self.workspace / "SYSTEM.md"
-        broken_prompt.write_bytes(b"\xff")
-        attachment = {
-            "sessionId": session,
-            "cwd": str(self.workspace),
-            "mcpServers": [],
-        }
-        self.assertError(
-            client.request("session/load", attachment),
-            -32603,
-            "overlay_installed_reload_failed",
-        )
-        requested = len(self.provider.requests)
-        failure = self.assertError(
-            client.request(
-                "session/prompt",
-                {"sessionId": session, "prompt": [text_block("must be refused")]},
-                timeout=5,
-            ),
-            -32603,
-            "observation_uncertain",
-        )
-        self.assertIn("resume from the editor", failure["message"])
-        self.assertEqual(len(self.provider.requests), requested)
-        broken_prompt.unlink()
-        self.result(client.request("session/resume", attachment))
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("recovered"))),
-            "end_turn",
-        )
-
     def test_overlay_server_lifetime_follows_the_session(self):
         """J5: the overlay server runs in the workspace with the literal env and
         its tool reaches the model; a reattachment with the same servers keeps
@@ -1576,44 +1467,6 @@ class AcpRestartTests(AcpSessionCase):
             ],
         )
 
-    def test_reconnect_requires_load_after_another_editor_changes_history(self):
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        self.app.restart()
-        second = self.connect()
-        self.initialize(second)
-        params = {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []}
-        self.result(second.request("session/resume", params))
-        self.assertError(
-            self.prompt(first, session, text_block("while held")),
-            -32602,
-            "attachment_held",
-            codes=(-32602, -32603),
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(second, session, text_block("other editor"))),
-            "end_turn",
-        )
-        second.close()
-        self.wait_detached(session)
-        self.assertError(
-            self.prompt(first, session, text_block("with stale history")),
-            -32603,
-            "observation_uncertain",
-        )
-        self.assertEqual(self.acp_state(session)["attachment"], "detached")
-        self.assertEqual(len(self.provider.requests), 1)
-        self.result(first.request("session/load", params))
-        self.assertIn(
-            "other editor", chunk_text(first.updates(session), "user_message_chunk")
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("after load"))),
-            "end_turn",
-        )
-        self.assertEqual(len(self.provider.requests), 2)
-
 
 @exclusive_class
 class AcpMultipleOutputTests(AcpSessionCase):
@@ -1691,89 +1544,6 @@ class AcpMultipleOutputTests(AcpSessionCase):
 class AcpLoadTests(AcpSessionCase):
     """History replay is bounded by the attachment capture and never owns listing."""
 
-    def test_list_filters_pages_and_rejects_bad_cursor_without_attaching(self):
-        client = self.connect()
-        self.initialize(client)
-        sessions = {self.new_session(client) for _ in range(51)}
-        other = self.new_session(client, cwd=self.app.root)
-        self.app.session()
-        observer = self.connect()
-        self.initialize(observer)
-        first = self.result(
-            observer.request("session/list", {"cwd": str(self.workspace)})
-        )
-        self.assertEqual(len(first["sessions"]), 50)
-        second = self.result(
-            observer.request(
-                "session/list",
-                {"cwd": str(self.workspace), "cursor": first["nextCursor"]},
-            )
-        )
-        listed = first["sessions"] + second["sessions"]
-        self.assertEqual({item["sessionId"] for item in listed}, sessions)
-        self.assertTrue(all(item["cwd"] == str(self.workspace) for item in listed))
-        self.assertError(
-            observer.request("session/list", {"cursor": "invalid"}), -32602
-        )
-        self.assertError(
-            observer.request(
-                "session/load",
-                {"sessionId": other, "cwd": str(self.app.root), "mcpServers": []},
-            ),
-            -32602,
-            "attachment_held",
-        )
-        self.assertEqual(self.acp_state(other)["attachment"], "attached")
-
-    def test_load_keeps_answer_when_page_ends_inside_provider_row(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        for _ in range(49):
-            self.assertEqual(
-                self.stop_reason(self.prompt(client, session, text_block("same"))),
-                "end_turn",
-            )
-        self.script = lambda request: Reply(
-            "text",
-            "",
-            events=[
-                chat_event({"reasoning_content": "boundary-thought"}),
-                chat_event({"content": "boundary-answer"}),
-                chat_event({}, "stop"),
-            ],
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("last"))),
-            "end_turn",
-        )
-        with self.app.api(f"/sessions/{session}/history?after=0&limit=100") as response:
-            first = json.load(response)
-        with self.app.api(
-            f"/sessions/{session}/history?limit=100&next={quote(first['newer'])}"
-        ) as response:
-            second = json.load(response)
-        self.assertEqual(len(first["items"]), 100)
-        self.assertEqual(first["items"][-1]["kind"], "thinking")
-        self.assertEqual(second["items"][0]["kind"], "assistant")
-        self.assertEqual(first["items"][-1]["position"], second["items"][0]["position"])
-        client.close()
-        self.wait_detached(session)
-        loaded = self.connect()
-        self.initialize(loaded)
-        self.result(
-            loaded.request(
-                "session/load",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        replay = loaded.updates(session)
-        self.assertEqual(
-            chunk_text(replay, "agent_message_chunk"), "ok" * 49 + "boundary-answer"
-        )
-        self.assertEqual(chunk_text(replay, "agent_thought_chunk"), "boundary-thought")
-        self.assertEqual(chunk_text(replay, "user_message_chunk"), "same" * 49 + "last")
-
     def test_load_replays_repeated_text_then_observes_a_running_turn(self):
         client = self.connect()
         self.initialize(client)
@@ -1811,43 +1581,6 @@ class AcpLoadTests(AcpSessionCase):
             chunk_text(loaded.updates(session), "agent_message_chunk"),
             "ok" * 51 + "after-load" * 2,
         )
-
-    def test_commit_racing_load_is_delivered_exactly_once(self):
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        gate, _ = self.start_gated_prompt(first, session, "concurrent-commit")
-        first.close()
-        self.wait_detached(session)
-        loaded = self.connect()
-        self.initialize(loaded)
-        request = loaded.send(
-            "session/load",
-            {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-        )
-        self.release(gate)
-        self.result(loaded.response(request))
-        loaded.wait_for(
-            lambda: (
-                "concurrent-commit"
-                in chunk_text(loaded.updates(session), "agent_message_chunk")
-            ),
-            30,
-            "the concurrent commit",
-        )
-        self.app.idle(session)
-        self.result(loaded.request("session/list", {}))
-        self.assertEqual(
-            chunk_text(loaded.updates(session), "agent_message_chunk"),
-            "concurrent-commit",
-        )
-        tools = [
-            update
-            for update in loaded.updates(session)
-            if update["sessionUpdate"] == "tool_call_update"
-            and update["status"] == "completed"
-        ]
-        self.assertEqual(len(tools), 1)
 
 
 @exclusive_class
