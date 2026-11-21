@@ -61,16 +61,17 @@ func TestTheAdapterRenewsAtTheAdvertisedHeartbeat(t *testing.T) {
 	if response := readResponse(t, lifecycle.written, 1); response["error"] != nil {
 		t.Fatalf("resume failed: %v", response["error"])
 	}
-	previous := attached
 	for renewal := range 3 {
 		select {
 		case at := <-backend.renewed:
-			// Ticker jitter is small next to the heartbeat; a quarter of it
-			// separates "on the heartbeat" from "as fast as it can".
-			if gap := at.Sub(previous); gap < heartbeat*3/4 {
-				t.Fatalf("renewal %d came %v after the previous one; the heartbeat is %v", renewal+1, gap, heartbeat)
+			// The ticker keeps its schedule from the attach, so a late tick is
+			// followed by an early one: measure each renewal from the attach,
+			// not from the previous renewal. A busy loop still renews long
+			// before its slot.
+			due := time.Duration(renewal+1) * heartbeat
+			if elapsed := at.Sub(attached); elapsed < due-heartbeat/4 {
+				t.Fatalf("renewal %d came %v after the attach; with a %v heartbeat it is due at %v", renewal+1, elapsed, heartbeat, due)
 			}
-			previous = at
 		case <-time.After(2 * time.Second):
 			t.Fatalf("renewal %d never came; the advertised heartbeat is %v", renewal+1, heartbeat)
 		}
