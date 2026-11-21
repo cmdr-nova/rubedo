@@ -159,18 +159,13 @@ func TestDaemonServiceLaunchdReconcilerModel(t *testing.T) {
 		}
 	})
 	// The generator must keep reaching the interactions the invariants are about.
-	for _, event := range []string{
+	requireReached(t, tally,
 		"install new", "install refresh running", "install refresh idle", "install refresh retrying", "install refused before contact", "install refused",
 		"install refused disabled", "install left drift", "uninstall ok", "uninstall nothing", "uninstall refused", "uninstall beside holder", "uninstall finished removal",
 		"connect bootstrapped", "connect kickstarted", "connect attached", "connect awaited relaunch", "connect refused", "connect refused drift",
 		"connect refused disabled", "connect retry failed", "direct launch", "declared start", "stop ok", "stop refused", "stop refused retrying",
 		"replacement survived", "retry ok", "fault cancel", "crash relaunch", "change preserved",
-	} {
-		if tally[event] == 0 {
-			t.Errorf("no generated case reached %q", event)
-		}
-	}
-	t.Logf("events: %v", tally)
+	)
 }
 
 // Every fault one install, uninstall or start can meet on its launchd

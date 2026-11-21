@@ -58,11 +58,14 @@ var faultVerbs = map[string][]string{
 // serviceWorld is one generated history's home, manager, and the model's
 // record of what the test arranged outside the CLI.
 type serviceWorld struct {
-	t          tester
-	rt         *rapid.T // draws; nil when a test drives the world without generating
-	cleanup    func(func())
-	manager    *fakeManager
-	home       string
+	t       tester
+	rt      *rapid.T // draws; nil when a test drives the world without generating
+	cleanup func(func())
+	manager *fakeManager
+	tally   map[string]int
+	home    string
+	// launcher and wrapper are the ALBEDO_DAEMON values of an exec and a
+	// non-exec launcher.
 	launcher   string
 	wrapper    string
 	owned      string // the CLI's unit name
@@ -72,15 +75,14 @@ type serviceWorld struct {
 	declTarget string
 	// foreign holds the bytes, or the link target, of a file at the CLI's
 	// unit path that the CLI does not own.
-	foreign     []byte
-	foreignLink bool
+	foreign []byte
 	// companion is a regular file under the declared name, not a declaration.
 	companion   []byte
-	isDeclared  bool
-	declMissing bool   // the declaration's file was removed while it stays loaded
-	replace     bool   // the manager starts a replacement as the main process drains
 	concurrent  []byte // what a concurrent install wrote during the last command
-	tally       map[string]int
+	foreignLink bool
+	isDeclared  bool
+	declMissing bool // the declaration's file was removed while it stays loaded
+	replace     bool // the manager starts a replacement as the main process drains
 }
 
 func TestDaemonServiceReconcilerModel(t *testing.T) {
@@ -114,14 +116,28 @@ func TestDaemonServiceReconcilerModel(t *testing.T) {
 		}
 	})
 	// The generator must keep reaching the interactions the invariants are about.
-	for _, event := range []string{
+	requireReached(t, tally,
 		"install new", "install refresh running", "install refresh idle", "install refused before contact", "install refused",
 		"install restored", "install preserved external change", "drift reconciled", "non-exec refused",
 		"uninstall ok", "uninstall refused", "connect started", "connect attached", "connect refused",
 		"direct launch", "declared start", "stop ok", "stop refused", "replacement survived", "retry ok", "fault cancel", "crash restart",
-	} {
-		if tally[event] == 0 {
+	)
+}
+
+// requireReached fails the test for each event no generated case reached,
+// when properties run as the gate runs them. The events are tuned to the
+// gate's seed and budget; a fresh seed in a discovery run that misses one
+// has found no defect, so there it is only logged.
+func requireReached(t *testing.T, tally map[string]int, events ...string) {
+	t.Helper()
+	for _, event := range events {
+		if tally[event] != 0 {
+			continue
+		}
+		if property.AtGate() {
 			t.Errorf("no generated case reached %q", event)
+		} else {
+			t.Logf("no generated case reached %q under this seed", event)
 		}
 	}
 	t.Logf("events: %v", tally)
@@ -445,9 +461,9 @@ func (w *serviceWorld) declaration() []byte {
 
 // state is the model's view of the world when a command begins.
 type state struct {
+	shutdowns    map[*fakeDaemon]int
 	file, loaded []byte
 	live         []*fakeDaemon
-	shutdowns    map[*fakeDaemon]int
 	calls        int
 	lock         bool
 	enabled      bool
@@ -606,13 +622,13 @@ func (w *serviceWorld) execute(command string, f *fault, change string) {
 	err := w.run(command, f)
 	fired := w.manager.fired
 	w.t.Logf("%s fault=%v %s fired=%v: %v", command, f, change, fired, err)
-	w.checkCommand(command, before, err)
+	w.checkCommand(command, before)
 	if fired && change != "" {
 		w.adoptExternalChange(change)
 	}
 	switch {
 	case fired && change != "":
-		w.checkExternalChange(command, before, err, change)
+		w.checkExternalChange(before, err, change)
 	case fired:
 		if f.mode == faultCancel {
 			w.tally["fault cancel"]++
@@ -622,7 +638,7 @@ func (w *serviceWorld) execute(command string, f *fault, change string) {
 			// A failed verb leaves state a plain retry completes.
 			again := w.state()
 			retryErr := w.run(command, nil)
-			w.checkCommand(command, again, retryErr)
+			w.checkCommand(command, again)
 			if retryErr != nil {
 				w.t.Fatalf("retry of %s after %v: %v", command, f, retryErr)
 			}
@@ -863,7 +879,7 @@ func (w *serviceWorld) checkFaulted(command string, before state, err error, f *
 // checkExternalChange: when something outside the CLI changes the service
 // while its reload fails, the installer submits nothing more and leaves the
 // changed configuration in place.
-func (w *serviceWorld) checkExternalChange(command string, before state, err error, change string) {
+func (w *serviceWorld) checkExternalChange(before state, err error, change string) {
 	if err == nil {
 		w.t.Fatalf("install succeeded although its reload failed during a %s", change)
 	}
@@ -883,7 +899,7 @@ func (w *serviceWorld) checkExternalChange(command string, before state, err err
 }
 
 // checkCommand holds for every command in every world.
-func (w *serviceWorld) checkCommand(command string, before state, err error) {
+func (w *serviceWorld) checkCommand(command string, before state) {
 	m := w.manager
 	m.mu.Lock()
 	calls := slices.Clone(m.calls[before.calls:])

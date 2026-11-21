@@ -71,3 +71,20 @@ func Check(t *testing.T, prop func(*rapid.T)) {
 	}
 	rapid.Check(t, prop)
 }
+
+// AtGate reports whether properties run as the gate runs them: the gate's
+// seed and at least rapid's default budget. A coverage check that a model's
+// generator reached the interactions it is about is tuned to that run, and
+// holds only there; another seed that misses an event has found no defect.
+func AtGate() bool {
+	if configure() != nil {
+		return false
+	}
+	seed, checks := flag.Lookup("rapid.seed"), flag.Lookup("rapid.checks")
+	if seed == nil || checks == nil || seed.Value.String() != strconv.FormatUint(GateSeed, 10) {
+		return false
+	}
+	budget, err := strconv.Atoi(checks.Value.String())
+	least, defaultErr := strconv.Atoi(checks.DefValue)
+	return err == nil && defaultErr == nil && budget >= least
+}

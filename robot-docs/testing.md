@@ -56,6 +56,10 @@ Every property library runs under one convention, through its own mechanism:
   its own small gate budget.
 - A failure prints the seed with the shrunk counterexample, so the log alone
   reproduces it.
+- A check that a model's generator reached the interactions it is about is tuned
+  to the gate's seed and budget. Enforce it only there; another seed that misses
+  an event has found no defect. In Go,
+  [`property.AtGate`](../cli/internal/property/property.go) reports that run.
 
 The libraries are the ones the project allows. Do not add another.
 
