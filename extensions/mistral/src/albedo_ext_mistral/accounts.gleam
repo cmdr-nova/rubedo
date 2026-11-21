@@ -56,25 +56,11 @@ pub fn select(
           let own = key_accounts.endpoint(account)
           own == "" || catalog.root(own) == endpoint
         })
-      let selected = list.filter(saved, key_accounts.selected)
-      let saved = case selected {
-        [] -> saved
-        _ -> selected
-      }
       use environment <- result.try(key_accounts.environment_accounts(
         source,
         settings.endpoint,
       ))
-      let candidates = list.append(saved, environment)
-      let available =
-        list.filter(candidates, fn(account) { !key_accounts.limited(account) })
-      let chosen =
-        list.first(list.append(available, candidates)) |> option.from_result
-      case chosen {
-        Some(account) -> key_accounts.remember(account, session)
-        None -> Nil
-      }
-      Ok(chosen)
+      Ok(key_accounts.choose_unbound(saved, environment, session))
     }
   }
   use chosen <- result.try(chosen)

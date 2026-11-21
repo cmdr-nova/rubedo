@@ -11,25 +11,22 @@ from harness import Provider
 class GoogleAIStudioProvider(Provider):
     """Keep native endpoint, credential and catalog state on one provider route."""
 
-    def __init__(self, script, *, key, model="gemini-fixture", pages=None, count=None):
+    def __init__(self, script, *, key, model="gemini-fixture", count=None):
         super().__init__(script, chunk_size=4, count=count)
         self.key = key
         self.model = model
         self.base_url = self.url + "/v1beta"
-        self.pages = (
-            pages
-            if pages is not None
-            else {
-                "": {
-                    "models": [
-                        {
-                            "name": f"models/{model}",
-                            "supportedGenerationMethods": ["generateContent"],
-                        }
-                    ]
-                }
+        # One page; the paging rules are a property in the extension's tests.
+        self.pages = {
+            "": {
+                "models": [
+                    {
+                        "name": f"models/{model}",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
             }
-        )
+        }
         self.http_requests = []
         self.catalog_requests = []
         self.violations = []

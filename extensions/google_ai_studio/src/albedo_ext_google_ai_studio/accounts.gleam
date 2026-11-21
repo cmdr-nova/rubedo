@@ -65,25 +65,12 @@ pub fn select(
         list.filter(saved, fn(account) {
           base_url(key_accounts.endpoint(account)) == endpoint
         })
-      let selected = list.filter(saved, key_accounts.selected)
-      let saved = case selected {
-        [] -> saved
-        _ -> selected
-      }
+      // Process environment keys serve only Google's own endpoint.
       let automatic = case endpoint == default_endpoint {
         True -> environment(source)
         False -> []
       }
-      let candidates = list.append(saved, automatic)
-      let available =
-        list.filter(candidates, fn(account) { !key_accounts.limited(account) })
-      let chosen =
-        list.first(list.append(available, candidates)) |> option.from_result
-      case chosen {
-        Some(account) -> key_accounts.remember(account, session)
-        None -> Nil
-      }
-      Ok(chosen)
+      Ok(key_accounts.choose_unbound(saved, automatic, session))
     }
   }
   use chosen <- result.try(chosen)

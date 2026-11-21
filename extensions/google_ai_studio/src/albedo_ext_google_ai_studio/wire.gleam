@@ -46,7 +46,7 @@ fn encode(
     None,
     client.max_event_bytes,
     True,
-    http_refusal,
+    refusal,
   ))
 }
 
@@ -71,7 +71,7 @@ pub fn count(
       model_url(client, id) <> ":countTokens",
       [#("accept", "application/json"), ..headers(client)],
       ["totalTokens"],
-      http_refusal,
+      refusal,
       token_count.NotFound,
     ),
     body,
@@ -98,9 +98,9 @@ fn model_id(model: String) -> Result(String, types.Error) {
   }
 }
 
-// The Developer API can reject a key with HTTP 400 INVALID_ARGUMENT. Only
-// Google's typed ErrorInfo distinguishes it from a malformed request.
-fn http_refusal(status: Int, body: String) -> types.Error {
+/// The Developer API can reject a key with HTTP 400 INVALID_ARGUMENT. Only
+/// Google's typed ErrorInfo distinguishes it from a malformed request.
+pub fn refusal(status: Int, body: String) -> types.Error {
   let error = gemini_refusal.http(status, body)
   case error {
     types.Refused(_, at, detail) -> {

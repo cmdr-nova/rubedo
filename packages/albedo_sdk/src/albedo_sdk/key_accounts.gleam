@@ -185,6 +185,32 @@ pub fn stored(profile: Profile) -> Result(List(Account), String) {
   list.try_map(values, fn(value) { snapshot(profile, value) })
 }
 
+/// Choose for a session among a plain profile's candidates, one that names no
+/// account: the saved keys the provider's endpoint policy accepts, then its
+/// environment keys. The user's saved selection among them wins over the rest
+/// of the saved keys, and an account not rate limited wins over a limited
+/// one. The chosen account is remembered for the session, like `select`.
+/// `None` when there are no candidates.
+pub fn choose_unbound(
+  saved: List(Account),
+  environment: List(Account),
+  session: String,
+) -> Option(Account) {
+  let saved = case list.filter(saved, selected) {
+    [] -> saved
+    chosen -> chosen
+  }
+  let candidates = list.append(saved, environment)
+  let available = list.filter(candidates, fn(account) { !limited(account) })
+  case list.append(available, candidates) {
+    [] -> None
+    [account, ..] -> {
+      remember(account, session)
+      Some(account)
+    }
+  }
+}
+
 /// Environment candidates retain catalog discovery and their original values.
 pub fn environment_accounts(
   profile: Profile,

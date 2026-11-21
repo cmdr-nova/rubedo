@@ -70,10 +70,37 @@ type Page {
 }
 
 fn fetch(endpoint: String, key: String) -> Result(List(String), String) {
-  pages(endpoint, key, [], [])
+  list_pages(
+    fn(url, headers) {
+      http.get_no_redirect(
+        url,
+        headers,
+        Timeouts(page_timeout_ms, page_timeout_ms),
+      )
+    },
+    endpoint,
+    key,
+  )
+}
+
+/// GETs a URL with headers, answering its status and body.
+pub type Get =
+  fn(String, List(#(String, String))) -> Result(#(Int, BitArray), String)
+
+/// The generateContent model IDs `/models` lists across its pages, sorted
+/// and without duplicates, read through `get`. A refused key, an unexpected
+/// shape, a repeated page token, more than `max_pages` pages, or an empty
+/// listing is an error, so the picker keeps its saved list.
+pub fn list_pages(
+  get: Get,
+  endpoint: String,
+  key: String,
+) -> Result(List(String), String) {
+  pages(get, endpoint, key, [], [])
 }
 
 fn pages(
+  get: Get,
   endpoint: String,
   key: String,
   tokens: List(String),
@@ -88,11 +115,12 @@ fn pages(
       }
     ]
     |> uri.query_to_string
-  use #(status, body) <- result.try(http.get_no_redirect(
-    endpoint <> "/models?" <> query,
-    [#("x-goog-api-key", key), #("accept", "application/json")],
-    Timeouts(page_timeout_ms, page_timeout_ms),
-  ))
+  use #(status, body) <- result.try(
+    get(endpoint <> "/models?" <> query, [
+      #("x-goog-api-key", key),
+      #("accept", "application/json"),
+    ]),
+  )
   use <- bool.guard(
     status != 200,
     Error(case status {
@@ -112,7 +140,7 @@ fn pages(
       case list.contains(tokens, next), list.length(ids) >= max_pages {
         True, _ -> Error("Google AI Studio /models repeated a page token")
         _, True -> Error("Google AI Studio /models exceeded its page limit")
-        False, False -> pages(endpoint, key, [next, ..tokens], ids)
+        False, False -> pages(get, endpoint, key, [next, ..tokens], ids)
       }
     _ -> {
       let ids = ids |> list.flatten |> list.sort(string.compare) |> list.unique

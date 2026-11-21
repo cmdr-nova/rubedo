@@ -110,8 +110,12 @@ transport.
 Selection preserves inline profile keys, explicit account membership, and
 environment discovery. The shared `select` operation does not acquire saved
 sibling accounts for an unbound profile; provider-owned selection can have a
-different policy. Session affinity is daemon-wide, as [rotation](#rotation)
-describes.
+different policy. Mistral and Google AI Studio take saved keys for an unbound
+profile: each filters the saved keys and environment keys by its own endpoint
+policy, then `choose_unbound` picks among them. The user's saved selection wins
+over the other saved keys, and a key that is not rate limited wins over a
+limited one. Use `choose_unbound` for such a policy rather than another copy of
+that order. Session affinity is daemon-wide, as [rotation](#rotation) describes.
 
 Environment discovery reads the variables that the profile's account IDs name.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
