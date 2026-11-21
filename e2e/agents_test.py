@@ -2,6 +2,7 @@
 
 import errno
 import http.client
+import itertools
 import json
 import os
 import signal
@@ -38,6 +39,9 @@ def wait_for(predicate, timeout=40):
 
 
 REMINDER = "You have not answered your parent yet"
+# A model list never fetched is waited on for 8 s (model_lists.first_wait_ms).
+LISTING_WAIT_SECONDS = 8
+LISTING_MARGIN_SECONDS = 1
 
 
 class AgentsTests(unittest.TestCase):
@@ -78,12 +82,13 @@ class AgentsTests(unittest.TestCase):
             # Accepts connections and never answers, like a gateway whose host
             # is up and whose server is wedged.
             stalled = socket.create_server(("127.0.0.1", 0))
-            held = []
+            held, self.stalled_at = [], []
 
             def hold():
                 while True:
                     try:
                         held.append(stalled.accept()[0])
+                        self.stalled_at.append(time.monotonic())
                     except OSError:
                         return
 
@@ -1414,21 +1419,23 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
     def test_a_stalled_endpoint_never_stalls_the_daemon(self):
         # Spawning a child lists provider models, and a generic profile asks its
-        # endpoint. That ran inside the registry, which every request waits on:
-        # an endpoint that never answered held it for seconds per spawn, and
-        # every request in the daemon failed with 503 meanwhile.
+        # endpoint. That ran inside the registry: an endpoint that never
+        # answered held it for the whole listing, and every request waited.
+        # `GET /sessions` asks the registry about each session it lists;
+        # `GET /server` is the handshake every client starts with.
         parent = self.app.session()
-        latencies, stop = [], threading.Event()
+        answered, stop = [], threading.Event()
 
         def probe():
-            while not stop.is_set():
-                began = time.monotonic()
+            for path in itertools.cycle(["/server", "/sessions"]):
+                if stop.is_set():
+                    return
                 try:
-                    self.app.api("/server").close()
+                    self.app.api(path).close()
                     status = 200
                 except urllib.error.HTTPError as error:
                     status = error.code
-                latencies.append((time.monotonic() - began, status))
+                answered.append((time.monotonic(), path, status))
                 time.sleep(0.05)
 
         prober = threading.Thread(target=probe)
@@ -1443,12 +1450,23 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             stop.set()
             prober.join()
         self.assertEqual(made["provider_profile"], self.beta)
-        self.assertEqual([s for _, s in latencies if s != 200], [])
-        self.assertLess(max(t for t, _ in latencies), 2, latencies)
-        # The endpoint's failure is remembered: the next spawn does not ask it
-        # again. Counted, not timed: a spawn on a loaded machine takes seconds.
+        self.assertEqual([a for a in answered if a[2] != 200], [])
+        # Whatever the listing held would answer no probe until its wait on
+        # the stalled endpoint ended. Probes are not each bounded: a starved
+        # machine pauses one for seconds, but not for the whole wait.
         asked = len(self.stalled_connections)
         self.assertGreater(asked, 0)
+        listed = self.stalled_at[0]
+        during = {
+            path
+            for at, path, _ in answered
+            if listed + LISTING_MARGIN_SECONDS
+            < at
+            < listed + LISTING_WAIT_SECONDS - LISTING_MARGIN_SECONDS
+        }
+        self.assertEqual(during, {"/server", "/sessions"}, answered)
+        # The endpoint's failure is remembered: the next spawn does not ask it
+        # again. Counted, not timed: a spawn on a loaded machine takes seconds.
         self.spawn(parent, "scout-2", "scan", f"fixture-beta-{self.provider.route}")
         self.assertEqual(len(self.stalled_connections), asked)
         self.app.idle(made["id"])
