@@ -50,11 +50,11 @@ invalid_headers_never_connect(Headers) ->
 
 network_budget_ignores_scaled_clock_test() ->
     Previous = albedo_clock:scale(),
-    Fixture = albedo_http_guard_fixture:start(keep_alive),
+    Fixture = 'albedo_http@guard_fixture':start(keep_alive),
     albedo_clock:set_scale(10),
     try
         ?assertEqual(210, albedo_clock:delay_ms(2100)),
-        URL = albedo_http_guard_fixture:url(Fixture),
+        URL = 'albedo_http@guard_fixture':url(Fixture),
         {ok, Connection} = albedo_http:open_once(
             albedo_http:options(), URL, [], <<"payload">>, 2100
         ),
@@ -79,15 +79,15 @@ network_budget_ignores_scaled_clock_test() ->
         end
     after
         albedo_clock:set_scale(Previous),
-        albedo_http_guard_fixture:stop(Fixture)
+        'albedo_http@guard_fixture':stop(Fixture)
     end.
 
 refused_guard_writes_no_bytes_test() ->
-    Fixture = albedo_http_guard_fixture:start(keep_alive),
+    Fixture = 'albedo_http@guard_fixture':start(keep_alive),
     try
-        URL = albedo_http_guard_fixture:url(Fixture),
+        URL = 'albedo_http@guard_fixture':url(Fixture),
         Guard = fun() ->
-            ?assert(albedo_http_guard_fixture:connected(Fixture, 1)),
+            ?assert('albedo_http@guard_fixture':connected(Fixture, 1)),
             {error, <<"cancelled before write">>}
         end,
         ?assertEqual(
@@ -96,16 +96,16 @@ refused_guard_writes_no_bytes_test() ->
                 guarded(Guard), URL, [], <<"image prompt">>, 2000
             )
         ),
-        ?assert(albedo_http_guard_fixture:closed(Fixture, 1)),
-        ?assertEqual({1, 0, 0}, albedo_http_guard_fixture:stats(Fixture))
+        ?assert('albedo_http@guard_fixture':closed(Fixture, 1)),
+        ?assertEqual({1, 0, 0}, 'albedo_http@guard_fixture':stats(Fixture))
     after
-        albedo_http_guard_fixture:stop(Fixture)
+        'albedo_http@guard_fixture':stop(Fixture)
     end.
 
 fresh_even_with_idle_connection_test() ->
-    Fixture = albedo_http_guard_fixture:start(keep_alive),
+    Fixture = 'albedo_http@guard_fixture':start(keep_alive),
     try
-        URL = albedo_http_guard_fixture:url(Fixture),
+        URL = 'albedo_http@guard_fixture':url(Fixture),
         {ok, First} = albedo_http:open(
             albedo_http:options(), URL, [], <<"first">>, 2000
         ),
@@ -114,14 +114,14 @@ fresh_even_with_idle_connection_test() ->
             albedo_http:options(), URL, [], <<"second">>, 2000
         ),
         try
-            ?assert(albedo_http_guard_fixture:connected(Fixture, 2)),
+            ?assert('albedo_http@guard_fixture':connected(Fixture, 2)),
             ?assertEqual(none, maps:get(retry, state(Second))),
-            ?assert(albedo_http_guard_fixture:requested(Fixture, 2))
+            ?assert('albedo_http@guard_fixture':requested(Fixture, 2))
         after
             albedo_http:close(Second)
         end
     after
-        albedo_http_guard_fixture:stop(Fixture)
+        'albedo_http@guard_fixture':stop(Fixture)
     end.
 
 post_guard_timeout_and_early_close_test() ->
