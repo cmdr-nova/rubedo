@@ -5,7 +5,13 @@
 import albedo/kernel as python
 import albedo/kernel/kernel_fixture
 import albedo/storage/core_store
+import albedo_bytes/ids
+import albedo_clock
+import albedo_file
+import albedo_protect
 import albedo_sdk/store
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleeunit/should
@@ -180,11 +186,46 @@ kernel.CLEANUP.append(lambda: Path('" <> marker <> "').write_text('entered'))", 
 }
 
 // Cleanup must run even when readiness or an assertion fails.
-@external(erlang, "owner_supervision_test_support", "with_cleanup")
-fn with_cleanup(cleanup: fn() -> Nil, body: fn() -> a) -> a
+fn with_cleanup(cleanup: fn() -> Nil, body: fn() -> a) -> a {
+  albedo_protect.finally(run: body, after: cleanup)
+}
 
-@external(erlang, "owner_supervision_test_support", "with_marker")
-fn with_marker(body: fn(String) -> a) -> a
+/// Runs `body` with the path of a marker file the kernel may write, in a new
+/// directory under `/tmp` that is removed afterwards.
+fn with_marker(body: fn(String) -> a) -> a {
+  let directory = "/tmp/albedo-native-entry-" <> ids.random_hex(16)
+  assert make_dir(directory) == atom.to_dynamic(atom.create("ok"))
+  let path = directory <> "/entered"
+  albedo_protect.finally(run: fn() { body(path) }, after: fn() {
+    albedo_file.delete(path)
+    let _ = del_dir(directory)
+  })
+}
 
-@external(erlang, "owner_supervision_test_support", "await_marker")
-fn await_marker(path: String, timeout_ms: Int) -> Bool
+/// Whether the marker reads `entered` within `timeout_ms`, checked every
+/// 10 ms.
+fn await_marker(path: String, timeout_ms: Int) -> Bool {
+  wait_marker(path, albedo_clock.monotonic_ms() + timeout_ms)
+}
+
+fn wait_marker(path: String, deadline: Int) -> Bool {
+  case albedo_file.read(path) {
+    Ok(<<"entered">>) -> True
+    _ -> {
+      let remaining = deadline - albedo_clock.monotonic_ms()
+      case remaining > 0 {
+        True -> {
+          process.sleep(int.min(10, remaining))
+          wait_marker(path, deadline)
+        }
+        False -> False
+      }
+    }
+  }
+}
+
+@external(erlang, "file", "make_dir")
+fn make_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "del_dir")
+fn del_dir(path: String) -> Dynamic
