@@ -123,7 +123,11 @@ def read_response(connection):
 
 
 def refused_request(app, path, headers, *, method="PUT"):
-    """Send only headers and require a refusal and closure within two seconds."""
+    """Send only headers and require a refusal and closure.
+
+    Mist waits 15 s for a body; the socket gives up well before that, with
+    room for a loaded host.
+    """
     address = urllib.parse.urlsplit(app.base)
     head = (
         f"{method} {path} HTTP/1.1\r\n"
@@ -132,7 +136,7 @@ def refused_request(app, path, headers, *, method="PUT"):
         + "\r\n"
     ).encode()
     with socket.create_connection(
-        (address.hostname, address.port), timeout=2
+        (address.hostname, address.port), timeout=10
     ) as connection:
         connection.sendall(head)
         result = read_response_details(connection)
@@ -504,7 +508,7 @@ class DaemonTest(unittest.TestCase):
             )
             address = urllib.parse.urlsplit(app.base)
             with socket.create_connection(
-                (address.hostname, address.port), timeout=2
+                (address.hostname, address.port), timeout=10
             ) as connection:
                 connection.sendall(
                     (

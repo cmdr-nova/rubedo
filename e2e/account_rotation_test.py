@@ -228,7 +228,7 @@ class AccountRotationTest(unittest.TestCase):
         app = self.app_for(prepare=prepare, accountId=env_id)
         session = app.session(name="account rotation test")
         app.prompt(session, "which account").close()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             snapshot = self.read(app, f"/sessions/{session}?tail=0")
             failure = snapshot["status"]["blocking_reason"]

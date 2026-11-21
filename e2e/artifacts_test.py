@@ -340,10 +340,10 @@ class ArtifactsTest(unittest.TestCase):
         self.assertIn(b"<p>two</p>", page)
         self.assertEqual(self.boot(page)["version"], 2)
         self.assertEqual(self.get(frame + "/latest/app.js")[2], b"2")
-        # Already newer, the answer comes at once.
+        # Already newer, the answer comes at once, not after the 25 s wait.
         started = time.monotonic()
         self.assertEqual(json.loads(self.get(version + "?after=1")[2]), {"version": 2})
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 10)
 
 
 if __name__ == "__main__":

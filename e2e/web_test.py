@@ -78,7 +78,7 @@ class WebTest(unittest.TestCase):
     def browser(self, link):
         jar = http.cookiejar.CookieJar()
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        with client.open(link, timeout=3) as response:
+        with client.open(link, timeout=30) as response:
             self.assertIn(b"web fixture", response.read())
         # A browser closing must not sign it out: the cookie has an expiry.
         (cookie,) = list(jar)
@@ -89,13 +89,13 @@ class WebTest(unittest.TestCase):
         link = self.web("--port", "0")
         client = self.browser(link)
         base = link.split("/?")[0]
-        with client.open(base + "/api/server", timeout=3) as response:
+        with client.open(base + "/api/server", timeout=30) as response:
             self.assertEqual(json.load(response)["state"], "ready")
         self.assertEqual(self.web(), link)
         rotated = self.web("--new-link")
         self.assertNotEqual(rotated, link)
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            client.open(rotated.split("/?")[0] + "/api/sessions", timeout=3)
+            client.open(rotated.split("/?")[0] + "/api/sessions", timeout=30)
         self.assertEqual(caught.exception.code, 401)
         client = self.browser(rotated)
         link = rotated

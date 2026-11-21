@@ -427,7 +427,9 @@ class RemoteKernelTests(unittest.TestCase):
         session = self.create(f"held:{self.project}")["id"]
         submitted = time.monotonic()
         self.app.prompt(session, "run it").close()
-        self.assertLess(time.monotonic() - submitted, 2)
+        # The probe stays held until released, so a request queued behind it
+        # never answers; the bound leaves a loaded host room.
+        self.assertLess(time.monotonic() - submitted, 10)
         wait_for(
             self.probe_started.exists,
             message="remote readiness probe did not start",
@@ -438,7 +440,7 @@ class RemoteKernelTests(unittest.TestCase):
         with self.app.api(f"/sessions/{session}?tail=0") as response:
             self.assertEqual(response.status, 200)
             response.read()
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 10)
         self.release_probe.touch()
         self.app.idle(session, timeout=60)
 

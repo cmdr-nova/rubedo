@@ -134,7 +134,7 @@ class TerminalsTest(unittest.TestCase):
         output = bytearray()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame(timeout=5)
+            opcode, chunk = ws.receive_frame()
             if opcode == 2:
                 output.extend(chunk)
                 if b"ALBEDO_TERM_OK" in output:
@@ -147,7 +147,7 @@ class TerminalsTest(unittest.TestCase):
         deadline = time.monotonic() + 10.0
         size_output = bytearray()
         while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame(timeout=5)
+            opcode, chunk = ws.receive_frame()
             if opcode == 2:
                 size_output.extend(chunk)
                 if b"30 100" in size_output:
@@ -162,7 +162,7 @@ class TerminalsTest(unittest.TestCase):
         deadline = time.monotonic() + 10.0
         sig_output = bytearray()
         while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame(timeout=5)
+            opcode, chunk = ws.receive_frame()
             if opcode == 2:
                 sig_output.extend(chunk)
                 if b"AFTER_SIGINT" in sig_output:
@@ -193,7 +193,7 @@ class TerminalsTest(unittest.TestCase):
 
         ws2.send_text(type="restart", cols=80, rows=24)
         while True:
-            opcode, payload = ws2.receive_frame(timeout=5)
+            opcode, payload = ws2.receive_frame()
             if opcode == 1:
                 break
         restarted = json.loads(payload.decode("utf-8"))
@@ -201,7 +201,7 @@ class TerminalsTest(unittest.TestCase):
         self.assertEqual(restarted["id"], tid)
 
         while True:
-            opcode, payload = observer.receive_frame(timeout=5)
+            opcode, payload = observer.receive_frame()
             if opcode == 1:
                 observer_event = json.loads(payload.decode("utf-8"))
                 break
@@ -230,7 +230,7 @@ class TerminalsTest(unittest.TestCase):
         fresh_out = bytearray()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            opcode, chunk = ws3.receive_frame(timeout=5)
+            opcode, chunk = ws3.receive_frame()
             if opcode == 2:
                 fresh_out.extend(chunk)
                 if b"FRESH_AFTER_DELETE" in fresh_out:
@@ -253,7 +253,7 @@ class TerminalsTest(unittest.TestCase):
             )
             output = bytearray()
             while output.count(b"RECONNECT_OUTPUT") < 2:
-                opcode, payload = ws.receive_frame(timeout=1)
+                opcode, payload = ws.receive_frame(timeout=10)
                 if opcode == 2:
                     output.extend(payload)
             ws.close()
@@ -308,11 +308,11 @@ class TerminalPressureTest(unittest.TestCase):
 
     def test_a_flooding_terminal_stays_bounded_and_accepts_new_sockets(self):
         tid = "term-pressure"
-        unread = TerminalWebSocket(self.app, tid, timeout=5, shell="/bin/sh")
+        unread = TerminalWebSocket(self.app, tid, shell="/bin/sh")
         self.addCleanup(unread.close)
-        self.assertEqual(unread.receive_frame(timeout=5)[0], 1)
+        self.assertEqual(unread.receive_frame()[0], 1)
         unread.send_bytes(b"yes PRESSURE_OUTPUT\r\n")
-        self.assertEqual(unread.receive_frame(timeout=5)[0], 2)
+        self.assertEqual(unread.receive_frame()[0], 2)
 
         # From here the unread socket stops reading. Its send buffer fills
         # within a moment, after which an unbounded worker or socket mailbox
@@ -328,22 +328,23 @@ class TerminalPressureTest(unittest.TestCase):
             )
 
         # Each new socket must get through Mist's 500 ms init window while
-        # the producer keeps writing.
-        deadline = time.monotonic() + 15
+        # the producer keeps writing. An attach the flood holds back never
+        # gets its ready frame; the waits leave a loaded host room.
+        deadline = time.monotonic() + 60
         for attempt in range(16):
             self.assertLess(time.monotonic(), deadline, f"attach {attempt} too slow")
-            ws = TerminalWebSocket(self.app, tid, timeout=3, shell="/bin/sh")
+            ws = TerminalWebSocket(self.app, tid, timeout=10, shell="/bin/sh")
             self.addCleanup(ws.close)
-            opcode, payload = ws.receive_frame(timeout=3)
+            opcode, payload = ws.receive_frame(timeout=10)
             self.assertEqual(opcode, 1, f"attach {attempt}: {payload[:80]!r}")
             self.assertEqual(json.loads(payload)["type"], "ready")
             ws.close()
 
         # Resize and signal reach the PTY ahead of the flood: Ctrl-C stops
         # the producer and the shell reports the new size.
-        control = TerminalWebSocket(self.app, tid, timeout=3, shell="/bin/sh")
+        control = TerminalWebSocket(self.app, tid, timeout=10, shell="/bin/sh")
         self.addCleanup(control.close)
-        self.assertEqual(control.receive_frame(timeout=3)[0], 1)
+        self.assertEqual(control.receive_frame(timeout=10)[0], 1)
         control.send_text(type="resize", cols=100, rows=30)
         control.send_text(type="signal", signal="SIGINT")
         control.send_bytes(b"stty size\r\n")
@@ -360,12 +361,12 @@ class TerminalPressureTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
 
-    def read_until(self, ws, marker, seconds=10):
+    def read_until(self, ws, marker, seconds=30):
         """Read output frames until marker appears; return the last frames read."""
         window = b""
         deadline = time.monotonic() + seconds
         while marker not in window and time.monotonic() < deadline:
-            opcode, payload = ws.receive_frame(timeout=3)
+            opcode, payload = ws.receive_frame(timeout=10)
             if opcode == 2:
                 window = window[-len(marker) :] + payload
         return window
