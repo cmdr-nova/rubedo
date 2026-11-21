@@ -10,16 +10,23 @@ import albedo/storage/transcript_text
 import albedo_ext_agents/sessions
 import albedo_lcm/graph
 import albedo_model as types
+import albedo_protect
 import albedo_sdk/history
 import albedo_sdk/search
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/transcript_codec
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
 import gleeunit/should
 import sqlight
 
@@ -27,8 +34,294 @@ pub type Counts {
   Counts(pages: Int, decoded: Int, sources: Int, nodes: Int, kept: Int)
 }
 
-@external(erlang, "albedo_retrieval_test_support", "measure")
-fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts)
+/// `run`'s value and the BEAM calls and returned rows it caused on the
+/// caller and the store `owner`, counted by call tracing.
+fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
+  // EUnit's inherited inparallel mode can overlap tests from this module.
+  // Trace patterns are VM-wide, so measurements must not disable one
+  // another's patterns while a different test is still running.
+  global_trans(
+    #(
+      atom.create("albedo@composition@retrieval_performance_test"),
+      process.self(),
+    ),
+    fn() { measure_locked(owner, run) },
+    [node()],
+  )
+}
+
+fn measure_locked(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
+  let processes = list.unique([process.self(), owner])
+  let patterns = [
+    #(atom.create("albedo_sdk@search"), atom.create("pages"), 3),
+    #(atom.create("albedo_sdk@history"), atom.create("read_input"), 2),
+    #(
+      atom.create("albedo_sdk@transcript_codec"),
+      atom.create("sourced_entry"),
+      3,
+    ),
+  ]
+  let rows = #(atom.create("albedo_sdk@store"), atom.create("rows"), 4)
+  list.each([rows, ..patterns], fn(pattern) {
+    let #(loaded, _) = ensure_loaded(pattern.0)
+    assert loaded == atom.create("module")
+  })
+  let started = process.new_subject()
+  let tracer =
+    process.spawn_unlinked(fn() {
+      let requests = process.new_subject()
+      process.send(started, requests)
+      collect(requests, Tally(Counts(0, 0, 0, 0, 0), dict.new()), None)
+    })
+  let assert Ok(requests) = process.receive(started, 5000)
+  list.each(patterns, fn(pattern) { trace_pattern(pattern, True, [Local]) })
+  trace_pattern_spec(rows, return_trace(), [Local])
+  list.each(processes, fn(pid) { trace(pid, True, [Call, Tracer(tracer)]) })
+  use <- albedo_protect.finally(after: fn() {
+    list.each(processes, fn(pid) { trace(pid, False, [Call]) })
+    list.each([rows, ..patterns], fn(pattern) {
+      trace_pattern(pattern, False, [Local])
+    })
+    process.kill(tracer)
+  })
+  let value = run()
+  let reply = process.new_subject()
+  process.send(requests, #(reply, processes))
+  #(value, process.receive_forever(reply))
+}
+
+/// The counts so far, and for each process inside `store.rows` whether its
+/// query reads graph nodes.
+type Tally {
+  Tally(counts: Counts, queries: dict.Dict(Dynamic, Bool))
+}
+
+type Traced {
+  Page(kept: Int)
+  Read
+  Sourced
+  Rows(pid: Dynamic, nodes: Bool)
+  Returned(pid: Dynamic, rows: Int)
+  Requested(reply: process.Subject(Counts), processes: List(process.Pid))
+  Delivered(ref: Dynamic)
+  Ignored
+}
+
+/// Delivery markers share the mailbox with trace events, so the counts are
+/// reported once every marker arrived, while call tracing is still on.
+fn collect(
+  requests: process.Subject(#(process.Subject(Counts), List(process.Pid))),
+  tally: Tally,
+  finish: Option(#(process.Subject(Counts), List(Dynamic))),
+) -> Nil {
+  let events =
+    process.new_selector()
+    |> process.select_map(requests, fn(request) {
+      Requested(request.0, request.1)
+    })
+    |> process.select_record(atom.create("trace"), 3, called)
+    |> process.select_record(atom.create("trace"), 4, returned)
+    |> process.select_record(atom.create("trace_delivered"), 2, fn(message) {
+      let assert Ok(ref) = decode.run(message, decode.at([2], decode.dynamic))
+      Delivered(ref)
+    })
+    |> process.select_other(fn(_) { Ignored })
+  case process.selector_receive_forever(events), finish {
+    Requested(reply, processes), _ ->
+      collect(
+        requests,
+        tally,
+        Some(#(reply, list.map(processes, trace_delivered))),
+      )
+    Delivered(ref), Some(#(reply, refs)) ->
+      case list.filter(refs, fn(pending) { pending != ref }) {
+        [] -> {
+          process.send(reply, tally.counts)
+          collect(requests, tally, None)
+        }
+        pending -> collect(requests, tally, Some(#(reply, pending)))
+      }
+    event, _ -> collect(requests, count(tally, event), finish)
+  }
+}
+
+fn count(tally: Tally, event: Traced) -> Tally {
+  let Tally(counts, queries) = tally
+  case event {
+    Page(kept) ->
+      Tally(
+        ..tally,
+        counts: Counts(
+          ..counts,
+          pages: counts.pages + 1,
+          kept: int.max(counts.kept, kept),
+        ),
+      )
+    Read ->
+      Tally(..tally, counts: Counts(..counts, decoded: counts.decoded + 1))
+    Sourced ->
+      Tally(..tally, counts: Counts(..counts, sources: counts.sources + 1))
+    Rows(pid, nodes) ->
+      Tally(..tally, queries: dict.insert(queries, pid, nodes))
+    Returned(pid, rows) -> {
+      let rows = case dict.get(queries, pid) {
+        Ok(True) -> rows
+        _ -> 0
+      }
+      Tally(
+        Counts(..counts, nodes: counts.nodes + rows),
+        dict.delete(queries, pid),
+      )
+    }
+    _ -> tally
+  }
+}
+
+/// A `{trace, Pid, call, {Module, Function, Arguments}}` event.
+fn called(message: Dynamic) -> Traced {
+  let call = {
+    use pid <- decode.field(1, decode.dynamic)
+    use module <- decode.subfield([3, 0], atom.decoder())
+    use function <- decode.subfield([3, 1], atom.decoder())
+    use arguments <- decode.subfield([3, 2], decode.list(decode.dynamic))
+    decode.success(#(
+      pid,
+      atom.to_string(module),
+      atom.to_string(function),
+      arguments,
+    ))
+  }
+  case decode.run(message, call) {
+    Ok(#(_, "albedo_sdk@search", "pages", [_, _, accumulated])) ->
+      Page(page_size(accumulated))
+    Ok(#(_, "albedo_sdk@history", "read_input", _)) -> Read
+    Ok(#(_, "albedo_sdk@transcript_codec", "sourced_entry", _)) -> Sourced
+    Ok(#(pid, "albedo_sdk@store", "rows", [_, sql, _, _])) ->
+      case decode.run(sql, decode.string) {
+        Ok(sql) ->
+          Rows(
+            pid,
+            string.starts_with(sql, "SELECT id,depth")
+              || string.starts_with(sql, "SELECT n.id,n.depth"),
+          )
+        Error(_) -> Rows(pid, False)
+      }
+    _ -> Ignored
+  }
+}
+
+/// How many matches a `{page, _, Matches}` accumulator holds, or 0.
+fn page_size(accumulated: Dynamic) -> Int {
+  let page = {
+    use tag <- decode.field(0, atom.decoder())
+    use matches <- decode.field(2, decode.list(decode.dynamic))
+    decode.success(#(atom.to_string(tag), list.length(matches)))
+  }
+  case is_tuple(accumulated) && tuple_size(accumulated) == 3 {
+    True ->
+      case decode.run(accumulated, page) {
+        Ok(#("page", size)) -> size
+        _ -> 0
+      }
+    False -> 0
+  }
+}
+
+/// A `{trace, Pid, return_from, {albedo_sdk@store, rows, 4}, Result}`
+/// event: the rows an `{ok, Rows}` result holds.
+fn returned(message: Dynamic) -> Traced {
+  let return = {
+    use pid <- decode.field(1, decode.dynamic)
+    use kind <- decode.field(2, atom.decoder())
+    use function <- decode.field(3, decode.dynamic)
+    use result <- decode.field(4, decode.dynamic)
+    decode.success(#(pid, atom.to_string(kind), function, result))
+  }
+  let rows = #(atom.create("albedo_sdk@store"), atom.create("rows"), 4)
+  case decode.run(message, return) {
+    Ok(#(pid, "return_from", function, result)) ->
+      case function == tuple_dynamic(rows) {
+        True ->
+          Returned(
+            pid,
+            decode.run(result, {
+              use tag <- decode.field(0, atom.decoder())
+              use values <- decode.field(1, decode.list(decode.dynamic))
+              decode.success(#(atom.to_string(tag), list.length(values)))
+            })
+              |> result.map(fn(found) {
+                case found {
+                  #("ok", length) -> length
+                  _ -> 0
+                }
+              })
+              |> result.unwrap(0),
+          )
+        False -> Ignored
+      }
+    _ -> Ignored
+  }
+}
+
+/// `[{'_', [], [{return_trace}]}]`: trace calls and their returns.
+fn return_trace() -> Dynamic {
+  let any = atom.to_dynamic(atom.create("_"))
+  let action = dynamic.array([atom.to_dynamic(atom.create("return_trace"))])
+  dynamic.list([
+    dynamic.array([any, dynamic.list([]), dynamic.list([action])]),
+  ])
+}
+
+type PatternFlag {
+  Local
+}
+
+type TraceFlag {
+  Call
+  Tracer(process.Pid)
+}
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern(
+  function: #(atom.Atom, atom.Atom, Int),
+  enable: Bool,
+  flags: List(PatternFlag),
+) -> Int
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern_spec(
+  function: #(atom.Atom, atom.Atom, Int),
+  match_spec: Dynamic,
+  flags: List(PatternFlag),
+) -> Int
+
+@external(erlang, "erlang", "trace")
+fn trace(pid: process.Pid, enable: Bool, flags: List(TraceFlag)) -> Int
+
+@external(erlang, "erlang", "trace_delivered")
+fn trace_delivered(pid: process.Pid) -> Dynamic
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(term: Dynamic) -> Bool
+
+@external(erlang, "erlang", "tuple_size")
+fn tuple_size(term: Dynamic) -> Int
+
+@external(erlang, "gleam_stdlib", "identity")
+fn tuple_dynamic(tuple: #(atom.Atom, atom.Atom, Int)) -> Dynamic
+
+@external(erlang, "code", "ensure_loaded")
+fn ensure_loaded(module: atom.Atom) -> #(atom.Atom, atom.Atom)
+
+@external(erlang, "erlang", "node")
+fn node() -> atom.Atom
+
+@external(erlang, "global", "trans")
+fn global_trans(
+  id: #(atom.Atom, process.Pid),
+  run: fn() -> a,
+  nodes: List(atom.Atom),
+) -> a
 
 fn fixture() -> #(runtime.Runtime, store.Store) {
   // No extensions: this module measures store, search, graph and tool reads
