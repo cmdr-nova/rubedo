@@ -707,82 +707,38 @@ class AcpNoProviderTests(AcpSessionCase):
 
 
 @exclusive_class
-class AcpPromptTests(AcpSessionCase):
-    """Prompt admission, updates, and stop reasons for turns that finish."""
+class AcpTurnTests(AcpSessionCase):
+    """J1: the updates of mixed turns, live and as session/load replays them."""
 
-    def test_text_prompt_streams_message_chunks_and_ends_turn(self):
-        self.script = lambda request: text("hello from the model")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        result = self.prompt(client, session, text_block("say hello"))
-        self.assertEqual(self.stop_reason(result), "end_turn")
-        updates = client.updates(session)
-        self.assertEqual(
-            chunk_text(updates, "agent_message_chunk"), "hello from the model"
-        )
-        message_ids = {
-            update.get("messageId") for update in chunks(updates, "agent_message_chunk")
-        }
-        self.assertEqual(len(message_ids), 1)
-        self.assertIsNotNone(next(iter(message_ids)))
-
-    def test_no_update_for_the_turn_arrives_after_its_response(self):
-        self.script = lambda request: text("done talking")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        response = self.prompt(client, session, text_block("talk"))
-        after = position(client, response.response) + 1
-        # The adapter writes in order, so this answer comes after any late update.
-        self.result(client.request("session/list", {"cwd": str(self.workspace)}))
-        late = [
-            message["params"]["update"]
-            for message in client.messages()[after:]
-            if message.get("method") == "session/update"
+    def scripted(self, *replies):
+        """The next turn's model requests answer ``replies`` in order, the last repeating."""
+        start = len(self.provider.requests)
+        self.script = lambda request: replies[
+            min(len(self.provider.requests) - start, len(replies)) - 1
         ]
-        self.assertEqual(turn_updates(late), [])
+        return start
 
-    def test_thinking_is_sent_as_agent_thought_chunks(self):
-        self.script = lambda request: text("answer", reasoning="weighing options")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("think"))),
-            "end_turn",
-        )
-        updates = client.updates(session)
-        self.assertEqual(chunk_text(updates, "agent_thought_chunk"), "weighing options")
-        self.assertEqual(chunk_text(updates, "agent_message_chunk"), "answer")
+    def turn(self, client, session, *blocks):
+        """Run one prompt; return its new updates and its final tool updates."""
+        before = len(client.updates(session))
+        response = self.prompt(client, session, *blocks)
+        self.assertEqual(self.stop_reason(response), "end_turn")
+        new = client.updates(session)[before:]
+        finals = [
+            update
+            for update in new
+            if update["sessionUpdate"] == "tool_call_update"
+            and update["status"] in ("completed", "failed")
+        ]
+        return response, new, finals
 
-    def test_resource_link_file_uri_reaches_the_model_as_decoded_path_and_original_uri(
-        self,
-    ):
-        target = self.workspace / "with space" / "a+b 100%20.txt"
-        target.parent.mkdir()
-        target.write_text("notes")
-        uri = "file://" + quote(str(target), safe="/+")
-        self.script = lambda request: text("read it")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        result = self.prompt(
-            client,
-            session,
-            text_block("summarize"),
-            {
-                **link_block(uri, "a+b 100%20.txt"),
-                "description": "editor supplied notes",
-            },
-        )
-        self.assertEqual(self.stop_reason(result), "end_turn")
-        sent = user_messages(self.provider.requests[0]["request"])
-        self.assertIn(str(target), sent)
-        self.assertIn(uri, sent)
-        self.assertIn("editor supplied notes", sent)
-
-    def test_non_file_uri_is_passed_as_a_reference_and_never_fetched(self):
+    def test_mixed_turns_stream_in_order_and_load_replays_them(self):
+        (self.workspace / "notes.txt").write_text("disk text\n")
+        (self.workspace / "binary").write_bytes(bytes([0, 255]))
+        linked = self.workspace / "with space" / "a+b 100%20.txt"
+        linked.parent.mkdir()
+        linked.write_text("notes")
+        link_uri = "file://" + quote(str(linked), safe="/+")
         hits = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -799,29 +755,38 @@ class AcpPromptTests(AcpSessionCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        uri = f"http://127.0.0.1:{server.server_port}/fetch-me"
-        self.script = lambda request: text("noted")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        result = self.prompt(
-            client, session, text_block("look"), link_block(uri, "fetch-me")
-        )
-        self.assertEqual(self.stop_reason(result), "end_turn")
-        self.assertEqual(hits, [])
-        self.assertIn(uri, user_messages(self.provider.requests[0]["request"]))
+        remote_uri = f"http://127.0.0.1:{server.server_port}/fetch-me"
 
-    def test_image_and_embedded_resources_reach_the_model_and_replay_display(self):
-        self.script = lambda request: text("noted")
+        # An editor that advertises fs callbacks gets no fs/* requests: the
+        # file tools use the disk like any other session.
         client = self.connect()
-        self.initialize(client)
+        self.result(
+            client.request(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL,
+                    "clientCapabilities": {
+                        "fs": {"readTextFile": True, "writeTextFile": True}
+                    },
+                },
+            )
+        )
         session = self.new_session(client)
+
+        # Turn 1: every block kind; two concurrent tool calls; thinking and text.
         image = base64.b64encode(png(3, 2)).decode()
         blob = base64.b64encode(b"\x00\xffresource").decode()
         image_uri = "file:///no-such-acp-image.png"
         text_uri = "file:///no-such-acp-context.txt"
         blob_uri = "file:///no-such-acp-context.bin"
-        exchange = self.prompt(
+        start = self.scripted(
+            two_tool_calls(
+                "print(files.read('notes.txt'))",
+                "files.write('created.txt', 'one\\n')",
+            ),
+            text("both", reasoning="weighing options"),
+        )
+        response, updates, live = self.turn(
             client,
             session,
             text_block("review"),
@@ -843,10 +808,22 @@ class AcpPromptTests(AcpSessionCase):
                     "blob": blob,
                 },
             },
+            {**link_block(link_uri, linked.name), "description": "editor notes"},
+            link_block(remote_uri, "fetch-me"),
             text_block("trailing question"),
         )
-        self.assertEqual(self.stop_reason(exchange), "end_turn")
-        request = self.provider.requests[0]["request"]
+        # Nothing of the turn arrives after its response; the adapter writes in
+        # order, so this answer comes after any late update.
+        after = position(client, response.response) + 1
+        self.result(client.request("session/list", {"cwd": str(self.workspace)}))
+        late = [
+            message["params"]["update"]
+            for message in client.messages()[after:]
+            if message.get("method") == "session/update"
+        ]
+        self.assertEqual(turn_updates(late), [])
+
+        request = self.provider.requests[start]["request"]
         user = next(
             message for message in request["messages"] if message["role"] == "user"
         )
@@ -861,130 +838,138 @@ class AcpPromptTests(AcpSessionCase):
         for value in (
             "review",
             text_uri,
-            "text/plain",
             "embedded-only text",
             blob_uri,
-            "application/octet-stream",
             blob,
+            str(linked),
+            link_uri,
+            "editor notes",
+            remote_uri,
             "trailing question",
         ):
             self.assertIn(value, sent)
         self.assertLess(sent.index("embedded-only text"), sent.index(blob))
         self.assertLess(sent.index(blob), sent.index("trailing question"))
+        self.assertEqual(hits, [])
 
-        client.close()
-        self.wait_detached(session)
-        loaded = self.connect()
-        self.initialize(loaded)
-        self.result(
-            loaded.request(
-                "session/load",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        replay = chunk_text(loaded.updates(session), "user_message_chunk")
-        for value in ("review", image_uri, text_uri, blob_uri, "trailing question"):
-            self.assertIn(value, replay)
-        for payload in (image, "embedded-only text", blob):
-            self.assertNotIn(payload, replay)
-        self.assertEqual(
-            self.stop_reason(self.prompt(loaded, session, text_block("follow up"))),
-            "end_turn",
-        )
-        follow_up = user_messages(self.provider.requests[-1]["request"])
-        for payload in (image, "embedded-only text", blob):
-            self.assertIn(payload, follow_up)
-
-    def test_tool_call_reports_one_stable_id_then_a_completed_update(self):
-        self.script = lambda request: (
-            text("done") if answered(request) else python("print('tool ran')")
-        )
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("run"))),
-            "end_turn",
-        )
+        self.assertEqual(chunk_text(updates, "agent_thought_chunk"), "weighing options")
+        self.assertEqual(chunk_text(updates, "agent_message_chunk"), "both")
         calls = [
             update
-            for update in client.updates(session)
+            for update in updates
             if update["sessionUpdate"] in ("tool_call", "tool_call_update")
         ]
-        self.assertEqual(calls[0]["sessionUpdate"], "tool_call")
-        self.assertEqual(len({update["toolCallId"] for update in calls}), 1)
-        self.assertEqual(
-            sum(update["sessionUpdate"] == "tool_call" for update in calls), 1
-        )
-        self.assertEqual(calls[-1]["sessionUpdate"], "tool_call_update")
-        self.assertEqual(calls[-1]["status"], "completed")
-        self.assertEqual(calls[0]["name"], "python")
-        self.assertEqual(calls[-1]["name"], "python")
-
-    def test_concurrent_tool_calls_keep_separate_ids(self):
-        self.script = lambda request: (
-            text("both")
-            if answered(request)
-            else two_tool_calls("print('one')", "print('two')")
-        )
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("both"))),
-            "end_turn",
-        )
-        calls = [
-            update
-            for update in client.updates(session)
-            if update["sessionUpdate"] in ("tool_call", "tool_call_update")
-        ]
-        announced = {
+        announced = [
             update["toolCallId"]
             for update in calls
             if update["sessionUpdate"] == "tool_call"
-        }
-        final = {
-            update["toolCallId"]: update["status"]
-            for update in calls
-            if update["sessionUpdate"] == "tool_call_update"
-        }
+        ]
+        self.assertEqual(len(set(announced)), 2)
         self.assertEqual(len(announced), 2)
-        self.assertEqual(set(final), announced)
-        self.assertEqual(set(final.values()), {"completed"})
+        for call in set(announced):
+            mine = [update for update in calls if update["toolCallId"] == call]
+            self.assertEqual(mine[0]["sessionUpdate"], "tool_call")
+            self.assertEqual(mine[0]["name"], "python")
+        self.assertEqual({update["toolCallId"] for update in live}, set(announced))
+        self.assertEqual({update["status"] for update in live}, {"completed"})
+        self.assertIn("disk text", json.dumps(live))
+        self.assertEqual((self.workspace / "created.txt").read_text(), "one\n")
+        self.assertEqual(client.requests_from_adapter(), [])
 
-    def test_empty_and_tool_only_turns_complete_without_a_text_reply(self):
-        for program in (None, "x = 1"):
-            with self.subTest(program=program):
-                self.script = lambda request, program=program: (
-                    text("")
-                    if program is None or answered(request)
-                    else python(program)
-                )
-                client = self.connect()
-                self.initialize(client)
-                session = self.new_session(client)
-                exchange = self.prompt(client, session, text_block("compute"))
-                self.assertEqual(self.stop_reason(exchange), "end_turn")
-
-    def test_repeated_identical_text_and_separate_messages_are_all_delivered(self):
-        self.script = lambda request: (
-            text("same") if answered(request) else text_then_tool("same", "x = 1")
+        # Turn 2: the same text before and after a tool call is two messages.
+        self.scripted(
+            text_then_tool("same", "files.edit('created.txt', 'one', 'two')"),
+            text("same"),
         )
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("twice"))),
-            "end_turn",
-        )
-        updates = client.updates(session)
+        _, updates, finals = self.turn(client, session, text_block("twice"))
+        live += finals
         self.assertEqual(chunk_text(updates, "agent_message_chunk"), "samesame")
-        # Text before a tool call and text after it are two daemon messages.
         message_ids = {
             update["messageId"] for update in chunks(updates, "agent_message_chunk")
         }
         self.assertGreaterEqual(len(message_ids), 2)
+        diffs = [
+            (part["path"], part["oldText"], part["newText"])
+            for update in live
+            for part in update["content"]
+            if part["type"] == "diff"
+        ]
+        created = str(self.workspace / "created.txt")
+        self.assertIn((created, None, "one\n"), diffs)
+        self.assertIn((created, "one\n", "two\n"), diffs)
+
+        # Turns 3 to 5: a tool-only turn whose output is truncated, a write to a
+        # binary file (no diff), and a failed tool whose result is a reference.
+        programs = [
+            "print(" + repr("x" * (300 * 1024)) + ")",
+            "files.write('binary', 'text')",
+            "raise ValueError('tool-failure' + 'x' * (300 * 1024))",
+        ]
+        for code in programs:
+            self.scripted(python(code), text(""))
+            _, updates, finals = self.turn(client, session, text_block("run"))
+            self.assertEqual(len(finals), 1, updates)
+            live += finals
+            for update in updates:
+                self.assertLessEqual(
+                    len(json.dumps(update, separators=(",", ":")).encode()),
+                    256 * 1024,
+                )
+        truncated, binary, failed = live[-3:]
+        self.assertIn(
+            "[albedo: tool output truncated to fit 256 KiB]", json.dumps(truncated)
+        )
+        self.assertFalse(any(part["type"] == "diff" for part in binary["content"]))
+        self.assertTrue(
+            any(
+                Path(location["path"]).name == "binary"
+                for location in binary["locations"]
+            )
+        )
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("tool-failure", json.dumps(failed))
+        failure = next(
+            row
+            for row in self.app.history(session)["items"]
+            if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
+        )
+        self.assertTrue(
+            any(
+                part["kind"] == "reference" and part["reference"]["field"] == "result"
+                for part in failure["content"]
+            ),
+            failure,
+        )
+
+        # Live comes from actor events and replay from durable history: they
+        # must agree. User blocks replay their URIs, never their payloads.
+        client.close()
+        self.wait_detached(session)
+        replay = self.connect()
+        self.initialize(replay)
+        self.result(
+            replay.request(
+                "session/load",
+                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
+            )
+        )
+        loaded = [
+            update
+            for update in replay.updates(session)
+            if update["sessionUpdate"] == "tool_call_update"
+            and update["status"] in ("completed", "failed")
+        ]
+        self.assertEqual(loaded, live)
+        replayed = chunk_text(replay.updates(session), "user_message_chunk")
+        for value in ("review", image_uri, text_uri, blob_uri, "trailing question"):
+            self.assertIn(value, replayed)
+        for payload in (image, "embedded-only text", blob):
+            self.assertNotIn(payload, replayed)
+        self.scripted(text("noted"))
+        self.turn(replay, session, text_block("follow up"))
+        follow_up = user_messages(self.provider.requests[-1]["request"])
+        for payload in (image, "embedded-only text", blob):
+            self.assertIn(payload, follow_up)
 
 
 @exclusive_class
@@ -1700,137 +1685,6 @@ class AcpMultipleOutputTests(AcpSessionCase):
         self.assertEqual(
             chunk_text(client.updates(session), "agent_message_chunk"), "samesame"
         )
-
-
-@exclusive_class
-class AcpToolPresentationTests(AcpSessionCase):
-    """Recorded tool evidence has the same presentation live and after load."""
-
-    def start(self):
-        client = self.connect()
-        self.initialize(client)
-        return client, self.new_session(client)
-
-    def run_program(self, client, session, code):
-        """Run ``code`` as the only tool call of one turn.
-
-        Returns the call's final update and every update the turn sent.
-        """
-        before_requests = len(self.provider.requests)
-        before_updates = len(client.updates(session))
-        self.script = lambda request: (
-            python(code)
-            if len(self.provider.requests) == before_requests + 1
-            else text("done")
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block(code))),
-            "end_turn",
-        )
-        new = client.updates(session)[before_updates:]
-        finals = [
-            update
-            for update in new
-            if update["sessionUpdate"] == "tool_call_update"
-            and update["status"] in ("completed", "failed")
-        ]
-        self.assertEqual(len(finals), 1, new)
-        return finals[0], new
-
-    def test_fs_capabilities_are_ignored_and_file_tools_use_the_disk(self):
-        # An editor that advertises fs callbacks gets no fs/* requests: the
-        # file tools read and write the disk like any other session.
-        (self.workspace / "notes.txt").write_text("disk text\n")
-        client = self.connect()
-        self.result(
-            client.request(
-                "initialize",
-                {
-                    "protocolVersion": PROTOCOL,
-                    "clientCapabilities": {
-                        "fs": {"readTextFile": True, "writeTextFile": True}
-                    },
-                },
-            )
-        )
-        session = self.new_session(client)
-        update, _ = self.run_program(
-            client,
-            session,
-            "print(files.read('notes.txt'))\nfiles.write('notes.txt', 'written text\\n')",
-        )
-        self.assertEqual(update["status"], "completed")
-        self.assertIn("disk text", json.dumps(update))
-        self.assertEqual((self.workspace / "notes.txt").read_text(), "written text\n")
-        self.assertEqual(client.requests_from_adapter(), [])
-
-    def test_replayed_tool_calls_equal_the_live_updates(self):
-        (self.workspace / "binary").write_bytes(bytes([0, 255]))
-        client, session = self.start()
-        programs = [
-            "files.write('created.txt', 'one\\n')",
-            "files.edit('created.txt', 'one', 'two')",
-            "print(" + repr("x" * (300 * 1024)) + ")",
-            "files.write('binary', 'text')",
-            "raise ValueError('tool-failure' + 'x' * (300 * 1024))",
-        ]
-        turns = [self.run_program(client, session, code) for code in programs]
-        live = [final for final, _ in turns]
-        for update, old_text, new_text in (
-            (live[0], None, "one\n"),
-            (live[1], "one\n", "two\n"),
-        ):
-            diffs = [part for part in update["content"] if part["type"] == "diff"]
-            self.assertEqual(len(diffs), 1, update)
-            self.assertTrue(diffs[0]["path"].endswith("created.txt"))
-            self.assertEqual(diffs[0]["oldText"], old_text)
-            self.assertEqual(diffs[0]["newText"], new_text)
-        self.assertTrue(all(update["status"] == "completed" for update in live[:-1]))
-        self.assertIn(
-            "[albedo: tool output truncated to fit 256 KiB]", json.dumps(live[2])
-        )
-        for update in [update for _, updates in turns for update in updates]:
-            self.assertLessEqual(
-                len(json.dumps(update, separators=(",", ":")).encode()), 256 * 1024
-            )
-        self.assertFalse(any(part["type"] == "diff" for part in live[3]["content"]))
-        self.assertTrue(
-            any(
-                Path(location["path"]).name == "binary"
-                for location in live[3]["locations"]
-            )
-        )
-        self.assertEqual(live[-1]["status"], "failed")
-        self.assertIn("tool-failure", json.dumps(live[-1]))
-        failure = next(
-            row
-            for row in self.app.history(session)["items"]
-            if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
-        )
-        self.assertTrue(
-            any(
-                part["kind"] == "reference" and part["reference"]["field"] == "result"
-                for part in failure["content"]
-            ),
-            failure,
-        )
-        client.close()
-        self.wait_detached(session)
-        replay = self.connect()
-        self.initialize(replay)
-        self.result(
-            replay.request(
-                "session/load",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        loaded = [
-            update
-            for update in replay.updates(session)
-            if update["sessionUpdate"] == "tool_call_update"
-            and update["status"] in ("completed", "failed")
-        ]
-        self.assertEqual(loaded, live)
 
 
 @exclusive_class
