@@ -1,6 +1,12 @@
-// Fixed AWS endpoint restrictions prevent the shared provider E2E fake from
-// testing encoded ARN paths, runtime-only policy, and opaque durable replay.
-// These tests use no credentials or network and inspect native JSON bodies.
+//// Converse requests, built and signed without credentials or network. The
+//// defects: a body that is not the documented Converse shape (turns lost,
+//// merged wrongly or reordered, images, tool results or replayed calls
+//// misencoded, settings dropped or invented, tool schemas rewritten); the
+//// two operations disagreeing; headers duplicated or a signature over other
+//// bytes; a control Converse cannot carry silently dropped; a model id
+//// escaped wrongly; and native replay blocks lost, or sent to a model that
+//// cannot read them. The AWS endpoint policy keeps a fake-provider e2e from
+//// seeing any of this.
 
 import albedo_ext_bedrock/converse_stream
 import albedo_ext_bedrock/converse_wire as wire
@@ -8,8 +14,10 @@ import albedo_ext_bedrock/fast
 import albedo_ext_bedrock/wire as messages
 import albedo_model as types
 import albedo_openai
+import albedo_property
 import aws_sigv4
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -18,6 +26,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
+import qcheck
 
 const endpoint = "https://bedrock-runtime.us-east-1.amazonaws.com"
 
@@ -59,71 +68,6 @@ fn tool() -> types.Tool {
   )
 }
 
-pub fn non_claude_body_has_native_messages_inference_and_system_test() -> Nil {
-  let value =
-    body(
-      types.Request(
-        ..request(),
-        options: types.Options(
-          ..types.defaults,
-          temperature: Some(0.2),
-          top_p: Some(0.9),
-          stop: ["END"],
-        ),
-      ),
-    )
-  assert at(value, ["inferenceConfig", "maxTokens"], decode.int) == 100
-  assert at(value, ["inferenceConfig", "temperature"], decode.float) == 0.2
-  assert at(value, ["inferenceConfig", "topP"], decode.float) == 0.9
-  assert at(
-      value,
-      ["inferenceConfig", "stopSequences"],
-      decode.list(decode.string),
-    )
-    == ["END"]
-  let assert [system] = at(value, ["system"], decode.list(decode.dynamic))
-  assert at(system, ["text"], decode.string) == "be precise"
-  let assert [message] = at(value, ["messages"], decode.list(decode.dynamic))
-  assert at(message, ["role"], decode.string) == "user"
-  let assert [block] = at(message, ["content"], decode.list(decode.dynamic))
-  assert at(block, ["text"], decode.string) == "hello"
-  Nil
-}
-
-pub fn endpoint_and_auth_are_converse_specific_test() -> Nil {
-  let assert Ok(exchange) =
-    wire.encode(
-      messages.Bearer("fixture-token"),
-      endpoint,
-      1_700_000_000,
-      request(),
-    )
-  assert exchange.url
-    == endpoint <> "/model/meta.llama3-3-70b-instruct-v1%3A0/converse-stream"
-  assert list.contains(exchange.headers, #(
-    "authorization",
-    "Bearer fixture-token",
-  ))
-  assert !list.contains(exchange.headers, #("x-api-key", "fixture-token"))
-  assert list.contains(exchange.headers, #(
-    "accept",
-    "application/vnd.amazon.eventstream",
-  ))
-  assert !exchange.require_event_stream
-  let assert Error(types.InvalidRequest(_)) =
-    wire.encode(
-      messages.Bearer("fixture"),
-      "https://bedrock-mantle.us-east-1.amazonaws.com",
-      0,
-      request(),
-    )
-  let assert Error(types.InvalidRequest(_)) =
-    wire.encode(messages.Bearer("bad\nkey"), endpoint, 0, request())
-  let assert Error(types.InvalidRequest(_)) =
-    wire.target("https://bedrock-runtime.us-east-1.amazonaws.com/path")
-  Nil
-}
-
 pub fn model_arns_are_one_encoded_segment_and_synchronous_path_differs_test() -> Nil {
   let arn =
     "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.meta.llama:0"
@@ -140,138 +84,6 @@ pub fn model_arns_are_one_encoded_segment_and_synchronous_path_differs_test() ->
     )
   assert string.ends_with(url, "/converse")
   assert list.contains(headers, #("accept", "application/json"))
-  Nil
-}
-
-pub fn tool_schema_is_unchanged_and_unknown_forced_family_rejected_test() -> Nil {
-  let value = body(types.Request(..request(), tools: [tool()]))
-  let assert [spec] =
-    at(value, ["toolConfig", "tools"], decode.list(decode.dynamic))
-  let assert Ok(original_schema) =
-    json.parse(
-      json.to_string(tool().parameters),
-      decode.dict(decode.string, decode.dynamic),
-    )
-  assert at(
-      spec,
-      ["toolSpec", "inputSchema", "json"],
-      decode.dict(decode.string, decode.dynamic),
-    )
-    == original_schema
-  let assert Error(types.Unsupported(_)) =
-    wire.encode_body(
-      types.Request(
-        ..request(),
-        tools: [tool()],
-        options: types.Options(
-          ..types.defaults,
-          tool_choice: Some(types.AnyTool),
-        ),
-      ),
-    )
-  let nova =
-    body(
-      types.Request(
-        ..request(),
-        model: "amazon.nova-pro-v1:0",
-        tools: [tool()],
-        options: types.Options(
-          ..types.defaults,
-          tool_choice: Some(types.NamedTool("lookup")),
-        ),
-      ),
-    )
-  assert at(nova, ["toolConfig", "toolChoice", "tool", "name"], decode.string)
-    == "lookup"
-  let disabled =
-    body(
-      types.Request(
-        ..request(),
-        tools: [tool()],
-        options: types.Options(
-          ..types.defaults,
-          tool_choice: Some(types.NoTool),
-        ),
-      ),
-    )
-  let assert Error(_) =
-    decode.run(
-      disabled,
-      decode.field("toolConfig", decode.dynamic, decode.success),
-    )
-  Nil
-}
-
-pub fn unsupported_controls_and_invalid_numbers_fail_instead_of_disappearing_test() -> Nil {
-  // An effort is the provider's to map; a model without a verified mapping
-  // takes none.
-  let plain = body(request())
-  assert body(
-      types.Request(
-        ..request(),
-        options: types.Options(..types.defaults, effort: Some(types.High)),
-      ),
-    )
-    == plain
-  let assert Error(types.Unsupported(_)) =
-    wire.encode_body(
-      types.Request(
-        ..request(),
-        options: types.Options(..types.defaults, format: Some(types.JsonObject)),
-      ),
-    )
-  let assert Error(types.Unsupported(_)) =
-    wire.encode_body(
-      types.Request(
-        ..request(),
-        options: types.Options(
-          ..types.defaults,
-          parallel_tool_calls: Some(False),
-        ),
-      ),
-    )
-  let assert Error(types.InvalidRequest(_)) =
-    wire.encode_body(types.Request(..request(), max_output_tokens: Some(-1)))
-  let assert Error(types.InvalidRequest(_)) =
-    wire.encode_body(
-      types.Request(
-        ..request(),
-        options: types.Options(..types.defaults, temperature: Some(1.1)),
-      ),
-    )
-  Nil
-}
-
-pub fn chat_replay_and_two_tool_outputs_keep_every_model_id_test() -> Nil {
-  let assert Ok(item) =
-    json.parse(
-      "{\"role\":\"assistant\",\"content\":\"looking\",\"tool_calls\":[{\"id\":\"provider/id:1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"id\\\":\\\"a\\\"}\"}},{\"id\":\"provider/id:2\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"id\\\":\\\"b\\\"}\"}}]}",
-      types.replay_decoder(types.ChatCompletions),
-    )
-  let value =
-    body(
-      types.Request(..request(), input: [
-        types.User("start"),
-        types.Replay(item),
-        types.ToolOutput("provider/id:1", "A", []),
-        types.ToolOutput("provider/id:2", "B", []),
-      ]),
-    )
-  let assert [_, assistant, results] =
-    at(value, ["messages"], decode.list(decode.dynamic))
-  let assert [text, call_one, call_two] =
-    at(assistant, ["content"], decode.list(decode.dynamic))
-  assert at(text, ["text"], decode.string) == "looking"
-  assert at(call_one, ["toolUse", "toolUseId"], decode.string)
-    == "provider/id:1"
-  assert at(call_two, ["toolUse", "toolUseId"], decode.string)
-    == "provider/id:2"
-  let assert [result_one, result_two] =
-    at(results, ["content"], decode.list(decode.dynamic))
-  assert at(result_one, ["toolResult", "toolUseId"], decode.string)
-    == "provider/id:1"
-  assert at(result_two, ["toolResult", "toolUseId"], decode.string)
-    == "provider/id:2"
   Nil
 }
 
@@ -402,89 +214,6 @@ fn hash(value: String) -> String {
   |> crypto.hash(crypto.Sha256, _)
   |> bit_array.base16_encode
   |> string.lowercase
-}
-
-pub fn bearer_has_one_content_type_and_accept_for_both_operations_test() -> Nil {
-  list.each([True, False], fn(streaming) {
-    let assert Ok(exchange) =
-      wire.encode_for_operation(
-        messages.Bearer("fixture-token"),
-        endpoint,
-        1_700_000_000,
-        request(),
-        streaming,
-      )
-    assert list.length(exchange.headers) == 3
-    assert header(exchange.headers, "content-type") == "application/json"
-    assert header(exchange.headers, "authorization") == "Bearer fixture-token"
-    assert header(exchange.headers, "accept")
-      == case streaming {
-        True -> "application/vnd.amazon.eventstream"
-        False -> "application/json"
-      }
-  })
-}
-
-pub fn top_p_includes_zero_and_one_and_refuses_out_of_range_test() -> Nil {
-  list.each([0.0, 1.0], fn(value) {
-    let encoded =
-      body(
-        types.Request(
-          ..request(),
-          options: types.Options(..types.defaults, top_p: Some(value)),
-        ),
-      )
-    assert at(encoded, ["inferenceConfig", "topP"], decode.float) == value
-  })
-  list.each([-0.1, 1.1], fn(value) {
-    let assert Error(types.InvalidRequest(_)) =
-      wire.encode_body(
-        types.Request(
-          ..request(),
-          options: types.Options(..types.defaults, top_p: Some(value)),
-        ),
-      )
-    Nil
-  })
-}
-
-pub fn strict_is_a_legacy_hint_not_converse_enforcement_and_schema_is_unchanged_test() -> Nil {
-  let tool =
-    types.Tool(
-      ..tool(),
-      strict: True,
-      parameters: json.object([
-        #("type", json.string("object")),
-        #(
-          "properties",
-          json.object([
-            #(
-              "count",
-              json.object([
-                #("type", json.string("integer")),
-                #("minimum", json.int(1)),
-                #("maximum", json.int(10)),
-              ]),
-            ),
-          ]),
-        ),
-        #("required", json.array(["count"], json.string)),
-        #("additionalProperties", json.bool(False)),
-      ]),
-    )
-  let strict = body(types.Request(..request(), tools: [tool]))
-  let hint_disabled =
-    body(types.Request(..request(), tools: [types.Tool(..tool, strict: False)]))
-  assert strict == hint_disabled
-  let assert [spec] =
-    at(strict, ["toolConfig", "tools"], decode.list(decode.dynamic))
-  let assert Ok(original) =
-    json.parse(json.to_string(tool.parameters), decode.dynamic)
-  assert at(spec, ["toolSpec", "inputSchema", "json"], decode.dynamic)
-    == original
-  let assert Error(_) =
-    decode.run(spec, decode.at(["toolSpec", "strict"], decode.dynamic))
-  Nil
 }
 
 pub fn model_ids_reject_dot_segments_spaces_controls_and_length_without_normalizing_test() -> Nil {
@@ -855,4 +584,554 @@ pub fn an_empty_converse_turn_replays_as_no_message_test() -> Nil {
   assert at(user, ["role"], decode.string) == "user"
   assert at(user, ["content"], decode.list(decode.at(["text"], decode.string)))
     == ["hi", "again"]
+}
+
+/// A request Converse cannot carry fails before anything is signed or sent,
+/// instead of losing the control it asked for.
+pub fn requests_converse_cannot_carry_fail_before_signing_test() -> Nil {
+  let options = fn(change: fn(types.Options) -> types.Options) {
+    types.Request(..request(), options: change(types.defaults))
+  }
+  let forced = fn(choice) {
+    types.Request(
+      ..request(),
+      tools: [tool()],
+      options: types.Options(..types.defaults, tool_choice: Some(choice)),
+    )
+  }
+  let invalid = "invalid"
+  let unsupported = "unsupported"
+  use #(auth, base, request, expected) <- list.each([
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, format: Some(types.JsonObject)) }),
+      unsupported,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, parallel_tool_calls: Some(False)) }),
+      unsupported,
+    ),
+    // Forcing a tool is documented only for Claude and Nova.
+    #(messages.Bearer("fixture"), endpoint, forced(types.AnyTool), unsupported),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      forced(types.NamedTool("lookup")),
+      unsupported,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      types.Request(
+        ..forced(types.NamedTool("missing")),
+        model: "amazon.nova-pro-v1:0",
+      ),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, tool_choice: Some(types.AnyTool)) }),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      types.Request(..request(), max_output_tokens: Some(0)),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      types.Request(..request(), max_output_tokens: Some(-1)),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, temperature: Some(1.1)) }),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, temperature: Some(-0.1)) }),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, top_p: Some(1.1)) }),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      options(fn(o) { types.Options(..o, top_p: Some(-0.1)) }),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      types.Request(..request(), tools: [
+        types.Tool(
+          ..tool(),
+          parameters: json.object([#("type", json.string("array"))]),
+        ),
+      ]),
+      invalid,
+    ),
+    #(
+      messages.Bearer("fixture"),
+      endpoint,
+      types.Request(..request(), input: []),
+      invalid,
+    ),
+    #(messages.Bearer("bad\nkey"), endpoint, request(), invalid),
+    #(messages.Bearer(""), endpoint, request(), invalid),
+    // Mantle serves no Converse, and an endpoint is a host, not a path.
+    #(
+      messages.Bearer("fixture"),
+      "https://bedrock-mantle.us-east-1.amazonaws.com",
+      request(),
+      invalid,
+    ),
+    #(messages.Bearer("fixture"), endpoint <> "/path", request(), invalid),
+  ])
+  use streaming <- list.each([True, False])
+  let result = wire.encode_for_operation(auth, base, 0, request, streaming)
+  let kind = case result {
+    Error(types.InvalidRequest(_)) -> invalid
+    Error(types.Unsupported(_)) -> unsupported
+    _ -> string.inspect(result)
+  }
+  assert kind == expected as string.inspect(request)
+}
+
+// ---- generated requests ---------------------------------------------------------
+
+type Call {
+  Call(id: String, name: String, input: String)
+}
+
+/// One input, as the test builds it and the reference projects it.
+type Turn {
+  Said(String)
+  Answered(String)
+  Showed(String, List(#(String, String)))
+  Returned(String, String, List(#(String, String)))
+  Replayed(String, List(Call))
+}
+
+type Generated {
+  Generated(
+    model: String,
+    instructions: option.Option(String),
+    turns: List(Turn),
+    tools: List(#(String, Bool)),
+    temperature: option.Option(Float),
+    top_p: option.Option(Float),
+    stop: List(String),
+    max: option.Option(Int),
+    choice: option.Option(types.ToolChoice),
+  )
+}
+
+/// Any request Converse can carry is sent as the documented Converse shape:
+/// system, messages with same-role turns merged, images and tool results as
+/// their blocks, replayed calls as toolUse, inference settings present only
+/// when set, tools with their schemas unchanged. Both operations send the
+/// same body, to their own path, with one of each header, and SigV4 signs
+/// the body it sends.
+pub fn a_converse_request_body_is_the_documented_projection_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(600)
+  use generated <- albedo_property.run(300, generated())
+  let request = to_request(generated)
+  let #(projected, count) = projection(generated)
+  let assert Ok(expected) =
+    json.parse(json.to_string(projected), decode.dynamic)
+  use streaming <- list.each([True, False])
+  use <- bool.lazy_guard(count == 0, fn() {
+    // Converse needs a message; a history that projects to none is refused.
+    let assert Error(types.InvalidRequest(_)) =
+      wire.encode_for_operation(
+        messages.Bearer("fixture-token"),
+        endpoint,
+        0,
+        request,
+        streaming,
+      )
+    Nil
+  })
+  let assert Ok(exchange) =
+    wire.encode_for_operation(
+      messages.Bearer("fixture-token"),
+      endpoint,
+      0,
+      request,
+      streaming,
+    )
+  let sent = string_tree.to_string(exchange.body)
+  assert json.parse(sent, decode.dynamic) == Ok(expected)
+  assert exchange.url
+    == endpoint
+    <> case generated.model {
+      "amazon.nova-pro-v1:0" -> "/model/amazon.nova-pro-v1%3A0"
+      _ -> "/model/meta.llama3-3-70b-instruct-v1%3A0"
+    }
+    <> case streaming {
+      True -> "/converse-stream"
+      False -> "/converse"
+    }
+  let accept = case streaming {
+    True -> "application/vnd.amazon.eventstream"
+    False -> "application/json"
+  }
+  assert list.sort(exchange.headers, fn(a, b) { string.compare(a.0, b.0) })
+    == [
+      #("accept", accept),
+      #("authorization", "Bearer fixture-token"),
+      #("content-type", "application/json"),
+    ]
+  let assert Ok(signed) =
+    wire.encode_for_operation(
+      messages.SigV4(aws_sigv4.Credentials("AKIATEST", "topsecret", None)),
+      endpoint,
+      1_700_000_000,
+      request,
+      streaming,
+    )
+  assert string_tree.to_string(signed.body) == sent
+  assert header(signed.headers, "x-amz-content-sha256") == hash(sent)
+  assert header(signed.headers, "accept") == accept
+}
+
+fn to_request(generated: Generated) -> types.Request {
+  let image = fn(pair: #(String, String)) {
+    let assert Ok(image) = types.image(pair.0, pair.1, 10, 20, 30)
+    image
+  }
+  types.Request(
+    generated.model,
+    generated.instructions,
+    list.map(generated.turns, fn(turn) {
+      case turn {
+        Said(text) -> types.User(text)
+        Answered(text) -> types.Assistant(text)
+        Showed(text, images) -> types.UserImage(text, list.map(images, image))
+        Returned(id, output, images) ->
+          types.ToolOutput(id, output, list.map(images, image))
+        Replayed(text, calls) -> {
+          let message =
+            json.object([
+              #("role", json.string("assistant")),
+              #("content", json.string(text)),
+              #(
+                "tool_calls",
+                json.array(calls, fn(call) {
+                  json.object([
+                    #("id", json.string(call.id)),
+                    #("type", json.string("function")),
+                    #(
+                      "function",
+                      json.object([
+                        #("name", json.string(call.name)),
+                        #("arguments", json.string(call.input)),
+                      ]),
+                    ),
+                  ])
+                }),
+              ),
+            ])
+          let assert Ok(item) =
+            json.parse(
+              json.to_string(message),
+              types.replay_decoder(types.ChatCompletions),
+            )
+          types.Replay(item)
+        }
+      }
+    }),
+    list.map(generated.tools, fn(tool) {
+      types.Tool(tool.0, "Use " <> tool.0, schema(tool.0), tool.1)
+    }),
+    generated.max,
+    types.Options(
+      ..types.defaults,
+      temperature: generated.temperature,
+      top_p: generated.top_p,
+      stop: generated.stop,
+      tool_choice: generated.choice,
+    ),
+  )
+}
+
+fn schema(name: String) -> json.Json {
+  json.object([
+    #("type", json.string("object")),
+    #(
+      "properties",
+      json.object([
+        #(
+          name,
+          json.object([
+            #("type", json.string("integer")),
+            #("minimum", json.int(1)),
+          ]),
+        ),
+      ]),
+    ),
+    #("required", json.array([name], json.string)),
+    #("additionalProperties", json.bool(False)),
+  ])
+}
+
+/// The Converse request body, from the Converse API reference: Message,
+/// ContentBlock, ToolResultBlock, ImageBlock, InferenceConfiguration and
+/// ToolConfiguration. Roles alternate, so neighbouring turns of one role
+/// share a message.
+fn projection(generated: Generated) -> #(json.Json, Int) {
+  let text = fn(text) { json.object([#("text", json.string(text))]) }
+  let image = fn(pair: #(String, String)) {
+    json.object([
+      #(
+        "image",
+        json.object([
+          #("format", json.string(string.drop_start(pair.0, 6))),
+          #("source", json.object([#("bytes", json.string(pair.1))])),
+        ]),
+      ),
+    ])
+  }
+  let unless_empty = fn(value, block) {
+    case value {
+      "" -> []
+      _ -> [block]
+    }
+  }
+  let messages =
+    list.fold(generated.turns, [], fn(messages, turn) {
+      let #(role, blocks) = case turn {
+        Said(said) -> #("user", [text(said)])
+        Answered(said) -> #("assistant", [text(said)])
+        Showed(said, images) -> #(
+          "user",
+          list.append(unless_empty(said, text(said)), list.map(images, image)),
+        )
+        Returned(id, output, images) -> #("user", [
+          json.object([
+            #(
+              "toolResult",
+              json.object([
+                #("toolUseId", json.string(id)),
+                #(
+                  "content",
+                  json.preprocessed_array([
+                    text(output),
+                    ..list.map(images, image)
+                  ]),
+                ),
+              ]),
+            ),
+          ]),
+        ])
+        Replayed(said, calls) -> #(
+          "assistant",
+          list.append(
+            unless_empty(said, text(said)),
+            list.map(calls, fn(call) {
+              let assert Ok(input) = json.parse(call.input, decode.dynamic)
+              json.object([
+                #(
+                  "toolUse",
+                  json.object([
+                    #("toolUseId", json.string(call.id)),
+                    #("name", json.string(call.name)),
+                    #("input", types.encode_value(input)),
+                  ]),
+                ),
+              ])
+            }),
+          ),
+        )
+      }
+      case blocks, messages {
+        [], _ -> messages
+        _, [#(last, previous), ..rest] if last == role -> [
+          #(role, list.append(previous, blocks)),
+          ..rest
+        ]
+        _, _ -> [#(role, blocks), ..messages]
+      }
+    })
+    |> list.reverse
+  let inference =
+    list.flatten([
+      present("maxTokens", generated.max, json.int),
+      present("temperature", generated.temperature, json.float),
+      present("topP", generated.top_p, json.float),
+      case generated.stop {
+        [] -> []
+        stops -> [#("stopSequences", json.array(stops, json.string))]
+      },
+    ])
+  let tools = case generated.tools, generated.choice {
+    [], _ | _, Some(types.NoTool) -> []
+    tools, choice -> [
+      #(
+        "toolConfig",
+        json.object([
+          #(
+            "tools",
+            json.array(tools, fn(tool) {
+              json.object([
+                #(
+                  "toolSpec",
+                  json.object([
+                    #("name", json.string(tool.0)),
+                    #("description", json.string("Use " <> tool.0)),
+                    #("inputSchema", json.object([#("json", schema(tool.0))])),
+                  ]),
+                ),
+              ])
+            }),
+          ),
+          ..case choice {
+            Some(types.AutoTool) -> [
+              #("toolChoice", json.object([#("auto", json.object([]))])),
+            ]
+            Some(types.AnyTool) -> [
+              #("toolChoice", json.object([#("any", json.object([]))])),
+            ]
+            Some(types.NamedTool(name)) -> [
+              #(
+                "toolChoice",
+                json.object([
+                  #("tool", json.object([#("name", json.string(name))])),
+                ]),
+              ),
+            ]
+            _ -> []
+          }
+        ]),
+      ),
+    ]
+  }
+  let body =
+    json.object(
+      list.flatten([
+        case generated.instructions {
+          Some("") | None -> []
+          Some(system) -> [#("system", json.preprocessed_array([text(system)]))]
+        },
+        [
+          #(
+            "messages",
+            json.array(messages, fn(message) {
+              json.object([
+                #("role", json.string(message.0)),
+                #("content", json.preprocessed_array(message.1)),
+              ])
+            }),
+          ),
+          #("inferenceConfig", json.object(inference)),
+        ],
+        tools,
+      ]),
+    )
+  #(body, list.length(messages))
+}
+
+fn present(
+  name: String,
+  value: option.Option(a),
+  encode: fn(a) -> json.Json,
+) -> List(#(String, json.Json)) {
+  case value {
+    Some(value) -> [#(name, encode(value))]
+    None -> []
+  }
+}
+
+fn generated() -> qcheck.Generator(Generated) {
+  let words = pick(["hello", "é", "日本 ", "line\nbreak", "\"quoted\""])
+  let maybe_words = pick(["", "look", "日本"])
+  let images =
+    qcheck.generic_list(
+      pick([
+        #("image/png", "iVBORw0KGgo="),
+        #("image/jpeg", "/9j/4AAQ"),
+        #("image/webp", "UklGRg=="),
+      ]),
+      qcheck.bounded_int(0, 2),
+    )
+  let id = pick(["c1", "c2", "provider/id:1"])
+  let call =
+    qcheck.map3(
+      id,
+      pick(["lookup", "python"]),
+      pick(["{}", "{\"id\":\"a\"}", "{\"n\":[1,2.5,null]}"]),
+      Call,
+    )
+  let turn =
+    qcheck.from_generators(qcheck.map(words, Said), [
+      qcheck.map(words, Answered),
+      qcheck.map2(maybe_words, images, Showed),
+      qcheck.map3(id, words, images, Returned),
+      qcheck.map2(
+        maybe_words,
+        qcheck.generic_list(call, qcheck.bounded_int(0, 2)),
+        Replayed,
+      ),
+    ])
+  use model <- qcheck.bind(
+    pick(["meta.llama3-3-70b-instruct-v1:0", "amazon.nova-pro-v1:0"]),
+  )
+  use instructions <- qcheck.bind(
+    qcheck.option_from(pick(["", "be precise", "précis"])),
+  )
+  use turns <- qcheck.bind(qcheck.generic_list(turn, qcheck.bounded_int(1, 5)))
+  use tools <- qcheck.bind(
+    pick([[], [#("lookup", False)], [#("lookup", True), #("python", False)]]),
+  )
+  use #(temperature, top_p) <- qcheck.bind(qcheck.tuple2(
+    qcheck.option_from(pick([0.0, 0.5, 1.0])),
+    qcheck.option_from(pick([0.0, 0.9, 1.0])),
+  ))
+  use #(stop, max) <- qcheck.bind(qcheck.tuple2(
+    pick([[], ["END"], ["a", "b"]]),
+    qcheck.option_from(qcheck.bounded_int(1, 4096)),
+  ))
+  // Forcing a tool is documented only for Claude and Nova.
+  let choices = case tools, model {
+    [], _ -> [None, Some(types.AutoTool), Some(types.NoTool)]
+    _, "amazon.nova-pro-v1:0" -> [
+      None,
+      Some(types.AutoTool),
+      Some(types.NoTool),
+      Some(types.AnyTool),
+      Some(types.NamedTool("lookup")),
+    ]
+    _, _ -> [None, Some(types.AutoTool), Some(types.NoTool)]
+  }
+  use choice <- qcheck.map(pick(choices))
+  Generated(
+    model,
+    instructions,
+    turns,
+    tools,
+    temperature,
+    top_p,
+    stop,
+    max,
+    choice,
+  )
+}
+
+fn pick(values: List(a)) -> qcheck.Generator(a) {
+  let assert [first, ..rest] = values
+  qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }
