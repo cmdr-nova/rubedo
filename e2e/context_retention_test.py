@@ -78,6 +78,15 @@ class ContextRetentionTest(unittest.TestCase):
                     return json.load(response)
 
             self.assertEqual(read(route)["state"], "ready")
+            # A model change at rest projects the transcript for the new
+            # model, which loads it into the actor; turns alone leave it
+            # unloaded, and an eviction would then have nothing to drop.
+            # Changing back keeps it loaded and lets the session rebuild its
+            # last request, which the inspection after eviction reads.
+            model = read(f"/sessions/{session}/configuration")["model"]
+            app.patch_session(session, {"model": "second"})
+            app.patch_session(session, {"model": model})
+            self.assertEqual(read(route)["state"], "ready")
             inspection = Inspection(
                 app,
                 ROOT / "e2e/albedo_context_retention_probe.erl",
@@ -88,6 +97,12 @@ class ContextRetentionTest(unittest.TestCase):
             artifact = os.environ.get("ALBEDO_INSPECTOR_ARTIFACT")
             if artifact:
                 Path(artifact).write_text(json.dumps(measured, indent=2) + "\n")
+            # The actor held the transcript, replay included, before it was
+            # evicted; otherwise the checks below would hold vacuously.
+            self.assertTrue(measured["evicted"])
+            self.assertGreaterEqual(
+                measured["replay_backing_before_bytes"], len(payload)
+            )
             self.assertTrue(measured["history_unloaded"])
             self.assertFalse(measured["replay_reachable"])
             self.assertLess(measured["actor_binary_bytes"], len(payload))
