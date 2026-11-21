@@ -25,6 +25,7 @@ func TestStartupHelperProcess(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	enterHelperGate()
 	go exitWithOwner()
 	if scale, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_SCALE")); err == nil {
 		startupScale = time.Duration(scale)
@@ -176,6 +177,7 @@ func startupHelper(t *testing.T, mode string) string {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable wrapper requires Unix")
 	}
+	openHelperGate(t)
 	home := t.TempDir()
 	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	executable, err := os.Executable()
@@ -190,15 +192,6 @@ func startupHelper(t *testing.T, mode string) string {
 	t.Setenv("ALBEDO_DAEMON", wrapper)
 	t.Setenv("ALBEDO_STARTUP_TEST_HELPER", mode)
 	t.Setenv("ALBEDO_STARTUP_TEST_OWNER", strconv.Itoa(os.Getpid()))
-	t.Cleanup(func() {
-		data, err := os.ReadFile(filepath.Join(home, "helper.pid"))
-		if err == nil {
-			pid, _ := strconv.Atoi(string(data))
-			if process, err := os.FindProcess(pid); err == nil {
-				_ = process.Kill()
-			}
-		}
-	})
 	return home
 }
 
