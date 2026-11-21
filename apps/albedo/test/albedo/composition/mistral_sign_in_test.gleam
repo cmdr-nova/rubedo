@@ -1,12 +1,25 @@
 //// Mistral URL and PKCE invariants, plus scripted protocol transitions.
 //// Queued input wakes make failure sequences deterministic without timer races.
 
+import albedo/support/http_request
+import albedo/support/scratch
+import albedo/support/tcp
+import albedo/support/uuid
+import albedo_clock
 import albedo_ext_mistral/sign_in
+import albedo_protect
+import albedo_sdk/auth_accounts
+import albedo_sdk/oauth
+import albedo_sdk/oauth_flows
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 
 const console = "https://console.mistral.ai"
 
@@ -65,27 +78,172 @@ pub fn a_minted_key_is_stored_as_a_labelled_key_account_test() -> Nil {
 @external(erlang, "erlang", "byte_size")
 fn string_length(text: String) -> Int
 
-type Server
+/// A loopback stand-in for Mistral's console: answers the sign-in start
+/// with fixed urls, the status poll from a script, and the exchange with a
+/// key, recording every request it was sent.
+type Server {
+  Server(queries: Subject(Subject(List(Request))))
+}
 
+/// A request's method, path and body.
 type Request =
   #(String, String, String)
 
-@external(erlang, "albedo_mistral_sign_in_test_support", "with_server")
+type Console {
+  Console(base: String, poll_origin: String, expires_at: String)
+}
+
+/// Runs `body` with a console's base url. `expires_at` is the start
+/// response's `expires_at`. `origin` replaces the console origin in the
+/// returned poll url when it is not empty. `polls` are `#(status, body)`
+/// answered in order, then pending. The console ends, and inputs left
+/// queued are dropped, however `body` ends.
 fn with_server(
-  expires: String,
+  expires_at: String,
   polls: List(#(Int, String)),
   origin: String,
   body: fn(String, Server) -> a,
-) -> a
+) -> a {
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Binary,
+      tcp.Ip(tcp.loopback),
+      tcp.Active(False),
+      tcp.Reuseaddr(True),
+      tcp.Packet(tcp.HttpBin),
+    ])
+  let base = "http://127.0.0.1:" <> int.to_string(tcp.port(listener))
+  let console =
+    Console(
+      base,
+      case origin {
+        "" -> base
+        other -> other
+      },
+      expires_at,
+    )
+  let ready = process.new_subject()
+  let server =
+    process.spawn_unlinked(fn() {
+      let queries = process.new_subject()
+      process.send(ready, queries)
+      serve(listener, console, polls, [], queries)
+    })
+  let monitor = process.monitor(server)
+  use <- albedo_protect.finally(after: fn() {
+    process.kill(server)
+    let _ =
+      process.new_selector()
+      |> process.select_specific_monitor(monitor, fn(_) { Nil })
+      |> process.selector_receive_forever
+    tcp.close(listener)
+    flush_inputs()
+  })
+  let assert Ok(queries) = process.receive(ready, 10_000)
+  body(base, Server(queries))
+}
 
-@external(erlang, "albedo_mistral_sign_in_test_support", "requests")
-fn requests(server: Server) -> List(Request)
+fn serve(
+  listener: tcp.Socket,
+  console: Console,
+  polls: List(#(Int, String)),
+  seen: List(Request),
+  queries: Subject(Subject(List(Request))),
+) -> Nil {
+  case process.receive(queries, 0) {
+    Ok(reply) -> {
+      process.send(reply, list.reverse(seen))
+      serve(listener, console, polls, seen, queries)
+    }
+    Error(Nil) ->
+      case tcp.accept_within(listener, 100) {
+        Ok(socket) -> {
+          let assert Ok(request) = http_request.read(socket, 10_000)
+          let #(status, reply, rest) =
+            answer(request.method, request.path, console, polls)
+          let _ =
+            tcp.send(
+              socket,
+              http_request.response(
+                status,
+                [#("content-type", "application/json")],
+                bit_array.from_string(reply),
+              ),
+            )
+          tcp.close(socket)
+          let seen = [
+            #(request.method, request.path, http_request.text(request)),
+            ..seen
+          ]
+          serve(listener, console, rest, seen, queries)
+        }
+        Error(_) -> serve(listener, console, polls, seen, queries)
+      }
+  }
+}
 
-@external(erlang, "albedo_mistral_sign_in_test_support", "queue_inputs")
-fn queue_inputs(count: Int) -> Nil
+fn answer(
+  method: String,
+  path: String,
+  console: Console,
+  polls: List(#(Int, String)),
+) -> #(Int, String, List(#(Int, String))) {
+  case method, path, polls {
+    "POST", "/api/vibe/sign-in", _ -> {
+      let started =
+        json.object([
+          #("process_id", json.string("p1")),
+          #("sign_in_url", json.string(console.base <> "/vibe/x")),
+          #("poll_url", json.string(console.poll_origin <> "/api/vibe/poll/p1")),
+          #("expires_at", json.string(console.expires_at)),
+        ])
+      #(200, json.to_string(started), polls)
+    }
+    "GET", "/api/vibe/poll/p1", [#(status, body), ..rest] -> #(
+      status,
+      body,
+      rest,
+    )
+    "GET", "/api/vibe/poll/p1", [] -> #(200, "{\"status\":\"pending\"}", [])
+    "POST", "/api/vibe/sign-in/p1/exchange", _ -> #(
+      200,
+      "{\"api_key\":\"sk-mistral-123456\"}",
+      polls,
+    )
+    _, _, _ -> #(404, "{}", polls)
+  }
+}
 
-@external(erlang, "albedo_mistral_sign_in_test_support", "expires_in")
-fn expires_in(seconds: Int) -> String
+/// The requests `server` has answered, oldest first.
+fn requests(server: Server) -> List(Request) {
+  let reply = process.new_subject()
+  process.send(server.queries, reply)
+  let assert Ok(seen) = process.receive(reply, 10_000)
+  seen
+}
+
+/// Queues `count` empty inputs for the calling process's sign-in.
+fn queue_inputs(count: Int) -> Nil {
+  list.each(list.repeat(Nil, count), fn(_) {
+    oauth.send_input(process.self(), "")
+  })
+}
+
+fn flush_inputs() -> Nil {
+  case
+    process.new_selector()
+    |> oauth.select_input(fn(_) { Nil })
+    |> process.selector_receive(0)
+  {
+    Ok(Nil) -> flush_inputs()
+    Error(Nil) -> Nil
+  }
+}
+
+/// An RFC 3339 time `seconds` from now.
+fn expires_in(seconds: Int) -> String {
+  albedo_clock.utc_iso(albedo_clock.system_ms() + seconds * 1000)
+}
 
 const failure = #(500, "{\"error\":\"busy\"}")
 
@@ -193,6 +351,66 @@ pub fn terminal_and_malformed_statuses_never_exchange_test() -> Nil {
   })
 }
 
-// Cancellation must terminate the real OAuth completion worker before polling.
-@external(erlang, "albedo_mistral_sign_in_test_support", "cancellation")
-pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil
+// Cancellation must terminate the real OAuth completion worker before
+// polling. The test synchronizes at the worker's progress callback, then
+// cancels through the actual OAuth owner; monitoring proves the worker's
+// death without a sleep.
+pub fn cancellation_stops_the_poll_worker_without_saving_a_key_test() -> Nil {
+  use base, server <- with_server(expires_in(600), [], "")
+  let #(root, _, home) = scratch.fixture()
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(root) })
+  let waiting = process.new_subject()
+  let start = fn() {
+    let assert Ok(#(url, instructions, complete)) =
+      sign_in.device_start_at(base)
+    Ok(
+      #(url, instructions, fn(progress) {
+        complete(fn(text) {
+          process.send(waiting, process.self())
+          progress(text)
+        })
+      }),
+    )
+  }
+  let login =
+    oauth.Login(
+      "mistral",
+      "Mistral",
+      "",
+      oauth.Model,
+      "mistral",
+      oauth.Device(start),
+      fn(_) { Error("unused") },
+      fn(_, _, _) { Error("unused") },
+      fn(_) { oauth.Account("key", "key", "", False, None, None, False, None) },
+      None,
+    )
+  let id = uuid.v7()
+  let assert Ok(flows) = oauth_flows.start()
+  let assert Ok(_) =
+    oauth_flows.start_identified(
+      flows,
+      home,
+      id,
+      "mistral",
+      Some(login),
+      None,
+      "{}",
+      fn() { None },
+    )
+  let assert Ok(worker) = process.receive(waiting, 10_000)
+    as "the worker never waited for a poll"
+  let monitor = process.monitor(worker)
+  let assert Ok(cancelled) =
+    oauth_flows.cancel_identified(flows, home, id, [login])
+  assert json.parse(cancelled, decode.at(["state"], decode.string))
+    == Ok("cancelled")
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(10_000)
+    as "the worker survived the cancel"
+  assert auth_accounts.accounts(home, login) == []
+  let assert [#("POST", "/api/vibe/sign-in", _)] = requests(server)
+  Nil
+}

@@ -9,12 +9,26 @@
 //// The resolve/stream regression also sends another model on the same upstream,
 //// which a UI model switch that resolves a fresh upstream would miss.
 
+import albedo/storage/core_store
+import albedo/support/http_request
+import albedo/support/scratch
+import albedo/support/tcp
 import albedo_ext_opencode_zen/client
+import albedo_ext_opencode_zen/extension
 import albedo_ext_opencode_zen/wire
 import albedo_model as types
+import albedo_openai
+import albedo_protect
+import albedo_sdk/extension as harness
+import albedo_sdk/key_environment
+import albedo_sdk/store
+import gleam/dict
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleeunit/should
 
 fn tool_names(request: types.Request) -> List(String) {
@@ -94,9 +108,130 @@ pub fn zen_free_lane_request_without_tools_becomes_an_agent_request_test() -> Ni
   tool_names(shaped) |> should.equal(["bash", "glob", "grep", "read"])
 }
 
+// A UI switch resolves a new upstream; this fixture exercises a retained one.
+// Only the HTTP boundary is fake. Resolution and streaming are production code.
 pub fn zen_reused_upstream_selects_the_lane_for_each_sent_model_test() -> Nil {
-  reused_upstream_lanes() |> should.be_true
+  let home = scratch.directory("zen-lanes-")
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Binary,
+      tcp.Active(False),
+      tcp.Packet(tcp.HttpBin),
+      tcp.Ip(tcp.loopback),
+    ])
+  let url = "http://127.0.0.1:" <> int.to_string(tcp.port(listener)) <> "/v1"
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let requests = process.new_subject()
+  let server = process.spawn_unlinked(fn() { serve(listener, requests) })
+  use <- albedo_protect.finally(after: fn() {
+    store.close(ledger)
+    process.kill(server)
+    tcp.close(listener)
+    scratch.cleanup(home)
+  })
+  // Whitespace is an explicitly credential-less profile, independent of
+  // any OPENCODE_* key in the test runner's environment.
+  let profile = fn(key) {
+    json.object([
+      #("extension", json.string("opencode-zen")),
+      #("baseUrl", json.string(url)),
+      #("apiKey", json.string(key)),
+    ])
+  }
+  let _ =
+    scratch.write(
+      home,
+      "config.json",
+      json.to_string(
+        json.object([
+          #(
+            "providers",
+            json.object([
+              #("keyed", profile("fixture-paid-key")),
+              #("keyless", profile(" ")),
+            ]),
+          ),
+        ]),
+      ),
+    )
+  let paid = #("paid-fixture", "fixture-paid-key", [])
+  let free = #("fixture-free", "public", zen_tools)
+  let keyless_paid = #("paid-fixture", "public", zen_tools)
+  list.each(
+    [
+      #("keyed", "fixture-free", [paid, free]),
+      #("keyed", "paid-fixture", [free, paid]),
+      #("keyless", "fixture-free", [keyless_paid, free]),
+      #("keyless", "paid-fixture", [free, keyless_paid]),
+    ],
+    fn(lane) {
+      let #(profile, resolved, sends) = lane
+      let assert Ok(upstream) =
+        harness.upstream(
+          [extension.extension()],
+          harness.ModelContext(
+            home,
+            "zen-lanes-session",
+            profile,
+            "opencode-zen",
+            resolved,
+            types.ChatCompletions,
+            None,
+            False,
+            None,
+            key_environment.empty(),
+            harness.unscoped(ledger),
+          ),
+        )
+      list.each(sends, fn(send) {
+        let #(model, key, tools) = send
+        let request =
+          types.Request(
+            ..albedo_openai.request(model, [types.User("hello")]),
+            max_output_tokens: Some(1024),
+          )
+        let assert Ok(_) = upstream.stream(request, fn(_) { types.Continue })
+        let assert Ok(sent) = process.receive(requests, 10_000)
+          as "zen request not received"
+        assert dict.get(sent.headers, "authorization") == Ok("Bearer " <> key)
+        let assert Ok(#(sent_model, names)) =
+          json.parse(http_request.text(sent), {
+            use model <- decode.field("model", decode.string)
+            use names <- decode.optional_field(
+              "tools",
+              [],
+              decode.list(decode.at(["function", "name"], decode.string)),
+            )
+            decode.success(#(model, names))
+          })
+        assert sent_model == model
+        assert names == tools
+      })
+    },
+  )
 }
 
-@external(erlang, "albedo_opencode_zen_test_support", "reused_upstream_lanes")
-fn reused_upstream_lanes() -> Bool
+const zen_tools = ["bash", "glob", "grep", "read"]
+
+/// Reports each request to `requests` and answers it with a one-word
+/// completion stream.
+fn serve(listener: tcp.Socket, requests: Subject(http_request.Request)) -> Nil {
+  let assert Ok(socket) = tcp.accept(listener)
+  albedo_protect.finally(
+    run: fn() {
+      let assert Ok(request) = http_request.read(socket, 10_000)
+      assert request.method == "POST"
+      process.send(requests, request)
+      let _ =
+        tcp.send(
+          socket,
+          http_request.response(200, [#("content-type", "text/event-stream")], <<
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+          >>),
+        )
+      Nil
+    },
+    after: fn() { tcp.close(socket) },
+  )
+  serve(listener, requests)
+}
