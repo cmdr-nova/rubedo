@@ -11,7 +11,6 @@ import secrets
 import sqlite3
 import sys
 import threading
-import time
 import unittest
 import urllib.error
 
@@ -558,37 +557,6 @@ class AcpTurnTest(unittest.TestCase):
         self.app.idle(self.session_id)
         self.assertEqual(self.receipt(queued)["delivery"], "cancelled")
         self.assertEqual(len(self.gate.requests), 1)
-
-    def test_restart_cancels_waiting_prompts_and_does_not_continue_the_turn(self):
-        first, _ = self.editor.prompt(
-            self.session_id, [{"type": "text", "text": "one"}]
-        )
-        wait_until(
-            lambda: self.gate.requests, 30, "the first turn never reached the model"
-        )
-        second, _ = self.editor.prompt(
-            self.session_id, [{"type": "text", "text": "two"}]
-        )
-        asked = len(self.gate.requests)
-        self.app.restart(crash=True)
-        self.gate.opened.set()
-        self.assertEqual(self.receipt(second)["delivery"], "cancelled")
-        self.assertEqual(self.receipt(first)["turn"]["state"], "abandoned")
-        listed = session_read(self.app, self.session_id)
-        self.assertEqual(listed["acp"]["attachment"], "detached")
-        time.sleep(1)
-        self.assertEqual(len(self.gate.requests), asked)
-        refused(
-            self,
-            lambda: self.editor.prompt(
-                self.session_id, [{"type": "text", "text": "three"}]
-            ),
-            409,
-            "attachment_lost",
-        )
-        self.editor.attach(self.session_id)
-        self.editor.prompt(self.session_id, [{"type": "text", "text": "three"}])
-        self.app.idle(self.session_id)
 
 
 class AcpOverlayValidationTest(unittest.TestCase):

@@ -34,6 +34,7 @@ from harness import (
     latest_user,
     mcp_call,
     mcp_operations,
+    operation_id,
     python,
     release_fifo,
     stored_with,
@@ -417,41 +418,6 @@ class AcpCreationTests(AcpSessionCase):
             self.assertEqual(marker in submitted, active, message)
             if message.startswith(f"/{slash}\n"):
                 self.assertIn("check the prefix", submitted)
-
-    def test_first_prompt_invalidates_newly_loaded_skill_commands(self) -> None:
-        skill = self.workspace / ".agents" / "skills" / "discovery-skill" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        skill.write_text(
-            "---\nname: discovery-skill\ndescription: Original description\n---\nReview.\n"
-        )
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        client.wait_for(
-            lambda: any(
-                command["description"] == "Original description"
-                for update in chunks(
-                    client.updates(session), "available_commands_update"
-                )
-                for command in update["availableCommands"]
-            )
-        )
-        skill.write_text(
-            "---\nname: discovery-skill\ndescription: Updated description\n---\nReview.\n"
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("start a turn"))),
-            "end_turn",
-        )
-        client.wait_for(
-            lambda: any(
-                command["description"] == "Updated description"
-                for update in chunks(
-                    client.updates(session), "available_commands_update"
-                )
-                for command in update["availableCommands"]
-            )
-        )
 
     def test_mixed_editor_servers_survive_reopen(self):
         configured = {
@@ -1053,6 +1019,8 @@ class AcpAttachmentTests(AcpSessionCase):
 
 @exclusive_class
 class AcpResourceTests(AcpSessionCase):
+    """J6: the skill catalog, title and plan an attachment reports."""
+
     def attach(self, client, method, session=None, cwd=None):
         params = {"cwd": str(cwd or self.workspace), "mcpServers": []}
         if session:
@@ -1073,113 +1041,14 @@ class AcpResourceTests(AcpSessionCase):
     def snapshots(self, client, session, kind, field):
         return [update[field] for update in chunks(client.updates(session), kind)]
 
-    def test_catalog_refreshes_added_edited_and_removed_skill_for_one_attachment(self):
-        proxy = DaemonProxy(self.daemon, capture_attachment=True)
-        self.addCleanup(proxy.close)
-        client = self.connect(proxy.env)
-        self.initialize(client)
-        session = self.attach(client, "session/new")
-        other_cwd = self.workspace / "other"
-        other_cwd.mkdir()
-        other = self.attach(client, "session/new", cwd=other_cwd)
-
-        def commands(session_id):
-            return self.snapshots(
-                client, session_id, "available_commands_update", "availableCommands"
-            )
-
-        baseline = client.wait_for(lambda: commands(session))[0]
-        other_baseline = client.wait_for(lambda: commands(other))[0]
-        skill = self.workspace / ".agents" / "skills" / "live-skill" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        strategy = "rolling"
-        headers = {"Albedo-Attachment-Token": proxy.attachments[f"/sessions/{session}"]}
-
-        def recompose():
-            # A named compaction strategy reapplies the session composition.
-            self.app.compact(session, {"strategy": strategy}, headers=headers)
-
-        for description in ("First description", "Edited description"):
-            skill.write_text(
-                f"---\nname: live-skill\ndescription: {description}\n---\nReview this workspace.\n"
-            )
-            recompose()
-            client.wait_for(
-                lambda: any(
-                    command["name"] == "live-skill"
-                    and command["description"] == description
-                    for command in commands(session)[-1]
-                )
-            )
-        recompose()
-        skill.unlink()
-        recompose()
-        client.wait_for(lambda: commands(session)[-1] == baseline)
-        self.assertEqual(
-            [
-                [
-                    command["description"]
-                    for command in update
-                    if command["name"] == "live-skill"
-                ]
-                for update in commands(session)
-            ],
-            [[], ["First description"], ["Edited description"], []],
-        )
-        self.assertEqual(commands(other), [other_baseline])
-
-    def test_title_updates_while_idle_and_load_uses_current_title(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.attach(client, "session/new")
-        other = self.attach(client, "session/new")
-
-        def titles(client, session):
-            return self.snapshots(client, session, "session_info_update", "title")
-
-        untitled = self.snapshot(session)["name"]
-        self.assertEqual(client.wait_for(lambda: titles(client, session)), [untitled])
-        self.assertEqual(client.wait_for(lambda: titles(client, other)), [untitled])
-        for title in ("First title", "First title", None, "Saved title"):
-            self.app.patch_session(session, {"name": title})
-            client.wait_for(
-                lambda: (
-                    titles(client, session)[-1]
-                    == (title if title is not None else untitled)
-                )
-            )
-        self.assertEqual(
-            titles(client, session), [untitled, "First title", untitled, "Saved title"]
-        )
-        self.assertEqual(titles(client, other), [untitled])
-
-        self.result(client.request("session/close", {"sessionId": session}))
-        self.app.patch_session(session, {"name": "Changed before resume"})
-        resumed = self.connect()
-        self.initialize(resumed)
-        self.attach(resumed, "session/resume", session)
-        self.assertEqual(
-            resumed.wait_for(lambda: titles(resumed, session)),
-            ["Changed before resume"],
-        )
-        self.result(resumed.request("session/close", {"sessionId": session}))
-
-        self.app.patch_session(session, {"name": "Changed before load"})
-        loaded = self.connect()
-        self.initialize(loaded)
-        self.attach(loaded, "session/load", session)
-        self.assertEqual(
-            loaded.wait_for(lambda: titles(loaded, session)),
-            ["Changed before load"],
-        )
-        self.app.patch_session(session, {"name": "Changed after load"})
-        loaded.wait_for(lambda: titles(loaded, session)[-1] == "Changed after load")
-        self.assertEqual(
-            titles(client, session), [untitled, "First title", untitled, "Saved title"]
-        )
-
     @exclusive
-    def test_checklist_plan_comes_from_committed_rows_and_loads_as_one_snapshot(self):
+    def test_catalog_title_and_plan_follow_their_resources(self):
+        """J6: a session-stream invalidation reaches the adapter, which rereads
+        the skill catalog, the title or the checklist plan of that attachment
+        only. Skills follow a recomposition (added, edited, removed) and a
+        session's first prompt; the title follows changes while idle; the plan
+        follows committed checklist rows. A resume or load starts from the
+        current title and plan, with no snapshot in its response."""
         route = "/settings/extensions"
         with self.app.api(route) as response:
             etag = response.headers["ETag"]
@@ -1189,14 +1058,102 @@ class AcpResourceTests(AcpSessionCase):
             method="PATCH",
             headers={"If-Match": etag},
         ).close()
-        client = self.connect()
+        proxy = DaemonProxy(self.daemon, capture_attachment=True)
+        self.addCleanup(proxy.close)
+        client = self.connect(proxy.env)
         self.initialize(client)
         session = self.attach(client, "session/new")
-        other = self.attach(client, "session/new")
+        # A session in another workspace sees none of these changes.
+        other_cwd = self.workspace / "other"
+        other_cwd.mkdir()
+        other = self.attach(client, "session/new", cwd=other_cwd)
+        # A session whose skill changes before its first prompt.
+        fresh_cwd = self.workspace / "fresh"
+        fresh_skill = fresh_cwd / ".agents" / "skills" / "discovery-skill" / "SKILL.md"
+        fresh_skill.parent.mkdir(parents=True)
+
+        def write_skill(path, name, description):
+            path.write_text(
+                f"---\nname: {name}\ndescription: {description}\n---\nReview.\n"
+            )
+
+        write_skill(fresh_skill, "discovery-skill", "Original description")
+        fresh = self.attach(client, "session/new", cwd=fresh_cwd)
+
+        def commands(session_id):
+            return self.snapshots(
+                client, session_id, "available_commands_update", "availableCommands"
+            )
+
+        def titles(client, session):
+            return self.snapshots(client, session, "session_info_update", "title")
 
         def plans(client, session):
             return self.snapshots(client, session, "plan", "entries")
 
+        def described(session_id, name):
+            return [
+                [
+                    command["description"]
+                    for command in update
+                    if command["name"] == name
+                ]
+                for update in commands(session_id)
+            ]
+
+        baseline = client.wait_for(lambda: commands(session))[0]
+        other_baseline = client.wait_for(lambda: commands(other))[0]
+
+        # Skills: a named compaction strategy reapplies the composition.
+        skill = self.workspace / ".agents" / "skills" / "live-skill" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        headers = {"Albedo-Attachment-Token": proxy.attachments[f"/sessions/{session}"]}
+
+        def recompose():
+            self.app.compact(session, {"strategy": "rolling"}, headers=headers)
+
+        for description in ("First description", "Edited description"):
+            write_skill(skill, "live-skill", description)
+            recompose()
+            client.wait_for(
+                lambda: described(session, "live-skill")[-1] == [description]
+            )
+        recompose()
+        skill.unlink()
+        recompose()
+        client.wait_for(lambda: commands(session)[-1] == baseline)
+        self.assertEqual(
+            described(session, "live-skill"),
+            [[], ["First description"], ["Edited description"], []],
+        )
+        client.wait_for(
+            lambda: described(fresh, "discovery-skill") == [["Original description"]]
+        )
+        write_skill(fresh_skill, "discovery-skill", "Updated description")
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, fresh, text_block("start a turn"))),
+            "end_turn",
+        )
+        client.wait_for(
+            lambda: described(fresh, "discovery-skill")[-1] == ["Updated description"]
+        )
+
+        # Title: changes while idle, including back to the automatic name.
+        untitled = self.snapshot(session)["name"]
+        self.assertEqual(client.wait_for(lambda: titles(client, session)), [untitled])
+        other_title = client.wait_for(lambda: titles(client, other))
+        for title in ("First title", "First title", None, "Saved title"):
+            self.app.patch_session(session, {"name": title})
+            client.wait_for(
+                lambda: (
+                    titles(client, session)[-1]
+                    == (title if title is not None else untitled)
+                )
+            )
+        titled = [untitled, "First title", untitled, "Saved title"]
+        self.assertEqual(titles(client, session), titled)
+
+        # Plan: snapshots of committed checklist rows, the first one empty.
         def entry(content, status):
             return {"content": content, "priority": "medium", "status": status}
 
@@ -1219,7 +1176,6 @@ class AcpResourceTests(AcpSessionCase):
         finally:
             self.release(gate)
         self.assertEqual(self.stop_reason(client.response(prompt)), "end_turn")
-
         self.script = lambda request: (
             python(
                 "await checklist.check(item['id'])\n"
@@ -1241,13 +1197,35 @@ class AcpResourceTests(AcpSessionCase):
         client.wait_for(lambda: plans(client, session)[-1] == final)
         emitted = plans(client, session)
         self.assertIn(emitted, [[[], pending, final], [[], pending, final[:1], final]])
+
+        # Nothing of this reached the other attachment.
+        self.assertEqual(commands(other), [other_baseline])
+        self.assertEqual(titles(client, other), other_title)
         self.assertEqual(plans(client, other), [[]])
 
+        # A resume and a load start from the current title and plan.
         self.result(client.request("session/close", {"sessionId": session}))
+        self.app.patch_session(session, {"name": "Changed before resume"})
+        resumed = self.connect()
+        self.initialize(resumed)
+        self.attach(resumed, "session/resume", session)
+        self.assertEqual(
+            resumed.wait_for(lambda: titles(resumed, session)),
+            ["Changed before resume"],
+        )
+        self.result(resumed.request("session/close", {"sessionId": session}))
+        self.app.patch_session(session, {"name": "Changed before load"})
         loaded = self.connect()
         self.initialize(loaded)
         self.attach(loaded, "session/load", session)
+        self.assertEqual(
+            loaded.wait_for(lambda: titles(loaded, session)),
+            ["Changed before load"],
+        )
         self.assertEqual(loaded.wait_for(lambda: plans(loaded, session)), [final])
+        self.app.patch_session(session, {"name": "Changed after load"})
+        loaded.wait_for(lambda: titles(loaded, session)[-1] == "Changed after load")
+        self.assertEqual(titles(client, session), titled)
 
 
 @exclusive_class
@@ -1328,10 +1306,13 @@ class AcpRestartTests(AcpSessionCase):
 
     def test_restart_keeps_threads_and_overlays_but_never_replays(self):
         """J4, one crash: an idle editor continues the same thread without
-        resuming; a prompt the crash interrupted never runs again; resuming
-        its session replays nothing and takes a new prompt; an overlay is
-        absent after the restart until the editor resupplies it."""
+        resuming; a prompt the crash interrupted never runs again, its turn is
+        abandoned and the prompt queued behind it is cancelled; the old token
+        holds nothing; resuming its session replays nothing and takes a new
+        prompt; an overlay is absent after the restart until the editor
+        resupplies it."""
         interrupted = "INTERRUPTED-PROMPT"
+        queued = "QUEUED-PROMPT"
         self.script = lambda request: (
             text("stalled", hang=True)
             if latest_user(request) == interrupted
@@ -1345,11 +1326,29 @@ class AcpRestartTests(AcpSessionCase):
             "end_turn",
         )
 
-        stalling = self.connect()
+        proxy = DaemonProxy(self.daemon, capture_attachment=True)
+        self.addCleanup(proxy.close)
+        stalling = self.connect(proxy.env)
         self.initialize(stalling)
         stalled = self.new_session(stalling)
         self.send_prompt(stalling, stalled, text_block(interrupted))
         self.wait_requests(2)
+        # A second prompt waits behind the stalled turn. The adapter allows
+        # one active prompt, so it goes to the daemon with the editor's token.
+        token = proxy.attachments[f"/sessions/{stalled}"]
+        (running,) = [
+            path.rsplit("/", 1)[1]
+            for path in proxy.attachments
+            if path.startswith(f"/sessions/{stalled}/inputs/")
+        ]
+        waiting = operation_id()
+        prompt_input = {"kind": "acp_prompt", "blocks": [text_block(queued)]}
+        self.app.api(
+            f"/sessions/{stalled}/inputs/{waiting}",
+            prompt_input,
+            method="PUT",
+            headers={"Albedo-Attachment-Token": token},
+        ).close()
         stalling.close()
 
         def resume(editor, session, servers):
@@ -1391,6 +1390,25 @@ class AcpRestartTests(AcpSessionCase):
             "before restartfresh prompt",
         )
 
+        # The restart abandons the stalled turn and cancels the prompt that
+        # waited behind it; the editor's old token no longer holds anything.
+        def receipt(input_id):
+            with self.app.api(f"/sessions/{stalled}/inputs/{input_id}") as response:
+                return json.load(response)
+
+        self.assertEqual(receipt(running)["turn"]["state"], "abandoned")
+        self.assertEqual(receipt(waiting)["delivery"], "cancelled")
+        self.assertEqual(self.acp_state(stalled)["attachment"], "detached")
+        with self.assertRaises(urllib.error.HTTPError) as lost:
+            self.app.api(
+                f"/sessions/{stalled}/inputs/{operation_id()}",
+                prompt_input,
+                method="PUT",
+                headers={"Albedo-Attachment-Token": token},
+            )
+        self.assertEqual(lost.exception.code, 409)
+        self.assertEqual(json.load(lost.exception)["code"], "attachment_lost")
+
         second = self.connect()
         self.initialize(second)
         resumed = second.request(
@@ -1417,13 +1435,12 @@ class AcpRestartTests(AcpSessionCase):
         resume(reopened, overlaid, self.overlay_servers)
         self.assertIn("overlay/echo", visible(reopened, overlaid))
         # Checked last, so a late replay would have had the whole scenario to run.
-        self.assertNotIn(
-            interrupted,
-            [
-                latest_user(request["request"])
-                for request in self.provider.requests[restarted_at:]
-            ],
-        )
+        later = [
+            latest_user(request["request"])
+            for request in self.provider.requests[restarted_at:]
+        ]
+        self.assertNotIn(interrupted, later)
+        self.assertNotIn(queued, json.dumps(self.provider.requests))
 
 
 @exclusive_class
@@ -1559,10 +1576,43 @@ class AcpCompactionTests(AcpSessionCase):
         )
 
     @exclusive
-    def test_compact_command_compacts_and_reports_an_acp_update(self):
+    def test_strategy_is_session_scoped_and_compact_reports_an_update(self):
+        """J8: the compaction strategy is a session option the editor sets and
+        clears, and /compact compacts the session and reports a completed
+        compaction_update to an editor that advertised the capability."""
         client = self.connect()
         self.initialize_with_compaction(client)
-        session = self.new_session(client)
+        created = self.result(
+            client.request(
+                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
+            )
+        )
+        session = created["sessionId"]
+
+        def strategy(options):
+            return next(
+                option for option in options if option["id"] == "compactionStrategy"
+            )
+
+        choices = [
+            choice["value"]
+            for choice in strategy(created["configOptions"])["options"]
+            if choice["value"] != "auto"
+        ]
+        self.assertTrue(choices, created["configOptions"])
+        for value in (choices[0], "auto"):
+            changed = self.result(
+                client.request(
+                    "session/set_config_option",
+                    {
+                        "sessionId": session,
+                        "configId": "compactionStrategy",
+                        "value": value,
+                    },
+                )
+            )
+            self.assertEqual(strategy(changed["configOptions"])["currentValue"], value)
+
         client.wait_for(
             lambda: any(
                 u["sessionUpdate"] == "available_commands_update"
@@ -1589,59 +1639,6 @@ class AcpCompactionTests(AcpSessionCase):
             timeout=30,
             message="a completed compaction update",
         )
-
-    def test_compaction_strategy_is_session_scoped(self):
-        client = self.connect()
-        self.initialize(client)
-        created = self.result(
-            client.request(
-                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
-            )
-        )
-        session = created["sessionId"]
-        strategy = next(
-            option
-            for option in created["configOptions"]
-            if option["id"] == "compactionStrategy"
-        )
-        choices = [
-            choice["value"]
-            for choice in strategy["options"]
-            if choice["value"] != "auto"
-        ]
-        self.assertTrue(choices, strategy)
-        changed = self.result(
-            client.request(
-                "session/set_config_option",
-                {
-                    "sessionId": session,
-                    "configId": "compactionStrategy",
-                    "value": choices[0],
-                },
-            )
-        )
-        updated = next(
-            option
-            for option in changed["configOptions"]
-            if option["id"] == "compactionStrategy"
-        )
-        self.assertEqual(updated["currentValue"], choices[0])
-        cleared = self.result(
-            client.request(
-                "session/set_config_option",
-                {
-                    "sessionId": session,
-                    "configId": "compactionStrategy",
-                    "value": "auto",
-                },
-            )
-        )
-        automatic = next(
-            option
-            for option in cleared["configOptions"]
-            if option["id"] == "compactionStrategy"
-        )
-        self.assertEqual(automatic["currentValue"], "auto")
 
 
 class AcpLifecycleTests(AcpSessionCase):
