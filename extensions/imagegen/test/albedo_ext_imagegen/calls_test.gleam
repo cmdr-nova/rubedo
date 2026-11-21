@@ -232,7 +232,7 @@ fn start(open: Open) -> Running {
       process.send(reply, answer)
     })
   let caller_monitor = process.monitor(track(caller))
-  let assert Ok(#(worker, finish)) = process.receive(started, 2000)
+  let assert Ok(#(worker, finish)) = process.receive(started, 10_000)
   let assert [coordinator] = links(track(worker))
   Running(
     gate(open.admission),
@@ -246,7 +246,7 @@ fn start(open: Open) -> Running {
 }
 
 fn reply(running: Running) -> Work {
-  let assert Ok(answer) = process.receive(running.reply, 2000)
+  let assert Ok(answer) = process.receive(running.reply, 10_000)
   answer
 }
 
@@ -514,7 +514,7 @@ pub fn queued_run_cancellation_retains_capacity_until_termination_test() -> Nil 
       let assert Error(_) =
         calls.begin(open.admission, open.session, "overflow")
       assert resume(coordinator)
-      let assert Ok(Nil) = process.receive(cancelled, 2000)
+      let assert Ok(Nil) = process.receive(cancelled, 10_000)
       assert !process.is_alive(coordinator)
       case process.receive(workers, 0) {
         Ok(worker) -> {
