@@ -7,7 +7,8 @@ daemon's daemon.json and calls it, as it would on vassago. Its login shell
 reads no profile, so the PATH the ssh sets is the host's. A host named `gone`
 cannot be reached, and `oldpy` has only Python 3.9 on an unsupported CPU. A test that creates the `stall` switch holds the
 relay at the first segment it forwards, so the source daemon can be stopped
-mid-copy.
+mid-copy. While the `slow` switch exists, the relay starts as late as on a
+host whose login profile takes seconds.
 """
 
 import http.server
@@ -44,6 +45,10 @@ from harness import (
     text,
 )
 
+# How late the relay starts while the `slow` switch exists: past the 2.5 s
+# the preflight once allowed for it.
+SLOW_START = 2.75
+
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
 query=
@@ -65,7 +70,10 @@ fi
 daemon_home=$(cat {hosts}/"$target")
 run=
 case "$*" in
-  *albedo_transfer_relay*) [ -e {stall} ] && run="python3 {hold}" ;;
+  *albedo_transfer_relay*)
+    [ -e {stall} ] && run="python3 {hold}"
+    [ -e {slow} ] && sleep {slow_start}
+    ;;
 esac
 path={path}
 [ "$target" = oldpy ] && path={oldpy}:$path
@@ -129,6 +137,7 @@ class MoveTests(unittest.TestCase):
     hosts: Path
     ssh_log: Path
     stall: Path
+    slow: Path
     stalled: Path
     release: Path
 
@@ -142,6 +151,7 @@ class MoveTests(unittest.TestCase):
             self.hosts = root / "hosts"
             self.ssh_log = root / "ssh.log"
             self.stall = root / "stall"
+            self.slow = root / "slow"
             self.stalled = root / "stalled"
             self.release = root / "release"
             self.hosts.mkdir()
@@ -168,6 +178,8 @@ class MoveTests(unittest.TestCase):
                     log=self.ssh_log,
                     hosts=self.hosts,
                     stall=self.stall,
+                    slow=self.slow,
+                    slow_start=SLOW_START,
                     hold=hold,
                     home=self.remote_home,
                     path=shlex.quote(f"{remote}{os.pathsep}{path}"),
@@ -406,6 +418,19 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(run["reason"], reason)
         self.assertEqual(run["alternatives"], [])
         self.assertIsInstance(run["name"], str)
+
+    def test_a_relay_slow_to_start_still_reaches_the_target(self):
+        session = self.session()
+        self.target_profiles(other="other-model")
+        self.slow.touch()
+        found = self.preflight(session, f"vassago:{self.destination}")
+        self.assertFalse(found["available"], found)
+        # The target answered: its missing profile, not a target out of reach.
+        self.assertEqual(
+            found["reason"],
+            f"vassago has no {self.app.profile} profile: sign in there first",
+        )
+        self.assertEqual(found["code"], "profile_unavailable")
 
     def test_a_session_moves_onto_another_profile_that_lists_its_model(self):
         session = self.session()

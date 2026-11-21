@@ -617,15 +617,22 @@ fn launch(
 
 const preflight_ssh_ms = 5000
 
-const preflight_relay_ms = 2500
+/// The relay starts in the host's login shell, which reads the user's
+/// profile, on a second ssh session: as much work as the probe, so as long.
+/// A relay still starting has not shown the daemon out of reach.
+const preflight_relay_open_ms = 5000
+
+/// A call to a daemon the relay reached.
+const preflight_call_ms = 2500
 
 /// A target lists a profile's models within one first fetch (8 s).
 const preflight_runs_ms = 10_000
 
-/// Whether `session` could move to `target` now, answered within about ten
-/// seconds: the session's scope at rest, the target's daemon reachable over
-/// ssh, its transfer protocol this daemon's, its schema taking what the
-/// export would send, and every session in scope able to run there.
+/// Whether `session` could move to `target` now, answered within the 30 s
+/// the terminal client waits even when every step is slow: the session's
+/// scope at rest, the target's daemon reachable over ssh, its transfer
+/// protocol this daemon's, its schema taking what the export would send,
+/// and every session in scope able to run there.
 pub fn preflight(
   ledger: store.Store,
   home_dir: String,
@@ -666,7 +673,7 @@ pub fn preflight_with(
           ssh_target,
           host,
           preflight_ssh_ms,
-          preflight_relay_ms,
+          preflight_relay_open_ms,
           relays.unobserved,
         )
       {
@@ -706,7 +713,7 @@ fn reached(
   relay: relays.Relay,
   found: Preflight,
 ) -> Preflight {
-  case relays.target_protocol(relay, preflight_relay_ms) {
+  case relays.target_protocol(relay, preflight_call_ms) {
     Error(trouble) -> unavailable(found, trouble)
     Ok(theirs) -> {
       let found = Preflight(..found, protocol: Some(theirs))

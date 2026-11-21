@@ -41,6 +41,13 @@ take that connector as a parameter (`moves.preflight_with`,
 `moves.finish_with`), so a test can hand them a relay that calls a daemon in the
 same VM or fails as ssh does.
 
+The relay starts in the host's login shell, so its first answer waits on the
+user's profile as well as on ssh. A relay that has not answered by its deadline
+reads as "can't reach the albedo daemon", so do not give the preflight's relay
+less time to start than its ssh probe (`moves.preflight_relay_open_ms`). With
+less, a reachable target that a move would reach is reported out of reach, and
+the user gets the wrong remedy. The move's own steps allow 30 seconds.
+
 `location.label` and `location.to_json` show a remote host's alias, with `user@`
 only when it differs from the user ssh config picks for it. The SDK formats
 without reading anything: the caller passes that lookup. `locations.label` and
