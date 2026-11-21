@@ -36,6 +36,7 @@ import albedo/refusal.{type Refusal}
 import albedo/runtime
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/state as runtime_state
+import albedo/session/awaited
 import albedo/session/child_failure
 import albedo/session/command_state
 import albedo/session/compaction_action
@@ -5995,21 +5996,22 @@ fn awaited_observer(state: State) -> fn() -> Bool {
 }
 
 /// Whether an open child of `id`, or one beneath it, has work under way that
-/// ends in a report: a turn, or a job its idle session waits on. A child
-/// between turns waiting on its build is still working for its parent.
+/// ends in a report; see `awaited`.
 fn children_working(host: runtime.Runtime, id: String) -> Bool {
-  case families.children(storage.host(runtime.ledger(host)), id) {
-    Ok(children) ->
-      list.any(children, fn(child) {
-        !child.closed
-        && {
-          bus.is_running(child.session)
-          || runtime.awaiting_jobs(host, child.session)
-          || children_working(host, child.session)
+  awaited.children_working(
+    awaited.Family(
+      children: fn(parent) {
+        case families.children(storage.host(runtime.ledger(host)), parent) {
+          Ok(children) ->
+            list.map(children, fn(child) { #(child.session, child.closed) })
+          Error(_) -> []
         }
-      })
-    Error(_) -> False
-  }
+      },
+      running: bus.is_running,
+      awaiting_jobs: runtime.awaiting_jobs(host, _),
+    ),
+    id,
+  )
 }
 
 /// Ask the actor to start what waits in the inbox once it has handled the
