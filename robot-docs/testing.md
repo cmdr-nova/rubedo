@@ -60,7 +60,12 @@ Every property library runs under one convention, through its own mechanism:
   an event has found no defect. In Go,
   [`property.AtGate`](../cli/internal/property/property.go) reports that run.
 
-The libraries are the ones the project allows. Do not add another.
+The libraries are the ones the project allows. Do not add another, and do not
+call one except through its wrapper.
+[test/property_wrappers.py](../test/property_wrappers.py), run by
+[test/quick.sh](../test/quick.sh), refuses both. The
+[test policy](writing-tests.md#use-the-property-frameworks) says when a test
+must be a property.
 
 - Gleam:
   [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam)

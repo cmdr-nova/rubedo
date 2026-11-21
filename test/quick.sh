@@ -19,4 +19,5 @@ test/packages.sh check
 go -C cli/tools/apigen run . -check
 test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
 npm --prefix web run generate:check
+test/property_wrappers.py
 go -C cli vet ./...

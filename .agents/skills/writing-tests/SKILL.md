@@ -16,12 +16,15 @@ Check each test against these questions before committing it:
    that defect?
 2. Is it in the cheapest tier that can see the defect: pure logic, an in-process
    state machine, a cross-language contract, or the real daemon?
-3. Does its oracle come from the contract, a property, or a model too simple to
+3. Is it a property or model test through the language's wrapper
+   (`albedo_property.run`, `property.Check`, `hypothesis_profiles`, `check`,
+   `property::config`), or one of the examples the policy allows?
+4. Does its oracle come from the contract, a property, or a model too simple to
    share the bug, rather than from the implementation?
-4. Did you plant that defect and see the test fail?
-5. Does it wait on events, with at least 10 seconds for an expected event and a
+5. Did you plant that defect and see the test fail?
+6. Does it wait on events, with at least 10 seconds for an expected event and a
    short wait for something that must not happen?
-6. If it found a product bug, did you fix the product and keep the case as a
+7. If it found a product bug, did you fix the product and keep the case as a
    named regression?
 
 Say what significant behavior you left untested, and report real suite results.

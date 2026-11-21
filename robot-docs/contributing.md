@@ -313,9 +313,12 @@ assembled system. Do not copy daemon startup plumbing into a test. Keep upgrade
 scenarios while their old formats remain supported. See [testing](testing.md)
 and [migrations](migrations.md).
 
-Prefer generated inputs checked against a property or a simple reference model
-over lists of examples. Do not add tests that only restate constants, copy, or
-record plumbing. Keep live-provider experiments under `test/manual`.
+Write tests of logic as property or model tests through the project's property
+wrappers, as the
+[property frameworks](writing-tests.md#use-the-property-frameworks) rule
+describes. Keep hand-picked examples for named regressions. Do not add tests
+that only restate constants, copy, or record plumbing. Keep live-provider
+experiments under `test/manual`.
 
 Run the relevant checks before submitting a change. Keep generated audit and
 benchmark reports under `/tmp`. Retain a measurement in documentation only with

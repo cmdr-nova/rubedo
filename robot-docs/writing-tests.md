@@ -37,14 +37,46 @@ When an owner cannot be tested in tier 1 or 2 because it reads the clock, the
 network, or a process directly, add that seam. Do not write an end-to-end
 scenario for each case instead.
 
+## Use the property frameworks
+
+Write a test of logic that takes a range of inputs as a property or model test.
+That covers pure functions, codecs, parsers, budgets, state machines, and wire
+contracts. Use the project's framework for the language, through its wrapper:
+
+| Language | Library    | Call it through                                                                |
+| -------- | ---------- | ------------------------------------------------------------------------------ |
+| Gleam    | qcheck     | [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam) |
+| Go       | rapid      | [`property.Check`](../cli/internal/property/property.go)                       |
+| Python   | Hypothesis | [`hypothesis_profiles`](../test/hypothesis_profiles.py)                        |
+| Web      | fast-check | `check` from [property.mjs](../web/scripts/property.mjs)                       |
+| Rust     | proptest   | [`property::config`](../native/render/src/property.rs)                         |
+
+Write a hand-picked example only in these cases:
+
+- It is a named regression: a shrunk counterexample or a fixed bug.
+- The contract fixes one specific answer, such as a documented error for one
+  input.
+- It is an end-to-end scenario through the real daemon.
+
+When you change an area whose tests are lists of examples, replace them with a
+property and keep the regressions among them as named examples.
+
+Do not call a library directly, and do not add another property library. The
+wrappers apply the gate's fixed seed and budget, the discovery overrides, and
+the rule that no failure store enters the tree. A direct call runs a random seed
+in the gate, so its CI failure cannot be replayed from the log.
+[test/property_wrappers.py](../test/property_wrappers.py) refuses a direct call
+or another library, and [test/quick.sh](../test/quick.sh) runs it. See
+[seeds and budgets](testing.md#seeds-and-budgets) for each wrapper's API.
+
 ## Choose the oracle
 
 Derive expected results from the documented contract or from examples worked out
 by hand. Never copy the implementation's logic into an assertion or a model.
 
-- **Example.** Use one when the contract fixes a specific answer, and for each
-  regression. A regression test must fail on the original defect and pass with
-  the fix. Check this before committing it.
+- **Example.** Use one only as the property frameworks section allows. A
+  regression test must fail on the original defect and pass with the fix. Check
+  this before committing it.
 - **Property.** State a rule that holds for every input: encode then decode
   returns the value, normalizing twice equals normalizing once, input order does
   not change the result, an invariant survives every operation.
@@ -92,8 +124,6 @@ captured output is itself the behavior.
 - Commit each shrunk counterexample as a named example regression. A later
   generator change may stop producing it. See
   [counterexamples](testing.md#counterexamples).
-- Use the property library the project already has for the language. Adding one
-  is a project decision, not something to do for a single test.
 
 Large exploratory suites belong on a discovery branch, not on `main`. That
 includes unoptimized models, operation grammars, and fault schedules meant to
