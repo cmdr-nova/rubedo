@@ -5,14 +5,19 @@
 // never real AWS credentials or network.
 
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo_anthropic/stream as messages_stream
+import albedo_env
 import albedo_ext_bedrock/aws_profile
 import albedo_ext_bedrock/extension
 import albedo_ext_bedrock/wire
+import albedo_file
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
 import albedo_openai
+import albedo_ports/subprocess
+import albedo_protect
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/key_environment
 import albedo_sdk/store
@@ -368,17 +373,121 @@ pub fn endpoint_validation_rejects_credential_disclosure_and_malformed_urls_test
   )
 }
 
-// Scoped native fixtures exercise the real file/process boundary while restoring
+// Scoped fixtures exercise the real file/process boundary while restoring
 // all changed env; they never read the user's AWS credentials or call a cloud.
 pub fn aws_profile_files_helpers_and_environment_regression_test() -> Nil {
-  assert profile_fixtures()
+  let dir = scratch.directory("albedo-bedrock-")
+  let config = albedo_file.join(dir, "config")
+  let creds = albedo_file.join(dir, "credentials")
+  let changed = [
+    #("AWS_PROFILE", "work"),
+    #("AWS_CONFIG_FILE", config),
+    #("AWS_SHARED_CREDENTIALS_FILE", creds),
+    #("BEDROCK_HELPER_TEST", "custom-value"),
+    #("AWS_ACCESS_KEY_ID", ""),
+    #("AWS_SECRET_ACCESS_KEY", ""),
+    #("AWS_SESSION_TOKEN", ""),
+    #("AWS_BEARER_TOKEN_BEDROCK", ""),
+  ]
+  let previous =
+    list.map(changed, fn(entry) { #(entry.0, albedo_env.lookup(entry.0)) })
+  use <- albedo_protect.finally(after: fn() {
+    list.each(previous, fn(entry) {
+      case entry.1 {
+        None -> albedo_env.unset(entry.0)
+        Some(value) -> albedo_env.set(entry.0, value)
+      }
+    })
+    scratch.cleanup(dir)
+  })
+  list.each(changed, fn(entry) { albedo_env.set(entry.0, entry.1) })
+  let write = fn(name, content) {
+    let _ = scratch.write(dir, name, content)
+    Nil
+  }
+  let credentials = fn(key, secret, token) {
+    Ok(aws_sigv4.Credentials(key, secret, token))
+  }
+  // Credentials-only named profile; missing config is not a hard gate.
+  write(
+    "credentials",
+    "[work]\naws_access_key_id = shared\naws_secret_access_key = shared-secret\n",
+  )
+  assert aws_profile.resolve() == credentials("shared", "shared-secret", None)
+  // Shared keys outrank config keys; never blend tokens across sources.
+  write(
+    "config",
+    "[profile work]\naws_access_key_id = config\naws_secret_access_key = config-secret\naws_session_token = config-token\n",
+  )
+  assert aws_profile.resolve() == credentials("shared", "shared-secret", None)
+  albedo_file.delete(creds)
+  assert aws_profile.resolve()
+    == credentials("config", "config-secret", Some("config-token"))
+  // Rewrites are read fresh, not cached.
+  write(
+    "config",
+    "[profile work]\naws_access_key_id = refreshed\naws_secret_access_key = new-secret\n",
+  )
+  assert aws_profile.resolve() == credentials("refreshed", "new-secret", None)
+  // A quoted script path/argument and custom environment survive argv parsing.
+  let assert Ok(python) = subprocess.on_path("python3")
+  let helper =
+    scratch.write(
+      dir,
+      "helper script.py",
+      "import os,sys,json\nprint(json.dumps({'AccessKeyId':os.environ['AWS_PROFILE'], 'SecretAccessKey':os.environ['AWS_CONFIG_FILE'], 'SessionToken':os.environ['BEDROCK_HELPER_TEST'] + ':' + sys.argv[1]}))\n",
+    )
+  write(
+    "config",
+    "[profile work]\ncredential_process = \""
+      <> python
+      <> "\" \""
+      <> helper
+      <> "\" \"team account\"\n",
+  )
+  assert aws_profile.resolve()
+    == credentials("work", config, Some("custom-value:team account"))
+  // Existing usage-feed API still strips AWS/custom vars.
+  assert subprocess.execute(
+      python,
+      [
+        "-c",
+        "import os; print('filtered' if 'AWS_PROFILE' not in os.environ and 'BEDROCK_HELPER_TEST' not in os.environ else 'leaked')",
+      ],
+      None,
+      Some(15_000),
+    )
+    == #(0, "filtered\n")
+  // Failed stdout may contain credentials: never display it.
+  write(
+    "helper script.py",
+    "import sys\nprint('sensitive-secret')\nsys.exit(2)\n",
+  )
+  assert aws_profile.resolve() == Error("credential_process exited 2")
+  // Default credentials-only profile also works.
+  albedo_env.set("AWS_PROFILE", "")
+  albedo_file.delete(config)
+  write(
+    "credentials",
+    "[default]\naws_access_key_id = default-key\naws_secret_access_key = default-secret\n",
+  )
+  assert aws_profile.resolve()
+    == credentials("default-key", "default-secret", None)
+  // One resolved upstream must authenticate anew on each model step.
+  write(
+    "config.json",
+    "{\"providers\":{\"bedrock\":{\"baseUrl\":\"https://bedrock-runtime.us-east-1.amazonaws.com\"}}}",
+  )
+  reused_upstream_refreshes(dir, fn() { albedo_file.delete(creds) })
+  // A partial source fails without borrowing its secret from config.
+  albedo_env.set("AWS_PROFILE", "work")
+  write("credentials", "[work]\naws_access_key_id = partial\n")
+  write("config", "[profile work]\naws_secret_access_key = other-secret\n")
+  assert aws_profile.resolve()
+    == Error("profile work has no aws_secret_access_key")
 }
 
-@external(erlang, "albedo_bedrock_test_support", "profile_fixtures")
-fn profile_fixtures() -> Bool
-
-// Called within the native fixture's scoped temporary home and AWS env.
-pub fn reused_upstream_refreshes(
+fn reused_upstream_refreshes(
   home: String,
   remove_credentials: fn() -> Nil,
 ) -> Nil {

@@ -4,12 +4,20 @@
 import albedo/kernel/driver
 import albedo/kernel/launch
 import albedo/kernel/link
+import albedo/kernel/native
+import albedo/kernel/spare.{type Atomics}
 import albedo/kernel/supervision
 import albedo/kernel/termination
+import albedo/support/tcp
+import albedo_bytes/ids
 import albedo_clock
+import albedo_file
+import albedo_ports/subprocess
+import albedo_protect
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -161,8 +169,6 @@ pub fn unconfirmed_cleanup_retains_job_groups_test() -> Nil {
   Nil
 }
 
-type Atomics
-
 @external(erlang, "atomics", "new")
 fn atomics_new(size: Int, options: List(Nil)) -> Atomics
 
@@ -178,12 +184,150 @@ fn delete_tree(path: String) -> dynamic.Dynamic
 @external(erlang, "gleam_stdlib", "identity")
 fn pid_dynamic(pid: process.Pid) -> dynamic.Dynamic
 
-@external(erlang, "albedo_python_cleanup_test_support", "cleanup_failures")
-fn cleanup_failures() -> Bool
-
+// Fault-inject checked-stop failure at the spare custodian's ownership
+// boundaries; daemon E2E cannot choose these internal outcomes.
 pub fn incomplete_native_cleanup_retains_jobs_and_spare_retry_authority_test() -> Nil {
-  assert cleanup_failures()
+  retry_spare()
+  dead_custodian()
+  failed_fork()
 }
+
+/// An adoption whose cleanup fails keeps the custodian for a stop that
+/// retries the cleanup. The spare's program reads the adoption line and
+/// exits, so the adoption finds no kernel socket.
+fn retry_spare() -> Nil {
+  let attempts = atomics_new(1, [])
+  let cleanup = fn(_) {
+    case atomics_add_get(attempts, 1, 1) {
+      1 -> Error("injected cleanup failure")
+      _ -> Ok(Nil)
+    }
+  }
+  let assert Ok(head) = subprocess.on_path("head")
+  let open = fn() {
+    let assert Ok(port) =
+      native.open(head, [
+        native.Binary,
+        native.Line(1_048_576),
+        native.UseStdio,
+        native.Eof,
+        native.Args(["-n", "1"]),
+      ])
+    port
+  }
+  let handle = spare.hold(process.self(), open, dynamic.properties([]), cleanup)
+  let monitor = process.monitor(handle.custodian)
+  use <- albedo_protect.finally(after: fn() {
+    process.kill(handle.custodian)
+    process.demonitor_process(monitor)
+  })
+  assert spare.adopt(handle, spec("/tmp/absent-cleanup-socket"))
+    == launch.Unconfirmed
+  assert process.is_alive(handle.custodian)
+  assert spare.current(handle)
+  assert spare.stop(handle) == Ok(Nil)
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down.reason })
+    |> process.selector_receive(10_000)
+  assert down == Ok(process.Normal) as "the custodian survived its stop"
+  assert spare.stop(handle) == Ok(Nil)
+  assert atomics_get(attempts, 1) == 2
+}
+
+/// A dead custodian's spare is cleaned up by the stop itself, from the
+/// identity the handle kept, until a cleanup is confirmed.
+fn dead_custodian() -> Nil {
+  let custodian = process.spawn_unlinked(fn() { Nil })
+  let monitor = process.monitor(custodian)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(10_000)
+  let settled = atomics_new(1, [])
+  let attempts = atomics_new(1, [])
+  let identity =
+    dynamic.properties([
+      #(
+        atom.to_dynamic(atom.create("identity")),
+        atom.to_dynamic(atom.create("retained")),
+      ),
+    ])
+  let handle =
+    spare.Spare(custodian, settled, identity, fn(fields) {
+      assert fields == identity
+      case atomics_add_get(attempts, 1, 1) {
+        1 -> Error("not confirmed")
+        _ -> {
+          atomics_put(settled, 1, 1)
+          Ok(Nil)
+        }
+      }
+    })
+  assert spare.stop(handle) == Error("not confirmed")
+  assert spare.stop(handle) == Ok(Nil)
+  assert spare.stop(handle) == Ok(Nil)
+}
+
+/// A fork whose kernel cleanup fails still records the forked identity,
+/// and its unconfirmed adoption starts no other kernel.
+fn failed_fork() -> Nil {
+  // Under /tmp, as a socket path must fit in 108 bytes.
+  let path = "/tmp/albedo-fork-cleanup-" <> ids.random_hex(8)
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Local,
+      tcp.local_path(path),
+      tcp.Binary,
+      tcp.Packet(tcp.Line),
+      tcp.Active(False),
+    ])
+  let server =
+    process.spawn_unlinked(fn() {
+      let assert Ok(socket) = tcp.accept(listener)
+      let assert Ok(Nil) =
+        tcp.send(socket, <<"{\"ready\":\"bundle\",\"pid\":2147483647}\n">>)
+      let assert Ok(_) = tcp.recv(socket, 0, 10_000)
+      tcp.close(socket)
+    })
+  use <- albedo_protect.finally(after: fn() {
+    process.kill(server)
+    tcp.close(listener)
+    albedo_file.delete(path)
+  })
+  let recorded = process.new_subject()
+  assert spare.forked_adopt(
+      path,
+      spec("/tmp/absent-fork-kernel"),
+      fn(_) { Error("injected cleanup failure") },
+      fn(fields) {
+        assert decode.run(fields, decode.at(["pid"], decode.int))
+          == Ok(2_147_483_647)
+        process.send(recorded, Nil)
+        Ok(Nil)
+      },
+    )
+    == launch.Unconfirmed
+  assert process.receive(recorded, 0) == Ok(Nil)
+  assert launch.start(
+      False,
+      None,
+      fn() { launch.Unconfirmed },
+      fn(_) { panic as "unexpected adoption" },
+      fn() { panic as "an unconfirmed fork started another kernel" },
+    )
+    == 3
+}
+
+fn spec(run_dir: String) -> spare.Spec {
+  spare.Spec("/tmp", run_dir, "", "test")
+}
+
+@external(erlang, "atomics", "get")
+fn atomics_get(atomics: Atomics, index: Int) -> Int
+
+@external(erlang, "atomics", "put")
+fn atomics_put(atomics: Atomics, index: Int, value: Int) -> Nil
 
 fn verdict(text: String) -> dynamic.Dynamic {
   let assert Ok(value) = json.parse(text, decode.dynamic)

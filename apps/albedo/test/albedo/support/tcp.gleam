@@ -17,6 +17,15 @@ pub type Option {
   Packet(Packet)
   Linger(#(Bool, Int))
   Nodelay(Bool)
+  /// A Unix domain socket, given with `Ifaddr`.
+  Local
+  /// `{ifaddr, {local, Path}}`: the socket file a `Local` socket listens at.
+  Ifaddr(#(atom.Atom, String))
+}
+
+/// The `Ifaddr` of a Unix domain socket at `path`.
+pub fn local_path(path: String) -> Option {
+  Ifaddr(#(atom.create("local"), path))
 }
 
 pub type Packet {
@@ -24,6 +33,8 @@ pub type Packet {
   HttpBin
   /// Each `recv` returns bytes.
   Raw
+  /// Each `recv` returns one line, with its newline.
+  Line
 }
 
 /// The loopback address.
