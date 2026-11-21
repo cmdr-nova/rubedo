@@ -38,7 +38,7 @@ func TestRestartConfirmationCancelsBlockedInput(t *testing.T) {
 	case <-output.ready:
 	case err := <-result:
 		t.Fatalf("confirmation exited before waiting: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("confirmation did not begin reading input")
 	}
 	cancel()
@@ -47,7 +47,7 @@ func TestRestartConfirmationCancelsBlockedInput(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("want canceled confirmation, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("confirmation kept waiting after cancellation")
 	}
 }

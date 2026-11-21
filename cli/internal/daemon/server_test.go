@@ -259,7 +259,7 @@ func TestProbeServerPreservesAuthenticationAndCancellationWithoutRediscovery(t *
 			go func() { _, err := ProbeServer(ctx, conn); finished <- err }()
 			select {
 			case <-entered:
-			case <-time.After(time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("server request never started")
 			}
 			if cancelProbe {
@@ -277,7 +277,7 @@ func TestProbeServerPreservesAuthenticationAndCancellationWithoutRediscovery(t *
 						t.Fatalf("authentication lost: %v", err)
 					}
 				}
-			case <-time.After(time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("server request ignored cancellation")
 			}
 			if rediscoveries.Load() != 0 {

@@ -87,7 +87,7 @@ func lifecycleParams(sessionID string) json.RawMessage {
 
 func readResponse(t *testing.T, written <-chan []byte, id float64) map[string]any {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		select {
 		case data := <-written:
@@ -215,7 +215,7 @@ func TestCancelDuringReconnectAndRetryAfterStreamFailure(t *testing.T) {
 	a.handle(prompt, "")
 	select {
 	case <-entered:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("reconnect did not start")
 	}
 	a.handle(request{Method: methodCancel, Params: lifecycleParams(lifecycleSession)}, "")

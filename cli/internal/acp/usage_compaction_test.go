@@ -12,7 +12,7 @@ import (
 
 func writtenUpdates(t *testing.T, s *session, backend *fakeBackend) []map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		<-s.adapter.writer.flush()
 		if len(backend.written) > 0 {

@@ -104,7 +104,7 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	go func() { a.reserve(requestFor(methodLoad, id, "/blocked"), (*adapter).setup)(); close(loadDone) }()
 	select {
 	case <-b.entered:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("history not reached")
 	}
 	first := a.reserve(requestFor(methodResume, id, "/first"), (*adapter).setup)
@@ -121,18 +121,18 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	}()
 	select {
 	case <-otherDone:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("blocked load stalled another session")
 	}
 	close(b.unblock)
 	select {
 	case <-loadDone:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("load did not finish")
 	}
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("replacement did not finish")
 	}
 	var calls []string

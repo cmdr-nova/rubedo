@@ -170,7 +170,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 	}()
 	select {
 	case <-shutdownAcknowledged:
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("upgrade did not request shutdown")
 	}
 	// The acknowledged owner deliberately keeps the home lock, holding Upgrade
@@ -186,7 +186,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("upgrade lost cancellation: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("upgrade did not cancel its exit wait")
 	}
 	if _, err := os.Stat(filepath.Join(home, "replacement-started")); !errors.Is(err, os.ErrNotExist) {

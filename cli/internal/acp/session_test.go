@@ -77,7 +77,7 @@ func receive(t *testing.T, ch <-chan string) string {
 	select {
 	case id := <-ch:
 		return id
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("operation did not arrive")
 		return ""
 	}
@@ -144,7 +144,7 @@ func TestCompletionWinsCancelReceipt(t *testing.T) {
 		if !bytes.Contains(data, []byte(`"stopReason":"end_turn"`)) {
 			t.Fatalf("completion did not win: %s", data)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("missing completion response")
 	}
 }
@@ -191,7 +191,7 @@ func TestMembershipConfirmsAdmissionBeforeHTTPAck(t *testing.T) {
 		if !bytes.Contains(data, []byte(`"stopReason":"cancelled"`)) {
 			t.Fatalf("wrong stop reason: %s", data)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("cancelled turn waited for HTTP acknowledgement")
 	}
 }

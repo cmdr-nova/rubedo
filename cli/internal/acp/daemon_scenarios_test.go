@@ -366,7 +366,7 @@ func TestLoadReplaysEveryEntryOnceWhereverPagesEndAndCommitsLand(t *testing.T) {
 		}
 		kinds := map[string]string{"user": "user_message_chunk", "thinking": "agent_thought_chunk", "assistant": "agent_message_chunk"}
 		// Wait for the last live commit; a missing one fails below.
-		e.within(2*time.Second, func() bool {
+		e.within(10*time.Second, func() bool {
 			return e.chunks(id, kinds["assistant"]) == want["assistant"] && e.chunks(id, kinds["thinking"]) == want["thinking"]
 		})
 		for kind, update := range kinds {

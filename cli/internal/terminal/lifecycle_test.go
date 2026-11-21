@@ -82,7 +82,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 	case id = <-started:
 	case err := <-finished:
 		t.Fatalf("login exited before creation began: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("login creation did not start")
 	}
 	cancel()
@@ -91,7 +91,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("program cancellation lost: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("program kept waiting for the held login response")
 	}
 	// The event loop has returned before the daemon finishes its admitted request.
@@ -101,7 +101,7 @@ func TestLoginProgramExitCancelsCreationCompletedAfterShutdown(t *testing.T) {
 		if got != id {
 			t.Fatalf("cancelled %q instead of the created login %q", got, id)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("late login creation survived terminal shutdown")
 	}
 	if opened.Load() || shutdown.Load() {

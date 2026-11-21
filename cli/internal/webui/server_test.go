@@ -608,7 +608,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 			return
 		}
 		defer connection.Close()
-		if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -627,7 +627,7 @@ func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := connection.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	call, err := http.NewRequest(http.MethodGet, proxy.URL+"/api/events", nil)

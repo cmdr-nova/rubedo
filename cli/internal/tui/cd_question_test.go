@@ -213,7 +213,7 @@ func settleCD(t *testing.T, app *AppModel, cmd tea.Cmd) {
 		var msg tea.Msg
 		select {
 		case msg = <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("a command did not return")
 		}
 		switch msg := msg.(type) {

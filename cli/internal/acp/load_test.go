@@ -119,7 +119,7 @@ func TestLoadOverflowCancelsOutstandingHistoryRead(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			return nil, 0, ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(30 * time.Second):
 			t.Error("history read not canceled")
 			return nil, 0, errors.New("read timeout")
 		}

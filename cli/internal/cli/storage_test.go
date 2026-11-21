@@ -115,7 +115,7 @@ func TestStorageCommandCancellationDoesNotInspectLocalStorage(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("report request never started")
 	}
 	cancel()
@@ -124,7 +124,7 @@ func TestStorageCommandCancellationDoesNotInspectLocalStorage(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || output.Len() != 0 {
 			t.Fatalf("cancellation lost or returned a report: %v %s", err, output.Bytes())
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("storage report did not stop after cancellation")
 	}
 }

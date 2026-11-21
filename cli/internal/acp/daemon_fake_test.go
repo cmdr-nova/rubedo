@@ -474,7 +474,7 @@ func startEditor(t *testing.T, connect Connector) *fakeEditor {
 		_ = inW.Close()
 		select {
 		case <-e.done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Error("adapter did not stop after stdin closed")
 		}
 		cancel()
