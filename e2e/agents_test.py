@@ -1294,43 +1294,6 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.assertIsNone(snapshot["workspace_change"])
         self.assertFalse((self.app.workspace / "restored-child-cwd").exists())
 
-    def test_cancel_all_stops_every_running_turn_beneath_the_caller(self):
-        entered = {"mid": threading.Event(), "leaf": threading.Event()}
-        release = threading.Event()
-        self.addCleanup(release.set)
-        answer = self.provider.script
-
-        def held(request):
-            user = latest_user(request)
-            for name, gate in entered.items():
-                if f"hold {name}" in user:
-                    gate.set()
-                    release.wait(30)
-                    return text("held turn ended")
-            if request["messages"][-1].get("role") == "user" and user == "stop all":
-                return python("print(sorted(await agents.cancel_all()))")
-            return answer(request)
-
-        self.provider.script = held
-        parent = self.app.session()
-        mid = self.spawn(parent, "mid", "hold mid")["id"]
-        leaf = self.spawn(mid, "leaf", "hold leaf")["id"]
-        for gate in entered.values():
-            self.assertTrue(gate.wait(30), "a held turn never reached the provider")
-        self.send(parent, "stop all")
-        for session in (parent, mid, leaf):
-            self.app.idle(session)
-        self.assertFalse(release.is_set())
-        result = next(
-            json.loads(part["value"])
-            for entry in reversed(self.app.history(parent)["items"])
-            if entry["kind"] == "tool_result"
-            for part in entry["content"]
-            if part["kind"] == "json" and part["field"] == "result"
-        )
-        self.assertEqual(result["status"], "ok", result)
-        self.assertEqual(result["output"].strip(), str(sorted([mid, leaf])))
-
     def test_a_closed_child_is_not_woken_by_a_job_that_finishes_later(self):
         calls = []
         answer = self.provider.script
@@ -1637,38 +1600,6 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 )
         finally:
             self.provider.script = answer
-
-    def test_only_starter_can_cancel_and_close_peer(self):
-        starter = self.app.session()
-        peer = self.execute(
-            starter,
-            "peer = await agents.start('authorization task', name='owned-peer', model="
-            + repr(f"{self.alpha}/fixture-alpha-{self.provider.route}")
-            + ")\n"
-            "print(peer.id)",
-        ).strip()
-        self.app.idle(peer)
-        stranger = self.app.session()
-        output = self.execute(
-            stranger,
-            "target = await agents.get(" + repr(peer) + ")\n"
-            "errors = []\n"
-            "for action in (target.cancel, target.close):\n"
-            "    try:\n"
-            "        await action()\n"
-            "    except Exception as error:\n"
-            "        errors.append(str(error))\n"
-            "assert len(errors) == 2, errors\n"
-            "print('refused')",
-        )
-        self.assertIn("refused", output)
-        self.execute(
-            starter,
-            "target = await agents.get(" + repr(peer) + ")\n"
-            "await target.cancel()\n"
-            "await target.close()",
-        )
-        self.assertTrue(self.snapshot(peer)["closed"])
 
     @exclusive
     def test_close_saves_a_kernel_after_its_session_worker_dies(self) -> None:
