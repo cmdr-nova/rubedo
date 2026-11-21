@@ -19,6 +19,7 @@ import aws_sigv4
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -119,7 +120,7 @@ pub fn synchronous_reasoning_replay_keeps_exact_opaque_fields_test() -> Nil {
   Nil
 }
 
-pub fn replay_refuses_responses_and_broken_tool_json_test() -> Nil {
+pub fn replay_refuses_responses_items_test() -> Nil {
   let assert Ok(item) =
     json.parse(
       "{\"type\":\"message\",\"role\":\"assistant\"}",
@@ -127,14 +128,34 @@ pub fn replay_refuses_responses_and_broken_tool_json_test() -> Nil {
     )
   let assert Error(types.InvalidRequest(_)) =
     wire.encode_body(types.Request(..request(), input: [types.Replay(item)]))
-  let assert Ok(item) =
-    json.parse(
-      "{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"lookup\",\"arguments\":\"broken\"}}]}",
-      types.replay_decoder(types.ChatCompletions),
-    )
-  let assert Error(types.InvalidRequest(_)) =
-    wire.encode_body(types.Request(..request(), input: [types.Replay(item)]))
   Nil
+}
+
+/// fix(bedrock): a call whose arguments were broken or not an object, from a
+/// chat provider before a model switch, made every later request refuse.
+pub fn replay_sends_unusable_tool_arguments_as_empty_input_test() -> Nil {
+  ["broken", "[1]", "null", "{\\\"q\\\":1}"]
+  |> list.each(fn(arguments) {
+    let assert Ok(item) =
+      json.parse(
+        "{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"lookup\",\"arguments\":\""
+          <> arguments
+          <> "\"}}]}",
+        types.replay_decoder(types.ChatCompletions),
+      )
+    let value = body(types.Request(..request(), input: [types.Replay(item)]))
+    let assert [message, ..] =
+      at(value, ["messages"], decode.list(decode.dynamic))
+    let assert [block, ..] =
+      at(message, ["content"], decode.list(decode.dynamic))
+    let input =
+      at(block, ["toolUse", "input"], decode.dict(decode.string, decode.int))
+    assert dict.to_list(input)
+      == case arguments {
+        "{" <> _ -> [#("q", 1)]
+        _ -> []
+      }
+  })
 }
 
 pub fn signed_reasoning_refuses_cross_model_replay_and_plain_text_remains_portable_test() -> Nil {

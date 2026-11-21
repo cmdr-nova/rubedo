@@ -93,13 +93,28 @@ recovery rules.
 
 ## Tool call replay
 
-The OpenAI-compatible
-[request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)
-repairs malformed JSON in stored tool-call arguments to `"{}"` when sending Chat
-Completions or Responses input. Valid argument strings are sent unchanged, and
-the stored replay remains unchanged. The Responses bridge and Perplexity's
-[wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam) use the
-same repair. The tool result still records the rejected call.
+A provider can stream tool-call arguments that are broken JSON or not a JSON
+object. The tool refuses the call, and the transcript keeps the call and that
+result. Every encoder replays such arguments as an empty object, so a backend
+that checks them does not refuse each later request in the session. Arguments
+that are a JSON object are sent unchanged, and the stored replay is never
+rewritten.
+
+- The OpenAI-compatible
+  [request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)
+  sends `"{}"` through
+  [`replay.repair`](../packages/albedo_openai/src/albedo_openai/replay.gleam),
+  for Chat Completions, Responses, and the chat-to-Responses bridge.
+  Perplexity's
+  [wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam) uses the
+  same repair.
+- The Messages
+  [`tool_use_block`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam),
+  the Gemini-shaped
+  [Antigravity wire](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam),
+  and Bedrock's
+  [Converse wire](../extensions/bedrock/src/albedo_ext_bedrock/converse_wire.gleam)
+  send empty input.
 
 ## Retries after accepted timeouts
 

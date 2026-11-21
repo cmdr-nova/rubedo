@@ -1,30 +1,193 @@
-//// Replaying a mixed call message must repair only malformed arguments.
-//// E2E tool streams do not preserve arbitrary provider-specific replay fields.
+//// Tool calls replayed to an OpenAI-style provider. A provider can stream
+//// arguments that are broken JSON or not an object, the tool refuses them,
+//// and the stored turn keeps them. The defects: such arguments reaching the
+//// provider again, so a strict backend refuses every later request; valid
+//// arguments rewritten, which changes what the model sees and breaks prompt
+//// caching; other fields of the call lost; and the stored replay changed.
+//// The chat-to-Responses bridge and both encoders are checked together, since
+//// each path builds its own call items.
 
 import albedo_model as types
+import albedo_openai/bridge
 import albedo_openai/request
+import albedo_property
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
+import gleam/list
+import gleam/string
+import qcheck.{type Generator}
 
-pub fn mixed_chat_calls_keep_other_fields_and_stored_replay_test() -> Nil {
+/// Arguments as a provider sent them, and whether they are a JSON object,
+/// known from how the case was built rather than by parsing it.
+type Arguments {
+  Arguments(text: String, object: Bool)
+}
+
+pub fn only_object_arguments_reach_the_provider_unchanged_test() -> Nil {
+  use calls <- albedo_property.run(
+    200,
+    albedo_property.sequence([#(1, arguments())], 1, 4),
+  )
+  let calls =
+    list.index_map(calls, fn(arguments, i) { #(call_id(i), arguments) })
+  let expected =
+    list.map(calls, fn(call) {
+      #(call.0, case { call.1 }.object {
+        True -> { call.1 }.text
+        False -> "{}"
+      })
+    })
+
+  let chat = chat_message(calls)
+  let stored = json.to_string(types.replay_json(chat))
+  let assert Ok([sent]) =
+    request.inputs(types.ChatCompletions, [types.Replay(chat)])
+  let assert Ok(sent_calls) =
+    decode.run(
+      json_value(sent),
+      decode.at(
+        ["tool_calls"],
+        decode.list({
+          use id <- decode.field("id", decode.string)
+          use arguments <- decode.subfield(
+            ["function", "arguments"],
+            decode.string,
+          )
+          use name <- decode.subfield(["function", "name"], decode.string)
+          decode.success(#(id, arguments, name))
+        }),
+      ),
+    )
+  assert list.map(sent_calls, fn(call) { #(call.0, call.1) }) == expected
+  assert list.all(sent_calls, fn(call) { call.2 == "python" })
+  assert json.to_string(types.replay_json(chat)) == stored
+
+  let items = list.map(calls, responses_call)
+  let assert Ok(sent) =
+    request.inputs(types.Responses, list.map(items, types.Replay))
+  assert list.map(sent, responses_arguments) == expected
+
+  let assert Ok(bridged) = bridge.responses_inputs([types.Replay(chat)])
+  let assert Ok(sent) = request.inputs(types.Responses, bridged)
+  assert list.map(sent, responses_arguments) == expected
+}
+
+/// fix(openai): a mixed call message keeps every field it carried, on the
+/// message, on each call, and on its function, when one call is repaired.
+pub fn a_repaired_chat_call_keeps_its_other_fields_test() -> Nil {
   let raw =
     "{\"role\":\"assistant\",\"content\":null,\"provider_extra\":{\"token\":7},\"tool_calls\":[{\"id\":\"bad\",\"type\":\"function\",\"extra\":true,\"function\":{\"name\":\"python\",\"arguments\":\"{broken\",\"extra\":9}},{\"id\":\"good\",\"type\":\"function\",\"function\":{\"name\":\"python\",\"arguments\":\"{ \\\"code\\\" : 42 }\"}}]}"
   let assert Ok(item) =
     json.parse(raw, types.replay_decoder(types.ChatCompletions))
-  let original = json.to_string(types.replay_json(item))
   let assert Ok([encoded]) =
     request.inputs(types.ChatCompletions, [types.Replay(item)])
-  let encoded = json.to_string(encoded)
-  let assert Ok(calls) =
-    json.parse(encoded, decode.at(["tool_calls"], decode.list(decode.dynamic)))
-  let assert [bad, good] = calls
-  assert decode.run(bad, decode.at(["function", "arguments"], decode.string))
-    == Ok("{}")
-  assert decode.run(good, decode.at(["function", "arguments"], decode.string))
-    == Ok("{ \"code\" : 42 }")
+  let encoded = json_value(encoded)
+  let assert Ok([bad, _]) =
+    decode.run(encoded, decode.at(["tool_calls"], decode.list(decode.dynamic)))
   assert decode.run(bad, decode.at(["extra"], decode.bool)) == Ok(True)
   assert decode.run(bad, decode.at(["function", "extra"], decode.int)) == Ok(9)
-  assert json.parse(encoded, decode.at(["provider_extra", "token"], decode.int))
+  assert decode.run(encoded, decode.at(["provider_extra", "token"], decode.int))
     == Ok(7)
-  assert json.to_string(types.replay_json(item)) == original
+}
+
+fn arguments() -> Generator(Arguments) {
+  let fixed = [
+    Arguments("{}", True),
+    Arguments("{ \"code\" : \"print(42)\" }", True),
+    Arguments("{\"a\":[1,{\"b\":null}],\"é\":\"日本\"}", True),
+    Arguments("", False),
+    Arguments("{", False),
+    Arguments("{broken", False),
+    Arguments("{\"code\": \"# wait</｜DSML｜ parameter>", False),
+    Arguments("{\"a\":1}}", False),
+    Arguments("[1]", False),
+    Arguments("null", False),
+    Arguments("42", False),
+    Arguments("\"x\"", False),
+    Arguments("true", False),
+  ]
+  // A generated object, then the same text cut before its closing brace.
+  let generated =
+    qcheck.tuple2(qcheck.string(), qcheck.string())
+    |> qcheck.map(fn(pair) {
+      json.object([#(pair.0, json.string(pair.1))]) |> json.to_string
+    })
+  qcheck.from_weighted_generators(#(2, pick(fixed)), [
+    #(1, qcheck.map(generated, Arguments(_, True))),
+    #(
+      1,
+      qcheck.map(generated, fn(text) {
+        Arguments(string.drop_end(text, 1), False)
+      }),
+    ),
+  ])
+}
+
+fn pick(choices: List(a)) -> Generator(a) {
+  qcheck.bounded_int(0, list.length(choices) - 1)
+  |> qcheck.map(fn(index) {
+    let assert Ok(choice) = list.drop(choices, index) |> list.first
+    choice
+  })
+}
+
+fn call_id(index: Int) -> String {
+  "call-" <> int.to_string(index)
+}
+
+fn chat_message(calls: List(#(String, Arguments))) -> types.ReplayItem {
+  let raw =
+    json.object([
+      #("role", json.string("assistant")),
+      #("content", json.null()),
+      #(
+        "tool_calls",
+        json.array(calls, fn(call) {
+          json.object([
+            #("id", json.string(call.0)),
+            #("type", json.string("function")),
+            #(
+              "function",
+              json.object([
+                #("name", json.string("python")),
+                #("arguments", json.string({ call.1 }.text)),
+              ]),
+            ),
+          ])
+        }),
+      ),
+    ])
+    |> json.to_string
+  let assert Ok(item) =
+    json.parse(raw, types.replay_decoder(types.ChatCompletions))
+  item
+}
+
+fn responses_call(call: #(String, Arguments)) -> types.ReplayItem {
+  let raw =
+    json.object([
+      #("type", json.string("function_call")),
+      #("call_id", json.string(call.0)),
+      #("name", json.string("python")),
+      #("arguments", json.string({ call.1 }.text)),
+    ])
+    |> json.to_string
+  let assert Ok(item) = json.parse(raw, types.replay_decoder(types.Responses))
+  item
+}
+
+fn responses_arguments(item: json.Json) -> #(String, String) {
+  let assert Ok(pair) =
+    decode.run(json_value(item), {
+      use id <- decode.field("call_id", decode.string)
+      use arguments <- decode.field("arguments", decode.string)
+      decode.success(#(id, arguments))
+    })
+  pair
+}
+
+fn json_value(value: json.Json) -> decode.Dynamic {
+  let assert Ok(value) = json.parse(json.to_string(value), decode.dynamic)
+  value
 }

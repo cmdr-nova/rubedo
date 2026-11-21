@@ -78,6 +78,45 @@ pub fn the_agent_api_gets_perplexitys_own_responses_body_test() -> Nil {
   assert text(result, ["output"]) == "42"
 }
 
+/// fix(openai): a call the provider sent with broken or non-object arguments
+/// is replayed with `{}`, so the Agent API does not refuse every later turn.
+pub fn unusable_call_arguments_are_replayed_as_an_empty_object_test() -> Nil {
+  let call = fn(id, arguments) {
+    let assert Ok(item) =
+      json.parse(
+        json.to_string(
+          json.object([
+            #("type", json.string("function_call")),
+            #("call_id", json.string(id)),
+            #("name", json.string("python")),
+            #("arguments", json.string(arguments)),
+          ]),
+        ),
+        types.replay_decoder(types.Responses),
+      )
+    types.Replay(item)
+  }
+  let request =
+    types.Request(
+      "openai/gpt-5.6-sol",
+      None,
+      [
+        types.User("run a cell"),
+        call("bad", "{\"code\":\"# wait</｜DSML｜ parameter>"),
+        call("list", "[1]"),
+        call("good", "{ \"code\" : \"print(42)\" }"),
+      ],
+      [types.Tool("python", "run", json.object([]), False)],
+      None,
+      types.defaults,
+    )
+  let assert Ok(exchange) = wire.encode(client(), request)
+  let assert Ok(input) = dict.get(body(exchange), "input")
+  let assert Ok([_, ..calls]) = decode.run(input, decode.list(decode.dynamic))
+  assert list.map(calls, fn(item) { text(item, ["arguments"]) })
+    == ["{}", "{}", "{ \"code\" : \"print(42)\" }"]
+}
+
 /// The priority tier goes only to the models Perplexity documents it for; any
 /// other is refused before a request is made.
 pub fn priority_is_sent_only_for_a_documented_model_test() -> Nil {

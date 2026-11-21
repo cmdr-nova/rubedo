@@ -626,14 +626,12 @@ fn tool_use_block(call: types.ToolCall) -> Result(Json, types.Error) {
     call.id == "" || call.name == "",
     Error(types.InvalidRequest("Converse replay tool identity is empty")),
   )
-  use input <- result.try(
-    json.parse(call.arguments, decode.dict(decode.string, decode.dynamic))
-    |> result.replace_error(types.InvalidRequest(
-      "Converse tool arguments must be a JSON object",
-    )),
-  )
+  // A call the provider sent with broken or non-object arguments was refused by
+  // its tool, and the transcript keeps that result. Replay it with empty input,
+  // as the Messages and Gemini encoders do, so it cannot fail every request.
   let input =
-    input
+    json.parse(call.arguments, decode.dict(decode.string, decode.dynamic))
+    |> result.unwrap(dict.new())
     |> dict.to_list
     |> list.map(fn(pair) { #(pair.0, types.encode_value(pair.1)) })
     |> json.object

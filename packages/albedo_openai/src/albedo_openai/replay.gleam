@@ -9,8 +9,10 @@ import gleam/json
 import gleam/list
 import gleam/result
 
-/// Keep valid arguments verbatim; replace malformed JSON in function calls.
-/// Other replay fields and the stored item are left intact.
+/// Send function-call arguments that are a JSON object byte for byte, and any
+/// others, broken or not an object, as `{}`. A provider sent them, the tool
+/// refused them, and a strict backend would refuse every later request that
+/// replays them. Other replay fields and the stored item are left intact.
 pub fn repair(item: types.ReplayItem) -> types.ReplayItem {
   let protocol = types.replay_protocol(item)
   let value = types.replay_value(item)
@@ -55,7 +57,7 @@ fn repair_calls(
 
 fn repair_arguments(object: Dynamic) -> Result(Dynamic, Nil) {
   use arguments <- result.try(fields.string(object, "arguments"))
-  case json.parse(arguments, decode.dynamic) {
+  case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
     Ok(_) -> Error(Nil)
     Error(_) -> Ok(put(object, "arguments", dynamic.string("{}")))
   }

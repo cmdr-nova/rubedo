@@ -459,12 +459,20 @@ fn image_block(image: types.Image, mark: Option(Int)) -> Json {
   ])
 }
 
-/// Builds a native tool call with the supplied wire name unchanged.
+/// Builds a native tool call with the supplied wire name unchanged. Arguments
+/// that are not a JSON object, which a provider sent and the tool refused,
+/// replay as empty input: Messages takes only an object, and would refuse
+/// every later request that replays them.
 pub fn tool_use_block(id: String, name: String, arguments: String) -> Json {
-  let input =
-    json.parse(arguments, decode.dynamic)
-    |> result.map(types.encode_value)
-    |> result.unwrap(json.object([]))
+  let input = case
+    json.parse(arguments, decode.dict(decode.string, decode.dynamic))
+  {
+    Ok(_) ->
+      json.parse(arguments, decode.dynamic)
+      |> result.map(types.encode_value)
+      |> result.unwrap(json.object([]))
+    Error(_) -> json.object([])
+  }
   json.object([
     #("type", json.string("tool_use")),
     #("id", json.string(id)),

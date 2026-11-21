@@ -20,7 +20,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from harness import (
     Albedo,
     Provider,
-    Reply,
     daemon_resource,
     exclusive,
     exclusive_class,
@@ -29,8 +28,6 @@ from harness import (
     quota_error,
     text,
 )
-
-from provider_events import responses_events
 
 MODEL = "openai/gpt-5.6-sol"
 
@@ -188,20 +185,6 @@ class PerplexityTests(unittest.TestCase):
         app.__enter__()
         self.addCleanup(app.__exit__, None, None, None)
         return app, provider
-
-    def test_replays_malformed_tool_arguments_as_empty_object(self):
-        call = Reply("python")
-        invalid = '{"code":"# wait</｜DSML｜ parameter>'
-        events = list(responses_events(call, invalid, "bad-call", 1024))
-        app, provider = self.start([Reply("python", events=events), text("recovered")])
-        self.ask(app, "run a cell")
-        items = provider.requests[-1]["request"]["input"]
-        [call] = [item for item in items if item.get("type") == "function_call"]
-        [result] = [
-            item for item in items if item.get("type") == "function_call_output"
-        ]
-        self.assertEqual((call["call_id"], call["arguments"]), ("bad-call", "{}"))
-        self.assertIn("expected code", result["output"])
 
     def put_key(self, app, endpoint="https://api.perplexity.ai/v1"):
         """Saves a key account the way /login does, and returns its id."""

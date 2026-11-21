@@ -22,63 +22,43 @@ from harness import (
 
 from image_limits_test import png
 from integration_support import IntegrationScenario, contents
-from provider_events import chat_events, responses_events
+from provider_events import chat_events
 
 
 class IntegrationTest(IntegrationScenario):
-    def replay_invalid_arguments(self, protocol):
+    def test_a_call_with_broken_arguments_does_not_break_later_turns(self):
+        """A provider's broken tool-call JSON is refused by the tool and kept in
+        the transcript. Later turns replay it as `{}`, so a strict backend
+        keeps accepting the session. The encoder's cases are checked in
+        albedo_openai's replay_test; this checks the stored turn reaches it."""
         invalid = '{"code": "# wait</｜DSML｜ parameter>'
-        valid = '{ "code" : "print(42)" }'
-        events = chat_events if protocol == "chat_completions" else responses_events
         call = Reply("python")
         replies = [
-            Reply("python", events=list(events(call, invalid, "bad-call", 1024))),
-            Reply("python", events=list(events(call, valid, "good-call", 1024))),
+            Reply("python", events=list(chat_events(call, invalid, "bad-call", 1024))),
             reply("recovered"),
+            reply("still here"),
         ]
         self.provider.script = lambda _request: replies
-        app = self.app_for(protocol)
+        app = self.app_for("chat_completions")
         session = app.session()
         self.send(app, session, "run a cell")
         self.send(app, session, "continue")
 
-        self.assertEqual(len(self.provider.requests), 4)
-        for record in self.provider.requests[2:]:
-            items = record["request"][
-                "messages" if protocol == "chat_completions" else "input"
-            ]
-            if protocol == "chat_completions":
-                calls = {
-                    call["id"]: call["function"]["arguments"]
-                    for item in items
-                    for call in item.get("tool_calls", [])
-                }
-                outputs = {
-                    item["tool_call_id"]: item["content"]
-                    for item in items
-                    if item.get("role") == "tool"
-                }
-            else:
-                calls = {
-                    item["call_id"]: item["arguments"]
-                    for item in items
-                    if item.get("type") == "function_call"
-                }
-                outputs = {
-                    item["call_id"]: item["output"]
-                    for item in items
-                    if item.get("type") == "function_call_output"
-                }
-            self.assertEqual(calls["bad-call"], "{}")
-            self.assertEqual(calls["good-call"], valid)
+        self.assertEqual(len(self.provider.requests), 3)
+        for record in self.provider.requests[1:]:
+            items = record["request"]["messages"]
+            calls = {
+                call["id"]: call["function"]["arguments"]
+                for item in items
+                for call in item.get("tool_calls", [])
+            }
+            outputs = {
+                item["tool_call_id"]: item["content"]
+                for item in items
+                if item.get("role") == "tool"
+            }
+            self.assertEqual(calls, {"bad-call": "{}"})
             self.assertIn("expected code", outputs["bad-call"])
-            self.assertIn("42", outputs["good-call"])
-
-    def test_chat_replays_malformed_tool_arguments_as_empty_object(self):
-        self.replay_invalid_arguments("chat_completions")
-
-    def test_responses_replays_malformed_tool_arguments_as_empty_object(self):
-        self.replay_invalid_arguments("responses")
 
     # exclusive: changes scheduler timing and installs a global database trigger
     @exclusive
