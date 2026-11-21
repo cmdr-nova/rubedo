@@ -11,6 +11,7 @@
 
 import albedo/session
 import albedo/session/session_activity
+import albedo/session/turn
 import albedo/support/turn_harness as h
 import albedo_model as types
 import gleam/erlang/process.{type Subject}
@@ -38,6 +39,13 @@ fn turn_inputs(harness: h.Harness) -> List(String) {
   |> list.map(fn(request: types.Request) { string.inspect(request.input) })
 }
 
+/// Whether the transcript records that a turn was stopped.
+fn stopped(harness: h.Harness) -> Bool {
+  list.any(h.transcript(harness), fn(entry) {
+    string.contains(h.describe(entry), "stopped this response")
+  })
+}
+
 fn cancel(harness: h.Harness, input: String) -> session.InputCancellation {
   let assert Ok(outcome) = session.cancel_input(harness.session, input, None)
   outcome
@@ -57,8 +65,31 @@ pub fn a_queued_input_cancelled_leaves_the_running_turn_and_never_runs_test() ->
   let sent = turn_inputs(harness)
   assert list.length(sent) == 1
   assert !list.any(sent, string.contains(_, "a queued input to cancel"))
+  assert !stopped(harness)
   // An input the session never received is not pending either.
   assert cancel(harness, h.uuid_v7()) == session.NotPending
+  h.stop(harness)
+}
+
+/// An editor prompt that arrives while the session runs a turn of its own (a
+/// job wake) waits instead of joining it; cancelling it answers Cancelled,
+/// the wake turn runs on, and the prompt never reaches the model. This
+/// replaced `e2e/acp_test.py`'s cancel of a prompt queued behind a system
+/// turn; the adapter's answer to the receipt is `state_model_test.go`'s.
+pub fn an_editor_prompt_queued_behind_a_system_turn_cancels_alone_test() -> Nil {
+  let gate = process.new_subject()
+  let harness = h.start([held(h.text("waking"), gate), h.text("after")], [])
+  let _ = h.say_from(harness, "the job finished", turn.JobWake)
+  let release = reached(gate)
+  let queued = h.say_from(harness, "an editor prompt", turn.Acp)
+  assert cancel(harness, queued) == session.Cancelled
+  assert running(harness)
+  process.send(release, Nil)
+  h.idle(harness, 20_000)
+  let sent = turn_inputs(harness)
+  assert list.length(sent) == 1
+  assert !list.any(sent, string.contains(_, "an editor prompt"))
+  assert !stopped(harness)
   h.stop(harness)
 }
 

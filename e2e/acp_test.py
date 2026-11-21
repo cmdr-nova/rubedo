@@ -117,12 +117,6 @@ def gate_code(started, gate):
     )
 
 
-def background_code(gate):
-    """A python cell that starts a background job which waits on the gate, then wakes the session."""
-    program = f"open({str(gate)!r}, 'rb').read(1); print('wake-done')"
-    return f"import sys\njob = run(sys.executable, '-c', {program!r})\njob.id"
-
-
 def chat_event(delta, finish=None):
     return {
         "id": "fixture",
@@ -945,7 +939,7 @@ class AcpTurnTests(AcpSessionCase):
 
 @exclusive_class
 class AcpCancelTests(AcpSessionCase):
-    """Busy prompts, cancellation against queued and running turns, and the successor rule."""
+    """Cancellation of a running turn and the successor rule."""
 
     def test_cancel_ends_the_turn_and_other_clients_only_read_and_stop(self):
         """J2: session/cancel ends a running turn as cancelled and a successor
@@ -981,42 +975,6 @@ class AcpCancelTests(AcpSessionCase):
         self.assertEqual(
             latest_user(self.provider.requests[-1]["request"]), "successor"
         )
-
-    def test_cancel_while_queued_behind_a_system_turn_returns_cancelled(self):
-        gate = self.workspace / "job-gate"
-        os.mkfifo(gate)
-
-        def script(request):
-            count = len(self.provider.requests)
-            if count == 1:
-                return python(background_code(gate))
-            if count == 2:
-                return text("started")
-            # The job's wake turn, which is non-ACP work, never finishes.
-            return text("waking", hang=True)
-
-        self.script = script
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("start job"))),
-            "end_turn",
-        )
-        self.release(gate)
-        self.wait_requests(3)
-        queued = self.send_prompt(client, session, text_block("queued"))
-        client.wait_for(
-            lambda: self.snapshot(session)["pending_inputs"], 20, "the queued input"
-        )
-        self.assertEqual(len(self.provider.requests), 3)
-        client.notify("session/cancel", {"sessionId": session})
-        self.assertEqual(self.stop_reason(client.response(queued)), "cancelled")
-        # Cancelling a queued input leaves the system turn running.
-        self.assertEqual(len(self.provider.requests), 3)
-        self.assertNotEqual(self.snapshot(session)["status"]["phase"], "idle")
-        self.interrupt(session)
-        self.app.idle(session)
 
 
 @exclusive_class
