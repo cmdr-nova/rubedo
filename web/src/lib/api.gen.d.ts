@@ -5825,6 +5825,7 @@ export interface components {
                 arguments: components["schemas"]["DynamicJSON"];
                 result: components["schemas"]["DynamicJSON"];
                 trace: components["schemas"]["ToolTrace"] | null;
+                /** @description False when the arguments exceed 64 KiB or the encoded arguments, result and trace exceed 64 KiB plus the trace's snapshots (counted up to 256 KiB). Arguments, result and trace are then null; read the call from history through reference. */
                 content_complete: boolean;
                 reference: components["schemas"]["ContentReference"] | null;
                 /**

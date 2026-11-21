@@ -18110,6 +18110,11 @@ components:
                 - type: 'null'
             content_complete:
               type: boolean
+              description: >-
+                False when the arguments exceed 64 KiB or the encoded arguments,
+                result and trace exceed 64 KiB plus the trace's snapshots
+                (counted up to 256 KiB). Arguments, result and trace are then
+                null; read the call from history through reference.
             reference:
               anyOf:
                 - $ref: '#/components/schemas/ContentReference'

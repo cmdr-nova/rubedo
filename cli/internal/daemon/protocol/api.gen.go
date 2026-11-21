@@ -3827,9 +3827,11 @@ type SessionThinkingEvent struct {
 type SessionToolEvent struct {
 	Data struct {
 		// Arguments Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
-		Arguments       DynamicJSON `json:"arguments"`
-		ContentComplete bool        `json:"content_complete"`
-		Name            string      `json:"name"`
+		Arguments DynamicJSON `json:"arguments"`
+
+		// ContentComplete False when the arguments exceed 64 KiB or the encoded arguments, result and trace exceed 64 KiB plus the trace's snapshots (counted up to 256 KiB). Arguments, result and trace are then null; read the call from history through reference.
+		ContentComplete bool   `json:"content_complete"`
+		Name            string `json:"name"`
 
 		// ProgressCallID Opaque identity. Never infer a resource type or route from its contents.
 		ProgressCallID ID                `json:"progress_call_id"`
