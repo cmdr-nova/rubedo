@@ -13,6 +13,7 @@
 //// overlay of each kind through a daemon.
 
 import albedo/acp/acp
+import albedo/acp/acp_session
 import albedo_property
 import albedo_sdk/editor_mcp.{EnvVariable, Header, HttpServer, McpServer}
 import gleam/int
@@ -237,4 +238,27 @@ fn distinct_by(items: List(a), key: fn(a) -> b) -> List(a) {
     }
   }).0
   |> list.reverse
+}
+
+/// What the session actor does with an attach's overlay, over the whole
+/// domain of (overlay changed, actor's overlay not yet loaded, session busy):
+/// robot-docs/acp.md "MCP overlays". A running turn keeps an overlay that is
+/// resupplied identically and already loaded; any other attach needs the
+/// idle boundary, where it publishes and reloads. A lost or unreloaded
+/// overlay reloads even when the attach brings nothing new, so an empty
+/// overlay is reloaded after the attachment owner restarts.
+pub fn an_overlay_changes_only_at_the_idle_boundary_test() -> Nil {
+  list.each([False, True], fn(changed) {
+    list.each([False, True], fn(pending) {
+      list.each([False, True], fn(busy) {
+        let needs_work = changed || pending
+        let expected = case needs_work, busy {
+          False, _ -> acp_session.AlreadyCurrent
+          True, True -> acp_session.Refuse
+          True, False -> acp_session.Install
+        }
+        assert acp_session.publication(changed, pending, busy) == expected
+      })
+    })
+  })
 }

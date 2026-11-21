@@ -2206,13 +2206,15 @@ fn handle(
       let pending =
         acp_attachments.read(state.info.id).0.readiness != acp_attachments.Ready
       case
-        candidate,
-        pending,
-        busy(state) || state.booting != None || replacing_kernel(state)
+        acp_session.publication(
+          option.is_some(candidate),
+          pending,
+          busy(state) || state.booting != None || replacing_kernel(state),
+        )
       {
-        None, False, _ -> answer(state, reply, Ok(Nil))
-        _, _, True -> answer(state, reply, Error(acp_session.Busy))
-        _, _, False -> {
+        acp_session.AlreadyCurrent -> answer(state, reply, Ok(Nil))
+        acp_session.Refuse -> answer(state, reply, Error(acp_session.Busy))
+        acp_session.Install -> {
           let published = case candidate {
             Some(candidate) ->
               acp_session.publish(

@@ -44,6 +44,28 @@ pub fn candidate(
   })
 }
 
+/// What the session actor does with an attach's overlay.
+pub type Publication {
+  /// The overlay is unchanged and already loaded, so even a running turn
+  /// keeps it.
+  AlreadyCurrent
+  /// The change must wait for the idle boundary.
+  Refuse
+  /// Publish any candidate and reload the runtime.
+  Install
+}
+
+/// `changed` is whether the attach brings a candidate overlay; `pending` is
+/// whether this actor's overlay is not yet loaded (lost in an actor restart
+/// or awaiting reload), which forces a reload even when nothing changed.
+pub fn publication(changed: Bool, pending: Bool, busy: Bool) -> Publication {
+  case changed, pending, busy {
+    False, False, _ -> AlreadyCurrent
+    _, _, True -> Refuse
+    _, _, False -> Install
+  }
+}
+
 /// Called only inside the idle session actor. Publication waits for a definite
 /// outcome before releasing that boundary. Rejection or callee death restores
 /// the previous durable requirement; a live callee cannot install it later.
