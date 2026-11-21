@@ -5,6 +5,10 @@ import { tileTitle, windowName, windowTitle } from './title';
 import {
   addTab,
   canvasOf,
+  childrenOf,
+  columnRow,
+  directColumnIndex,
+  extendBeside,
   find,
   frameOf,
   LEAST,
@@ -15,8 +19,10 @@ import {
   splitBeside,
   swap,
   trail,
+  update,
   valid,
   windows,
+  type ColumnExtent,
   type Side,
   type Tile,
 } from './tree';
@@ -42,7 +48,15 @@ export type Drop = {
   refused?: boolean;
   caret?: Box;
   strips?: { box: Box; lit: boolean }[];
+  extend?: ColumnExtent;
 };
+
+/** Wrappers may flatten on landing, but windows and canvases must survive. */
+function keepsCarried(next: Tile, carried: Tile): boolean {
+  if (carried.kind === 'leaf') return !!pathTo(next, carried.window);
+  if (carried.kind === 'canvas' && !find(next, carried.id)) return false;
+  return childrenOf(carried).every((child) => keepsCarried(next, child));
+}
 
 const GUIDE = 34;
 const GAP = 6;
@@ -199,6 +213,7 @@ type Grip = {
   title: string;
   flow: boolean;
   home: Box | null;
+  width?: number;
   start: () => void;
   aim: (x: number, y: number, shift: boolean) => Aim;
   land: (drop: Drop, at: { x: number; y: number }) => void;
@@ -207,7 +222,14 @@ type Grip = {
 
 function keyOf(drop: Drop | null) {
   return drop
-    ? [drop.target, drop.where, drop.index, drop.swap, drop.refused].join(' ')
+    ? [
+        drop.target,
+        drop.where,
+        drop.index,
+        drop.swap,
+        drop.refused,
+        drop.extend === undefined ? '' : 'extend',
+      ].join(' ')
     : '';
 }
 
@@ -224,6 +246,7 @@ export class Dock {
   #root: () => HTMLElement | undefined;
   #end: (() => void) | null = null;
   /** What this carry has looked up, by selector, and what lies under the point it last looked at; the layout holds still while it lasts. */
+  #extent: ColumnExtent | null = null;
   #found = new Map<string, HTMLElement>();
   #point: { x: number; y: number; under: Element[] } | null = null;
 
@@ -278,13 +301,18 @@ export class Dock {
     if (!handle) return;
     const board = this.#board();
     const window = tab?.dataset.dockWindow ?? windowOfHost(board.id, handle);
-    if (!window || !pathTo(board.root, window)) return;
+    if (!window) return;
+    const tile = pathTo(board.root, window)?.at(-1);
+    if (!tile) return;
     const place = board.placeOf(window);
     if (anywhere && place !== 'tile' && place !== 'tab') return;
     // Only a window alone on a canvas is dragged by the canvas itself; one in a group is carried out of it.
     const flow = !tab && place === 'canvas';
     const tiled = place === 'tile' || place === 'tab' || place === 'group';
-    const lifts = tiled && windows(board.root).length > 1;
+    const isColumn =
+      columnRow(board.root) && directColumnIndex(board.root, tile) >= 0;
+    // Keep a whole column in place until release so its neighbours don't resize under the pointer.
+    const lifts = tiled && !isColumn && windows(board.root).length > 1;
     let before = board.root;
     let slots = new Map<string, Box>();
     // Its own size, not as zoomed on a canvas: what `board.move` gives it on the canvas it lands on.
@@ -296,10 +324,11 @@ export class Dock {
       title: windowTitle(board.windows[window]),
       flow,
       home: tiled ? this.#slot(board.root, window) : null,
+      width: size?.width,
       start: () => {
-        if (!lifts) return;
         before = board.root;
-        slots = this.#slots(before);
+        if (tiled) slots = this.#slots(before);
+        if (!lifts) return;
         board.lift(window);
         flushSync();
       },
@@ -317,12 +346,14 @@ export class Dock {
             this.#board().move(window, drop.target, drop.where, {
               at,
               index: drop.index,
+              extend: drop.extend,
             }),
           );
         } else
           board.move(window, drop.target, drop.where, {
             at,
             index: drop.index,
+            extend: drop.extend,
           });
       },
       back: () => board.unlift(),
@@ -343,15 +374,16 @@ export class Dock {
     if (!parent || record?.type !== 'session' || !home) return;
     const chip = slot.dataset.chip as ChipKind;
     const window = `chip:${parent}:${chip}`;
-    const before = board.root;
     this.#carry(event, {
       title: windowTitle({ type: 'chip', data: { chip } }),
       flow: false,
       home,
+      width: CHIP.width,
       start: () => {},
       aim: (x, y) => {
         if (inside(home, x, y))
           return { drop: null, guides: null, hint: 'stays put' };
+        const before = board.root;
         return this.#overCanvas(x, y, window) && !this.#groupAt(x, y, window)
           ? this.#onCanvas(window, false, before, CHIP, x, y)
           : this.#aimWindow(window, before, new Map(), x, y, false);
@@ -363,7 +395,7 @@ export class Dock {
           parent,
           drop.target,
           drop.where,
-          { at, index: drop.index },
+          { at, index: drop.index, extend: drop.extend },
         ),
       back: () => {},
     });
@@ -383,34 +415,50 @@ export class Dock {
     event.preventDefault();
     event.stopPropagation();
     let before = board.root;
+    let rest = before;
     this.#carry(event, {
       title: tileTitle(tile, board.windows),
       flow: false,
       home: this.#box(id),
       start: () => {
         before = board.root;
-        board.lift(id);
-        flushSync();
+        if (columnRow(before) && directColumnIndex(before, tile) >= 0)
+          rest = update(before, id, () => null);
+        else {
+          board.lift(id);
+          flushSync();
+          rest = board.root;
+        }
       },
-      aim: (x, y) => this.#aimTile(tile, before, x, y),
-      land: (drop) => board.moveTile(id, drop.target, drop.where, drop.index),
+      aim: (x, y) => this.#aimTile(tile, before, rest, x, y),
+      land: (drop) =>
+        board.moveTile(id, drop.target, drop.where, drop.index, drop.extend),
       back: () => board.unlift(),
     });
   }
 
   #carry(event: PointerEvent, grip: Grip) {
+    const root = this.#board().root;
+    if (root.kind !== 'canvas') {
+      const viewport =
+        this.#root()?.querySelector<HTMLElement>(
+          ':scope > .layout',
+        )?.clientWidth;
+      const width = grip.width || grip.home?.width;
+      if (viewport && width) this.#extent = { width, viewport };
+    }
     const start = { x: event.clientX, y: event.clientY };
     const pointer = event.pointerId;
     let carried = false;
-    // Lifted once the pointer leaves the slot it was carried from.
-    let lifted = !grip.home;
+    // Start planning once the pointer leaves the slot it was carried from.
+    let started = false;
     let last = start;
     let anchor = start;
     let sticky = false;
 
     const aim = (x: number, y: number, shift: boolean) => {
       last = { x, y };
-      if (!lifted && grip.home && inside(grip.home, x, y)) {
+      if (!started && grip.home && inside(grip.home, x, y)) {
         this.carry = {
           title: grip.title,
           x,
@@ -424,12 +472,16 @@ export class Dock {
         };
         return;
       }
-      if (!lifted) {
+      if (!started) {
+        started = true;
         grip.start();
         this.#forget();
       }
-      lifted = true;
-      const next = grip.aim(x, y, shift);
+      const view = this.#root()?.getBoundingClientRect();
+      const next: Aim =
+        view && inside(view, x, y)
+          ? grip.aim(x, y, shift)
+          : { drop: null, guides: null, hint: 'stays put' };
       const held = this.carry;
       // A sticky target holds until the pointer is SLACK past where it was last chosen.
       if (
@@ -499,6 +551,7 @@ export class Dock {
     const done = () => {
       this.carry = null;
       this.#end = null;
+      this.#extent = null;
       this.#forget();
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
@@ -564,30 +617,49 @@ export class Dock {
     y: number,
   ): Aim {
     const root = this.#board().root;
+    const rest = remove(before, window);
+    const carried = leaf(window);
+    const extension = this.#extendAt(carried, before, rest, x, y);
+    if (extension) return extension;
     const { drop, guides } = this.#dropAt(window, flow, size, x, y);
-    const onto = drop && find(root, drop.target);
+    const onto = drop && find(rest, drop.target);
     const box =
       onto?.kind === 'canvas' &&
-      onto !== root &&
+      onto.id !== root.id &&
       !guides &&
       !flow &&
       !canvasOf(root, onto.id)
         ? this.#box(onto.id)
         : null;
-    if (box) {
+    if (box && onto) {
       const { side, share, px } = nearest(box, x, y);
-      const rest = remove(before, window);
       if (share < BAND)
-        return this.#beside(before, { tile: onto!, box }, side, px, (target) =>
-          splitBeside(rest, target, leaf(window), side),
+        return this.#beside(
+          carried,
+          before,
+          rest,
+          { tile: onto, box },
+          side,
+          px,
         );
     }
-    if (!drop)
+    if (!drop || !onto)
       return {
-        drop,
+        drop: null,
         guides,
         hint: flow ? null : guides ? 'drop on a guide to dock' : 'stays put',
       };
+    // A canvas tab drop places the window freely, even on its own canvas.
+    // Side guides there can grow their group in Board.move; don't squeeze
+    // against the unexpanded preview tree.
+    if (onto.kind !== 'canvas' || drop.where !== 'tab') {
+      const next =
+        drop.where === 'tab'
+          ? addTab(rest, onto.id, carried, drop.index)
+          : splitBeside(rest, onto.id, carried, drop.where);
+      if (!valid(next) || !keepsCarried(next, carried))
+        return { drop: null, guides, hint: "can't drop here" };
+    }
     return { drop, guides, hint: this.#saying(drop) };
   }
 
@@ -609,6 +681,9 @@ export class Dock {
   ): Aim {
     const board = this.#board();
     const rest = remove(before, window);
+    const extension =
+      !shift && this.#extendAt(leaf(window), before, rest, x, y);
+    if (extension) return extension;
     const section = this.#sectionAt(leaf(window), before, rest, x, y);
     if (section) return section;
     // Over a group on a canvas, its own tiles come first.
@@ -619,13 +694,11 @@ export class Dock {
     );
     if (!frame) return { drop: null, guides: null, hint: 'stays put' };
     const { tile, box } = frame;
-    // Only a board's one window is carried without being lifted, and over itself it stays put.
-    if (windows(tile).includes(window))
-      return { drop: null, guides: null, hint: 'stays put', sticky: true };
     const other = shown(tile);
     // A swap puts the window where the other one was before the lift, not where it shows now.
-    if (shift && other)
+    if (shift && other && pathTo(rest, other) && pathTo(before, other))
       return this.#judge(
+        leaf(window),
         before,
         {
           target: tile.id,
@@ -640,13 +713,84 @@ export class Dock {
   }
 
   /** Aiming a whole tile at the tiles laid out around it, as a window is aimed; `before` is the layout before it was lifted. */
-  #aimTile(tile: Tile, before: Tile, x: number, y: number): Aim {
+  #aimTile(tile: Tile, before: Tile, rest: Tile, x: number, y: number): Aim {
     const board = this.#board();
-    const section = this.#sectionAt(tile, before, board.root, x, y);
+    const extension = this.#extendAt(tile, before, rest, x, y);
+    if (extension) return extension;
+    const section = this.#sectionAt(tile, before, rest, x, y);
     if (section) return section;
     const frame = this.#frameAt(frames(board.root, true), x, y);
     if (!frame) return { drop: null, guides: null, hint: 'stays put' };
-    return this.#aimAt(tile, before, board.root, frame, x, y);
+    return this.#aimAt(tile, before, rest, frame, x, y);
+  }
+
+  /**
+   * In the outer left or right edge of a top-level tiled column, adds another
+   * scrolling column beside it. Nested edges keep their ordinary split strips.
+   */
+  #extendAt(
+    carried: Tile,
+    before: Tile,
+    rest: Tile,
+    x: number,
+    y: number,
+  ): Aim | null {
+    const root = this.#board().root;
+    const extent = this.#extent;
+    if (root.kind === 'canvas' || !extent) return null;
+    const columns = columnRow(root) ? root.children : [root];
+    let nearest:
+      | { tile: Tile; box: Box; side: 'left' | 'right'; distance: number }
+      | undefined;
+    for (const tile of columns) {
+      const box = this.#box(tile.id);
+      if (!box || y < box.top - NEAR || y > box.top + box.height + NEAR)
+        continue;
+      const edges = [
+        { side: 'left' as const, distance: x - box.left },
+        { side: 'right' as const, distance: box.left + box.width - x },
+      ];
+      for (const edge of edges)
+        if (
+          edge.distance >= -NEAR &&
+          edge.distance <= STRIP &&
+          (!nearest || Math.abs(edge.distance) < Math.abs(nearest.distance))
+        )
+          nearest = { tile, box, ...edge };
+    }
+    if (!nearest || !find(rest, nearest.tile.id)) return null;
+    const edge =
+      nearest.side === 'left'
+        ? nearest.box.left
+        : nearest.box.left + nearest.box.width;
+    const drop: Drop = {
+      target: nearest.tile.id,
+      where: nearest.side,
+      preview: null,
+      caret: {
+        left: edge - 1.5,
+        top: nearest.box.top,
+        width: 3,
+        height: nearest.box.height,
+      },
+      extend: extent,
+    };
+    return this.#judge(
+      carried,
+      before,
+      drop,
+      extendBeside(
+        before,
+        rest,
+        nearest.tile.id,
+        carried,
+        nearest.side,
+        extent,
+      ),
+      columnRow(before) && directColumnIndex(before, carried) >= 0
+        ? `move column ${sides[nearest.side]} ${this.#describe(nearest.tile)}`
+        : `add scrolling column to the ${nearest.side}`,
+    );
   }
 
   /**
@@ -663,6 +807,9 @@ export class Dock {
     y: number,
   ): Aim {
     const { tile, box } = frame;
+    // A direct column can still be drawn even though it is out of the drop tree.
+    if (!find(rest, tile.id))
+      return { drop: null, guides: null, hint: 'stays put' };
     x = Math.min(Math.max(x, box.left), box.left + box.width);
     y = Math.min(Math.max(y, box.top), box.top + box.height);
     const tabbed = (index: number) => addTab(rest, tile.id, carried, index);
@@ -676,13 +823,17 @@ export class Dock {
         preview: box,
         caret,
       };
-      return this.#judge(before, drop, tabbed(index), this.#saying(drop));
+      return this.#judge(
+        carried,
+        before,
+        drop,
+        tabbed(index),
+        this.#saying(drop),
+      );
     }
     const { side, share, px } = nearest(box, x, y);
     if (share >= BAND) return this.#asTab(carried, before, rest, tile, box);
-    return this.#beside(before, frame, side, px, (target) =>
-      splitBeside(rest, target, carried, side),
-    );
+    return this.#beside(carried, before, rest, frame, side, px);
   }
 
   /** Over a section's header in the tiles, `carried` joins the section as a tab. */
@@ -710,6 +861,7 @@ export class Dock {
   #asTab(carried: Tile, before: Tile, rest: Tile, tile: Tile, box: Box): Aim {
     const index = tile.kind === 'tabs' ? tile.children.length : 1;
     return this.#judge(
+      carried,
       before,
       { target: tile.id, where: 'tab', index, preview: box },
       addTab(rest, tile.id, carried, index),
@@ -717,14 +869,17 @@ export class Dock {
     );
   }
 
-  /** Splitting beside `frame` on `side`, or beside the ancestor whose strip `px` is in; `make` builds the layout it makes. */
+  /** Splitting beside the frame, or beside a surviving ancestor whose strip `px` is in. */
   #beside(
+    carried: Tile,
     before: Tile,
+    rest: Tile,
     frame: { tile: Tile; box: Box },
     side: Side,
     px: number,
-    make: (target: string) => Tile | null,
   ): Aim {
+    const make = (target: string) =>
+      find(rest, target) ? splitBeside(rest, target, carried, side) : null;
     const root = this.#board().root;
     const path = trail(root, frame.tile.id);
     const edge = edgeOf(frame.box, side);
@@ -740,14 +895,23 @@ export class Dock {
       seen.add(made);
       chain.push(path[at]);
     }
+    // At a column boundary its insertion strip comes before the ancestor strips.
+    const column = columnRow(root) ? path[1] : root;
+    const columnBox = chain.length && column && this.#box(column.id);
+    const inset =
+      columnBox && (side === 'left' || side === 'right')
+        ? Math.max(0, STRIP - Math.abs(edgeOf(columnBox, side) - edge))
+        : 0;
+    // With no insertion target in the inset, fall back to the frame split.
+    const depth = px - inset;
     const level =
-      px < STRIP * chain.length
-        ? chain.length - 1 - Math.floor(px / STRIP)
+      depth >= 0 && depth < STRIP * chain.length
+        ? chain.length - 1 - Math.floor(depth / STRIP)
         : -1;
     const target = level >= 0 ? chain[level] : frame.tile;
     const preview = half(this.#box(target.id) ?? frame.box, side);
     const strips = chain.map((_, step) => ({
-      box: strip(frame.box, side, step),
+      box: strip(frame.box, side, step + inset / STRIP),
       lit: level === chain.length - 1 - step,
     }));
     const drop: Drop = {
@@ -756,7 +920,13 @@ export class Dock {
       preview,
       strips: strips.length ? strips : undefined,
     };
-    return this.#judge(before, drop, make(target.id), this.#saying(drop));
+    return this.#judge(
+      carried,
+      before,
+      drop,
+      make(target.id),
+      this.#saying(drop),
+    );
   }
 
   /**
@@ -764,8 +934,14 @@ export class Dock {
    * nothing, or refused where it would squeeze a tile under LEAST. Joining
    * tabs takes no room, so it is never refused for it.
    */
-  #judge(before: Tile, drop: Drop, next: Tile | null, hint: string): Aim {
-    if (!next || !valid(next))
+  #judge(
+    carried: Tile,
+    before: Tile,
+    drop: Drop,
+    next: Tile | null,
+    hint: string,
+  ): Aim {
+    if (!next || !valid(next) || !keepsCarried(next, carried))
       return {
         drop: null,
         guides: null,

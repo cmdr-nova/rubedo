@@ -16,6 +16,7 @@ import {
   canvasOf,
   childrenOf,
   empty as emptyRoot,
+  extendBeside,
   find,
   frameOf,
   GUTTER,
@@ -41,6 +42,7 @@ import {
   windows as windowsIn,
   type Axis,
   type Canvas,
+  type ColumnExtent,
   type Leaf,
   type Placed,
   type Rect,
@@ -269,6 +271,11 @@ export type Window =
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
 export type Place = 'canvas' | 'float' | 'tab' | 'group' | 'tile';
+type MoveOptions = {
+  at?: { x: number; y: number };
+  index?: number;
+  extend?: ColumnExtent | 'reorder';
+};
 /** What a window's component is mounted with (tiles/WindowSlot.svelte). */
 export type WindowProps<W extends Window> = {
   id: string;
@@ -677,7 +684,18 @@ export class Board {
   /** On a popped-out pane's page, where the windows opened from it go instead: the board it came from. */
   openElsewhere: ((window: Exclude<Window, NoteWindow>) => void) | null = null;
   /** The pane keys act on: a window, or a section, group or canvas by its tile's id. */
-  selected = $state<string | null>(null);
+  #selected = $state<string | null>(null);
+  /** The last explicit selection. Hover changes which pane keys act on, not the view. */
+  revealPane = $state<string | null>(null);
+  /** Destination of the tiled strip, kept across board switches but not saved. */
+  stripOffset = $state(0);
+  get selected() {
+    return this.#selected;
+  }
+  private set selected(id: string | null) {
+    this.#selected = id;
+    this.revealPane = id;
+  }
   /** A window carried out of the layout while it is dragged: its place closes until it lands or goes back. */
   lifted = $state<string | null>(null);
   /** Whether a slot's edges are being dragged: no page's frame may take the pointer meanwhile (views/ArtifactView.svelte). */
@@ -1269,7 +1287,7 @@ export class Board {
     parent: string,
     target: string,
     where: Side | 'tab',
-    options: { at?: { x: number; y: number }; index?: number } = {},
+    options: MoveOptions = {},
   ): Squeezed | undefined {
     const id = `chip:${parent}:${chip}`;
     if (this.windows[id]) return;
@@ -1872,10 +1890,11 @@ export class Board {
    * and brings it to the front of its canvas, and that to the front of every
    * canvas round it, without moving the camera.
    */
-  select(id: string) {
+  select(id: string, source: 'explicit' | 'hover' = 'explicit') {
     const path = paneTrail(this.root, id);
     if (!this.windows[id] && !(path && path.length > 1)) return;
-    this.selected = id;
+    if (source === 'hover') this.#selected = id;
+    else this.selected = id;
     this.floats = raised(this.floats, (float) => float.tile.window === id);
     let root = this.root;
     path?.forEach((tile, at) => {
@@ -2930,7 +2949,11 @@ export class Board {
    * against `before`; null when it has room.
    */
   squeeze(next: Tile, before = this.root): Squeezed | null {
-    const box = tileElement(this.root.id)?.getBoundingClientRect();
+    const tile = tileElement(this.root.id);
+    const box =
+      tile
+        ?.closest<HTMLElement>('.layout.scrolling')
+        ?.getBoundingClientRect() ?? tile?.getBoundingClientRect();
     return box ? squeezed(before, next, box.width, box.height) : null;
   }
 
@@ -2945,11 +2968,11 @@ export class Board {
     id: string,
     target: string,
     where: Side | 'tab',
-    options: { at?: { x: number; y: number }; index?: number } = {},
+    options: MoveOptions = {},
   ): Squeezed | undefined {
     return this.windows[id]
       ? this.#move(id, target, where, options)
-      : this.moveTile(id, target, where, options.index);
+      : this.moveTile(id, target, where, options.index, options.extend);
   }
 
   /** `move`, remembering `windows` with the step as they were before it. */
@@ -2957,7 +2980,7 @@ export class Board {
     window: string,
     target: string,
     where: Side | 'tab',
-    { at, index }: { at?: { x: number; y: number }; index?: number },
+    { at, index, extend }: MoveOptions,
     windows?: Layout['windows'],
   ): Squeezed | undefined {
     if (!this.windows[window]) return;
@@ -2969,8 +2992,17 @@ export class Board {
     const shown = slotOf(window)?.getBoundingClientRect();
     let next = removeWindow(this.root, window);
     const onto = find(next, target);
-    if (!onto) return;
-    if (onto.kind === 'canvas' && where === 'tab') {
+    if (extend && where !== 'tab')
+      next = extendBeside(
+        this.root,
+        next,
+        target,
+        (extend === 'reorder' && own) || leaf(window),
+        where,
+        extend,
+      );
+    else if (!onto) return;
+    else if (onto.kind === 'canvas' && where === 'tab') {
       const width = Math.round(
         from?.width ?? shown?.width ?? sizeOf(this.windows[window].type).width,
       );
@@ -2994,7 +3026,7 @@ export class Board {
         shown,
         home,
       );
-    if (!valid(next) || !pathTo(next, window)) return;
+    if (next === this.root || !valid(next) || !pathTo(next, window)) return;
     const refused = where === 'tab' ? null : this.squeeze(next);
     if (refused) return refused;
     this.#remember(windows);
@@ -3024,6 +3056,7 @@ export class Board {
     target: string,
     where: Side | 'tab',
     index?: number,
+    extend?: MoveOptions['extend'],
   ): Squeezed | undefined {
     if (this.lifted === id) this.unlift();
     const tile = find(this.root, id);
@@ -3032,13 +3065,20 @@ export class Board {
     const next =
       where === 'tab'
         ? addTab(rest, target, tile, index)
-        : splitBeside(rest, target, tile, where);
-    if (!valid(next) || windowsIn(tile).some((window) => !pathTo(next, window)))
+        : extend === undefined
+          ? splitBeside(rest, target, tile, where)
+          : extendBeside(this.root, rest, target, tile, where, extend);
+    if (
+      next === this.root ||
+      !valid(next) ||
+      windowsIn(tile).some((window) => !pathTo(next, window))
+    )
       return;
     const refused = where === 'tab' ? null : this.squeeze(next);
     if (refused) return refused;
     this.#remember();
     this.root = this.#settle(next);
+    if (extend !== undefined) this.select(id);
   }
 
   /** The tile `id` names, a window's leaf for a window. */

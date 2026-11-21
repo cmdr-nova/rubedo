@@ -1,6 +1,6 @@
 import { tileElement, type Board } from '../board.svelte';
 import { windowOfHost } from './hosts';
-import { find, windows } from './tree';
+import { columnRow, find, paneTrail, windows } from './tree';
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
 
@@ -87,6 +87,36 @@ export function nearest(
     if (!best || cost < best.cost) best = { id, cost };
   }
   return best?.id ?? null;
+}
+
+/** One wheel tick focuses the neighbouring column, even if the pointer stayed in the old one. */
+export function focusColumn(board: Board, step: -1 | 1): void {
+  const root = board.root;
+  if (!columnRow(root)) return;
+  const current = board.selected && paneTrail(root, board.selected)?.[1];
+  const at = current ? root.children.indexOf(current) + step : 0;
+  const column = root.children[at];
+  if (!column) return;
+  let next = column.id;
+  if (column.kind === 'leaf') next = column.window;
+  else {
+    const members = new Set(windows(column));
+    next =
+      nearest(board, step > 0 ? 'right' : 'left', {
+        skip: (id) => !members.has(id),
+      }) ??
+      [...shown(board).keys()].find((id) => members.has(id)) ??
+      column.id;
+  }
+  const focused = document.activeElement;
+  if (
+    focused instanceof HTMLElement &&
+    focused.closest('.window-slot') &&
+    !tileElement(next)?.contains(focused)
+  )
+    focused.blur();
+  board.select(next);
+  board.reveal(next);
 }
 
 /** Selects the window nearest the selected pane in `direction`, or the top left one when none is selected. */

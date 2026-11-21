@@ -13,7 +13,7 @@ export type Axis = 'row' | 'column';
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 export type Viewport = { x: number; y: number; zoom: number };
 export type Rect = { x: number; y: number; width: number; height: number };
-
+export type ColumnExtent = { width: number; viewport: number };
 export type Leaf = { id: string; kind: 'leaf'; window: string; name?: string };
 export type Split = {
   id: string;
@@ -21,6 +21,8 @@ export type Split = {
   axis: Axis;
   children: Tile[];
   sizes: number[];
+  /** Root row width in board viewport units; absent is one viewport. */
+  span?: number;
   name?: string;
 };
 /** `active` is the id of the child shown. */
@@ -60,7 +62,7 @@ export const GUTTER = 6;
 export const VIEW: Viewport = { x: 40, y: 72, zoom: 1 };
 
 /** What a section's frame takes along an axis: its padding, and across the top its header (TileView.svelte). */
-const FRAME = { row: 12, column: 30 };
+export const FRAME = { row: 12, column: 30 };
 /** What a tabs tile's strip and, round a tab that is not a window, its padding take (TabsView.svelte). */
 const STRIP = { row: 0, column: 38 };
 const PAGE = 12;
@@ -130,8 +132,12 @@ export function squeezed(
   width: number,
   height: number,
 ): Squeezed | null {
-  const was = extents(before, width, height);
-  for (const [key, now] of extents(next, width, height)) {
+  const rootWidth = (tile: Tile) =>
+    tile.kind === 'split' && tile.axis === 'row'
+      ? width * (tile.span ?? 1)
+      : width;
+  const was = extents(before, rootWidth(before), height);
+  for (const [key, now] of extents(next, rootWidth(next), height)) {
     const old = was.get(key);
     if (now.width < LEAST && now.width < (old?.width ?? Infinity) - 1)
       return { tile: now.tile, way: 'narrower' };
@@ -295,30 +301,43 @@ function replace(
       if (next && child.id === tile.active) active = next.id;
       return next ? [next] : [];
     });
+    if (!children.length) return null;
     return same(tile.children, children) ? tile : { ...tile, children, active };
   }
   const kept = tile.children.map((child) => replace(child, id, change));
   if (same(tile.children, kept)) return tile;
+  const children = kept.filter((child) => child !== null);
+  if (children.length === kept.length) return { ...tile, children };
+  if (!children.length) return null;
+  const sizes = tile.sizes.filter((_, at) => kept[at] !== null);
+  const remaining = sizes.reduce((sum, size) => sum + size, 0);
   return {
     ...tile,
-    children: kept.filter((child) => child !== null),
-    sizes: tile.sizes.filter((_, at) => kept[at] !== null),
+    children,
+    sizes,
+    // Without a viewport measurement, preserve the surviving width shares.
+    span: tile.span === undefined ? undefined : tile.span * remaining,
   };
 }
 
 /**
  * Drops empty splits and tabs, collapses an unnamed split or tabs of one into
- * its child, folds an unnamed split into a parent split of the same axis and
+ * its child (unless the split carries the board width), folds an unnamed split
+ * into a parent split of the same axis and
  * unnamed tabs into parent tabs, keeps sizes summing to 1, and points a tabs
  * tile whose shown child left at one that stayed. A section (a named split or
  * tabs) stays while it holds anything, so a window moved within it stays in
  * it. An empty canvas stays: it is somewhere to put things.
  */
 export function normalize(tile: Tile | null): Tile | null {
+  return normalized(tile, true);
+}
+
+function normalized(tile: Tile | null, root: boolean): Tile | null {
   if (!tile || tile.kind === 'leaf') return tile;
   if (tile.kind === 'canvas') {
     const children = tile.children.flatMap((placed) => {
-      const next = normalize(placed.tile);
+      const next = normalized(placed.tile, false);
       if (next === placed.tile) return [placed];
       return next ? [{ ...placed, tile: next }] : [];
     });
@@ -327,7 +346,7 @@ export function normalize(tile: Tile | null): Tile | null {
   if (tile.kind === 'tabs') {
     let active = tile.active;
     const children = tile.children.flatMap((child) => {
-      const next = normalize(child);
+      const next = normalized(child, false);
       if (!next) return [];
       const inner = next.kind === 'tabs' && !next.name;
       if (child.id === tile.active) active = inner ? next.active : next.id;
@@ -343,7 +362,7 @@ export function normalize(tile: Tile | null): Tile | null {
   const children: Tile[] = [];
   const sizes: number[] = [];
   tile.children.forEach((child, at) => {
-    const next = normalize(child);
+    const next = normalized(child, false);
     if (!next) return;
     const size = tile.sizes[at] ?? 0;
     if (next.kind === 'split' && next.axis === tile.axis && !next.name) {
@@ -355,13 +374,21 @@ export function normalize(tile: Tile | null): Tile | null {
     }
   });
   if (children.length === 0) return null;
-  if (children.length === 1 && !tile.name) return children[0];
+  const span =
+    root && tile.axis === 'row' && validSpan(tile.span) ? tile.span : undefined;
+  if (children.length === 1 && !tile.name && !span) return children[0];
   const total = sizes.reduce((sum, size) => sum + size, 0);
-  if (same(tile.children, children) && Math.abs(total - 1) < 1e-9) return tile;
+  if (
+    same(tile.children, children) &&
+    Math.abs(total - 1) < 1e-9 &&
+    span === tile.span
+  )
+    return tile;
   return {
     ...tile,
     children,
     sizes: sizes.map((size) => (total > 0 ? size / total : 1 / sizes.length)),
+    span,
   };
 }
 
@@ -381,16 +408,161 @@ export function splitBeside(
   const axis: Axis = side === 'left' || side === 'right' ? 'row' : 'column';
   const first = side === 'left' || side === 'top';
   const holder = trail(root, id).at(-2);
-  return update(root, holder?.kind === 'tabs' ? holder.id : id, (tile) =>
-    split(axis, first ? [add, tile] : [tile, add]),
+  return update(root, holder?.kind === 'tabs' ? holder.id : id, (tile) => {
+    const next = split(axis, first ? [add, tile] : [tile, add]);
+    return tile === root ? carrySpan(tile, next) : next;
+  });
+}
+
+export function columnRow(root: Tile): root is Split {
+  return (
+    root.kind === 'split' && root.axis === 'row' && (!root.name || !!root.span)
   );
+}
+
+/** A drop on the entire row changes its contents, not the board width. */
+function carrySpan(before: Tile, next: Split | Tabs): Tile {
+  if (!columnRow(before) || before.span === undefined) return next;
+  const row =
+    next.kind === 'split' && next.axis === 'row' ? next : split('row', [next]);
+  return { ...row, span: before.span };
+}
+
+export function rowOverhead(row: Split, count = row.children.length): number {
+  return GUTTER * Math.max(0, count - 1) + (row.name ? FRAME.row : 0);
+}
+
+export function rowAvailable(row: Split, viewport: number): number {
+  return (row.span ?? 1) * viewport - rowOverhead(row);
+}
+
+/** Cache the path through tiled ancestors; each sample replaces only the resized branch. */
+export function splitPreview(ancestors: Tile[], split: Split) {
+  const path = ancestors.map((ancestor, index) => {
+    const parent = ancestor as Split | Tabs;
+    return {
+      parent,
+      at: parent.children.indexOf(ancestors[index + 1] ?? split),
+    };
+  });
+  return (sizes: number[]): Tile => {
+    if (sizes === split.sizes) return ancestors[0] ?? split;
+    let root: Tile = { ...split, sizes };
+    for (let i = path.length - 1; i >= 0; i--) {
+      const { parent, at } = path[i];
+      const children = [...parent.children];
+      children[at] = root;
+      root = { ...parent, children };
+    }
+    return root;
+  };
+}
+
+/** The direct column occupied by `tile`, allowing a moved leaf to have a new tile id. */
+export function directColumnIndex(row: Split, tile: Tile): number {
+  return row.children.findIndex(
+    (child) =>
+      child.id === tile.id ||
+      (child.kind === 'leaf' &&
+        tile.kind === 'leaf' &&
+        child.window === tile.window),
+  );
+}
+
+/**
+ * Adds `add` beside a column without changing any pane's pixel width. `before`
+ * is the tree before `add` was taken out and `rest` is what remains. Use
+ * `'reorder'` to move only existing columns, without measuring the viewport.
+ */
+export function extendBeside(
+  before: Tile,
+  rest: Tile,
+  targetId: string,
+  add: Tile,
+  side: Side,
+  extent: ColumnExtent | 'reorder',
+): Tile {
+  if (
+    extent !== 'reorder' &&
+    (!Number.isFinite(extent.width) ||
+      extent.width <= 0 ||
+      !Number.isFinite(extent.viewport) ||
+      extent.viewport <= 0)
+  )
+    return rest;
+  if (side === 'top' || side === 'bottom')
+    return extent === 'reorder'
+      ? before
+      : splitBeside(rest, targetId, add, side);
+
+  if (columnRow(before)) {
+    const movedAt = directColumnIndex(before, add);
+    if (movedAt >= 0) {
+      const target = paneTrail(before, targetId)?.[1];
+      const children = before.children.filter((_, at) => at !== movedAt);
+      const sizes = before.sizes.filter((_, at) => at !== movedAt);
+      const targetAt = target ? children.indexOf(target) : -1;
+      if (extent === 'reorder' && (targetAt < 0 || target?.id !== targetId))
+        return before;
+      const index =
+        targetAt < 0
+          ? side === 'left'
+            ? 0
+            : children.length
+          : targetAt + (side === 'right' ? 1 : 0);
+      if (extent === 'reorder' && index === movedAt) return before;
+      children.splice(index, 0, add);
+      sizes.splice(index, 0, before.sizes[movedAt]);
+      return normalize({ ...before, children, sizes })!;
+    }
+  }
+
+  if (extent === 'reorder') return before;
+  if (columnRow(rest)) {
+    const row = rest;
+    const target = paneTrail(row, targetId)?.[1];
+    const at = target ? row.children.indexOf(target) : -1;
+    const index =
+      at < 0
+        ? side === 'left'
+          ? 0
+          : row.children.length
+        : at + (side === 'right' ? 1 : 0);
+    const available = rowAvailable(row, extent.viewport);
+    const nextAvailable = available + extent.width;
+    const sizes = row.sizes.map((size) => (size * available) / nextAvailable);
+    sizes.splice(index, 0, extent.width / nextAvailable);
+    return normalize({
+      ...row,
+      children: [
+        ...row.children.slice(0, index),
+        add,
+        ...row.children.slice(index),
+      ],
+      sizes,
+      span:
+        (nextAvailable + rowOverhead(row, row.children.length + 1)) /
+        extent.viewport,
+    })!;
+  }
+
+  const first = side === 'left';
+  const available = extent.viewport + extent.width;
+  const rowRoot = split('row', first ? [add, rest] : [rest, add], [
+    first ? extent.width / available : extent.viewport / available,
+    first ? extent.viewport / available : extent.width / available,
+  ]);
+  rowRoot.span = (available + GUTTER) / extent.viewport;
+  return normalize(rowRoot)!;
 }
 
 /** Adds `add` as a tab of the tabs tile `id` (or of any other tile, which becomes tabs with it) at `at`, last by default, and shows it. */
 export function addTab(root: Tile, id: string, add: Tile, at?: number): Tile {
   return update(root, id, (tile) => {
-    if (tile.kind !== 'tabs')
-      return tabs(at === 0 ? [add, tile] : [tile, add], add.id);
+    if (tile.kind !== 'tabs') {
+      const next = tabs(at === 0 ? [add, tile] : [tile, add], add.id);
+      return tile === root ? carrySpan(tile, next) : next;
+    }
     const index = Math.min(at ?? tile.children.length, tile.children.length);
     return {
       ...tile,
@@ -442,17 +614,38 @@ export function place(
 }
 
 /** A tree's arrangement without sizes or ids (a canvas keeps its id), to tell whether a change moves anything. */
-export function shape(tile: Tile): string {
+export function shape(tile: Tile, includeSpan = true): string {
   if (tile.kind === 'leaf') return tile.window;
-  const inner = childrenOf(tile).map(shape).join(',');
+  const inner = childrenOf(tile)
+    .map((child) => shape(child, includeSpan))
+    .join(',');
   if (tile.kind === 'canvas') return `canvas:${tile.id}(${inner})`;
-  return tile.kind === 'split' ? `${tile.axis}(${inner})` : `tabs(${inner})`;
+  if (tile.kind === 'split')
+    return `${tile.axis}${includeSpan && tile.span ? ':scroll' : ''}(${inner})`;
+  return `tabs(${inner})`;
 }
 
-/** Whether the tree keeps its rule: no window twice. */
+function validSpan(span: number | undefined): span is number {
+  return span !== undefined && Number.isFinite(span) && span > 0;
+}
+
+/** Whether the tree keeps its rules: no window twice, and a span belongs only to a root row. */
 export function valid(root: Tile): boolean {
   const seen = windows(root);
-  return new Set(seen).size === seen.length;
+  return new Set(seen).size === seen.length && validSpans(root, true);
+}
+
+function validSpans(tile: Tile, root: boolean): boolean {
+  if (tile.kind === 'leaf') return true;
+  if (tile.kind === 'canvas')
+    return tile.children.every((child) => validSpans(child.tile, false));
+  const children = tile.children.every((child) => validSpans(child, false));
+  if (tile.kind === 'tabs') return children;
+  return (
+    children &&
+    (tile.span === undefined ||
+      (root && tile.axis === 'row' && validSpan(tile.span)))
+  );
 }
 
 /**

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Board, Float } from '../board.svelte';
+  import { tileElement, type Board, type Float } from '../board.svelte';
   import { mac, shortcut } from '../keys';
   import Tethers from '../Tethers.svelte';
   import TraceTie from '../TraceTie.svelte';
@@ -8,7 +8,9 @@
   import { reflow } from './reflow';
   import TileView from './TileView.svelte';
   import { hosts, windowOfHost } from './hosts';
-  import { find, shape, windows } from './tree';
+  import { columnRow, find, paneTrail, shape, windows } from './tree';
+  import { focusColumn } from './focus';
+  import { prefs } from '../prefs.svelte';
   import WindowSlot from './WindowSlot.svelte';
 
   // A board as its layout tree lays it out: a canvas, tiles, tabs, or any of
@@ -18,7 +20,13 @@
     board,
     onpalette,
     onnew,
-  }: { board: Board; onpalette?: () => void; onnew?: () => void } = $props();
+    onstepboard,
+  }: {
+    board: Board;
+    onpalette?: () => void;
+    onnew?: () => void;
+    onstepboard?: (by: 1 | -1) => void;
+  } = $props();
 
   let element = $state<HTMLElement>();
   const dock = new Dock(
@@ -29,8 +37,121 @@
   const tiled = $derived(board.root.kind !== 'canvas');
   const empty = $derived(windows(board.root).length === 0);
   let alt = $state(false);
+  let viewport = $state<HTMLDivElement>();
+  const span = $derived(
+    board.root.kind === 'split' ? board.root.span : undefined,
+  );
+  const arrangement = $derived(shape(board.root, false));
+  let track = $state<HTMLDivElement>();
+  let viewWidth = $state(0);
+  const positioned = $derived(span !== undefined);
 
-  $effect(() => () => dock.cancel());
+  function press(event: PointerEvent) {
+    if (!pick(event)) dock.press(event);
+  }
+
+  function boardWheel(node: HTMLElement) {
+    const wheel = (event: WheelEvent) => {
+      // Some browsers report Shift + vertical wheel on the horizontal axis.
+      const delta = event.deltaY || event.deltaX;
+      if (
+        !event.shiftKey ||
+        event.metaKey ||
+        event.altKey ||
+        !delta ||
+        carry ||
+        board.lifted ||
+        (event.target as Element).closest('[role="dialog"], [popover]')
+      )
+        return;
+      const by = delta > 0 ? 1 : -1;
+      if (event.ctrlKey) {
+        if (!onstepboard) return;
+        onstepboard(by);
+      } else {
+        if (
+          !columnRow(board.root) ||
+          board.expanded ||
+          !(event.target as Element).closest('.layout') ||
+          (event.target as Element).closest('.canvas-tile')
+        )
+          return;
+        focusColumn(board, by);
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    node.addEventListener('wheel', wheel, { capture: true, passive: false });
+    return () => node.removeEventListener('wheel', wheel, true);
+  }
+
+  let underMouse: string | undefined;
+  function point(event: PointerEvent) {
+    alt = event.altKey;
+    if (
+      !prefs.focusOnHover ||
+      event.pointerType !== 'mouse' ||
+      event.buttons ||
+      carry ||
+      board.expanded
+    )
+      return;
+    const target = event.target as Element;
+    const slot = target.closest<HTMLElement>(
+      '.window-slot[data-place="tile"], .window-slot[data-place="tab"]',
+    );
+    const id = slot?.dataset.id;
+    if (id === underMouse) return;
+    underMouse = id;
+    if (
+      !id ||
+      board.selected === id ||
+      target.closest('[popover], [role="dialog"], .canvas-tile')
+    )
+      return;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      (focused.isContentEditable ||
+        focused.matches('input, textarea, select, iframe'))
+    )
+      return;
+    board.select(id, 'hover');
+  }
+
+  // Use the destination offset, not an intermediate frame of the CSS transition.
+  $effect(() => {
+    if (board.lifted || board.expanded) return;
+    if (span === undefined) {
+      board.stripOffset = 0;
+      return;
+    }
+    if (!track || !viewport || !viewWidth) return;
+    const strip = track.getBoundingClientRect();
+    const width = viewport.getBoundingClientRect().width;
+    const id = board.revealPane;
+    const col =
+      id && columnRow(board.root) ? paneTrail(board.root, id)?.[1] : null;
+    const pane = col ? tileElement(col.id, track) : id && tileElement(id);
+    // Closing a trailing column must not strand columns offscreen. A negative
+    // offset, on the other hand, can be deliberate after a left-edge shrink.
+    let offset = Math.min(
+      untrack(() => board.stripOffset),
+      Math.max(0, strip.width - width),
+    );
+    if (pane && track.contains(pane)) {
+      const box = pane.getBoundingClientRect();
+      const left = box.left - strip.left;
+      const right = box.right - strip.left;
+      if (box.width >= width || left < offset - 0.5) offset = left;
+      else if (right > offset + width + 0.5) offset = right - width;
+    }
+    board.stripOffset = offset;
+  });
+
+  $effect(() => () => {
+    dock.cancel();
+  });
 
   // A tile lifted to fill the board is fixed over it, by where the board is on screen.
   let box = $state<DOMRect | null>(null);
@@ -62,9 +183,9 @@
   // Before the DOM shows a new arrangement (not a resize or a move on a
   // canvas): its windows are sheltered from their slots being rebuilt, and
   // what moves slides to where it goes.
-  let arranged = untrack(() => shape(board.root));
+  let arranged = untrack(() => arrangement);
   $effect.pre(() => {
-    const next = shape(board.root);
+    const next = arrangement;
     if (next === arranged) return;
     arranged = next;
     untrack(() => {
@@ -315,16 +436,32 @@
   class:alt
   class:carrying={carry !== null && !carry.flow}
   bind:this={element}
+  {@attach boardWheel}
   style:--board-top={box && `${box.top + 6}px`}
   style:--board-left={box && `${box.left + 6}px`}
   style:--board-width={box && `${box.width - 12}px`}
   style:--board-height={box && `${box.height - 12}px`}
-  onpointerdowncapture={(event) => pick(event) || dock.press(event)}
-  onpointermovecapture={(event) => (alt = event.altKey)}
+  onpointerdowncapture={press}
+  onpointermovecapture={point}
+  onpointerleave={() => (underMouse = undefined)}
   role="presentation"
 >
   {#if !(empty && tiled)}
-    <div class="layout"><TileView {board} tile={board.root} /></div>
+    <div
+      class="layout"
+      class:scrolling={positioned}
+      bind:this={viewport}
+      bind:clientWidth={viewWidth}
+    >
+      <div
+        class="strip-content"
+        bind:this={track}
+        style:left={positioned ? `${-board.stripOffset}px` : undefined}
+        style:width={span && `${span * 100}%`}
+      >
+        <TileView {board} tile={board.root} />
+      </div>
+    </div>
   {/if}
   {#if board.expanded && board.expandedOver}
     {@const canvas = board.windows[board.expanded]
@@ -521,8 +658,26 @@
     padding: 6px;
     background: var(--bg);
   }
-  .layout {
+  .layout,
+  .strip-content {
     display: contents;
+  }
+  .tiled > .layout {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: clip;
+  }
+  .tiled > .layout > .strip-content {
+    position: relative;
+    display: flex;
+    height: 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .scrolling > .strip-content {
+      transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
   }
   /* Behind what fills the board everything stays laid out as it was, unseen and out of reach. */
   .expanding {

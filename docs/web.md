@@ -85,6 +85,15 @@ and signs every browser out.
   folder can be on [another machine](remote-kernels.md).
 - **Chats**: live, with images, `/` commands, and a model picker in the
   composer.
+- **Tiles**: drag a window to the far left or right edge of a column. Drop when
+  you see a line to add a column and scroll sideways to it. Move a little
+  farther inside for a regular split, or into the middle for a tab. Moving a
+  whole column keeps its width. Hold Shift and roll the wheel down to focus the
+  next column or up for the previous one. Alt+Left and Alt+Right also focus
+  neighbouring windows. The view moves only far enough to show the selection.
+  Hold Ctrl+Shift and roll the wheel down or up to switch boards. Turn on
+  **Focus on hover** in browser settings to select a tile under the pointer
+  without moving the view.
 - **Reviews**: read a turn's changes as highlighted diffs, tie notes to lines, a
   message, or a window, and send them back as one message.
 - **Artifacts**: [pages Albedo makes for you](artifacts.md) open beside the chat

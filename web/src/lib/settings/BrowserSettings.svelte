@@ -672,6 +672,21 @@
       </label>
       <label class="toggle">
         <span>
+          <span class="label">focus on hover</span>
+          <span class="note"
+            >selects a tiled window when the pointer moves into it, without
+            moving the view or your typing focus.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="focus on hover"
+          bind:checked={prefs.focusOnHover}
+        />
+      </label>
+      <label class="toggle">
+        <span>
           <span class="label">sessions on the right</span>
           <span class="note"
             >the sidebar sits on the right, and search and settings move to the

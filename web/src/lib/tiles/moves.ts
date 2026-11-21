@@ -3,6 +3,7 @@ import { shown, type Direction } from './focus';
 import {
   addTab,
   childrenOf,
+  columnRow,
   find,
   paneTrail,
   shape,
@@ -17,7 +18,12 @@ import {
 // a split that way, or out one level at an edge. One placed alone on a canvas
 // has no layout to step through.
 
-export type Move = { target: string; where: Side | 'tab'; index?: number };
+export type Move = {
+  target: string;
+  where: Side | 'tab';
+  index?: number;
+  extend?: 'reorder';
+};
 
 export const sideOf: Record<Direction, Side> = {
   left: 'left',
@@ -66,8 +72,12 @@ export function moveToward(root: Tile, id: string, side: Side): Move | null {
             where: 'tab',
             index: sibling.children.length,
           });
-        if (sibling.kind !== 'split')
-          return resolved(root, own, { target: sibling.id, where: side });
+        if (sibling.kind !== 'split') {
+          const move = { target: sibling.id, where: side };
+          return holder === root && columnRow(root)
+            ? { ...move, extend: 'reorder' }
+            : resolved(root, own, move);
+        }
         return resolved(root, own, into(sibling, own));
       }
     }

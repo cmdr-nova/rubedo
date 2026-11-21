@@ -289,6 +289,31 @@ model picker's search on desktop, the same look without the row-sized width and
 height. Use it for a new dropdown instead of styling another pane. The fold pane
 of a row of controls and the phone's model sheet are not menus.
 
+## Scrolling tiles
+
+On a tiled board, [the dock](../web/src/lib/tiles/dock.svelte.ts) uses the
+outermost left and right edges of a column for insertion. The insertion line
+moves a whole column with its width or gives a window taken from a stack or tabs
+its own column at the width it had before the drag. A half-tile preview still
+splits the target.
+
+[The layout tree](../web/src/lib/tiles/tree.ts) keeps the widened row's span in
+board-width units. [BoardView](../web/src/lib/tiles/BoardView.svelte) positions
+that row inside a clipped viewport. The board has no scrollbar or pan gesture.
+Each open board keeps its strip offset across board switches. Shift with wheel
+down or up [focuses the next or previous column](../web/src/lib/tiles/focus.ts),
+starting from the selection rather than the pointer. Selecting a fully visible
+window leaves the view still. Selecting a window outside the viewport reveals it
+by its hidden edge. Scrolling inside a chat or code view belongs to that window,
+not the board. Ctrl+Shift with wheel down or up
+[steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at the
+ends.
+
+The optional **Focus on hover** browser preference selects a tiled window when
+the mouse moves into it, without revealing its column. Clicking the same tile
+still reveals it. An editor keeps its typing focus. Moving the view under a
+stationary pointer does not take selection back from the wheel.
+
 ## Window zoom
 
 A window's own zoom (Alt with the wheel or a pinch on a canvas, ⌥+, ⌥−, ⌥0, or

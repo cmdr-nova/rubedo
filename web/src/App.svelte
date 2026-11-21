@@ -672,7 +672,11 @@
     arrange((board) => {
       const move = moveToward(board.root, id, sideOf[toward]);
       return (
-        move && board.move(id, move.target, move.where, { index: move.index })
+        move &&
+        board.move(id, move.target, move.where, {
+          index: move.index,
+          extend: move.extend,
+        })
       );
     }, 'already at the edge');
   }
@@ -1174,6 +1178,7 @@
         {#key boards.board}
           <BoardView
             board={boards.board}
+            onstepboard={(by) => boards.step(by)}
             onpalette={() => (paletteOpen = true)}
             onnew={() => (newOpen = true)}
           />

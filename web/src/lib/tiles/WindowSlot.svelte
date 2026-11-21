@@ -52,13 +52,14 @@
   function framed() {
     setTimeout(() => {
       const focused = document.activeElement;
-      if (
-        focused instanceof HTMLIFrameElement &&
-        slot?.contains(focused) &&
-        board.selected !== window
-      )
-        board.select(window);
+      if (focused instanceof HTMLIFrameElement && slot?.contains(focused))
+        focusWindow();
     });
+  }
+
+  function focusWindow() {
+    if (board.selected !== window || board.revealPane !== window)
+      board.select(window);
   }
 
   function make(owner: Board, id: string) {
@@ -102,7 +103,7 @@
     data-type={type}
     data-place={over ? 'tile' : board.placeOf(window)}
     onpointerdowncapture={() => board.select(window)}
-    onfocusin={() => board.selected !== window && board.select(window)}
+    onfocusin={focusWindow}
     {@attach away ? null : hosted(board.id, window, make(board, window))}
   ></div>
 {/if}

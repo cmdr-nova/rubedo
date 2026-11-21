@@ -119,6 +119,8 @@ interface Saved {
   canvasOnPhone: boolean;
   /** Whether a new board starts as tiles rather than a canvas. */
   tiledBoards: boolean;
+  /** Whether moving the pointer into a tiled window selects it. */
+  focusOnHover: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
   /** Whether zen mode's desk sits left of its chat rather than right. */
@@ -252,6 +254,7 @@ function load(): Saved {
     dots: true,
     canvasOnPhone: false,
     tiledBoards: false,
+    focusOnHover: false,
     sidebarRight: false,
     deskLeft: false,
     compactBars: false,
@@ -281,6 +284,7 @@ function load(): Saved {
         dots: saved.dots !== false,
         canvasOnPhone: saved.canvasOnPhone === true,
         tiledBoards: saved.tiledBoards === true,
+        focusOnHover: saved.focusOnHover === true,
         sidebarRight: saved.sidebarRight === true,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
@@ -334,6 +338,7 @@ class Prefs {
   dots = $state(this.#saved.dots);
   canvasOnPhone = $state(this.#saved.canvasOnPhone);
   tiledBoards = $state(this.#saved.tiledBoards);
+  focusOnHover = $state(this.#saved.focusOnHover);
   sidebarRight = $state(this.#saved.sidebarRight);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
@@ -388,6 +393,7 @@ class Prefs {
           dots: this.dots,
           canvasOnPhone: this.canvasOnPhone,
           tiledBoards: this.tiledBoards,
+          focusOnHover: this.focusOnHover,
           sidebarRight: this.sidebarRight,
           deskLeft: this.deskLeft,
           compactBars: this.compactBars,
