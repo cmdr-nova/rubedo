@@ -323,7 +323,7 @@ pub const client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
 
 fn post(fields: List(#(String, String))) -> Result(#(Int, BitArray), String) {
   http.post_form(
-    "https://auth.openai.com/api/accounts/oauth/token",
+    "https://auth.openai.com/oauth/token",
     [#("accept", "application/json")],
     fields,
     buffered.Timeouts(15_000, 10_000),

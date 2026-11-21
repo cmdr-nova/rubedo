@@ -355,10 +355,18 @@ before the code exchange. That stops accepting but lets accepted connections
 finish. A killed or crashed flow takes the accept loop and its connections with
 it. Do not give the listener process names or other per-start atoms; sign-ins
 can repeat without bound. A busy preferred port moves to an ephemeral one unless
-the `Callback` is `fixed`. Other bind failures fail the sign-in. The flow asks
-the owner to commit the credential and its completed record in one settings
-group. A restart keeps the records. A live sign-in from before the restart reads
-as failed with `daemon_restarted`.
+the `Callback` is `fixed`. Other bind failures fail the sign-in. The listener
+binds 127.0.0.1. A `localhost` redirect, which Claude's registration requires,
+also gets ::1 on the same port when the machine has it. A browser may resolve
+`localhost` to ::1 first and never fall back. A redirect that names 127.0.0.1
+does not open ::1. Prefer a 127.0.0.1 redirect where the provider allows one.
+ChatGPT's Codex sign-in uses the Codex CLI's `/oauth/authorize` and
+`/oauth/token` endpoints and its `http://127.0.0.1:1455/auth/callback` redirect.
+Keep them matched to the current Codex CLI. OpenAI registers that client for the
+CLI, and a request it does not recognize fails sign-in with a client and
+redirect mismatch. The flow asks the owner to commit the credential and its
+completed record in one settings group. A restart keeps the records. A live
+sign-in from before the restart reads as failed with `daemon_restarted`.
 
 `exchange` receives the `Grant` with `issuer` set to the `iss` that the
 authorization response carried (RFC 9207), from either the browser callback or a

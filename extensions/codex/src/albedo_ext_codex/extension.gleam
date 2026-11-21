@@ -131,8 +131,10 @@ fn search_model(home: String, access: Access) -> Result(String, String) {
   |> result.replace_error("ChatGPT lists no models for this account")
 }
 
-/// The Codex CLI browser flow. OpenAI allowlists the exact localhost:1455
-/// redirect, so a busy port fails instead of moving.
+/// The Codex CLI browser flow, with its endpoints and its 127.0.0.1:1455
+/// redirect: the address the callback listener binds, so a browser that
+/// resolves `localhost` to ::1 cannot miss it. OpenAI allowlists the port,
+/// so a busy one fails instead of moving.
 fn login() -> oauth.Login {
   oauth.Login(
     "codex",
@@ -140,9 +142,9 @@ fn login() -> oauth.Login {
     "supports multiple accounts",
     oauth.Model,
     "openai-codex",
-    oauth.Callback("localhost", 1455, "/auth/callback", True),
+    oauth.Callback("127.0.0.1", 1455, "/auth/callback", True),
     fn(grant) {
-      oauth.authorize_url("https://auth.openai.com/api/accounts/authorize", [
+      oauth.authorize_url("https://auth.openai.com/oauth/authorize", [
         #("response_type", "code"),
         #("client_id", accounts.client_id),
         #("redirect_uri", grant.redirect),

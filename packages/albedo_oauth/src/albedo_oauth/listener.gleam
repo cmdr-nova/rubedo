@@ -15,6 +15,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
@@ -26,7 +27,7 @@ const request_ms = 10_000
 /// A loopback callback listener. The calling flow owns the listening
 /// socket, so the socket closes when the flow ends or is killed.
 pub opaque type Listener {
-  Listener(socket: Socket, port: Int)
+  Listener(sockets: List(Socket), port: Int)
 }
 
 /// What the browser shows once its redirect arrives. Each text is written
@@ -50,22 +51,29 @@ pub type ListenError {
 
 /// Serve `path` on 127.0.0.1, sending each callback's query to `callbacks`
 /// after its page is written. A busy port moves to an ephemeral one unless
-/// `fixed`; any other bind failure is reported.
+/// `fixed`; any other bind failure is reported. For a `localhost` redirect it
+/// also serves ::1 on the same port when the machine has it: a browser may
+/// resolve `localhost` to ::1 first, and one that does not fall back to
+/// 127.0.0.1 would otherwise never deliver the callback.
 pub fn listen(
+  host host: String,
   port port: Int,
   fixed fixed: Bool,
   path path: String,
   pages pages: Pages,
   callbacks callbacks: Subject(Dict(String, String)),
 ) -> Result(Listener, ListenError) {
-  let options = [
-    Binary,
-    Active(False),
-    Ip(#(127, 0, 0, 1)),
-    Reuseaddr(True),
-    Packet(HttpBin),
-    SendTimeout(request_ms),
-  ]
+  let on = fn(address) {
+    [
+      Binary,
+      Active(False),
+      Ip(address),
+      Reuseaddr(True),
+      Packet(HttpBin),
+      SendTimeout(request_ms),
+    ]
+  }
+  let options = on(to_dynamic(#(127, 0, 0, 1)))
   let bound = case tcp_listen(port, options) {
     Error(reason) ->
       case !fixed && reason == atom.to_dynamic(atom.create("eaddrinuse")) {
@@ -81,9 +89,24 @@ pub fn listen(
       Error(listen_error(reason))
     }
     Ok(#(_, bound)) -> {
-      // Linked, so it dies with the flow. Closing the socket ends it normally.
-      process.spawn(fn() { accept(socket, path, pages, callbacks) })
-      Ok(Listener(socket, bound))
+      let sockets = case host {
+        "localhost" ->
+          case
+            tcp_listen(bound, [
+              Inet6,
+              ..on(to_dynamic(#(0, 0, 0, 0, 0, 0, 0, 1)))
+            ])
+          {
+            Ok(loopback6) -> [socket, loopback6]
+            Error(_) -> [socket]
+          }
+        _ -> [socket]
+      }
+      // Linked, so each dies with the flow. Closing a socket ends its loop.
+      list.each(sockets, fn(socket) {
+        process.spawn(fn() { accept(socket, path, pages, callbacks) })
+      })
+      Ok(Listener(sockets, bound))
     }
   }
 }
@@ -96,8 +119,7 @@ pub fn port(listener: Listener) -> Int {
 /// Close the listening socket and so stop accepting. Connections already
 /// accepted still finish their responses.
 pub fn close(listener: Listener) -> Nil {
-  tcp_close(listener.socket)
-  Nil
+  list.each(listener.sockets, tcp_close)
 }
 
 /// A reason that is not an atom, which these calls do not give, reads as
@@ -245,7 +267,9 @@ fn page(title: String, status: Int, text: String) -> String {
 type SocketOption {
   Binary
   Active(Bool)
-  Ip(#(Int, Int, Int, Int))
+  Inet6
+  /// An IPv4 or IPv6 address tuple.
+  Ip(Dynamic)
   Reuseaddr(Bool)
   Packet(PacketType)
   SendTimeout(Int)
@@ -256,6 +280,9 @@ type PacketType {
 }
 
 type Socket
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "gen_tcp", "listen")
 fn tcp_listen(port: Int, options: List(SocketOption)) -> Result(Socket, Dynamic)
