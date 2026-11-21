@@ -9,6 +9,7 @@ import albedo/kernel/migrations/cell_images
 import albedo/kernel/python_tool
 import albedo/storage/core_store
 import albedo/storage/images
+import albedo/support/scratch
 import albedo_model as types
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -135,7 +136,7 @@ fn journaled_png(width: Int) -> BitArray {
 
 /// Legacy cell records are not producible by the current daemon wire format.
 pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(ledger) = store.start(path, images.schema, core_store.tables())
   cell_images.run(ledger, path <> ".missing-backup") |> should.equal(Ok(0))
   let assert Ok(_) = cells.initialise(storage.host(ledger))
@@ -162,15 +163,9 @@ pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
     )
   kind |> should.equal("blob")
   store.close(ledger)
-  cleanup(path)
-  cleanup(backup)
+  scratch.remove_database(path)
+  scratch.remove_database(backup)
 }
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 @external(erlang, "erlang", "term_to_binary")
 fn term_to_binary(value: a) -> BitArray

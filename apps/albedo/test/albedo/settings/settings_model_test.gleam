@@ -18,6 +18,7 @@
 //// - no group's projection holds a saved secret.
 
 import albedo/settings/settings
+import albedo/support/scratch
 import albedo_property
 import albedo_sdk/key_environment
 import gleam/dict
@@ -533,7 +534,7 @@ pub fn settings_groups_keep_their_contract_test_() -> albedo_property.Timed {
 // ---- files ------------------------------------------------------------------
 
 fn with_home(run: fn(String) -> Nil) -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   write(home, "config.json", config)
   write(home, "creds.json", creds)
   write(home, "extensions.json", extensions)
@@ -553,9 +554,6 @@ fn write(home: String, file: String, text: String) -> Nil {
 fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
 }
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic

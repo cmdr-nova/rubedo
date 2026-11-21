@@ -17,6 +17,7 @@ import albedo/runtime/kernels
 import albedo/runtime/ownership_support
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
+import albedo/support/scratch
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/storage
@@ -33,12 +34,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 fn suspend(pid: Pid) -> Nil {
   ownership_support.suspend(pid)
@@ -259,7 +254,7 @@ fn prepare_async(
 /// runtime from birth, so it ends without its handle reaching the runtime
 /// and without the preparation worker exiting first.
 pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host =
@@ -277,14 +272,14 @@ pub fn runtime_killed_during_preparation_ends_the_owned_resource_test() -> Nil {
   process.is_alive(preparer) |> should.be_true
   process.send(release, Nil)
   await_down(preparer)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// Second probe window: the worker has computed, sent its result, and waits
 /// for settlement while the runtime cannot receive. Killing the runtime
 /// then ends both the worker and its unadopted resource.
 pub fn runtime_killed_with_a_queued_result_ends_worker_and_resource_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let gate = new_gate()
   let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
@@ -310,7 +305,7 @@ pub fn runtime_killed_with_a_queued_result_ends_worker_and_resource_test() -> Ni
 /// preparer, the waiting command fails, the scheduler admits new work, and
 /// a normal stop still completes.
 pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host =
@@ -334,7 +329,7 @@ pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil
   let assert Ok(Ok(_)) = process.receive(second, 10_000)
   runtime.stop(host)
   await_down(second_resource)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// A finished result the runtime has already settled, or never tracked,
@@ -342,7 +337,7 @@ pub fn killed_compose_worker_fails_waiters_and_frees_the_scheduler_test() -> Nil
 /// composition itself: handling its payload the stale way would close the
 /// live resource.
 pub fn duplicate_finished_does_not_close_the_accepted_composition_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host = host([owned("owned-a", notes, None)], ["owned-a"])
   let reply = process.new_subject()
@@ -378,13 +373,13 @@ pub fn duplicate_finished_does_not_close_the_accepted_composition_test() -> Nil 
   let assert Ok(_) = runtime.peek_commands(host, "accepted", workspace)
   runtime.stop(host)
   await_down(resource)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// After adoption the preparer may exit normally and the resource stays;
 /// the runtime's own death is what ends it.
 pub fn runtime_killed_after_adoption_ends_the_owned_resource_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host = killable_host([owned("owned-a", notes, None)], ["owned-a"])
   let reply = process.new_subject()
@@ -395,14 +390,14 @@ pub fn runtime_killed_after_adoption_ends_the_owned_resource_test() -> Nil {
   process.is_alive(resource) |> should.be_true
   process.kill(runtime_pid(host))
   await_down(resource)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// A reload whose candidate will not prepare keeps the saved desired
 /// selection for a retry and keeps the loaded composition working. The
 /// candidate's own resource, started before the failure, is closed.
 pub fn failed_reload_preparation_keeps_desired_and_loaded_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host =
     host([owned("owned-a", notes, None), broken("broken")], ["owned-a"])
@@ -428,7 +423,7 @@ pub fn failed_reload_preparation_keeps_desired_and_loaded_test() -> Nil {
   process.receive(notes, 0) |> should.equal(Error(Nil))
   runtime.stop(host)
   await_down(loaded_resource)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// Composition-level cleanup also has to prevent runtime publication. A later
@@ -436,7 +431,7 @@ pub fn failed_reload_preparation_keeps_desired_and_loaded_test() -> Nil {
 /// resource, settle the request, and leave the session able to prepare again.
 /// E2E cannot install a plugin that refuses this exact handoff.
 pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let refuser =
     extension.Extension(
@@ -512,7 +507,7 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
 /// closed once that stop confirms. No state pairs the old cache with the
 /// candidate's routes.
 pub fn killed_reload_application_publishes_the_candidate_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host =
     host([owned("owned-a", notes, None), owned("owned-b", notes, None)], [
@@ -566,14 +561,14 @@ pub fn killed_reload_application_publishes_the_candidate_test() -> Nil {
   runtime.stop(host)
   await_down(candidate_a)
   await_down(candidate_b)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// The application has already rebound the kernel, but its result is queued
 /// when the runtime dies. The reporting worker must retire that kernel and
 /// candidate instead of waiting for an acknowledgment from a dead owner.
 pub fn runtime_killed_with_a_queued_reload_result_retires_the_kernel_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host =
     killable_host(
@@ -618,7 +613,7 @@ pub fn runtime_killed_with_a_queued_reload_result_retires_the_kernel_test() -> N
 /// coming back, and end when their composition is forgotten or the runtime
 /// stops.
 pub fn release_reset_reopen_forget_and_stop_close_at_the_right_time_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host = host([owned("owned-a", notes, None)], ["owned-a"])
   let assert Ok(_) = runtime.open_session(host, "steady", workspace)
@@ -638,7 +633,7 @@ pub fn release_reset_reopen_forget_and_stop_close_at_the_right_time_test() -> Ni
   let #(_, _, second_resource) = await_started(notes)
   runtime.stop(host)
   await_down(second_resource)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 fn unknown_spare_budget() -> Nil {
@@ -657,7 +652,7 @@ fn read_runtime_state(owner: Pid) -> runtime_state.State {
 /// session cleanup map has one entry, but every monitored stop consumes a
 /// worker until it settles. E2E cannot place these generations at one gate.
 pub fn concurrent_retirements_of_one_session_keep_the_stop_bound_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = killable_host([], [])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let initial = read_runtime_state(runtime_pid(host))
@@ -730,7 +725,7 @@ fn await_cleanup_credits(pool: admission.Pool, count: Int) -> Nil {
 }
 
 pub fn relay_requester_death_withdraws_without_runtime_probe_traffic_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
@@ -755,7 +750,7 @@ pub fn relay_requester_death_withdraws_without_runtime_probe_traffic_test() -> N
 }
 
 pub fn requester_death_keeps_a_deferred_restart_intent_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([owned("gated", notes, Some(release))], ["gated"])
@@ -784,7 +779,7 @@ pub fn requester_death_keeps_a_deferred_restart_intent_test() -> Nil {
 }
 
 pub fn ingress_is_bounded_before_the_runtime_can_receive_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = killable_host([], [])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let replies = process.new_subject()
@@ -816,7 +811,7 @@ pub fn ingress_is_bounded_before_the_runtime_can_receive_test() -> Nil {
 }
 
 pub fn cancelling_active_preparation_ends_resources_and_answers_once_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host =
@@ -862,7 +857,7 @@ pub fn cancelling_active_preparation_ends_resources_and_answers_once_test() -> N
 }
 
 pub fn cancelling_one_shared_requester_keeps_the_other_preparation_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host =
@@ -896,7 +891,7 @@ pub fn cancelling_one_shared_requester_keeps_the_other_preparation_test() -> Nil
 }
 
 pub fn cancellation_before_queued_result_settlement_retires_the_resource_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let gate = new_gate()
   let host = killable_host([owned("owned-a", notes, Some(gate))], ["owned-a"])
@@ -923,7 +918,7 @@ pub fn cancellation_before_queued_result_settlement_retires_the_resource_test() 
 }
 
 pub fn queued_requester_death_withdraws_before_preparation_starts_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -965,7 +960,7 @@ pub fn queued_requester_death_withdraws_before_preparation_starts_test() -> Nil 
 }
 
 pub fn runtime_death_answers_accepted_preparation_once_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -985,7 +980,7 @@ fn await_stopped(host: runtime.Runtime, id: String) -> Nil {
 }
 
 pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let host = killable_host([owned("owned-a", notes, None)], ["owned-a"])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
@@ -1018,7 +1013,7 @@ pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
 }
 
 pub fn observations_progress_while_all_preparation_workers_are_gated_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -1044,7 +1039,7 @@ pub fn observations_progress_while_all_preparation_workers_are_gated_test() -> N
 /// A remote session's preparation can wait on a slow host for many seconds,
 /// so a composition read answers from what is loaded instead of waiting.
 pub fn composition_read_answers_while_its_session_is_prepared_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -1075,7 +1070,7 @@ fn await_shutdown(host: runtime.Runtime) -> Nil {
 }
 
 pub fn shutdown_with_queued_preparations_settles_every_request_once_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -1105,7 +1100,7 @@ pub fn shutdown_with_queued_preparations_settles_every_request_once_test() -> Ni
 }
 
 pub fn oversized_callback_is_refused_without_retaining_a_ticket_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = killable_host([], [])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let replies = process.new_subject()
@@ -1127,7 +1122,7 @@ fn await_deferred(host: runtime.Runtime, id: String) -> Nil {
 }
 
 pub fn a_dead_requesters_deferred_reload_never_prepares_again_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -1155,7 +1150,7 @@ pub fn a_dead_requesters_deferred_reload_never_prepares_again_test() -> Nil {
 /// An unrelated generation's success must not erase a failed retirement's
 /// callback. This outcome ordering is not controllable through the daemon API.
 pub fn late_cleanup_success_keeps_another_generations_failure_and_retry_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = killable_host([], [])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let assert Ok(_) = store.query(runtime.ledger(host), link.apply)
@@ -1215,7 +1210,7 @@ pub fn late_cleanup_success_keeps_another_generations_failure_and_retry_test() -
 /// Holding unpublished cleanup credits models blocked retirements without
 /// allocating hundreds of external kernels. Reads and later admission must work.
 pub fn pending_cleanup_bounds_new_resource_allocation_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let release = new_gate()
   let host = killable_host([context_gate("gated", notes, release)], ["gated"])
@@ -1248,7 +1243,7 @@ pub fn pending_cleanup_bounds_new_resource_allocation_test() -> Nil {
 /// Runtime death can overlap slot reservation and producer registration.
 /// Every attempt must answer once, whether it was accepted or refused.
 pub fn runtime_death_during_a_producer_burst_answers_each_attempt_once_test() -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = killable_host([], [])
   use <- with_runtime_cleanup(runtime_pid(host), workspace)
   let replies = process.new_subject()

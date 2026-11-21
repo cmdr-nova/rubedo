@@ -9,6 +9,7 @@ import albedo/runtime
 import albedo/session/registry
 import albedo/session/session_history
 import albedo/storage/migrations/session_profiles
+import albedo/support/scratch
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
@@ -21,14 +22,8 @@ import gleam/result
 import qcheck
 import sqlight
 
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
-
 fn with_ledger(body: fn(store.Store) -> Nil) -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = registry.initialise_core(ledger)
@@ -37,7 +32,7 @@ fn with_ledger(body: fn(store.Store) -> Nil) -> Nil {
   let assert Ok(_) = session_profiles.run(ledger)
   body(ledger)
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// A store in memory with the daemon's core schema, for the model's many

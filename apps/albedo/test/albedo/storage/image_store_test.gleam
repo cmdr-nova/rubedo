@@ -4,6 +4,7 @@ import albedo/runtime
 import albedo/session/family
 import albedo/storage/images as stored_images
 import albedo/storage/migrations/image_store
+import albedo/support/scratch
 import albedo_clock
 import albedo_file
 import albedo_model as types
@@ -25,12 +26,6 @@ import gleeunit/should
 import sqlight
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 /// A version-1 stored user message holding an inline image, as the store
 /// wrote it before images moved to their own table.
@@ -102,7 +97,7 @@ fn session(id: String) -> conversation.Info {
 }
 
 fn ledger() -> #(String, store.Store) {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -153,7 +148,7 @@ pub fn commit_keeps_one_payload_and_rows_load_references_test() -> Nil {
   size |> should.equal(60)
   read() |> should.equal(Ok(png))
   types.image_meta(first) |> should.equal(#("image/png", 2, 3, 45))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn migration_moves_legacy_payloads_once_after_a_backup_test() -> Nil {
@@ -178,7 +173,7 @@ pub fn migration_moves_legacy_payloads_once_after_a_backup_test() -> Nil {
   let assert types.StoredData(read: read, ..) = types.image_data(after)
   read() |> should.equal(Ok(png))
   image_store.run(ledger, backup) |> should.equal(Ok(0))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn migration_converts_text_images_without_changing_references_test() -> Nil {
@@ -214,7 +209,7 @@ pub fn migration_converts_text_images_without_changing_references_test() -> Nil 
   migrated_hash |> should.equal(hash)
   read() |> should.equal(Ok(png))
   image_store.run(ledger, backup) |> should.equal(Ok(0))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn failed_backup_keeps_text_images_untouched_test() -> Nil {
@@ -232,7 +227,7 @@ pub fn failed_backup_keeps_text_images_untouched_test() -> Nil {
   let assert Error(_) = image_store.run(ledger, path <> "/backup.sqlite")
   count(ledger, "SELECT count(*) FROM images WHERE typeof(data)='text'")
   |> should.equal(1)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn fingerprints_ignore_where_a_payload_lives_test() -> Nil {
@@ -252,7 +247,7 @@ pub fn fingerprints_ignore_where_a_payload_lives_test() -> Nil {
   |> should.equal(fingerprint(#("source", inline)))
   image_codec.legacy_fingerprint(#("source", stored))
   |> should.equal(Ok(old_fingerprint("source", "look", png)))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn thumbnails_store_by_hash_and_edge_and_release_with_parent_image_test() -> Nil {
@@ -293,5 +288,5 @@ pub fn thumbnails_store_by_hash_and_edge_and_release_with_parent_image_test() ->
   let assert Ok(_) = conversation.delete_claimed(ledger, "s", claim, [])
   count(ledger, "SELECT count(*) FROM images") |> should.equal(0)
   count(ledger, "SELECT count(*) FROM image_thumbnails") |> should.equal(0)
-  cleanup(path)
+  scratch.remove_database(path)
 }

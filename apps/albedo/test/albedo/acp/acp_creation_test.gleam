@@ -12,6 +12,7 @@
 import albedo/acp/acp
 import albedo/http/http_api
 import albedo/session/session/creation
+import albedo/support/scratch
 import albedo_sdk/editor_mcp
 import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
@@ -25,12 +26,6 @@ import gleam/string
 const token = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
 const secret = "editor-literal-secret"
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_home() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_home(path: String) -> Nil
 
 fn request_with(
   header: option.Option(String),
@@ -81,7 +76,7 @@ pub fn creation_requires_a_well_formed_token_and_keeps_its_digest_test() -> Nil 
 }
 
 pub fn creation_intent_carries_server_identities_never_their_values_test() -> Nil {
-  let home = temporary_home()
+  let home = scratch.directory("runtime-workspace-")
   let stdio =
     json.object([
       #("name", json.string("local")),
@@ -155,7 +150,7 @@ pub fn creation_intent_carries_server_identities_never_their_values_test() -> Ni
     ])
   assert code(http_api.creation(request_with(Some(token), extra)))
     == "invalid_request"
-  cleanup_home(home)
+  scratch.cleanup(home)
 }
 
 fn unwrap(bytes: Result(BitArray, Nil)) -> BitArray {

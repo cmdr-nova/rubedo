@@ -8,6 +8,7 @@ import albedo/history/conversation
 import albedo/observation/stream_trace
 import albedo/runtime
 import albedo/storage/requests
+import albedo/support/scratch
 import albedo/usage/cache_fade.{Fade, Step}
 import albedo_model as types
 import albedo_property
@@ -21,12 +22,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleeunit/should
 import qcheck
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 /// The marks Claude requests carry: tools, system prompt, and moving tail
 /// all use the one-hour TTL.
@@ -94,7 +89,7 @@ pub fn a_call_that_writes_the_head_keeps_all_it_read_test() -> Nil {
 }
 
 pub fn the_ledger_measures_a_head_across_sessions_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -144,7 +139,7 @@ pub fn the_ledger_measures_a_head_across_sessions_test() -> Nil {
   requests.head_tokens(ledger, "anthropic-api", "opus", "head")
   |> should.equal(None)
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn info(id: String) -> conversation.Info {

@@ -2,6 +2,7 @@
 //// and exact source bounds that the HTTP E2E API does not expose.
 
 import albedo/session/family as core_family
+import albedo/support/scratch
 import albedo_sdk/session_info
 
 import albedo/history/conversation
@@ -22,12 +23,6 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleeunit/should
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 fn picture(hash: String) -> types.Image {
   let assert Ok(image) =
@@ -76,7 +71,7 @@ fn session() -> conversation.Info {
 }
 
 pub fn metadata_range_and_backfill_resume_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -132,11 +127,11 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
     )
   first |> should.equal(1)
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -236,7 +231,7 @@ pub fn ranged_images_equal_full_history_with_later_fits_test() -> Nil {
   fingerprint(first.entry.input)
   |> should.equal(fingerprint(types.UserImage("before", [second])))
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn fingerprint(value: a) -> String {

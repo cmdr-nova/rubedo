@@ -8,6 +8,7 @@ import albedo_file
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
+import gleam/list
 import gleam/option
 
 /// A new empty directory whose name starts with `prefix`.
@@ -56,6 +57,23 @@ pub fn replace_with_symlink(base: String, target: String, link: String) -> Nil {
 /// Sets the permission bits of `relative` under `base`.
 pub fn chmod(base: String, relative: String, mode: Int) -> Nil {
   assert change_mode(albedo_file.join(base, relative), mode) == ok()
+}
+
+/// A path under `TMPDIR` for a new SQLite database, which does not exist
+/// yet.
+pub fn database() -> String {
+  let base = option.unwrap(albedo_env.lookup("TMPDIR"), "/tmp")
+  albedo_file.join(base, "albedo-" <> ids.random_hex(16) <> ".sqlite")
+}
+
+/// Removes the database at `path`, its WAL and shared-memory files, and its
+/// backup directory, whichever are there.
+pub fn remove_database(path: String) -> Nil {
+  list.each(["", "-wal", "-shm"], fn(suffix) {
+    let _ = delete(path <> suffix)
+    Nil
+  })
+  cleanup(path <> ".backup")
 }
 
 /// Removes `root` and everything under it, if it is still there.

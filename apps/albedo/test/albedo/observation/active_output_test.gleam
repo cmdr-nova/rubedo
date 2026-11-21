@@ -14,6 +14,7 @@
 
 import albedo/observation/active_output
 import albedo/storage/active_output_store.{type OutputKind, Text, Thinking}
+import albedo/support/scratch
 import albedo_property
 import gleam/int
 import gleam/json
@@ -21,12 +22,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/string
 import qcheck.{type Generator}
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 type Op {
   /// A delta for message `message`; messages 0 and 2 are text, 1 thinking.
@@ -120,7 +115,7 @@ pub fn the_capture_holds_every_prefix_test_() -> albedo_property.Timed {
     120,
     qcheck.generic_list(op(), qcheck.bounded_int(1, 30)),
   )
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let projection = active_output.new(home, "session", "generation")
   let #(projection, model) =
     list.fold(operations, #(projection, []), fn(state, operation) {
@@ -128,7 +123,7 @@ pub fn the_capture_holds_every_prefix_test_() -> albedo_property.Timed {
     })
   check(projection, model)
   let _ = active_output.retire(projection)
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 fn step(
@@ -206,7 +201,7 @@ fn check(projection: active_output.Projection, model: Model) -> Nil {
 /// The inline budget is 64 KiB of encoded JSON string, quotes included: a
 /// 65 534-byte plain delta fits, one byte more spills.
 pub fn the_inline_budget_ends_at_a_full_json_string_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   list.each([#(65_533, False), #(65_534, False), #(65_535, True)], fn(case_) {
     let #(size, spills) = case_
     let projection =
@@ -217,5 +212,5 @@ pub fn the_inline_budget_ends_at_a_full_json_string_test() -> Nil {
     let _ = active_output.retire(projection)
     Nil
   })
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

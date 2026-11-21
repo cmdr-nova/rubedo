@@ -8,6 +8,7 @@
 import albedo/kernel/jobs
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo/workspace/locations
 import albedo/workspace/worktree
 import albedo_ext_run/service
@@ -28,12 +29,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/string
 import mist
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 const output = "first é\nsecond 漢\n"
 
@@ -161,7 +156,7 @@ fn pages(daemon: extension.Daemon, offset: Int, shown: String) -> String {
 }
 
 pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   saved_book(home)
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let daemon = daemon(home, ledger)
@@ -212,5 +207,5 @@ pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
     )
     == Answer(404, "job_not_found")
   store.close(ledger)
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

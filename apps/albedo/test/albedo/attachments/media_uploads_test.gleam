@@ -2,6 +2,7 @@
 
 import albedo/attachments/media_uploads
 import albedo/refusal
+import albedo/support/scratch
 import albedo_clock
 import albedo_file
 import gleam/bit_array
@@ -10,12 +11,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/order
 import gleam/result
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 const upload = "01a1effe-0cbb-7720-9e7c-9cb7387a1e42"
 
@@ -47,7 +42,7 @@ fn samples_wav(samples: Int) -> BitArray {
 }
 
 pub fn an_upload_expires_after_its_retention_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let day = media_uploads.retention_seconds
   let assert Ok(saved) =
     media_uploads.save(
@@ -76,11 +71,11 @@ pub fn an_upload_expires_after_its_retention_test() -> Nil {
     )
   let assert Ok(None) =
     albedo_file.read_optional(home <> "/uploads/session/" <> upload)
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 pub fn two_uploads_racing_for_one_id_keep_one_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let ids = [
     "01a1effe-0e00-7000-8000-000000000001",
     "01a1effe-0e00-7000-8000-000000000002",
@@ -115,5 +110,5 @@ pub fn two_uploads_racing_for_one_id_keep_one_test() -> Nil {
         }
       })
   })
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

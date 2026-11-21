@@ -11,17 +11,12 @@
 
 import albedo/observation/active_output
 import albedo/storage/active_output_store.{SegmentOrigin, Text}
+import albedo/support/scratch
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/list
 import gleam/option.{None}
 import gleam/string
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, bytes: BitArray) -> Dynamic
@@ -66,7 +61,7 @@ fn files(home: String, extension: String) -> List(String) {
 }
 
 pub fn a_released_lease_reads_until_it_ends_then_is_swept_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let now = system_time(Millisecond)
   let id = spill(home, "session", "spilled α")
   let assert Ok(Nil) = active_output_store.lease_at(home, "session", id, now)
@@ -83,11 +78,11 @@ pub fn a_released_lease_reads_until_it_ends_then_is_swept_test() -> Nil {
   active_output_store.maintenance_at(home, now + lease)
   assert files(home, ".data") == []
   assert files(home, ".meta") == []
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 pub fn a_held_spill_outlives_its_lease_until_released_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let now = system_time(Millisecond)
   let id = spill(home, "session", "held")
   let assert Ok(Nil) = active_output_store.lease_at(home, "session", id, now)
@@ -97,11 +92,11 @@ pub fn a_held_spill_outlives_its_lease_until_released_test() -> Nil {
   // Released after its lease and its spill window, it goes at once.
   active_output_store.release_at(home, id, now + 2 * lease)
   assert files(home, ".data") == []
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 pub fn revoking_a_session_removes_only_its_spills_and_draft_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let _ = spill(home, "deleted", "gone")
   let kept = spill(home, "kept", "stays")
   let projection =
@@ -122,7 +117,7 @@ pub fn revoking_a_session_removes_only_its_spills_and_draft_test() -> Nil {
       fn(meta) { meta.id },
     )
     == [kept]
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 /// Over 64 KiB, so the delta spills.
@@ -131,7 +126,7 @@ fn large() -> String {
 }
 
 pub fn an_unreadable_spill_makes_the_capture_unavailable_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let projection =
     active_output.new(home, "session", "generation")
     |> active_output.observe("run", "m", Text, large(), None)
@@ -145,11 +140,11 @@ pub fn an_unreadable_spill_makes_the_capture_unavailable_test() -> Nil {
     active_output.retry(projection)
     |> active_output.observe("run", "m", Text, "after", None)
   assert active_output.contents(projection) == Ok([#(Text, "after", None)])
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 pub fn a_spill_that_cannot_be_made_is_unavailable_not_truncated_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   // The spill directory's place is taken by a file.
   let _ = write_file(home <> "/active-output", <<"not a directory">>)
   let projection =
@@ -162,11 +157,11 @@ pub fn a_spill_that_cannot_be_made_is_unavailable_not_truncated_test() -> Nil {
     active_output.retry(projection)
     |> active_output.observe("run", "m", Text, "small", None)
   assert active_output.contents(projection) == Ok([#(Text, "small", None)])
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }
 
 pub fn recovery_reads_a_spilled_tail_past_an_unreadable_neighbour_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let tail = "appended tail α🙂"
   let _ =
     active_output.new(home, "session", "generation")
@@ -182,5 +177,5 @@ pub fn recovery_reads_a_spilled_tail_past_an_unreadable_neighbour_test() -> Nil 
   assert recovered.text == large() <> tail
   active_output.finish_recovery(home, "session", recovered.ids)
   assert files(home, ".data") == []
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

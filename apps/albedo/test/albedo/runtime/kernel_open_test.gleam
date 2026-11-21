@@ -19,18 +19,13 @@ import albedo/runtime
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
+import albedo/support/scratch
 import albedo_property
 import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 import gleam/option.{None}
 import gleam/string
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 /// A boot the opener holds: answer it to let it finish.
 type Opening {
@@ -122,7 +117,7 @@ type Outcome {
 /// One boot with `waiters` turns on it, the ones in `cancelled` cancelled
 /// before it finishes, then finishing as `outcome`.
 fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let openings = process.new_subject()
   let sent = process.new_subject()
   let booted = process.new_subject()
@@ -230,7 +225,7 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
   assert process.receive(sent, 0) == Error(Nil) as described
   // A boot nobody waited for leaves no second boot behind.
   assert process.receive(openings, 0) == Error(Nil) as described
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// Every order of one or two waiters, any of them cancelled, and either

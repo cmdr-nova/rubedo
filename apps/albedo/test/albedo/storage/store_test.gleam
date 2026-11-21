@@ -5,6 +5,7 @@
 //// with queued runs and registrations, which HTTP cannot arrange.
 
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo_protect
 import albedo_sdk/store
 import gleam/dynamic
@@ -16,12 +17,6 @@ import gleam/result
 import gleam/uri
 import gleeunit/should
 import sqlight
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 fn suspend(pid: process.Pid) -> Nil {
   let _ = sys_suspend(pid)
@@ -143,7 +138,7 @@ fn with_store_cleanup(writer: process.Pid, path: String, run: fn() -> a) -> a {
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
     |> process.selector_receive_forever
-    cleanup(path)
+    scratch.remove_database(path)
   })
   run()
 }
@@ -227,7 +222,7 @@ pub fn typed_refusal_rolls_back_a_savepoint_without_committing_callbacks_test() 
 }
 
 pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(database) = store.start(path, schema, core_store.tables())
   let entered = process.new_subject()
   let release_ready = process.new_subject()
@@ -259,11 +254,11 @@ pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
   let assert Ok(#(1, 1)) = process.receive(result, 30_000)
   let assert Ok(Nil) = process.receive(finished, 30_000)
   store.close(database)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(database) = store.start(path, "", core_store.tables())
   store.close(database)
   let caller =
@@ -277,11 +272,11 @@ pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
     |> process.select_specific_monitor(monitor, fn(down) { down })
     |> process.selector_receive(30_000)
     as "the snapshot caller is still waiting"
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(database) = store.start(path, schema, core_store.tables())
   let read = fn() {
     store.read(database, "SELECT value FROM samples", [], {
@@ -302,12 +297,12 @@ pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
   process.receive(seen, 0) |> should.equal(Ok(Ok([1])))
   read() |> should.be_error
   store.write(database, "INSERT INTO samples VALUES(2)", []) |> should.be_error
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn connection_owner_death_stops_the_whole_store_test() -> Nil {
   list.each([True, False], fn(reader_stops) {
-    let path = temporary_database()
+    let path = scratch.database()
     let assert Ok(database) = store.start(path, schema, core_store.tables())
     let writer = store.owner(database)
     process.unlink(writer)
@@ -331,12 +326,12 @@ pub fn connection_owner_death_stops_the_whole_store_test() -> Nil {
         |> process.selector_receive(30_000)
         as "connection owner survived store failure"
     })
-    cleanup(path)
+    scratch.remove_database(path)
   })
 }
 
 pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
-  let path = temporary_database() <> " ?#"
+  let path = scratch.database() <> " ?#"
   let assert Ok(database) =
     store.start(
       "file:" <> uri.percent_encode(path),
@@ -364,7 +359,7 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
   )
   |> should.equal(Ok([1]))
   store.close(database)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// Each connection runs queries whose statements wait for the garbage
@@ -374,7 +369,7 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
 /// `-wal` and `-shm` files. The startup check for breaking migrations reads
 /// those files next and refuses a log with commits but no index.
 pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(database) = store.start(path, schema, core_store.tables())
   store.write(database, "INSERT INTO samples VALUES(2)", [])
   |> should.equal(Ok(Nil))
@@ -390,7 +385,7 @@ pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
   store.close(database)
   list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
   |> should.equal([])
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 @external(erlang, "filelib", "is_file")
@@ -583,7 +578,7 @@ pub fn registration_from_the_writer_is_refused_test() -> Nil {
 
 pub fn a_connection_owner_death_stops_the_store_with_work_pending_test() -> Nil {
   list.each([False, True], fn(kill_checkpoint) {
-    let path = temporary_database()
+    let path = scratch.database()
     let assert Ok(database) = store.start(path, schema, core_store.tables())
     let writer = store.owner(database)
     let writer_down = process.monitor(writer)

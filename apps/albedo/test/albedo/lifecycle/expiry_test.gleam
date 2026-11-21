@@ -15,16 +15,11 @@
 
 import albedo/attachments/pastes
 import albedo/lifecycle/maintenance
+import albedo/support/scratch
 import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import qcheck.{type Generator}
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
@@ -90,7 +85,7 @@ fn due(entry: Entry, old: Bool) -> Bool {
 
 pub fn reclaim_deletes_exactly_the_documented_files_test() -> Nil {
   use #(entries, old) <- albedo_property.run(60, case_())
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let kernels = home <> "/kernels"
   let _ = make_dir(kernels)
   let pairs = list.zip(ids, entries)
@@ -155,14 +150,14 @@ pub fn reclaim_deletes_exactly_the_documented_files_test() -> Nil {
       let gone = due(entry, old)
       #(entry.state && !gone, entry.jobs && !gone, entry.originals && !gone)
     })
-  cleanup_workspace(home)
+  scratch.cleanup(home)
   assert observed == expected
 }
 
 /// Pastes older than the cutoff go, younger ones stay, and a session folder
 /// left empty goes with them.
 pub fn pastes_older_than_the_cutoff_are_pruned_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let root = home <> "/pastes"
   let _ = make_dir(root)
   list.each(["a", "b"], fn(session) {
@@ -176,5 +171,5 @@ pub fn pastes_older_than_the_cutoff_are_pruned_test() -> Nil {
   assert is_regular(root <> "/a/1.md")
   assert pastes.prune_tree(root, now + 60) == 4
   assert !is_dir(root <> "/a") && !is_dir(root <> "/b")
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

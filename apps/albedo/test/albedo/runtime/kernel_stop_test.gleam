@@ -15,6 +15,7 @@ import albedo/runtime
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
+import albedo/support/scratch
 import albedo_clock
 import albedo_property
 import albedo_protect
@@ -27,12 +28,6 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 @external(erlang, "erlang", "suspend_process")
 fn suspend(pid: Pid) -> Bool
@@ -183,7 +178,7 @@ fn await_down(pid: Pid) -> Bool {
 pub fn a_slow_stop_blocks_only_its_own_session_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   list.each([Delete, ResetKernel, ForgetSession], fn(action) {
-    let workspace = temporary_workspace()
+    let workspace = scratch.directory("runtime-workspace-")
     let host = host()
     let described = string.inspect(action)
     let kernel = opened(host, "slow", workspace)
@@ -214,7 +209,7 @@ pub fn a_slow_stop_blocks_only_its_own_session_test_() -> albedo_property.Timed 
     assert await_down(kernel) as described
     assert new.kernel != kernel && runtime.alive(new) as described
     runtime.stop(host)
-    cleanup_workspace(workspace)
+    scratch.cleanup(workspace)
   })
 }
 
@@ -223,7 +218,7 @@ pub fn a_slow_stop_blocks_only_its_own_session_test_() -> albedo_property.Timed 
 /// and a retry once the kernel is gone succeeds.
 pub fn an_unconfirmed_stop_keeps_the_kernel_owned_until_a_retry_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = host()
   let kernel = opened(host, "held", workspace)
   let assert True = suspend(kernel)
@@ -240,7 +235,7 @@ pub fn an_unconfirmed_stop_keeps_the_kernel_owned_until_a_retry_test_() -> albed
   assert await_down(kernel)
   assert runtime.delete_session(host, "held") == Ok(Nil)
   runtime.stop(host)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 /// A reset whose caller gave up waiting (its reply budget expired while the
@@ -248,7 +243,7 @@ pub fn an_unconfirmed_stop_keeps_the_kernel_owned_until_a_retry_test_() -> albed
 /// it is stopped, and the open after it boots a new one.
 pub fn an_expired_reset_still_runs_before_the_next_open_test_() -> albedo_property.Timed {
   use <- albedo_property.within(90)
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let host = host()
   let writer = store.owner(runtime.ledger(host))
   let assert True = suspend(writer)
@@ -274,5 +269,5 @@ pub fn an_expired_reset_still_runs_before_the_next_open_test_() -> albedo_proper
   assert !runtime.alive(old)
   assert runtime.alive(new)
   runtime.stop(host)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }

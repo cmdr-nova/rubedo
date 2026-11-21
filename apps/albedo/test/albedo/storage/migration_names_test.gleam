@@ -4,6 +4,7 @@
 import albedo/composition/extensions
 import albedo/session/registry
 import albedo/storage/migrations
+import albedo/support/scratch
 import albedo_sdk/migration
 import albedo_sqlite
 import gleam/list
@@ -24,7 +25,7 @@ pub fn every_migration_name_is_declared_once_test() -> Nil {
 /// A build that dropped a migration, or the whole extension that declared
 /// it, still opens a home that recorded it, through the retired list.
 pub fn a_retired_name_is_known_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(db) = sqlight.open(path)
   let assert Ok(_) = migration.record(db, "removed_extension_rewrite")
   let assert Ok(_) = albedo_sqlite.close(db)
@@ -35,11 +36,5 @@ pub fn a_retired_name_is_known_test() -> Nil {
     registry.known_migrations([], ["removed_extension_rewrite"]),
   )
   |> should.equal(Ok([]))
-  cleanup(path)
+  scratch.remove_database(path)
 }
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil

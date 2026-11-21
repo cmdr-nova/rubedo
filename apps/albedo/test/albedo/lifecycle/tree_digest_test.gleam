@@ -17,15 +17,13 @@
 //// scheme is shared with the CLI, so renames here keep the name's length.
 
 import albedo/lifecycle/build_identity
+import albedo/support/scratch
 import albedo_file
 import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/string
 import qcheck
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
 
 @external(erlang, "file", "make_symlink")
 fn make_symlink(target: String, link: String) -> Dynamic
@@ -95,7 +93,7 @@ fn path(file: File) -> String {
 
 /// Write `files` in order below a new output directory.
 fn write(files: List(File)) -> String {
-  let output = temporary_workspace() <> "/output"
+  let output = scratch.directory("runtime-workspace-") <> "/output"
   list.each(files, fn(file) {
     let assert Ok(Nil) =
       albedo_file.write_private(output <> "/" <> path(file), file.bytes)
@@ -216,7 +214,7 @@ pub fn links_and_unreadable_files_test() -> Nil {
   let copied =
     write([File("albedo", "ebin", "albedo.app", <<"app":utf8>>), file])
   let linked = write([File("albedo", "ebin", "albedo.app", <<"app":utf8>>)])
-  let target = temporary_workspace() <> "/helper.py"
+  let target = scratch.directory("runtime-workspace-") <> "/helper.py"
   let assert Ok(Nil) = albedo_file.write_private(target, file.bytes)
   albedo_file.ensure_parent(linked <> "/" <> path(file))
   let _ = make_symlink(target, linked <> "/" <> path(file))

@@ -9,6 +9,7 @@ import albedo/runtime
 import albedo/session/registry
 import albedo/storage/storage_cli
 import albedo/storage/storage_report
+import albedo/support/scratch
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
@@ -211,7 +212,7 @@ fn offline(db: sqlight.Connection) -> #(List(#(String, Int)), Int) {
 /// store is file-backed, so reports read on its reader pool while the writer
 /// commits.
 pub fn a_report_reads_one_snapshot_while_the_store_changes_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start_with_extensions(path, [])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = registry.initialise_core(ledger)
@@ -264,7 +265,7 @@ pub fn a_report_reads_one_snapshot_while_the_store_changes_test() -> Nil {
   assert commits > 0
   assert list.all(reports, fn(found) { found == [#("s", 3072)] })
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn move_bytes(
@@ -300,12 +301,6 @@ fn move_bytes(
     }
   }
 }
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 @external(erlang, "filelib", "ensure_path")
 fn ensure_path(path: String) -> dynamic.Dynamic

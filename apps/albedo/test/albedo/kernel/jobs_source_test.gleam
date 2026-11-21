@@ -5,6 +5,7 @@
 //// `kernel_jobs` capability the job routes use.
 
 import albedo/kernel/jobs
+import albedo/support/scratch
 import albedo_bytes/scalars
 import albedo_file
 import albedo_property
@@ -13,12 +14,6 @@ import gleam/json
 import gleam/option.{None, Some}
 import gleam/string
 import qcheck
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 /// A saved book holding one finished cell job with `source`.
 fn saved_book(home: String, source: String) -> Nil {
@@ -49,7 +44,7 @@ fn saved_book(home: String, source: String) -> Nil {
 }
 
 pub fn a_job_page_bounds_its_cell_source_in_characters_test() -> Nil {
-  let home = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
   let read = jobs.capability(home).read
   let chunk =
     qcheck.from_generators(qcheck.return("x"), [
@@ -83,5 +78,5 @@ pub fn a_job_page_bounds_its_cell_source_in_characters_test() -> Nil {
 
 fn cleaned(home: String, body: fn() -> Nil) -> Nil {
   body()
-  cleanup_workspace(home)
+  scratch.cleanup(home)
 }

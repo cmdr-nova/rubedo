@@ -1,6 +1,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/runtime/media_copies
+import albedo/support/scratch
 import albedo_env
 import albedo_file
 import albedo_model as types
@@ -16,12 +17,6 @@ import gleam/option.{Some}
 import gleam/string
 import qcheck
 import sqlight
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 @external(erlang, "file", "change_mode")
 fn change_mode(path: String, mode: Int) -> a
@@ -116,7 +111,7 @@ pub fn encodes_take_turns_past_a_bound_test() -> Nil {
 }
 
 fn with_ffmpeg(script: String, body: fn(store.Store, String) -> Nil) -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -139,7 +134,7 @@ fn with_ffmpeg(script: String, body: fn(store.Store, String) -> Nil) -> Nil {
   albedo_env.set("PATH", tools <> ":" <> previous)
   body(ledger, tools)
   albedo_env.set("PATH", previous)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// over media_copies' `smallest`, or the clip is never encoded

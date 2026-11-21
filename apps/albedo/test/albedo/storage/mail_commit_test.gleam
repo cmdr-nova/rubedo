@@ -3,6 +3,7 @@ import albedo/history/conversation
 import albedo/runtime
 import albedo/session/family
 import albedo/storage/mail
+import albedo/support/scratch
 import albedo_model as types
 import albedo_sdk/letter as mail_value
 import albedo_sdk/session_info
@@ -12,14 +13,8 @@ import gleam/dynamic/decode
 import gleam/option.{None, Some}
 import gleeunit/should
 
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
-
 pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -112,5 +107,5 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
   |> should.be_ok
   mail.undelivered(ledger, "closed-letter") |> should.be_true
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }

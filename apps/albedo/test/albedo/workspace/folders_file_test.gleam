@@ -3,17 +3,12 @@
 //// exactly the byte limit and one past it, and invalid UTF-8, for every
 //// case; here each boundary is one direct read.
 
+import albedo/support/scratch
 import albedo/workspace/folders
 import albedo_sdk/location
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/string
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 fn write(path: String, bytes: BitArray) -> Nil {
   assert write_file(path, bytes) == atom.to_dynamic(atom.create("ok"))
@@ -30,9 +25,9 @@ fn write_file(path: String, bytes: BitArray) -> Dynamic
 fn file_make_dir(path: String) -> Dynamic
 
 fn in_workspace(run: fn(String, location.Location) -> Nil) -> Nil {
-  let dir = temporary_workspace()
+  let dir = scratch.directory("runtime-workspace-")
   run(dir, location.Local(dir))
-  cleanup_workspace(dir)
+  scratch.cleanup(dir)
 }
 
 pub fn relative_and_absolute_paths_read_the_same_file_test() -> Nil {

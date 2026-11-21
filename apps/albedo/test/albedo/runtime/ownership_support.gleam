@@ -13,6 +13,7 @@ import albedo/kernel/spare
 import albedo/runtime
 import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
+import albedo/support/scratch
 import albedo_clock
 import albedo_protect
 import gleam/dict
@@ -43,9 +44,6 @@ fn get_state(pid: Pid) -> runtime_state.State
 
 @external(erlang, "atomics", "new")
 fn atomics_new(size: Int, options: List(Nil)) -> spare.Atomics
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 /// A value read from a mailbox, as the type its sender used.
 @external(erlang, "gleam@function", "identity")
@@ -206,7 +204,7 @@ pub fn with_runtime_cleanup(
 ) -> a {
   albedo_protect.finally(run, fn() {
     kill_process(runtime)
-    cleanup_workspace(workspace)
+    scratch.cleanup(workspace)
   })
 }
 

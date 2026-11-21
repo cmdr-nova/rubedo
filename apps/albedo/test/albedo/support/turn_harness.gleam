@@ -17,6 +17,7 @@ import albedo/session/session_activity
 import albedo/session/session_fixture
 import albedo/session/turn
 import albedo/storage/operations
+import albedo/support/scratch
 import albedo_clock
 import albedo_file
 import albedo_model as types
@@ -77,14 +78,8 @@ pub type Harness {
   )
 }
 
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> dynamic.Dynamic
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 const provider = "scripted"
 
@@ -384,8 +379,8 @@ fn boot(
     [#(first, _), ..] -> first
     [] -> model
   }
-  let home = temporary_workspace()
-  let workspace = temporary_workspace()
+  let home = scratch.directory("runtime-workspace-")
+  let workspace = scratch.directory("runtime-workspace-")
   let script = script_server(replies)
   // The daemon makes the folder its kernels save state into at startup,
   // and sets the kernel memory budget. Without one every resting kernel
@@ -504,8 +499,8 @@ pub fn stop(harness: Harness) -> Nil {
     False -> Nil
   }
   runtime.stop(harness.host)
-  cleanup_workspace(harness.workspace)
-  cleanup_workspace(harness.home)
+  scratch.cleanup(harness.workspace)
+  scratch.cleanup(harness.home)
 }
 
 pub fn push(harness: Harness, replies: List(Reply)) -> Nil {

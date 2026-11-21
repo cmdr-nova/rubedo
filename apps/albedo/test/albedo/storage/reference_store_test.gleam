@@ -16,6 +16,7 @@ import albedo/observation/stream_trace
 import albedo/storage/core_store
 import albedo/storage/migrations/usage_hours as usage_hours_migration
 import albedo/storage/requests
+import albedo/support/scratch
 import albedo/usage/usage_hours
 import albedo_file
 import albedo_model as types
@@ -33,16 +34,10 @@ const fixture = "test/fixtures/reference-store/albedo.sqlite"
 
 const session = "01a1fbbf-dd2f-7f01-8a27-59c8c67b26fe"
 
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
-
 /// A private copy of the reference store, opened after `older` takes it
 /// back to an earlier release's shape.
 fn reference_store(older: String) -> #(store.Store, String) {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
   let assert Ok(ledger) = store.start(path, "", core_store.tables())
@@ -126,7 +121,7 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
   #(after.calls, after.input_tokens, after.output_tokens)
   |> should.equal(#(6, 507, 83))
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// Rows from before stamping reach the model as they always did, without a
@@ -177,7 +172,7 @@ pub fn rows_from_before_stamping_keep_their_prefix_test() -> Nil {
   }
   |> should.be_true
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn texts(input: types.Input) -> List(String) {

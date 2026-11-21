@@ -9,17 +9,12 @@ import albedo/history/conversation
 import albedo/observation/stream_trace
 import albedo/runtime
 import albedo/storage/requests
+import albedo/support/scratch
 import albedo/usage/usage
 import albedo_model as types
 import albedo_sdk/request_history
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 fn session() -> conversation.Info {
   session_info.Info(
@@ -89,7 +84,7 @@ fn spent(
 /// nothing. A reload clears the measurement of the last call and keeps the
 /// total.
 pub fn a_sessions_spend_counts_every_call_and_survives_a_reload_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -122,5 +117,5 @@ pub fn a_sessions_spend_counts_every_call_and_survives_a_reload_test() -> Nil {
   conversation.load_spend(ledger, "s")
   |> should.equal(spent(Some(0.875), Some(0.5)))
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }

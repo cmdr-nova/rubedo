@@ -16,6 +16,7 @@ import albedo/storage/mail
 import albedo/storage/migrations
 import albedo/storage/migrations/effort_names
 import albedo/storage/migrations/transcript_kinds
+import albedo/support/scratch
 import albedo_file
 import albedo_sdk/account_migration
 import albedo_sdk/context_block
@@ -52,13 +53,13 @@ pub fn saved_extra_low_efforts_become_minimal_once_test() -> Nil {
   let assert Ok(Nil) = effort_names.run(ledger)
   assert effort(ledger) == "extra-low"
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// Profiles saved with `extra-low` are renamed with the other profile
 /// upgrades, keeping every other field, and a second run changes nothing.
 pub fn saved_profiles_with_extra_low_become_minimal_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let home = path <> ".home"
   albedo_file.ensure_parent(home <> "/config.json")
   let config = home <> "/config.json"
@@ -78,7 +79,7 @@ pub fn saved_profiles_with_extra_low_become_minimal_test() -> Nil {
     ]
   let assert Ok(Nil) = account_migration.run(home)
   assert profiles(config) == first
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// An explicit skill activation as an older release saved it: its preamble,
@@ -131,7 +132,7 @@ pub fn user_rows_written_before_kinds_record_theirs_once_test() -> Nil {
   let assert Ok(Nil) = transcript_kinds.run(ledger)
   assert kinds(ledger) == first
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn kinds(ledger: store.Store) -> List(String) {
@@ -188,7 +189,7 @@ fn profiles(config: String) -> List(#(String, #(String, String))) {
 /// A private copy of the reference store, opened after `older` takes it
 /// back to an earlier release's shape.
 fn reference_store(older: String) -> #(store.Store, String) {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
   let assert Ok(ledger) = store.start(path, "", core_store.tables())
@@ -202,12 +203,6 @@ fn dict_to_sorted(found: dict.Dict(String, a)) -> List(#(String, a)) {
 
 @external(erlang, "erlang", "term_to_binary")
 fn term_to_binary(term: a) -> BitArray
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 /// Startup numbers the waiting queue only when it adds the position column:
 /// an older inbox is ordered by arrival, and a queue that already has
@@ -246,7 +241,7 @@ pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
   let assert Ok(Nil) = mail.initialise(ledger)
   assert queue(ledger) == ["earlier", "prepended"]
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn queue(ledger: store.Store) -> List(String) {
@@ -290,7 +285,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
       <> "';"
     })
     |> string.concat
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
   let assert Ok(ledger) = store.start(path, "", core_store.tables())
@@ -338,7 +333,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
   let assert Ok(Nil) = startup(ledger)
   assert letters(ledger, "*") == moved
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// The waiting inputs' rows, in admission order, as the named columns.
@@ -379,7 +374,7 @@ fn int_value(value: Int) -> Dynamic {
 /// interrupted upgrade already moved keeps its row. A second startup changes
 /// nothing, and the session's readers find the pin and the known prompt.
 pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
   let assert Ok(ledger) = store.start(path, "", core_store.tables())
@@ -428,7 +423,7 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
   let assert Ok(Some(#(known, _))) = conversation.known_prompt(ledger, session)
   assert mentions(known, "SECOND_VERSION") && !mentions(known, "FIRST_VERSION")
   store.close(ledger)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 const waiting = "01a1fbbf-ded1-7a20-9bb8-baee355a78d9"

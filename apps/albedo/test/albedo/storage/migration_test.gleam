@@ -5,6 +5,7 @@
 import albedo/composition/selection
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/migration
@@ -138,7 +139,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
 /// fails half way still leaves the home refused by a build without it. An
 /// additive one records nothing.
 pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(ledger) = store.start(path, "", core_store.tables())
   let installed = [
     extension.Extension(
@@ -187,12 +188,12 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
   |> should.equal(Ok([]))
   migration.unknown(path, ["owner-added"])
   |> should.equal(Ok(["owner-moved", "owner-rewritten"]))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// Reading a new home's record creates no database there.
 pub fn a_new_home_records_nothing_and_stays_unwritten_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   migration.unknown(path, []) |> should.equal(Ok([]))
   albedo_file.is_regular(path) |> should.be_false
 }
@@ -202,7 +203,7 @@ pub fn a_new_home_records_nothing_and_stays_unwritten_test() -> Nil {
 /// sidecars byte for byte as it found them: a read-write connection would
 /// checkpoint the log into the database and delete it on close.
 pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
-  let live = temporary_database()
+  let live = scratch.database()
   let assert Ok(writer) = sqlight.open(live)
   let assert Ok(_) =
     sqlight.exec(
@@ -210,16 +211,16 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
       writer,
     )
   // The files as a daemon killed now leaves them, the record only in the log.
-  let crashed = temporary_database()
-  let unindexed = temporary_database()
-  let unreadable = temporary_database()
+  let crashed = scratch.database()
+  let unindexed = scratch.database()
+  let unreadable = scratch.database()
   list.each(["", "-wal", "-shm"], fn(suffix) {
     let assert Ok(_) = copy(live <> suffix, crashed <> suffix)
     let assert Ok(_) = copy(live <> suffix, unindexed <> suffix)
     let assert Ok(_) = copy(live <> suffix, unreadable <> suffix)
   })
   let _ = albedo_sqlite.close(writer)
-  cleanup(live)
+  scratch.remove_database(live)
   let before = files(crashed)
   migration.unknown(crashed, []) |> should.equal(Ok(["from_the_future"]))
   files(crashed) |> should.equal(before)
@@ -231,7 +232,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   let assert Ok(_) =
     store.query(ledger, store.exec(_, "PRAGMA wal_checkpoint(TRUNCATE)"))
   store.close(ledger)
-  cleanup(crashed)
+  scratch.remove_database(crashed)
 
   // Without its index the log cannot be read unwritten: the check fails
   // rather than miss the record, and creates nothing.
@@ -239,14 +240,14 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   let before = files(unindexed)
   let assert Error(_) = migration.unknown(unindexed, [])
   files(unindexed) |> should.equal(before)
-  cleanup(unindexed)
+  scratch.remove_database(unindexed)
 
   // A log that is there but cannot be read may hold the only copy of the
   // record, so it is not taken for an absent one.
   let assert True = change_mode(unreadable <> "-wal", 0o000) == ok()
   let assert Error(_) = migration.unknown(unreadable, [])
   let assert True = change_mode(unreadable <> "-wal", 0o600) == ok()
-  cleanup(unreadable)
+  scratch.remove_database(unreadable)
 }
 
 /// Another program's last connection closes by checkpointing, deleting the
@@ -254,7 +255,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
 /// commits with no index. It waits for the close to finish and reads the
 /// record, rather than refusing the home as if a crash had left it so.
 pub fn a_check_that_meets_a_closing_log_waits_for_it_test() -> Nil {
-  let live = temporary_database()
+  let live = scratch.database()
   let assert Ok(writer) = sqlight.open(live)
   let assert Ok(_) =
     sqlight.exec(
@@ -263,22 +264,22 @@ pub fn a_check_that_meets_a_closing_log_waits_for_it_test() -> Nil {
     )
   // The files mid-close: everything checkpointed, the index already gone,
   // the log not yet.
-  let closing = temporary_database()
+  let closing = scratch.database()
   list.each(["", "-wal"], fn(suffix) {
     let assert Ok(_) = copy(live <> suffix, closing <> suffix)
   })
   let _ = albedo_sqlite.close(writer)
-  cleanup(live)
+  scratch.remove_database(live)
   let finish_close = fn() { albedo_file.delete(closing <> "-wal") }
   migration.read_waiting(closing, 3, finish_close)
   |> should.equal(Ok(["from_the_future"]))
-  cleanup(closing)
+  scratch.remove_database(closing)
 }
 
 /// A copy that fails leaves nothing under the backup's name, nor its
 /// partial, and records nothing: the home is copied again next time.
 pub fn a_failed_backup_leaves_nothing_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(db) = sqlight.open(path)
   let assert Ok(_) = migration.record(db, "already_run")
   let assert Ok(_) = albedo_sqlite.close(db)
@@ -297,7 +298,7 @@ pub fn a_failed_backup_leaves_nothing_test() -> Nil {
   mode(backup) |> should.equal(0o600)
   mode(path <> ".backups") |> should.equal(0o700)
   migration.unknown(path, []) |> should.equal(Ok(["already_run", "pending"]))
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn ok() -> Dynamic {
@@ -329,7 +330,7 @@ fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
 
 /// A cleanly stopped home has no log. Reading it creates none, nor an index.
 pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(writer) = sqlight.open(path)
   let assert Ok(_) =
     sqlight.exec(
@@ -343,7 +344,7 @@ pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {
   |> should.equal([True, False, False])
   migration.unknown(path, ["from_the_future"]) |> should.equal(Ok([]))
   files(path) |> should.equal(before)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// The database and its sidecars: whether each exists, and its bytes.
@@ -358,9 +359,3 @@ fn files(path: String) -> List(#(String, Bool, BitArray)) {
 
 @external(erlang, "file", "copy")
 fn copy(from: String, to: String) -> Result(Int, Dynamic)
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil

@@ -10,6 +10,7 @@
 //// own test root does not have.
 
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo_ext_paperclips/ledger.{type Status, type Topic, type Vent}
 import albedo_ext_paperclips/presentation
 import albedo_ext_paperclips/rpc
@@ -356,7 +357,7 @@ pub fn the_ledger_keeps_what_each_vent_and_decision_says_test() -> Nil {
     60,
     qcheck.generic_list(op_generator(), qcheck.bounded_int(1, 20)),
   )
-  let path = temporary_database()
+  let path = scratch.database()
   let #(opened, _) =
     list.fold(ops, #(open(path), Model(dict.new(), 1, [])), fn(state, op) {
       let #(opened, model) = step(state.0, path, state.1, op)
@@ -364,18 +365,12 @@ pub fn the_ledger_keeps_what_each_vent_and_decision_says_test() -> Nil {
       #(opened, model)
     })
   store.close(opened.db)
-  cleanup(path)
+  scratch.remove_database(path)
 }
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 /// A model cannot close a vent the user already resolved or dismissed.
 pub fn a_model_resolution_leaves_the_users_decision_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let opened = open(path)
   list.each([ledger.Resolved, ledger.Dismissed], fn(decided) {
     let assert Ok(vent) =
@@ -397,7 +392,7 @@ pub fn a_model_resolution_leaves_the_users_decision_test() -> Nil {
     |> should.equal(#(decided, "", None))
   })
   store.close(opened.db)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 fn call(
@@ -420,7 +415,7 @@ fn call(
 /// nothing in the ledger when it is refused; its resolve closes the vent
 /// with the note and the calling session.
 pub fn the_tool_refuses_a_bad_vent_and_resolves_with_a_note_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let opened = open(path)
   let vent = fn(topic, message) {
     call(opened, "paperclips.vent", [
@@ -447,5 +442,5 @@ pub fn the_tool_refuses_a_bad_vent_and_resolves_with_a_note_test() -> Nil {
   #(closed.status, closed.resolution, closed.resolved_by)
   |> should.equal(#(ledger.Resolved, "fixed the job state", Some("s1")))
   store.close(opened.db)
-  cleanup(path)
+  scratch.remove_database(path)
 }

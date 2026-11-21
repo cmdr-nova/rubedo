@@ -3,6 +3,7 @@ import albedo/history/conversation
 import albedo/runtime
 import albedo/storage/migrations/session_titles
 import albedo/storage/session_rows
+import albedo/support/scratch
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/session_info
@@ -13,12 +14,6 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight
-
-@external(erlang, "albedo_runtime_test_support", "temporary_database")
-fn temporary_database() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup")
-fn cleanup(path: String) -> Nil
 
 fn session(id: String) -> conversation.Info {
   session_info.Info(
@@ -37,7 +32,7 @@ fn session(id: String) -> conversation.Info {
 }
 
 pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -86,11 +81,11 @@ pub fn latest_user_title_survives_restart_and_legacy_migration_test() -> Nil {
   after.title |> should.equal("latest accepted 👩‍💻")
   after.last_assistant_at |> should.equal(None)
   runtime.stop(restarted)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn migration_recovers_placeholder_titles_and_activity_order_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -128,11 +123,11 @@ pub fn migration_recovers_placeholder_titles_and_activity_order_test() -> Nil {
   second.id |> should.equal("second")
   second.title |> should.equal("older prompt")
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -223,13 +218,13 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   conversation.load_entries(ledger, "timestamped") |> should.equal(Ok(entries))
   conversation.read_range(ledger, range) |> should.equal(Ok(page))
   runtime.stop(restarted)
-  cleanup(path)
+  scratch.remove_database(path)
 }
 
 /// A session a transfer is still importing reads back as `importing`, not as an
 /// interrupted turn.
 pub fn importing_stage_reads_back_as_importing_test() -> Nil {
-  let path = temporary_database()
+  let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
@@ -245,5 +240,5 @@ pub fn importing_stage_reads_back_as_importing_test() -> Nil {
     )
   session_info.stage_name(info.stage) |> should.equal("importing")
   runtime.stop(host)
-  cleanup(path)
+  scratch.remove_database(path)
 }

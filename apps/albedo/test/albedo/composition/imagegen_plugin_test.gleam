@@ -5,6 +5,7 @@
 import albedo/kernel/cell_status
 import albedo/runtime
 import albedo/session/session_fixture
+import albedo/support/scratch
 import albedo_ext_imagegen/extension as imagegen_extension
 import albedo_sdk/extension
 import albedo_sdk/imagegen
@@ -12,12 +13,6 @@ import gleam/erlang/process
 import gleam/io
 import gleam/option.{None, Some}
 import gleeunit/should
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
@@ -48,7 +43,7 @@ fn driver(
 fn fixture(
   drivers: List(extension.Extension),
 ) -> #(runtime.Runtime, runtime.Session, String) {
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let assert Ok(host) =
     runtime.start_with_extensions(":memory:", [
       imagegen_extension.extension(),
@@ -73,7 +68,7 @@ fn cell(host: runtime.Runtime, session: runtime.Session, code: String) -> Nil {
 
 fn close(host: runtime.Runtime, workspace: String) -> Nil {
   runtime.stop(host)
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
 
 pub fn another_driver_reuses_reference_resolution_metadata_and_publication_test() -> Nil {

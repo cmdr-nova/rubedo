@@ -12,6 +12,7 @@
 import albedo/composition/extensions
 import albedo/runtime
 import albedo/session/session_fixture
+import albedo/support/scratch
 import albedo_property
 import albedo_sdk/extension
 import albedo_sdk/tool
@@ -25,12 +26,6 @@ import gleam/option.{Some}
 import gleam/result
 import gleam/string
 import qcheck.{type Generator}
-
-@external(erlang, "albedo_runtime_test_support", "temporary_workspace")
-fn temporary_workspace() -> String
-
-@external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
-fn cleanup_workspace(path: String) -> Nil
 
 type Op {
   Prepare(session: Int)
@@ -127,7 +122,7 @@ pub fn owned_resources_follow_retained_compositions_test_() -> albedo_property.T
     25,
     qcheck.generic_list(op(), qcheck.bounded_int(2, 12)),
   )
-  let workspace = temporary_workspace()
+  let workspace = scratch.directory("runtime-workspace-")
   let notes = process.new_subject()
   let assert Ok(host) =
     runtime.start_with_config(
@@ -182,5 +177,5 @@ pub fn owned_resources_follow_retained_compositions_test_() -> albedo_property.T
   dict.each(resources, fn(_, resource) {
     assert await_down(resource)
   })
-  cleanup_workspace(workspace)
+  scratch.cleanup(workspace)
 }
