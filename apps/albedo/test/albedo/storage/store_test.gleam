@@ -5,9 +5,11 @@
 //// with queued runs and registrations, which HTTP cannot arrange.
 
 import albedo/storage/core_store
+import albedo_protect
 import albedo_sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/result
@@ -39,17 +41,112 @@ fn sys_suspend(pid: process.Pid) -> dynamic.Dynamic
 @external(erlang, "sys", "resume")
 fn sys_resume(pid: process.Pid) -> dynamic.Dynamic
 
-@external(erlang, "albedo_store_test_support", "trace_sends")
-fn trace_sends(pid: process.Pid) -> Nil
+/// Traces sends from `pid` to the calling test process, so a test can wait
+/// until messages are queued behind a suspended store writer.
+fn trace_sends(pid: process.Pid) -> Nil {
+  trace(pid, True, [Send])
+  Nil
+}
 
-@external(erlang, "albedo_store_test_support", "await_sends")
-fn await_sends(pid: process.Pid, to: process.Pid, count: Int) -> Nil
+/// Waits until `pid` has sent `count` messages to `to`, then stops tracing
+/// it. Trace messages about other processes or destinations are dropped.
+fn await_sends(pid: process.Pid, to: process.Pid, count: Int) -> Nil {
+  let sends =
+    process.new_selector()
+    |> process.select_record(atom.create("trace"), 4, fn(message) {
+      decode.run(message, decode.at([1], decode.dynamic))
+      == Ok(pid_dynamic(pid))
+      && decode.run(message, decode.at([4], decode.dynamic))
+      == Ok(pid_dynamic(to))
+    })
+  await_traced_sends(pid, sends, count)
+}
 
-@external(erlang, "albedo_store_test_support", "checkpoint_pid")
-fn checkpoint_pid(writer: process.Pid) -> process.Pid
+fn await_traced_sends(
+  pid: process.Pid,
+  sends: process.Selector(Bool),
+  count: Int,
+) -> Nil {
+  case count {
+    0 -> {
+      trace(pid, False, [Send])
+      Nil
+    }
+    _ ->
+      case process.selector_receive(sends, 30_000) {
+        Ok(True) -> await_traced_sends(pid, sends, count - 1)
+        Ok(False) -> await_traced_sends(pid, sends, count)
+        Error(Nil) -> {
+          trace(pid, False, [Send])
+          panic as "store test send not seen"
+        }
+      }
+  }
+}
 
-@external(erlang, "albedo_store_test_support", "with_store_cleanup")
-fn with_store_cleanup(writer: process.Pid, path: String, run: fn() -> a) -> a
+type TraceFlag {
+  Send
+}
+
+/// With no `{tracer, _}` flag, the calling process receives the messages.
+@external(erlang, "erlang", "trace")
+fn trace(pid: process.Pid, enable: Bool, flags: List(TraceFlag)) -> Int
+
+@external(erlang, "gleam_stdlib", "identity")
+fn pid_dynamic(pid: process.Pid) -> dynamic.Dynamic
+
+/// The checkpoint is the store writer's only monitored process that monitors
+/// nothing but the writer. Reader pools also monitor their readers.
+fn checkpoint_pid(writer: process.Pid) -> process.Pid {
+  let assert Monitors(monitors) = monitors_of(writer)
+  let candidates =
+    list.filter_map(monitors, fn(monitored) {
+      case monitored {
+        Process(pid) ->
+          case monitors_of(pid) {
+            Monitors([_]) -> Ok(pid)
+            Monitors(_) | Undefined -> Error(Nil)
+          }
+        Port(_) -> Error(Nil)
+      }
+    })
+  let assert [pid] = candidates as "store test checkpoint not found"
+  pid
+}
+
+/// What `erlang:process_info(Pid, monitors)` answers: each constructor
+/// encodes as the tuple or atom OTP returns, `{monitors, [{process, Pid}]}`
+/// or `undefined`.
+type MonitorsInfo {
+  Monitors(List(Monitored))
+  Undefined
+}
+
+type Monitored {
+  Process(process.Pid)
+  Port(dynamic.Dynamic)
+}
+
+fn monitors_of(pid: process.Pid) -> MonitorsInfo {
+  process_info(pid, atom.create("monitors"))
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: process.Pid, item: atom.Atom) -> MonitorsInfo
+
+/// This test unlinks the writer to observe its failure. Teardown must also
+/// stop it when the assertion that it died is the assertion that fails.
+fn with_store_cleanup(writer: process.Pid, path: String, run: fn() -> a) -> a {
+  use <- albedo_protect.finally(after: fn() {
+    let monitor = process.monitor(writer)
+    process.kill(writer)
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive_forever
+    cleanup(path)
+  })
+  run()
+}
 
 const schema =
   "CREATE TABLE samples(value INTEGER); INSERT INTO samples VALUES(1);"

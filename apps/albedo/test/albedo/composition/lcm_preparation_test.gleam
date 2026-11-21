@@ -12,17 +12,137 @@ import albedo_ext_lcm/memory
 import albedo_lcm as lcm
 import albedo_lcm/graph
 import albedo_model as types
+import albedo_protect
 import albedo_sdk/compaction
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleeunit/should
 
-@external(erlang, "albedo_lcm_preparation_test_support", "count_decodes")
-fn count_decodes(owner: process.Pid, run: fn() -> a) -> #(a, Int)
+/// `run`'s value and how many payload decodes the caller and the store
+/// `owner` ran meanwhile, counted by call tracing rather than production
+/// metrics.
+fn count_decodes(owner: process.Pid, run: fn() -> a) -> #(a, Int) {
+  let processes = list.unique([process.self(), owner])
+  let patterns = [
+    #(codec(), atom.create("unpack"), 2),
+    #(codec(), atom.create("unpack_fit"), 2),
+  ]
+  let started = process.new_subject()
+  let tracer =
+    process.spawn_unlinked(fn() {
+      let requests = process.new_subject()
+      process.send(started, requests)
+      collect(requests, 0, None)
+    })
+  let assert Ok(requests) = process.receive(started, 5000)
+  list.each(patterns, fn(pattern) { trace_pattern(pattern, True, [Local]) })
+  list.each(processes, fn(pid) { trace(pid, True, [Call, Tracer(tracer)]) })
+  use <- albedo_protect.finally(after: fn() {
+    list.each(processes, fn(pid) { trace(pid, False, [Call]) })
+    list.each(patterns, fn(pattern) { trace_pattern(pattern, False, [Local]) })
+    process.kill(tracer)
+  })
+  let value = run()
+  let reply = process.new_subject()
+  process.send(requests, #(reply, processes))
+  #(value, process.receive_forever(reply))
+}
+
+type Traced {
+  Decoded
+  CountRequested(reply: process.Subject(Int), processes: List(process.Pid))
+  Delivered(ref: Dynamic)
+  Ignored
+}
+
+/// The tracer drains its own delivery markers before answering. Call
+/// tracing stays enabled until the markers arrive, so queued events count.
+fn collect(
+  requests: process.Subject(#(process.Subject(Int), List(process.Pid))),
+  count: Int,
+  finish: Option(#(process.Subject(Int), List(Dynamic))),
+) -> Nil {
+  let traced =
+    process.new_selector()
+    |> process.select_map(requests, fn(request) {
+      CountRequested(request.0, request.1)
+    })
+    |> process.select_record(atom.create("trace"), 3, fn(message) {
+      case is_decode(message) {
+        True -> Decoded
+        False -> Ignored
+      }
+    })
+    |> process.select_record(atom.create("trace_delivered"), 2, fn(message) {
+      let assert Ok(ref) = decode.run(message, decode.at([2], decode.dynamic))
+      Delivered(ref)
+    })
+    |> process.select_other(fn(_) { Ignored })
+  case process.selector_receive_forever(traced), finish {
+    Decoded, _ -> collect(requests, count + 1, finish)
+    CountRequested(reply, processes), _ -> {
+      let refs = list.map(processes, trace_delivered)
+      collect(requests, count, Some(#(reply, refs)))
+    }
+    Delivered(ref), Some(#(reply, refs)) ->
+      case list.filter(refs, fn(pending) { pending != ref }) {
+        [] -> {
+          process.send(reply, count)
+          collect(requests, count, None)
+        }
+        pending -> collect(requests, count, Some(#(reply, pending)))
+      }
+    _, _ -> collect(requests, count, finish)
+  }
+}
+
+/// A `{trace, _, call, {transcript_codec, unpack | unpack_fit, [_, _]}}`.
+fn is_decode(message: Dynamic) -> Bool {
+  let call = {
+    use module <- decode.subfield([3, 0], atom.decoder())
+    use function <- decode.subfield([3, 1], atom.decoder())
+    use arguments <- decode.subfield([3, 2], decode.list(decode.dynamic))
+    decode.success(#(module, atom.to_string(function), list.length(arguments)))
+  }
+  case decode.run(message, call) {
+    Ok(#(module, "unpack", 2)) | Ok(#(module, "unpack_fit", 2)) ->
+      module == codec()
+    _ -> False
+  }
+}
+
+fn codec() -> atom.Atom {
+  atom.create("albedo_sdk@transcript_codec")
+}
+
+type PatternFlag {
+  Local
+}
+
+type TraceFlag {
+  Call
+  Tracer(process.Pid)
+}
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern(
+  function: #(atom.Atom, atom.Atom, Int),
+  enable: Bool,
+  flags: List(PatternFlag),
+) -> Int
+
+@external(erlang, "erlang", "trace")
+fn trace(pid: process.Pid, enable: Bool, flags: List(TraceFlag)) -> Int
+
+@external(erlang, "erlang", "trace_delivered")
+fn trace_delivered(pid: process.Pid) -> Dynamic
 
 pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> Nil {
   let installed = [
