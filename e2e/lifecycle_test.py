@@ -5,11 +5,8 @@ import json
 import os
 import pty
 import select
-import signal
 import socket
 import stat
-import subprocess
-import sys
 import termios
 import time
 import unittest
@@ -31,31 +28,6 @@ def runtime_limits(app):
         "io:put_chars(json:encode(Limits))"
     )
     return json.loads(Inspection(app).evaluate(expression, timeout=20))
-
-
-def gated_launcher(app):
-    """A pipe barrier signals the real launch attempt before letting it exec."""
-    original = app.env["ALBEDO_DAEMON"]
-    started, release = app.root / "launcher-started", app.root / "launcher-release"
-    os.mkfifo(started)
-    os.mkfifo(release)
-    attempts = app.root / "launcher-attempts"
-    wrapper = app.root / "gated-launcher"
-    wrapper.write_text(
-        f"#!{sys.executable}\n"
-        "import os\n"
-        f"with open({str(attempts)!r}, 'a') as attempts:\n"
-        "    attempts.write(str(os.getpid()) + '\\n')\n"
-        "    attempts.flush()\n"
-        f"with open({str(started)!r}, 'w') as ready:\n"
-        "    ready.write(str(os.getpid()) + '\\n')\n"
-        f"with open({str(release)!r}, 'rb', buffering=0) as gate:\n"
-        "    gate.read(1)\n"
-        f"os.execv({original!r}, [{original!r}])\n"
-    )
-    wrapper.chmod(0o700)
-    app.env["ALBEDO_DAEMON"] = str(wrapper)
-    return started, release, attempts
 
 
 class TerminalCommand:
@@ -176,134 +148,6 @@ class LifecycleTest(unittest.TestCase):
             with app.api("/server") as response:
                 self.assertEqual(response.status, 200)
                 self.assertEqual(json.load(response)["pid"], app.connection["pid"])
-
-    def test_cancelling_cli_startup_wait_leaves_the_started_daemon_owned(self):
-        captured = {}
-
-        def prepare(app):
-            started, release, attempts = gated_launcher(app)
-
-            def start(daemon):
-                command = daemon.start_cli(
-                    "daemon", stdout=subprocess.PIPE, stderr=subprocess.PIPE
-                )
-                with started.open() as ready:
-                    captured["child"] = int(ready.readline())
-                adopted = False
-                try:
-                    command.send_signal(signal.SIGINT)
-                    stdout, stderr = command.communicate(timeout=5)
-                    captured["cancelled"] = command.returncode
-                    captured["output"] = stdout + stderr
-                    with release.open("wb", buffering=0) as gate:
-                        gate.write(b"x")
-                    daemon.await_ready()
-                    adopted = True
-                finally:
-                    if not adopted:
-                        try:
-                            os.kill(captured["child"], signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                captured["attempts"] = attempts.read_text().splitlines()
-
-            app.daemon.boot_action = start
-
-        with Albedo(prepare=prepare) as app:
-            self.assertNotEqual(captured["cancelled"], 0, captured["output"])
-            self.assertEqual(app.connection["pid"], captured["child"])
-            self.assertEqual(len(captured["attempts"]), 1)
-            session = app.session()
-            app.prompt(session, "daemon survived waiter cancellation").close()
-            app.idle(session)
-            self.assertIn(
-                "ok",
-                [
-                    part["text"]
-                    for entry in app.history(session)["items"]
-                    for part in entry["content"]
-                    if part["kind"] == "text"
-                ],
-            )
-
-    def test_simultaneous_cli_starters_converge_on_one_real_execution(self):
-        captured = {}
-
-        def prepare(app):
-            started, release, attempts = gated_launcher(app)
-
-            def start(daemon):
-                first = daemon.start_cli(
-                    "daemon", stdout=subprocess.PIPE, stderr=subprocess.PIPE
-                )
-                second = daemon.start_cli(
-                    "daemon", stdout=subprocess.PIPE, stderr=subprocess.PIPE
-                )
-                with started.open() as ready:
-                    captured["owner"] = int(ready.readline())
-                adopted = False
-                try:
-                    with release.open("wb", buffering=0) as gate:
-                        gate.write(b"x")
-                    captured["outputs"] = [
-                        command.communicate(timeout=20) for command in (first, second)
-                    ]
-                    captured["codes"] = [first.returncode, second.returncode]
-                    daemon.await_ready()
-                    adopted = True
-                finally:
-                    if not adopted:
-                        try:
-                            os.kill(captured["owner"], signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                captured["attempts"] = attempts.read_text().splitlines()
-
-            app.daemon.boot_action = start
-
-        with Albedo(prepare=prepare) as app:
-            self.assertEqual(captured["codes"], [0, 0], captured["outputs"])
-            self.assertEqual(captured["attempts"], [str(app.connection["pid"])])
-            self.assertEqual(app.connection["pid"], captured["owner"])
-            self.assertEqual(app.api("/sessions").status, 200)
-
-    def test_compatible_other_build_is_kept_without_a_terminal_and_explicit_yes_restarts(
-        self,
-    ):
-        def prepare(app):
-            app.env["ALBEDO_BUILD"] = "independent-compatible-build"
-            app.daemon.boot_action = direct_start
-
-        with Albedo(prepare=prepare) as app:
-            previous = dict(app.connection)
-            self.assertEqual(previous["build"], "independent-compatible-build")
-            # The daemon records the content digest of the code it runs, so a
-            # client can prove a build difference without a label.
-            self.assertRegex(previous["digest"], r"^[0-9a-f]{64}$")
-            app.env.pop("ALBEDO_BUILD")
-            app.cli("daemon")
-            self.assertEqual(
-                json.loads((app.home / "daemon.json").read_text()), previous
-            )
-            terminal = TerminalCommand(app, "daemon")
-            terminal.prompt()
-            self.assertEqual(terminal.answer(""), 0)
-            self.assertEqual(
-                json.loads((app.home / "daemon.json").read_text()), previous
-            )
-            for cancel in ("\x03", "\x04"):
-                terminal = TerminalCommand(app, "daemon")
-                terminal.prompt()
-                self.assertNotEqual(terminal.answer(cancel), 0)
-                self.assertEqual(
-                    json.loads((app.home / "daemon.json").read_text()), previous
-                )
-            terminal = TerminalCommand(app, "daemon")
-            terminal.prompt()
-            self.assertEqual(terminal.answer("y"), 0)
-            app.daemon._refresh()
-            self.assertNotEqual(app.connection["pid"], previous["pid"])
-            self.assertNotEqual(app.connection["token"], previous["token"])
 
     def test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects(
         self,
@@ -449,15 +293,3 @@ class LifecycleTest(unittest.TestCase):
                 json.loads((app.home / "daemon.json").read_text())["pid"],
                 app.connection["pid"],
             )
-
-    def test_restart_confirmation_cannot_replace_a_newer_daemon(self):
-        with Albedo() as app:
-            terminal = TerminalCommand(app, "daemon")
-            terminal.prompt()
-            app.restart()
-            replacement = dict(app.connection)
-            self.assertNotEqual(terminal.answer("y"), 0)
-            self.assertEqual(
-                json.loads((app.home / "daemon.json").read_text()), replacement
-            )
-            self.assertEqual(app.api("/server").status, 200)

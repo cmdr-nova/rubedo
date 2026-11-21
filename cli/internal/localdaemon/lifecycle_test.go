@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,6 +232,45 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 			// a busy CI cgroup a bare <-ctx.Done() wakes up to 160 ms late.
 			if time.Since(started) >= discoveryProbeTimeout {
 				t.Fatal("discovery or launcher wait ignored caller deadline")
+			}
+		})
+	}
+}
+
+// An approved restart stops only the daemon the person approved. One that
+// replaced it since, under any changed field of its record, is refused as a
+// changed target and asked for nothing, and no replacement is started.
+func TestUpgradeRefusesADaemonOtherThanTheApprovedOne(t *testing.T) {
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			asked.Add(1)
+		}
+		_, _ = fmt.Fprint(w, readyServer)
+	}))
+	defer server.Close()
+	home := startupHelper(t, "stall")
+	current := daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Pid: os.Getpid(), Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build", Digest: "verified-digest", InstanceID: "instance-a"}
+	writeDiscovery(t, home, current)
+	for name, change := range map[string]func(*daemon.ConnectionSnapshot){
+		"pid":      func(s *daemon.ConnectionSnapshot) { s.Pid++ },
+		"token":    func(s *daemon.ConnectionSnapshot) { s.Token = "older" },
+		"port":     func(s *daemon.ConnectionSnapshot) { s.Port++ },
+		"instance": func(s *daemon.ConnectionSnapshot) { s.InstanceID = "instance-old" },
+		"digest":   func(s *daemon.ConnectionSnapshot) { s.Digest = "older-digest" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			approved := current
+			change(&approved)
+			_, err := Upgrade(t.Context(), LocalOptions{HomeDir: home}, approved)
+			if failure, ok := errors.AsType[*LocalError](err); !ok || failure.Kind != TargetChanged {
+				t.Fatalf("a changed daemon was not refused as a changed target: %v", err)
+			}
+			if n := asked.Load(); n != 0 {
+				t.Fatalf("the unapproved daemon was asked %d mutating requests", n)
+			}
+			if _, err := os.Stat(filepath.Join(home, "helper.pid")); err == nil {
+				t.Fatal("a replacement daemon was started")
 			}
 		})
 	}

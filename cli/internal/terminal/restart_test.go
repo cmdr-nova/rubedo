@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -63,4 +64,55 @@ func (s *promptSignal) Write(data []byte) (int, error) {
 		s.once.Do(func() { close(s.ready) })
 	}
 	return len(data), nil
+}
+
+// What the restart prompt decides from each answer (docs/daemon-lifecycle.md,
+// "Connection flow"): no terminal keeps the daemon without asking; an empty
+// or other answer keeps it; y or yes restarts it; ^C, ^D and Esc cancel the
+// command. The real prompt's yes is the upgrade journey's in e2e.
+func TestRestartConfirmationDecidesFromTheAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		capable  bool
+		input    string
+		restart  bool
+		canceled bool
+	}{
+		{name: "no terminal", input: "y\r"},
+		{name: "empty", capable: true, input: "\r"},
+		{name: "no", capable: true, input: "n\r"},
+		{name: "other", capable: true, input: "maybe\r"},
+		{name: "y", capable: true, input: "y\r", restart: true},
+		{name: "YES", capable: true, input: "YES\r", restart: true},
+		{name: "edited to y", capable: true, input: "n\x7fy\r", restart: true},
+		{name: "ctrl+c", capable: true, input: "y\x03", canceled: true},
+		{name: "ctrl+d", capable: true, input: "\x04", canceled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			go func() {
+				_, _ = writer.Write([]byte(tc.input))
+			}()
+			defer writer.Close()
+			service := Service{In: input, Out: io.Discard, Capable: tc.capable}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			restart, err := service.ConfirmRestart(ctx, daemon.ConnectionSnapshot{Pid: 42}, daemon.BuildIdentity{Digest: "a"})
+			// A cancellation is an error, which its caller reads before the
+			// answer typed so far.
+			if tc.canceled {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("answer %q was not a cancellation: %v", tc.input, err)
+				}
+				return
+			}
+			if restart != tc.restart || err != nil {
+				t.Fatalf("answer %q: restart=%v err=%v", tc.input, restart, err)
+			}
+		})
+	}
 }

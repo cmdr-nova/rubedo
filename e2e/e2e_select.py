@@ -24,7 +24,7 @@ SMOKE = [
     "daemon_test.py:DaemonTest.test_history_pages_recover_older_turns_once",
     "python_test.py:PythonToolsTests.test_results_reach_the_model_as_a_json_line_then_the_output",
     "agents_test.py:AgentsTests.test_reply_and_external_id_mail",
-    "lifecycle_test.py:LifecycleTest.test_restart_confirmation_cannot_replace_a_newer_daemon",
+    "lifecycle_test.py:LifecycleTest.test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects",
     # Every extension's instructions and every plugin module meet here.
     "api_docs_test.py:ApiDocsTest.test_every_public_call_is_named_for_the_model",
 ]

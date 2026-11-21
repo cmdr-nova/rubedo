@@ -40,33 +40,45 @@ func TestStartupHelperProcess(t *testing.T) {
 	if strings.HasPrefix(mode, "reused-port") {
 		serveOnRecordedPort(home, mode)
 	}
+	if mode == "gated" && gatedStartup != nil {
+		gatedStartup(home)
+	}
 	if mode == "progress" {
 		for range 5 {
 			fmt.Println("startup: controlled progress")
 			time.Sleep(startupDelay(time.Second))
 		}
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			panic(err)
-		}
-		snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
-		if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
-			panic(err)
-		}
-		if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
-			panic(err)
-		}
-		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer token" {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			_, _ = fmt.Fprint(w, readyServer)
-		}))
+		publishAndServe(home)
 	}
 	for {
 		time.Sleep(time.Second)
 	}
+}
+
+// gatedStartup is the "gated" helper, where the platform can hold the home
+// lock a daemon holds.
+var gatedStartup func(home string)
+
+// publishAndServe publishes a ready daemon's record and serves its /server.
+func publishAndServe(home string) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
+	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
+		panic(err)
+	}
+	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil {
+		panic(err)
+	}
+	_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = fmt.Fprint(w, readyServer)
+	}))
 }
 
 // exitWithOwner ends the helper once the test process that started it is

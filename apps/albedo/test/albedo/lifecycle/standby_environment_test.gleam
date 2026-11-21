@@ -10,6 +10,7 @@
 import albedo/lifecycle/standby
 import albedo_property
 import gleam/dict.{type Dict}
+import gleam/dynamic
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -143,5 +144,32 @@ pub fn a_handover_runs_what_a_cold_launch_would_or_refuses_test() -> Nil {
     }
     assert standby.merge(given, current, launched) == want
       as string.inspect(variables)
+  })
+}
+
+/// A standby serves only the build it was started from: a handover asking
+/// for any other digest is refused as another build before its environment
+/// is read, even one that shares the 16-character prefix the CLI files
+/// standby records under. Its own digest is never refused as another build.
+pub fn a_standby_refuses_any_other_build_test() -> Nil {
+  let own = "0123456789abcdef" <> string.repeat("a", 48)
+  let digest =
+    qcheck.from_generators(qcheck.return(own), [
+      qcheck.return("0123456789abcdef" <> string.repeat("b", 48)),
+      qcheck.return(string.drop_end(own, 1)),
+      qcheck.return(own <> "0"),
+      qcheck.return(string.uppercase(own)),
+      qcheck.return(""),
+    ])
+  albedo_property.run(50, digest, fn(asked) {
+    let request =
+      dynamic.properties([
+        #(dynamic.string("digest"), dynamic.string(asked)),
+        #(dynamic.string("max_fds"), dynamic.int(-1)),
+        #(dynamic.string("env"), dynamic.properties([])),
+        #(dynamic.string("cwd"), dynamic.string("/")),
+      ])
+    let answer = standby.environment(request, own, [], dynamic.properties([]))
+    assert { answer == Error("build differs") } == { asked != own } as asked
   })
 }

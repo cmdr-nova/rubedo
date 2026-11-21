@@ -1,9 +1,12 @@
 """A daemon booted through a standby VM is the daemon a cold boot gives.
 
 Catches a handover that changes the daemon (its home, storage or log), a CLI
-that takes a standby it must not (another build, a refusing or dead one, one
-another CLI already took) and a standby that outlives the process that
-started it. Only the real CLI, standby and daemon together show these.
+that takes a standby it must not (a refusing or dead one, one another CLI
+already took) and a standby that outlives the process that started it. Only
+the real CLI, standby and daemon together show these. A standby of another
+build is refused on both sides by tier-1 tests: the CLI's record selection in
+cli/internal/localdaemon/homelock_unix_test.go and the standby's digest check
+in apps/albedo/test/albedo/lifecycle/standby_environment_test.gleam.
 """
 
 import json
@@ -53,9 +56,9 @@ class Standbys:
                 pass
         return records
 
-    def ready(self, digest=None, other_than=()):
+    def ready(self, other_than=()):
         """The live standby of a build once its socket is up."""
-        digest = digest or snapshot_digest()
+        digest = snapshot_digest()
         found = {}
 
         def listening():
@@ -165,18 +168,6 @@ class StandbyTests(unittest.TestCase):
             pid(missing), {record["pid"] for record in self.standbys.records()}
         )
 
-    def test_a_standby_of_another_build_is_never_used(self):
-        launcher, other = other_build(Path(tempfile.mkdtemp(prefix="build-")))
-        self.addCleanup(shutil.rmtree, launcher.parent, True)
-        first = self.standbys.daemon("other-build", ALBEDO_DAEMON=str(launcher))
-        first.boot()
-        foreign = self.standbys.ready(digest=other)
-        current = self.standbys.daemon("current")
-        current.boot()
-        self.assertNotEqual(pid(current), foreign["pid"])
-        self.assertTrue(alive(foreign["pid"]))
-        self.assertTrue(os.path.exists(foreign["socket"]))
-
     def test_a_standby_ends_with_the_process_that_started_it(self):
         parent = subprocess.Popen(["sleep", "120"])
         self.addCleanup(parent.kill)
@@ -193,29 +184,6 @@ class StandbyTests(unittest.TestCase):
             5,
             "the standby left files behind",
         )
-
-
-def other_build(out):
-    """The test snapshot under another sealed digest: the same code, which the
-    CLI and its standby must treat as a different build."""
-    source = snapshot()
-    for package in source.iterdir():
-        if package.is_dir() and package.name != "albedo":
-            (out / package.name).symlink_to(package)
-    albedo = out / "albedo"
-    albedo.mkdir()
-    for entry in ("ebin", "priv"):
-        (albedo / entry).symlink_to((source / "albedo" / entry).resolve())
-    digest = "f" * 64
-    (albedo / ".build-digest-v2").write_text(digest + "\n")
-    launcher = out / "albedo-daemon"
-    launcher.write_text(
-        "#!/bin/sh\n"
-        f"exec {harness.ROOT}/apps/albedo/priv/bin/albedo-daemon erl -pa {out}/*/ebin "
-        "-eval 'albedo@@main:run(albedo)' -noshell -extra \"$@\"\n"
-    )
-    launcher.chmod(0o755)
-    return launcher, digest
 
 
 if __name__ == "__main__":

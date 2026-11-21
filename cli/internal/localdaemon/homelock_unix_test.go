@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -191,5 +192,37 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(home, "replacement-started")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("canceled upgrade launched a replacement: %v", err)
+	}
+}
+
+// A launch hands over only to a standby of its own build that still runs.
+// Records are filed by the digest's first 16 characters, so another build
+// sharing that prefix must be told apart by the full digest.
+func TestALaunchPicksOnlyALiveStandbyOfItsOwnBuild(t *testing.T) {
+	own := "0123456789abcdef" + strings.Repeat("a", 48)
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		record string
+		want   bool
+	}{
+		{"own build, running", fmt.Sprintf(`{"pid":%d,"digest":%q}`, os.Getpid(), own), true},
+		{"another build under the same prefix", fmt.Sprintf(`{"pid":%d,"digest":%q}`, os.Getpid(), "0123456789abcdef"+strings.Repeat("b", 48)), false},
+		{"own build, gone", fmt.Sprintf(`{"pid":%d,"digest":%q}`, dead.Process.Pid, own), false},
+		{"no pid", fmt.Sprintf(`{"digest":%q}`, own), false},
+		{"unreadable", `{`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.WriteFile(filepath.Join(base, own[:16]+".json"), []byte(tc.record), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, alive := liveStandby(base, own); alive != tc.want {
+				t.Fatalf("record %s: picked %v, want %v", tc.record, alive, tc.want)
+			}
+		})
 	}
 }
