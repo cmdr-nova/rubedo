@@ -257,6 +257,23 @@ fn evict_oldest(
   }
 }
 
+/// Asks the owner to sweep now, for this package's tests.
+@internal
+pub fn sweep_now() -> Nil {
+  process.send(owner(), Sweep)
+}
+
+/// Whether the owner holds any entry of `namespace`, answered after every
+/// message sent to it before, for this package's tests.
+@internal
+pub fn holds(namespace: String) -> Bool {
+  let assert Ok(pid) = process.named(owner_name())
+  dict.has_key(get_state(pid).namespaces, namespace)
+}
+
+@external(erlang, "sys", "get_state")
+fn get_state(owner: process.Pid) -> State
+
 /// The fixed name `albedo_process_memo`, so every caller finds one owner.
 fn owner_name() -> process.Name(Message) {
   binary_to_atom("albedo_process_memo")

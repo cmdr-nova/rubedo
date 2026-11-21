@@ -2,7 +2,11 @@
 //// acknowledgments that the external E2E API cannot arrange.
 
 import albedo_process/actor_call
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
+import gleam/list
 import gleam/otp/actor
 import gleeunit/should
 
@@ -107,11 +111,43 @@ pub fn a_late_reply_cannot_accumulate_after_a_timeout_test() -> Nil {
   mailbox_size() |> should.equal(before)
 }
 
-@external(erlang, "albedo_process_test_ffi", "mailbox_size")
-fn mailbox_size() -> Int
+fn mailbox_size() -> Int {
+  let assert Ok(size) =
+    decode.run(
+      process_info(process.self(), atom.create("message_queue_len")),
+      decode.at([1], decode.int),
+    )
+  size
+}
 
-@external(erlang, "albedo_process_test_ffi", "monitor_state")
-fn monitor_state() -> #(Int, Int)
+/// The monitors this process holds, and the DOWN messages in its mailbox.
+fn monitor_state() -> #(Int, Int) {
+  let assert Ok(monitors) =
+    decode.run(
+      process_info(process.self(), atom.create("monitors")),
+      decode.at([1], decode.list(decode.dynamic)),
+    )
+  let assert Ok(messages) =
+    decode.run(
+      process_info(process.self(), atom.create("messages")),
+      decode.at([1], decode.list(decode.dynamic)),
+    )
+  let down = atom.to_dynamic(atom.create("DOWN"))
+  let kind = atom.to_dynamic(atom.create("process"))
+  let downs =
+    list.count(messages, fn(message) {
+      decode.run(message, {
+        use tag <- decode.field(0, decode.dynamic)
+        use of <- decode.field(2, decode.dynamic)
+        decode.success(tag == down && of == kind)
+      })
+      == Ok(True)
+    })
+  #(list.length(monitors), downs)
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: process.Pid, item: atom.Atom) -> Dynamic
 
 pub fn waiting_for_a_definite_reply_cleans_up_on_reply_and_death_test() -> Nil {
   let before = monitor_state()

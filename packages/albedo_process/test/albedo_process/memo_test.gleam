@@ -72,8 +72,11 @@ pub fn sweep_reclaims_keys_never_read_test() -> Nil {
   assert memo.get(values, "replaced") == Ok(2)
 }
 
-@external(erlang, "albedo_process_test_ffi", "memo_swept")
-fn swept(namespace: String) -> Bool
+/// Whether a sweep now drops every entry of `namespace`.
+fn swept(namespace: String) -> Bool {
+  memo.sweep_now()
+  !memo.holds(namespace)
+}
 
 pub fn capacity_evicts_the_oldest_write_test() -> Nil {
   let values = memo.new("memo_test/capacity", decode.int)
@@ -87,5 +90,18 @@ pub fn capacity_evicts_the_oldest_write_test() -> Nil {
   assert memo.get(values, "1024") == Ok(1024)
 }
 
-@external(erlang, "albedo_process_test_ffi", "memo_reclaimed")
-fn reclaimed(namespace: String) -> Bool
+/// Whether the owner's own sweeps drop `namespace` within 10 seconds.
+fn reclaimed(namespace: String) -> Bool {
+  reclaimed_by(namespace, 1000)
+}
+
+fn reclaimed_by(namespace: String, polls: Int) -> Bool {
+  case memo.holds(namespace), polls {
+    False, _ -> True
+    True, 0 -> False
+    True, _ -> {
+      process.sleep(10)
+      reclaimed_by(namespace, polls - 1)
+    }
+  }
+}
