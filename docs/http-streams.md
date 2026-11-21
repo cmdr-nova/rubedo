@@ -175,6 +175,14 @@ Argument parsing occurs once per provider fragment, before subscriber delivery.
 Full tool arguments and results remain durable. Capability `tool_progress: 1` is
 required. There is no legacy client reconstruction.
 
+A completed call's `tool` event carries its arguments and result inline when the
+arguments are at most 64 KiB and the encoded arguments, result, and trace fit in
+64 KiB plus the trace's file snapshots, counted up to 256 KiB. ACP edits thus
+arrive with their snapshots instead of forcing a history fetch. Otherwise the
+event sets `arguments`, `result`, and `trace` to null and `content_complete` to
+false, and its `reference` names where to read the call from history. See
+[`events.gleam`](../apps/albedo/src/albedo/observation/events.gleam).
+
 ## Collection watch and overload
 
 [`http_events.gleam`](../apps/albedo/src/albedo/http/http_events.gleam)
