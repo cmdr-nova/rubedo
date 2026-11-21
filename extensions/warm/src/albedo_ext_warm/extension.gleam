@@ -142,8 +142,12 @@ pub fn step(env: Env, warmer: Warmer, message: Message) -> Warmer {
         _, _ -> warmer
       }
     Observed(_, extension.TurnEnded(cancelled: True)) -> warmer
+    // Whether work still waits is asked when the ping would go out, as
+    // after a restore: a job the turn started reports its start once its
+    // process has spawned, which can be after the cell's result ended the
+    // turn.
     Observed(_, extension.TurnEnded(cancelled: False)) -> {
-      case due(env, warmer) {
+      case planned(env, warmer) {
         Some(#(_, call, plan)) ->
           schedule(env, warmer, plan, call.started_ms, call.finished_ms)
         None -> Nil
@@ -161,27 +165,38 @@ pub fn step(env: Env, warmer: Warmer, message: Message) -> Warmer {
   }
 }
 
-/// The call to repeat and its plan, when another ping is due: work that will
-/// wake the session still runs, the cache table gives a clock to beat, and
-/// pings remain in budget. Settings are re-read each time, so an edit to
-/// extensions.json takes effect without a restart.
-fn due(
+/// The call to repeat and its plan, while the stretch can still ping: the
+/// cache table gives a clock to beat, and pings remain in budget. Settings
+/// are re-read each time, so an edit to extensions.json takes effect without
+/// a restart.
+fn planned(
   env: Env,
   warmer: Warmer,
 ) -> Option(#(extension.Session, extension.SentCall, Plan)) {
   case warmer.sent {
     None -> None
-    // The plan is local arithmetic; asking whether work is still running
-    // costs the session a kernel observation, so it is asked last.
     Some(#(handle, call)) ->
       case env.plan(call) {
-        Some(plan) if warmer.pings < plan.cap ->
-          case wanted(handle) {
-            True -> Some(#(handle, call, plan))
-            False -> None
-          }
+        Some(plan) if warmer.pings < plan.cap -> Some(#(handle, call, plan))
         _ -> None
       }
+  }
+}
+
+/// `planned`, when a ping is due now: work that will wake the session still
+/// runs. The plan is local arithmetic; asking whether work is still running
+/// costs the session a kernel observation, so it is asked last.
+fn due(
+  env: Env,
+  warmer: Warmer,
+) -> Option(#(extension.Session, extension.SentCall, Plan)) {
+  case planned(env, warmer) {
+    Some(#(handle, _, _)) as due ->
+      case wanted(handle) {
+        True -> due
+        False -> None
+      }
+    None -> None
   }
 }
 

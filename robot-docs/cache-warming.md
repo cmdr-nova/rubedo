@@ -31,9 +31,13 @@ layer precedence.
 ## Scheduling and stopping
 
 A successful `CallSent` replaces the stored call and resets the ping count. An
-uncancelled `TurnEnded` schedules a ping if the plan and awaited work permit it.
-`Stirred` invalidates older scheduled ticks, and `Compacted` clears the call. A
-restored call can schedule a ping when the worker has no call already.
+uncancelled `TurnEnded` schedules a ping if the plan permits it. `Stirred`
+invalidates older scheduled ticks, and `Compacted` clears the call. A restored
+call can schedule a ping when the worker has no call already. In both cases the
+warmer asks whether awaited work is running when the ping is due, not when it
+schedules the ping. A job reports its start once its process has spawned, which
+can be after the cell's result ended the turn, so the turn's end can read as
+waiting on nothing.
 [`step` and `due`](../extensions/warm/src/albedo_ext_warm/extension.gleam)
 implement these transitions.
 
