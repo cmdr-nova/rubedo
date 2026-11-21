@@ -1,22 +1,30 @@
-//// Real loopback HTTP tests for the binary ConverseStream pump. The fixture
-//// owns a random port and records closure; reducers publish tools only at EOF.
+//// The binary ConverseStream pump over real loopback HTTP. A disposable
+//// fixture on a random port sends AWS event-stream frames and records when
+//// the connection closes. The defects: frames lost or misread across HTTP
+//// chunk boundaries; a turn, and so its tool calls, published before clean
+//// EOF, after a cancellation, an AWS exception, a broken frame or a cut
+//// response; a connection that stays pooled after any of those; a deadline
+//// a slow peer can stretch; and a size limit applied after buffering. Socket
+//// timing and pooling exist only over a real connection, so the reducer's
+//// own properties (converse_stream_test) cannot see these.
 
 import albedo_anthropic/refusal
 import albedo_clock
+import albedo_ext_bedrock/converse_events.{type Reply}
 import albedo_ext_bedrock/converse_http
 import albedo_ext_bedrock/converse_stream
 import albedo_model as types
-import albedo_model_stream.{type Reducer}
+import albedo_model_stream
 import albedo_openai
+import albedo_property
 import gleam/bit_array
-import gleam/dynamic/decode
-import gleam/json
+import gleam/int
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree
-import gleeunit/should
+import qcheck
 
 type Fixture
 
@@ -54,684 +62,412 @@ fn events() -> List(types.Event)
 @external(erlang, "albedo_bedrock_converse_http_fixture", "clear_events")
 fn clear_events() -> Nil
 
-const content_type = "application/vnd.amazon.eventstream"
+@external(erlang, "albedo_bedrock_converse_http_fixture", "hex_size")
+fn hex_size(bytes: BitArray) -> String
 
-fn event(name: String, payload: String) -> BitArray {
-  frame(
-    [#(":message-type", "event"), #(":event-type", name)],
-    bit_array.from_string(payload),
-  )
-}
+@external(erlang, "albedo_bedrock_converse_http_fixture", "string_size")
+fn string_size(text: String) -> String
 
-fn request(fixture: Fixture) -> albedo_openai.Exchange {
-  albedo_openai.Exchange(
-    url(fixture),
-    [],
-    string_tree.new(),
-    2000,
-    None,
-    8 * 1024 * 1024,
-    True,
-    refusal: refusal.http,
-  )
-}
+@external(erlang, "albedo_bedrock_converse_http_fixture", "raise_callback")
+fn raise_callback() -> types.Control
 
-fn keep(event: types.Event) -> types.Control {
-  record(event)
-  types.Continue
-}
-
-fn turn() -> types.Turn {
-  types.Turn(
-    None,
-    [],
-    [types.ToolCall("call", "tool", "{}")],
-    Some(usage()),
-    types.ToolCalls,
-    None,
-    [],
-  )
-}
-
-fn usage() -> types.Usage {
-  types.Usage(3, 2, None, None, None, None, None)
-}
-
-/// A small reducer isolates the pump contract from the Converse state machine.
-/// It recognizes only outer-key envelopes and refuses finalization without
-/// the stop and usage metadata events, like the actual Converse reducer.
-fn reducer() -> Reducer {
-  albedo_model_stream.wrap(#(False, False), reduce, fn(state) {
-    case state {
-      #(True, True) -> Ok(turn())
-      _ -> Error(types.UnexpectedEnd)
-    }
-  })
-}
-
-fn reduce(
-  state: #(Bool, Bool),
-  payload: String,
-) -> Result(
-  #(#(Bool, Bool), List(types.Event), Option(types.Turn)),
-  types.Error,
-) {
-  use value <- result.try(
-    json.parse(payload, decode.dynamic)
-    |> result.replace_error(types.InvalidEvent("invalid wrapped JSON")),
-  )
-  let name = case
-    decode.run(value, decode.field("text", decode.dynamic, decode.success))
-  {
-    Ok(_) -> "text"
-    Error(_) ->
-      case
-        decode.run(
-          value,
-          decode.field("thinking", decode.dynamic, decode.success),
-        )
-      {
-        Ok(_) -> "thinking"
-        Error(_) ->
-          case
-            decode.run(
-              value,
-              decode.field("messageStop", decode.dynamic, decode.success),
-            )
-          {
-            Ok(_) -> "stop"
-            Error(_) ->
-              case
-                decode.run(
-                  value,
-                  decode.field("metadata", decode.dynamic, decode.success),
-                )
-              {
-                Ok(_) -> "metadata"
-                Error(_) -> "unknown"
-              }
-          }
-      }
-  }
-  case name {
-    "text" -> Ok(#(state, [types.TextDelta(0, 0, "hello")], None))
-    "thinking" -> Ok(#(state, [types.ThinkingDelta("thought")], None))
-    "stop" -> Ok(#(#(True, state.1), [], None))
-    "metadata" ->
-      Ok(#(
-        #(state.0, True),
-        [
-          types.Metered(usage(), Some(5)),
-          types.Served(Some("version"), Some("trace")),
-        ],
-        None,
-      ))
-    _ -> Error(types.InvalidEvent("unknown test event"))
-  }
-}
-
-fn complete() -> BitArray {
-  bit_array.concat([
-    event("text", "{}"),
-    event("messageStop", "{}"),
-    event("metadata", "{}"),
-  ])
-}
-
-pub fn fragmented_binary_frames_deliver_callbacks_and_finish_only_at_eof_test() -> Nil {
-  clear_events()
-  let bytes = complete()
-  let assert Ok(prefix) = bit_array.slice(bytes, 0, 7)
-  let assert Ok(rest) =
-    bit_array.slice(bytes, 7, bit_array.byte_size(bytes) - 7)
-  let fixture =
-    start(200, "Application/Vnd.Amazon.Eventstream; charset=utf-8", [
-      Headers,
-      Send(prefix),
-      Delay(10),
-      Send(rest),
-      Finish,
-    ])
-  converse_http.exchange(request(fixture), reducer(), keep)
-  |> should.equal(Ok(turn()))
-  events()
-  |> should.equal([
-    types.Responded(200),
-    types.TextDelta(0, 0, "hello"),
-    types.Metered(usage(), Some(5)),
-    types.Served(Some("version"), Some("trace")),
-  ])
-  stop(fixture)
-}
-
-pub fn binary_content_type_is_required_even_if_sse_requirement_is_disabled_test() -> Nil {
-  let fixture = start(200, "text/event-stream", [Headers])
-  let exchange =
-    albedo_openai.Exchange(..request(fixture), require_event_stream: False)
-  let assert Error(types.InvalidEvent(reason)) =
-    converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  string.contains(reason, "application/vnd.amazon.eventstream")
-  |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn non_success_json_errors_are_bounded_and_close_test() -> Nil {
-  let fixture =
-    start(429, "application/json", [
-      Headers,
-      Send(bit_array.from_string(string.repeat("x", 100_000))),
-    ])
-  let assert Error(types.Refused(_, Some(429), body)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  string.byte_size(body) |> should.equal(65_536)
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn aws_exceptions_and_error_messages_reach_existing_retry_types_test() -> Nil {
-  use #(kind, name_header, name, reason) <- list.each([
-    #(
-      "exception",
-      ":exception-type",
-      "throttlingException",
-      types.RateLimited(types.RateLimit(None, None, None)),
-    ),
-    #("exception", ":exception-type", "internalServerException", types.Failed),
-    #(
-      "exception",
-      ":exception-type",
-      "modelTimeoutException",
-      types.Unavailable,
-    ),
-    #(
-      "exception",
-      ":exception-type",
-      "serviceUnavailableException",
-      types.Unavailable,
-    ),
-    #("exception", ":exception-type", "validationException", types.Rejected),
-    #("error", ":error-code", "InternalFailure", types.Failed),
-  ])
-  let bytes =
-    frame([#(":message-type", kind), #(name_header, name)], <<
-      "{\"message\":\"failure\"}",
-    >>)
-  let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.Refused(actual, None, body)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  actual |> should.equal(reason)
-  string.contains(body, name) |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn unknown_exceptions_are_not_ignored_after_completed_messages_test() -> Nil {
-  let failure =
-    frame(
-      [#(":message-type", "exception"), #(":exception-type", "newFailure")],
-      <<"{}">>,
-    )
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(complete()),
-      Delay(10),
-      Send(failure),
-      Finish,
-    ])
-  let assert Error(types.Refused(types.Failed, None, body)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  string.contains(body, "newFailure") |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn cancellation_at_headers_closes_owned_connection_test() -> Nil {
-  let fixture = start(200, content_type, [Headers])
-  converse_http.exchange(request(fixture), reducer(), fn(_) { types.Stop })
-  |> should.equal(Error(types.Cancelled))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn cancellation_at_delta_closes_partial_response_test() -> Nil {
-  let fixture = start(200, content_type, [Headers, Send(event("text", "{}"))])
-  converse_http.exchange(request(fixture), reducer(), fn(e) {
-    case e {
-      types.TextDelta(..) -> types.Stop
-      _ -> types.Continue
-    }
-  })
-  |> should.equal(Error(types.Cancelled))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn cancellation_at_metadata_cannot_publish_tool_proposals_test() -> Nil {
-  let fixture = start(200, content_type, [Headers, Send(complete()), Finish])
-  converse_http.exchange(request(fixture), reducer(), fn(e) {
-    case e {
-      types.Metered(..) -> types.Stop
-      _ -> types.Continue
-    }
-  })
-  |> should.equal(Error(types.Cancelled))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn incomplete_frames_after_metadata_cannot_publish_tool_proposals_test() -> Nil {
-  let bytes = bit_array.append(complete(), <<1, 2, 3>>)
-  let fixture = start(200, content_type, [Headers, Send(bytes), Finish])
-  let assert Error(types.InvalidEvent(reason)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  string.contains(reason, "inside a frame") |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn message_stop_without_metadata_is_not_a_completed_turn_test() -> Nil {
-  let fixture =
-    start(200, content_type, [Headers, Send(event("messageStop", "{}")), Finish])
-  converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.UnexpectedEnd))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn http_disconnect_before_terminator_cannot_publish_tool_proposals_test() -> Nil {
-  let fixture =
-    start(200, content_type, [Headers, Send(complete()), Disconnect])
-  let assert Error(types.ConnectionError(_)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  stop(fixture)
-}
-
-pub fn first_event_budget_covers_an_incomplete_first_frame_test() -> Nil {
-  let bytes = event("text", "{}")
-  let assert Ok(prefix) = bit_array.slice(bytes, 0, 11)
-  let fixture = start(200, content_type, [Headers, Send(prefix)])
-  let exchange =
-    albedo_openai.Exchange(
-      ..request(fixture),
-      first_event_timeout_ms: Some(200),
-    )
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 200)))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn awaiting_headers_keeps_its_timeout_phase_test() -> Nil {
-  let fixture = start(200, content_type, [])
-  let exchange =
-    albedo_openai.Exchange(
-      ..request(fixture),
-      first_event_timeout_ms: Some(200),
-    )
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 200)))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn a_streaming_pause_is_not_the_first_event_timeout_test() -> Nil {
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(event("text", "{}")),
-      Delay(250),
-      Send(
-        bit_array.concat([event("messageStop", "{}"), event("metadata", "{}")]),
-      ),
-      Finish,
-    ])
-  let exchange =
-    albedo_openai.Exchange(
-      ..request(fixture),
-      first_event_timeout_ms: Some(200),
-    )
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  stop(fixture)
-}
-
-pub fn thinking_delta_sets_thought_ms_and_preserves_metering_test() -> Nil {
-  clear_events()
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Delay(30),
-      Send(event("thinking", "{}")),
-      Delay(30),
-      Send(complete()),
-      Finish,
-    ])
-  let assert Ok(result) =
-    converse_http.exchange(request(fixture), reducer(), keep)
-  let assert Some(ms) = result.thought_ms
-  assert ms >= 40
-  events()
-  |> list.any(fn(e) {
-    case e {
-      types.Metered(..) -> True
-      _ -> False
-    }
-  })
-  |> should.be_true
-  stop(fixture)
-}
-
-pub fn configured_frame_budget_is_applied_before_payload_buffering_test() -> Nil {
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(event("text", string.repeat("x", 1000))),
-    ])
-  let exchange =
-    albedo_openai.Exchange(..request(fixture), max_event_bytes: 100)
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.EventTooLarge))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn reducer_must_not_complete_before_http_eof_test() -> Nil {
-  let early =
-    albedo_model_stream.Reducer(
-      fn(_) { Ok(#(reducer(), [], Some(turn()))) },
-      fn() { Ok(turn()) },
-    )
-  let fixture = start(200, content_type, [Headers, Send(event("text", "{}"))])
-  let assert Error(types.InvalidEvent(reason)) =
-    converse_http.exchange(request(fixture), early, fn(_) { types.Continue })
-  string.contains(reason, "before HTTP EOF") |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-fn native_tool_stream() -> BitArray {
-  bit_array.concat([
-    event("messageStart", "{\"role\":\"assistant\"}"),
-    event(
-      "contentBlockStart",
-      "{\"contentBlockIndex\":0,\"start\":{\"toolUse\":{\"toolUseId\":\"id\",\"name\":\"lookup\"}}}",
-    ),
-    event(
-      "contentBlockDelta",
-      "{\"contentBlockIndex\":0,\"delta\":{\"toolUse\":{\"input\":\"{}\"}}}",
-    ),
-    event("contentBlockStop", "{\"contentBlockIndex\":0}"),
-    event("messageStop", "{\"stopReason\":\"tool_use\"}"),
-    event(
-      "metadata",
-      "{\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}",
-    ),
-  ])
-}
-
-pub fn native_converse_reducer_receives_text_and_metadata_test() -> Nil {
-  clear_events()
-  let bytes =
-    bit_array.concat([
-      event("messageStart", "{\"role\":\"assistant\"}"),
-      event(
-        "contentBlockDelta",
-        "{\"contentBlockIndex\":0,\"delta\":{\"text\":\"hi\"}}",
-      ),
-      event("contentBlockStop", "{\"contentBlockIndex\":0}"),
-      event("messageStop", "{\"stopReason\":\"end_turn\"}"),
-      event(
-        "metadata",
-        "{\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}",
-      ),
-    ])
-  let fixture = start(200, content_type, [Headers, Send(bytes), Finish])
-  let assert Ok(result) =
-    converse_http.exchange(request(fixture), converse_stream.reducer(), keep)
-  result.finish |> should.equal(types.Complete)
-  result.tool_calls |> should.equal([])
-  let assert Some(usage) = result.usage
-  usage.input_tokens |> should.equal(1)
-  usage.output_tokens |> should.equal(2)
-  events()
-  |> list.any(fn(e) {
-    case e {
-      types.TextDelta(0, 0, "hi") -> True
-      _ -> False
-    }
-  })
-  |> should.be_true
-  stop(fixture)
-}
-
-pub fn native_converse_tool_proposals_wait_for_clean_http_eof_test() -> Nil {
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(native_tool_stream()),
-      Delay(40),
-      Finish,
-    ])
-  let assert Ok(result) =
-    converse_http.exchange(request(fixture), converse_stream.reducer(), fn(_) {
-      types.Continue
-    })
-  result.tool_calls |> should.equal([types.ToolCall("id", "lookup", "{}")])
-  result.finish |> should.equal(types.ToolCalls)
-  stop(fixture)
-}
-
-pub fn native_converse_tool_proposals_are_discarded_on_late_exception_test() -> Nil {
-  clear_events()
-  let exception =
-    frame(
-      [
-        #(":message-type", "exception"),
-        #(":exception-type", "internalServerException"),
-      ],
-      <<"{}">>,
-    )
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(native_tool_stream()),
-      Delay(10),
-      Send(exception),
-      Finish,
-    ])
-  let assert Error(types.Refused(types.Failed, _, _)) =
-    converse_http.exchange(request(fixture), converse_stream.reducer(), keep)
-  events()
-  |> list.any(fn(e) {
-    case e {
-      types.Metered(..) -> True
-      _ -> False
-    }
-  })
-  |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn model_stream_error_preserves_original_http_status_test() -> Nil {
-  let bytes =
-    frame(
-      [
-        #(":message-type", "exception"),
-        #(":exception-type", "modelStreamErrorException"),
-      ],
-      <<"{\"originalStatusCode\":503}">>,
-    )
-  let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.Refused(types.Unavailable, Some(503), _)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn model_stream_error_without_http_status_is_a_provider_failure_test() -> Nil {
-  let bytes =
-    frame(
-      [
-        #(":message-type", "exception"),
-        #(":exception-type", "modelStreamErrorException"),
-      ],
-      <<"{}">>,
-    )
-  let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.Refused(types.Failed, None, _)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn malformed_event_headers_json_and_utf8_are_protocol_failures_test() -> Nil {
-  use bytes <- list.each([
-    frame([#(":message-type", "event")], <<"{}">>),
-    frame([#(":message-type", "unknown")], <<"{}">>),
-    frame([#(":message-type", "event"), #(":event-type", "text")], <<255>>),
-    event("text", "not JSON"),
-  ])
-  let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.InvalidEvent(_)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
+@external(erlang, "albedo_bedrock_converse_http_fixture", "caught_callback")
+fn caught_callback(run: fn() -> a) -> Bool
 
 @external(erlang, "erlang", "crc32")
 fn crc32(bytes: BitArray) -> Int
 
-pub fn frame_limit_is_always_at_most_eight_mebibytes_test() -> Nil {
-  let prelude = <<8_388_609:size(32), 0:size(32)>>
-  let bytes = <<prelude:bits, crc32(prelude):size(32)>>
-  let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let exchange =
-    albedo_openai.Exchange(..request(fixture), max_event_bytes: 16_777_216)
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.EventTooLarge))
-  await_closed(fixture) |> should.be_true
+const content_type = "application/vnd.amazon.eventstream"
+
+// ---- whole replies -------------------------------------------------------------
+
+/// A complete reply cut into HTTP chunks anywhere reads as the reducer reads
+/// its events, with every callback in order, once the response ends.
+pub fn a_converse_reply_arrives_whole_at_any_chunking_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(600)
+  use #(reply, cuts, header) <- albedo_property.run(
+    80,
+    qcheck.tuple3(
+      converse_events.reply(),
+      qcheck.generic_list(qcheck.bounded_int(1, 40), qcheck.bounded_int(0, 12)),
+      converse_events.one_of([
+        content_type,
+        "Application/Vnd.Amazon.Eventstream; charset=utf-8",
+      ]),
+    ),
+  )
+  clear_events()
+  let sends = list.map(chunk(bytes(reply), cuts), Send)
+  let fixture = start(200, header, list.flatten([[Headers], sends, [Finish]]))
+  let result =
+    converse_http.exchange(request(fixture), reducer(), keep)
+    |> result.map(fn(turn) { types.Turn(..turn, thought_ms: None) })
   stop(fixture)
+  assert result == Ok(direct(reply))
+  assert events()
+    == [types.Responded(200), ..converse_events.expected_events(reply)]
 }
 
-pub fn invalid_budget_cannot_panic_the_frame_decoder_test() -> Nil {
+// ---- cancelled or broken responses ---------------------------------------------
+
+type Fault {
+  /// The caller stops at its nth callback.
+  Cancel(Int)
+  /// An AWS exception or error frame after the first n frames.
+  Exception(Int, Int)
+  /// Frame n's message checksum is wrong.
+  Corrupt(Int)
+  /// Frame n is well framed but unreadable.
+  Malformed(Int, Int)
+  /// Bytes of an unfinished frame after the whole reply.
+  Trailing
+  /// The response ends cleanly after n frames.
+  Truncate(Int)
+  /// The peer drops the connection after n frames.
+  Drop(Int)
+}
+
+/// AWS failures as frames: message type, name header, name, payload, and
+/// the refusal and status the turn must fail with.
+const exceptions = [
+  #(
+    "exception",
+    ":exception-type",
+    "throttlingException",
+    "{\"message\":\"slow\"}",
+    "limited",
+    None,
+  ),
+  #(
+    "exception",
+    ":exception-type",
+    "modelStreamErrorException",
+    "{\"originalStatusCode\":503}",
+    "unavailable",
+    Some(503),
+  ),
+  #(
+    "exception",
+    ":exception-type",
+    "modelStreamErrorException",
+    "{}",
+    "failed",
+    None,
+  ),
+  #(
+    "exception",
+    ":exception-type",
+    "internalServerException",
+    "{}",
+    "failed",
+    None,
+  ),
+  #("exception", ":exception-type", "newFailure", "{}", "failed", None),
+  #(
+    "exception",
+    ":exception-type",
+    "validationException",
+    "{\"message\":\"bad\"}",
+    "rejected",
+    None,
+  ),
+  #("error", ":error-code", "InternalFailure", "{}", "failed", None),
+]
+
+/// A response that is cancelled, fails, breaks a frame, or ends early never
+/// yields a turn, and its connection is closed rather than pooled.
+pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(600)
+  use #(reply, fault) <- albedo_property.run(
+    150,
+    qcheck.tuple2(converse_events.reply(), fault()),
+  )
+  clear_events()
+  let frames = list.map(converse_events.frames(reply), encode_frame)
+  let count = list.length(frames)
+  let all = [types.Responded(200), ..converse_events.expected_events(reply)]
+  let prefix = fn(n: Int) { list.take(frames, n % { count + 1 }) }
+  // An empty chunk would end the chunked body, so send none instead.
+  let send = fn(parts: List(BitArray)) {
+    case bit_array.concat(parts) {
+      <<>> -> []
+      bytes -> [Send(bytes)]
+    }
+  }
+  let #(actions, on_event, check) = case fault {
+    Cancel(n) -> {
+      let n = n % list.length(all)
+      #(
+        [Headers, ..list.append(send(frames), [Finish])],
+        fn(event) {
+          record(event)
+          case recorded() > n {
+            True -> types.Stop
+            False -> types.Continue
+          }
+        },
+        fn(result) {
+          assert result == Error(types.Cancelled)
+          assert events() == list.take(all, n + 1)
+        },
+      )
+    }
+    Exception(n, row) -> {
+      let assert Ok(#(kind, header, name, payload, reason, status)) =
+        list.drop(exceptions, row % list.length(exceptions)) |> list.first
+      let failure =
+        frame([#(":message-type", kind), #(header, name)], <<payload:utf8>>)
+      #(
+        [
+          Headers,
+          ..list.append(send(list.append(prefix(n), [failure])), [Finish])
+        ],
+        keep,
+        fn(result) {
+          let assert Error(types.Refused(actual, actual_status, detail)) =
+            result
+          assert refusal_name(actual) == reason
+          assert actual_status == status
+          assert string.contains(detail, name)
+          // What came before the failure was still delivered, in order.
+          let seen = events()
+          assert list.take(all, list.length(seen)) == seen
+        },
+      )
+    }
+    Corrupt(n) -> {
+      let n = n % count
+      let frames =
+        list.index_map(frames, fn(frame, index) {
+          case index == n {
+            True -> corrupt(frame)
+            False -> frame
+          }
+        })
+      #([Headers, ..list.append(send(frames), [Finish])], keep, invalid(
+        _,
+        "CRC mismatch",
+      ))
+    }
+    Malformed(n, variant) -> {
+      let n = n % count
+      let assert Ok(bad) =
+        list.drop(
+          [
+            frame([#(":message-type", "event")], <<"{}">>),
+            frame([#(":message-type", "unknown")], <<"{}">>),
+            frame([#(":message-type", "event"), #(":event-type", "text")], <<
+              255,
+            >>),
+            frame([#(":message-type", "event"), #(":event-type", "text")], <<
+              "not JSON",
+            >>),
+          ],
+          variant % 4,
+        )
+        |> list.first
+      let frames =
+        list.index_map(frames, fn(frame, index) {
+          case index == n {
+            True -> bad
+            False -> frame
+          }
+        })
+      #([Headers, ..list.append(send(frames), [Finish])], keep, invalid(_, ""))
+    }
+    Trailing -> #(
+      [
+        Headers,
+        ..list.append(send(list.append(frames, [<<0, 0, 1>>])), [Finish])
+      ],
+      keep,
+      invalid(_, "inside a frame"),
+    )
+    Truncate(n) -> #(
+      [Headers, ..list.append(send(list.take(frames, n % count)), [Finish])],
+      keep,
+      fn(result) {
+        assert result == Error(types.UnexpectedEnd)
+      },
+    )
+    Drop(n) -> #(
+      [Headers, ..list.append(send(prefix(n)), [Disconnect])],
+      keep,
+      fn(result) {
+        let assert Error(types.ConnectionError(_)) = result
+        Nil
+      },
+    )
+  }
+  let fixture = start(200, content_type, actions)
+  let result = converse_http.exchange(request(fixture), reducer(), on_event)
+  let closed = await_closed(fixture)
+  stop(fixture)
+  check(result)
+  assert closed as "a failed response's connection stayed open"
+}
+
+fn fault() -> qcheck.Generator(Fault) {
+  let n = qcheck.bounded_int(0, 40)
+  qcheck.from_generators(qcheck.map(n, Cancel), [
+    qcheck.map2(n, qcheck.bounded_int(0, 20), Exception),
+    qcheck.map(n, Corrupt),
+    qcheck.map2(n, qcheck.bounded_int(0, 3), Malformed),
+    qcheck.return(Trailing),
+    qcheck.map(n, Truncate),
+    qcheck.map(n, Drop),
+  ])
+}
+
+fn invalid(result: Result(types.Turn, types.Error), says: String) -> Nil {
+  let assert Error(types.InvalidEvent(reason)) = result
+  assert string.contains(reason, says) as reason
+}
+
+fn refusal_name(refusal: types.Refusal) -> String {
+  case refusal {
+    types.RateLimited(_) -> "limited"
+    types.Unavailable -> "unavailable"
+    types.Failed -> "failed"
+    types.Rejected -> "rejected"
+    other -> string.inspect(other)
+  }
+}
+
+fn corrupt(frame: BitArray) -> BitArray {
+  let n = bit_array.byte_size(frame) - 4
+  let assert <<prefix:bytes-size(n), checksum:size(32)>> = frame
+  let checksum = { checksum + 1 } % 0x100000000
+  <<prefix:bits, checksum:size(32)>>
+}
+
+// ---- refused before the body -----------------------------------------------------
+
+/// A response the pump must not read, or a frame over the budget, fails
+/// before buffering it and closes the connection; an invalid budget fails
+/// before connecting.
+pub fn responses_the_pump_cannot_read_fail_and_close_test() -> Nil {
+  let too_large = <<8_388_609:size(32), 0:size(32)>>
+  let too_large = <<too_large:bits, crc32(too_large):size(32)>>
+  use #(status, header, actions, change, expect) <- list.each([
+    // Even when the SSE check is off, the body must be an event stream.
+    #(
+      200,
+      "text/event-stream",
+      [Headers],
+      fn(exchange) {
+        albedo_openai.Exchange(..exchange, require_event_stream: False)
+      },
+      "invalid",
+    ),
+    #(
+      429,
+      "application/json",
+      [Headers, Send(<<string.repeat("x", 100_000):utf8>>)],
+      fn(exchange) { exchange },
+      "bounded 429",
+    ),
+    // AWS frames are at most 8 MiB, whatever the configured budget.
+    #(
+      200,
+      content_type,
+      [Headers, Send(too_large)],
+      fn(exchange) {
+        albedo_openai.Exchange(..exchange, max_event_bytes: 16_777_216)
+      },
+      "too large",
+    ),
+    #(
+      200,
+      content_type,
+      [Headers, Send(event("text", string.repeat("x", 1000)))],
+      fn(exchange) { albedo_openai.Exchange(..exchange, max_event_bytes: 100) },
+      "too large",
+    ),
+  ])
+  let fixture = start(status, header, actions)
+  let result =
+    converse_http.exchange(change(request(fixture)), reducer(), ignore)
+  let closed = await_closed(fixture)
+  stop(fixture)
+  let failed = case expect, result {
+    "invalid", Error(types.InvalidEvent(reason)) ->
+      string.contains(reason, content_type)
+    "bounded 429", Error(types.Refused(_, Some(429), body)) ->
+      string.byte_size(body) == 65_536
+    "too large", Error(types.EventTooLarge) -> True
+    _, _ -> False
+  }
+  assert failed as { expect <> ": " <> string.inspect(result) }
+  assert closed as expect
+}
+
+pub fn an_invalid_budget_fails_before_any_request_test() -> Nil {
+  use change <- list.each([
+    fn(exchange) { albedo_openai.Exchange(..exchange, max_event_bytes: 1) },
+    fn(exchange) { albedo_openai.Exchange(..exchange, timeout_ms: 0) },
+    fn(exchange) {
+      albedo_openai.Exchange(..exchange, first_event_timeout_ms: Some(0))
+    },
+  ])
   let fixture = start(200, content_type, [])
-  let exchange = albedo_openai.Exchange(..request(fixture), max_event_bytes: 1)
-  let assert Error(types.InvalidRequest(_)) =
-    converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
+  let streamed =
+    converse_http.exchange(change(request(fixture)), reducer(), ignore)
+  let whole =
+    converse_http.exchange_sync(change(request(fixture)), "model", ignore)
   stop(fixture)
+  let assert Error(types.InvalidRequest(_)) = streamed
+  let assert Error(types.InvalidRequest(_)) = whole
+  Nil
 }
 
-/// Called in its own VM with ALBEDO_PROVIDER_TIMEOUT_MS=100 so it cannot
-/// alter or race other tests' global provider budgets.
-pub fn capped_budget_probe() -> Nil {
-  let fixture = start(200, content_type, [Headers])
+/// Converse settles at EOF only: a reducer that settles while the response
+/// still has bytes to send is refused, and the connection is not pooled.
+pub fn a_reducer_that_settles_before_http_eof_is_refused_test() -> Nil {
+  let turn = direct(text_reply())
+  let early =
+    albedo_model_stream.Reducer(
+      fn(_) { Ok(#(reducer(), [], Some(turn))) },
+      fn() { Ok(turn) },
+    )
+  let fixture = start(200, content_type, [Headers, Send(event("text", "{}"))])
+  let result = converse_http.exchange(request(fixture), early, ignore)
+  let closed = await_closed(fixture)
+  stop(fixture)
+  let assert Error(types.InvalidEvent(reason)) = result
+  assert string.contains(reason, "before HTTP EOF")
+  assert closed
+}
+
+// ---- deadlines -------------------------------------------------------------------
+
+/// The first-event budget runs until the first whole frame: headers that do
+/// not come time out as such, an incomplete first frame times out, and a
+/// pause after the first frame is not the first-event timeout.
+pub fn the_first_event_deadline_ends_at_the_first_whole_frame_test() -> Nil {
+  let first = event("messageStart", "{\"role\":\"assistant\"}")
+  let assert Ok(partial) = bit_array.slice(first, 0, 11)
+  let rest = bytes_after_start(text_reply())
+  use #(actions, expected) <- list.each([
+    #([], Error(types.Timeout(types.AwaitingHeaders, 200))),
+    #(
+      [Headers, Send(partial)],
+      Error(types.Timeout(types.AwaitingFirstEvent, 200)),
+    ),
+    #(
+      [Headers, Send(first), Delay(250), Send(rest), Finish],
+      Ok(direct(text_reply())),
+    ),
+  ])
+  let fixture = start(200, content_type, actions)
   let exchange =
     albedo_openai.Exchange(
       ..request(fixture),
-      timeout_ms: 1000,
-      first_event_timeout_ms: Some(2000),
+      first_event_timeout_ms: Some(200),
     )
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 100)))
-  await_closed(fixture) |> should.be_true
+  let result = converse_http.exchange(exchange, reducer(), ignore)
   stop(fixture)
-}
-
-pub fn synchronous_converse_decodes_bounded_json_and_metering_test() -> Nil {
-  clear_events()
-  let body =
-    "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"text\":\"hello\"}]}},\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3},\"metrics\":{\"latencyMs\":5}}"
-  let fixture =
-    start(200, "application/json", [
-      Headers,
-      Send(bit_array.from_string(body)),
-      Finish,
-    ])
-  let assert Ok(result) =
-    converse_http.exchange_sync(request(fixture), "test-model", keep)
-  result.finish |> should.equal(types.Complete)
-  result.tool_calls |> should.equal([])
-  let assert Some(usage) = result.usage
-  usage.input_tokens |> should.equal(1)
-  usage.output_tokens |> should.equal(2)
-  events()
-  |> should.equal([types.Responded(200), types.Metered(usage, Some(3))])
-  stop(fixture)
-}
-
-pub fn synchronous_converse_rejects_oversized_json_before_decode_test() -> Nil {
-  let fixture =
-    start(200, "application/json", [
-      Headers,
-      Send(bit_array.from_string(string.repeat("x", 1000))),
-    ])
-  let exchange =
-    albedo_openai.Exchange(..request(fixture), max_event_bytes: 100)
-  converse_http.exchange_sync(exchange, "test-model", fn(_) { types.Continue })
-  |> should.equal(Error(types.EventTooLarge))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn synchronous_converse_cancel_on_metering_discards_complete_turn_test() -> Nil {
-  let body =
-    "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"toolUse\":{\"toolUseId\":\"id\",\"name\":\"lookup\",\"input\":{}}}]}},\"stopReason\":\"tool_use\",\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}"
-  let fixture =
-    start(200, "application/json", [
-      Headers,
-      Send(bit_array.from_string(body)),
-      Finish,
-    ])
-  converse_http.exchange_sync(request(fixture), "test-model", fn(e) {
-    case e {
-      types.Metered(..) -> types.Stop
-      _ -> types.Continue
-    }
-  })
-  |> should.equal(Error(types.Cancelled))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-pub fn each_byte_http_chunk_fragment_is_reassembled_test() -> Nil {
-  let actions = byte_chunks(complete())
-  let fixture =
-    start(200, content_type, [Headers, ..list.append(actions, [Finish])])
-  converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  stop(fixture)
-}
-
-pub fn corrupt_message_crc_after_metadata_prevents_tool_publication_test() -> Nil {
-  let good = event("text", "{}")
-  let n = bit_array.byte_size(good) - 4
-  let assert <<prefix:bytes-size(n), checksum:size(32)>> = good
-  let checksum = checksum + 1
-  let bad = <<prefix:bits, checksum:size(32)>>
-  let fixture =
-    start(200, content_type, [
-      Headers,
-      Send(complete()),
-      Delay(10),
-      Send(bad),
-      Finish,
-    ])
-  let assert Error(types.InvalidEvent(reason)) =
-    converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  string.contains(reason, "CRC mismatch") |> should.be_true
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-fn byte_chunks(bytes: BitArray) -> List(Action) {
-  case bytes {
-    <<>> -> []
-    <<byte, rest:bytes>> -> [Send(<<byte>>), ..byte_chunks(rest)]
-    _ -> panic as "fixture contains a non-byte-aligned frame"
-  }
+  assert result == expected
 }
 
 /// TCP bytes arrive inside the budget, but the last header line does not.
@@ -747,7 +483,7 @@ pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> N
       Raw(<<"transfer-encoding: chunked\r\n">>),
       Delay(70),
       Raw(<<"\r\n">>),
-      Send(complete()),
+      Send(bytes(text_reply())),
       Finish,
     ])
   let exchange =
@@ -756,20 +492,21 @@ pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> N
       first_event_timeout_ms: Some(200),
     )
   let started = albedo_clock.monotonic_ms()
-  converse_http.exchange(exchange, reducer(), keep)
-  |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 200)))
+  let result = converse_http.exchange(exchange, reducer(), keep)
   let elapsed = albedo_clock.monotonic_ms() - started
-  assert elapsed >= 150 && elapsed < 500
-  events() |> should.equal([])
-  await_closed(fixture) |> should.be_true
+  let closed = await_closed(fixture)
   stop(fixture)
+  assert result == Error(types.Timeout(types.AwaitingHeaders, 200))
+  assert elapsed >= 150 && elapsed < 500
+  assert events() == []
+  assert closed
 }
 
 /// A chunk extension can drip without exposing any AWS frame to the pump.
 /// Its partial chunk-size line must share the original absolute deadline.
 pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() -> Nil {
   clear_events()
-  let bytes = complete()
+  let bytes = bytes(text_reply())
   let fixture =
     start(200, content_type, [
       Headers,
@@ -790,146 +527,295 @@ pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() 
       first_event_timeout_ms: Some(500),
     )
   let started = albedo_clock.monotonic_ms()
-  converse_http.exchange(exchange, reducer(), keep)
-  |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 500)))
+  let result = converse_http.exchange(exchange, reducer(), keep)
   let elapsed = albedo_clock.monotonic_ms() - started
-  assert elapsed >= 450 && elapsed < 850
-  events() |> should.equal([types.Responded(200)])
-  await_closed(fixture) |> should.be_true
+  let closed = await_closed(fixture)
   stop(fixture)
+  assert result == Error(types.Timeout(types.AwaitingFirstEvent, 500))
+  assert elapsed >= 450 && elapsed < 850
+  assert events() == [types.Responded(200)]
+  assert closed
 }
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "hex_size")
-fn hex_size(bytes: BitArray) -> String
 
 /// A complete response may queue while a callback runs. Expiry still wins;
 /// neither queued deltas nor tool proposals may be published afterwards.
 pub fn expired_first_event_budget_rejects_an_already_queued_response_test() -> Nil {
   clear_events()
-  let fixture = start(200, content_type, [Headers, Send(complete()), Finish])
+  let fixture =
+    start(200, content_type, [Headers, Send(bytes(tool_reply())), Finish])
   let exchange =
     albedo_openai.Exchange(
       ..request(fixture),
       first_event_timeout_ms: Some(200),
     )
-  converse_http.exchange(exchange, reducer(), fn(e) {
-    record(e)
-    case e {
-      types.Responded(_) -> albedo_clock.sleep(250)
-      _ -> Nil
-    }
-    types.Continue
-  })
-  |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 200)))
-  events() |> should.equal([types.Responded(200)])
-  await_closed(fixture) |> should.be_true
+  let result =
+    converse_http.exchange(exchange, reducer(), fn(event) {
+      record(event)
+      case event {
+        types.Responded(_) -> albedo_clock.sleep(250)
+        _ -> Nil
+      }
+      types.Continue
+    })
+  let closed = await_closed(fixture)
   stop(fixture)
+  assert result == Error(types.Timeout(types.AwaitingFirstEvent, 200))
+  assert events() == [types.Responded(200)]
+  assert closed
 }
 
-pub fn a_fast_response_keeps_the_first_event_deadline_and_connection_reuse_test() -> Nil {
+/// Thinking time runs from the event before the first reasoning delta to the
+/// next other event, and metering still arrives.
+pub fn reasoning_time_is_measured_across_the_stream_test() -> Nil {
+  clear_events()
+  let reply =
+    converse_events.Reply(
+      [
+        converse_events.Reasoning(["hmm"], [], False),
+        converse_events.Text(["answer"]),
+      ],
+      "end_turn",
+      1,
+      2,
+      None,
+      None,
+    )
+  let assert [start_frame, ..rest] =
+    list.map(converse_events.frames(reply), encode_frame)
+  let assert [thinking, ..rest] = rest
   let fixture =
     start(200, content_type, [
       Headers,
-      Send(complete()),
-      Finish,
-      ReceiveRequest,
-      Headers,
-      Send(complete()),
-      Finish,
-    ])
-  let exchange =
-    albedo_openai.Exchange(
-      ..request(fixture),
-      first_event_timeout_ms: Some(500),
-    )
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
-  |> should.equal(Ok(turn()))
-  stop(fixture)
-}
-
-fn sync_body() -> String {
-  "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"text\":\"hello\"}]}},\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}"
-}
-
-pub fn synchronous_converse_clean_eof_preserves_connection_reuse_test() -> Nil {
-  let bytes = bit_array.from_string(sync_body())
-  let fixture =
-    start(200, "application/json", [
-      Headers,
-      Send(bytes),
-      Finish,
-      ReceiveRequest,
-      Headers,
-      Send(bytes),
+      Send(start_frame),
+      Delay(30),
+      Send(thinking),
+      Delay(30),
+      Send(bit_array.concat(rest)),
       Finish,
     ])
-  let exchange =
-    albedo_openai.Exchange(
-      ..request(fixture),
-      first_event_timeout_ms: Some(500),
-    )
-  let assert Ok(first) =
-    converse_http.exchange_sync(exchange, "test-model", fn(_) { types.Continue })
-  first.finish |> should.equal(types.Complete)
-  converse_http.exchange_sync(exchange, "test-model", fn(_) { types.Continue })
-  |> should.equal(Ok(first))
+  let result = converse_http.exchange(request(fixture), reducer(), keep)
   stop(fixture)
+  let assert Ok(turn) = result
+  let assert Some(ms) = turn.thought_ms
+  assert ms >= 25
+  assert list.contains(
+    events(),
+    types.Metered(converse_events.expected_usage(reply), Some(3)),
+  )
 }
 
-pub fn synchronous_converse_accepts_content_length_and_connection_close_eof_test() -> Nil {
-  use framing <- list.each([
-    "content-length: " <> string_size(sync_body()) <> "\r\n",
-    "connection: close\r\n",
+// ---- connection reuse and the non-streaming operation -----------------------------
+
+/// A response read cleanly to its end leaves the connection for the next
+/// request, streamed or not.
+pub fn a_clean_response_leaves_its_connection_for_the_next_request_test() -> Nil {
+  let whole = <<converse_events.response(tool_reply()):utf8>>
+  let streamed = bytes(tool_reply())
+  use #(header, body, exchange) <- list.each([
+    #(content_type, streamed, fn(exchange) {
+      converse_http.exchange(exchange, reducer(), ignore)
+    }),
+    #("application/json", whole, fn(exchange) {
+      converse_http.exchange_sync(exchange, converse_events.model, ignore)
+    }),
   ])
-  let bytes =
-    bit_array.from_string(
-      "HTTP/1.1 200 fixture\r\ncontent-type: application/json\r\n"
-      <> framing
-      <> "\r\n"
-      <> sync_body(),
-    )
-  let fixture = start(200, "application/json", [Raw(bytes), Disconnect])
-  let assert Ok(result) =
-    converse_http.exchange_sync(request(fixture), "test-model", fn(_) {
-      types.Continue
-    })
-  result.finish |> should.equal(types.Complete)
-  let assert Some(usage) = result.usage
-  usage.input_tokens |> should.equal(1)
-  usage.output_tokens |> should.equal(2)
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
-}
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "string_size")
-fn string_size(text: String) -> String
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "raise_callback")
-fn raise_callback() -> types.Control
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "caught_callback")
-fn caught_callback(run: fn() -> a) -> Bool
-
-/// JSON decoding and metering happen after the final HTTP bytes. Even an
-/// exception in that callback must discard the fully consumed socket.
-pub fn raised_synchronous_metering_callback_closes_the_connection_after_eof_test() -> Nil {
   let fixture =
-    start(200, "application/json", [
+    start(200, header, [
       Headers,
-      Send(bit_array.from_string(sync_body())),
+      Send(body),
+      Finish,
+      ReceiveRequest,
+      Headers,
+      Send(body),
       Finish,
     ])
-  caught_callback(fn() {
-    converse_http.exchange_sync(request(fixture), "test-model", fn(e) {
-      case e {
-        types.Metered(..) -> raise_callback()
-        _ -> types.Continue
+  let request =
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(500),
+    )
+  let first = exchange(request)
+  let second = exchange(request)
+  stop(fixture)
+  let assert Ok(turn) = first
+  assert turn.tool_calls != []
+  assert second == first
+}
+
+/// The non-streaming operation reads the body under any HTTP framing, meters
+/// it once, and fails closed when it is too large or the caller stops or
+/// raises while metering.
+pub fn a_synchronous_converse_response_is_read_bounded_and_metered_once_test() -> Nil {
+  let body = converse_events.response(tool_reply())
+  let assert Ok(expected) =
+    converse_stream.decode_response_for_model(converse_events.model, body)
+  let head = fn(framing) {
+    Raw(<<
+      "HTTP/1.1 200 fixture\r\ncontent-type: application/json\r\n":utf8,
+      framing:utf8,
+      "\r\n":utf8,
+      body:utf8,
+    >>)
+  }
+  use #(actions, framing) <- list.each([
+    #([Headers, Send(<<body:utf8>>), Finish], "chunked"),
+    #(
+      [head("content-length: " <> string_size(body) <> "\r\n"), Disconnect],
+      "length",
+    ),
+    #([head("connection: close\r\n"), Disconnect], "close"),
+  ])
+  clear_events()
+  let fixture = start(200, "application/json", actions)
+  let result =
+    converse_http.exchange_sync(request(fixture), converse_events.model, keep)
+  stop(fixture)
+  assert result == Ok(expected) as framing
+  let assert Some(usage) = expected.usage
+  assert events()
+    == [
+      types.Responded(200),
+      types.Metered(usage, Some(usage.input_tokens + usage.output_tokens)),
+    ]
+    as framing
+}
+
+pub fn a_synchronous_converse_response_fails_closed_test() -> Nil {
+  let body = <<converse_events.response(tool_reply()):utf8>>
+  use #(actions, budget, on_event, expected) <- list.each([
+    #([Headers, Send(<<string.repeat("x", 1000):utf8>>)], 100, ignore, "large"),
+    #([Headers, Send(body), Finish], 8_388_608, stop_on_metering, "cancelled"),
+    #([Headers, Send(body), Finish], 8_388_608, raise_on_metering, "raised"),
+  ])
+  let fixture = start(200, "application/json", actions)
+  let exchange =
+    albedo_openai.Exchange(..request(fixture), max_event_bytes: budget)
+  let raised =
+    caught_callback(fn() {
+      let result =
+        converse_http.exchange_sync(exchange, converse_events.model, on_event)
+      case expected, result {
+        "large", Error(types.EventTooLarge) -> Nil
+        "cancelled", Error(types.Cancelled) -> Nil
+        _, _ -> panic as { expected <> ": " <> string.inspect(result) }
       }
     })
-  })
-  |> should.be_true
-  await_closed(fixture) |> should.be_true
+  let closed = await_closed(fixture)
   stop(fixture)
+  assert raised == { expected == "raised" }
+  assert closed as expected
+}
+
+fn stop_on_metering(event: types.Event) -> types.Control {
+  case event {
+    types.Metered(..) -> types.Stop
+    _ -> types.Continue
+  }
+}
+
+fn raise_on_metering(event: types.Event) -> types.Control {
+  case event {
+    types.Metered(..) -> raise_callback()
+    _ -> types.Continue
+  }
+}
+
+// ---- helpers ---------------------------------------------------------------------
+
+fn request(fixture: Fixture) -> albedo_openai.Exchange {
+  albedo_openai.Exchange(
+    url(fixture),
+    [],
+    string_tree.new(),
+    2000,
+    None,
+    8 * 1024 * 1024,
+    True,
+    refusal: refusal.http,
+  )
+}
+
+fn reducer() -> albedo_model_stream.Reducer {
+  converse_stream.reducer_for_model(converse_events.model)
+}
+
+/// The turn the reducer reads from the reply's events with no HTTP between.
+fn direct(reply: Reply) -> types.Turn {
+  let assert Ok(reducer) =
+    list.try_fold(converse_events.events(reply), reducer(), fn(reducer, event) {
+      result.map(reducer.feed(event), fn(fed) { fed.0 })
+    })
+  let assert Ok(turn) = reducer.finish()
+  turn
+}
+
+fn keep(event: types.Event) -> types.Control {
+  record(event)
+  types.Continue
+}
+
+fn ignore(_: types.Event) -> types.Control {
+  types.Continue
+}
+
+/// How many callbacks have been recorded, leaving them recorded.
+fn recorded() -> Int {
+  let seen = events()
+  list.each(seen, record)
+  list.length(seen)
+}
+
+fn event(name: String, payload: String) -> BitArray {
+  frame([#(":message-type", "event"), #(":event-type", name)], <<payload:utf8>>)
+}
+
+fn encode_frame(frame: #(String, String)) -> BitArray {
+  event(frame.0, frame.1)
+}
+
+fn bytes(reply: Reply) -> BitArray {
+  bit_array.concat(list.map(converse_events.frames(reply), encode_frame))
+}
+
+fn bytes_after_start(reply: Reply) -> BitArray {
+  bit_array.concat(list.map(
+    list.drop(converse_events.frames(reply), 1),
+    encode_frame,
+  ))
+}
+
+fn chunk(bytes: BitArray, cuts: List(Int)) -> List(BitArray) {
+  let size = bit_array.byte_size(bytes)
+  case cuts {
+    _ if size == 0 -> []
+    [] -> [bytes]
+    [cut, ..rest] -> {
+      let cut = int.min(cut, size)
+      let assert Ok(head) = bit_array.slice(bytes, 0, cut)
+      let assert Ok(tail) = bit_array.slice(bytes, cut, size - cut)
+      [head, ..chunk(tail, rest)]
+    }
+  }
+}
+
+fn text_reply() -> Reply {
+  converse_events.Reply(
+    [converse_events.Text(["hello"])],
+    "end_turn",
+    1,
+    2,
+    None,
+    None,
+  )
+}
+
+fn tool_reply() -> Reply {
+  converse_events.Reply(
+    [converse_events.Tool("lookup", ["{\"id\":", "\"a\"}"], False, False)],
+    "tool_use",
+    1,
+    2,
+    Some(3),
+    None,
+  )
 }
