@@ -85,7 +85,6 @@ fn projections_write_nothing(
       runtime.prepared(session),
       "model",
       "model",
-      None,
       "",
       fn(_) { Ok(compaction.Summary("summary of earlier work", False, None)) },
       history,

@@ -111,7 +111,6 @@ fn context(
       }
     },
     prior: fn(history) { Ok(compaction.Prior([], history)) },
-    reader: None,
     images: types.any_images,
     compacting: fn(_) { Nil },
     project: compaction.unprojected,

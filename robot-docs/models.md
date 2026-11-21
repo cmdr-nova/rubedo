@@ -53,9 +53,14 @@ intersects reported modalities and efforts. `select_provider` instead requires
 the named provider.
 
 [`extension.model_info`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
-applies a matching `context` entry of the [model facts](model-facts.md) to each
-catalog answer as its default window
-([context windows](model-facts.md#context-windows)).
+asks the catalog of the provider extension that serves the model first, then the
+other enabled catalogs in load order, so a generic catalog never answers for a
+model its provider describes. It applies a matching `context` entry of the
+[model facts](model-facts.md) to each catalog answer as its default window
+([context windows](model-facts.md#context-windows)). Every lookup names that
+provider: the model picker, `/compact-at`, and `runtime.upstream`, which keeps
+its answer on the upstream as `model_info`. Compaction weighs that bound answer
+and the upstream's image limits and does not look the model up again.
 
 When a model is missing, the
 [catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)

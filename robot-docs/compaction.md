@@ -84,8 +84,10 @@ depends on capacity and the provider's declared image limits, with an upper
 bound of 80 frames. Each provider's `ImageLimits` carries a `VisionProfile`
 (geometry family, whether images ride inline, and a frame cap for a provider
 that states no image count); snapcompact reads only that, never a provider or
-model name. Settings validation requires
-`0 < tailPercent < triggerPercent < 100` and `0 < archivePercent < 100`.
+model name. The limits are the ones the request is sent under, which
+`runtime.upstream` sets to no images when the model's catalog says it reads only
+text. Settings validation requires `0 < tailPercent < triggerPercent < 100` and
+`0 < archivePercent < 100`.
 
 Session transfer carries the saved archive. The destination renders its frames
 from the transferred text as needed. A rewind clears the saved archive in the
@@ -111,9 +113,9 @@ The other strategies have their own state and configuration in
 [`coding-lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam), and
 [`persistent-agent`](../extensions/persistent_agent/src/albedo_ext_persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
-behavior. When the model reads no images, snapcompact runs rolling's strategy as
-its text fallback, and that strategy keeps its summary in rolling's table under
-rolling's storage handle. See
+behavior. When the request may carry no images, snapcompact runs rolling's
+strategy as its text fallback, and that strategy keeps its summary in rolling's
+table under rolling's storage handle. See
 [shared library tables](extensions.md#shared-library-tables).
 
 Rolling keeps a summary and fingerprints the user messages it covers, so the

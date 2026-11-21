@@ -169,7 +169,9 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
     == Some([])
   assert session_provider.model_efforts(host, home, "invalid", model) == []
   let assert Some(info) =
-    harness.model_info(runtime.global(host) |> unwrap_extensions, model, None)
+    runtime.global(host)
+    |> unwrap_extensions
+    |> harness.model_info("bedrock", model, None)
   assert info.context_tokens == Some(123_456)
   assert info.efforts == generic
   assert helper_calls() == 0

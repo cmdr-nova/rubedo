@@ -446,6 +446,7 @@ fn idle_provider(started: Subject(process.Pid)) -> extension.Upstream {
     images: types.any_images,
     output: extension.NoCeiling,
     resolved_effort: None,
+    model_info: None,
     count: None,
   )
 }

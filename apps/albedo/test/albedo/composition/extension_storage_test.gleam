@@ -249,7 +249,6 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
       runtime.prepared(session),
       "model-a",
       "model-a",
-      None,
       "",
       fn(_) { Ok(compaction.Summary("folded facts", False, None)) },
       history(),

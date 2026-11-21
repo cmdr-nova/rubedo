@@ -128,6 +128,7 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       images: types.any_images,
       output: extension.NoCeiling,
       resolved_effort: None,
+      model_info: None,
       count: None,
     )
   let state =

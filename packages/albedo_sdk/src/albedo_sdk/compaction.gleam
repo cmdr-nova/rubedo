@@ -163,8 +163,6 @@ pub type Context {
     summarize: fn(SummaryRequest) -> Result(Summary, SummaryError),
     /// History with folds stored by other strategies applied; see `Prior`.
     prior: fn(List(types.Input)) -> Result(Prior, String),
-    /// Who reads the request, when a models catalog knows the model.
-    reader: Option(Reader),
     /// The images the provider carrying the request accepts, so a strategy
     /// that renders any makes them fit rather than be refused.
     images: types.ImageLimits,
@@ -230,20 +228,10 @@ pub fn unprojected(
   Ok(list.map(rows, fn(row) { row.1 }))
 }
 
-/// The provider carrying a request and the input kinds its model accepts, as
-/// a models catalog reported them. An empty `input_modalities` means the
-/// catalog did not say.
-pub type Reader {
-  Reader(provider: String, input_modalities: List(String))
-}
-
-/// Whether the model reads image input: `None` when no catalog says.
-pub fn reads_images(context: Context) -> Option(Bool) {
-  case context.reader {
-    Some(Reader(_, [_, ..] as modalities)) ->
-      Some(list.contains(modalities, "image"))
-    _ -> None
-  }
+/// Whether the request may carry images. It reads the limits the request is
+/// sent under, which are zero for a model its catalog says reads only text.
+pub fn reads_images(context: Context) -> Bool {
+  context.images.max_images != Some(0)
 }
 
 /// Chronological history split at the point stored folds cover. `folds` are

@@ -43,7 +43,6 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
       False,
       fn(_) { Ok(compaction.Summary("summary", False, None)) },
       fn(history) { Ok(compaction.Prior([], history)) },
-      Some(compaction.Reader("provider", ["image"])),
       types.any_images,
       fn(_) { Nil },
       compaction.unprojected,

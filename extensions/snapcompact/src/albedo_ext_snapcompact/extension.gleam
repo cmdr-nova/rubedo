@@ -471,15 +471,15 @@ fn strategy_with(
     fn(context, history) {
       use valid <- result.try(result.try(resolve(), validate_config))
       case compaction.reads_images(context) {
-        Some(False) -> text_project(context, history)
-        _ -> visual_project(valid, context, history)
+        False -> text_project(context, history)
+        True -> visual_project(valid, context, history)
       }
     },
     fn(context, history) {
       use valid <- result.try(result.try(resolve(), validate_config))
       case compaction.reads_images(context) {
-        Some(False) -> rolling.with_settings().compact(context, history)
-        _ -> visual_compact(valid, context, history)
+        False -> rolling.with_settings().compact(context, history)
+        True -> visual_compact(valid, context, history)
       }
     },
     True,

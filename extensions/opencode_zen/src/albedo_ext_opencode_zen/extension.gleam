@@ -90,6 +90,7 @@ fn upstream(client: wire.Client) -> extension.Upstream {
     extension.NoCeiling,
     None,
     None,
+    None,
   )
 }
 

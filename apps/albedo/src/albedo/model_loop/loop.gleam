@@ -404,10 +404,9 @@ fn restored_usage(
         state.prepared,
         state.model,
         request_source(state.upstream, state.model),
-        extension.clean_endpoint(state.upstream.endpoint),
+        Some(state.upstream),
         prompt_text(request_prompt(state)),
         original,
-        state.upstream.images,
         None,
       )
       |> result.replace_error(Nil),
@@ -1355,12 +1354,11 @@ fn prepare(
     state.prepared,
     state.model,
     request_source(state.upstream, state.model),
-    extension.clean_endpoint(state.upstream.endpoint),
+    Some(state.upstream),
     prompt_text(request_prompt(state)),
     summarize(state, original_entries, _),
     original,
     force,
-    state.upstream.images,
     state.report_compacting,
     fn(rows) {
       rows
@@ -2171,10 +2169,9 @@ pub fn rebuild_observed(
       kernel,
       model,
       request_source(upstream, model),
-      extension.clean_endpoint(upstream.endpoint),
+      Some(upstream),
       prompt_text(prompt_for(pin, kernel)),
       original,
-      upstream.images,
       sizing,
     )
   }

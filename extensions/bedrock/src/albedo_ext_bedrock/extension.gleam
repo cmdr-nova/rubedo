@@ -233,6 +233,7 @@ fn resolve(
       },
       extension.NoCeiling,
       None,
+      None,
       Some(fn(request) {
         use auth <- result.try(
           authenticate(config) |> result.map_error(types.InvalidRequest),

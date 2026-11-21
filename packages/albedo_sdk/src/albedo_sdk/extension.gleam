@@ -557,6 +557,10 @@ pub type Upstream {
     output: OutputCeiling,
     /// Actual session effort, filled by runtime binding after resolving intent.
     resolved_effort: Option(types.Effort),
+    /// The catalog answer `runtime.upstream` bound this route's limits to, so
+    /// compaction weighs the model the request is sent to. Providers leave it
+    /// None.
+    model_info: Option(ModelInfo),
     /// The provider's own count of the input tokens a request would take,
     /// asked of its count endpoint. None when the route has none; nothing
     /// estimates one in its place.
@@ -2438,36 +2442,21 @@ fn gather(
   }
 }
 
-/// The first enabled catalog that knows this model answers, with any matching
-/// `context-limits.json` cap applied as its default window.
+/// What the catalogs say of `model` as the extension named `provider` serves
+/// it: that extension's catalog first, then the other enabled ones in order,
+/// with any matching `context-limits.json` cap applied as its default window.
+/// Asking the provider first gives a profile without a base url its own
+/// provider's facts for an id an earlier catalog also lists, such as
+/// Antigravity's Claude models.
 pub fn model_info(
   installed: List(Extension),
-  model: String,
-  endpoint: Option(String),
-) -> Option(ModelInfo) {
-  first_answer(catalogs(installed), model, endpoint)
-}
-
-/// `model_info` with the catalog of the extension named `owner` asked first,
-/// so a profile without a base url gets its own provider's facts for an id
-/// that an earlier catalog also lists, such as Antigravity's Claude models.
-pub fn provider_model_info(
-  installed: List(Extension),
-  owner: String,
+  provider: String,
   model: String,
   endpoint: Option(String),
 ) -> Option(ModelInfo) {
   let #(own, others) =
-    list.partition(catalogs(installed), fn(entry) { entry.0 == owner })
-  first_answer(list.append(own, others), model, endpoint)
-}
-
-fn first_answer(
-  catalogs: List(#(String, ModelCatalog)),
-  model: String,
-  endpoint: Option(String),
-) -> Option(ModelInfo) {
-  catalogs
+    list.partition(catalogs(installed), fn(entry) { entry.0 == provider })
+  list.append(own, others)
   |> list.fold_until(None, fn(_, entry) {
     case { entry.1 }.lookup(model, endpoint) {
       Some(info) -> list.Stop(Some(with_context_limit(info, endpoint)))

@@ -2067,7 +2067,6 @@ pub fn prepare_history_with(
     summarize,
     history,
     False,
-    types.any_images,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -2149,19 +2148,6 @@ fn catalogued(info: extension.ModelInfo) -> String {
     "" -> info.source
     provider -> provider <> " " <> info.source
   }
-}
-
-/// Only a catalog answer becomes a capacity; an unknown model stays unknown.
-fn model_info(
-  prepared: Prepared,
-  model: String,
-  endpoint: Option(String),
-) -> Option(extension.ModelInfo) {
-  extension.model_info(
-    composition.extensions(prepared.composition),
-    model,
-    endpoint,
-  )
 }
 
 /// The extensions enabled with no session override: what services run with.
@@ -2307,7 +2293,7 @@ pub fn listed_models(
   let enabled = global(runtime) |> result.unwrap([])
   model_names(runtime, provider, endpoint)
   |> list.map(fn(id) {
-    let info = extension.provider_model_info(enabled, provider, id, endpoint)
+    let info = extension.model_info(enabled, provider, id, endpoint)
     let efforts =
       info
       |> option.map(fn(i) { i.efforts })
@@ -2326,7 +2312,7 @@ pub fn model_efforts(
 ) -> List(types.Effort) {
   global(runtime)
   |> result.unwrap([])
-  |> extension.provider_model_info(provider, model, endpoint)
+  |> extension.model_info(provider, model, endpoint)
   |> option.map(fn(info) { info.efforts })
   |> option.unwrap([])
 }
@@ -2590,7 +2576,7 @@ pub fn resolve_effort(
       let info =
         global(runtime)
         |> result.unwrap([])
-        |> extension.provider_model_info(provider, model, endpoint)
+        |> extension.model_info(provider, model, endpoint)
       option.then(info, fn(info) {
         option.then(info.default_effort, fn(level) {
           case
@@ -2731,13 +2717,15 @@ pub fn upstream(
   use upstream <- result.map(
     extension.upstream(selected, context) |> result.map_error(Other),
   )
-  let upstream = extension.Upstream(..upstream, resolved_effort: effort)
   let info =
     extension.model_info(
       selected,
+      provider,
       model,
       extension.clean_endpoint(upstream.endpoint),
     )
+  let upstream =
+    extension.Upstream(..upstream, resolved_effort: effort, model_info: info)
   let upstream = with_output_ceiling(upstream, info)
   let upstream = case reads_text_only(info) {
     True ->
@@ -2890,19 +2878,12 @@ fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {
   compaction.Capacity(tokens, source)
 }
 
-fn reader(info: Option(extension.ModelInfo)) -> Option(compaction.Reader) {
-  option.map(info, fn(info) {
-    compaction.Reader(info.provider, info.input_modalities)
-  })
-}
-
 /// Run the active strategy now, independent of its automatic threshold.
 pub fn compact_history_scoped(
   runtime: Runtime,
   prepared: Prepared,
   model: String,
   source: String,
-  endpoint: Option(String),
   instructions: String,
   summarize: fn(compaction.SummaryRequest) ->
     Result(compaction.Summary, compaction.SummaryError),
@@ -2913,12 +2894,11 @@ pub fn compact_history_scoped(
     prepared,
     model,
     source,
-    endpoint,
+    None,
     instructions,
     summarize,
     history,
     True,
-    types.any_images,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -2928,18 +2908,21 @@ pub fn compact_history_scoped(
 }
 
 /// Prepare one provider request and its strategy-neutral inspection facts.
+/// `route` is the upstream `runtime.upstream` bound the request to: its
+/// endpoint, catalog answer and image limits are what compaction weighs.
+/// None is a caller with no route, whose model no catalog describes and
+/// whose request takes any images.
 pub fn prepare_view_scoped(
   runtime: Runtime,
   prepared: Prepared,
   model: String,
   source: String,
-  endpoint: Option(String),
+  route: Option(extension.Upstream),
   instructions: String,
   summarize: fn(compaction.SummaryRequest) ->
     Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
   force: Bool,
-  images: types.ImageLimits,
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
@@ -2950,12 +2933,11 @@ pub fn prepare_view_scoped(
     prepared,
     model,
     source,
-    endpoint,
+    route,
     instructions,
     summarize,
     history,
     force,
-    images,
     compacting,
     project,
     replayable,
@@ -2973,10 +2955,9 @@ pub fn project_view_scoped(
   prepared: Prepared,
   model: String,
   source: String,
-  endpoint: Option(String),
+  route: Option(extension.Upstream),
   instructions: String,
   history: List(types.Input),
-  images: types.ImageLimits,
   sizing: Option(compaction.Sizing),
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
@@ -2984,12 +2965,11 @@ pub fn project_view_scoped(
     prepared,
     model,
     source,
-    endpoint,
+    route,
     instructions,
     fn(_) { Error(compaction.Failed("a projection never summarizes")) },
     history,
     False,
-    images,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -3003,13 +2983,12 @@ fn view_scoped(
   prepared: Prepared,
   model: String,
   source: String,
-  endpoint: Option(String),
+  route: Option(extension.Upstream),
   instructions: String,
   summarize: fn(compaction.SummaryRequest) ->
     Result(compaction.Summary, compaction.SummaryError),
   history: List(types.Input),
   force: Bool,
-  images: types.ImageLimits,
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
@@ -3023,7 +3002,14 @@ fn view_scoped(
 ) -> Result(compaction.Prepared, String) {
   use _ <- result.try(owned_by(runtime, prepared.owner))
   let enabled = composition.extensions(prepared.composition)
-  let info = model_info(prepared, model, endpoint)
+  let #(endpoint, info, images) = case route {
+    Some(upstream) -> #(
+      extension.clean_endpoint(upstream.endpoint),
+      upstream.model_info,
+      upstream.images,
+    )
+    None -> #(None, None, types.any_images)
+  }
   use window <- result.try(session_configuration.context_window(
     runtime.ledger,
     prepared.id,
@@ -3049,7 +3035,6 @@ fn view_scoped(
             prepared.id,
             project,
           ),
-          reader(info),
           images,
           compacting,
           project,

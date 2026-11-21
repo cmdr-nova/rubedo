@@ -131,6 +131,7 @@ fn fake_provider() -> extension.Extension {
               images: types.any_images,
               output: extension.NoCeiling,
               resolved_effort: None,
+              model_info: None,
               count: None,
             )),
           )

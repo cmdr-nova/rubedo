@@ -810,7 +810,7 @@ pub fn models(
           Error(_) -> runtime.listed_models(host, provider.0, provider.1)
           Ok(id) -> {
             let info =
-              extension.provider_model_info(
+              extension.model_info(
                 runtime.global(host) |> result.unwrap([]),
                 provider.0,
                 id,

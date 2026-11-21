@@ -91,6 +91,7 @@ fn resolve(
       ),
       extension.NoCeiling,
       None,
+      None,
       Some(fn(request) {
         use token <- result.try(access_token())
         use body <- result.try(wire.count_body(request))

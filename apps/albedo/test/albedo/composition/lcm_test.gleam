@@ -481,7 +481,6 @@ pub fn a_part_cut_at_its_limit_marks_the_combined_summary_cut_off_test() -> Nil 
       runtime.prepared(session),
       "model",
       "model",
-      None,
       "",
       fn(request) {
         case
@@ -511,7 +510,6 @@ fn compact(
     runtime.prepared(session),
     "model",
     "model",
-    None,
     "",
     fn(request) {
       summarize(request) |> result.map(compaction.Summary(_, False, None))
@@ -553,7 +551,6 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       fn(_) { Ok(compaction.Summary("folded", False, None)) },
       history,
       False,
-      types.any_images,
       fn(_) { Nil },
       compaction.unprojected,
       fn() { False },
@@ -597,7 +594,6 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
       },
       history,
       True,
-      types.any_images,
       fn(_) { Nil },
       fn(rows) { Ok(list.map(rows, fn(_) { types.Assistant("converted") })) },
       fn() { False },
@@ -952,7 +948,6 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
       fn(_) { panic as "no compaction is due" },
       history,
       False,
-      types.any_images,
       fn(_) { Nil },
       project,
       fn() { False },
@@ -1024,7 +1019,6 @@ fn prepare_reported(
     fn(_) { Ok(compaction.Summary("folded", False, None)) },
     history,
     False,
-    types.any_images,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
