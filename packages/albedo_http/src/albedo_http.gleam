@@ -25,6 +25,7 @@ import albedo_http/socket.{type Socket}
 import albedo_http/tls.{type Trust}
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -1149,6 +1150,33 @@ type Nomatch {
 
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic
+
+/// What this package's tests check of an open connection's state: its
+/// socket, its network timeout, its admission check, and whether it still
+/// holds its request to send again.
+@internal
+pub type Inspection {
+  Inspection(
+    socket: Socket,
+    timeout: Int,
+    guard: Option(Guard),
+    replayable: Bool,
+  )
+}
+
+/// The state of `connection`, or `None` when it is closed or the calling
+/// process does not own it.
+@internal
+pub fn inspect(connection: Connection) -> Option(Inspection) {
+  use <- bool.guard(connection.owner != process.self(), None)
+  use state <- option.map(load(connection.ref))
+  Inspection(
+    socket: state.socket,
+    timeout: state.timeout,
+    guard: state.guard,
+    replayable: option.is_some(state.retry),
+  )
+}
 
 fn load(ref: Reference) -> Option(State) {
   let value = get(AlbedoHttpState(ref))
