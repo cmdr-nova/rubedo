@@ -133,13 +133,28 @@ func TestStartersConvergeOnOneDaemonThatOutlivesCancelledWaits(t *testing.T) {
 			if !slices.Contains(schedule.cancelled, true) && len(attempts(t, home)) != 1 {
 				t.Fatalf("starters executed %v, not one daemon", attempts(t, home))
 			}
+			// A daemon that found the home held writes its attempt and then
+			// exits, and its starter reaps it, so it may still be on its way
+			// out when the attempt is read.
 			for _, executed := range attempts(t, home) {
-				if executed.pid != owner && (executed.held || syscall.Kill(executed.pid, 0) == nil) {
+				if executed.pid != owner && (executed.held || !exits(executed.pid, 10*time.Second)) {
 					t.Fatalf("a second daemon %+v runs beside %d", executed, owner)
 				}
 			}
 		})
 	}
+}
+
+// exits reports whether process pid is gone, or goes within limit.
+func exits(pid int, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
 }
 
 // attempts answers each daemon executed, and whether it took the home.
