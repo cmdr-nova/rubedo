@@ -214,6 +214,21 @@ fn serve_once(inbox: Subject(Once), armed: Option(fn() -> Nil)) -> Nil {
 
 pub fn mail_that_arrives_during_a_turn_is_always_read_test() -> Nil {
   use case_ <- albedo_property.run(8, case_())
+  read_once(case_)
+}
+
+/// A letter posted after the turn's last inbox drain, with no other letter
+/// to start a later turn, is read only through the queue start that follows
+/// the turn's end. The property rarely generates it alone: any letter posted
+/// earlier starts a second turn, which reads the late one too. Shrunk from
+/// the property at ALBEDO_PROPERTY_CASES=300.
+pub fn a_letter_posted_after_the_last_drain_is_read_test() -> Nil {
+  read_once(Case(0, False, [#(InStopping, mail_value.Answer(True))]))
+}
+
+/// Runs `case_` and checks that afterwards nothing waits unread and each
+/// letter was read exactly once.
+fn read_once(case_: Case) -> Nil {
   let reached = process.new_subject()
   let pending = once()
   let steps =
