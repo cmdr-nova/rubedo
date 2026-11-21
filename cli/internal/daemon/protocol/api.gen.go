@@ -2772,6 +2772,15 @@ type ProviderSettingsResource struct {
 	Value ProviderSettings `json:"value"`
 }
 
+// ProxyAudioPart defines model for ProxyAudioPart.
+type ProxyAudioPart struct {
+	InputAudio struct {
+		Data   string `json:"data"`
+		Format string `json:"format"`
+	} `json:"input_audio"`
+	Type string `json:"type"`
+}
+
 // ProxyChunk defines model for ProxyChunk.
 type ProxyChunk struct {
 	Choices []struct {

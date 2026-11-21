@@ -20020,6 +20020,24 @@ components:
           additionalProperties: false
       required: [type, image_url]
       additionalProperties: false
+    ProxyAudioPart:
+      type: object
+      properties:
+        type:
+          const: input_audio
+        input_audio:
+          type: object
+          properties:
+            data:
+              type: string
+              contentEncoding: base64
+            format:
+              type: string
+              enum: [wav, mp3]
+          required: [data, format]
+          additionalProperties: false
+      required: [type, input_audio]
+      additionalProperties: false
     ProxyToolCall:
       type: object
       properties:
@@ -20057,6 +20075,7 @@ components:
                     oneOf:
                       - $ref: '#/components/schemas/ProxyTextPart'
                       - $ref: '#/components/schemas/ProxyImagePart'
+                      - $ref: '#/components/schemas/ProxyAudioPart'
             - type: 'null'
         name:
           type: string

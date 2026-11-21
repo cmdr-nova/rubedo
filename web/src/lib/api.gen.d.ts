@@ -6758,6 +6758,15 @@ export interface components {
                 detail?: "auto" | "low" | "high";
             };
         };
+        ProxyAudioPart: {
+            /** @constant */
+            type: "input_audio";
+            input_audio: {
+                data: string;
+                /** @enum {string} */
+                format: "wav" | "mp3";
+            };
+        };
         ProxyToolCall: {
             id: string;
             /** @constant */
@@ -6771,7 +6780,7 @@ export interface components {
         ProxyMessage: {
             /** @enum {string} */
             role: "system" | "developer" | "user" | "assistant" | "tool";
-            content?: (string | (components["schemas"]["ProxyTextPart"] | components["schemas"]["ProxyImagePart"])[]) | null;
+            content?: (string | (components["schemas"]["ProxyTextPart"] | components["schemas"]["ProxyImagePart"] | components["schemas"]["ProxyAudioPart"])[]) | null;
             name?: string;
             tool_call_id?: string;
             tool_calls?: components["schemas"]["ProxyToolCall"][];

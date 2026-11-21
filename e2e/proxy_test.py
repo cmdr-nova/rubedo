@@ -1,9 +1,12 @@
 """OpenAI-compatible proxy enablement, model routing, streaming, and state projection."""
 
+import base64
+import io
 import json
 import unittest
 import urllib.error
 import urllib.request
+import wave
 
 from daemon_test import delayed_request, refused_request
 from harness import Albedo, Provider, exclusive, Reply
@@ -121,6 +124,7 @@ class ProxyTests(unittest.TestCase):
         self.cx = f"cx-{self.provider.route}"
         self.broken = f"broken-{self.provider.route}"
         self.think = f"think-{self.provider.route}"
+        self.hear = f"hear-{self.provider.route}"
         profiles = {
             self.chat: {
                 "baseUrl": endpoint,
@@ -145,6 +149,12 @@ class ProxyTests(unittest.TestCase):
                 "model": "m-think",
                 "protocol": "chat_completions",
             },
+            self.hear: {
+                "baseUrl": endpoint,
+                "apiKey": "k",
+                "model": "m-hear",
+                "protocol": "chat_completions",
+            },
             self.broken: {"model": 3},
         }
         catalog = {
@@ -156,7 +166,11 @@ class ProxyTests(unittest.TestCase):
                         "reasoning_options": [
                             {"type": "effort", "values": ["none", "low", "high"]}
                         ],
-                    }
+                    },
+                    "m-hear": {
+                        "id": "m-hear",
+                        "modalities": {"input": ["text", "audio"], "output": ["text"]},
+                    },
                 },
             }
         }
@@ -399,6 +413,37 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(path.endswith("/v1/chat/completions"), path)
         self.assertEqual(sent["model"], "m-chat")
         self.assertEqual(sent["messages"][0], OPENING[0])
+
+    def test_audio_parts_reach_the_provider_as_input_audio(self):
+        clip = io.BytesIO()
+        with wave.open(clip, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(8000)
+            out.writeframes(b"\x00\x00" * 400)
+        wav = base64.b64encode(clip.getvalue()).decode()
+        with self.post(
+            {
+                "model": self.hear,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "listen"},
+                            {
+                                "type": "input_audio",
+                                "input_audio": {"data": wav, "format": "wav"},
+                            },
+                        ],
+                    }
+                ],
+            }
+        ) as response:
+            json.load(response)
+        _, sent = self.sent()
+        parts = sent["messages"][-1]["content"]
+        [audio] = [part for part in parts if part["type"] == "input_audio"]
+        self.assertEqual(audio["input_audio"], {"data": wav, "format": "wav"})
 
     def test_response_state_round_trips_only_to_originating_profile(self):
         ask = [{"role": "user", "content": "call a tool"}]

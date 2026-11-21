@@ -30,9 +30,11 @@ the audio or the pictures, so a clip that passes may still fail to play.
 `albedo_image.inspect_media` reads pictures and clips and `albedo_image.inspect`
 reads pictures only. Use
 [`image.media_from_base64`](../packages/albedo_sdk/src/albedo_sdk/image.gleam)
-where a clip may arrive and `image.from_base64` where only a picture may, as
-image generation references and the proxy's `image_url` parts do. A stored clip
-read again is matched by `albedo_image.matches` against its first bytes only.
+where a clip may arrive, as the proxy's `input_audio` parts do (wav or mp3,
+checked against the `format` they name), and `image.from_base64` where only a
+picture may, as image generation references and the proxy's `image_url` parts
+do. A stored clip read again is matched by `albedo_image.matches` against its
+first bytes only.
 
 A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, a picture
 `types.max_image_bytes` (5 MiB); `types.max_bytes(mime)` picks the bound, and

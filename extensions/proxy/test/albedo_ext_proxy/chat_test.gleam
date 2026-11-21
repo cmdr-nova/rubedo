@@ -41,6 +41,36 @@ pub fn remote_images_are_refused_test() -> Nil {
   assert string.contains(message, "data urls")
 }
 
+const tiny_wav =
+  "UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+
+fn audio_request(format: String, role: String) -> String {
+  "{\"model\":\"p/m\",\"messages\":[{\"role\":\""
+  <> role
+  <> "\",\"content\":[{\"type\":\"text\",\"text\":\"listen\"},{\"type\":\"input_audio\",\"input_audio\":{\"data\":\""
+  <> tiny_wav
+  <> "\",\"format\":\""
+  <> format
+  <> "\"}}]}]}"
+}
+
+pub fn input_audio_arrives_as_a_clip_test() -> Nil {
+  let assert Ok(completion) = parse(audio_request("wav", "user"))
+  let assert [types.UserImage("listen", [clip])] = inputs(completion)
+  assert types.media_kind(clip) == types.Audio
+  assert types.image_meta(clip).0 == "audio/wav"
+}
+
+pub fn input_audio_must_be_the_format_it_names_test() -> Nil {
+  let assert Error(message) = parse(audio_request("mp3", "user"))
+  assert string.contains(message, "mp3")
+}
+
+pub fn input_audio_belongs_to_user_messages_test() -> Nil {
+  let assert Error(_) = parse(audio_request("wav", "assistant"))
+  Nil
+}
+
 pub fn provider_state_rides_back_in_the_first_call_id_test() -> Nil {
   let carried = chat.carry(responses_turn(), "cx", types.Responses)
   let assert [first, second] = carried.tool_calls

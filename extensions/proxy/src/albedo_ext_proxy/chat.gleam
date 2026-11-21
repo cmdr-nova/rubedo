@@ -42,6 +42,13 @@ pub type Completion {
 pub opaque type Part {
   Text(String)
   ImageUrl(String)
+  InputAudio(format: AudioFormat, data: String)
+}
+
+/// The two containers Chat Completions `input_audio` names.
+type AudioFormat {
+  Wav
+  Mp3
 }
 
 pub opaque type Message {
@@ -338,7 +345,7 @@ fn options_decoder() -> decode.Decoder(types.Options) {
 
 fn message_decoder() -> decode.Decoder(Message) {
   let part =
-    api.object(["type", "text", "image_url"], {
+    api.object(["type", "text", "image_url", "input_audio"], {
       use kind <- decode.field("type", decode.string)
       case kind {
         "text" ->
@@ -364,8 +371,24 @@ fn message_decoder() -> decode.Decoder(Message) {
             ),
           )
         }
+        "input_audio" ->
+          api.object(
+            ["type", "input_audio"],
+            decode.field(
+              "input_audio",
+              api.object(["data", "format"], {
+                use data <- decode.field("data", decode.string)
+                use format <- decode.field("format", audio_format())
+                decode.success(InputAudio(format, data))
+              }),
+              decode.success,
+            ),
+          )
         other ->
-          decode.failure(Text(""), "text or image_url part, got " <> other)
+          decode.failure(
+            Text(""),
+            "text, image_url or input_audio part, got " <> other,
+          )
       }
     })
   let content =
@@ -434,16 +457,16 @@ fn message_decoder() -> decode.Decoder(Message) {
           call_id,
           option.unwrap(option.or(thinking, reasoning), ""),
         )
-      let has_image =
+      let has_media =
         list.any(parts, fn(part) {
           case part {
-            ImageUrl(_) -> True
-            _ -> False
+            ImageUrl(_) | InputAudio(..) -> True
+            Text(_) -> False
           }
         })
       case
         list.length(calls) <= 200
-        && { !has_image || role == "user" }
+        && { !has_media || role == "user" }
         && { calls == [] || role == "assistant" }
         && { role != "tool" || call_id != "" }
       {
@@ -624,11 +647,12 @@ fn user(parts: List(Part)) -> Result(List(types.Input), String) {
   use images <- result.map(
     list.filter_map(parts, fn(part) {
       case part {
-        ImageUrl(url) -> Ok(url)
+        ImageUrl(url) -> Ok(data_image(url))
+        InputAudio(format, data) -> Ok(audio_clip(format, data))
         Text(_) -> Error(Nil)
       }
     })
-    |> list.try_map(data_image),
+    |> result.all,
   )
   case images {
     [] -> [types.User(text(parts))]
@@ -645,6 +669,32 @@ fn data_image(url: String) -> Result(types.Image, String) {
         False -> Error("images must use supported base64 data urls")
       }
     _ -> Error("images must be base64 data urls")
+  }
+}
+
+/// Chat Completions audio arrives inline as wav or mp3; the clip must be the
+/// type its `format` names, read from its own container.
+fn audio_clip(
+  format: AudioFormat,
+  data: String,
+) -> Result(types.Image, String) {
+  let #(name, mime) = case format {
+    Wav -> #("wav", "audio/wav")
+    Mp3 -> #("mp3", "audio/mpeg")
+  }
+  use clip <- result.try(image.media_from_base64(data))
+  case types.image_meta(clip).0 == mime {
+    True -> Ok(clip)
+    False ->
+      Error("input_audio data is not the " <> name <> " its format names")
+  }
+}
+
+fn audio_format() -> decode.Decoder(AudioFormat) {
+  use name <- decode.then(enum_string(["wav", "mp3"]))
+  case name {
+    "wav" -> decode.success(Wav)
+    _ -> decode.success(Mp3)
   }
 }
 
@@ -673,7 +723,7 @@ fn text(parts: List(Part)) -> String {
   |> list.filter_map(fn(part) {
     case part {
       Text(text) -> Ok(text)
-      ImageUrl(_) -> Error(Nil)
+      ImageUrl(_) | InputAudio(..) -> Error(Nil)
     }
   })
   |> string.join("\n")
