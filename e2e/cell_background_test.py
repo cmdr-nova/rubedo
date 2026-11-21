@@ -80,7 +80,11 @@ class CellBackgroundTests(unittest.TestCase):
             return text("done")
 
         def prepare(app):
-            app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "0.5"
+            # Every cell still running past this answers as backgrounded, the
+            # quick ones too. Those read the journal through the daemon, which
+            # took over half a second on a loaded gate; a started cell waits on
+            # its gate, so it detaches whatever this is.
+            app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "2"
             app.env["ALBEDO_IDLE_SECONDS"] = "2"
 
         self.provider = Provider(script)
