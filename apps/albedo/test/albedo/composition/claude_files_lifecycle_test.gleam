@@ -246,6 +246,38 @@ pub fn restart_expiry_and_quarantine_test() -> Nil {
   Nil
 }
 
+/// A rejection quarantines the rejecting caller's account, not only its
+/// saved handles: after the cache is written again, this caller still
+/// sends images inline while another caller uses the handle.
+pub fn rejection_quarantines_the_caller_beyond_the_purge_test() -> Nil {
+  use home <- with_home
+  let cache =
+    json.object([
+      #(
+        "account",
+        json.object([
+          #(
+            "fresh",
+            json.object([
+              #("id", json.string("file_saved")),
+              #("bytes", json.int(1)),
+            ]),
+          ),
+        ]),
+      ),
+    ])
+  write_cache(home, cache)
+  files.reject(home, "account", "bad file_0 handle")
+  write_cache(home, cache)
+  assert source(home, "fresh") == Error(Nil)
+  joined(
+    spawn_monitor(fn() {
+      let assert Ok(_) = source(home, "fresh")
+      Nil
+    }),
+  )
+}
+
 pub fn upload_limit_keeps_failures_inline_test() -> Nil {
   use home <- with_home
   use endpoint <- sdk_peer.with_responses("ALBEDO_CLAUDE_FILES_LIMIT_FIXTURE", [
