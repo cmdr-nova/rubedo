@@ -142,7 +142,7 @@ chunk at a valid offset leaves the staged segment unchanged.
 compares any overlapping bytes before appending the remainder. A mismatch leaves
 the staged segment unchanged. Keep segments byte-identical across changes. The
 golden case in
-[`transfer_codec_test.erl`](../apps/albedo/test/albedo/transfer/transfer_codec_test.erl)
+[`transfer_codec_test`](../apps/albedo/test/albedo/transfer/transfer_codec_test.gleam)
 pins the bytes and digest of a known export. Transfer adapters declare which
 extension data travels. See
 [carry rows when a session moves](../docs/extensions.md#carry-rows-when-a-session-moves)

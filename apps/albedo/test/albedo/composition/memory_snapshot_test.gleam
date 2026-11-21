@@ -8,8 +8,6 @@ import albedo_ext_memory/files.{Snapshot}
 import albedo_file
 import albedo_protect
 import albedo_sdk/settings
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/string
@@ -52,19 +50,19 @@ pub fn recovery_test() -> Nil {
     files.encode_receipt(
       files.Pending([#(<<"key">>, <<"digest">>)], <<"before">>, <<"after">>),
     )
-  write(receipt, pending)
+  scratch.write_bytes(receipt, pending)
   let assert Ok(_) = files.append(w, "note")
   assert files.read(w) == Ok("after\nnote\n")
   // Payload rename succeeded but receipt commit did not.
-  write(path, <<"after">>)
-  write(receipt, pending)
+  scratch.write_bytes(path, <<"after">>)
+  scratch.write_bytes(receipt, pending)
   let assert Ok(_) = files.save(w, "curated")
   assert files.read(w) == Ok("curated")
   // An external edit must not be overwritten during recovery.
-  write(receipt, pending)
+  scratch.write_bytes(receipt, pending)
   let assert Error(_) = files.save(w, "lost")
   assert files.read(w) == Ok("curated")
-  write(receipt, <<"corrupt">>)
+  scratch.write_bytes(receipt, <<"corrupt">>)
   let assert Error(_) = files.append(w, "lost")
   Nil
 }
@@ -107,11 +105,11 @@ pub fn export_test() -> Nil {
   use w, root <- fixture
   assert files.export_snapshot(w) == Ok(Snapshot(w, []))
   let assert Ok(_) = files.journal(w, "2026-01-01", "day")
-  write(albedo_file.join(root, "journal/other.md"), <<"ignore">>)
+  scratch.write_bytes(albedo_file.join(root, "journal/other.md"), <<"ignore">>)
   assert files.export_snapshot(w)
     == Ok(Snapshot(w, [#("journal/2026-01-01.md", "day\n")]))
   let path = albedo_file.join(root, "journal/2026-01-02.md")
-  write(
+  scratch.write_bytes(
     path <> ".imports",
     files.encode_receipt(
       files.Pending([#(<<"key">>, <<"digest">>)], <<>>, <<"recovered">>),
@@ -159,13 +157,6 @@ fn slug(workspace: String) -> String {
   |> string.concat
 }
 
-fn write(path: String, bytes: BitArray) -> Nil {
-  assert write_file(path, bytes) == atom.to_dynamic(atom.create("ok"))
-}
-
 /// Bytes that are not UTF-8, as the String a snapshot carries off the wire.
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, bytes: BitArray) -> Dynamic

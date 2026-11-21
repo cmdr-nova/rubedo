@@ -39,6 +39,11 @@ pub fn write(base: String, relative: String, content: String) -> String {
   path
 }
 
+/// Writes `bytes` to the file at `path`, replacing what it held.
+pub fn write_bytes(path: String, bytes: BitArray) -> Nil {
+  assert write_binary(path, bytes) == ok()
+}
+
 /// The text of `relative` under `base`.
 pub fn read(base: String, relative: String) -> String {
   let assert Ok(bytes) = albedo_file.read(albedo_file.join(base, relative))
@@ -94,6 +99,9 @@ fn ensure_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, content: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_binary(path: String, bytes: BitArray) -> Dynamic
 
 @external(erlang, "file", "delete")
 fn delete(path: String) -> Dynamic

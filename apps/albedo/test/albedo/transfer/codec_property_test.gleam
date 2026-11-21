@@ -4,7 +4,7 @@
 //// not join back, shifts a number it should leave, moves a workspace that
 //// only shares a prefix, or crashes on a damaged segment. The codec is pure
 //// over two SQLite connections and a file, so generated rows run here; the
-//// byte-level golden segment stays in transfer_codec_test.erl.
+//// byte-level golden segment stays in transfer_codec_test.
 
 import albedo/transfer/codec
 import albedo_property
