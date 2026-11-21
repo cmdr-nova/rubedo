@@ -108,6 +108,27 @@ Missing image usage does not establish that a call consumed no quota or incurred
 no charge. See [image generation](imagegen.md) for request identifiers and
 recovery rules.
 
+## Messages content blocks
+
+Messages refuses an empty text block. Both Anthropic Messages encoders, the
+shared
+[request encoder](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam)
+and [Claude's](../extensions/claude/src/albedo_ext_claude/wire.gleam), build
+their content from
+[`albedo_anthropic/content`](../packages/albedo_anthropic/src/albedo_anthropic/content.gleam),
+whose opaque blocks cannot hold one: `content.text` gives no block for empty
+text, and `content.recorded` drops the empty text blocks a stream may record
+when native replay sends the rest of a turn's blocks back as they were read.
+Native replay is validated against the transcript first, so signed and redacted
+thinking and matched tool calls stay native. An input with no block adds no
+message, and a tool result with no content is the empty string. Stored history
+is not rewritten.
+
+An input's cache mark goes on the last block it encodes. `content.marks_tail`
+decides whether a request's last input carries one, for the encoders and for
+their `cache_marks` alike, so the marks the ledger records are the ones the body
+sends.
+
 ## Tool call replay
 
 A provider can stream tool-call arguments that are broken JSON or not a JSON

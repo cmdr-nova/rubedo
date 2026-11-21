@@ -1,5 +1,6 @@
 //// Anthropic Messages SSE into albedo events and chat-shaped portable replay.
 
+import albedo_anthropic/content
 import albedo_anthropic/refusal
 import albedo_anthropic/request
 import albedo_json/decoding
@@ -470,7 +471,10 @@ fn native_block(
         ]),
       )
     Tool(_, id, name, chunks) ->
-      Ok(request.tool_use_block(id, wire_name(name), arguments(chunks)))
+      Ok(
+        request.tool_use_block(id, wire_name(name), arguments(chunks))
+        |> content.to_json,
+      )
   }
 }
 

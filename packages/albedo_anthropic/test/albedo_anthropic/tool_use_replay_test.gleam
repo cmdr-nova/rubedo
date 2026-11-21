@@ -3,6 +3,7 @@
 //// value must replay as empty input, or every later request in the session is
 //// refused. Object arguments must keep their content.
 
+import albedo_anthropic/content
 import albedo_anthropic/request
 import gleam/dynamic/decode
 import gleam/json
@@ -23,7 +24,9 @@ pub fn only_object_arguments_keep_their_input_test() -> Nil {
   ]
   |> list.each(fn(case_) {
     let block =
-      request.tool_use_block("toolu_1", "python", case_.0) |> json.to_string
+      request.tool_use_block("toolu_1", "python", case_.0)
+      |> content.to_json
+      |> json.to_string
     let assert Ok(input) =
       json.parse(block, decode.at(["input"], decode.dynamic))
     let assert Ok(expected) = json.parse(case_.1, decode.dynamic)

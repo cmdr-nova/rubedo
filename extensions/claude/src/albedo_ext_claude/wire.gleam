@@ -1,6 +1,7 @@
 //// Albedo chat history into Anthropic Messages. Replay preserves Claude's
 //// signed thinking blocks; foreign-model turns replay as text and tool calls.
 
+import albedo_anthropic/content
 import albedo_anthropic/refusal
 import albedo_anthropic/request as messages_request
 import albedo_anthropic/schema
@@ -32,7 +33,7 @@ import gleam/result
 import gleam/string
 
 type Message {
-  Message(role: String, blocks: List(Json))
+  Message(role: String, blocks: List(content.Block))
 }
 
 type History {
@@ -324,7 +325,7 @@ fn messages_with(
   use history <- result.map(
     list.try_fold(
       mark_last(request.input, fn(input, last) {
-        #(input, last && request.options.cache)
+        #(input, last && request.options.cache && content.marks_tail(input))
       }),
       History([], dict.new()),
       fn(history, pair) { add(history, pair.0, request.model, files, pair.1) },
@@ -335,7 +336,10 @@ fn messages_with(
   |> list.map(fn(message) {
     json.object([
       #("role", json.string(message.role)),
-      #("content", json.preprocessed_array(message.blocks)),
+      #(
+        "content",
+        json.preprocessed_array(list.map(message.blocks, content.to_json)),
+      ),
     ])
   })
 }
@@ -479,52 +483,55 @@ fn add(
   files: files.Snapshot,
   last: Bool,
 ) -> Result(History, types.Error) {
+  use #(history, role, blocks) <- result.map(input_blocks(
+    history,
+    input,
+    model,
+    files,
+  ))
+  let mark = case last {
+    True -> Some(tail_cache())
+    False -> None
+  }
+  push(history, role, content.mark(blocks, mark))
+}
+
+/// The role and blocks `input` is sent as, with the calls a replayed turn
+/// adds for the tool results after it.
+fn input_blocks(
+  history: History,
+  input: types.Input,
+  model: String,
+  files: files.Snapshot,
+) -> Result(#(History, String, List(content.Block)), types.Error) {
+  let images = list.map(_, image_block(files, _))
   case input {
-    types.User(text) -> Ok(push(history, "user", [text_block(text, last)]))
-    types.Assistant(text) ->
-      Ok(push(history, "assistant", [text_block(text, last)]))
-    types.UserImage(text, images) -> {
-      // An empty text carries no block: compaction frames follow the archive
-      // prompt as bare images in one user message.
-      let count = list.length(images)
-      let images =
-        list.index_map(images, fn(image, index) {
-          image_block(files, image, last && index == count - 1)
-        })
-      let blocks = case text {
-        "" -> images
-        _ -> [text_block(text, False), ..images]
-      }
-      Ok(push(history, "user", blocks))
-    }
-    types.ToolOutput(id, text, images) -> {
-      use _ <- result.try(
+    types.User(text) -> Ok(#(history, "user", content.text(text)))
+    types.Assistant(text) -> Ok(#(history, "assistant", content.text(text)))
+    // An empty text carries no block: compaction frames follow the archive
+    // prompt as bare images in one user message.
+    types.UserImage(text, attached) ->
+      Ok(#(history, "user", list.append(content.text(text), images(attached))))
+    types.ToolOutput(id, text, attached) -> {
+      use _ <- result.map(
         dict.get(history.calls, id)
         |> result.replace_error(types.InvalidRequest(
           "tool output without preceding Claude tool call: " <> id,
         )),
       )
-      let content = case images {
-        [] -> json.string(text)
-        images ->
-          json.preprocessed_array([
-            text_block(text, False),
-            ..list.map(images, image_block(files, _, False))
-          ])
-      }
-      Ok(
-        push(history, "user", [
-          json.object([
-            #("type", json.string("tool_result")),
-            #("tool_use_id", json.string(id)),
-            #("content", content),
-            ..cache_field(last)
-          ]),
-        ]),
-      )
+      #(history, "user", [
+        case attached {
+          [] -> content.text_result(id, text)
+          _ ->
+            content.tool_result(
+              id,
+              list.append(content.text(text), images(attached)),
+            )
+        },
+      ])
     }
     types.Replay(item) -> {
-      use message <- result.try(
+      use message <- result.map(
         types.inspect_item(item, replay_decoder())
         |> result.map_error(fn(error) {
           types.InvalidRequest(
@@ -549,7 +556,7 @@ fn add(
         list.fold(message.calls, history.calls, fn(calls, call) {
           dict.insert(calls, call.id, call.name)
         })
-      Ok(push(History(..history, calls: calls), "assistant", blocks))
+      #(History(..history, calls: calls), "assistant", blocks)
     }
   }
 }
@@ -573,22 +580,10 @@ fn replay_decoder() -> decode.Decoder(Replay) {
   decode.success(Replay(message.text, thinking, message.calls, message.details))
 }
 
-fn portable_blocks(message: Replay) -> List(Json) {
-  let text =
-    list.filter_map(
-      [
-        message.thinking,
-        message.text,
-      ],
-      fn(text) {
-        case text {
-          "" -> Error(Nil)
-          _ -> Ok(text_block(text, False))
-        }
-      },
-    )
-  list.append(
-    text,
+fn portable_blocks(message: Replay) -> List(content.Block) {
+  list.flatten([
+    content.text(message.thinking),
+    content.text(message.text),
     list.map(message.calls, fn(call) {
       messages_request.tool_use_block(
         call.id,
@@ -596,18 +591,23 @@ fn portable_blocks(message: Replay) -> List(Json) {
         call.arguments,
       )
     }),
-  )
+  ])
 }
 
 /// Merge adjacent roles; Anthropic requires alternating user/assistant turns.
-fn push(history: History, role: String, blocks: List(Json)) -> History {
-  case history.messages {
-    [Message(last, previous), ..rest] if last == role ->
+fn push(
+  history: History,
+  role: String,
+  blocks: List(content.Block),
+) -> History {
+  case blocks, history.messages {
+    [], _ -> history
+    _, [Message(last, previous), ..rest] if last == role ->
       History(..history, messages: [
         Message(role, list.append(previous, blocks)),
         ..rest
       ])
-    messages ->
+    _, messages ->
       History(..history, messages: [Message(role, blocks), ..messages])
   }
 }
@@ -633,24 +633,34 @@ fn system_blocks(
     ApiKey(_), _ -> []
   }
   let head = case request.options.cache {
-    True -> cached_text_block
-    False -> text_block(_, False)
+    True -> Some(head_cache())
+    False -> None
+  }
+  let text = fn(text, cache) {
+    content.mark(content.text(text), cache) |> list.map(content.to_json)
   }
   case uses_claude_code_identity(auth) {
     True ->
-      list.append(billing, case request.instructions, shared_split(request) {
-        Some(_), Some(#(shared, rest)) -> [
-          text_block(identity, False),
-          head(shared),
-          head(rest),
-        ]
-        Some(text), None -> [text_block(identity, False), head(text)]
-        None, _ -> [head(identity)]
-      })
+      list.flatten([
+        billing,
+        ..case request.instructions, shared_split(request) {
+          Some(_), Some(#(shared, rest)) -> [
+            text(identity, None),
+            text(shared, head),
+            text(rest, head),
+          ]
+          Some(instructions), None if instructions != "" -> [
+            text(identity, None),
+            text(instructions, head),
+          ]
+          _, _ -> [text(identity, head)]
+        }
+      ])
     False ->
       case request.instructions, shared_split(request) {
-        Some(_), Some(#(shared, rest)) -> [head(shared), head(rest)]
-        Some(text), None -> [head(text)]
+        Some(_), Some(#(shared, rest)) ->
+          list.append(text(shared, head), text(rest, head))
+        Some(instructions), None -> text(instructions, head)
         None, _ -> []
       }
   }
@@ -668,29 +678,6 @@ fn uses_claude_code_identity(auth: Auth) -> Bool {
 fn shared_split(request: types.Request) -> Option(#(String, String)) {
   use <- bool.guard(!request.options.cache, None)
   types.split_instructions(request)
-}
-
-fn cached_text_block(text: String) -> Json {
-  json.object([
-    #("type", json.string("text")),
-    #("text", json.string(text)),
-    head_cache(),
-  ])
-}
-
-fn cache_field(cache: Bool) -> List(#(String, Json)) {
-  case cache {
-    True -> [tail_cache()]
-    False -> []
-  }
-}
-
-fn text_block(text: String, cache: Bool) -> Json {
-  json.object([
-    #("type", json.string("text")),
-    #("text", json.string(text)),
-    ..cache_field(cache)
-  ])
 }
 
 fn tool_block(tool: types.Tool, last: Bool) -> Json {
@@ -715,21 +702,17 @@ fn request_images(inputs: List(types.Input)) -> List(types.Image) {
   })
 }
 
-fn image_block(files: files.Snapshot, image: types.Image, cache: Bool) -> Json {
+fn image_block(files: files.Snapshot, image: types.Image) -> content.Block {
   let #(mime, _, _, _) = types.image_meta(image)
-  json.object([
-    #("type", json.string("image")),
-    #("source", case files.source(files, types.image_data(image)) {
-      Ok(source) -> source
-      Error(Nil) ->
-        json.object([
-          #("type", json.string("base64")),
-          #("media_type", json.string(mime)),
-          #("data", types.base64_string(types.image_data(image))),
-        ])
-    }),
-    ..cache_field(cache)
-  ])
+  content.image(case files.source(files, types.image_data(image)) {
+    Ok(source) -> source
+    Error(Nil) ->
+      json.object([
+        #("type", json.string("base64")),
+        #("media_type", json.string(mime)),
+        #("data", types.base64_string(types.image_data(image))),
+      ])
+  })
 }
 
 /// Claude cache writes use the one-hour TTL for both stable and moving
@@ -740,8 +723,8 @@ const tail_ttl_seconds = 3600
 
 /// The prefixes `encode` marks for caching: through the last tool, through
 /// the shared start of the system prompt when it has one, through the system
-/// prompt, and through the last input unless it is a replayed assistant turn,
-/// which carries no mark. Four, Anthropic's most. A request that asks for no
+/// prompt, and through the last input when `content.marks_tail` says it
+/// carries one. Four, Anthropic's most. A request that asks for no
 /// cache write carries none.
 pub fn cache_marks(
   auth: Auth,
@@ -757,17 +740,21 @@ pub fn cache_marks(
     None -> []
   }
   let system = case uses_claude_code_identity(auth), request.instructions {
-    False, None -> []
+    False, None | False, Some("") -> []
     _, _ -> [types.CacheMark(types.SystemSpan, head_ttl_seconds)]
   }
   let tail = case list.last(request.input) {
-    Ok(types.Replay(_)) | Error(Nil) -> []
-    Ok(_) -> [
-      types.CacheMark(
-        types.InputSpan(list.length(request.input) - 1),
-        tail_ttl_seconds,
-      ),
-    ]
+    Ok(input) ->
+      case content.marks_tail(input) {
+        True -> [
+          types.CacheMark(
+            types.InputSpan(list.length(request.input) - 1),
+            tail_ttl_seconds,
+          ),
+        ]
+        False -> []
+      }
+    Error(Nil) -> []
   }
   list.flatten([tools, shared, system, tail])
 }
