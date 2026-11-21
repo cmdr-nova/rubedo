@@ -126,8 +126,11 @@ class ReleaseLog:
         except FileNotFoundError:
             return ""
 
-    def released(self, session: str, pid: int) -> bool:
-        line = f"kernel released: session {session} pid {pid} "
+    def released(self, session: str, pid: int | None = None) -> bool:
+        """Whether `session` logged a release, of kernel `pid` or of any."""
+        line = f"kernel released: session {session} pid "
+        if pid is not None:
+            line += f"{pid} "
         return any((entry + " ").startswith(line) for entry in self.text().splitlines())
 
     def tail(self) -> str:
@@ -174,13 +177,30 @@ def cell(code):
     )
 
 
-def await_pool(meter, condition, what):
-    """Wait for the kernel pool to reach a state the product promises."""
+def await_pool(
+    meter,
+    condition,
+    what,
+    releases: "ReleaseLog | None" = None,
+    holding: tuple[str, ...] = (),
+):
+    """Wait for the kernel pool to reach a state the product promises.
+
+    A state in which the `holding` sessions hold kernels cannot be reached
+    once one of them released its kernel: under a loaded runner the scaled
+    idle release can fire before the spares are replenished. A release the
+    daemon logged since `releases.start` voids the repetition."""
     deadline = time.monotonic() + POOL_WAIT_SECONDS
     while True:
         held, processes = meter.kernels()
         if condition(held, processes):
             return
+        if releases is not None:
+            for session in holding:
+                if releases.released(session):
+                    raise KernelReleased(
+                        f"session {session} released its kernel before {what}"
+                    )
         if time.monotonic() > deadline:
             raise AssertionError(
                 f"kernel pool never reached: {what}: {held} {processes}"
@@ -534,12 +554,16 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         lambda held, _: first not in held,
                         "first kernel released",
                     )
+                releases = ReleaseLog(app.home / "daemon.log")
+                releases.start = releases.size()
                 turn(first, cell("print('wake')"), 2)
                 if meter:
                     await_pool(
                         meter,
                         lambda held, procs: pool_cohort_ready(held, procs, (first,)),
                         "configured spare cohort warmed by a wake",
+                        releases,
+                        (first,),
                     )
                     checkpoint("warm", 2)
                     point = checkpoints[-1]
@@ -558,6 +582,8 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                             held, procs, (first, second)
                         ),
                         "configured spare cohort replenished after adoption",
+                        releases,
+                        (first, second),
                     )
                 checkpoint("adopted", 3)
                 if meter:

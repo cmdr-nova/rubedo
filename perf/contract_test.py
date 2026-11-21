@@ -14,6 +14,7 @@ from safety import SecretScanner
 from scenarios import (
     KernelReleased,
     ReleaseLog,
+    await_pool,
     pool_cohort_ready,
     retained_kernel_pid,
 )
@@ -103,6 +104,21 @@ class PerformanceContract(unittest.TestCase):
                 )
             self.assertNotIsInstance(caught.exception, KernelReleased)
             self.assertIn("still runs, untracked", str(caught.exception))
+
+    def test_a_pool_wait_is_void_once_a_held_session_logs_a_release(self):
+        class Meter:
+            def kernels(self):
+                return {}, [{"pid": 1, "kind": "daemon"}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = ReleaseLog(Path(directory) / "daemon.log")
+            log.path.write_text("kernel released: session first pid 10 (automatic)\n")
+            with self.assertRaisesRegex(KernelReleased, "session first released"):
+                await_pool(Meter(), lambda held, _: False, "cohort", log, ("first",))
+            # A release of a session the state does not need is no excuse.
+            log.path.write_text("kernel released: session other pid 11 (automatic)\n")
+            self.assertTrue(log.released("other"))
+            self.assertFalse(log.released("first"))
 
     def test_the_release_log_matches_the_daemons_line_after_its_mark(self):
         with tempfile.TemporaryDirectory() as directory:
