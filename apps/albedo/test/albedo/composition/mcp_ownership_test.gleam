@@ -6,6 +6,7 @@
 //// and checks that every process and port it allocated ends.
 
 import albedo/composition/mcp_owner_support.{type Runtime}
+import albedo/support/scratch
 import albedo_ext_mcp/bundle.{type Bundle}
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
@@ -13,43 +14,150 @@ import albedo_ext_mcp/connection
 import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/owned
 import albedo_ext_mcp/watcher
+import albedo_ports/subprocess
 import albedo_sdk/extension
-import gleam/dynamic
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
 import gleeunit/should
 
-type Resources
+/// A monitor on a process or port, taken when the test listed it.
+type Resource {
+  ProcessResource(pid: Pid, monitor: process.Monitor)
+  PortResource(port: Port, monitor: process.Monitor)
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "monitored_by")
-fn monitored_by(pid: Pid) -> List(Pid)
+type Resources =
+  List(Resource)
 
-@external(erlang, "albedo_mcp_ownership_test_support", "has_port")
-fn has_port(pid: Pid) -> Bool
+/// The processes monitoring `pid`, without ports or resources.
+fn monitored_by(pid: Pid) -> List(Pid) {
+  info_terms(pid, "monitored_by") |> list.filter_map(as_pid)
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "port_clients")
-fn port_clients(owner: Pid) -> List(Pid)
+fn linked_ports(pid: Pid) -> List(Port) {
+  info_terms(pid, "links") |> list.filter_map(as_port)
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "resources")
-fn resources(pids: List(Pid)) -> Resources
+fn has_port(pid: Pid) -> Bool {
+  linked_ports(pid) != []
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "assert_down")
-fn assert_down(resources: Resources) -> Nil
+/// MCP stdio clients watching `owner`: the monitoring processes that own a
+/// port.
+fn port_clients(owner: Pid) -> List(Pid) {
+  list.filter(monitored_by(owner), has_port)
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "fake_server")
-fn fake_server() -> #(String, String)
+/// A monitor on each process and on every port it links, taken now.
+fn resources(pids: List(Pid)) -> Resources {
+  list.flat_map(pids, fn(pid) {
+    let ports = linked_ports(pid)
+    [
+      ProcessResource(pid, process.monitor(pid)),
+      ..list.map(ports, fn(port) { PortResource(port, monitor_port(port)) })
+    ]
+  })
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "control_dir")
-fn control_dir() -> String
+/// Every resource ends within five seconds, or this panics naming it.
+fn assert_down(resources: Resources) -> Nil {
+  list.each(resources, fn(resource) {
+    let down =
+      process.new_selector()
+      |> process.select_specific_monitor(resource.monitor, fn(_) { Nil })
+      |> process.selector_receive(5000)
+    case resource {
+      ProcessResource(pid, _) -> {
+        assert down == Ok(Nil)
+          as { "process survived: " <> string.inspect(pid) }
+        assert !process.is_alive(pid)
+      }
+      PortResource(port, _) -> {
+        assert down == Ok(Nil) as { "port survived: " <> string.inspect(port) }
+        assert port_info(port) == atom.to_dynamic(atom.create("undefined"))
+      }
+    }
+  })
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "write_control")
-fn write_control(dir: String, name: String, contents: String) -> Nil
+/// The interpreter and script the fake stdio server runs as.
+fn fake_server() -> #(String, String) {
+  let assert Ok(python) = subprocess.on_path("python3")
+  #(python, absname("../../e2e/fake_mcp_server.py"))
+}
 
-@external(erlang, "albedo_mcp_ownership_test_support", "remove_control")
-fn remove_control(dir: String) -> Nil
+/// A fresh control directory for the fake server.
+fn control_dir() -> String {
+  scratch.directory("albedo-mcp-ownership-")
+}
+
+fn write_control(dir: String, name: String, contents: String) -> Nil {
+  let _ = scratch.write(dir, name, contents)
+  Nil
+}
+
+fn remove_control(dir: String) -> Nil {
+  scratch.cleanup(dir)
+}
+
+/// The terms `process_info(Pid, Item)` lists, or none once `pid` has
+/// exited and the answer is `undefined`.
+fn info_terms(pid: Pid, item: String) -> List(Dynamic) {
+  process_info(pid, atom.create(item))
+  |> decode.run(decode.at([1], decode.list(decode.dynamic)))
+  |> result.unwrap([])
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: atom.Atom) -> Dynamic
+
+/// The term as a pid, when it is one. Gleam has no pid decoder, so this
+/// checks with `is_pid` and then retypes the same term.
+fn as_pid(term: Dynamic) -> Result(Pid, Nil) {
+  case is_pid(term) {
+    True -> Ok(retype(term))
+    False -> Error(Nil)
+  }
+}
+
+/// The term as a port, when it is one, checked as `as_pid` checks.
+fn as_port(term: Dynamic) -> Result(Port, Nil) {
+  case is_port(term) {
+    True -> Ok(retype(term))
+    False -> Error(Nil)
+  }
+}
+
+@external(erlang, "erlang", "is_pid")
+fn is_pid(term: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_port")
+fn is_port(term: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn retype(term: Dynamic) -> a
+
+fn monitor_port(port: Port) -> process.Monitor {
+  erlang_monitor(atom.create("port"), port)
+}
+
+@external(erlang, "erlang", "monitor")
+fn erlang_monitor(kind: atom.Atom, port: Port) -> process.Monitor
+
+@external(erlang, "erlang", "port_info")
+fn port_info(port: Port) -> Dynamic
+
+@external(erlang, "filename", "absname")
+fn absname(path: String) -> String
 
 // Fixtures.
 
