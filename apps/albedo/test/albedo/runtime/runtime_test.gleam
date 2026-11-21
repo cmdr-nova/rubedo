@@ -8,6 +8,7 @@ import albedo/runtime/copy_support
 import albedo/runtime/state as runtime_state
 import albedo/session
 import albedo/session/session_fixture
+import albedo_property
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/storage
@@ -56,7 +57,10 @@ pub fn runtime_handle_and_selection_carry_no_installed_copy_test() -> Nil {
   should.be_true(enabled_words < baseline + 256)
 }
 
-pub fn kernel_host_ownership_does_not_grow_with_the_swarm_test() -> Nil {
+/// A hundred sessions each write to the store, which a loaded CI disk can
+/// stretch past eunit's default limit.
+pub fn kernel_host_ownership_does_not_grow_with_the_swarm_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(180)
   let workspace = temporary_workspace()
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   session_fixture.initialise(host)

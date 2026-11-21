@@ -37,6 +37,7 @@ main() ->
         _ -> ok
     end,
     lists:foreach(fun require_tests/1, Modules),
+    preload(),
     Timed = [Module || Module <- ?TIMED, lists:member(Module, Modules)],
     Options = [
         verbose,
@@ -57,6 +58,24 @@ main() ->
             _ -> 1
         end
     ).
+
+%% The VM loads a module the first time something calls it. Left to that,
+%% the first test to start a runtime loads most of the app inside its eunit
+%% limit, one file read at a time. Under test/manual/stress.py on two cores
+%% that took 34 s of runtime_test's 50; loading every built module up front,
+%% under half a second on an idle machine, keeps it out of each test's time.
+preload() ->
+    Build = filename:absname("build"),
+    Modules = [
+        list_to_atom(Name)
+     || {Name, File, false} <- code:all_available(),
+        is_list(File),
+        lists:prefix(Build, filename:absname(File))
+    ],
+    case code:ensure_modules_loaded(Modules) of
+        ok -> ok;
+        {error, Failed} -> error({preload_failed, Failed})
+    end.
 
 workers() ->
     list_to_integer(string:trim(os:cmd("python3 ../../test/resources.py --get gleam"))).
