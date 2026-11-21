@@ -8,9 +8,13 @@ import albedo_http
 import albedo_http/body as request_body
 import albedo_http/framing
 import albedo_http/route
+import albedo_http/test_server.{
+  type Fixture, ChunkedTrickle, CloseAfterHeaders, CloseDelimited, ContentLength,
+  DropSecond, HeaderProbe, KeepAlive, LateEnd, SilentBody, SilentHead, SlowEnd,
+}
 import albedo_http/tls
 import gleam/bit_array
-import gleam/dynamic.{type Dynamic}
+
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -30,66 +34,6 @@ pub fn empty_request_body_finishes_without_a_socket_write_test() -> Nil {
   })
   |> should.equal(Ok(Nil))
 }
-
-type Fixture
-
-type Owner
-
-type Mode {
-  HeaderProbe
-  CloseDelimited
-  ChunkedTrickle
-  ContentLength
-  KeepAlive
-  DropSecond
-  SlowEnd
-  LateEnd
-  SilentHead
-  SilentBody
-  CloseAfterHeaders
-}
-
-@external(erlang, "albedo_http_test_server", "start")
-fn start(mode: Mode) -> Fixture
-
-@external(erlang, "albedo_http_test_server", "start_tls")
-fn start_tls(mode: Mode) -> Fixture
-
-@external(erlang, "albedo_http_test_server", "url")
-fn url(fixture: Fixture) -> String
-
-/// The DER roots a TLS fixture's certificate chains to.
-@external(erlang, "albedo_http_test_server", "roots")
-fn roots(fixture: Fixture) -> List(Dynamic)
-
-@external(erlang, "albedo_http_test_server", "owner_after_headers")
-fn owner_after_headers(fixture: Fixture) -> Owner
-
-@external(erlang, "albedo_http_test_server", "kill_owner")
-fn kill_owner(owner: Owner) -> Bool
-
-@external(erlang, "albedo_http_test_server", "await_closed")
-fn await_closed(fixture: Fixture) -> Bool
-
-@external(erlang, "albedo_http_test_server", "stop")
-fn stop(fixture: Fixture) -> Nil
-
-// HeaderProbe leaves accept under explicit fixture control so unopened checks
-// inspect the listener backlog after open returns, without an acceptor race.
-@external(erlang, "albedo_http_test_server", "unopened")
-fn unopened(fixture: Fixture) -> Bool
-
-@external(erlang, "albedo_http_test_server", "await_headers")
-fn await_headers(fixture: Fixture) -> String
-
-@external(erlang, "albedo_http_test_server", "await_body")
-fn await_body(fixture: Fixture) -> BitArray
-
-@external(erlang, "albedo_http_test_server", "unzstd")
-fn unzstd(bytes: BitArray) -> BitArray
-
-@external(erlang, "albedo_http_test_server", "gunzip")
-fn gunzip(bytes: BitArray) -> BitArray
 
 /// A body with a deferred part the transport reads only while sending.
 fn deferred_body() -> string_tree.StringTree {
@@ -113,32 +57,32 @@ pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
     #("x:probe", "value"),
   ]
   use header <- list.each(invalid)
-  let fixture = start(HeaderProbe)
+  let fixture = test_server.start(HeaderProbe)
   albedo_http.open(
     albedo_http.options(),
-    url(fixture),
+    test_server.url(fixture),
     [header],
     string_tree.new(),
     1000,
   )
   |> should.equal(Error(albedo_http.InvalidHeaders))
-  unopened(fixture) |> should.be_true
+  test_server.unopened(fixture) |> should.be_true
   albedo_http.open_method(
     albedo_http.options(),
     "GET",
-    url(fixture),
+    test_server.url(fixture),
     [header],
     string_tree.new(),
     1000,
   )
   |> should.equal(Error(albedo_http.InvalidHeaders))
-  unopened(fixture) |> should.be_true
-  stop(fixture)
+  test_server.unopened(fixture) |> should.be_true
+  test_server.stop(fixture)
 }
 
 pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   use method <- list.each(["POST", "GET"])
-  let fixture = start(HeaderProbe)
+  let fixture = test_server.start(HeaderProbe)
   let headers = [
     #("Host", "signed.example:8443"),
     #("X-Signed", "  a\tb  "),
@@ -149,7 +93,7 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
     "POST" ->
       albedo_http.open(
         albedo_http.options(),
-        url(fixture),
+        test_server.url(fixture),
         headers,
         string_tree.new(),
         1000,
@@ -158,14 +102,14 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
       albedo_http.open_method(
         albedo_http.options(),
         method,
-        url(fixture),
+        test_server.url(fixture),
         headers,
         string_tree.new(),
         1000,
       )
   }
   let assert Ok(connection) = opened
-  let captured = await_headers(fixture)
+  let captured = test_server.await_headers(fixture)
   list.each(headers, fn(header) {
     let #(name, value) = header
     string.contains(captured, "\r\n" <> name <> ": " <> value <> "\r\n")
@@ -176,79 +120,91 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   |> list.length
   |> should.equal(2)
   albedo_http.close(connection)
-  stop(fixture)
+  test_server.stop(fixture)
 }
 
 pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test() -> Nil {
   use #(compressed, encoding, decompress) <- list.each([
-    #(request_body.zstd, "zstd", unzstd),
-    #(request_body.gzip, "gzip", gunzip),
+    #(request_body.zstd, "zstd", test_server.unzstd),
+    #(request_body.gzip, "gzip", test_server.gunzip),
   ])
   let text = string.repeat("{\"role\":\"user\",\"content\":\"hello\"},", 200)
   let body = compressed(string_tree.from_string(text))
-  let fixture = start(HeaderProbe)
-  let assert Ok(connection) =
-    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
-  let head = await_headers(fixture)
-  string.contains(head, "\r\ncontent-encoding: " <> encoding <> "\r\n")
-  |> should.be_true
-  albedo_http.close(connection)
-  stop(fixture)
-
-  let fixture = start(ContentLength)
-  let assert Ok(connection) =
-    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
-  let sent = await_body(fixture)
-  { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
-  decompress(sent) |> should.equal(<<text:utf8>>)
-  albedo_http.close(connection)
-  stop(fixture)
-
-  let fixture = start(HeaderProbe)
+  let fixture = test_server.start(HeaderProbe)
   let assert Ok(connection) =
     albedo_http.open(
       albedo_http.options(),
-      url(fixture),
+      test_server.url(fixture),
+      [],
+      body,
+      1000,
+    )
+  let head = test_server.await_headers(fixture)
+  string.contains(head, "\r\ncontent-encoding: " <> encoding <> "\r\n")
+  |> should.be_true
+  albedo_http.close(connection)
+  test_server.stop(fixture)
+
+  let fixture = test_server.start(ContentLength)
+  let assert Ok(connection) =
+    albedo_http.open(
+      albedo_http.options(),
+      test_server.url(fixture),
+      [],
+      body,
+      1000,
+    )
+  let sent = test_server.await_body(fixture)
+  { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
+  decompress(sent) |> should.equal(<<text:utf8>>)
+  albedo_http.close(connection)
+  test_server.stop(fixture)
+
+  let fixture = test_server.start(HeaderProbe)
+  let assert Ok(connection) =
+    albedo_http.open(
+      albedo_http.options(),
+      test_server.url(fixture),
       [],
       compressed(deferred_body()),
       1000,
     )
-  string.contains(await_headers(fixture), "content-encoding")
+  string.contains(test_server.await_headers(fixture), "content-encoding")
   |> should.be_false
   albedo_http.close(connection)
-  stop(fixture)
+  test_server.stop(fixture)
 }
 
 pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
-  let killed = start(CloseDelimited)
-  let owner = owner_after_headers(killed)
-  kill_owner(owner) |> should.be_true
-  await_closed(killed) |> should.be_true
-  stop(killed)
+  let killed = test_server.start(CloseDelimited)
+  let owner = test_server.owner_after_headers(killed)
+  test_server.kill_owner(owner) |> should.be_true
+  test_server.await_closed(killed) |> should.be_true
+  test_server.stop(killed)
 
-  let idle = start(SilentHead)
+  let idle = test_server.start(SilentHead)
   let assert Ok(connection) =
     albedo_http.open(
       albedo_http.options(),
-      url(idle),
+      test_server.url(idle),
       [],
       string_tree.new(),
       100,
     )
   albedo_http.receive(connection) |> should.equal(Error(albedo_http.TimedOut))
   albedo_http.close(connection)
-  await_closed(idle) |> should.be_true
-  stop(idle)
+  test_server.await_closed(idle) |> should.be_true
+  test_server.stop(idle)
 }
 
 /// A server that buffers a whole tool call sends nothing while it generates
 /// it; once the headers are in, the body is awaited past the open timeout.
 pub fn a_silent_body_is_awaited_past_the_timeout_test() -> Nil {
-  let fixture = start(SilentBody)
+  let fixture = test_server.start(SilentBody)
   let assert Ok(connection) =
     albedo_http.open(
       albedo_http.options(),
-      url(fixture),
+      test_server.url(fixture),
       [],
       string_tree.new(),
       500,
@@ -257,78 +213,89 @@ pub fn a_silent_body_is_awaited_past_the_timeout_test() -> Nil {
     albedo_http.receive(connection)
   body(connection, <<>>) |> should.equal(Ok(<<"hello world, all">>))
   albedo_http.close(connection)
-  stop(fixture)
+  test_server.stop(fixture)
 }
 
 pub fn plain_http_bodies_end_where_their_framing_says_test() -> Nil {
   use mode <- list.each([ChunkedTrickle, ContentLength])
-  let fixture = start(mode)
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  let fixture = test_server.start(mode)
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 /// The fixture closes its listener after one connection, so the second
 /// request succeeds only on the connection the first one left open.
 pub fn a_finished_response_leaves_its_connection_for_the_next_request_test() -> Nil {
-  let fixture = start(KeepAlive)
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  let fixture = test_server.start(KeepAlive)
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 /// A kept connection is only reused on its own route: one that cannot reach
 /// its proxy fails instead of going direct.
 pub fn a_proxy_route_never_reuses_a_direct_connection_test() -> Nil {
-  let fixture = start(KeepAlive)
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  let fixture = test_server.start(KeepAlive)
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
   let unreachable =
     albedo_http.Options(
       ..albedo_http.options(),
       route: route.Proxy(route.Socks5h, "127.0.0.1", 1),
     )
-  albedo_http.open(unreachable, url(fixture), [], string_tree.new(), 10_000)
+  albedo_http.open(
+    unreachable,
+    test_server.url(fixture),
+    [],
+    string_tree.new(),
+    10_000,
+  )
   |> should.be_error
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 pub fn a_kept_connection_the_server_dropped_is_replaced_test() -> Nil {
-  let fixture = start(DropSecond)
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  let fixture = test_server.start(DropSecond)
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  get(test_server.url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 /// A stream that has its last event returns before the chunked terminator,
 /// which the fixture sends 10 ms later. A request sent at once waits for
 /// that connection instead of opening one the fixture would refuse.
 pub fn a_finished_exchange_keeps_its_connection_before_the_response_ends_test() -> Nil {
-  let fixture = start(SlowEnd)
-  first_chunk(url(fixture), Ok) |> should.equal(Ok(<<"hello world, all">>))
-  first_chunk(url(fixture), Ok) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  let fixture = test_server.start(SlowEnd)
+  first_chunk(test_server.url(fixture), Ok)
+  |> should.equal(Ok(<<"hello world, all">>))
+  first_chunk(test_server.url(fixture), Ok)
+  |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 /// The same request, with the terminator arriving past the pool's wait for
 /// it: the retry reuses the connection once the response has ended.
 pub fn a_connection_that_ends_after_the_wait_is_still_reused_test() -> Nil {
-  let fixture = start(LateEnd)
-  first_chunk(url(fixture), Ok) |> should.equal(Ok(<<"hello world, all">>))
-  first_chunk(url(fixture), Ok) |> should.equal(Ok(<<"hello world, all">>))
-  stop(fixture)
+  let fixture = test_server.start(LateEnd)
+  first_chunk(test_server.url(fixture), Ok)
+  |> should.equal(Ok(<<"hello world, all">>))
+  first_chunk(test_server.url(fixture), Ok)
+  |> should.equal(Ok(<<"hello world, all">>))
+  test_server.stop(fixture)
 }
 
 pub fn a_failed_exchange_closes_its_connection_test() -> Nil {
-  let fixture = start(SlowEnd)
-  first_chunk(url(fixture), fn(_) { Error(Nil) }) |> should.equal(Error(Nil))
-  await_closed(fixture) |> should.be_true
-  stop(fixture)
+  let fixture = test_server.start(SlowEnd)
+  first_chunk(test_server.url(fixture), fn(_) { Error(Nil) })
+  |> should.equal(Error(Nil))
+  test_server.await_closed(fixture) |> should.be_true
+  test_server.stop(fixture)
 }
 
 /// A server that hangs up while the body is still going out fails the send
 /// with its socket reason, which names the network fault for the caller.
 pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
-  let fixture = start(CloseAfterHeaders)
+  let fixture = test_server.start(CloseAfterHeaders)
   // Each deferred part is its own send, and together they far exceed what
   // loopback buffers hold, so a send after the hang-up fails.
   let payload = bit_array.from_string(string.repeat("x", 1_048_576))
@@ -338,33 +305,39 @@ pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
       64,
     ))
   let assert Error(albedo_http.TransportError(reason)) =
-    albedo_http.open(albedo_http.options(), url(fixture), [], body, 10_000)
-  stop(fixture)
+    albedo_http.open(
+      albedo_http.options(),
+      test_server.url(fixture),
+      [],
+      body,
+      10_000,
+    )
+  test_server.stop(fixture)
   assert string.starts_with(reason, "request failed: ")
 }
 
 pub fn https_verifies_the_server_certificate_test() -> Nil {
   // Each fixture has a CA of its own, so one's roots do not trust another.
-  let other = start_tls(KeepAlive)
-  let untrusted = start_tls(KeepAlive)
+  let other = test_server.start_tls(KeepAlive)
+  let untrusted = test_server.start_tls(KeepAlive)
   let assert Error(albedo_http.TransportError(reason)) =
     albedo_http.open(
       trusting(other),
-      url(untrusted),
+      test_server.url(untrusted),
       [],
       string_tree.new(),
       10_000,
     )
   string.contains(reason, "Unknown CA") |> should.be_true
-  stop(untrusted)
-  stop(other)
+  test_server.stop(untrusted)
+  test_server.stop(other)
 
   // The caller's roots decide; the second request reuses the connection the
   // first verified.
-  let trusted = start_tls(KeepAlive)
-  let first = get_with(trusting(trusted), url(trusted))
-  let second = get_with(trusting(trusted), url(trusted))
-  stop(trusted)
+  let trusted = test_server.start_tls(KeepAlive)
+  let first = get_with(trusting(trusted), test_server.url(trusted))
+  let second = get_with(trusting(trusted), test_server.url(trusted))
+  test_server.stop(trusted)
   first |> should.equal(Ok(<<"hello world, all">>))
   second |> should.equal(Ok(<<"hello world, all">>))
 }
@@ -373,7 +346,7 @@ pub fn https_verifies_the_server_certificate_test() -> Nil {
 fn trusting(fixture: Fixture) -> albedo_http.Options {
   albedo_http.Options(
     ..albedo_http.options(),
-    trust: tls.Roots(fn() { roots(fixture) }),
+    trust: tls.Roots(fn() { test_server.roots(fixture) }),
   )
 }
 
@@ -396,12 +369,18 @@ pub fn deferred_and_digest_parts_go_out_as_materialized_test() -> Nil {
     ])
   let expected = <<"head:image:sum=22:tail":utf8>>
   request_body.materialize(body) |> should.equal(Ok(expected))
-  let fixture = start(ContentLength)
+  let fixture = test_server.start(ContentLength)
   let assert Ok(connection) =
-    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
-  await_body(fixture) |> should.equal(expected)
+    albedo_http.open(
+      albedo_http.options(),
+      test_server.url(fixture),
+      [],
+      body,
+      1000,
+    )
+  test_server.await_body(fixture) |> should.equal(expected)
   albedo_http.close(connection)
-  stop(fixture)
+  test_server.stop(fixture)
 }
 
 /// The body module refuses a body that breaks its rules, before a byte is

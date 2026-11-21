@@ -21,6 +21,7 @@ pub type Option {
   Inet
   Inet6
   Ipv6V6only(Bool)
+  Nodelay(Bool)
 }
 
 pub type Packet {
@@ -79,6 +80,9 @@ pub fn controlling_process(socket: Socket, pid: Pid) -> Result(Nil, Dynamic) {
 
 @external(erlang, "gen_tcp", "controlling_process")
 fn gen_tcp_controlling_process(socket: Socket, pid: Pid) -> Dynamic
+
+@external(erlang, "inet", "setopts")
+pub fn setopts(socket: Socket, options: List(Option)) -> Dynamic
 
 @external(erlang, "gen_tcp", "close")
 pub fn close(socket: Socket) -> Dynamic

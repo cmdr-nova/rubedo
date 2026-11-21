@@ -4,26 +4,9 @@
 
 import albedo_http
 import albedo_http/buffered
+import albedo_http/test_server.{ContentLength}
 import albedo_http/tls
 import gleam/option.{None, Some}
-
-type Fixture
-
-type Mode {
-  ContentLength
-}
-
-@external(erlang, "albedo_http_test_server", "start")
-fn start(mode: Mode) -> Fixture
-
-@external(erlang, "albedo_http_test_server", "url")
-fn url(fixture: Fixture) -> String
-
-@external(erlang, "albedo_http_test_server", "await_body")
-fn await_body(fixture: Fixture) -> BitArray
-
-@external(erlang, "albedo_http_test_server", "stop")
-fn stop(fixture: Fixture) -> Nil
 
 /// Plain HTTP with no roots: a direct request still reads `trust`, which
 /// OTP's store would answer only where the machine has one.
@@ -35,12 +18,12 @@ pub fn direct_and_guarded_requests_send_and_read_whole_bodies_test() -> Nil {
   let direct = options()
   let guarded = albedo_http.Options(..options(), guard: Some(fn() { Ok(Nil) }))
   let check = fn(options) {
-    let fixture = start(ContentLength)
+    let fixture = test_server.start(ContentLength)
     let assert Ok(buffered.Response(200, headers, body)) =
       buffered.send(
         options,
         "post",
-        url(fixture),
+        test_server.url(fixture),
         [#("x-probe", "1")],
         Some(buffered.Body("application/octet-stream", <<0, 255, 42>>)),
         buffered.Timeouts(3000, 3000),
@@ -48,8 +31,8 @@ pub fn direct_and_guarded_requests_send_and_read_whole_bodies_test() -> Nil {
       )
     assert body == <<"hello world, all">>
     assert headers != []
-    assert await_body(fixture) == <<0, 255, 42>>
-    stop(fixture)
+    assert test_server.await_body(fixture) == <<0, 255, 42>>
+    test_server.stop(fixture)
   }
   check(direct)
   check(guarded)
@@ -71,7 +54,7 @@ pub fn unsupported_methods_fail_before_connecting_test() -> Nil {
 }
 
 pub fn a_refused_guard_is_a_stream_error_test() -> Nil {
-  let fixture = start(ContentLength)
+  let fixture = test_server.start(ContentLength)
   let options =
     albedo_http.Options(..options(), guard: Some(fn() { Error("refused") }))
   let assert Error(
@@ -80,12 +63,12 @@ pub fn a_refused_guard_is_a_stream_error_test() -> Nil {
     buffered.send(
       options,
       "GET",
-      url(fixture),
+      test_server.url(fixture),
       [],
       None,
       buffered.Timeouts(3000, 3000),
       follow_redirects: True,
     )
   assert buffered.describe(error) == "{request_refused,<<\"refused\">>}"
-  stop(fixture)
+  test_server.stop(fixture)
 }
