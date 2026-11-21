@@ -6,6 +6,7 @@
 import albedo_process/actor_call
 import albedo_sdk/extension
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 
 /// The worker process's own view of its inbox and lifetime.
@@ -57,6 +58,49 @@ pub fn start(
   run: fn(Running(message)) -> Nil,
   wait_ms: Int,
 ) -> Result(Started(message), Nil) {
+  start_gated(owner, run, wait_ms, ungated)
+}
+
+/// Points in `start` where this package's tests hold or watch a worker.
+@internal
+pub type Gates {
+  Gates(
+    /// Runs in the starter once the worker is spawned.
+    spawned: fn(Pid) -> Nil,
+    /// Runs in the worker just before it reports ready.
+    before_ready: fn() -> Nil,
+    /// Runs in the worker just after it reports ready.
+    after_ready: fn() -> Nil,
+    /// When set, the starter runs it instead of waiting for readiness and
+    /// then treats the start as failed.
+    hold_start: Option(fn() -> Nil),
+  )
+}
+
+const ungated =
+  Gates(
+    spawned: ignore_pid,
+    before_ready: nothing,
+    after_ready: nothing,
+    hold_start: None,
+  )
+
+fn ignore_pid(_: Pid) -> Nil {
+  Nil
+}
+
+fn nothing() -> Nil {
+  Nil
+}
+
+/// `start`, with `gates` run at its readiness boundaries.
+@internal
+pub fn start_gated(
+  owner: extension.PreparationOwner,
+  run: fn(Running(message)) -> Nil,
+  wait_ms: Int,
+  gates: Gates,
+) -> Result(Started(message), Nil) {
   let ready = process.new_subject()
   let pid =
     process.spawn_unlinked(fn() {
@@ -65,15 +109,24 @@ pub fn start(
       let preparer = process.monitor(extension.preparer(owner))
       let running =
         Running(process.new_subject(), process.new_subject(), runtime, monitor)
+      gates.before_ready()
       process.send(ready, Ready(running.inbox, running.control))
+      gates.after_ready()
       await_adoption(running, preparer, run)
     })
+  gates.spawned(pid)
   let monitor = process.monitor(pid)
-  let outcome =
-    process.new_selector()
-    |> process.select_map(ready, fn(message) { message })
-    |> process.select_specific_monitor(monitor, fn(_) { Stopped })
-    |> process.selector_receive(wait_ms)
+  let outcome = case gates.hold_start {
+    Some(hold) -> {
+      hold()
+      Error(Nil)
+    }
+    None ->
+      process.new_selector()
+      |> process.select_map(ready, fn(message) { message })
+      |> process.select_specific_monitor(monitor, fn(_) { Stopped })
+      |> process.selector_receive(wait_ms)
+  }
   process.demonitor_process(monitor)
   case outcome {
     Ok(Ready(inbox, control)) ->
