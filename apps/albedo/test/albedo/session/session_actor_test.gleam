@@ -7,7 +7,7 @@
 //// runtime is lost or overtaken by the next turn's open; capture loans
 //// exhaust the actor's own reader pool and deadlock against a mutation; a
 //// status read fails because the runtime took longer than the actor's call
-//// deadline. `albedo_session_stall` holds the runtime with `sys:suspend` or
+//// deadline. `stall_support` holds the runtime with `sys:suspend` or
 //// the store's readers with open snapshots and sends the session's internal
 //// messages, on the in-process harness. Only an in-process test can hold
 //// these owners at a chosen point.
@@ -18,66 +18,14 @@ import albedo/session
 import albedo/session/session_activity
 import albedo/session/session_configuration
 import albedo/session/session_workspace
+import albedo/session/stall_support as stall
 import albedo/support/turn_harness as h
 import albedo_model as types
 import albedo_property
-import albedo_sdk/store
 import gleam/dynamic
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Pid}
 import gleam/list
 import gleam/string
-
-type Kind {
-  Awaited
-  Capture
-  Release
-  Unload
-}
-
-@external(erlang, "albedo_session_stall", "suspend")
-fn suspend(pid: Pid) -> Nil
-
-@external(erlang, "albedo_session_stall", "resume")
-fn resume(pid: Pid) -> Nil
-
-@external(erlang, "albedo_session_stall", "start")
-fn start(session: session.Session, kind: Kind, reply: Subject(String)) -> Nil
-
-@external(erlang, "albedo_session_stall", "responsive")
-fn responsive(session: session.Session) -> Bool
-
-@external(erlang, "albedo_session_stall", "wait_queued")
-fn wait_queued(pid: Pid, tag: Tag) -> String
-
-@external(erlang, "albedo_session_stall", "announce")
-fn announce(session: session.Session) -> Nil
-
-type Gate
-
-@external(erlang, "albedo_session_stall", "hold_readers")
-fn hold_readers(ledger: store.Store) -> Gate
-
-@external(erlang, "albedo_session_stall", "release_readers")
-fn release_readers(gate: Gate) -> Nil
-
-@external(erlang, "albedo_session_stall", "wait_capture")
-fn wait_capture() -> String
-
-@external(erlang, "albedo_session_stall", "capture_lock_order")
-fn capture_lock_order(session: session.Session, home: String) -> String
-
-@external(erlang, "albedo_session_stall", "summary_behind")
-fn summary_behind(
-  session: session.Session,
-  tag: Tag,
-) -> Result(session.Summary, String)
-
-type Tag {
-  ObserveLoaded
-  Reset
-  Delete
-  WorkspaceReset
-}
 
 fn runtime_pid(harness: h.Harness) -> Pid {
   let assert Ok(pid) = process.subject_owner(harness.host.subject)
@@ -88,22 +36,22 @@ pub fn an_awaited_observation_keeps_the_actor_responsive_test() -> Nil {
   let harness = h.start([], [])
   let pid = runtime_pid(harness)
   let outcome = process.new_subject()
-  suspend(pid)
-  start(harness.session, Awaited, outcome)
-  assert wait_queued(pid, ObserveLoaded) == "queued"
-  assert responsive(harness.session)
-  resume(pid)
-  assert process.receive(outcome, 20_000) == Ok("false")
+  stall.suspend(pid)
+  stall.start(harness.session, stall.Awaited, outcome)
+  stall.wait_queued(pid, stall.ObserveLoaded)
+  assert stall.responsive(harness.session)
+  stall.resume(pid)
+  assert process.receive(outcome, 20_000) == Ok("False")
   h.stop(harness)
 }
 
 pub fn a_late_kernel_announcement_does_not_query_the_runtime_test() -> Nil {
   let harness = h.start([], [])
   let pid = runtime_pid(harness)
-  suspend(pid)
-  announce(harness.session)
-  let answered = responsive(harness.session)
-  resume(pid)
+  stall.suspend(pid)
+  stall.announce(harness.session)
+  let answered = stall.responsive(harness.session)
+  stall.resume(pid)
   assert answered
   h.stop(harness)
 }
@@ -113,14 +61,14 @@ pub fn a_capture_waiting_for_a_reader_keeps_the_actor_responsive_test() -> Nil {
   let outcome = process.new_subject()
   // A first read loads what the actor keeps, as a client's first look does.
   let _ = h.session_summary(harness)
-  let gate = hold_readers(runtime.ledger(harness.host))
-  start(harness.session, Capture, outcome)
-  assert wait_capture() == "queued"
-  let answered = responsive(harness.session)
-  release_readers(gate)
+  let gate = stall.hold_readers(runtime.ledger(harness.host))
+  stall.start(harness.session, stall.Capture, outcome)
+  stall.wait_capture()
+  let answered = stall.responsive(harness.session)
+  stall.release_readers(gate)
   assert answered
   let assert Ok(captured) = process.receive(outcome, 20_000)
-  assert string.starts_with(captured, "{ok,")
+  assert string.starts_with(captured, "Ok(")
   h.stop(harness)
 }
 
@@ -131,13 +79,13 @@ pub fn unload_checks_children_without_blocking_the_parent_test() -> Nil {
   let _ = h.child(harness, "worker")
   let pid = runtime_pid(harness)
   let outcome = process.new_subject()
-  suspend(pid)
-  start(harness.session, Unload, outcome)
-  assert wait_queued(pid, ObserveLoaded) == "queued"
-  let answered = responsive(harness.session)
-  resume(pid)
+  stall.suspend(pid)
+  stall.start(harness.session, stall.Unload, outcome)
+  stall.wait_queued(pid, stall.ObserveLoaded)
+  let answered = stall.responsive(harness.session)
+  stall.resume(pid)
   assert answered
-  assert process.receive(outcome, 20_000) == Ok("true")
+  assert process.receive(outcome, 20_000) == Ok("True")
   h.stop(harness)
 }
 
@@ -164,18 +112,19 @@ pub fn a_read_between_a_reset_and_the_next_start_is_not_idle_test_() -> albedo_p
     )
   let runtime_pid = runtime_pid(harness)
   let assert Ok(session_pid) = process.subject_owner(harness.session)
-  suspend(runtime_pid)
+  stall.suspend(runtime_pid)
   process.spawn(fn() {
     session.change_workspace(
       harness.session,
       session_workspace.Request(harness.id, version, destination),
     )
   })
-  assert wait_queued(runtime_pid, Delete) == "queued"
+  stall.wait_queued(runtime_pid, stall.Delete)
   let _ = h.say(harness, "after move")
-  suspend(session_pid)
-  resume(runtime_pid)
-  let assert Ok(summary) = summary_behind(harness.session, WorkspaceReset)
+  stall.suspend(session_pid)
+  stall.resume(runtime_pid)
+  let assert Ok(summary) =
+    stall.summary_behind(harness.session, stall.WorkspaceReset)
   assert summary.status.phase != session_activity.Idle
   h.idle(harness, 30_000)
   h.stop(harness)
@@ -184,7 +133,7 @@ pub fn a_read_between_a_reset_and_the_next_start_is_not_idle_test_() -> albedo_p
 pub fn capture_loans_cannot_exhaust_the_actors_reader_pool_test_() -> albedo_property.Timed {
   use <- albedo_property.within(90)
   let harness = h.start([], [])
-  assert capture_lock_order(harness.session, harness.home) == "captured"
+  stall.capture_lock_order(harness.session, harness.home)
   h.stop(harness)
 }
 
@@ -197,7 +146,7 @@ pub fn status_reads_wait_out_a_busy_runtime_test_() -> albedo_property.Timed {
   let harness = h.start([], [])
   let pid = runtime_pid(harness)
   let reads = process.new_subject()
-  suspend(pid)
+  stall.suspend(pid)
   process.spawn(fn() {
     process.send(reads, #(
       "capture",
@@ -211,7 +160,7 @@ pub fn status_reads_wait_out_a_busy_runtime_test_() -> albedo_property.Timed {
     ))
   })
   process.sleep(session.read_timeout_ms + 1000)
-  resume(pid)
+  stall.resume(pid)
   let assert Ok(first) = process.receive(reads, 30_000)
   let assert Ok(second) = process.receive(reads, 30_000)
   assert first.1 && second.1
@@ -250,13 +199,13 @@ pub fn a_release_behind_a_held_runtime_resets_before_the_next_open_test_() -> al
   let assert Ok(original) = held(harness)
   let pid = runtime_pid(harness)
   let outcome = process.new_subject()
-  suspend(pid)
-  start(harness.session, Release, outcome)
-  assert wait_queued(pid, Reset) == "queued"
-  assert responsive(harness.session)
-  assert process.receive(outcome, 20_000) == Ok("true")
+  stall.suspend(pid)
+  stall.start(harness.session, stall.Release, outcome)
+  stall.wait_queued(pid, stall.Reset)
+  assert stall.responsive(harness.session)
+  assert process.receive(outcome, 20_000) == Ok("True")
   let _ = h.say(harness, "restore")
-  resume(pid)
+  stall.resume(pid)
   h.idle(harness, 30_000)
   let outputs =
     list.filter_map(h.transcript(harness), fn(entry) {
@@ -305,7 +254,7 @@ pub fn a_move_waits_for_teardown_without_blocking_admission_test_() -> albedo_pr
     )
   let pid = runtime_pid(harness)
   let moved = process.new_subject()
-  suspend(pid)
+  stall.suspend(pid)
   process.spawn(fn() {
     let outcome =
       session.change_workspace(
@@ -314,10 +263,10 @@ pub fn a_move_waits_for_teardown_without_blocking_admission_test_() -> albedo_pr
       )
     process.send(moved, result_ok(outcome))
   })
-  assert wait_queued(pid, Delete) == "queued"
-  let answered = responsive(harness.session)
+  stall.wait_queued(pid, stall.Delete)
+  let answered = stall.responsive(harness.session)
   let _ = h.say(harness, "after move")
-  resume(pid)
+  stall.resume(pid)
   assert answered
   assert process.receive(moved, 30_000) == Ok(True)
   h.idle(harness, 30_000)
