@@ -1263,7 +1263,9 @@ pub type Refusal {
   RateLimited(limit: RateLimit)
   /// The provider does not serve this model to this account, key or region.
   ModelUnavailable
-  /// The prompt does not fit the model's context window.
+  /// The request does not fit: its prompt overruns the model's context window,
+  /// or its body the provider's size limit, which images reach long before the
+  /// window. Compacting the history is the way out of both.
   ContextTooLong
   /// Reasoning replayed from earlier turns, such as a thought signature, was
   /// refused; the request may go again without it.

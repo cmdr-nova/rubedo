@@ -189,6 +189,12 @@ history is past the budget every new clip is refused, so each request trims it
 the same way and its prefix stays cached. `runtime`'s wrapper applies
 `readable_input` to each message, swaps clips for copies, then applies the trim.
 
+Pictures have no budget of their own, only their edge and per-image bounds. A
+body a provider refuses as too large is compacted and resent, as a prompt past
+the window is ([compaction](compaction.md#request-preparation)): Claude behind
+Vertex and Antigravity takes 30 MB a request, which a session of screenshots
+passes before its window.
+
 ### Copies a model takes in
 
 A clip is sent with every request after it, and a model often takes in less of

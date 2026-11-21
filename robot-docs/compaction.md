@@ -66,7 +66,11 @@ provisional estimate, such as the first after an upgrade, never folds, and its
 observation says so. A request that still overflows comes back as a
 `ContextTooLong` refusal, and
 [`loop`](../apps/albedo/src/albedo/model_loop/loop.gleam) forces one compaction
-and resends it.
+and resends it. The refusal covers a body past the provider's byte limit as well
+as a prompt past the window: Google's
+`The message size (N bytes) exceeds 30.000MB limit.` (Claude behind Vertex and
+Antigravity) and Anthropic's `request_too_large` read as `ContextTooLong`, since
+a session of screenshots reaches those limits long before its window.
 
 ## Strategies
 

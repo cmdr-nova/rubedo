@@ -38,8 +38,8 @@ fn reason(names: List(String)) -> Option(Refusal) {
         Ok(types.RateLimited(types.RateLimit(None, None, None)))
       "overloaded_error" -> Ok(types.Unavailable)
       "api_error" -> Ok(types.Failed)
-      "invalid_request_error" | "not_found_error" | "request_too_large" ->
-        Ok(types.Rejected)
+      "request_too_large" -> Ok(types.ContextTooLong)
+      "invalid_request_error" | "not_found_error" -> Ok(types.Rejected)
       _ -> Error(Nil)
     }
   })

@@ -198,6 +198,40 @@ pub fn a_refusal_is_resent_only_for_a_cross_effort_replay_and_only_once_test() -
   assert list.length(drain(fixture.sent, [])) == 2
 }
 
+/// Claude behind Cloud Code Assist takes 30 MB a request, which a session of
+/// screenshots passes long before its window. The refusal reads as a request
+/// too long, so the loop compacts and resends it, and the same request is
+/// not sent again here.
+pub fn a_body_over_googles_byte_limit_is_a_request_too_long_test() -> Nil {
+  use fixture <- with_fixture
+  let message = "The message size (34433569 bytes) exceeds 30.000MB limit."
+  answer(
+    fixture,
+    Failure(
+      400,
+      json.to_string(
+        json.object([
+          #(
+            "error",
+            json.object([
+              #("code", json.int(400)),
+              #("message", json.string(message)),
+              #("status", json.string("FAILED_PRECONDITION")),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  )
+  let session = upstream(fixture, "oversized", claude, Some(types.Low))
+  let assert Error(failure) =
+    session.stream(request([types.User("one screenshot too many")]), go)
+  assert failure == types.Refused(types.ContextTooLong, Some(400), message)
+  assert session.explain(failure)
+    == Some("Cloud Code Assist API error (400): " <> message)
+  assert list.length(drain(fixture.sent, [])) == 1
+}
+
 /// Concurrent requests of one session take distinct consecutive indexes; a
 /// restart continues the sequence; an exhausted counter refuses before any
 /// send and keeps its value; forgetting the session drops its row.

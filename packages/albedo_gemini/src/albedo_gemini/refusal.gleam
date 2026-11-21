@@ -7,15 +7,29 @@ import albedo_model/refusal
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 
 /// An HTTP failure with a Google error body.
 pub fn http(status: Int, body: String) -> Error {
   let said = refusal.parse_said(body)
+  let reason = case oversized(said.message) {
+    True -> Some(types.ContextTooLong)
+    False -> reason(said.names)
+  }
   types.Refused(
-    refusal.named(status, reason(said.names)),
+    refusal.named(status, reason),
     Some(status),
     option.unwrap(said.message, body),
   )
+}
+
+/// Google's frontend refuses a body over its byte limit as `The message size
+/// (N bytes) exceeds 30.000MB limit.`, a 400 `FAILED_PRECONDITION` that
+/// Claude behind Vertex and Cloud Code Assist meets long before its window.
+fn oversized(message: Option(String)) -> Bool {
+  let message = string.lowercase(option.unwrap(message, ""))
+  string.contains(message, "message size")
+  && string.contains(message, "exceeds")
 }
 
 /// An `error` object inside a stream chunk.
