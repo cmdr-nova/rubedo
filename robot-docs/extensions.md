@@ -920,11 +920,15 @@ Set `uses` only in the constructor. A record update such as
 
 `capability.fields` in
 [`sdk/capability`](../packages/albedo_sdk/src/albedo_sdk/capability.gleam) holds
-this table. The host gate denies exactly those fields, which
+this table, the host gate denies exactly those fields, and the lint rule reads
+the constant from source.
 [`extension_capability_test`](../apps/albedo/test/albedo/composition/extension_capability_test.gleam)
-checks, and the lint rule reads the constant from source, so the three agree.
-The lint also reads the SDK's constructors from source to learn where the host
-calls extension code with a context.
+keeps its own copy of this section's rules, written by hand. It runs every host
+call the section names, each capability field, listed function, and
+`command.StateOp`, once for each capability left out, and fails when
+`capability.fields` or the function lists name a call its copy does not. The
+lint also reads the SDK's constructors from source to learn where the host calls
+extension code with a context.
 
 Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
@@ -1045,7 +1049,8 @@ not compile until it is classified:
 - `QueueRead`, `QueueDrop`, and `QueueArrange` need `Correspondence`.
 - `ContextSummary`, `ContextPage`, `KernelJobs`, and `KernelRead` need
   `History`. Their answers carry what the session ran and its output, including
-  the retained output of its background jobs.
+  the retained output of its background jobs. `Shake` needs it too, because it
+  drops media from the session's history.
 - The rest need nothing more than `SessionState`. They set or report the
   session's settings, drive its turn, or start, stop, or replace its kernel or
   jobs, and answer no output.
@@ -1053,7 +1058,7 @@ not compile until it is classified:
 `capability.session_functions` lists the operations that need a capability by
 constructor name, which the lint reads, and
 [`extension_capability_test`](../apps/albedo/test/albedo/composition/extension_capability_test.gleam)
-checks that the list and the classification agree. `extension.gate_daemon`
+runs every operation against the classification above. `extension.gate_daemon`
 checks them with `storage.permit_session` for the session the context serves,
 and refuses an operation whose two answers disagree. An extension that declares
 every capability these operations need gets the host's `session_state`

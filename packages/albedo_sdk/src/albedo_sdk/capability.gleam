@@ -94,7 +94,7 @@ pub type Capability {
 /// the module and type an extension names it by, the field, and the
 /// capability. Every field not listed is plain data. The host gate in
 /// `sdk/extension` denies exactly these fields, which
-/// `test/harness/extension_capability_test` checks, and the
+/// `composition/extension_capability_test` checks, and the
 /// `albedo_extension_capability` lint rule reads this constant from source.
 pub const fields = [
   #("host.Context", "inbox", Inbox),
