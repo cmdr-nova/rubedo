@@ -89,12 +89,13 @@ heading, and whitespace checks, not new tests that assert documentation wording.
 
 ## Choose and run tests
 
-Follow the [writing-tests skill](.agents/skills/writing-tests/SKILL.md). Keep a
-test only when it fails for a plausible defect that no cheaper test catches. Put
-each check in the cheapest tier that can observe the defect: pure logic, an
-in-process state machine, a cross-language contract, or the real daemon in
-`e2e`. Keep end-to-end scenarios for wiring that exists only in the assembled
-system.
+Follow the [test policy](robot-docs/writing-tests.md). Keep a test only when it
+fails for a plausible defect that no cheaper test catches. Put each check in the
+cheapest tier that can observe the defect: pure logic, an in-process state
+machine, a cross-language contract, or the real daemon in `e2e`. Keep end-to-end
+scenarios for wiring that exists only in the assembled system. Plant the defect
+each test claims to catch and confirm it fails. When a test finds a product bug,
+fix the product and keep the case as a named regression.
 
 Keep reusable Python fixtures in `_support.py` modules. Keep test state on the
 test instance. Use the harness's exclusive modes for global settings or daemon

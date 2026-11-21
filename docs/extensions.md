@@ -411,7 +411,7 @@ Rebuild the snapshot after every Gleam or Python change. Run the cleanup command
 even if the scenario fails. Name the file after the extension: `./test.sh`
 selects an end-to-end file whose name shares a word with a changed path. Check
 that each scenario fails when its contribution is removed. Follow the
-[test policy](../.agents/skills/writing-tests/SKILL.md).
+[test policy](../robot-docs/writing-tests.md).
 
 ## Read settings
 

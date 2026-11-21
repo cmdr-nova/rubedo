@@ -9,7 +9,7 @@
 # names the seed that reproduces it. Logs and a summary go under
 # ${ALBEDO_DISCOVERY_DIR:-/tmp/albedo-discovery}/<start time>/. Run it inside
 # `nix develop`. Turn each confirmed failure into a named regression test and a
-# fix, as .agents/skills/writing-tests/SKILL.md describes.
+# fix, as robot-docs/writing-tests.md describes.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 budget="${1:-3600}"

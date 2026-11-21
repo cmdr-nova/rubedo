@@ -306,11 +306,12 @@ See [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 ## Test the observable change
 
 Put each check in the cheapest tier that can observe the defect, as the
-repository's test policy describes. Use the shared real-daemon harness for
-wiring that exists only in the assembled system. Do not copy daemon startup
-plumbing into a test. Keep upgrade scenarios while their old formats remain
-supported. See [testing](testing.md), [migrations](migrations.md), and the
-repository's [test policy](../.agents/skills/writing-tests/SKILL.md).
+[test policy](writing-tests.md) describes. Plant the defect a test claims to
+catch and confirm it fails. Fix a product bug a test finds rather than weakening
+the test. Use the shared real-daemon harness for wiring that exists only in the
+assembled system. Do not copy daemon startup plumbing into a test. Keep upgrade
+scenarios while their old formats remain supported. See [testing](testing.md)
+and [migrations](migrations.md).
 
 Prefer generated inputs checked against a property or a simple reference model
 over lists of examples. Do not add tests that only restate constants, copy, or
@@ -326,4 +327,5 @@ its fixture, revision, environment, command, and result artifact. See
 - [All topics](README.md)
 - [Extensions](extensions.md)
 - [Test execution](testing.md)
+- [Test policy](writing-tests.md)
 - [Workspace packages](workspace-packages.md)

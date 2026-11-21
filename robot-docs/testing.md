@@ -18,9 +18,8 @@ development shell’s interpreter.
 
 ## Test tiers
 
-The [test policy](../.agents/skills/writing-tests/SKILL.md) puts each check in
-the cheapest tier that can observe its defect. This table maps a tier to where
-it runs.
+The [test policy](writing-tests.md) puts each check in the cheapest tier that
+can observe its defect. This table maps a tier to where it runs.
 
 | Tier                           | What it checks                                   | Where it lives                                                             | Gate suite                                                                        |
 | ------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -460,5 +459,6 @@ checks are separate from the automated gate.
 - [Change guidance](contributing.md)
 - [Gleam lint](gleam-lint.md)
 - [Storage migrations](migrations.md)
+- [Test policy](writing-tests.md)
 - [Workspaces and moves](workspaces.md)
 - [Workspace packages](workspace-packages.md)

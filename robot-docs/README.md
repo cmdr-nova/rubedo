@@ -96,6 +96,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 ## Development and release
 
+- [Test policy](writing-tests.md): which tests to write, keep, or delete, and
+  how to check that each can fail.
 - [Testing](testing.md): test tiers, property seeds and budgets, cross-language
   contracts, discovery runs, concurrency, fixtures, and cleanup.
 - [Gleam checks](gleam-lint.md): lint rules and review profiles.
