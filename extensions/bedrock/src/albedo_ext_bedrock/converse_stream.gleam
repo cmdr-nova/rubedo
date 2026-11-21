@@ -730,7 +730,11 @@ fn block_json(
       Ok(#(json.object([#("text", json.string(text))]), text, "", None))
     }
     Tool(id, name, parts, extras) -> {
-      let arguments = flatten(parts)
+      // A tool without parameters may stream no input at all.
+      let arguments = case flatten(parts) {
+        "" -> "{}"
+        arguments -> arguments
+      }
       use input <- result.try(
         json.parse(arguments, decode.dict(decode.string, decode.dynamic))
         |> result.replace_error(invalid(

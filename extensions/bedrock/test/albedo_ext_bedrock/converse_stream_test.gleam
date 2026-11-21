@@ -885,3 +885,33 @@ pub fn typed_client_tool_requires_complete_stream_and_object_arguments_test() ->
     ])
   Nil
 }
+
+/// A tool that takes no arguments may send no input delta at all. Its call
+/// carries an empty object, as the Messages reducer reads the same stream,
+/// instead of failing the turn.
+pub fn a_tool_call_without_input_deltas_has_empty_object_arguments_test() -> Nil {
+  let assert Ok(turn) =
+    run_native([
+      "{\"messageStart\":{\"role\":\"assistant\"}}",
+      tool_start([
+        #("toolUseId", json.string("id")),
+        #("name", json.string("now")),
+      ]),
+      "{\"contentBlockStop\":{\"contentBlockIndex\":0}}",
+      "{\"messageStop\":{\"stopReason\":\"tool_use\"}}",
+      "{\"metadata\":{\"usage\":{\"inputTokens\":1,\"outputTokens\":2,\"totalTokens\":3}}}",
+    ])
+  assert turn.tool_calls == [types.ToolCall("id", "now", "{}")]
+  assert_exact_native_replay(turn, [
+    json.object([
+      #(
+        "toolUse",
+        json.object([
+          #("toolUseId", json.string("id")),
+          #("name", json.string("now")),
+          #("input", json.object([])),
+        ]),
+      ),
+    ]),
+  ])
+}
