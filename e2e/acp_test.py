@@ -1531,9 +1531,11 @@ class AcpMcpTests(AcpSessionCase):
             "end_turn",
         )
 
-    def test_overlay_tool_is_visible_and_its_server_runs_in_the_workspace_with_the_literal_env(
-        self,
-    ):
+    def test_overlay_server_lifetime_follows_the_session(self):
+        """J5: the overlay server runs in the workspace with the literal env and
+        its tool reaches the model; a reattachment with the same servers keeps
+        the same process, a reattachment whose server cannot start keeps it
+        too, and forgetting the session ends it. The secret is never stored."""
         self.call_overlay_tool()
         client = self.connect()
         self.initialize(client)
@@ -1556,50 +1558,37 @@ class AcpMcpTests(AcpSessionCase):
         self.assertIn(
             "MCP request failed", json.dumps(self.provider.requests[1]["request"])
         )
-        self.app.idle(session)
-        self.assertEqual(stored_with(self.app.home, SECRET), [])
-
-    def test_overlay_server_survives_reattachment_and_ends_when_the_session_is_forgotten(
-        self,
-    ):
-        # The fake server records its own pid, so the test checks the
-        # process itself. An editor that disconnects and reattaches with
-        # the same servers keeps the same server: its state lives in the
-        # session composition, not in the attachment. Forgetting the
-        # session retires the composition, and the server must end with it.
-        self.call_overlay_tool()
-        client = self.connect()
-        self.initialize(client)
-        session, _ = self.overlay(client)
-        self.assertEqual(
-            self.stop_reason(
-                self.prompt(client, session, text_block("use the overlay"))
-            ),
-            "end_turn",
-        )
         pid = int(wait_until_file(self.app.root / "overlay-pid", 30))
         self.assertTrue(alive(pid))
 
+        # The server's state lives in the session composition, not in the
+        # attachment, so a reattachment with the same servers keeps it.
         client.close()
         self.wait_detached(session)
         second = self.connect()
         self.initialize(second)
-        self.result(
-            second.request(
+
+        def resume(servers):
+            return second.request(
                 "session/resume",
                 {
                     "sessionId": session,
                     "cwd": str(self.workspace),
-                    "mcpServers": self.overlay_servers,
+                    "mcpServers": servers,
                 },
             )
-        )
+
+        broken = [{**self.overlay_servers[0], "command": "/nonexistent/editor-mcp"}]
+        self.assertError(resume(broken), -32602, "mcp_overlay_failed")
+        self.result(resume(self.overlay_servers))
         self.assertTrue(alive(pid), "the overlay server ended on reattachment")
         self.assertEqual(
             self.stop_reason(self.prompt(second, session, text_block("use it again"))),
             "end_turn",
         )
         self.assertEqual(int((self.app.root / "overlay-pid").read_text()), pid)
+        self.app.idle(session)
+        self.assertEqual(stored_with(self.app.home, SECRET), [])
 
         self.assertEqual(self.app.delete_tree(session)["state"], "complete")
         wait_until(

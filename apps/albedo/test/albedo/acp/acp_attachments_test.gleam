@@ -172,7 +172,7 @@ fn session_store() -> store.Store {
   let assert Ok(ledger) =
     store.start(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions VALUES('session',NULL,1,0,0),('a',NULL,1,0,0),('b',NULL,1,0,0);",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, acp_overlay_identities TEXT NOT NULL DEFAULT '[]', input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions(id,deletion_id,acp,input_order,created_at) VALUES('session',NULL,1,0,0),('a',NULL,1,0,0),('b',NULL,1,0,0);",
       core_store.tables(),
     )
   ledger
@@ -213,12 +213,25 @@ type Op {
   /// Move the clock to the session's lease deadline plus `offset`.
   ToDeadline(session: String, offset: Int)
   Publish(session: String, digest: Int, generation: Generation, servers: Int)
+  /// `acp_session.publish`: record the identities, then publish the overlay,
+  /// restoring the previous identities when the actor refuses it.
+  SessionPublish(
+    session: String,
+    digest: Int,
+    generation: Generation,
+    servers: Int,
+  )
+  /// Make every write of the recorded identities fail, or stop doing so.
+  RecordFailure(on: Bool)
   Reloaded(session: String)
   Forget(session: String)
   SaveCatalogue(session: String, current: Bool, known: Bool)
   ClaimUnused(session: String)
   ReleaseClaim(session: String)
   Restart
+  /// A new daemon VM: the actor starts empty and, unlike an actor restart,
+  /// trusts that no overlay was lost.
+  DaemonRestart
 }
 
 type Held {
@@ -242,6 +255,11 @@ type Model {
     generations: List(Int),
     revisions: List(Int),
     catalogue: Int,
+    /// The durable overlay requirement: the identities each session records.
+    markers: Dict(String, String),
+    /// What the actor reports for a session it has no entry for.
+    fresh: attachments.Readiness,
+    failing: Bool,
   )
 }
 
@@ -294,6 +312,20 @@ fn op() -> Generator(Op) {
     #(2, qcheck.map(s, ClaimUnused)),
     #(1, qcheck.map(s, ReleaseClaim)),
     #(1, qcheck.constant(Restart)),
+    #(
+      4,
+      qcheck.map4(
+        s,
+        d,
+        qcheck.from_generators(qcheck.constant(Current), [
+          qcheck.constant(Stale),
+        ]),
+        qcheck.bounded_int(0, 2),
+        SessionPublish,
+      ),
+    ),
+    #(1, qcheck.map(qcheck.bool(), RecordFailure)),
+    #(1, qcheck.constant(DaemonRestart)),
   ])
 }
 
@@ -354,7 +386,10 @@ fn check_model(cases: Int, generator: Generator(List(Op))) -> Nil {
   set_clock(clock, 1_000_000)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(db, "UPDATE sessions SET deletion_id=NULL")
+      store.exec(
+        db,
+        "DROP TRIGGER IF EXISTS fail_identities; UPDATE sessions SET deletion_id=NULL, acp_overlay_identities='[]'",
+      )
     })
   let assert Ok(started) =
     attachments.start_with_clock(fn() { read_clock(clock) })
@@ -366,6 +401,9 @@ fn check_model(cases: Int, generator: Generator(List(Op))) -> Nil {
       generations: [0],
       revisions: [0],
       catalogue: 0,
+      markers: dict.from_list([#("a", "[]"), #("b", "[]")]),
+      fresh: attachments.ReattachRequired,
+      failing: False,
     )
   let #(_, pid) =
     list.fold(operations, #(model, started.pid), fn(state, operation) {
@@ -377,6 +415,9 @@ fn check_model(cases: Int, generator: Generator(List(Op))) -> Nil {
         let #(model, _) = step(ledger, clock, model, pid, Read(session))
         list.each([1, 2], fn(index) {
           step(ledger, clock, model, pid, Holds(session, index))
+        })
+        list.each([True, False], fn(enabled) {
+          check_ready(ledger, model, session, enabled)
         })
       })
       #(model, pid)
@@ -393,7 +434,7 @@ fn step(
 ) -> #(Model, process.Pid) {
   let entry = fn(session) {
     dict.get(model.entries, session)
-    |> result_unwrap(Entry(None, None, attachments.ReattachRequired))
+    |> result_unwrap(Entry(None, None, model.fresh))
   }
   let live = fn(session) {
     case entry(session).held {
@@ -613,9 +654,126 @@ fn step(
       stop(pid)
       let assert Ok(started) =
         attachments.start_with_clock(fn() { read_clock(clock) })
-      #(Model(..model, entries: dict.new()), started.pid)
+      #(
+        Model(..model, entries: dict.new(), fresh: attachments.ReattachRequired),
+        started.pid,
+      )
+    }
+    DaemonRestart -> {
+      stop(pid)
+      let _ = erase_started(#("albedo_acp_attachments", "started"))
+      let assert Ok(started) =
+        attachments.start_with_clock(fn() { read_clock(clock) })
+      #(
+        Model(..model, entries: dict.new(), fresh: attachments.Ready),
+        started.pid,
+      )
+    }
+    RecordFailure(on) -> {
+      let assert Ok(Nil) =
+        store.query(ledger, fn(db) {
+          store.exec(db, case on {
+            True ->
+              "DROP TRIGGER IF EXISTS fail_identities; CREATE TRIGGER fail_identities BEFORE UPDATE OF acp_overlay_identities ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END"
+            False -> "DROP TRIGGER IF EXISTS fail_identities"
+          })
+        })
+      #(Model(..model, failing: on), pid)
+    }
+    SessionPublish(session, index, which, count) -> {
+      let offered = case which, entry(session).held {
+        Current, Some(held) -> held.generation
+        _, _ -> list.fold(model.generations, 0, int.min) - 1
+      }
+      let identities = case count {
+        0 -> "[]"
+        _ -> "[" <> int.to_string(model.catalogue) <> "]"
+      }
+      // Each candidate records different identities, so a restore is visible.
+      let model = Model(..model, catalogue: model.catalogue + 1)
+      let actual =
+        acp_session.publish(
+          ledger,
+          session,
+          digest(index),
+          offered,
+          acp_session.Candidate(servers(count), catalogues(count), identities),
+        )
+      let previous = dict.get(model.markers, session) |> result_unwrap("[]")
+      let #(model, recorded) = case model.failing, holds(session, index) {
+        True, _ -> {
+          let assert Error(acp_session.Storage(_)) = actual
+          #(model, previous)
+        }
+        False, Some(held) if held.generation == offered -> {
+          assert actual == Ok(Nil)
+          let #(_, overlay) = attachments.read(session)
+          let model = case overlay {
+            Some(overlay) -> {
+              assert count > 0
+              assert overlay.servers == servers(count)
+              assert !list.contains(model.revisions, overlay.revision)
+              Model(..model, revisions: [overlay.revision, ..model.revisions])
+            }
+            None -> {
+              assert count == 0
+              model
+            }
+          }
+          let model =
+            put(
+              model,
+              session,
+              Entry(
+                ..entry(session),
+                overlay:,
+                readiness: attachments.ReloadPending,
+              ),
+            )
+          #(
+            Model(
+              ..model,
+              markers: dict.insert(model.markers, session, identities),
+            ),
+            identities,
+          )
+        }
+        False, _ -> {
+          assert actual == Error(acp_session.AttachmentChanged)
+          #(model, previous)
+        }
+      }
+      assert history.acp_marker(storage.host(ledger), session)
+        == Ok(Some(recorded))
+      #(model, pid)
     }
   }
+}
+
+/// `acp_session.ready`, which admits an ACP turn: robot-docs/acp.md "MCP
+/// overlays". With the editor MCP extension enabled, a turn needs the
+/// overlay its recorded identities require, known to this actor (not lost
+/// in an actor restart) and reloaded into the runtime. An empty requirement
+/// needs no overlay, so it survives a daemon restart.
+fn check_ready(
+  ledger: store.Store,
+  model: Model,
+  session: String,
+  enabled: Bool,
+) -> Nil {
+  let current =
+    dict.get(model.entries, session)
+    |> result_unwrap(Entry(None, None, model.fresh))
+  let required = dict.get(model.markers, session) |> result_unwrap("[]") != "[]"
+  let expected = case enabled, current.readiness, current.overlay {
+    False, _, _ -> Ok(Nil)
+    True, attachments.ReattachRequired, _ ->
+      Error(refusal.OverlayReattachRequired)
+    True, _, None if required -> Error(refusal.OverlayReattachRequired)
+    True, attachments.ReloadPending, _ -> Error(refusal.OverlayReloadFailed)
+    True, attachments.Ready, _ -> Ok(Nil)
+  }
+  assert acp_session.ready(ledger, session, enabled) == expected
 }
 
 fn result_unwrap(result: Result(a, Nil), default: a) -> a {
@@ -651,6 +809,10 @@ fn set_clock(clock: Clock, value: Int) -> Nil {
   let _ = atomics_put(clock, 1, value)
   Nil
 }
+
+/// Forget that the actor started in this VM, as a new daemon would.
+@external(erlang, "persistent_term", "erase")
+fn erase_started(key: #(String, String)) -> Bool
 
 @external(erlang, "atomics", "new")
 fn atomics_new(size: Int, options: List(Nil)) -> Clock

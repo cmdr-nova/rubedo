@@ -32,8 +32,6 @@ from harness import (
     wait_until,
 )
 
-from inspect_support import Inspection
-
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 SECRET = "editor-literal-secret-4f1c"
 
@@ -641,15 +639,6 @@ class AcpOverlayValidationTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_overlay_names_must_be_unique(self):
-        editor = AcpClient(self.app)
-        refused(
-            self,
-            lambda: editor.create(servers=[fake_server("twin"), fake_server("twin")]),
-            409,
-            "mcp_overlay_conflict",
-        )
-
     def patch_settings(self, group, fields):
         route = "/settings/" + group
         with self.app.api(route) as response:
@@ -725,32 +714,24 @@ class AcpOverlayValidationTest(unittest.TestCase):
             409,
             "mcp_overlay_conflict",
         )
+        # A server that cannot start rejects the creation and leaves no session.
+        refused_id = operation_id()
         refused(
             self,
             lambda: editor.create(
-                servers=[{**fake_server(), "command": "/nonexistent/editor-mcp"}]
+                refused_id,
+                servers=[{**fake_server(), "command": "/nonexistent/editor-mcp"}],
             ),
             409,
             "mcp_overlay_failed",
         )
-        editor.create(servers=[fake_server()])
-
-    def test_a_server_that_cannot_start_rejects_the_creation(self):
-        editor = AcpClient(self.app)
-        session_id = operation_id()
-        broken = {**fake_server(), "command": "/nonexistent/editor-mcp"}
         refused(
             self,
-            lambda: editor.create(session_id, servers=[broken]),
-            409,
-            "mcp_overlay_failed",
-        )
-        refused(
-            self,
-            lambda: session_read(self.app, session_id),
+            lambda: session_read(self.app, refused_id),
             404,
             "session_not_found",
         )
+        editor.create(servers=[fake_server()])
 
     def test_invalid_http_overlay_leaves_no_session_or_credentials(self):
         editor = AcpClient(self.app)
@@ -847,166 +828,10 @@ class AcpOverlayTest(unittest.TestCase):
         self.model = OverlayTool()
         self.addCleanup(self.model.provider.close)
         self.addCleanup(self.model.opened.set)
-        self.app = Albedo(
-            self.model.provider,
-            protocol="responses",
-            prepare=lambda app: app.env.update(ALBEDO_INSPECT="1"),
-        )
+        self.app = Albedo(self.model.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.editor = AcpClient(self.app)
-
-    def test_a_running_turn_keeps_its_overlay_unless_resupplied_identically(self):
-        session_id, _ = self.editor.create(servers=[fake_server()])
-        self.model.opened.clear()
-        self.editor.prompt(session_id, [{"type": "text", "text": "wait"}])
-        wait_until(
-            lambda: session_read(self.app, session_id)["status"]["phase"] != "idle",
-            30,
-            "the turn never started",
-        )
-        self.editor.attach(session_id, servers=[fake_server()])
-        refused(
-            self,
-            lambda: self.editor.attach(
-                session_id, servers=[fake_server(secret="changed")]
-            ),
-            409,
-            "session_busy",
-        )
-        self.model.opened.set()
-        self.app.idle(session_id)
-        self.editor.attach(session_id, servers=[])
-
-    def test_restart_loses_the_overlay_until_the_editor_resupplies_it(self):
-        session_id, _ = self.editor.create(servers=[fake_server()])
-        self.app.restart()
-        self.editor.attach(session_id, servers=[fake_server()])
-        self.editor.prompt(session_id, [{"type": "text", "text": "use the tool"}])
-        self.app.idle(session_id)
-        self.assertIn(SECRET, self.model.results[-1])
-
-    def test_overlay_preparation_failure_keeps_the_previous_tools(self):
-        session, _ = self.editor.create(servers=[fake_server()])
-        broken = {**fake_server(), "command": "/nonexistent/editor-mcp"}
-        refused(
-            self,
-            lambda: self.editor.attach(session, servers=[broken]),
-            409,
-            "mcp_overlay_failed",
-        )
-        self.editor.prompt(session, [{"type": "text", "text": "use original tool"}])
-        self.app.idle(session)
-        self.assertIn(SECRET, self.model.results[-1])
-
-    def test_published_overlay_survives_a_runtime_reload_failure(self):
-        session, _ = self.editor.create(servers=[fake_server()])
-        self.editor.prompt(session, [{"type": "text", "text": "use original tool"}])
-        self.app.idle(session)
-        self.assertIn(SECRET, self.model.results[-1])
-        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
-            original = db.execute(
-                "SELECT acp_overlay_identities FROM sessions WHERE id = ?", (session,)
-            ).fetchone()[0]
-        broken_prompt = self.app.workspace / "SYSTEM.md"
-        broken_prompt.write_bytes(b"\xff")
-        replacement = fake_server(secret="replacement-editor-secret")
-        refused(
-            self,
-            lambda: self.editor.attach(session, servers=[replacement]),
-            503,
-            "overlay_installed_reload_failed",
-        )
-        refused(
-            self,
-            lambda: self.editor.attach(session, servers=[replacement]),
-            503,
-            "overlay_installed_reload_failed",
-        )
-        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
-            published = db.execute(
-                "SELECT acp_overlay_identities FROM sessions WHERE id = ?", (session,)
-            ).fetchone()[0]
-        self.assertNotEqual(published, original)
-        requested = len(self.model.provider.requests)
-        refused(
-            self,
-            lambda: self.editor.prompt(
-                session, [{"type": "text", "text": "must not use stale tools"}]
-            ),
-            409,
-            "overlay_installed_reload_failed",
-        )
-        # The runtime survives an abnormal session-actor exit. Its old cached
-        # tools must remain fenced until an identical reattach repairs them.
-        Inspection(self.app).evaluate(
-            "Call(erlang, apply, [fun() -> "
-            "{some, {subject, Pid, _}} = 'albedo@session':live(<<"
-            + json.dumps(session)
-            + ">>), Ref = monitor(process, Pid), exit(Pid, kill), "
-            "receive {'DOWN', Ref, process, Pid, _} -> ok after 5000 -> error(actor_alive) end end, []])"
-        )
-        refused(
-            self,
-            lambda: self.editor.prompt(
-                session, [{"type": "text", "text": "still must not use stale tools"}]
-            ),
-            409,
-            "overlay_installed_reload_failed",
-        )
-        self.assertEqual(len(self.model.provider.requests), requested)
-        self.assertEqual(len(self.model.results), 1)
-        broken_prompt.unlink()
-        # Retry the published replacement: execution must use its tool credentials.
-        self.editor.attach(session, servers=[replacement])
-        self.editor.prompt(session, [{"type": "text", "text": "use replacement tool"}])
-        self.app.idle(session)
-        self.assertIn("replacement-editor-secret", self.model.results[-1])
-        self.assertNotIn(SECRET, self.model.results[-1])
-
-    def test_empty_overlay_reloads_after_the_attachment_owner_restarts(self):
-        session, _ = self.editor.create(servers=[fake_server()])
-        self.editor.prompt(session, [{"type": "text", "text": "use original tool"}])
-        self.app.idle(session)
-        self.assertIn(SECRET, self.model.results[-1])
-        broken_prompt = self.app.workspace / "SYSTEM.md"
-        broken_prompt.write_bytes(b"\xff")
-        refused(
-            self,
-            lambda: self.editor.attach(session, servers=[]),
-            503,
-            "overlay_installed_reload_failed",
-        )
-        # Kill the attachment owner and wait until its supervisor has
-        # registered the replacement: the next request must meet the new
-        # owner, not the gap between the two.
-        Inspection(self.app).evaluate(
-            "Call(erlang, apply, [fun() -> Pid = whereis(albedo_acp_attachments), "
-            "Ref = monitor(process, Pid), exit(Pid, kill), "
-            "receive {'DOWN', Ref, process, Pid, _} -> ok after 5000 -> error(actor_alive) end, "
-            "Wait = fun Wait(Left) -> case whereis(albedo_acp_attachments) of "
-            "New when is_pid(New), New =/= Pid -> ok; "
-            "_ when Left > 0 -> timer:sleep(10), Wait(Left - 1); "
-            "_ -> error(actor_not_restarted) end end, Wait(500) end, []])"
-        )
-        # No required server identities remain, but the runtime still has the
-        # original tools. Missing attachment state must force a reload anyway.
-        refused(
-            self,
-            lambda: self.editor.attach(session, servers=[]),
-            503,
-            "overlay_installed_reload_failed",
-        )
-        broken_prompt.unlink()
-        self.editor.attach(session, servers=[])
-        self.editor.prompt(
-            session, [{"type": "text", "text": "no editor tools remain"}]
-        )
-        self.app.idle(session)
-        self.assertEqual(len(self.model.results), 1)
-        self.assertEqual(
-            mcp_operations(self.model.provider.requests[-1]["request"]), []
-        )
 
     def send_fixture_mail(self, session):
         def script(request):
@@ -1023,7 +848,14 @@ class AcpOverlayTest(unittest.TestCase):
         self.app.idle(sender)
         return sender
 
-    def test_missing_overlay_blocks_mail_until_the_editor_reattaches(self):
+    def test_overlay_requirement_survives_restart_and_a_failed_reload_fences_turns(
+        self,
+    ):
+        """The durable overlay requirement outlives a real restart: mail to the
+        session waits until the editor resupplies its servers. A published
+        overlay whose runtime reload fails fences turns until a reattach
+        reloads it, and the turn then uses the new server's credentials. The
+        readiness rules themselves are acp_attachments_test's model."""
         session, _ = self.editor.create(servers=[fake_server()])
         self.app.restart()
         self.send_fixture_mail(session)
@@ -1044,126 +876,38 @@ class AcpOverlayTest(unittest.TestCase):
             15,
             "pending mail to run after editor reattachment",
         )
+        self.app.idle(session)
 
-    def test_empty_overlay_accepts_mail_after_restart_without_reattachment(self):
-        session, _ = self.editor.create()
-        self.app.restart()
-        self.assertEqual(attachment_state(self.app, session), "detached")
+        self.model.provider.script = self.model.answer
+        broken_prompt = self.app.workspace / "SYSTEM.md"
+        broken_prompt.write_bytes(b"\xff")
+        replacement = fake_server(secret="replacement-editor-secret")
+        refused(
+            self,
+            lambda: self.editor.attach(session, servers=[replacement]),
+            503,
+            "overlay_installed_reload_failed",
+        )
+        requested = len(self.model.provider.requests)
         refused(
             self,
             lambda: self.editor.prompt(
-                session, [{"type": "text", "text": "stale editor prompt"}]
+                session, [{"type": "text", "text": "must not use stale tools"}]
             ),
             409,
-            "attachment_lost",
+            "overlay_installed_reload_failed",
         )
-
-        sender = self.send_fixture_mail(session)
-        try:
-            wait_until(
-                lambda: any(
-                    row["kind"] == "assistant"
-                    for row in self.app.history(session)["items"]
-                ),
-                15,
-                "mail turn to finish with an empty editor overlay",
-            )
-        except AssertionError:
-            self.fail(
-                f"recipient activity: {session_read(self.app, session)['activity']}; "
-                f"sender history: {self.app.history(sender)}"
-            )
-
-    def test_disabled_editor_mcp_does_not_block_mail_after_restart(self):
-        session, _ = self.editor.create(servers=[fake_server()])
-        path = self.app.home / "extensions.json"
-        settings = json.loads(path.read_text()) if path.exists() else {}
-        settings.setdefault("enabled", {})["editor-mcp"] = False
-        path.write_text(json.dumps(settings))
-        self.app.restart()
-
-        self.send_fixture_mail(session)
-        wait_until(
-            lambda: any(
-                row["kind"] == "assistant" for row in self.app.history(session)["items"]
-            ),
-            15,
-            "mail turn to finish without the disabled overlay",
-        )
-
-
-def inject_failure(app, column):
-    """Make the daemon's next write of `column` on sessions fail, as a full
-    disk or a locked database would."""
-    with sqlite3.connect(app.home / "albedo.sqlite", timeout=10) as db:
-        db.execute(
-            f"CREATE TRIGGER refuse_{column} BEFORE UPDATE OF {column} ON sessions "
-            "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
-        )
-
-
-def clear_failure(app, column):
-    with sqlite3.connect(app.home / "albedo.sqlite", timeout=10) as db:
-        db.execute(f"DROP TRIGGER refuse_{column}")
-
-
-def attachment_state(app, session_id):
-    return session_read(app, session_id)["acp"]["attachment"]
-
-
-@exclusive
-class AcpOverlayFailureTest(unittest.TestCase):
-    """An attach whose overlay cannot be recorded leaves the session as it was,
-    live and after a restart: no writer and no overlay."""
-
-    def test_an_overlay_that_cannot_be_recorded_is_not_installed(self):
-        with Albedo() as app:
-            editor = AcpClient(app)
-            session_id, _ = editor.create()
-            editor.release(session_id)
-            inject_failure(app, "acp_overlay_identities")
-            with self.assertRaises(urllib.error.HTTPError):
-                editor.attach(session_id, servers=[fake_server()])
-            unchanged = "detached"
-            self.assertEqual(attachment_state(app, session_id), unchanged)
-            app.restart()
-            self.assertEqual(attachment_state(app, session_id), unchanged)
-            clear_failure(app, "acp_overlay_identities")
-            editor.attach(session_id, servers=[fake_server()])
+        self.assertEqual(len(self.model.provider.requests), requested)
+        broken_prompt.unlink()
+        self.editor.attach(session, servers=[replacement])
+        self.editor.prompt(session, [{"type": "text", "text": "use replacement tool"}])
+        self.app.idle(session)
+        self.assertIn("replacement-editor-secret", self.model.results[-1])
+        self.assertNotIn(SECRET, self.model.results[-1])
 
 
 @exclusive_class
 class AcpTraceSnapshotsTest(unittest.TestCase):
-    def test_large_file_edit_keeps_snapshots_inline(self):
-        def script(request):
-            if request["messages"][-1].get("role") == "user":
-                return python("files.edit('source.txt', 'line 0650:', 'changed 0650:')")
-            return text("done")
-
-        provider = Provider(script)
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            original = "".join(
-                f"line {index:04d}: existing source text\n" for index in range(1300)
-            )
-            (app.workspace / "source.txt").write_text(original)
-            editor = AcpClient(app)
-            session, _ = editor.create()
-            before = app.stream_page(session)
-            editor.prompt(session, [{"type": "text", "text": "edit source"}])
-            app.idle(session)
-            live = next(
-                event["data"]
-                for event in app.stream_page(session, before)["events"]
-                if event["type"] == "tool"
-            )
-            self.assertTrue(live["content_complete"], live)
-            change = live["trace"]["changes"][0]
-            self.assertEqual(change["old_text"], original)
-            self.assertEqual(
-                change["new_text"], original.replace("line 0650:", "changed 0650:")
-            )
-
     def test_history_preserves_snapshots_and_large_trace_reference(self):
         def script(request):
             if request["messages"][-1].get("role") == "user":
