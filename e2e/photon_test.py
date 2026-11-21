@@ -61,13 +61,15 @@ class PhotonTests(unittest.TestCase):
         self.addCleanup(output.close)
         self.addCleanup(server.wait)
         self.addCleanup(server.terminate)
-        # The fixture prints both endpoints once both listen. A wait on the
-        # pipe sees a line written before the deadline even when this thread
-        # runs again only after it, and ends at once if the fixture dies.
+        # The fixture prints both endpoints once both listen, in about 0.1 s.
+        # A wait on the pipe sees a line written before the deadline even
+        # when this thread runs again only after it, and ends at once if the
+        # fixture dies; the deadline only bounds a hang, and CI once stalled
+        # three fixtures past 10 s together.
         with selectors.DefaultSelector() as pipe:
             pipe.register(output, selectors.EVENT_READ)
-            if not pipe.select(10):
-                raise AssertionError("fixture did not bind in 10 s")
+            if not pipe.select(30):
+                raise AssertionError("fixture did not bind in 30 s")
         line = output.readline()
         if not line:
             raise AssertionError(f"fixture exited with {server.wait()} before binding")
