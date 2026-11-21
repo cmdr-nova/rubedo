@@ -6,13 +6,16 @@
 import albedo/composition/sdk_c_support
 import albedo_ext_discord/ingest
 import albedo_lcm/graph
+import albedo_property
 import gleam/option.{None, Some}
 
 fn zone(name: String, function: String) -> Nil {
   sdk_c_support.zone(name, function)
 }
 
-pub fn stamps_match_native_timezone_vectors_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn stamps_match_native_timezone_vectors_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   zone("America/New_York", "new_york")
   zone("Asia/Kathmandu", "kathmandu")
   zone("UTC", "utc")

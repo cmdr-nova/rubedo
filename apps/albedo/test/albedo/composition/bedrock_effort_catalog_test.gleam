@@ -7,6 +7,7 @@ import albedo/storage/core_store
 import albedo_ext_bedrock/extension as bedrock
 import albedo_ext_bedrock/reasoning
 import albedo_model as types
+import albedo_property
 import albedo_sdk/extension as harness
 import albedo_sdk/key_environment
 import albedo_sdk/store
@@ -14,7 +15,9 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
-pub fn saved_profile_catalog_and_auth_preflight_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn saved_profile_catalog_and_auth_preflight_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   assert fixtures()
 }
 

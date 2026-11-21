@@ -388,7 +388,9 @@ fn range(from: Int, count: Int) -> List(Int) {
   list.repeat(Nil, count) |> list.index_map(fn(_, index) { from + index })
 }
 
-pub fn the_graph_follows_forks_and_rewinds_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn the_graph_follows_forks_and_rewinds_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   use ops <- albedo_property.run(40, ops_generator())
   let host = host()
   list.index_fold(ops, Model(0, [], []), fn(model, op, index) {

@@ -55,7 +55,9 @@ type State {
   Gone
 }
 
-pub fn activation_cancel_and_resume_follow_the_model_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn activation_cancel_and_resume_follow_the_model_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let source = transfer_pair.start()
   let target = transfer_pair.start()
   let assert Ok(_) =

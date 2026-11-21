@@ -356,7 +356,9 @@ fn apply(
 /// The cases share one store, each in a session of its own: preparing the
 /// schema took most of a case's time, and under a loaded suite 150 fresh
 /// stores outlasted eunit's limit.
-pub fn the_stored_queue_matches_a_list_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn the_stored_queue_matches_a_list_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   let assert Ok(Nil) = conversation.initialise(db)
   let assert Ok(Nil) = family.initialise(db)

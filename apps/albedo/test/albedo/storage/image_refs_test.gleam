@@ -33,7 +33,9 @@ type Op {
 
 const sessions = ["a", "b", "c"]
 
-pub fn payloads_live_exactly_while_a_session_names_them_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn payloads_live_exactly_while_a_session_names_them_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)

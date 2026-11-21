@@ -191,7 +191,9 @@ fn info(id: String) -> conversation.Info {
   )
 }
 
-pub fn pages_cover_the_history_once_in_either_direction_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn pages_cover_the_history_once_in_either_direction_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let cases =

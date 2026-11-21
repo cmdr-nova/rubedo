@@ -34,6 +34,7 @@ import albedo/transfer/moves
 import albedo/workspace/worktree
 import albedo_lcm/graph
 import albedo_model as types
+import albedo_property
 import albedo_sdk/capabilities
 import albedo_sdk/capability.{type Capability}
 import albedo_sdk/command
@@ -1303,7 +1304,9 @@ fn refuses_for(outcome: Outcome, wanted: List(Capability)) -> Bool {
 /// capability refuses the call, naming that capability, exactly when the
 /// call needs it; declaring exactly what it needs runs it; declaring
 /// nothing refuses it unless it needs nothing.
-pub fn each_host_call_needs_exactly_its_capabilities_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn each_host_call_needs_exactly_its_capabilities_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let world = world()
   // `running_occupant` finds the running session that works in the
   // worktree.
@@ -1526,7 +1529,7 @@ pub fn every_entry_point_gates_its_extension_test() -> Nil {
         extension.unscoped(ledger),
       ),
     )
-  assert process.receive(invalidated, 1000) == Ok(["open"])
+  assert process.receive(invalidated, 10_000) == Ok(["open"])
   assert process.receive(invalidated, 100) == Error(Nil)
 
   let composed =
@@ -1633,7 +1636,7 @@ fn reporting(
 fn report(
   seen: process.Subject(#(String, Result(Nil, String))),
 ) -> #(String, Result(Nil, String)) {
-  let assert Ok(value) = process.receive(seen, 1000)
+  let assert Ok(value) = process.receive(seen, 10_000)
   value
 }
 

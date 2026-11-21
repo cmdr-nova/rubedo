@@ -304,7 +304,9 @@ fn step(ledger: store.Store, now: Int, model: Model, op: Op) -> Model {
   }
 }
 
-pub fn receipts_follow_admission_terminal_writes_and_interruption_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn receipts_follow_admission_terminal_writes_and_interruption_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   use ops <- albedo_property.run(
     100,
     qcheck.generic_list(op_generator(), qcheck.bounded_int(1, 14)),

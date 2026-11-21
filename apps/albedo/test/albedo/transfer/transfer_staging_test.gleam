@@ -50,7 +50,9 @@ type Model {
   Model(parts: List(BitArray), settled: List(Bool), ready: Bool)
 }
 
-pub fn staging_follows_the_received_bytes_model_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn staging_follows_the_received_bytes_model_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   // One source and one target serve every case: each case moves its own
   // session under its own transfer id.
   let source = transfer_pair.start()

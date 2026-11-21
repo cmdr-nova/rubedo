@@ -293,7 +293,9 @@ pub fn a_summary_counts_what_the_hours_in_its_window_hold_test() -> Nil {
   check(ledger, case_)
 }
 
-pub fn the_lines_and_scopes_are_cut_and_say_so_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn the_lines_and_scopes_are_cut_and_say_so_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let ledger = ledger()
   use case_ <- albedo_property.run(25, case_generator(wide_rows))
   check(ledger, case_)

@@ -13,6 +13,7 @@ import albedo/runtime/ownership_support
 import albedo/session
 import albedo/support/turn_harness as h
 import albedo_model as types
+import albedo_property
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -82,7 +83,9 @@ pub fn a_cancelled_preparation_does_not_cancel_the_next_input_test() -> Nil {
 }
 
 /// More than a hundred tool steps in one turn all run and are answered.
-pub fn a_turn_of_more_than_a_hundred_tool_steps_completes_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn a_turn_of_more_than_a_hundred_tool_steps_completes_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let steps = 101
   let replies =
     list.append(

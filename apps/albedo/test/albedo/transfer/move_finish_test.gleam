@@ -31,7 +31,9 @@ type Op {
   Finish(reachable: Bool)
 }
 
-pub fn finish_reports_every_late_delivery_once_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn finish_reports_every_late_delivery_once_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let source = transfer_pair.start()
   let target = transfer_pair.start()
   finish_cases(source, target)

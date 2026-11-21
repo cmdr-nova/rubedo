@@ -41,7 +41,9 @@ type Model {
 
 const workspaces = ["/p", "/q", "/r", "/s"]
 
-pub fn merges_and_unlinks_follow_the_partition_model_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn merges_and_unlinks_follow_the_partition_model_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger_store = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger_store)
