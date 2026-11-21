@@ -96,7 +96,7 @@ pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
       )
     process.send(answer, outcome)
   })
-  let assert Ok(initialize) = process.receive(gates, 1000)
+  let assert Ok(initialize) = process.receive(gates, 10_000)
   process.receive(answer, 50) |> should.equal(Error(Nil))
   process.send(initialize, Nil)
   let assert Ok(register) = process.receive(gates, 5000)

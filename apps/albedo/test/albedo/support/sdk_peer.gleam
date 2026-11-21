@@ -85,7 +85,7 @@ fn end(listener: tcp.Socket, server: Pid) -> Nil {
 fn reset_connections(listener: tcp.Socket) -> Nil {
   case tcp.accept(listener) {
     Ok(socket) -> {
-      let _ = tcp.recv_packet(socket, 0, 3000)
+      let _ = tcp.recv_packet(socket, 0, 10_000)
       tcp.setopts(socket, [tcp.Linger(#(True, 0))])
       tcp.close(socket)
       reset_connections(listener)
@@ -108,7 +108,7 @@ fn respond(listener: tcp.Socket, replies: List(#(String, Int, String))) -> Nil {
 
 fn answer(socket: tcp.Socket, replies: List(#(String, Int, String))) -> Nil {
   // `{http_request, Method, {abs_path, Path}, Version}`
-  let assert Ok(request) = tcp.recv_packet(socket, 0, 3000)
+  let assert Ok(request) = tcp.recv_packet(socket, 0, 10_000)
   let assert Ok(path) = decode.run(request, decode.at([2, 1], decode.string))
   skip_headers(socket)
   let assert Ok(#(_, status, body)) =
@@ -128,7 +128,7 @@ fn answer(socket: tcp.Socket, replies: List(#(String, Int, String))) -> Nil {
 }
 
 fn skip_headers(socket: tcp.Socket) -> Nil {
-  let assert Ok(packet) = tcp.recv_packet(socket, 0, 3000)
+  let assert Ok(packet) = tcp.recv_packet(socket, 0, 10_000)
   case packet == end_of_headers() {
     True -> Nil
     False -> skip_headers(socket)

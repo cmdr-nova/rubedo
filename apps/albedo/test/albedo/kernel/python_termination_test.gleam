@@ -67,7 +67,7 @@ pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
   process.send(named, kernel)
   let monitor = process.monitor(kernel)
   let first = driver.stop(kernel)
-  let owned = case process.receive(listener, 1000) {
+  let owned = case process.receive(listener, 10_000) {
     Ok(groups) -> string.contains(groups, "\"late\"")
     Error(Nil) -> False
   }

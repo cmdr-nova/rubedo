@@ -141,7 +141,7 @@ fn ledger() -> Subject(LedgerMessage) {
     process.send(ready, subject)
     ledger_loop(subject, dict.new())
   })
-  let assert Ok(subject) = process.receive(ready, 1000)
+  let assert Ok(subject) = process.receive(ready, 10_000)
   subject
 }
 

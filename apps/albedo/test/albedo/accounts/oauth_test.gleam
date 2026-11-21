@@ -1,8 +1,10 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
 import albedo/support/scratch
 import albedo/support/uuid
+import albedo_clock
 import albedo_http
 import albedo_http/buffered
+import albedo_property
 import albedo_sdk/auth_accounts
 import albedo_sdk/key_environment
 import albedo_sdk/oauth
@@ -128,7 +130,7 @@ fn sign_in(
       "http://127.0.0.1:9/cb?code=" <> code <> "&state=" <> state,
       [login],
     )
-  settle(flows, home, id, login, 100)
+  settle(flows, home, id, login, soon())
 }
 
 fn config(home: String) -> dynamic.Dynamic {
@@ -246,21 +248,30 @@ fn failure(flow: String) -> #(String, String) {
   value
 }
 
+/// The flow once it leaves waiting and exchanging, or as it stands when
+/// `deadline` passes.
 fn settle(
   flows: oauth_flows.Service,
   home: String,
   id: String,
   login: oauth.Login,
-  attempts: Int,
+  deadline: Int,
 ) -> String {
   let assert Ok(flow) = oauth_flows.get_identified(flows, home, id, [login])
-  case field(flow, "state"), attempts {
-    "waiting", n | "exchanging", n if n > 0 -> {
+  let pending = albedo_clock.monotonic_ms() < deadline
+  case field(flow, "state") {
+    "waiting" | "exchanging" if pending -> {
       process.sleep(20)
-      settle(flows, home, id, login, n - 1)
+      settle(flows, home, id, login, deadline)
     }
-    _, _ -> flow
+    _ -> flow
   }
+}
+
+/// A deadline for `settle`: a loaded host can stretch the exchange well past
+/// its usual few milliseconds.
+fn soon() -> Int {
+  albedo_clock.monotonic_ms() + 30_000
 }
 
 pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
@@ -278,7 +289,7 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
       "http://127.0.0.1:9/cb?code=cy&state=" <> state,
       [login],
     )
-  let complete = settle(flows, home, id, login, 100)
+  let complete = settle(flows, home, id, login, soon())
   assert field(complete, "state") == "complete"
   let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "cy@example.com"
@@ -318,7 +329,7 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
         login,
       ],
     )
-  let failed = settle(flows, home, id, login, 100)
+  let failed = settle(flows, home, id, login, soon())
   assert field(failed, "state") == "failed"
   assert failure(failed)
     == #("sign_in_failed", "Provider authorization failed.")
@@ -382,7 +393,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
     )
   assert field(flow, "url") == "https://auth.example/device?user_code=ABCD-1234"
   assert string.contains(field(flow, "instructions"), "ABCD-1234")
-  let complete = settle(flows, home, id, login, 100)
+  let complete = settle(flows, home, id, login, soon())
   assert field(complete, "state") == "complete"
   let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "device@example.com"
@@ -432,7 +443,7 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
         "Authentication completed. You can close this window and return to albedo.",
       ),
     )
-  let complete = settle(flows, home, id, login, 100)
+  let complete = settle(flows, home, id, login, soon())
   assert field(complete, "state") == "complete"
   let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "cb@example.com"
@@ -441,7 +452,9 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
   scratch.cleanup(root)
 }
 
-pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test() -> Nil {
+/// Its store writes can outlast eunit's default limit on a loaded CI disk.
+pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(30)
   let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()

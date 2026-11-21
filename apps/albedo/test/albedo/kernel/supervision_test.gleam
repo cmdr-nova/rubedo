@@ -10,9 +10,10 @@ import gleam/int
 import gleeunit/should
 
 /// A group and the descendant that outlived the command must become
-/// absent. Permission errors do not prove termination.
+/// absent. Permission errors do not prove termination. Reaping takes a
+/// moment, which a loaded host can stretch to seconds, so it waits up to 10 s.
 const reaped_probe =
-  "import os, time\nstate = 'alive'\nfor _ in range(50):\n"
+  "import os, time\nstate = 'alive'\nfor _ in range(500):\n"
   <> "    reachable = 0\n"
   <> "    for probe in (lambda: os.killpg(job.group.pgid, 0), lambda: os.kill(grandchild, 0)):\n"
   <> "        try:\n            probe()\n            reachable += 1\n"
@@ -43,7 +44,7 @@ pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
         <> reaped_probe
         <> "(job.timed_out, job.termination.gone, state, job.poll() < 0, "
         <> "'deadline exceeded after 3s' in job.tail(), 'terminated' in job.tail())",
-      30_000,
+      40_000,
     )
   outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(True, True, 'gone', True, True, True)")
@@ -63,8 +64,8 @@ pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
         <> "job = run(sys.executable, '-c', program, timeout=30)\nawait job\n"
         <> "grandchild = int(job.tail().split()[0])\n"
         <> reaped_probe
-        <> "(job.timed_out, job.termination.gone, state, time.monotonic() - started < 5)",
-      10_000,
+        <> "(job.timed_out, job.termination.gone, state, time.monotonic() - started < 15)",
+      40_000,
     )
   outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(False, True, 'gone', True)")

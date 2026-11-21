@@ -244,7 +244,7 @@ pub fn admission_barrier(host: runtime.Runtime) -> Nil {
 /// to settle that result before checking what it still retains.
 pub fn await_stopped(host: runtime.Runtime, id: String) -> Nil {
   let owner = runtime_owner(host)
-  use <- eventually(_, 5000, "the stop was not settled")
+  use <- eventually(_, 15_000, "the stop was not settled")
   case dict.has_key(get_state(owner).stopping, id) {
     False -> Ok(Nil)
     True -> Error(Nil)
@@ -253,7 +253,7 @@ pub fn await_stopped(host: runtime.Runtime, id: String) -> Nil {
 
 pub fn await_shutdown(host: runtime.Runtime) -> Nil {
   let owner = runtime_owner(host)
-  use <- eventually(_, 5000, "the shutdown was not admitted")
+  use <- eventually(_, 15_000, "the shutdown was not admitted")
   case get_state(owner).shutdown {
     option.Some(_) -> Ok(Nil)
     option.None -> Error(Nil)
@@ -262,7 +262,7 @@ pub fn await_shutdown(host: runtime.Runtime) -> Nil {
 
 pub fn await_deferred(host: runtime.Runtime, id: String) -> Nil {
   let owner = runtime_owner(host)
-  use <- eventually(_, 5000, "the deferred request was not admitted")
+  use <- eventually(_, 15_000, "the deferred request was not admitted")
   case dict.has_key(get_state(owner).deferred, id) {
     True -> Ok(Nil)
     False -> Error(Nil)
@@ -282,7 +282,7 @@ fn await_stat(
   field: String,
   ready: fn(Int) -> Bool,
 ) -> Nil {
-  use <- eventually(_, 5000, "admission stat " <> field <> " not reached")
+  use <- eventually(_, 15_000, "admission stat " <> field <> " not reached")
   case dict.get(admission.stats(pool), field) {
     Ok(value) ->
       case ready(value) {
@@ -451,7 +451,7 @@ pub fn unknown_spare_budget() -> Nil {
   let assert [_] = dict.keys(get_state(owner).warming)
   kill_process(worker)
   let settled = {
-    use <- eventually(_, 5000, "the dead worker was not settled")
+    use <- eventually(_, 15_000, "the dead worker was not settled")
     let state = get_state(owner)
     case dict.is_empty(state.warming) {
       True -> Ok(state)

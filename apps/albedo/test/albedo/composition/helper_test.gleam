@@ -38,8 +38,8 @@ pub fn cancelled_helper_is_killed_with_its_command_test() -> Nil {
     string.split(string.trim(text), " ")
     |> list.map(int.parse)
     |> result.values
-  assert gone(helper_pid, 2000)
-  assert gone(command_pid, 2000)
+  assert gone(helper_pid, 10_000)
+  assert gone(command_pid, 10_000)
 }
 
 /// Runs `body` in a fresh directory under the test run's TMPDIR, the
@@ -138,5 +138,5 @@ pub fn descendants_are_stopped_after_the_command_leader_exits_test() -> Nil {
   let assert Ok(bytes) = read_file(directory <> "/descendant")
   let assert Ok(text) = bit_array.to_string(bytes)
   let assert Ok(pid) = int.parse(string.trim(text))
-  assert gone(pid, 2000)
+  assert gone(pid, 10_000)
 }

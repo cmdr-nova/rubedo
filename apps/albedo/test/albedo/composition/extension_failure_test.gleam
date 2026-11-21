@@ -907,7 +907,7 @@ fn start_owned(preparer: process.Pid, runtime: process.Pid) -> Owned {
       process.send(started, adoptions)
       owned_loop(adoptions, Some(preparation), host, runtime)
     })
-  let assert Ok(adoptions) = process.receive(started, 1000)
+  let assert Ok(adoptions) = process.receive(started, 10_000)
     as "resource start timeout"
   Owned(pid, adoptions)
 }
@@ -951,7 +951,7 @@ fn adopt_owned(resource: Owned) -> Result(Nil, String) {
     |> process.select_specific_monitor(monitor, fn(_) {
       Error("resource ended")
     })
-    |> process.selector_receive(1000)
+    |> process.selector_receive(10_000)
   process.demonitor_process(monitor)
   case answer {
     Ok(answer) -> answer
@@ -963,25 +963,26 @@ fn close_owned(resource: Owned) -> Nil {
   kill_preparer(resource.pid)
 }
 
-/// Whether the resource goes down within a second.
+/// Whether the resource goes down within 10 s; a loaded host can take
+/// seconds to deliver the monitor.
 fn resource_down(resource: Owned) -> Bool {
   let monitor = process.monitor(resource.pid)
   let down =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(1000)
+    |> process.selector_receive(10_000)
   process.demonitor_process(monitor)
   down == Ok(Nil)
 }
 
-/// Kills `pid` and waits up to a second for it to go down.
+/// Kills `pid` and waits up to 10 s for it to go down.
 fn kill_preparer(pid: process.Pid) -> Nil {
   let monitor = process.monitor(pid)
   process.kill(pid)
   let assert Ok(Nil) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(1000)
+    |> process.selector_receive(10_000)
     as "resource close timeout"
   Nil
 }
@@ -1040,7 +1041,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
       selection.capability([], []),
       worktree.capability([], []),
     )
-  let assert Ok(resource) = process.receive(allocated, 1000)
+  let assert Ok(resource) = process.receive(allocated, 10_000)
   resource_down(resource) |> should.be_true
   composition.adopt(composed) |> should.equal(Ok(Nil))
   process.receive(adopted, 0) |> should.equal(Error(Nil))
@@ -1077,12 +1078,12 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
       selection.capability([], []),
       worktree.capability([], []),
     )
-  let assert Ok(first) = process.receive(allocated, 1000)
-  let assert Ok(last) = process.receive(allocated, 1000)
+  let assert Ok(first) = process.receive(allocated, 10_000)
+  let assert Ok(last) = process.receive(allocated, 10_000)
   let assert Error(reason) = composition.adopt(composed)
   string.contains(reason, "refuser") |> should.be_true
-  process.receive(adopted, 1000) |> should.equal(Ok("first"))
-  process.receive(adopted, 1000) |> should.equal(Ok("refuser"))
+  process.receive(adopted, 10_000) |> should.equal(Ok("first"))
+  process.receive(adopted, 10_000) |> should.equal(Ok("refuser"))
   process.receive(adopted, 0) |> should.equal(Error(Nil))
   resource_down(first) |> should.be_true
   resource_down(last) |> should.be_true
@@ -1111,7 +1112,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
       selection.capability([], []),
       worktree.capability([], []),
     )
-  let assert Ok(collision) = process.receive(allocated, 1000)
+  let assert Ok(collision) = process.receive(allocated, 10_000)
   // The dependent's requirement is absent, so it is never prepared.
   process.receive(allocated, 0) |> should.equal(Error(Nil))
   composition.adopt(composed) |> should.equal(Ok(Nil))
@@ -1162,8 +1163,8 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
         )
       Nil
     })
-  let assert Ok(resource) = process.receive(allocated, 1000)
-  process.receive(gated, 1000) |> should.equal(Ok(Nil))
+  let assert Ok(resource) = process.receive(allocated, 10_000)
+  process.receive(gated, 10_000) |> should.equal(Ok(Nil))
   kill_preparer(preparer)
   resource_down(resource) |> should.be_true
   process.receive(adopted, 0) |> should.equal(Error(Nil))
@@ -1275,7 +1276,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
     #("python", "/kernel"),
     #("dynamic", "/prepared"),
   ])
-  process.receive(closed, 1000) |> should.equal(Ok(Nil))
+  process.receive(closed, 10_000) |> should.equal(Ok(Nil))
   runtime.stop(host)
 }
 

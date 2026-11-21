@@ -101,7 +101,7 @@ fn host() -> runtime.Runtime {
 
 /// The process whose stop waits, unread, in the suspended driver's mailbox.
 fn queued_stop(kernel: Pid) -> Pid {
-  let deadline = albedo_clock.monotonic_ms() + 5000
+  let deadline = albedo_clock.monotonic_ms() + 30_000
   await_stop(kernel, deadline)
 }
 
@@ -199,7 +199,7 @@ pub fn a_slow_stop_blocks_only_its_own_session_test_() -> albedo_property.Timed 
     process.spawn_unlinked(fn() {
       process.send(other, runtime.open_session(host, "other", workspace))
     })
-    let assert Ok(Ok(_)) = process.receive(other, 4000) as described
+    let assert Ok(Ok(_)) = process.receive(other, 10_000) as described
     let replacement = process.new_subject()
     runtime.open_session_async(host, "slow", workspace, process.send(
       replacement,

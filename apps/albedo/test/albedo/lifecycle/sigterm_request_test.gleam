@@ -23,7 +23,7 @@ pub fn sigterm_reaches_the_registry_restarted_under_its_name_test() -> Nil {
   }
   // Installed beside the first registry, as the daemon does.
   let first = process.spawn_unlinked(holder)
-  let assert Ok(Nil) = process.receive(ready, 2000)
+  let assert Ok(Nil) = process.receive(ready, 10_000)
   let request = server.sigterm_request(name)
   // The name frees only once `first` has exited, which kill does not wait for.
   let gone = process.monitor(first)
@@ -33,8 +33,8 @@ pub fn sigterm_reaches_the_registry_restarted_under_its_name_test() -> Nil {
     |> process.select_specific_monitor(gone, fn(down) { down })
     |> process.selector_receive(2000)
   let second = process.spawn_unlinked(holder)
-  let assert Ok(Nil) = process.receive(ready, 2000)
+  let assert Ok(Nil) = process.receive(ready, 10_000)
   request()
-  let assert Ok(drained) = process.receive(seen, 2000)
+  let assert Ok(drained) = process.receive(seen, 10_000)
   assert drained == second
 }

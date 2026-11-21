@@ -467,7 +467,7 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
       )
     })
   let worker_monitor = process.monitor(worker)
-  let assert Ok(helper) = process.receive(started, 1000)
+  let assert Ok(helper) = process.receive(started, 10_000)
   let helper_monitor = process.monitor(helper)
   case owner_dies {
     True -> {
@@ -477,7 +477,7 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
     }
     False -> cancel_worker(stop, worker)
   }
-  process.receive(finished, 1000) |> should.equal(Ok(Error(types.Cancelled)))
+  process.receive(finished, 10_000) |> should.equal(Ok(Error(types.Cancelled)))
   process.new_selector()
   |> process.select_specific_monitor(helper_monitor, fn(_) { Nil })
   |> process.selector_receive(1000)

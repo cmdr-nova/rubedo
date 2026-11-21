@@ -97,7 +97,7 @@ fn reporting(
 fn heard(
   seen: process.Subject(#(String, String, List(String))),
 ) -> #(String, String, List(String)) {
-  let assert Ok(value) = process.receive(seen, 1000)
+  let assert Ok(value) = process.receive(seen, 10_000)
   value
 }
 
@@ -366,7 +366,7 @@ fn commanding(
 }
 
 fn heard_command(seen: process.Subject(#(String, Saw))) -> #(String, Saw) {
-  let assert Ok(value) = process.receive(seen, 1000)
+  let assert Ok(value) = process.receive(seen, 10_000)
   value
 }
 
@@ -533,9 +533,9 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
         Saw(name, tables, sessions, session == "s", session == "t"),
       )
     }
-    let assert Ok(alpha) = process.receive(seen, 1000)
+    let assert Ok(alpha) = process.receive(seen, 10_000)
     alpha |> should.equal(wanted("alpha", ["alpha_items"], True))
-    let assert Ok(beta) = process.receive(seen, 1000)
+    let assert Ok(beta) = process.receive(seen, 10_000)
     beta |> should.equal(wanted("beta", ["beta_items"], False))
   })
   composition.close(composed)

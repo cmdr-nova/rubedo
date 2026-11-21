@@ -168,10 +168,10 @@ pub fn expired_remote_grace_settles_waiter_without_a_new_connection_test() -> Ni
       )
     })
   let monitor = process.monitor(kernel)
-  let assert Ok(timer) = process.receive(armed, 2000)
+  let assert Ok(timer) = process.receive(armed, 10_000)
   process.send(driver.ticks(kernel), driver.ReattachTimer(token))
-  let settled = process.receive(answer, 2000) == Ok(Error(driver.Lost))
-  let forgotten = process.receive(listener, 2000) == Ok(Forgotten)
+  let settled = process.receive(answer, 10_000) == Ok(Error(driver.Lost))
+  let forgotten = process.receive(listener, 10_000) == Ok(Forgotten)
   let ended =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(down) {

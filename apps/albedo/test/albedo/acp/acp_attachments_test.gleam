@@ -61,7 +61,7 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   let delayed = process.receive(completed, 5100)
   resume(started.pid)
   delayed |> should.be_error
-  let assert Ok(Ok(Ok(old))) = process.receive(completed, 2000)
+  let assert Ok(Ok(Ok(old))) = process.receive(completed, 10_000)
   let assert Ok(Ok(_)) =
     attachments.publish("session", digest, generation, [], [])
   let current = [#("server", "current", bit_array.from_string("current"))]

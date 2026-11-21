@@ -15,5 +15,5 @@ pub fn a_stop_ends_the_retry_backoff_at_once_test() -> Nil {
       process.send(done, Nil)
     })
   turn.cancel_call(worker, latch)
-  assert process.receive(done, 2000) == Ok(Nil)
+  assert process.receive(done, 10_000) == Ok(Nil)
 }
