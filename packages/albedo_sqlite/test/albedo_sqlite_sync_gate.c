@@ -120,4 +120,4 @@ static ERL_NIF_TERM installed(ErlNifEnv *env, int argc,
 }
 
 static ErlNifFunc functions[] = {{"installed", 0, installed, 0}};
-ERL_NIF_INIT(albedo_sqlite_sync_gate, functions, load, NULL, NULL, NULL)
+ERL_NIF_INIT(sync_gate, functions, load, NULL, NULL, NULL)

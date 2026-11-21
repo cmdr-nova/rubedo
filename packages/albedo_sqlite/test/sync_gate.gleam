@@ -4,6 +4,7 @@
 //// default VFS; while no gate is armed it syncs as SQLite does.
 
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
@@ -114,8 +115,48 @@ fn os_type() -> #(atom.Atom, String) {
   #(family, atom.to_string(name))
 }
 
-@external(erlang, "albedo_sqlite_sync_gate", "install")
-fn install_nif(library: String, gate: String) -> Nil
+/// Loads the gate's library into this module, handing it the path of
+/// esqlite's NIF, whose SQLite it wraps, and the marker prefix. A library
+/// already loaded is kept.
+fn install_nif(library: String, gate: String) -> Nil {
+  assert ensure_loaded(atom.create("esqlite3_nif"))
+    == atom_pair("module", "esqlite3_nif")
+  let sqlite =
+    charlist.to_string(priv_dir(atom.create("esqlite"))) <> "/esqlite3_nif.so"
+  let answer = load_nif(charlist.from_string(library), #(sqlite, gate))
+  let reload = case decode.run(answer, decode.at([1, 0], atom.decoder())) {
+    Ok(reason) -> atom.to_string(reason) == "reload"
+    Error(_) -> False
+  }
+  case answer == atom.to_dynamic(atom.create("ok")) || reload {
+    True -> Nil
+    False ->
+      panic as { "loading the sync gate failed: " <> string.inspect(answer) }
+  }
+}
+
+/// The library's one function, which answers `True` once it is loaded.
+/// The library names this module in its `ERL_NIF_INIT`, so it replaces
+/// this body.
+pub fn installed() -> Bool {
+  panic as "the sync gate library is not loaded"
+}
+
+fn atom_pair(first: String, second: String) -> Dynamic {
+  as_dynamic(#(atom.create(first), atom.create(second)))
+}
+
+@external(erlang, "code", "ensure_loaded")
+fn ensure_loaded(module: atom.Atom) -> Dynamic
+
+@external(erlang, "code", "priv_dir")
+fn priv_dir(application: atom.Atom) -> Charlist
+
+@external(erlang, "erlang", "load_nif")
+fn load_nif(path: Charlist, load_info: #(String, String)) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn as_dynamic(value: a) -> Dynamic
 
 @external(erlang, "code", "root_dir")
 fn code_root_dir() -> Charlist
