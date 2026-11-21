@@ -40,8 +40,10 @@ pub fn finish_reports_every_late_delivery_once_test() -> Nil {
 }
 
 fn finish_cases(source: Daemon, target: Daemon) -> Nil {
+  // Each case imports a whole session, so the gate runs few;
+  // test/discovery.sh runs many more.
   use ops <- albedo_property.run(
-    40,
+    8,
     qcheck.generic_list(op(), qcheck.bounded_int(1, 8)),
   )
   let session = "s-" <> transfer_pair.transfer_id()
