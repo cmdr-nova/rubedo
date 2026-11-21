@@ -2,6 +2,7 @@
 //// deadline under keepalive comments, and a refusal before connecting, need
 //// a server whose timing the fake E2E provider does not control.
 
+import albedo/support/tcp
 import albedo_ext_mcp/http as mcp_http
 import albedo_http
 import albedo_model as types
@@ -10,27 +11,94 @@ import albedo_model_stream/http
 import albedo_openai
 import albedo_openai/stream as reducer
 import albedo_protect
+import gleam/bit_array
+import gleam/erlang/atom
+import gleam/erlang/process
+import gleam/int
 import gleam/option.{None, Some}
+import gleam/string
 import gleam/string_tree
 import gleeunit/should
 
-type Fixture
+/// A loopback server for stream_http's own budgets. It answers one request
+/// with an event stream that sends only SSE comments, every 50 ms, until the
+/// client hangs up. A `Silent` one reads the request and never answers.
+type Fixture {
+  Fixture(peer: process.Pid, url: String)
+}
 
-@external(erlang, "albedo_stream_http_fixture", "start")
-fn start() -> Fixture
-
-@external(erlang, "albedo_stream_http_fixture", "start")
-fn start_silent(mode: Silent) -> Fixture
-
-type Silent {
+type Mode {
+  Pings
   Silent
 }
 
-@external(erlang, "albedo_stream_http_fixture", "url")
-fn url(fixture: Fixture) -> String
+fn start() -> Fixture {
+  start_silent(Pings)
+}
 
-@external(erlang, "albedo_stream_http_fixture", "stop")
-fn stop(fixture: Fixture) -> Nil
+fn start_silent(mode: Mode) -> Fixture {
+  let assert Ok(listener) =
+    tcp.listen(0, [tcp.Binary, tcp.Active(False), tcp.Reuseaddr(True)])
+  let port = tcp.port(listener)
+  let peer = process.spawn_unlinked(fn() { serve(mode, listener) })
+  let assert Ok(Nil) = tcp.controlling_process(listener, peer)
+  Fixture(peer, "http://127.0.0.1:" <> int.to_string(port) <> "/v1/responses")
+}
+
+fn url(fixture: Fixture) -> String {
+  fixture.url
+}
+
+fn stop(fixture: Fixture) -> Nil {
+  process.send_abnormal_exit(fixture.peer, atom.create("shutdown"))
+}
+
+fn serve(mode: Mode, listener: tcp.Socket) -> Nil {
+  let assert Ok(socket) = tcp.accept_within(listener, 10_000)
+  tcp.close(listener)
+  read_head(socket, <<>>)
+  case mode {
+    // The socket closes when `stop` ends this process.
+    Silent -> process.sleep_forever()
+    Pings -> {
+      let assert Ok(Nil) =
+        tcp.send(socket, <<
+          "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n",
+          "transfer-encoding: chunked\r\n\r\n",
+        >>)
+      ping(socket)
+    }
+  }
+}
+
+/// The request's head; the requests sent here have empty bodies.
+fn read_head(socket: tcp.Socket, read: BitArray) -> Nil {
+  case string.contains(bit_array_text(read), "\r\n\r\n") {
+    True -> Nil
+    False -> {
+      let assert Ok(bytes) = tcp.recv(socket, 0, 10_000)
+      read_head(socket, bit_array.append(read, bytes))
+    }
+  }
+}
+
+fn bit_array_text(bytes: BitArray) -> String {
+  let assert Ok(text) = bit_array.to_string(bytes)
+  text
+}
+
+fn ping(socket: tcp.Socket) -> Nil {
+  case tcp.send(socket, <<"8\r\n: ping\n\n\r\n">>) {
+    Ok(Nil) -> {
+      process.sleep(50)
+      ping(socket)
+    }
+    Error(_) -> {
+      tcp.close(socket)
+      Nil
+    }
+  }
+}
 
 /// A direct route that trusts OTP's store, with no budget cap.
 fn direct() -> http.Transport {

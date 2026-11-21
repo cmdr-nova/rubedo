@@ -1,18 +1,12 @@
 //// Pins credential bytes through the public device-flow callback. The fixture
 //// supplies malformed entitlement fields and lookup failure, not private builders.
 
+import albedo/support/sdk_peer
 import albedo_ext_github_copilot/accounts
 import gleam/dict
 import gleam/dynamic
 import gleam/list
 import gleam/string
-
-@external(erlang, "albedo_sdk_io_test_support", "with_responses")
-fn with_responses(
-  environment: String,
-  replies: List(#(String, Int, String)),
-  body: fn(String) -> Nil,
-) -> Nil
 
 fn credential() -> Result(dict.Dict(String, dynamic.Dynamic), String) {
   accounts.device_flow().credential(
@@ -42,7 +36,7 @@ pub fn entitlement_lookup_preserves_credential_bytes_test() -> Nil {
       ),
     ],
     fn(case_) {
-      use _ <- with_responses("COPILOT_GITHUB_API", [
+      use _ <- sdk_peer.with_responses("COPILOT_GITHUB_API", [
         #("/copilot_internal/user", case_.0, case_.1),
       ])
       let assert Ok(saved) = credential()
@@ -67,7 +61,7 @@ pub fn entitlement_lookup_preserves_credential_bytes_test() -> Nil {
 
 pub fn explicit_denial_rejects_the_token_test() -> Nil {
   list.each([#("true", "Copilot Free"), #("false", "subscription")], fn(case_) {
-    use _ <- with_responses("COPILOT_GITHUB_API", [
+    use _ <- sdk_peer.with_responses("COPILOT_GITHUB_API", [
       #(
         "/copilot_internal/user",
         200,

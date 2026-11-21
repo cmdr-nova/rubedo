@@ -2,6 +2,7 @@
 //// Unicode organization selection and numeric expiry rounding without exporting
 //// the provider's private builders. E2E checks the saved sign-in and lookup timing.
 
+import albedo/support/sdk_peer
 import albedo_clock
 import albedo_ext_opencode_go/accounts
 import albedo_sdk/credentials
@@ -9,13 +10,6 @@ import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/list
-
-@external(erlang, "albedo_sdk_io_test_support", "with_responses")
-fn with_responses(
-  environment: String,
-  replies: List(#(String, Int, String)),
-  body: fn(String) -> Nil,
-) -> Nil
 
 fn token(
   refresh: String,
@@ -33,7 +27,7 @@ fn token(
 pub fn organizations_and_identity_preserve_native_choices_test() -> Nil {
   let orgs =
     "[{\"id\":\"b2\",\"name\":\"beta\"},{\"id\":\"a1\",\"name\":\"Alpha\"},{\"id\":\"a0\",\"name\":\"alpha\"},{\"id\":\"z\",\"name\":\"Ärger\"},{\"id\":\"c\",\"name\":\"Zed\"}]"
-  use server <- with_responses("OPENCODE_CONSOLE_SERVER", [
+  use server <- sdk_peer.with_responses("OPENCODE_CONSOLE_SERVER", [
     #("/api/user", 200, "{\"id\":7,\"email\":\"a@b.test\"}"),
     #("/api/orgs", 200, orgs),
   ])
@@ -60,7 +54,7 @@ pub fn organizations_and_identity_preserve_native_choices_test() -> Nil {
 }
 
 pub fn expiry_seconds_preserve_positive_input_rounding_test() -> Nil {
-  use _ <- with_responses("OPENCODE_CONSOLE_SERVER", [
+  use _ <- sdk_peer.with_responses("OPENCODE_CONSOLE_SERVER", [
     #("/api/user", 200, "{}"),
     #("/api/orgs", 200, "[]"),
   ])

@@ -28,7 +28,7 @@ with_home(Run) ->
 
 reader_failure_keeps_success() ->
     with_home(fun(Home) ->
-        albedo_sdk_io_test_support:with_responses(
+        'albedo@support@sdk_peer':with_responses(
             <<"ALBEDO_CLAUDE_FILES_FIXTURE">>,
             [{<<"/v1/files">>, 200, <<"{\"id\":\"file_good\"}">>}],
             fun(Endpoint) ->
@@ -99,7 +99,7 @@ caller_death_stops_readers() ->
 %% cannot hold a session at exactly the cache-read/upload boundary.
 busy_upload_does_not_block_requests() ->
     with_home(fun(Home) ->
-        albedo_sdk_io_test_support:with_responses(
+        'albedo@support@sdk_peer':with_responses(
             <<"ALBEDO_CLAUDE_FILES_MERGE_FIXTURE">>,
             [{<<"/v1/files">>, 200, <<"{\"id\":\"file_shared\"}">>}],
             fun(Endpoint) ->
@@ -171,7 +171,7 @@ rejection_fences_late_upload() ->
 
 rejection_fences_late_upload(Mode) ->
     with_home(fun(Home) ->
-        albedo_sdk_io_test_support:with_responses(
+        'albedo@support@sdk_peer':with_responses(
             <<"ALBEDO_CLAUDE_FILES_REJECT_FIXTURE">>,
             [{<<"/v1/files">>, 200, <<"{\"id\":\"file_stale\"}">>}],
             fun(Endpoint) ->
@@ -290,7 +290,7 @@ restart_expiry_and_quarantine() ->
 
 upload_limit_keeps_failures_inline() ->
     with_home(fun(Home) ->
-        albedo_sdk_io_test_support:with_responses(
+        'albedo@support@sdk_peer':with_responses(
             <<"ALBEDO_CLAUDE_FILES_LIMIT_FIXTURE">>,
             [{<<"/v1/files">>, 500, <<"upload failed">>}],
             fun(Endpoint) ->
@@ -467,7 +467,7 @@ metadata_controls_inline_fallback() ->
     lists:foreach(
         fun({Response, Expected}) ->
             with_home(fun(Home) ->
-                albedo_sdk_io_test_support:with_responses(
+                'albedo@support@sdk_peer':with_responses(
                     <<"ALBEDO_CLAUDE_FILES_METADATA_FIXTURE">>,
                     [{<<"/v1/files">>, 200, Response}],
                     fun(Endpoint) ->
@@ -494,7 +494,7 @@ metadata_controls_inline_fallback() ->
 
 failed_persistence_keeps_new_handle_inline() ->
     with_home(fun(Home) ->
-        albedo_sdk_io_test_support:with_responses(
+        'albedo@support@sdk_peer':with_responses(
             <<"ALBEDO_CLAUDE_FILES_PERSISTENCE_FIXTURE">>,
             [{<<"/v1/files">>, 200, <<"{\"id\":\"file_unsaved\"}">>}],
             fun(Endpoint) ->
