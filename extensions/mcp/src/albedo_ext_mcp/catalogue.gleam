@@ -590,8 +590,8 @@ pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
 }
 
 /// Every atom a version 2 cache holds: the map keys and operation kinds.
-/// `key` names only these.
-const cache_atoms = [
+/// `key` names only these. Public so a test can hold the encoder to it.
+pub const cache_atoms = [
   "advertised", "server", "kind", "raw", "timeout", "description", "schema",
   "headers", "resources", "resource_templates", "prompts", "tool", "resource",
   "prompt",

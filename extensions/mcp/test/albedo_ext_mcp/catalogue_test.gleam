@@ -141,32 +141,7 @@ pub fn pre_migration_cache_retains_operations_and_header_paths_test() -> Nil {
 /// node that shares only the code path, so atoms this node made cannot hide
 /// a missing key. The catalogue uses every key and kind the encoder writes.
 fn fresh_node_reads_v2_cache() -> Bool {
-  let operation = fn(kind, raw, headers) {
-    catalogue.Operation(
-      "mcp_fresh_" <> raw,
-      "fresh",
-      kind,
-      raw,
-      60_000,
-      "Fresh",
-      dynamic.properties([#(text("type"), text("object"))]),
-      headers,
-    )
-  }
-  let item = fn(name) { [catalogue.SummaryItem(name, "About " <> name)] }
-  let fresh = #(
-    [
-      operation(catalogue.Tool, "tool", [#(["nested", "count"], "Count")]),
-      operation(catalogue.Resource, "resource", []),
-      operation(catalogue.Prompt, "prompt", []),
-    ],
-    catalogue.Summary(
-      "Server instructions",
-      item("file:///a"),
-      item("file:///{id}"),
-      item("review"),
-    ),
-  )
+  let fresh = full_catalogue()
   let encoded = catalogue.encode(fresh)
   let root = charlist.to_string(code_root_dir())
   let paths =
@@ -189,6 +164,87 @@ fn fresh_node_reads_v2_cache() -> Bool {
     == Some(fresh)
   True
 }
+
+/// A catalogue that uses every key and kind the encoder writes.
+fn full_catalogue() -> #(List(catalogue.Operation), catalogue.Summary) {
+  let operation = fn(kind, raw, headers) {
+    catalogue.Operation(
+      "mcp_fresh_" <> raw,
+      "fresh",
+      kind,
+      raw,
+      60_000,
+      "Fresh",
+      dynamic.properties([#(text("type"), text("object"))]),
+      headers,
+    )
+  }
+  let item = fn(name) { [catalogue.SummaryItem(name, "About " <> name)] }
+  #(
+    [
+      operation(catalogue.Tool, "tool", [#(["nested", "count"], "Count")]),
+      operation(catalogue.Resource, "resource", []),
+      operation(catalogue.Prompt, "prompt", []),
+    ],
+    catalogue.Summary(
+      "Server instructions",
+      item("file:///a"),
+      item("file:///{id}"),
+      item("review"),
+    ),
+  )
+}
+
+/// `saved` creates `catalogue.cache_atoms` before its safe decode. The
+/// catalogue module's own literals create those atoms in any node that
+/// loads it today, so only this list check catches a key the encoder
+/// writes but the list leaves out.
+pub fn the_cache_atoms_cover_every_atom_the_encoder_writes_test() -> Nil {
+  let written =
+    binary_to_term(catalogue.encode(full_catalogue()), [])
+    |> atoms_in
+    |> list.map(atom.to_string)
+    |> list.unique
+  let missing =
+    list.filter(written, fn(name) {
+      !list.contains(catalogue.cache_atoms, name)
+    })
+  assert missing == []
+}
+
+/// Every atom in `term`, walking maps, tuples and lists.
+fn atoms_in(term: Dynamic) -> List(atom.Atom) {
+  case decode.run(term, atom.decoder()) {
+    Ok(found) -> [found]
+    Error(_) ->
+      case
+        is_map(term),
+        is_tuple(term),
+        decode.run(term, decode.list(decode.dynamic))
+      {
+        True, _, _ ->
+          maps_to_list(term)
+          |> list.flat_map(fn(pair) {
+            list.append(atoms_in(pair.0), atoms_in(pair.1))
+          })
+        _, True, _ -> list.flat_map(tuple_to_list(term), atoms_in)
+        _, _, Ok(elements) -> list.flat_map(elements, atoms_in)
+        _, _, _ -> []
+      }
+  }
+}
+
+@external(erlang, "erlang", "is_map")
+fn is_map(term: Dynamic) -> Bool
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(term: Dynamic) -> Bool
+
+@external(erlang, "maps", "to_list")
+fn maps_to_list(map: Dynamic) -> List(#(Dynamic, Dynamic))
+
+@external(erlang, "erlang", "tuple_to_list")
+fn tuple_to_list(tuple: Dynamic) -> List(Dynamic)
 
 fn catalogue_module() -> atom.Atom {
   atom.create("albedo_ext_mcp@catalogue")

@@ -99,8 +99,12 @@ external-term cache through
 [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
 The cache holds atom-keyed maps, not Gleam records. Keep that saved shape
 compatible with existing catalogues. `saved` decodes safely, so it creates the
-cache's atoms first; add any new key to `cache_atoms`. `servers.fingerprint`
-keys each saved catalogue, so keep its term encoding stable as well.
+cache's atoms first; add any new key to `cache_atoms`.
+[`catalogue_test`](../extensions/mcp/test/albedo_ext_mcp/catalogue_test.gleam)
+fails when the encoder writes an atom the list leaves out. A cache decode cannot
+catch this, because the module's literals already create those atoms.
+`servers.fingerprint` keys each saved catalogue, so keep its term encoding
+stable as well.
 [`client.gleam`](../extensions/mcp/src/albedo_ext_mcp/client.gleam) owns each
 connection's process and its stdio port, which it opens, writes and reads
 through [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam). The
