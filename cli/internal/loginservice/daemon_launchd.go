@@ -663,6 +663,10 @@ func validLaunchdLWCR(lines []string) bool {
 	return !inRequirements && closedRequirements && len(fields) == 3 && fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" && len(requirements) == 2 && requirements[`"signing-identifier"`] == `"com.apple.sh"` && requirements[`"validation-category"`] == "1"
 }
 
+// launchdRemovedProblem marks this CLI's agent that launchd still holds
+// after its plist was removed. Only a bootout remains to finish the removal.
+const launchdRemovedProblem = "service file removed while launchd still holds the agent; finish the removal with albedo daemon uninstall"
+
 func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 	observation := Observation{File: AbsentFile, Properties: map[string]string{}, Launchd: &LaunchdObservation{}}
 	info, err := os.Lstat(s.path)
@@ -718,6 +722,9 @@ func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 		observation.Launchd = loaded
 		if s.declarative {
 			observation.Definition = loaded.Definition
+		} else if observation.File == AbsentFile {
+			// parseLaunchd has checked that launchd loaded it from this path.
+			observation.Problem = launchdRemovedProblem
 		}
 	}
 	observation.Available = true

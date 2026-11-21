@@ -382,6 +382,9 @@ func (connector *connector) uninstallLaunchd(parent context.Context) (string, er
 	if original.File == loginservice.AbsentFile && original.Problem == "" && original.Launchd != nil && !original.Launchd.Loaded {
 		return "no daemon service is installed", nil
 	}
+	if original.Available && unit.RemovedButLoaded(original) {
+		return connector.finishLaunchdRemoval(ctx, unit, original)
+	}
 	if !safe(original) {
 		return "", errors.New("service contract unavailable or unsupported; registration and file retained")
 	}
@@ -450,4 +453,72 @@ func (connector *connector) uninstallLaunchd(parent context.Context) (string, er
 		return "file removed; registration has reappeared; no further mutation performed", nil
 	}
 	return "removed daemon registration and unchanged service file; next albedo starts standalone", nil
+}
+
+// finishLaunchdRemoval boots out this CLI's agent that launchd still holds
+// after its plist was removed. As for any uninstall, a ready daemon the agent
+// runs is first asked to stop over HTTP, and a failed shutdown ends the
+// uninstall with nothing forced down.
+func (connector *connector) finishLaunchdRemoval(ctx context.Context, unit loginservice.DaemonUnit, original loginservice.Observation) (string, error) {
+	view, discoverErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if discoverErr == nil && view.Class == localdaemon.UnknownService {
+		return "", fmt.Errorf("service state unavailable; registration retained: %s", view.Problem)
+	}
+	if job := view.Observation.Launchd; discoverErr == nil && job != nil && job.Loaded && job.PID != 0 && job.PID == view.Discovery.Snapshot.Pid {
+		switch view.Discovery.Kind {
+		case localdaemon.Running:
+			if job.PID != view.Discovery.Server.Pid {
+				return "", view.MutationError()
+			}
+			connection, err := daemon.Attach(ctx, view.Discovery.Snapshot, nil)
+			if err != nil {
+				return "", err
+			}
+			defer connection.HTTPClient().CloseIdleConnections()
+			if err = daemon.StopDaemon(ctx, connection, false); err != nil {
+				return "", err
+			}
+			if err = daemon.WaitForExit(ctx, job.PID); err != nil {
+				return "", err
+			}
+		case localdaemon.Stopping:
+			if err := daemon.WaitForExit(ctx, job.PID); err != nil {
+				return "", err
+			}
+		}
+	}
+	before, err := unit.Observe(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !before.Available || !unit.RemovedButLoaded(before) || !sameLaunchdContract(original, before) {
+		return "", errors.New("service changed before uninstall; registration retained")
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	deadline := time.Now().Add(50 * time.Second)
+	if err = unit.Bootout(ctx); err != nil {
+		return "", launchdPartial(unit, "bootout", err)
+	}
+	wait, stop := context.WithDeadline(ctx, deadline)
+	defer stop()
+	for {
+		after, observeErr := unit.Observe(wait)
+		if observeErr != nil {
+			return "", launchdPartial(unit, "bootout", observeErr)
+		}
+		if after.File != loginservice.AbsentFile {
+			return "", errors.New("a service file appeared after bootout; left in place")
+		}
+		if !after.Launchd.Loaded && after.Problem == "" {
+			return "removed daemon registration whose service file was already gone; next albedo starts standalone", nil
+		}
+		if !unit.RemovedButLoaded(after) {
+			return "", errors.New("service changed after bootout; no further mutation performed")
+		}
+		if err = launchdPoll(wait); err != nil {
+			return "", launchdPartial(unit, "bootout", err)
+		}
+	}
 }

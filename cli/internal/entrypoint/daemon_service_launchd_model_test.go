@@ -131,14 +131,16 @@ func TestDaemonServiceLaunchdReconcilerModel(t *testing.T) {
 		world.manager.lingering = rapid.Bool().Draw(rt, "lingering bootout")
 		// Histories begin from an empty home, a home-manager declaration, an
 		// installed agent, one the user booted out, one beside an independent
-		// daemon or a client that restarts it, or one launchd will relaunch.
-		switch rapid.SampledFrom([]string{"empty", "declared", "installed", "installed", "unloaded", "holder", "replacing", "retrying"}).Draw(rt, "opening") {
+		// daemon or a client that restarts it, one launchd will relaunch, or
+		// one whose plist the user removed.
+		opening := rapid.SampledFrom([]string{"empty", "declared", "installed", "installed", "unloaded", "unloaded", "holder", "replacing", "retrying", "fileless"}).Draw(rt, "opening")
+		switch opening {
 		case "declared":
 			world.event("declare")
 		case "installed":
 			world.command("install")
-		case "unloaded":
-			world.open("unloaded")
+		case "unloaded", "fileless":
+			world.open(opening)
 		case "holder":
 			world.open("idle")
 			world.event("standalone")
@@ -159,7 +161,7 @@ func TestDaemonServiceLaunchdReconcilerModel(t *testing.T) {
 	// The generator must keep reaching the interactions the invariants are about.
 	for _, event := range []string{
 		"install new", "install refresh running", "install refresh idle", "install refresh retrying", "install refused before contact", "install refused",
-		"install refused disabled", "install left drift", "uninstall ok", "uninstall nothing", "uninstall refused", "uninstall beside holder",
+		"install refused disabled", "install left drift", "uninstall ok", "uninstall nothing", "uninstall refused", "uninstall beside holder", "uninstall finished removal",
 		"connect bootstrapped", "connect kickstarted", "connect attached", "connect awaited relaunch", "connect refused", "connect refused drift",
 		"connect refused disabled", "connect retry failed", "direct launch", "declared start", "stop ok", "stop refused", "stop refused retrying",
 		"replacement survived", "retry ok", "fault cancel", "crash relaunch", "change preserved",
@@ -195,6 +197,8 @@ func TestDaemonServiceLaunchdFaultMatrix(t *testing.T) {
 		{"uninstall", "running", "print"},
 		{"uninstall", "idle", "bootout"},
 		{"uninstall", "idle", "print"},
+		{"uninstall", "fileless", "bootout"},
+		{"uninstall", "fileless", "print"},
 		{"connect", "idle", "kickstart"},
 		{"connect", "idle", "print"},
 		{"connect", "unloaded", "bootstrap"},
@@ -247,7 +251,7 @@ func TestDaemonServiceLaunchdFaultMatrix(t *testing.T) {
 	for _, failure := range checker.Failures() {
 		t.Errorf("OpenAPI: %v", failure)
 	}
-	for _, event := range []string{"retry ok", "change preserved", "shutdown failed kept registration", "fault cancel"} {
+	for _, event := range []string{"retry ok", "change preserved", "shutdown failed kept registration", "fault cancel", "uninstall finished removal"} {
 		if tally[event] == 0 {
 			t.Errorf("no matrix case reached %q", event)
 		}
@@ -302,6 +306,13 @@ func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 func (w *launchdWorld) open(opening string) {
 	switch opening {
 	case "empty":
+		return
+	case "fileless":
+		// The user removed the plist of a running agent.
+		w.execute("install", nil, "")
+		if err := os.Remove(w.ownedPath); err != nil {
+			w.t.Fatal(err)
+		}
 		return
 	case "unloaded":
 		// The user booted out an idle agent.
@@ -647,9 +658,16 @@ func (w *launchdWorld) state() launchdState {
 
 // unsupported reports a world where the CLI refuses lifecycle changes.
 func (s launchdState) unsupported() bool {
+	return s.blocked() || s.fileless
+}
+
+// blocked reports a world where even uninstall refuses: everything
+// unsupported except the CLI's own agent loaded without its plist, whose
+// removal uninstall finishes.
+func (s launchdState) blocked() bool {
 	conflict := s.registered && (s.declFile || s.declLoaded != nil)
 	declaredBroken := !s.registered && (s.declFile || s.declLoaded != nil) && !s.declaredOK
-	return s.unknown || s.foreign || conflict || declaredBroken || s.fileless
+	return s.unknown || s.foreign || conflict || declaredBroken
 }
 
 func (w *launchdWorld) run(command string, f *launchdFault) error {
@@ -836,7 +854,7 @@ func (w *launchdWorld) verdict(command string, s launchdState) verdict {
 			if !s.registered && s.declLoaded == nil && !s.unknown {
 				return expectOK
 			}
-			if s.unsupported() || s.noDomain {
+			if s.blocked() || s.noDomain {
 				return expectRefusal
 			}
 			if s.replace && s.ownedMain != nil {
@@ -999,6 +1017,9 @@ func (w *launchdWorld) checkVerdict(command string, before launchdState, err err
 			return
 		}
 		w.tally["uninstall ok"]++
+		if before.fileless {
+			w.tally["uninstall finished removal"]++
+		}
 		if after.file != nil || ownedLoaded != nil || ownedMain.isAlive() {
 			w.t.Fatal("uninstall left a registration or its daemon")
 		}
@@ -1095,7 +1116,7 @@ func (w *launchdWorld) checkFaulted(command string, before launchdState, err err
 				bootouts++
 			}
 		}
-		if err != nil && bootouts == 1 && after.file == nil && w.changed == "" && f.verb == "bootout" {
+		if err != nil && bootouts == 1 && after.file == nil && before.file != nil && w.changed == "" && f.verb == "bootout" {
 			w.t.Fatal("uninstall removed the plist after a failed bootout")
 		}
 		if main := before.ownedMain; main != nil && lostShutdowns(main) > 0 {
@@ -1105,8 +1126,11 @@ func (w *launchdWorld) checkFaulted(command string, before launchdState, err err
 			if err == nil {
 				w.t.Fatal("uninstall reported success after a failed shutdown")
 			}
-			if after.file == nil {
+			if after.file == nil && before.file != nil {
 				w.t.Fatal("uninstall removed the plist after a failed shutdown")
+			}
+			if before.fileless && after.loaded == nil {
+				w.t.Fatal("uninstall booted out an agent whose daemon's shutdown failed")
 			}
 			w.tally["shutdown failed kept registration"]++
 		}

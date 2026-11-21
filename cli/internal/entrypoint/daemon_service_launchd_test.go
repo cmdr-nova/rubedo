@@ -74,3 +74,44 @@ func TestLaunchdUninstallKeepsADaemonItCouldNotClassify(t *testing.T) {
 		t.Fatal("uninstall removed the plist")
 	}
 }
+
+// An agent whose plist was removed while launchd still held it was
+// unsupported: status advised install or uninstall, and both refused it, so
+// only a manual launchctl bootout could remove it. uninstall now finishes the
+// removal, stopping the agent's daemon over HTTP first, and still forces
+// nothing down when that shutdown fails.
+func TestLaunchdUninstallFinishesAnAgentWhosePlistIsGone(t *testing.T) {
+	for _, dies := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stopped", true: "shutdown fails"}[dies], func(t *testing.T) {
+			manager, unit, home := fakeLaunchdHome(t)
+			if _, err := testConnector(home).Install(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(unit.Path()); err != nil {
+				t.Fatal(err)
+			}
+			daemon := manager.job(unit.Name()).main
+			if dies {
+				daemon.dieAtShutdown = func() {
+					manager.mu.Lock()
+					defer manager.mu.Unlock()
+					manager.crash(unit.Name(), 3, false)
+				}
+			}
+			_, err := testConnector(home).Uninstall(context.Background())
+			loaded := manager.job(unit.Name()).loaded != nil
+			if dies {
+				if err == nil || !loaded {
+					t.Fatalf("uninstall forced the agent down after its shutdown failed: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("uninstall refused an agent whose plist is gone: %v", err)
+			}
+			if loaded || daemon.isAlive() || daemon.shutdowns != 1 {
+				t.Fatalf("uninstall left loaded=%v alive=%v after %d HTTP shutdowns", loaded, daemon.isAlive(), daemon.shutdowns)
+			}
+		})
+	}
+}

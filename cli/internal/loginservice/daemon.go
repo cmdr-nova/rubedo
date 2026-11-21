@@ -410,7 +410,15 @@ func (s DaemonUnit) loadedContract(observation Observation) (Definition, string)
 // it. Only a daemon-reload remains to finish the removal, and a new file may
 // replace it. A unit still enabled lost its file some other way; without the
 // file its enablement cannot be undone, so it stays unsupported.
+//
+// Under launchd it reports this CLI's agent still loaded from its own path
+// after its plist was removed, by whatever means; a bootout finishes the
+// removal. A competing registration replaces the observation's problem, so
+// it is not reported.
 func (s DaemonUnit) RemovedButLoaded(observation Observation) bool {
+	if observation.Launchd != nil {
+		return !s.declarative && observation.File == AbsentFile && observation.Launchd.Loaded && observation.Problem == launchdRemovedProblem
+	}
 	p := observation.Properties
 	return !s.declarative && observation.File == AbsentFile && observation.Problem == "" && p["LoadState"] == "loaded" && p["FragmentPath"] == s.path && p["MainPID"] == "0" && p["Job"] == "" && p["UnitFileState"] != "enabled"
 }

@@ -175,14 +175,17 @@ Running `install` again on a loaded agent rewrites only its file. There is no
 reload step. The loaded registration keeps its old definition, a running daemon
 keeps running, and an idle agent stays stopped. For a CLI-owned agent, attach
 still works when the file and the loaded definition differ, but start refuses.
-Run `uninstall`, then `install`, to reconcile a supported difference. An edited
-file, a different loaded path, or a loaded definition outside the supported
-shape refuses every service change to a CLI-owned agent. Inspect those by hand
-instead. For an external declaration a failed activation can leave the old
-registration loaded, and Albedo starts what launchd holds. A disabled override
-blocks install and start, and Albedo never changes it. Status prints the
-`launchctl enable` command to run by hand. Uninstall still works while disabled
-and leaves the override in place.
+Run `uninstall`, then `install`, to reconcile a supported difference. If the
+plist of a CLI-owned agent is removed while launchd still holds it, status
+reports it as unsupported and advises `uninstall`. Install and start refuse it.
+`uninstall` finishes the removal: it stops the agent's daemon over HTTP, then
+boots the agent out. An edited file, a different loaded path, or a loaded
+definition outside the supported shape refuses every service change to a
+CLI-owned agent. Inspect those by hand instead. For an external declaration a
+failed activation can leave the old registration loaded, and Albedo starts what
+launchd holds. A disabled override blocks install and start, and Albedo never
+changes it. Status prints the `launchctl enable` command to run by hand.
+Uninstall still works while disabled and leaves the override in place.
 
 `uninstall` asks a managed daemon to stop first, so kernels normally survive. If
 that shutdown fails, or launchd cannot be observed well enough to tell whether
