@@ -341,10 +341,27 @@ rename that affects it, and add a row above.
 
 ## Migration test inventory
 
-[e2e/migrations_test.py](../e2e/migrations_test.py) exercises startup with older
-data. Keep an upgrade scenario while its old format remains supported. A fresh
+Keep an upgrade scenario while its old format remains supported. A fresh
 database does not exercise that path. The normal test gate is described in
 [test execution](testing.md).
+
+Most upgrades are checked in process on
+[apps/albedo/test/fixtures/reference-store](../apps/albedo/test/fixtures/reference-store),
+a store the [reference build](testing.md#mixed-version-moves) wrote. Its rows
+and payloads, including waiting inputs and saved prompts in the form before
+context blocks, come from that build, never from current code.
+[record_reference_store.py](../test/manual/record_reference_store.py) records
+it. Re-record only when the pin moves, and extend the recorder rather than
+seeding old rows with current code.
+[migration_fixture_test](../apps/albedo/test/albedo/storage/migration_fixture_test.gleam)
+and
+[reference_store_test](../apps/albedo/test/albedo/storage/reference_store_test.gleam)
+take a copy back to the layout a release before each upgrade left, run it, and
+run it again to check that the second run changes nothing.
+
+[e2e/migrations_test.py](../e2e/migrations_test.py) keeps the scenarios that
+need the assembled daemon: startup's order before routes serve, image payloads
+older than the reference build, and the preferences files import.
 
 ## Related pages
 

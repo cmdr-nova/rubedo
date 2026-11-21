@@ -2,7 +2,8 @@
 //// test/fixtures/reference-store was written by the reference daemon
 //// (test/manual/record_reference_store.py): one session, a turn that ran
 //// Python and a turn that answered, reporting 100 + 20, 100 + 20 and
-//// 300 + 40 tokens, and a title call that failed. Each test takes it back
+//// 300 + 40 tokens, and a title call that failed; and a second session whose
+//// title call failed too. Each test takes it back
 //// to the shape a release before a feature left, as that feature's upgrade
 //// found it, and checks what the upgrade promises. Catches totals that start
 //// empty instead of from the history, a trigger not installed after the
@@ -30,7 +31,7 @@ import gleeunit/should
 
 const fixture = "test/fixtures/reference-store/albedo.sqlite"
 
-const session = "01a1f667-33c0-7941-b1a3-1c8960885994"
+const session = "01a1fbbf-dd2f-7f01-8a27-59c8c67b26fe"
 
 @external(erlang, "albedo_runtime_test_support", "temporary_database")
 fn temporary_database() -> String
@@ -81,25 +82,36 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
   let assert Ok(Nil) = usage_hours_migration.run(ledger)
   let total = turn_total(ledger)
   #(total.calls, total.errors, total.input_tokens, total.output_tokens)
-  |> should.equal(#(4, 1, 500, 80))
+  |> should.equal(#(5, 2, 500, 80))
   // Running the upgrade again counts nothing twice.
   let assert Ok(Nil) = usage_hours_migration.run(ledger)
   turn_total(ledger) |> should.equal(total)
 
+  // As the fixture's own calls went, just after them.
+  let assert Ok([#(provider, last)]) =
+    store.read(
+      ledger,
+      "SELECT provider,MAX(finished_ms) FROM provider_requests",
+      [],
+      {
+        use provider <- decode.field(0, decode.string)
+        use last <- decode.field(1, decode.int)
+        decode.success(#(provider, last))
+      },
+    )
   let assert Ok(_) =
     requests.record(
       ledger,
       requests.Call(
         session,
         requests.Turn,
-        // As the fixture's own calls went, just after them.
         "fixture",
-        "responses:http://127.0.0.1:36791/t/1",
+        provider,
         Some("fixture"),
         "fixture-model",
         None,
-        1_795_135_321_600,
-        1_795_135_321_601,
+        last + 1,
+        last + 2,
         requests.Completed,
         Some(types.Usage(7, 3, None, None, None, None, None)),
         request_history.Prefix("head", 1, Some(0), None, None),
@@ -112,7 +124,7 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
     )
   let after = turn_total(ledger)
   #(after.calls, after.input_tokens, after.output_tokens)
-  |> should.equal(#(5, 507, 83))
+  |> should.equal(#(6, 507, 83))
   store.close(ledger)
   cleanup(path)
 }

@@ -5,29 +5,37 @@
 //// older rows put back, written as raw terms rather than by current code.
 //// Each upgrade must rewrite what it promises, once: a second run changes
 //// nothing. These were end-to-end restarts; the upgrade is the same function
-//// startup calls, and startup's order is the one scenario left in
-//// e2e/migrations_test.py.
+//// startup calls. The scenarios left in e2e/migrations_test.py need the
+//// assembled daemon.
 
 import albedo/history/conversation
+import albedo/session/registry
+import albedo/session/turn
 import albedo/storage/core_store
 import albedo/storage/mail
+import albedo/storage/migrations
 import albedo/storage/migrations/effort_names
 import albedo/storage/migrations/transcript_kinds
 import albedo_file
 import albedo_sdk/account_migration
+import albedo_sdk/context_block
 import albedo_sdk/store
 import gleam/bit_array
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, Some}
+import gleam/result
 import gleam/string
 import sqlight
 
 const fixture = "test/fixtures/reference-store/albedo.sqlite"
 
-const session = "01a1f667-33c0-7941-b1a3-1c8960885994"
+const session = "01a1fbbf-dd2f-7f01-8a27-59c8c67b26fe"
 
 /// Antigravity named its lowest tier `extra-low`, and sessions saved that
 /// name before efforts were typed; the upgrade renames them once.
@@ -251,3 +259,233 @@ fn queue(ledger: store.Store) -> List(String) {
     )
   found
 }
+
+/// The three inputs the reference daemon left waiting in `waiting`'s inbox,
+/// in the order it admitted them; their ids sort the other way.
+const waiting_inputs = [
+  "01a1fbbf-dee7-7cc6-a932-c6cf4339d390",
+  "01a1fbbf-dee7-7457-9423-311849f9ef73",
+  "01a1fbbf-dee7-741e-ab86-dbc2e82bc7ab",
+]
+
+/// An inbox row: every column but its arrival time and queue position.
+const letter_columns =
+  "id,recipient,sender,sender_name,kind,body,delivered_at,delivery_owner,attempts,last_error,display,payload,dropped_at,deliver,key"
+
+/// Inputs an older daemon kept waiting in `pending_inputs` become the inbox
+/// rows the reference daemon itself wrote for them, payloads byte for byte
+/// (the first carries an image), queued in the order they were accepted
+/// though their clock went backwards; a second startup changes nothing.
+pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Nil {
+  let rewind =
+    list.zip(waiting_inputs, [100, 100, 90])
+    |> list.map(fn(input) {
+      let #(id, accepted_at) = input
+      "INSERT INTO pending_inputs(operation_id,session,payload,accepted_at) SELECT id,recipient,payload,"
+      <> int.to_string(accepted_at)
+      <> " FROM mail WHERE id='"
+      <> id
+      <> "'; DELETE FROM mail WHERE id='"
+      <> id
+      <> "';"
+    })
+    |> string.concat
+  let path = temporary_database()
+  let assert Ok(bytes) = albedo_file.read(fixture)
+  let assert Ok(Nil) = albedo_file.write_private(path, bytes)
+  let assert Ok(ledger) = store.start(path, "", core_store.tables())
+  let recorded = letters(ledger, letter_columns)
+  assert list.length(recorded) == 3
+  let assert Ok(Nil) = store.query(ledger, fn(db) { store.exec(db, rewind) })
+  assert letters(ledger, letter_columns) == []
+
+  let assert Ok(Nil) = startup(ledger)
+  assert letters(ledger, letter_columns) == recorded
+  assert letters(ledger, "position,created_at")
+    == [
+      [int_value(1), int_value(100)],
+      [int_value(2), int_value(100)],
+      [
+        int_value(3),
+        int_value(90),
+      ],
+    ]
+  let assert Ok([0]) =
+    store.read(
+      ledger,
+      "SELECT COUNT(*) FROM pending_inputs",
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
+  // What the inbox delivers: each submission as it was sent, image included.
+  let assert Ok(payloads) =
+    store.read(
+      ledger,
+      "SELECT payload FROM mail WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id DESC",
+      [sqlight.text(json.to_string(json.array(waiting_inputs, json.string)))],
+      decode.field(0, decode.bit_array, decode.success),
+    )
+  assert list.map(payloads, fn(payload) {
+      let submission = turn.decode(payload)
+      #(submission.text, list.length(submission.images))
+    })
+    == [
+      #("waited in the old table", 1),
+      #("second old input", 0),
+      #("third old input", 0),
+    ]
+  let moved = letters(ledger, "*")
+  let assert Ok(Nil) = startup(ledger)
+  assert letters(ledger, "*") == moved
+  store.close(ledger)
+  cleanup(path)
+}
+
+/// The waiting inputs' rows, in admission order, as the named columns.
+fn letters(ledger: store.Store, columns: String) -> List(List(Dynamic)) {
+  let assert Ok(rows) =
+    store.read(
+      ledger,
+      "SELECT "
+        <> columns
+        <> " FROM mail WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id DESC",
+      [sqlight.text(json.to_string(json.array(waiting_inputs, json.string)))],
+      decode.dynamic,
+    )
+  list.map(rows, row_values)
+}
+
+/// What startup does to core storage: its schema, then its upgrades.
+fn startup(ledger: store.Store) -> Result(Nil, String) {
+  use _ <- result.try(registry.initialise_core(ledger))
+  migrations.run(ledger, "/no-backup") |> result.replace(Nil)
+}
+
+@external(erlang, "erlang", "tuple_to_list")
+fn row_values(row: Dynamic) -> List(Dynamic)
+
+fn int_value(value: Int) -> Dynamic {
+  dynamic.int(value)
+}
+
+/// The reference session's prompts: its pin holds the prompt its turns used
+/// (AGENTS.md said FIRST_VERSION), and its known prompt the one after the
+/// reload (SECOND_VERSION). The reference saved each context as rendered
+/// `<extension-context>` inputs, the form before blocks.
+///
+/// An older daemon kept them on the session row. Startup moves them back to
+/// their table byte for byte, drops the columns, and rewrites each context to
+/// blocks that render to exactly the frames it held. A session an
+/// interrupted upgrade already moved keeps its row. A second startup changes
+/// nothing, and the session's readers find the pin and the known prompt.
+pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(bytes) = albedo_file.read(fixture)
+  let assert Ok(Nil) = albedo_file.write_private(path, bytes)
+  let assert Ok(ledger) = store.start(path, "", core_store.tables())
+  let recorded = prompts(ledger)
+  assert list.map(recorded, fn(row) { #(row.0, row.1) })
+    == [#(session, "known"), #(session, "pinned"), #(waiting, "known")]
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      store.exec(db, "ALTER TABLE sessions ADD COLUMN known_instructions TEXT;
+        ALTER TABLE sessions ADD COLUMN known_context BLOB;
+        ALTER TABLE sessions ADD COLUMN known_tools TEXT;
+        ALTER TABLE sessions ADD COLUMN pinned_instructions TEXT;
+        ALTER TABLE sessions ADD COLUMN pinned_context BLOB;
+        ALTER TABLE sessions ADD COLUMN pinned_head INTEGER;
+        UPDATE sessions SET (known_instructions,known_context,known_tools)=(SELECT instructions,context,tools FROM session_prompts WHERE session=sessions.id AND kind='known'),
+          (pinned_instructions,pinned_context,pinned_head)=(SELECT instructions,context,head FROM session_prompts WHERE session=sessions.id AND kind='pinned')
+          WHERE id='" <> session <> "';
+        DELETE FROM session_prompts WHERE session='" <> session <> "';")
+    })
+
+  let assert Ok(Nil) = startup(ledger)
+  let upgraded = prompts(ledger)
+  list.zip(recorded, upgraded)
+  |> list.each(fn(pair) {
+    let #(#(owner, kind, instructions, old, tools, head), after) = pair
+    assert #(after.0, after.1, after.2, after.4, after.5)
+      == #(owner, kind, instructions, tools, head)
+    // The blocks render back to the frames the reference saved.
+    let assert Ok(blocks) = context_block.unpack(after.3)
+    assert list.map(blocks, frame) == frames(old)
+  })
+  assert list.length(upgraded) == list.length(recorded)
+  let assert Ok(columns) =
+    store.read(
+      ledger,
+      "SELECT name FROM pragma_table_info('sessions') WHERE name LIKE 'known_%' OR name LIKE 'pinned_%'",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  assert columns == []
+
+  let assert Ok(Nil) = startup(ledger)
+  assert prompts(ledger) == upgraded
+  let assert Ok(Some(#(pin, 0))) = conversation.prompt_pin(ledger, session)
+  assert mentions(pin, "FIRST_VERSION") && !mentions(pin, "SECOND_VERSION")
+  let assert Ok(Some(#(known, _))) = conversation.known_prompt(ledger, session)
+  assert mentions(known, "SECOND_VERSION") && !mentions(known, "FIRST_VERSION")
+  store.close(ledger)
+  cleanup(path)
+}
+
+const waiting = "01a1fbbf-ded1-7a20-9bb8-baee355a78d9"
+
+type Prompt =
+  #(String, String, String, BitArray, Option(String), Option(Int))
+
+fn prompts(ledger: store.Store) -> List(Prompt) {
+  let assert Ok(rows) =
+    store.read(
+      ledger,
+      "SELECT session,kind,instructions,context,tools,head FROM session_prompts ORDER BY session,kind",
+      [],
+      {
+        use owner <- decode.field(0, decode.string)
+        use kind <- decode.field(1, decode.string)
+        use instructions <- decode.field(2, decode.string)
+        use context <- decode.field(3, decode.bit_array)
+        use tools <- decode.field(4, decode.optional(decode.string))
+        use head <- decode.field(5, decode.optional(decode.int))
+        decode.success(#(owner, kind, instructions, context, tools, head))
+      },
+    )
+  rows
+}
+
+/// The rendered inputs of a context saved before blocks: the term
+/// {1, [Packed, ...]}, each Packed the term {1, {user, Text}}.
+fn frames(context: BitArray) -> List(String) {
+  let packed_text = decode.at([1, 1], decode.string)
+  let assert Ok(packed) =
+    decode.run(
+      binary_to_term(context),
+      decode.at([1], decode.list(decode.bit_array)),
+    )
+  list.map(packed, fn(input) {
+    let assert Ok(text) = decode.run(binary_to_term(input), packed_text)
+    text
+  })
+}
+
+/// A block as a daemon from before blocks rendered it.
+fn frame(block: context_block.ContextBlock) -> String {
+  case block.name == context_block.append_system {
+    True -> block.body
+    False ->
+      "<extension-context name=\""
+      <> block.name
+      <> "\">\n"
+      <> block.body
+      <> "\n</extension-context>"
+  }
+}
+
+fn mentions(prompt: conversation.PinnedPrompt, text: String) -> Bool {
+  list.any(prompt.context, fn(block) { string.contains(block.body, text) })
+}
+
+@external(erlang, "erlang", "binary_to_term")
+fn binary_to_term(bytes: BitArray) -> Dynamic
