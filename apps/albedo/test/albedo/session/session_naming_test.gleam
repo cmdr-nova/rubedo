@@ -11,12 +11,14 @@ import albedo_property
 import gleam/erlang/process
 import gleam/json
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
 
-@external(erlang, "albedo_session_naming", "select")
 fn select(
   session: session.Session,
   name: Option(String),
-) -> Result(json.Json, String)
+) -> Result(json.Json, String) {
+  actor.call(session, 5000, session.ChangeName(name, _))
+}
 
 /// A session the person named before its first message never has an
 /// initial title to retry: clearing the name and reloading starts none.

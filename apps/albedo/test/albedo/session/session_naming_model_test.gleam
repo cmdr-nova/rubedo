@@ -29,21 +29,28 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
 import gleam/string
 import qcheck.{type Generator}
 import sqlight
 
-@external(erlang, "albedo_session_naming", "select")
 fn select(
   session: session.Session,
   name: Option(String),
-) -> Result(json.Json, String)
+) -> Result(json.Json, String) {
+  actor.call(session, 5000, session.ChangeName(name, _))
+}
 
-@external(erlang, "albedo_session_naming", "suggest")
-fn suggest(session: session.Session, name: String) -> Result(json.Json, String)
+fn suggest(
+  session: session.Session,
+  name: String,
+) -> Result(json.Json, String) {
+  actor.call(session, 5000, session.SuggestName(name, _))
+}
 
-@external(erlang, "albedo_session_naming", "read")
-fn read(session: session.Session) -> Result(json.Json, String)
+fn read(session: session.Session) -> Result(json.Json, String) {
+  actor.call(session, 5000, session.ReadName)
+}
 
 /// How the next title request answers.
 type Title {
