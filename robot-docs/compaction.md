@@ -70,7 +70,9 @@ and resends it. The refusal covers a body past the provider's byte limit as well
 as a prompt past the window: Google's
 `The message size (N bytes) exceeds 30.000MB limit.` (Claude behind Vertex and
 Antigravity) and Anthropic's `request_too_large` read as `ContextTooLong`, since
-a session of screenshots reaches those limits long before its window.
+a session of screenshots reaches those limits long before its window. That
+compaction never replays the refused request to summarize it, since the summary
+would be refused the same.
 
 ## Strategies
 

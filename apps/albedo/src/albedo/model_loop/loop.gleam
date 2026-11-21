@@ -154,8 +154,9 @@ pub type Loop {
     repeats: repetition.Watch,
     /// Whether this run answers an isolated external input.
     external_answer: Bool,
-    /// Whether this turn already compacted because the provider said its
-    /// request did not fit; a second refusal ends the turn.
+    /// Whether the provider said a request of this turn did not fit; the turn
+    /// compacts once for it without replaying the refused request, and a
+    /// second refusal ends it.
     overflowed: Bool,
   )
 }
@@ -1720,9 +1721,10 @@ fn whole(called: Attempt(a)) -> Result(a, types.Error) {
   }
 }
 
-/// A request the provider refused as too long for the model's window is
-/// compacted with the session's strategy and sent once more; a second
-/// refusal, or no strategy to compact with, ends the turn with the first.
+/// A request the provider refused as too long, for the model's window or its
+/// own size limit, is compacted with the session's strategy and sent once
+/// more; a second refusal, or no strategy to compact with, ends the turn with
+/// the first.
 fn overflowed(
   state: Loop,
   id: String,
@@ -1740,14 +1742,9 @@ fn overflowed(
           "daemon",
           "the provider said the request is too long for the model; compacting and sending it again",
         ))
+      let state = Loop(..state, overflowed: True)
       case compact(state, inputs) {
-        Ok(Nil) ->
-          converse(
-            Loop(..state, overflowed: True, reported: None),
-            id,
-            inputs,
-            step,
-          )
+        Ok(Nil) -> converse(Loop(..state, reported: None), id, inputs, step)
         Error(_) -> Error(failure)
       }
     }
@@ -2368,8 +2365,11 @@ fn replayed(
 /// head as a request sent now, sent or kept warm inside the lifetime its
 /// cache marks or the cache table give, with a tenth spare. Once that cache
 /// is gone, extending the request would pay full price for all of it, tail
-/// included. A provider whose cache has no clock never counts as cached.
+/// included. A provider whose cache has no clock never counts as cached, and
+/// neither does one that just refused the request as too long: replaying it
+/// would be refused the same.
 fn cached(state: Loop) -> Bool {
+  use <- bool.guard(state.overflowed, False)
   let now = request(state, request_prompt(state), [])
   let head =
     requests.direct_prefix(option.unwrap(now.instructions, ""), now.tools, [])
