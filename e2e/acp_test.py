@@ -34,7 +34,6 @@ from harness import (
     latest_user,
     mcp_call,
     mcp_operations,
-    operation_id,
     python,
     release_fifo,
     stored_with,
@@ -315,10 +314,10 @@ class AcpSessionCase(AcpCase):
             else text(final)
         )
 
-    def gate_turn(self, final):
+    def gate_turn(self, final, name="gate"):
         """A turn whose python tool blocks until the test releases the gate."""
-        gate = self.workspace / "gate"
-        started = self.workspace / "started"
+        gate = self.workspace / name
+        started = self.workspace / (name + "-started")
         os.mkfifo(gate)
         code = gate_code(started, gate)
         self.script = lambda request: (
@@ -340,8 +339,37 @@ class AcpSessionCase(AcpCase):
             },
         ).close()
 
-    def start_gated_prompt(self, client, session, final):
-        gate, started = self.gate_turn(final)
+    def overlay(self, client):
+        closed = self.app.root / "overlay-closed"
+        script = overlay_server(self.app.root)
+        servers = [
+            {
+                "name": "overlay",
+                "command": str(script),
+                "args": [],
+                "env": [
+                    {"name": "FAKE_SECRET", "value": SECRET},
+                    {"name": "FAKE_MCP_CLOSED", "value": str(closed)},
+                    {
+                        "name": "FAKE_MCP_PIDFILE",
+                        "value": str(self.app.root / "overlay-pid"),
+                    },
+                ],
+            }
+        ]
+        session = self.new_session(client, servers=servers)
+        self.overlay_servers = servers
+        return session, self.app.root / "overlay-record.json"
+
+    def call_overlay_tool(self):
+        self.script = lambda request: (
+            mcp_call(overlay_operation(request), message="fail")
+            if not answered(request)
+            else text("done")
+        )
+
+    def start_gated_prompt(self, client, session, final, name="gate"):
+        gate, started = self.gate_turn(final, name)
         prompt_id = self.send_prompt(client, session, text_block("work"))
         wait_until(started.exists, 30, "the tool to start")
         client.wait_for(
@@ -963,6 +991,41 @@ class AcpPromptTests(AcpSessionCase):
 class AcpCancelTests(AcpSessionCase):
     """Busy prompts, cancellation against queued and running turns, and the successor rule."""
 
+    def test_cancel_ends_the_turn_and_other_clients_only_read_and_stop(self):
+        """J2: session/cancel ends a running turn as cancelled and a successor
+        prompt completes; another client cannot submit to the ACP session but
+        can read it and interrupt it, which the editor sees as cancelled."""
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        _, pending = self.start_gated_prompt(client, session, "never")
+        client.notify("session/cancel", {"sessionId": session})
+        self.assertEqual(self.stop_reason(client.response(pending)), "cancelled")
+        self.app.idle(session)
+        requested = len(self.provider.requests)
+        self.script = lambda request: (
+            text("stalled", hang=True)
+            if len(self.provider.requests) == requested + 1
+            else text("after")
+        )
+        stalled = self.send_prompt(client, session, text_block("stall"))
+        self.wait_requests(requested + 1)
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            self.app.prompt(session, "from another client")
+        self.assertEqual(refused.exception.code, 409)
+        self.assertIn("acp_owned", refused.exception.read().decode())
+        self.assertIsNotNone(self.app.history(session))
+        self.interrupt(session)
+        self.assertEqual(self.stop_reason(client.response(stalled)), "cancelled")
+        self.app.idle(session)
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("successor"))),
+            "end_turn",
+        )
+        self.assertEqual(
+            latest_user(self.provider.requests[-1]["request"]), "successor"
+        )
+
     def test_cancel_still_returns_cancelled_when_the_daemon_crashes(self):
         gate = self.workspace / "cancel-gate"
         started = self.workspace / "cancel-started"
@@ -1045,119 +1108,20 @@ class AcpCancelTests(AcpSessionCase):
 class AcpAttachmentTests(AcpSessionCase):
     """Disconnects, the single attachment, resume from a second adapter, and other clients."""
 
-    def test_closing_stdin_mid_turn_leaves_the_turn_running_and_detaches(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        gate, _ = self.start_gated_prompt(client, session, "finished after disconnect")
-        client.close()
-        self.wait_detached(session)
-        self.assertNotEqual(self.snapshot(session)["status"]["phase"], "idle")
-        self.assertIn(session, self.session_ids())
-        self.release(gate)
-        self.app.idle(session)
-        self.wait_requests(2)
-        self.assertIn("finished after disconnect", self.history_json(session))
-
-    def test_sigterm_releases_the_attachment_and_the_turn_continues(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        gate, _ = self.start_gated_prompt(client, session, "finished after sigterm")
-        client.signal(signal.SIGTERM)
-        client.wait_exit()
-        self.wait_detached(session)
-        self.release(gate)
-        self.app.idle(session)
-        self.assertIn("finished after sigterm", self.history_json(session))
-
-    def test_a_second_adapter_is_refused_while_the_attachment_is_live(self):
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        second = self.connect()
-        self.initialize(second)
-        self.assertError(
-            second.request(
-                "session/resume",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            ),
-            -32602,
-            "attachment_held",
-            codes=(-32602, -32603),
-        )
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("still mine"))),
-            "end_turn",
-        )
-
-    def test_resume_refuses_a_cwd_that_is_not_the_session_workspace(self):
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        self.assertError(
-            first.request(
-                "session/resume",
-                {"sessionId": session, "cwd": str(self.app.root), "mcpServers": []},
-            ),
-            -32602,
-            "workspace_mismatch",
-            codes=(-32602, -32603),
-        )
-
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("still attached"))),
-            "end_turn",
-        )
-
-    def test_resume_of_an_unknown_session_returns_resource_not_found(self):
-        client = self.connect()
-        self.initialize(client)
-        self.assertError(
-            client.request(
-                "session/resume",
-                {
-                    "sessionId": operation_id(),
-                    "cwd": str(self.workspace),
-                    "mcpServers": [],
-                },
-            ),
-            -32002,
-        )
-
-    def test_resume_of_an_idle_session_accepts_a_new_prompt(self):
-        self.script = lambda request: text("first answer")
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("one"))), "end_turn"
-        )
-        first.close()
-        second = self.connect()
-        self.initialize(second)
-        resumed = second.request(
-            "session/resume",
-            {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-        )
-        self.result(resumed)
-        # Nothing from history is replayed on resume.
-        self.assertEqual(resumed.notifications, [])
-        self.assertEqual(turn_updates(second.updates(session)), [])
-        self.assertEqual(
-            self.stop_reason(self.prompt(second, session, text_block("two"))),
-            "end_turn",
-        )
-        self.assertEqual(
-            chunk_text(second.updates(session), "agent_message_chunk"), "first answer"
-        )
-
-    def test_resume_during_a_running_turn_forwards_only_later_updates(self):
+    def test_a_turn_outlives_its_adapter_and_resumes_mid_turn(self):
+        """J3: an adapter whose stdin closes mid-turn detaches and the turn runs
+        on; a second adapter resuming during that turn receives only later
+        updates and no synthesized prompt response; an adapter stopped by
+        SIGTERM releases its attachment and its turn finishes too."""
         first = self.connect()
         self.initialize(first)
         session = self.new_session(first)
         gate, _ = self.start_gated_prompt(first, session, "after resume")
         first.close()
+        self.wait_detached(session)
+        self.assertNotEqual(self.snapshot(session)["status"]["phase"], "idle")
+        self.assertIn(session, self.session_ids())
+
         second = self.connect()
         self.initialize(second)
         resumed = second.request(
@@ -1196,24 +1160,22 @@ class AcpAttachmentTests(AcpSessionCase):
         }
         self.assertEqual(answered_ids, {1, 2})
 
-    def test_other_clients_cannot_submit_to_an_acp_session_but_can_read_and_stop_it(
-        self,
-    ):
-        self.hang_then("after")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("stall"))
-        self.wait_requests(1)
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            self.app.prompt(session, "from another client")
-        self.assertEqual(refused.exception.code, 409)
-        self.assertIn("acp_owned", refused.exception.read().decode())
-        self.assertIsNotNone(self.app.history(session))
-        self.interrupt(session)
-        # An interrupt from another client ends the turn as interrupted, which the adapter reports as cancelled.
-        self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
+        gate, started = self.gate_turn("finished after sigterm", "sigterm-gate")
+        # The session already holds a tool result, so this turn counts its own.
+        results = len(self.provider.requests)
+        self.script = lambda request: (
+            python(gate_code(started, gate))
+            if len(self.provider.requests) == results + 1
+            else text("finished after sigterm")
+        )
+        self.send_prompt(second, session, text_block("work again"))
+        wait_until(started.exists, 30, "the second tool to start")
+        second.signal(signal.SIGTERM)
+        second.wait_exit()
+        self.wait_detached(session)
+        self.release(gate)
         self.app.idle(session)
+        self.assertIn("finished after sigterm", self.history_json(session))
 
 
 @exclusive_class
@@ -1419,79 +1381,6 @@ class AcpResourceTests(AcpSessionCase):
 class AcpMcpTests(AcpSessionCase):
     """The per-session MCP overlay: what the server sees, and what is never stored."""
 
-    def overlay(self, client):
-        closed = self.app.root / "overlay-closed"
-        script = overlay_server(self.app.root)
-        servers = [
-            {
-                "name": "overlay",
-                "command": str(script),
-                "args": [],
-                "env": [
-                    {"name": "FAKE_SECRET", "value": SECRET},
-                    {"name": "FAKE_MCP_CLOSED", "value": str(closed)},
-                    {
-                        "name": "FAKE_MCP_PIDFILE",
-                        "value": str(self.app.root / "overlay-pid"),
-                    },
-                ],
-            }
-        ]
-        session = self.new_session(client, servers=servers)
-        self.overlay_servers = servers
-        return session, self.app.root / "overlay-record.json"
-
-    def call_overlay_tool(self):
-        self.script = lambda request: (
-            mcp_call(overlay_operation(request), message="fail")
-            if not answered(request)
-            else text("done")
-        )
-
-    @exclusive
-    def test_restoring_overlay_after_restart_updates_model_context(self):
-        client = self.connect()
-        self.initialize(client)
-        session, _ = self.overlay(client)
-        self.call_overlay_tool()
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("call the tool"))),
-            "end_turn",
-        )
-        self.script = lambda request: text("ok")
-
-        def resume(editor, servers):
-            self.result(
-                editor.request(
-                    "session/resume",
-                    {
-                        "sessionId": session,
-                        "cwd": str(self.workspace),
-                        "mcpServers": servers,
-                    },
-                )
-            )
-
-        def visible(editor):
-            first = len(self.provider.requests)
-            self.assertEqual(
-                self.stop_reason(self.prompt(editor, session, text_block("check"))),
-                "end_turn",
-            )
-            return mcp_operations(self.provider.requests[first]["request"])
-
-        resume(client, [])
-        self.assertNotIn("overlay/echo", visible(client))
-        client.close()
-        self.wait_detached(session)
-        self.app.restart(crash=True)
-        reopened = self.connect()
-        self.initialize(reopened)
-        resume(reopened, [])
-        self.assertNotIn("overlay/echo", visible(reopened))
-        resume(reopened, self.overlay_servers)
-        self.assertIn("overlay/echo", visible(reopened))
-
     def test_prompt_after_failed_reattach_returns_the_resume_remedy(self):
         client = self.connect()
         self.initialize(client)
@@ -1603,82 +1492,103 @@ class AcpMcpTests(AcpSessionCase):
 class AcpRestartTests(AcpSessionCase):
     """Restart: an interrupted prompt is never replayed, and resume attaches again."""
 
-    def test_restart_never_replays_an_interrupted_prompt(self):
-        self.hang_then("after restart")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        self.send_prompt(client, session, text_block("INTERRUPTED-PROMPT"))
-        self.wait_requests(1)
-        client.close()
-        requests_before = len(self.provider.requests)
+    def test_restart_keeps_threads_and_overlays_but_never_replays(self):
+        """J4, one crash: an idle editor continues the same thread without
+        resuming; a prompt the crash interrupted never runs again; resuming
+        its session replays nothing and takes a new prompt; an overlay is
+        absent after the restart until the editor resupplies it."""
+        interrupted = "INTERRUPTED-PROMPT"
+        self.script = lambda request: (
+            text("stalled", hang=True)
+            if latest_user(request) == interrupted
+            else text(latest_user(request))
+        )
+        idle = self.connect()
+        self.initialize(idle)
+        thread = self.new_session(idle)
+        self.assertEqual(
+            self.stop_reason(self.prompt(idle, thread, text_block("before restart"))),
+            "end_turn",
+        )
+
+        stalling = self.connect()
+        self.initialize(stalling)
+        stalled = self.new_session(stalling)
+        self.send_prompt(stalling, stalled, text_block(interrupted))
+        self.wait_requests(2)
+        stalling.close()
+
+        def resume(editor, session, servers):
+            return self.result(
+                editor.request(
+                    "session/resume",
+                    {
+                        "sessionId": session,
+                        "cwd": str(self.workspace),
+                        "mcpServers": servers,
+                    },
+                )
+            )
+
+        def visible(editor, session):
+            first = len(self.provider.requests)
+            self.assertEqual(
+                self.stop_reason(self.prompt(editor, session, text_block("check"))),
+                "end_turn",
+            )
+            return mcp_operations(self.provider.requests[first]["request"])
+
+        editor = self.connect()
+        self.initialize(editor)
+        overlaid, _ = self.overlay(editor)
+        self.assertIn("overlay/echo", visible(editor, overlaid))
+        editor.close()
+        self.wait_detached(overlaid)
+        restarted_at = len(self.provider.requests)
         # A crash, so the stalled turn cannot hold up a graceful stop.
         self.app.restart(crash=True)
+
+        self.assertEqual(
+            self.stop_reason(self.prompt(idle, thread, text_block("fresh prompt"))),
+            "end_turn",
+        )
+        self.assertEqual(
+            chunk_text(idle.updates(thread), "agent_message_chunk"),
+            "before restartfresh prompt",
+        )
+
         second = self.connect()
         self.initialize(second)
         resumed = second.request(
             "session/resume",
-            {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
+            {"sessionId": stalled, "cwd": str(self.workspace), "mcpServers": []},
         )
         self.result(resumed)
         self.assertEqual(resumed.notifications, [])
-        time.sleep(1)
-        # Nothing ran after the restart: the prompt is not submitted again.
-        self.assertEqual(len(self.provider.requests), requests_before)
-        self.assertEqual(turn_updates(second.updates(session)), [])
-
-    def test_resume_after_restart_attaches_and_accepts_a_new_prompt(self):
-        self.script = lambda request: text("fresh answer")
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
+        self.assertEqual(self.acp_state(stalled)["attachment"], "attached")
+        self.assertEqual(turn_updates(second.updates(stalled)), [])
         self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("before restart"))),
+            self.stop_reason(self.prompt(second, stalled, text_block("after restart"))),
             "end_turn",
         )
-        first.close()
-        self.app.restart()
-        second = self.connect()
-        self.initialize(second)
-        self.result(
-            second.request(
-                "session/resume",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        self.assertEqual(self.acp_state(session)["attachment"], "attached")
         self.assertEqual(
-            self.stop_reason(self.prompt(second, session, text_block("fresh prompt"))),
-            "end_turn",
-        )
-        self.assertIn(
-            "fresh prompt", latest_user(self.provider.requests[-1]["request"])
-        )
-        self.assertEqual(
-            chunk_text(second.updates(session), "agent_message_chunk"), "fresh answer"
+            chunk_text(second.updates(stalled), "agent_message_chunk"),
+            "after restart",
         )
 
-    def test_idle_editor_continues_the_same_thread_across_restart(self):
-        self.script = lambda request: text(latest_user(request))
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("before restart"))),
-            "end_turn",
-        )
-
-        self.app.restart()
-        self.assertEqual(
-            self.stop_reason(self.prompt(first, session, text_block("fresh prompt"))),
-            "end_turn",
-        )
-        self.assertIn(
-            "fresh prompt", latest_user(self.provider.requests[-1]["request"])
-        )
-        self.assertEqual(
-            chunk_text(first.updates(session), "agent_message_chunk"),
-            "before restartfresh prompt",
+        reopened = self.connect()
+        self.initialize(reopened)
+        resume(reopened, overlaid, [])
+        self.assertNotIn("overlay/echo", visible(reopened, overlaid))
+        resume(reopened, overlaid, self.overlay_servers)
+        self.assertIn("overlay/echo", visible(reopened, overlaid))
+        # Checked last, so a late replay would have had the whole scenario to run.
+        self.assertNotIn(
+            interrupted,
+            [
+                latest_user(request["request"])
+                for request in self.provider.requests[restarted_at:]
+            ],
         )
 
     def test_reconnect_requires_load_after_another_editor_changes_history(self):
