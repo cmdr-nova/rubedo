@@ -393,7 +393,13 @@ class KernelDetachTests(unittest.TestCase):
             ALBEDO_MAX_LOCAL_JOBS="1", ALBEDO_JOB_GRACE_SECONDS="0.2"
         )
         self.app.restart()
-        program = "import time; time.sleep(5.5); print('progress', flush=True); time.sleep(60)"
+        # Each job reports progress 3 s in, leaving 4 s of its seven-second
+        # wall timeout for three interpreters to start on a loaded machine. A
+        # job held back until another ends starts past its deadline and never
+        # reports.
+        program = (
+            "import time; time.sleep(3); print('progress', flush=True); time.sleep(60)"
+        )
         # The three jobs each use a seven-second wall timeout; give the cell
         # sixty real seconds after its fivefold timer scaling for spawn and drain.
         self.cell_timeout_ms = 300_000
@@ -410,7 +416,9 @@ class KernelDetachTests(unittest.TestCase):
             self.assertTrue(timed_out)
             self.assertTrue(progressed)
             self.assertGreaterEqual(duration, 7)
-            self.assertLess(duration, 10)
+            # A deadline counted from a later start would end the third job
+            # at 21 s; the slack above 7 s is for the kill on a loaded host.
+            self.assertLess(duration, 14)
 
     def last_prompt(self):
         """The newest model request's user text: where a notice would ride."""

@@ -112,7 +112,13 @@ class KernelLazyTests(unittest.TestCase):
                 kernel = bundle / "albedo_kernel.py"
                 prelude = "import os as _os, sys as _sys, time as _time\n"
                 if slow_marker is not None:
-                    prelude += f"if _os.path.exists({str(slow_marker)!r}):\n    _time.sleep(3)\n"
+                    # A kernel booted while the marker exists waits for its
+                    # removal, so the test decides when the boot ends.
+                    prelude += (
+                        f"_gate = _time.monotonic() + 120\n"
+                        f"while _os.path.exists({str(slow_marker)!r}) and _time.monotonic() < _gate:\n"
+                        "    _time.sleep(0.05)\n"
+                    )
                 if crash_marker is not None:
                     prelude += f"if _os.path.exists({str(crash_marker)!r}):\n    _sys.exit(3)\n"
                 kernel.write_text(prelude + kernel.read_text())
@@ -276,7 +282,6 @@ class KernelLazyTests(unittest.TestCase):
             captured = json.load(response)
         # The cell is now waiting on the slow kernel.
         time.sleep(0.5)
-        interrupted = time.monotonic()
         app.api(
             f"/sessions/{session}/interrupt",
             {
@@ -289,17 +294,21 @@ class KernelLazyTests(unittest.TestCase):
             with app.api(f"/sessions/{session}/inputs/{input_id}") as response:
                 return json.load(response).get("turn") or {}
 
-        # The run ends at once, not when the kernel it was waiting on starts.
+        # The run ends while the kernel it was waiting on is still held at
+        # its gate, not when that kernel starts.
         self.assertTrue(
-            wait_until(lambda: receipt().get("state") == "interrupted", timeout=2)
+            wait_until(lambda: receipt().get("state") == "interrupted", timeout=30),
+            "the interrupted run waited for its kernel to start",
         )
-        self.assertLess(time.monotonic() - interrupted, 2.0)
-        app.idle(session)
-        time.sleep(4)
-        self.assertFalse(written.exists(), "a cancelled turn ran its cell")
+        # The session prepares until its kernel is up, so release the boot
+        # before waiting for it to rest. The next turn's cell runs once the
+        # kernel is up, after anything the cancelled turn could still have
+        # queued there.
         slow.unlink()
+        app.idle(session)
         self.cells["after"] = "print('after', 6 * 7)"
         self.turn(app, session, "after")
+        self.assertFalse(written.exists(), "a cancelled turn ran its cell")
         self.assertTrue(
             any(
                 "after 42" in item.get("output", "")

@@ -349,7 +349,10 @@ class McpTests(unittest.TestCase):
     def test_a_known_server_does_not_hold_up_opening_a_session(self):
         self.set_mcp(True)
         self.assertEqual(len(self.tools(self.turn("learn the catalogue"))), 1)
-        (self.app.root / "control" / "delay").write_text("3")
+        # The dial is held until the reload has answered. A reload that waited
+        # for it would answer only at the 20 s startup timeout.
+        hold = self.app.root / "control" / "hold"
+        hold.touch()
 
         session = self.app.session()
         self.select_mcp(session, True)
@@ -358,7 +361,8 @@ class McpTests(unittest.TestCase):
             f"/sessions/{session}/reload", {"target": "session"}
         ) as response:
             self.assertEqual(json.load(response)["session"]["state"], "applied")
-        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertLess(time.monotonic() - started, 10)
+        hold.unlink()
 
         # The saved tools are advertised at once; the call waits for the dial.
         requests = self.turn("use the mcp server", session)
@@ -423,7 +427,8 @@ class McpTests(unittest.TestCase):
         (self.app.root / "control" / "mode").write_text("silent")
         started = time.monotonic()
         self.assertEqual(self.set_mcp(True)["session"]["state"], "applied")
-        self.assertLess(time.monotonic() - started, 4)
+        # The startup timeout is 20 s; the rest is room for a loaded host.
+        self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(self.seen()[:2], ["server/discover", "initialize"])
         self.assertIn(self.message, self.output(self.turn("use the old server")))
 
