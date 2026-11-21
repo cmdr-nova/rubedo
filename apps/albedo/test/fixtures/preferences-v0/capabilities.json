@@ -1,0 +1,16 @@
+{
+  "global": {
+    "mcp": { "global-server": true },
+    "skills": { "global-skill": false }
+  },
+  "sessions": {
+    "legacy-archived": {
+      "instructions": { "AGENTS.md": false },
+      "mcp": { "legacy-server": true }
+    },
+    "legacy-deleted": { "skills": { "orphan-skill": true } },
+    "legacy-pinned-first": {
+      "skills": { "kept-skill": true, "missing-legacy-skill": false }
+    }
+  }
+}

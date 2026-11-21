@@ -1,0 +1,11 @@
+{
+  "archived": ["legacy-archived"],
+  "opens": {
+    "legacy-deleted": 2,
+    "legacy-opened": 7,
+    "legacy-pinned-first": 3
+  },
+  "pinned": ["legacy-pinned-first", "legacy-pinned-second", "legacy-deleted"],
+  "thinking": true,
+  "tools": false
+}
