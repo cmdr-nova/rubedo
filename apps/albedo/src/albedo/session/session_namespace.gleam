@@ -292,6 +292,29 @@ pub fn may_release(
   }
 }
 
+/// Records a release in the daemon log, naming the session and the kernel's
+/// pid, so a reader can tell a release from a kernel that died.
+pub fn log_release(
+  id: String,
+  kernel: runtime.Session,
+  automatic: Bool,
+) -> Nil {
+  let pid = case runtime.kernel_pid(kernel) {
+    Ok(pid) -> int.to_string(pid)
+    Error(Nil) -> "unknown"
+  }
+  io.println_error(
+    "kernel released: session "
+    <> id
+    <> " pid "
+    <> pid
+    <> case automatic {
+      True -> " (automatic)"
+      False -> " (requested)"
+    },
+  )
+}
+
 fn names(values: List(String)) -> String {
   string.join(list.take(values, 40), ", ")
 }

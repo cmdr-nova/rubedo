@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from compare import compare, load
 from scenarios import (
     KERNEL_WARMUP_CELLS,
+    KernelReleased,
     NAMES,
     WARMUP_TURNS,
     harness,
@@ -88,6 +89,11 @@ def memory_metrics(run):
 # starts: how often a page is copied depends on when. Every other file's bytes
 # follow from what the daemon wrote.
 DATABASE = "home/albedo.sqlite"
+
+# Attempts at a repetition whose measured kernel the daemon released. A
+# release needs a stalled model wait, so a third in one repetition fails the
+# run instead of being rerun again.
+RELEASE_ATTEMPTS = 3
 
 
 def appended(point):
@@ -518,7 +524,8 @@ def main():
         for name in names:
             # Retained-cell growth needs one continuously held kernel. Five
             # daemons competing for the CI VM can make its model wait long
-            # enough to release and replace that kernel between checkpoints.
+            # enough to release and replace that kernel between checkpoints;
+            # one alone still can. A release the daemon logged reruns it.
             scenario_jobs = 1 if name == "kernel" else jobs
             print(
                 f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
@@ -526,8 +533,19 @@ def main():
             )
             started = time.monotonic()
 
-            def repetition(_index, name=name):
-                return run_scenario(name, args.url, recordings_dir=args.recordings_dir)
+            def repetition(index, name=name):
+                for attempt in range(1, RELEASE_ATTEMPTS + 1):
+                    try:
+                        return run_scenario(
+                            name, args.url, recordings_dir=args.recordings_dir
+                        )
+                    except KernelReleased as error:
+                        if attempt == RELEASE_ATTEMPTS:
+                            raise
+                        print(
+                            f"  {name}: repetition {index + 1} rerun: {error}",
+                            flush=True,
+                        )
 
             with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
                 raw[name] = list(pool.map(repetition, range(args.runs)))

@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import http.client
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import sys
 import time
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "e2e"))
 import harness  # noqa: E402
 from harness import Albedo, Daemon, operation_id  # noqa: E402
-from measurement import Measurement, Writes, uss_by_kind  # noqa: E402
+from measurement import Measurement, Writes, exited, uss_by_kind  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
 
 NAMES = (
@@ -91,17 +91,79 @@ def measured_turn(name, ordinal):
     return ordinal >= start and (ordinal - start) % MEASURE_EVERY == 0
 
 
+class KernelReleased(AssertionError):
+    """The daemon released the measured kernel; the repetition's cell growth
+    is void. A model wait over the session's rest delay (3 s) releases an idle
+    kernel, and a loaded runner can stall a replayed reply that long."""
+
+
+class Releases(Protocol):
+    def released(self, session: str, pid: int) -> bool: ...
+
+    def tail(self) -> str: ...
+
+
+class ReleaseLog:
+    """The releases the daemon logged since a mark. The session actor writes
+    `kernel released: session <id> pid <pid>` to daemon.log when it lets a
+    kernel go (session_namespace.log_release)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.start = 0
+
+    def size(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except FileNotFoundError:
+            return 0
+
+    def text(self) -> str:
+        try:
+            with self.path.open("rb") as log:
+                log.seek(self.start)
+                return log.read().decode(errors="replace")
+        except FileNotFoundError:
+            return ""
+
+    def released(self, session: str, pid: int) -> bool:
+        line = f"kernel released: session {session} pid {pid} "
+        return any((entry + " ").startswith(line) for entry in self.text().splitlines())
+
+    def tail(self) -> str:
+        return "\n".join(self.text().splitlines()[-30:]) or "(nothing logged)"
+
+
 def retained_kernel_pid(
-    kernels: Mapping[str, int], session: str, previous: int | None
+    kernels: Mapping[str, int],
+    session: str,
+    previous: int | None,
+    releases: Releases,
+    has_exited: Callable[[int], bool] = exited,
 ) -> int:
-    """A retained-cell slope belongs to one kernel, never a replacement."""
+    """A retained-cell slope belongs to one kernel, never a replacement. Only a
+    release the daemon logged voids the repetition; a kernel that exited
+    without one crashed, and one still running is untracked."""
     current = kernels.get(session)
-    if current is None:
-        raise AssertionError("session released its kernel during cell measurement")
     if previous is not None and current != previous:
-        raise AssertionError(
+        if not has_exited(previous):
+            raise AssertionError(
+                f"kernel {previous} still runs, untracked, after the session "
+                f"moved to {current}"
+            )
+        if not releases.released(session, previous):
+            raise AssertionError(
+                f"kernel {previous} exited without a logged release; the "
+                f"session now holds {current}. daemon.log since the last "
+                f"checkpoint:\n{releases.tail()}"
+            )
+        if current is None:
+            raise KernelReleased("session released its kernel during cell measurement")
+        raise KernelReleased(
             f"kernel changed during cell measurement: pid {previous} to {current}"
         )
+    if current is None:
+        raise AssertionError("session released its kernel during cell measurement")
     return current
 
 
@@ -368,13 +430,18 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                     ]
                 checkpoint("created", 0)
                 kernel_pid = None
+                releases = ReleaseLog(app.home / "daemon.log")
                 for i, prompt in enumerate(prompts, 1):
                     measured = measured_turn(name, i)
                     turn(session, prompt, i, measured)
                     if name == "kernel" and meter and i == 1:
+                        # Releases count from before the read that saw this
+                        # kernel: one already under way is logged after it.
+                        mark = releases.size()
                         kernel_pid = retained_kernel_pid(
-                            meter.kernels()[0], session, None
+                            meter.kernels()[0], session, None, releases
                         )
+                        releases.start = mark
                         # A resting kernel checkpoints after two quiet seconds.
                         # Include serializer startup before measuring its retained
                         # cost or the post-warm-up cell slope.
@@ -386,11 +453,13 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         continue
                     if name == "long" and meter and i in (WARMUP_TURNS, LONG_TURNS):
                         meter.backfilled()
+                    mark = releases.size()
                     checkpoint("turn", i)
                     if name == "kernel" and meter:
                         kernel_pid = retained_kernel_pid(
-                            checkpoints[-1]["kernels"], session, kernel_pid
+                            checkpoints[-1]["kernels"], session, kernel_pid, releases
                         )
+                        releases.start = mark
                 if (
                     name == "coding"
                     and "return a + b" not in (app.workspace / "calc.py").read_text()

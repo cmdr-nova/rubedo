@@ -3362,6 +3362,7 @@ fn handle(
           )
         }
         True -> {
+          session_namespace.log_release(state.info.id, kernel, automatic)
           session_namespace.forget(kernel)
           // Reset and any subsequent Open are sent by this actor, in that order.
           runtime.reset_session_async(state.host, state.info.id)

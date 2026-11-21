@@ -11,7 +11,12 @@ import unittest
 from compare import compare, print_summary
 from measurement import exited_kernels
 from safety import SecretScanner
-from scenarios import pool_cohort_ready, retained_kernel_pid
+from scenarios import (
+    KernelReleased,
+    ReleaseLog,
+    pool_cohort_ready,
+    retained_kernel_pid,
+)
 
 
 class PerformanceContract(unittest.TestCase):
@@ -55,14 +60,63 @@ class PerformanceContract(unittest.TestCase):
         self.assertEqual(candidate["gated"]["cost"]["verdict"], "over_budget")
 
     def test_a_replaced_kernel_cannot_be_measured_as_retained_cell_growth(self):
-        original = retained_kernel_pid({"session": 100}, "session", None)
+        class Log:
+            def __init__(self, released):
+                self.pids = released
+
+            def released(self, session, pid):
+                return session == "session" and pid in self.pids
+
+            def tail(self):
+                return "kernel 100 traceback"
+
+        def gone(pid):
+            return True
+
+        logged, silent = Log({100}), Log(set())
+        original = retained_kernel_pid({"session": 100}, "session", None, silent)
         self.assertEqual(
-            retained_kernel_pid({"session": 100}, "session", original), 100
+            retained_kernel_pid({"session": 100}, "session", original, silent, gone),
+            100,
         )
-        with self.assertRaisesRegex(AssertionError, "kernel changed"):
-            retained_kernel_pid({"session": 101}, "session", original)
-        with self.assertRaisesRegex(AssertionError, "released its kernel"):
-            retained_kernel_pid({}, "session", original)
+        # The daemon logged releasing the measured kernel: void, so rerun.
+        with self.assertRaisesRegex(KernelReleased, "pid 100 to 101"):
+            retained_kernel_pid({"session": 101}, "session", original, logged, gone)
+        with self.assertRaisesRegex(KernelReleased, "released its kernel"):
+            retained_kernel_pid({}, "session", original, logged, gone)
+        # Gone without a logged release: a crash, reported with the log.
+        for held, now in (({"session": 101}, "101"), ({}, "None")):
+            with self.assertRaises(AssertionError) as caught:
+                retained_kernel_pid(held, "session", original, silent, gone)
+            self.assertNotIsInstance(caught.exception, KernelReleased)
+            for detail in (
+                "kernel 100 exited without a logged release",
+                now,
+                "traceback",
+            ):
+                self.assertIn(detail, str(caught.exception))
+        # Still running: the daemon lost it, logged release or not.
+        for held in ({"session": 101}, {}):
+            with self.assertRaises(AssertionError) as caught:
+                retained_kernel_pid(
+                    held, "session", original, logged, lambda pid: False
+                )
+            self.assertNotIsInstance(caught.exception, KernelReleased)
+            self.assertIn("still runs, untracked", str(caught.exception))
+
+    def test_the_release_log_matches_the_daemons_line_after_its_mark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = ReleaseLog(Path(directory) / "daemon.log")
+            self.assertFalse(log.released("s", 10))
+            log.path.write_text(
+                "kernel released: session s pid 10 (automatic)\n"
+                "kernel released: session t pid 20 (requested)\n"
+            )
+            self.assertTrue(log.released("s", 10))
+            self.assertFalse(log.released("s", 1))
+            self.assertFalse(log.released("t", 10))
+            log.start = log.size()
+            self.assertFalse(log.released("s", 10))
 
     def test_only_a_kernel_that_exited_mid_release_may_be_missing_from_the_tree(self):
         held = {"measured": 100, "released": 101}

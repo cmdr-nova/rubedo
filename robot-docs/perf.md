@@ -64,11 +64,19 @@ together before comparing runs.
 The `kernel` scenario waits for its first resting namespace checkpoint before
 measuring memory. This includes serializer startup before the cell-growth
 warm-up. Every measured cell checkpoint must hold the same kernel PID as the
-first cell. A release or replacement invalidates the run instead of becoming a
-negative slope or an apparent improvement. The `pool` scenario configures two
-spares and waits for that sharing cohort before its warm and adopted
-checkpoints. These workload boundaries live in
-[`scenarios.py`](../perf/scenarios.py).
+first cell. A release or replacement voids the repetition instead of becoming a
+negative slope or an apparent improvement. A session releases its idle kernel
+when a model wait outlasts its 3 s rest delay, which a stalled runner can cause
+even for a replayed reply. The
+[session](sessions.md#loaded-sessions-and-unloading) logs each release to
+`daemon.log` as `kernel released: session <id> pid <pid>`. When the replaced
+kernel has exited and that line names it, [`run.py`](../perf/run.py) reruns the
+repetition, up to three attempts in all, and prints the reason. A replaced
+kernel with no logged release crashed, and one that still runs is untracked.
+Both fail the run at once, with the old and new PIDs and the log since the last
+checkpoint. The `pool` scenario configures two spares and waits for that sharing
+cohort before its warm and adopted checkpoints. These workload boundaries live
+in [`scenarios.py`](../perf/scenarios.py).
 
 Every checkpoint measures each held kernel in the process tree. The daemon
 reports a kernel as held until the stop that releases it completes, so a

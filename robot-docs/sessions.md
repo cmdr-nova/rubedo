@@ -68,9 +68,12 @@ event remains replayable.
 The session actor can prepare a composition without a kernel and request a
 kernel when work needs one. It can release an idle kernel and unload session
 state. [`session.gleam`](../apps/albedo/src/albedo/session.gleam) defines these
-transitions, including `AcquireKernel`, `Release`, and `Unload`. Durable history
-and live actor state are different things. Unloading does not itself mean
-deleting the conversation.
+transitions, including `AcquireKernel`, `Release`, and `Unload`. Each release
+the actor carries out writes `kernel released: session <id> pid <pid>` to
+`daemon.log`. The [performance harness](perf.md#kernel-measurement-boundaries)
+matches that line to tell a release from a crashed kernel. Durable history and
+live actor state are different things. Unloading does not itself mean deleting
+the conversation.
 
 ## History and recovery
 
