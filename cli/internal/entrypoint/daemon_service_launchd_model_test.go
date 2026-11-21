@@ -208,14 +208,14 @@ func TestDaemonServiceLaunchdFaultMatrix(t *testing.T) {
 				break
 			}
 			for mode := launchdFaultBefore; mode <= launchdFaultQuiet; mode++ {
-				// A failing call meets no change beside it, except a daemon
-				// that dies as the CLI stops it; a quiet call meets each.
-				changes := []string{""}
-				if c.command == "uninstall" || c.command == "stop" {
-					changes = append(changes, "daemon dies at shutdown")
+				// print has no effect, so failing it after the effect is
+				// failing it before.
+				if mode == launchdFaultAfter && strings.HasPrefix(c.verb, "print") {
+					continue
 				}
+				changes := []string{""}
 				if mode == launchdFaultQuiet {
-					changes = launchdChanges[1:]
+					changes = quietChanges(c.command, nth)
 				}
 				for _, change := range changes {
 					var cleanups []func()
@@ -251,6 +251,29 @@ func TestDaemonServiceLaunchdFaultMatrix(t *testing.T) {
 			t.Errorf("no matrix case reached %q", event)
 		}
 	}
+}
+
+// quietChanges are the changes a quietly answered call meets in the fault
+// matrix, without those that cannot differ from another case: a daemon
+// armed to die at its shutdown dies there whichever call armed it, and only
+// stop and uninstall shut one down; a disabled override changes nothing for
+// commands that never start the agent.
+func quietChanges(command string, nth int) []string {
+	var changes []string
+	for _, change := range launchdChanges[1:] {
+		switch change {
+		case "daemon dies at shutdown":
+			if nth != 1 || command != "uninstall" && command != "stop" {
+				continue
+			}
+		case "disable":
+			if command != "install" && command != "connect" {
+				continue
+			}
+		}
+		changes = append(changes, change)
+	}
+	return changes
 }
 
 func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()), checker *testwire.Checker, tally map[string]int) *launchdWorld {
