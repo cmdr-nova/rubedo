@@ -42,7 +42,11 @@ func (t *Service) ConfirmRestart(ctx context.Context, running daemon.ConnectionS
 		return false, err
 	}
 	answer := final.(restartConfirmation)
-	return Confirmed(answer.input), answer.err
+	// A cancelled prompt never confirms, whatever was typed before it.
+	if answer.err != nil {
+		return false, answer.err
+	}
+	return Confirmed(answer.input), nil
 }
 
 type restartConfirmation struct {

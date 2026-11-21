@@ -102,11 +102,10 @@ func TestRestartConfirmationDecidesFromTheAnswer(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			restart, err := service.ConfirmRestart(ctx, daemon.ConnectionSnapshot{Pid: 42}, daemon.BuildIdentity{Digest: "a"})
-			// A cancellation is an error, which its caller reads before the
-			// answer typed so far.
+			// A cancellation is an error and never a yes, even after a typed y.
 			if tc.canceled {
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("answer %q was not a cancellation: %v", tc.input, err)
+				if !errors.Is(err, context.Canceled) || restart {
+					t.Fatalf("answer %q: restart=%v err=%v, want a cancellation", tc.input, restart, err)
 				}
 				return
 			}
