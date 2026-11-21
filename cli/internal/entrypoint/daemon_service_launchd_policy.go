@@ -386,6 +386,11 @@ func (connector *connector) uninstallLaunchd(parent context.Context) (string, er
 		return "", errors.New("service contract unavailable or unsupported; registration and file retained")
 	}
 	view, discoverErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	// Without a classification the CLI cannot tell whether launchd runs a
+	// ready daemon, and a bootout would end it without its shutdown.
+	if discoverErr == nil && view.Class == localdaemon.UnknownService {
+		return "", fmt.Errorf("service state unavailable; registration and file retained: %s", view.Problem)
+	}
 	if discoverErr == nil && view.Class == localdaemon.ManagedService {
 		if err = connector.stopLaunchd(ctx, view, false); err != nil {
 			return "", err
