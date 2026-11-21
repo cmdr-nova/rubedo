@@ -33,6 +33,10 @@ async function tileURL(name, imports = {}) {
 
 const treeURL = await tileURL('tree', { '../api': await tileURL('../api') });
 export const tree = await import(treeURL);
+export const resize = await import(
+  await tileURL('resize', { './tree': treeURL })
+);
+
 export async function loadMoves() {
   const imports = { './tree': treeURL, '../board.svelte': boards };
   return import(

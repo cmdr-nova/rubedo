@@ -2873,6 +2873,14 @@ export class Board {
     return next;
   }
 
+  /** Records a finished tile resize, unless another change replaced the layout the grab measured. */
+  finishResize(before: Tile, next: Tile) {
+    if (this.root !== before || next === before) return false;
+    this.#remember();
+    this.root = next;
+    return true;
+  }
+
   /** Sets a split's sizes, which sum to 1. */
   resize(split: string, sizes: number[]) {
     this.#remember();

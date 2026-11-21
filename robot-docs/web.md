@@ -314,6 +314,40 @@ the mouse moves into it, without revealing its column. Clicking the same tile
 still reveals it. An editor keeps its typing focus. Moving the view under a
 stationary pointer does not take selection back from the wheel.
 
+[A Ctrl + right-button grab](../web/src/lib/tiles/resize-grab.ts) fixes the
+edges from the initial press. [The web client](../web/src/main.ts) reserves
+Ctrl + right-click throughout the app and popout documents, even outside a
+board. An unmodified right-click keeps its menu.
+[`planResize`](../web/src/lib/tiles/resize.ts) measures the outer column's width
+and the nearest vertical split's height once. Horizontal grabs snap the column
+to half the viewport minus half a gutter, or align the moving edge with either
+visible board edge. A reachable board edge wins over a half-width stop within
+its release distance. Offscreen half-width stops are not offered. The targets
+are measured at press time, before a left-edge drag moves the camera. A
+left-edge drag offsets the view by the width change to keep the opposite edge
+still. The root row can be narrower than the viewport, even with only one
+window. Stacked siblings share the remaining height subject to their minimum
+sizes. When a grab moves a horizontal divider, it can snap to the height of a
+visible divider in the branch immediately to its left or right. Only the grabbed
+stack changes. BoardView draws a labeled guide from the snap held by the resize
+planner. Both axes use the visible board width at the start of the grab. Snaps
+engage within 1.2% of that width (up to 12 CSS pixels) and release past 2% (up
+to 20). The guides are part of the drag preview, never the saved layout. Release
+records one undo step in `Board.finishResize`. Escape or lost capture discards
+the preview.
+
+Plain drags on [a tiled split handle](../web/src/lib/tiles/SplitView.svelte) use
+the same guides and snap distances. `planGutter` changes only the two shares
+beside the handle. Their total, the strip width, and other shares stay fixed.
+Either side can reach half-width. A stop that would squeeze its neighbor under
+its minimum is not offered. Arrow keys on a focused separator still nudge it
+without snapping, and a double-click still evens the whole split.
+
+For a menu that appears on a physical mouse but not in a browser test, add
+`?input-trace` to the app URL. The [local readout](../web/src/lib/menu-trace.ts)
+shows the loaded entry bundle, delivered button and modifier events, and whether
+the page canceled the menu. It does not send or store the trace.
+
 ## Window zoom
 
 A window's own zoom (Alt with the wheel or a pinch on a canvas, ⌥+, ⌥−, ⌥0, or

@@ -9,6 +9,8 @@
   import TileView from './TileView.svelte';
   import { hosts, windowOfHost } from './hosts';
   import { columnRow, find, paneTrail, shape, windows } from './tree';
+  import type { ResizePreview } from './resize';
+  import { resizeGrab } from './resize-grab';
   import { focusColumn } from './focus';
   import { prefs } from '../prefs.svelte';
   import WindowSlot from './WindowSlot.svelte';
@@ -38,15 +40,60 @@
   const empty = $derived(windows(board.root).length === 0);
   let alt = $state(false);
   let viewport = $state<HTMLDivElement>();
+  let sizing = $state.raw<ResizePreview | null>(null);
+  let cancelResize: (() => void) | null = null;
+  let origin = $state(0);
+  const shownRoot = $derived(sizing?.root ?? board.root);
   const span = $derived(
-    board.root.kind === 'split' ? board.root.span : undefined,
+    shownRoot.kind === 'split' ? shownRoot.span : undefined,
   );
-  const arrangement = $derived(shape(board.root, false));
+  // A resize only rebuilds slots when it wraps the root. Other samples change sizes alone.
+  const shownId = $derived(shownRoot.id);
+  const arrangement = $derived(
+    shape(
+      shownId === board.root.id ? board.root : untrack(() => shownRoot),
+      false,
+    ),
+  );
   let track = $state<HTMLDivElement>();
   let viewWidth = $state(0);
-  const positioned = $derived(span !== undefined);
+  const positioned = $derived(span !== undefined || sizing !== null);
 
   function press(event: PointerEvent) {
+    if (sizing) return;
+    const gutter =
+      event.button === 0 &&
+      (event.target as Element).matches('.split > .gutter');
+    if (
+      (gutter || (event.button === 2 && event.ctrlKey)) &&
+      viewport &&
+      !carry
+    ) {
+      const at =
+        positioned && track
+          ? viewport.getBoundingClientRect().left -
+            track.getBoundingClientRect().left
+          : 0;
+      const cancel = resizeGrab(
+        event,
+        board,
+        viewport,
+        at,
+        (preview) => {
+          sizing = preview;
+          if (!preview) cancelResize = null;
+        },
+        (base, next) => {
+          if (board.finishResize(base, next))
+            board.stripOffset = at + (sizing?.shift ?? 0);
+        },
+      );
+      if (cancel) {
+        origin = at;
+        cancelResize = cancel;
+        return;
+      }
+    }
     if (!pick(event)) dock.press(event);
   }
 
@@ -60,6 +107,7 @@
         event.altKey ||
         !delta ||
         carry ||
+        sizing ||
         board.lifted ||
         (event.target as Element).closest('[role="dialog"], [popover]')
       )
@@ -121,7 +169,7 @@
 
   // Use the destination offset, not an intermediate frame of the CSS transition.
   $effect(() => {
-    if (board.lifted || board.expanded) return;
+    if (sizing || board.lifted || board.expanded) return;
     if (span === undefined) {
       board.stripOffset = 0;
       return;
@@ -150,6 +198,7 @@
   });
 
   $effect(() => () => {
+    cancelResize?.();
     dock.cancel();
   });
 
@@ -189,7 +238,7 @@
     if (next === arranged) return;
     arranged = next;
     untrack(() => {
-      reflow(board.id);
+      if (!sizing) reflow(board.id);
       hosts.shelter(board.id);
     });
   });
@@ -434,6 +483,7 @@
   class:tiled
   class:expanding={!!board.expanded}
   class:alt
+  class:sizing={!!sizing}
   class:carrying={carry !== null && !carry.flow}
   bind:this={element}
   {@attach boardWheel}
@@ -456,11 +506,33 @@
       <div
         class="strip-content"
         bind:this={track}
-        style:left={positioned ? `${-board.stripOffset}px` : undefined}
+        style:left={positioned
+          ? `${-(sizing ? origin + sizing.shift : board.stripOffset)}px`
+          : undefined}
         style:width={span && `${span * 100}%`}
       >
-        <TileView {board} tile={board.root} />
+        <TileView {board} tile={shownRoot} />
       </div>
+      {#if sizing?.snapX || sizing?.snapY !== undefined}
+        <div class="snap-guides" aria-hidden="true">
+          {#if sizing?.snapX}
+            <div
+              class="snap-x"
+              class:flip={sizing.snapX.at > viewWidth / 2}
+              style:left="clamp(0px, {sizing.snapX.at - 1}px, calc(100% - 2px))"
+            >
+              <span
+                >{sizing.snapX.kind === 'half' ? '½ width' : 'board edge'}</span
+              >
+            </div>
+          {/if}
+          {#if sizing?.snapY !== undefined}
+            <div class="snap-y" style:top="{sizing.snapY - 1}px">
+              <span>aligned</span>
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/if}
   {#if board.expanded && board.expandedOver}
@@ -675,9 +747,61 @@
     height: 100%;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .scrolling > .strip-content {
+    .board-view:not(.sizing) .scrolling > .strip-content {
       transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
+  }
+  .sizing,
+  .sizing :global(*) {
+    cursor: var(--resize-grab-cursor, ew-resize) !important;
+    user-select: none;
+  }
+  .sizing :global(iframe) {
+    pointer-events: none;
+  }
+  .snap-guides {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-docking);
+    overflow: clip;
+    pointer-events: none;
+  }
+  .snap-x,
+  .snap-y {
+    position: absolute;
+    background: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--surface) 65%, transparent);
+  }
+  .snap-x {
+    inset-block: 0;
+    width: 2px;
+  }
+  .snap-y {
+    inset-inline: 0;
+    height: 2px;
+  }
+  .snap-guides span {
+    position: absolute;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: var(--surface);
+    background: var(--accent);
+    box-shadow: var(--shadow);
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+    white-space: nowrap;
+  }
+  .snap-x span {
+    top: 7px;
+    left: 5px;
+  }
+  .snap-x.flip span {
+    right: 5px;
+    left: auto;
+  }
+  .snap-y span {
+    bottom: 5px;
+    left: 7px;
   }
   /* Behind what fills the board everything stays laid out as it was, unseen and out of reach. */
   .expanding {

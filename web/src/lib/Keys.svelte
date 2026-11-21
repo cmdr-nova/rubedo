@@ -19,6 +19,7 @@
       keys: [
         [['click'], 'a header selects its section, group or canvas'],
         [[option('←→↑↓')], 'select the window that way'],
+        [['Ctrl', 'right-drag'], 'resize a tiled column or stacked window'],
         [['enter'], 'type in it'],
         [[option('⇧←→↑↓')], 'move it'],
         [[option('⌃←→↑↓')], 'swap a window'],

@@ -15,6 +15,45 @@ function keepFileDrop(event: DragEvent) {
 window.addEventListener('dragover', keepFileDrop);
 window.addEventListener('drop', keepFileDrop);
 
+if (new URLSearchParams(location.search).has('input-trace')) {
+  const { traceSecondaryClick } = await import('./lib/menu-trace');
+  traceSecondaryClick(
+    new URL(import.meta.url).pathname.split('/').pop() ?? 'dev',
+  );
+}
+
+// Reserve Ctrl + secondary click in the app and its popouts. Some platforms
+// request the menu after release, when Ctrl may already be up.
+let ctrlRight = false;
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    ctrlRight = event.button === 2 && event.ctrlKey;
+  },
+  true,
+);
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key === 'ContextMenu' || event.key === 'F10') ctrlRight = false;
+  },
+  true,
+);
+window.addEventListener('blur', () => {
+  ctrlRight = false;
+});
+window.addEventListener(
+  'contextmenu',
+  (event) => {
+    if (event.button === 2 && (event.ctrlKey || ctrlRight)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    ctrlRight = false;
+  },
+  true,
+);
+
 const target = document.getElementById('app')!;
 if (popup) mount(Popout, { target });
 else mount(App, { target });

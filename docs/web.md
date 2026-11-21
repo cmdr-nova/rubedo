@@ -94,6 +94,15 @@ and signs every browser out.
   Hold Ctrl+Shift and roll the wheel down or up to switch boards. Turn on
   **Focus on hover** in browser settings to select a tile under the pointer
   without moving the view.
+- **Resize a tile**: hold Ctrl and right-drag from the left or right third of
+  the window. The opposite edge stays put, and neighbouring columns keep their
+  widths. Drag near the board edge to align with it, or near half-width to fit
+  two equal columns and their gutter. Keep dragging to move past a snap. In a
+  stack, grab the top or bottom third to change height, or a corner for both.
+  Drag the horizontal divider near one in the column beside it to line them up.
+  A labeled guide marks the edge or divider while it is snapped. Escape cancels.
+  Drag the ordinary handle between two tiles to snap while trading space only
+  between those two. Double-click the handle to even out the split.
 - **Reviews**: read a turn's changes as highlighted diffs, tie notes to lines, a
   message, or a window, and send them back as one message.
 - **Artifacts**: [pages Albedo makes for you](artifacts.md) open beside the chat

@@ -1,105 +1,84 @@
 <script lang="ts">
   import type { Board } from '../board.svelte';
   import TileView from './TileView.svelte';
-  import { GUTTER, leastAlong, type Split } from './tree';
+  import { measureGutter, trackResize } from './resize-grab';
+  import { planGutter } from './resize';
+  import type { Split } from './tree';
 
   // Tiles side by side (a row) or stacked (a column). The gap between two is
   // the handle that resizes them, drawn as zen's desk gap is: nothing until
-  // pointed at, then a hairline of the accent. While dragged the sizes are
-  // only this view's; the board gets them when it ends.
+  // pointed at, then a hairline of the accent. BoardView grabs tiled gutters;
+  // canvas and expanded splits preview their sizes locally.
   let { board, split }: { board: Board; split: Split } = $props();
 
   const STEP = 0.04;
   let element = $state<HTMLElement>();
-  let live = $state<number[] | null>(null);
+  let live = $state.raw<number[] | null>(null);
   const sizes = $derived(live ?? split.sizes);
   const row = $derived(split.axis === 'row');
 
-  /** The split's length less its gutters, as measured now. */
-  function measure(): number {
-    const box = element?.getBoundingClientRect();
-    return box
-      ? (row ? box.width : box.height) - GUTTER * (split.children.length - 1)
-      : 0;
-  }
-
-  /** The share child `at` may shrink to in `length`, which keeps every tile in it at LEAST or more. */
-  function least(at: number, length: number): number {
-    return length > 0
-      ? leastAlong(split.children[at], split.axis) / length
-      : 0.1;
-  }
-
-  /**
-   * Moves the boundary after child `at` so that child ends at `first` of the
-   * pair's share. A child already smaller than its least may grow, never shrink.
-   */
-  function shift(
-    from: number[],
-    at: number,
-    first: number,
-    length = measure(),
-  ): number[] {
-    const pair = from[at] + from[at + 1];
-    const low = Math.min(least(at, length), from[at]);
-    const high = Math.max(pair - least(at + 1, length), from[at]);
-    const next = [...from];
-    next[at] = Math.min(high, Math.max(low, first * pair));
-    next[at + 1] = pair - next[at];
-    return next;
-  }
+  let cancelGrab: (() => void) | null = null;
+  $effect(() => () => cancelGrab?.());
 
   function grab(event: PointerEvent, at: number) {
-    if (event.button !== 0 || !element) return;
-    event.preventDefault();
+    if (event.button !== 0 || event.buttons !== 1 || !element || cancelGrab)
+      return;
     const gutter = event.currentTarget as HTMLElement;
-    gutter.setPointerCapture(event.pointerId);
-    const from = [...split.sizes];
-    const before = gutter.previousElementSibling!.getBoundingClientRect();
-    const after = gutter.nextElementSibling!.getBoundingClientRect();
-    const start = row ? before.left : before.top;
-    const span = row ? after.right - before.left : after.bottom - before.top;
-    const gap = row ? gutter.offsetWidth : gutter.offsetHeight;
-    // A split keeps its length while its gutter is dragged.
-    const length = measure();
-    live = from;
-    const move = (moved: PointerEvent) => {
-      const along = (row ? moved.clientX : moved.clientY) - start - gap / 2;
-      live = shift(from, at, along / (span - gap), length);
-    };
-    const done = () => {
-      if (live) board.resize(split.id, live);
-      live = null;
-      gutter.removeEventListener('pointermove', move);
-      gutter.removeEventListener('pointerup', done);
-      gutter.removeEventListener('pointercancel', done);
-    };
-    gutter.addEventListener('pointermove', move);
-    gutter.addEventListener('pointerup', done);
-    gutter.addEventListener('pointercancel', done);
+    if (gutter.closest('.sizing, [inert], [hidden]')) return;
+    const { length: measured, scale } = measureGutter(split, element, gutter);
+    const length = measured / scale;
+    if (!(length > 0 && Number.isFinite(length))) return;
+    const base = board.root;
+    const expanded = board.expanded;
+    const start = split;
+    const plan = planGutter(start, at, length);
+    const horizontal = start.axis === 'row';
+    cancelGrab = trackResize(
+      event,
+      gutter,
+      () =>
+        gutter.isConnected &&
+        board.root === base &&
+        board.expanded === expanded,
+      (dx, dy) => (live = plan((horizontal ? dx : dy) / scale).sizes),
+      (apply) => {
+        const next = live;
+        live = null;
+        cancelGrab = null;
+        if (apply && next && next !== start.sizes) board.resize(start.id, next);
+      },
+    );
+    if (cancelGrab) {
+      live = start.sizes;
+      gutter.focus({ preventScroll: true });
+    }
   }
 
   function nudge(event: KeyboardEvent, at: number) {
     const keys = row ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
     const by = keys.indexOf(event.key);
-    if (by < 0) return;
+    if (by < 0 || !element) return;
     event.preventDefault();
-    const pair = split.sizes[at] + split.sizes[at + 1];
-    board.resize(
-      split.id,
-      shift(
-        split.sizes,
-        at,
-        split.sizes[at] / pair + (by ? STEP : -STEP) / pair,
-      ),
-    );
+    const gutter = event.currentTarget as HTMLElement;
+    if (cancelGrab || gutter.closest('.sizing')) return;
+    const { length: measured, scale } = measureGutter(split, element, gutter);
+    const length = measured / scale;
+    if (!(length > 0 && Number.isFinite(length))) return;
+    const { sizes } = planGutter(
+      split,
+      at,
+      length,
+    )((by ? STEP : -STEP) * length);
+    if (sizes !== split.sizes) board.resize(split.id, sizes);
   }
 
   function even() {
-    board.resize(
-      split.id,
-      split.children.map(() => 1 / split.children.length),
-    );
+    const share = 1 / split.children.length;
+    if (split.sizes.some((size) => size !== share))
+      board.resize(
+        split.id,
+        split.children.map(() => share),
+      );
   }
 </script>
 
@@ -117,6 +96,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a focusable separator is the ARIA window splitter) -->
       <div
         class="gutter"
+        data-index={at - 1}
         role="separator"
         aria-orientation={row ? 'vertical' : 'horizontal'}
         aria-label="resize"
