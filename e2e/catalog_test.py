@@ -5,7 +5,7 @@ import os
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive, text, system_prompt
 
 
 class CatalogTest(unittest.TestCase):
@@ -163,7 +163,7 @@ class CatalogTest(unittest.TestCase):
 
         self.app.prompt(self.session, "inspect selected skills").close()
         self.app.idle(self.session)
-        prompt = self.provider.requests[-1]["request"]["instructions"]
+        prompt = system_prompt(self.provider.requests[-1]["request"])
         for description in ("LOWER_WINNER", "HIGHER_WINNER", "LINKED_WINNER"):
             self.assertIn(description, prompt)
         self.assertNotIn("SHADOWED_DESCRIPTION", prompt)
@@ -233,7 +233,7 @@ class CatalogTest(unittest.TestCase):
         self.app.prompt(self.session, "inspect linked instruction").close()
         self.app.idle(self.session)
         self.assertIn(
-            "LINKED_INSTRUCTION", self.provider.requests[-1]["request"]["instructions"]
+            "LINKED_INSTRUCTION", system_prompt(self.provider.requests[-1]["request"])
         )
 
     def test_a_builtin_instruction_loads_unless_turned_off(self):
@@ -248,7 +248,7 @@ class CatalogTest(unittest.TestCase):
         def instructions(session, prompt):
             self.app.prompt(session, prompt).close()
             self.app.idle(session)
-            return self.provider.requests[-1]["request"]["instructions"]
+            return system_prompt(self.provider.requests[-1]["request"])
 
         row = builtin(self.discovery())
         self.assertEqual(row["preference_key"], "global:albedo/python-cells.md")
@@ -518,7 +518,7 @@ class CatalogTest(unittest.TestCase):
         self.app.prompt(session, "inspect home instruction scopes").close()
         self.app.idle(session)
         self.assertEqual(
-            self.provider.requests[-1]["request"]["instructions"].count(
+            system_prompt(self.provider.requests[-1]["request"]).count(
                 "HOME_INSTRUCTION"
             ),
             1,

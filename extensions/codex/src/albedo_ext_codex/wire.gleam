@@ -217,31 +217,15 @@ fn responses_fields(
   session: String,
   request: types.Request,
 ) -> Result(List(#(String, json.Json)), types.Error) {
-  // Encode the real history once, after inserting the developer context. It
-  // follows shared instructions so the common prompt keeps its cache prefix.
-  let #(instructions, developer) = case types.split_instructions(request) {
-    Some(#(shared, context)) -> #(
-      Some(shared),
-      Some(string.trim_start(context)),
-    )
-    None -> #(request.instructions, None)
-  }
+  // The shared encoder opens the input with the whole system prompt as one
+  // developer message, so the start every session shares is still a common
+  // prefix, and sends no `instructions`. Tools are checked here and encoded
+  // in this endpoint's shape by `encode`.
   use _ <- result.try(shared.validate(request))
   use fields <- result.try(shared.fields(
     types.Responses,
-    types.Request(..request, input: [], tools: [], instructions:),
+    types.Request(..request, tools: []),
   ))
-  use inputs <- result.try(shared.inputs(types.Responses, request.input))
-  let inputs = case developer {
-    None -> inputs
-    Some(context) -> [
-      json.object([
-        #("role", json.string("developer")),
-        #("content", json.string(context)),
-      ]),
-      ..inputs
-    ]
-  }
   let fields =
     fields
     |> list.filter(fn(field) {
@@ -258,7 +242,6 @@ fn responses_fields(
         field.0,
       )
     })
-    |> list.key_set("input", json.preprocessed_array(inputs))
   let options = request.options
   let text = case options.format {
     None -> [#("verbosity", json.string("low"))]

@@ -674,6 +674,25 @@ resource.setrlimit(resource.RLIMIT_NOFILE, (int(sys.argv[1]), int(sys.argv[2])))
 os.execv(sys.argv[3], sys.argv[3:])"""
 
 
+def system_prompt(request):
+    """The system prompt a recorded provider request carries: the developer
+    message that opens a Responses input, or the system message that opens
+    Chat Completions messages. Empty when the request has none."""
+    items = request.get("input", request.get("messages", []))
+    first = items[0] if items else {}
+    if isinstance(first, dict) and first.get("role") in ("developer", "system"):
+        content = first.get("content", "")
+        return content if isinstance(content, str) else ""
+    return ""
+
+
+def conversation(request):
+    """A recorded provider request's conversation items, after the system
+    prompt that opens them."""
+    items = request.get("input", request.get("messages", []))
+    return items[1:] if system_prompt(request) else items
+
+
 def latest_user(request):
     """Return the last user's content without its leading UTC timestamp."""
     messages = request.get("messages", request.get("input", []))
@@ -707,7 +726,7 @@ def mcp_operations(request):
         re.S,
     )
     blocks = {}
-    texts = [request.get("instructions", "")]
+    texts = [system_prompt(request)]
     texts += strings(request.get("input", request.get("messages", [])))
     for value in texts:
         for match in found.finditer(value):

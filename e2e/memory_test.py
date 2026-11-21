@@ -8,7 +8,7 @@ import json
 import re
 import unittest
 
-from harness import Albedo, Provider, python, strip_timestamp, text
+from harness import Albedo, Provider, python, strip_timestamp, text, system_prompt
 
 
 class MemoryTests(unittest.TestCase):
@@ -59,8 +59,8 @@ class MemoryTests(unittest.TestCase):
             app.prompt(second, "what do we know?").close()
             app.idle(second)
             sent = provider.requests[-1]["request"]
-            self.assertIn("memory.search", sent["instructions"])
-            self.assertNotIn("VioletStore", sent["instructions"])
+            self.assertIn("memory.search", system_prompt(sent))
+            self.assertNotIn("VioletStore", system_prompt(sent))
             # The notes open the conversation in the model's own voice, after
             # the system prompt and the workspace context.
             turns = [(item.get("role"), item.get("content")) for item in sent["input"]]

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from harness import Albedo, Provider, Reply, exclusive, text
+from harness import Albedo, Provider, Reply, exclusive, text, system_prompt
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 SCHEMA = {
@@ -111,7 +111,7 @@ class McpDisclosureTests(unittest.TestCase):
     def index(self, request):
         """The context's JSON line for each server."""
         entries = {}
-        for line in request["instructions"].splitlines():
+        for line in system_prompt(request).splitlines():
             if line.startswith("{"):
                 entry = json.loads(line)
                 entries[entry["server"]] = entry
@@ -134,7 +134,7 @@ class McpDisclosureTests(unittest.TestCase):
         self.assertIn("find_page", index["big"]["operations"])
         self.assertEqual(index["big"]["description"], "A large workspace of pages.")
         self.assertNotIn("tools", index["small"])
-        self.assertIn("await mcp.search(", requests[0]["instructions"])
+        self.assertIn("await mcp.search(", system_prompt(requests[0]))
         output = next(
             item["output"]
             for item in requests[1]["input"]

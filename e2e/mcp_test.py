@@ -24,6 +24,8 @@ from harness import (
     Reply,
     text,
     wait_until,
+    system_prompt,
+    conversation,
 )
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
@@ -263,8 +265,8 @@ class McpTests(unittest.TestCase):
         self.assertTrue(self.mcp()["effective_enabled"])
         requests = self.turn("use the mcp server")
         self.assertEqual(len(requests), 2)
-        context = requests[0]["instructions"]
-        self.assertNotIn("<extension-context", json.dumps(requests[0]["input"]))
+        context = system_prompt(requests[0])
+        self.assertNotIn("<extension-context", json.dumps(conversation(requests[0])))
         self.assertIn('name="mcp"', context)
         self.assertIn("echo", context)
         self.assertEqual(self.tools(requests), ["fake/echo"])

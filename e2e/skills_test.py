@@ -7,7 +7,16 @@ from pathlib import Path
 import shutil
 import unittest
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    wait_until,
+    system_prompt,
+)
 from fake_provider import title_input
 
 
@@ -78,7 +87,7 @@ class SkillSymlinkTests(unittest.TestCase):
             "licence = await skills.read('imagegen', resource='LICENSE.txt')\n"
             "assert 'Apache License' in licence.content"
         )
-        self.assertIn("imagegen", request["instructions"])
+        self.assertIn("imagegen", system_prompt(request))
 
     def test_external_directory_links_discover_activate_and_read_resources(self):
         for name, relative in [("absolute", False), ("relative", True)]:
@@ -118,7 +127,7 @@ class SkillSymlinkTests(unittest.TestCase):
         )
         for name in ("absolute", "relative"):
             self.assertIn(
-                str(self.installed / name / "SKILL.md"), request["instructions"]
+                str(self.installed / name / "SKILL.md"), system_prompt(request)
             )
 
     def test_a_skill_without_a_name_takes_its_directory_name(self):

@@ -2,40 +2,55 @@
 //// Direct inputs cover invalid metadata that daemon admission rejects first.
 
 import albedo_ext_codex/wire as codex_wire
+import albedo_ext_github_copilot/wire as copilot_wire
 import albedo_ext_mistral/wire as mistral_wire
 import albedo_openai/opencode as gateway
 
 import albedo_model as types
 import albedo_openai as openai
 import albedo_openai/request
+import albedo_property
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/string_tree
+import qcheck.{type Generator}
 
 fn body(protocol: types.Protocol, request: types.Request) -> String {
   let assert Ok(body) = request.encode(protocol, request)
   string_tree.to_string(body)
 }
 
-/// Codex caches by prefix in the order instructions, tools, input: only the
-/// start every session shares stays in its instructions, and the workspace's
-/// context opens the input as a developer message, so sessions share
-/// instructions and tools. Other Responses servers get the instructions whole.
-pub fn codex_moves_workspace_context_after_the_tools_test() -> Nil {
+/// The system prompt reaches a Responses endpoint as a developer message
+/// opening the input, never as `instructions`: GPT-6.2 and later place
+/// `instructions` after the input, so the prompt would fall outside every
+/// cached prefix and be billed in full each turn (#310). The defects:
+/// `instructions` sent; the prompt changed, split at the start sessions share,
+/// or placed after the history; an empty prompt sent as an empty message; and
+/// the history changed. Codex shapes its own fields, and the Copilot and
+/// OpenCode encoders filter the shared ones, so each is checked.
+pub fn a_responses_system_prompt_opens_the_input_test() -> Nil {
+  use #(prompt, shared, history) <- albedo_property.run(200, prompt_case())
   let request =
     types.Request(
-      ..openai.request("model", [types.User("hi")]),
-      instructions: Some(
-        "base prompt é\n\n<extension-context>x</extension-context>",
-      ),
-      options: types.Options(..types.defaults, shared_instructions: 14),
+      ..openai.request("model", list.map(history, types.User)),
+      instructions: prompt,
+      options: types.Options(..types.defaults, shared_instructions: shared),
     )
+  let users = list.map(history, fn(text) { #("user", text) })
+  let expected = case prompt {
+    None | Some("") -> users
+    Some(text) -> [#("developer", text), ..users]
+  }
   let shape = {
-    use instructions <- decode.field("instructions", decode.string)
+    use instructions <- decode.optional_field(
+      "instructions",
+      None,
+      decode.map(decode.string, Some),
+    )
     use input <- decode.field(
       "input",
       decode.list({
@@ -46,29 +61,64 @@ pub fn codex_moves_workspace_context_after_the_tools_test() -> Nil {
     )
     decode.success(#(instructions, input))
   }
-  let assert Ok(encoded) =
-    codex_wire.encode("session", types.Responses, request)
-  let assert Ok(#(
-    "base prompt é",
+  list.each(
     [
-      #("developer", "<extension-context>x</extension-context>"),
-      #("user", "hi"),
+      #("openai", request.encode(types.Responses, _)),
+      #("codex", codex_wire.encode("session", types.Responses, _)),
+      #("copilot", copilot_wire.encode_openai(types.Responses, _)),
+      #("opencode", gateway.encode_openai(types.Responses, _)),
     ],
-  )) = json.parse(string_tree.to_string(encoded), shape)
-  let assert Ok(#(whole, [#("user", "hi")])) =
-    json.parse(body(types.Responses, request), shape)
-  assert whole == "base prompt é\n\n<extension-context>x</extension-context>"
+    fn(encoder) {
+      let assert Ok(encoded) = encoder.1(request)
+      let assert Ok(#(instructions, input)) =
+        json.parse(string_tree.to_string(encoded), shape)
+      assert instructions == None as encoder.0
+      assert input == expected as encoder.0
+    },
+  )
   // Chat Completions keeps the whole system prompt in its first message.
-  let assert Ok([first, ..]) =
-    json.parse(
-      body(types.ChatCompletions, request),
-      decode.field(
-        "messages",
-        decode.list(decode.field("content", decode.string, decode.success)),
-        decode.success,
+  case prompt {
+    Some(text) if text != "" -> {
+      let assert Ok([first, ..]) =
+        json.parse(
+          body(types.ChatCompletions, request),
+          decode.field(
+            "messages",
+            decode.list({
+              use role <- decode.field("role", decode.string)
+              use content <- decode.field("content", decode.string)
+              decode.success(#(role, content))
+            }),
+            decode.success,
+          ),
+        )
+      assert first == #("system", text)
+    }
+    _ -> Nil
+  }
+}
+
+/// A prompt, how many of its leading bytes every session shares (past its
+/// end too), and a history of user turns.
+fn prompt_case() -> Generator(#(Option(String), Int, List(String))) {
+  let prompt =
+    qcheck.from_weighted_generators(#(1, qcheck.return(None)), [
+      #(1, qcheck.return(Some(""))),
+      #(
+        2,
+        qcheck.return(Some(
+          "base prompt é\n\n<extension-context>x</extension-context>",
+        )),
       ),
-    )
-  assert first == "base prompt é\n\n<extension-context>x</extension-context>"
+      #(3, qcheck.map(qcheck.non_empty_string(), Some)),
+    ])
+  use prompt <- qcheck.bind(prompt)
+  use shared <- qcheck.bind(qcheck.bounded_int(0, 60))
+  use history <- qcheck.map(qcheck.generic_list(
+    qcheck.non_empty_string(),
+    qcheck.bounded_int(0, 3),
+  ))
+  #(prompt, shared, history)
 }
 
 pub fn service_tier_is_encoded_only_when_explicit_for_supported_policies_test() -> Nil {

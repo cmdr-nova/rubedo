@@ -24,6 +24,7 @@ from harness import (
     operation_id,
     python,
     text,
+    system_prompt,
 )
 
 
@@ -697,7 +698,7 @@ class TextOnlyModelTest(unittest.TestCase):
                 sent = json.dumps(entry["request"])
                 self.assertEqual(widths(entry["request"]), [], sent[:2000])
                 self.assertIn(
-                    "This model reads text only", entry["request"]["instructions"]
+                    "This model reads text only", system_prompt(entry["request"])
                 )
             last = provider.requests[-1]["request"]
             # The user's image is a note; show_image refused at the call, so

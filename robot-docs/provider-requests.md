@@ -129,6 +129,30 @@ decides whether a request's last input carries one, for the encoders and for
 their `cache_marks` alike, so the marks the ledger records are the ones the body
 sends.
 
+## Responses system prompt
+
+A Responses request carries the system prompt as a `developer` message at the
+start of `input`, and sends no top-level `instructions`. GPT-6.2 and later
+models place `instructions` after the input. A prompt sent there moves on every
+turn, falls outside the cached prefix, and is billed in full on each request.
+The leading message keeps it in the prefix. An empty prompt sends no message.
+
+The [request encoder](../packages/albedo_openai/src/albedo_openai/request.gleam)
+does this for every route built on it, including GitHub Copilot and OpenCode Go.
+The [Codex wire](../extensions/codex/src/albedo_ext_codex/wire.gleam) sends the
+whole prompt as that one message. The start every session shares
+(`shared_instructions`) is then a common prefix of its text, so the prompt needs
+no split. Chat Completions keeps the prompt in its leading `system` message. Do
+not move the prompt back into `instructions` for caching. Use `instructions`
+only for guidance that applies to one request.
+
+Two paths still send `instructions`. The
+[count body](../packages/albedo_openai/src/albedo_openai/count.gleam) does,
+because counting caches nothing, and Mistral's count endpoint shares that body.
+Perplexity's
+[Agent API wire](../extensions/perplexity/src/albedo_ext_perplexity/wire.gleam)
+also uses its own `instructions` field.
+
 ## Tool call replay
 
 A provider can stream tool-call arguments that are broken JSON or not a JSON

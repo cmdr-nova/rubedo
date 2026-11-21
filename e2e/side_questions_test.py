@@ -19,6 +19,7 @@ from harness import (
     operation_id,
     text,
     wait_until,
+    conversation,
 )
 
 
@@ -117,6 +118,6 @@ class SideQuestionTests(unittest.TestCase):
         )
         self.app.prompt(target, "follow up in continuation").close()
         self.app.idle(target)
-        followup = json.dumps(self.provider.requests[-1]["request"]["input"])
+        followup = json.dumps(conversation(self.provider.requests[-1]["request"]))
         self.assertIn("side question", followup)
         self.assertIn("side answer", followup)

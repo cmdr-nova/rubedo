@@ -18,6 +18,7 @@ from harness import (
     python,
     text,
     wait_until,
+    system_prompt,
 )
 
 
@@ -56,9 +57,7 @@ class ReleaseRequestTests(unittest.TestCase):
             )
             last_before, first_after = requests[before - 1], requests[before]
             self.assertEqual(first_after["tools"], last_before["tools"])
-            self.assertEqual(
-                first_after.get("instructions"), last_before.get("instructions")
-            )
+            self.assertEqual(system_prompt(first_after), system_prompt(last_before))
             prefix = last_before["input"]
             self.assertEqual(
                 json.dumps(first_after["input"][: len(prefix)], sort_keys=True),

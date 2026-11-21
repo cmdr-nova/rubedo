@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, latest_user, python, text
+from harness import Albedo, Provider, Reply, latest_user, python, text, conversation
 
 
 class LcmPreparationTests(unittest.TestCase):
@@ -87,7 +87,7 @@ class LcmPreparationTests(unittest.TestCase):
             )
 
         def reply(request):
-            if "<newly-evicted-history>" in json.dumps(request["input"]):
+            if "<newly-evicted-history>" in json.dumps(conversation(request)):
                 return text("folded with its reasoning")
             return thinking_reply("answer")
 
@@ -103,7 +103,8 @@ class LcmPreparationTests(unittest.TestCase):
             summarizer = next(
                 entry["request"]
                 for entry in provider.requests
-                if "<newly-evicted-history>" in json.dumps(entry["request"]["input"])
+                if "<newly-evicted-history>"
+                in json.dumps(conversation(entry["request"]))
             )
             sent = summarizer["input"]
             self.assertTrue(

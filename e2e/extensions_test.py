@@ -23,6 +23,8 @@ from harness import (
     Provider,
     python,
     text,
+    system_prompt,
+    conversation,
 )
 
 
@@ -234,7 +236,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(
             warnings, ["Warning: .agents/big.md exceeds 1 MiB and was not loaded"]
         )
-        prompt = request["instructions"]
+        prompt = system_prompt(request)
         self.assertTrue(prompt.startswith("CUSTOM_BASE_ONLY\n"))
         self.assertNotIn("You are a coding agent operating inside albedo", prompt)
         self.assertLess(
@@ -247,26 +249,26 @@ class ExtensionTests(unittest.TestCase):
         self.assertLess(
             prompt.index("CUSTOM_APPEND_ONLY"), prompt.index("PROJECT_CONVENTION_ONLY")
         )
-        self.assertNotIn("CUSTOM_APPEND_ONLY", json.dumps(request["input"]))
+        self.assertNotIn("CUSTOM_APPEND_ONLY", json.dumps(conversation(request)))
         (self.app.workspace / "SYSTEM.md").write_text("NEW_BASE_ONLY")
         (self.app.workspace / "APPEND_SYSTEM.md").write_text("NEW_APPEND_ONLY")
         self.reload()
         (pinned,) = self.turn("after system file reload")
-        self.assertEqual(pinned["instructions"], prompt)
-        self.assertIn("NEW_BASE_ONLY", json.dumps(pinned["input"]))
-        self.assertIn("NEW_APPEND_ONLY", json.dumps(pinned["input"]))
+        self.assertEqual(system_prompt(pinned), prompt)
+        self.assertIn("NEW_BASE_ONLY", json.dumps(conversation(pinned)))
+        self.assertIn("NEW_APPEND_ONLY", json.dumps(conversation(pinned)))
         self.compact()
         (current,) = self.turn("after prompt compaction")
-        self.assertTrue(current["instructions"].startswith("NEW_BASE_ONLY\n"))
-        self.assertIn("NEW_APPEND_ONLY", current["instructions"])
-        self.assertNotIn("CUSTOM_APPEND_ONLY", current["instructions"])
+        self.assertTrue(system_prompt(current).startswith("NEW_BASE_ONLY\n"))
+        self.assertIn("NEW_APPEND_ONLY", system_prompt(current))
+        self.assertNotIn("CUSTOM_APPEND_ONLY", system_prompt(current))
 
     def test_catalog_is_lazy_and_activation_submits_one_turn(self):
         initial = self.catalog()
         self.assertFalse(self.provider.requests)
         self.assertIsNone(self.get(f"/sessions/{self.sid}/context")["snapshot_id"])
         (request,) = self.turn("first turn")
-        context = request["instructions"]
+        context = system_prompt(request)
         # With no SYSTEM.md the base prompt is albedo's own.
         self.assertTrue(
             context.startswith("You are a coding agent operating inside albedo")
@@ -294,7 +296,7 @@ class ExtensionTests(unittest.TestCase):
         )
         self.app.idle(self.sid)
         self.assertEqual(len(self.provider.requests), before + 1)
-        activation = json.dumps(self.provider.requests[-1]["request"]["input"])
+        activation = json.dumps(conversation(self.provider.requests[-1]["request"]))
         for marker in ("BODY_MUST_NOT_AUTOLOAD", "one  two", str(self.skill.resolve())):
             self.assertIn(marker, activation)
         self.assertEqual(self.commands(), catalog)
@@ -437,7 +439,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertFalse(shipped["eligible"])
         self.assertEqual(shipped["shadowed_by"], selected["id"])
         (request,) = self.turn("after override")
-        self.assertNotIn("duplicate skill", json.dumps(request["input"]))
+        self.assertNotIn("duplicate skill", json.dumps(conversation(request)))
 
     # exclusive: crashes and restarts the daemon
     @exclusive
@@ -551,7 +553,7 @@ class ExtensionTests(unittest.TestCase):
         def runs_python(session):
             first, second = self.turn("hot probe before reload", session, expected=2)
             self.assertEqual([tool["name"] for tool in first["tools"]], ["python"])
-            self.assertIn("python is your only tool", first["instructions"])
+            self.assertIn("python is your only tool", system_prompt(first))
             self.assertIn("BEFORE_RELOAD_OK", self.output(second))
             snapshot = self.get(f"/sessions/{session}?tail=0")
             self.assertNotIn("python", snapshot["selection"]["effective"]["extensions"])
@@ -590,7 +592,7 @@ class ExtensionTests(unittest.TestCase):
             self.activate("/demo", arguments="must not run")
         pid = self.app.connection["pid"]
         (request,) = self.turn("extension disabled")
-        self.assertIn("Context removed: skills", json.dumps(request["input"]))
+        self.assertIn("Context removed: skills", json.dumps(conversation(request)))
         self.assertEqual(
             json.loads((self.app.home / "daemon.json").read_text())["pid"], pid
         )
@@ -633,7 +635,7 @@ class ExtensionTests(unittest.TestCase):
         )
         self.assertEqual(refreshed["description"], "refreshed catalog description")
         (request,) = self.turn("extension reloaded")
-        self.assertNotIn("BODY_MUST_NOT_AUTOLOAD", request["instructions"])
+        self.assertNotIn("BODY_MUST_NOT_AUTOLOAD", system_prompt(request))
 
     # exclusive: restarts the daemon
     @exclusive
@@ -661,9 +663,9 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(refused_reload["session"]["state"], "failed")
         self.assertIsNotNone(refused_reload["session"]["failure"])
         (request,) = self.turn("lcm preflight")
-        self.assertIn("await lcm.grep(", request["instructions"])
+        self.assertIn("await lcm.grep(", system_prompt(request))
         requests = self.turn("lcm tool probe", expected=2)
-        self.assertIn("LCM summary node #", json.dumps(requests[0]["input"]))
+        self.assertIn("LCM summary node #", json.dumps(conversation(requests[0])))
         self.assertIn("source_count", self.output(requests[-1]))
         self.assertIn("first turn", self.output(requests[-1]))
         self.change({"selection": {"extensions": {"coding-lcm": True}}})
@@ -682,7 +684,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertTrue(self.extensions()["rolling"])
         self.assertFalse(self.extensions()["coding-lcm"])
         (request,) = self.turn("folded under rolling")
-        self.assertIn("LCM summary node #", json.dumps(request["input"]))
+        self.assertIn("LCM summary node #", json.dumps(conversation(request)))
         requests = self.turn("fold list probe", expected=2)
         listed = json.loads(cell_output(self.output(requests[-1])))
         self.assertGreater(listed["total"], 0)
@@ -694,7 +696,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertTrue(self.extensions()["rolling"])
         self.assertFalse(self.extensions()["coding-lcm"])
         (request,) = self.turn("folded after restart")
-        self.assertIn("LCM summary node #", json.dumps(request["input"]))
+        self.assertIn("LCM summary node #", json.dumps(conversation(request)))
 
     def test_rest_extension_edits_compare_the_displayed_resource_at_commit(self):
         """Concurrent clients cannot overwrite a newer edit or delete its row."""

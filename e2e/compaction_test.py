@@ -17,6 +17,7 @@ from harness import (
     operation_id,
     python,
     text,
+    conversation,
 )
 from harness import wait_until
 
@@ -195,7 +196,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 app.idle(old)
                 self.assertIn(
                     "older conversation summary",
-                    json.dumps(provider.requests[-1]["request"]["input"]),
+                    json.dumps(conversation(provider.requests[-1]["request"])),
                 )
 
                 recent = app.session()
@@ -271,7 +272,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 # The session still opens and answers after its images went.
                 app.prompt(sid, "after expiry").close()
                 app.idle(sid)
-                inputs = provider.requests[-1]["request"]["input"]
+                inputs = conversation(provider.requests[-1]["request"])
                 output = next(
                     item
                     for item in inputs
@@ -367,7 +368,7 @@ class ImageToolOutputTest(unittest.TestCase):
                 )
                 self.assertIn(
                     "older conversation summary",
-                    json.dumps(provider.requests[-1]["request"]["input"]),
+                    json.dumps(conversation(provider.requests[-1]["request"])),
                 )
         finally:
             provider.close()
@@ -381,7 +382,7 @@ class ContextOverflowTest(unittest.TestCase):
                 return text("older conversation summary")
             if user != "now the long one":
                 return text("noted")
-            if "older conversation summary" in json.dumps(request["input"]):
+            if "older conversation summary" in json.dumps(conversation(request)):
                 return text("fits now")
             return Reply(
                 "error",

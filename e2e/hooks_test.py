@@ -7,7 +7,15 @@ import subprocess
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    conversation,
+)
 
 
 def running(pid):
@@ -76,15 +84,15 @@ class HooksTests(unittest.TestCase):
         ]
         requests = self.turn()
         self.assertFalse((self.app.workspace / "effect").exists())
-        self.assertIn("blocked by a hook", json.dumps(requests[1]["input"]))
-        self.assertIn("POST_CONTEXT", json.dumps(requests[2]["input"]))
+        self.assertIn("blocked by a hook", json.dumps(conversation(requests[1])))
+        self.assertIn("POST_CONTEXT", json.dumps(conversation(requests[2])))
 
     def test_prompt_context_payload_and_block(self):
         self.configure(
             ("UserPromptSubmit", "", "cat > prompt-input; echo PROMPT_CONTEXT", 5)
         )
         requests = self.turn("actual prompt")
-        self.assertIn("PROMPT_CONTEXT", json.dumps(requests[0]["input"]))
+        self.assertIn("PROMPT_CONTEXT", json.dumps(conversation(requests[0])))
         payload = json.loads((self.app.workspace / "prompt-input").read_text())
         self.assertEqual(payload["prompt"], "actual prompt")
         self.assertEqual(payload["session_id"], self.sid)
@@ -116,7 +124,7 @@ class HooksTests(unittest.TestCase):
         )
         requests = self.turn()
         self.assertEqual(len(requests), 2)
-        self.assertIn("CONTINUE", json.dumps(requests[1]["input"]))
+        self.assertIn("CONTINUE", json.dumps(conversation(requests[1])))
         firings = (self.app.workspace / "stop-inputs").read_text().splitlines()
         active = [json.loads(line)["stop_hook_active"] for line in firings if line]
         self.assertEqual(active, [False, True])
@@ -153,7 +161,7 @@ class HooksTests(unittest.TestCase):
         self.assertFalse((self.app.workspace / "forbidden").exists())
         self.assertFalse((self.app.workspace / "original").exists())
         self.assertEqual((self.app.workspace / "rewritten").read_text(), "safe")
-        result = json.dumps(requests[-1]["input"])
+        result = json.dumps(conversation(requests[-1]))
         self.assertIn("REFUSED", result)
         self.assertIn("POST_BASH", result)
 
@@ -176,7 +184,9 @@ class HooksTests(unittest.TestCase):
             text("done"),
         ]
         requests = self.turn()
-        self.assertTrue(any("POST_MAIL" in json.dumps(r["input"]) for r in requests))
+        self.assertTrue(
+            any("POST_MAIL" in json.dumps(conversation(r)) for r in requests)
+        )
         deadline = time.monotonic() + 20
         while "REWRITTEN" not in json.dumps(self.app.history(other)):
             self.assertLess(

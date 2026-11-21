@@ -19,6 +19,8 @@ from harness import (
     python,
     text,
     wait_until,
+    system_prompt,
+    conversation,
 )
 
 FORM = "It is time to form a new memory"
@@ -106,7 +108,7 @@ class Scenario(unittest.TestCase):
         self.code = None
 
         def reply(request):
-            instructions = request.get("instructions", "")
+            instructions = system_prompt(request)
             if FORM in last_user(request):
                 self.formed += 1
                 return text(f"MEMORY-{self.formed}: what i lived{self.memory}")
@@ -172,9 +174,9 @@ class Scenario(unittest.TestCase):
     def merged(self):
         """The memory ids each merge request joined, in request order."""
         return [
-            tuple(re.findall(r"[Mm]emory #(\d+)", json.dumps(r["input"])))
+            tuple(re.findall(r"[Mm]emory #(\d+)", json.dumps(conversation(r))))
             for r in self.requests()
-            if MERGE in r.get("instructions", "")
+            if MERGE in system_prompt(r)
         ]
 
     def formations(self):
@@ -239,7 +241,7 @@ class PersistentAgentTests(Scenario):
             if FORM not in last_user(r) and r["input"] == formation["input"][:-1]
         )
         self.assertEqual(turn["tools"], formation["tools"])
-        self.assertEqual(turn["instructions"], formation["instructions"])
+        self.assertEqual(system_prompt(turn), system_prompt(formation))
         self.assertIn("the message at", last_user(formation))
         self.assertIn("first lorem ipsum", last_user(formation))
 
@@ -330,9 +332,7 @@ class PersistentAgentTests(Scenario):
             {"persistent-agent": {**SETTINGS, "memoryTokens": 2500}}
         )
         self.assertEqual(self.compact()["state"], "compacted")
-        self.assertTrue(
-            any(MERGE in r.get("instructions", "") for r in self.requests())
-        )
+        self.assertTrue(any(MERGE in system_prompt(r) for r in self.requests()))
         self.turn("after consolidating")
         sent = json.dumps(contents(self.requests()[-1]))
         self.assertIn("Consolidated memory #", sent)
@@ -342,9 +342,9 @@ class PersistentAgentTests(Scenario):
         def merge(request):
             # Write as much as the merge is asked for, against what it joins.
             share = re.findall(
-                r"about (half|a third|a quarter) as long", request["instructions"]
+                r"about (half|a third|a quarter) as long", system_prompt(request)
             )[0]
-            joined = len(json.dumps(request["input"]))
+            joined = len(json.dumps(conversation(request)))
             parts = {"half": 2, "a third": 3, "a quarter": 4}[share]
             return text("CONSOLIDATED " + "word " * (joined // parts // 5))
 
@@ -411,9 +411,7 @@ class PersistentAgentTests(Scenario):
             {"persistent-agent": {**SETTINGS, "memoryTokens": 2500}}
         )
         self.assertEqual(self.compact()["state"], "compacted")
-        self.assertTrue(
-            any(MERGE in r.get("instructions", "") for r in self.requests())
-        )
+        self.assertTrue(any(MERGE in system_prompt(r) for r in self.requests()))
         self.turn("after the cut merge")
         sent = json.dumps(contents(self.requests()[-1]))
         self.assertNotIn("CUT-OFF", sent)
@@ -436,7 +434,7 @@ class PersistentAgentTests(Scenario):
         self.merge_batches = []
 
         def merge(request):
-            sent = json.dumps(request["input"])
+            sent = json.dumps(conversation(request))
             batch = [node for node in self.frontier() if node[1] in sent]
             self.merge_batches.append(batch)
             size = sum(len(summary) for _, summary in batch) * retained // 100
@@ -673,7 +671,9 @@ class FoldInsideATurnTests(Scenario):
         self.select("persistent-agent")
         self.turn("first " + LONG)
         turn = [r for r in self.requests() if FORM not in last_user(r)]
-        self.assertIn("What do you remember from then?", json.dumps(turn[-1]["input"]))
+        self.assertIn(
+            "What do you remember from then?", json.dumps(conversation(turn[-1]))
+        )
         self.turn("second")
         sent = [r for r in self.requests() if FORM not in last_user(r)]
         before, after = turn[-1]["input"], sent[len(turn)]["input"]

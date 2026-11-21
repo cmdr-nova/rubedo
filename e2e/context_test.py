@@ -4,7 +4,17 @@ import json
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, operation_id, python, Reply, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    operation_id,
+    python,
+    Reply,
+    text,
+    system_prompt,
+    conversation,
+)
 
 
 SECRET = "credential-must-never-appear-in-inspector"
@@ -128,8 +138,8 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(compaction["trigger_tokens"], 160000)
         self.assertIn("fixture-cloud", compaction["source"])
         self.assertIn("models.dev catalog", compaction["source"])
-        self.assertIn("<extension-context", sent["instructions"])
-        self.assertNotIn("<extension-context", json.dumps(sent["input"]))
+        self.assertIn("<extension-context", system_prompt(sent))
+        self.assertNotIn("<extension-context", json.dumps(conversation(sent)))
         self.assertTrue(
             all(
                 section["preview"]["text"]
@@ -158,7 +168,7 @@ class ContextTest(unittest.TestCase):
                 all(part["snapshot_id"] == snapshot["snapshot_id"] for part in parts)
             )
             pages[section["id"]] = "".join(part["text"] for part in parts)
-        self.assertEqual(pages["instructions"], sent["instructions"])
+        self.assertEqual(pages["instructions"], system_prompt(sent))
         self.assertEqual(json.loads(pages["tools"]), sent["tools"])
         self.assertIn("inspect exact composition", pages["history"])
         self.assertNotIn(SECRET, json.dumps(pages))

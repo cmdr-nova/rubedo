@@ -9,7 +9,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, operation_id, text
+from harness import Albedo, Provider, operation_id, text, system_prompt
 
 from integration_support import IntegrationScenario, contents, script
 
@@ -136,7 +136,7 @@ class RewindTest(IntegrationScenario):
         summary = "summary of the original answer"
 
         def route(request):
-            if "keeping notes for yourself" in request.get("instructions", ""):
+            if "keeping notes for yourself" in system_prompt(request):
                 return text("fixture notes")
             if "<newly-evicted-history>" in self.sent(request):
                 return text(summary)

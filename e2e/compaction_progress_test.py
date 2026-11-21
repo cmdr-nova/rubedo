@@ -14,6 +14,7 @@ from harness import (
     latest_user,
     text,
     wait_until,
+    conversation,
 )
 from provider_events import responses_events
 
@@ -272,5 +273,5 @@ class CompactionProgressTests(unittest.TestCase):
         self.turn("request after failed compaction")
         self.assertIn(
             "old rolling summary",
-            json.dumps(self.provider.requests[-1]["request"]["input"]),
+            json.dumps(conversation(self.provider.requests[-1]["request"])),
         )

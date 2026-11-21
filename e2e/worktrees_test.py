@@ -13,7 +13,15 @@ import shutil
 import subprocess
 import unittest
 
-from harness import Albedo, Provider, fresh_prompt, operation_id, python, text
+from harness import (
+    Albedo,
+    Provider,
+    fresh_prompt,
+    operation_id,
+    python,
+    text,
+    system_prompt,
+)
 
 
 def run_git(cwd, *args):
@@ -26,7 +34,7 @@ def system_text(request):
         json.dumps(item.get("content", ""))
         for item in messages
         if item.get("role") in ("system", "developer")
-    ) + json.dumps(request.get("instructions", ""))
+    ) + json.dumps(system_prompt(request))
 
 
 class WorktreesTests(unittest.TestCase):

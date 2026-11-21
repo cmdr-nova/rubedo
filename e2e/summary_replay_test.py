@@ -14,7 +14,16 @@ itself is `cache_ttl.lifetime`'s."""
 import json
 import unittest
 
-from harness import Albedo, Provider, Reply, exclusive, python, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    exclusive,
+    python,
+    text,
+    system_prompt,
+    conversation,
+)
 
 LEAF = "Write the memory of one stretch of this conversation"
 NOTES = "Rewrite your compaction notes now"
@@ -40,7 +49,7 @@ def cache_table(seconds):
 
 
 def reply(request):
-    sent = json.dumps(request["input"])
+    sent = json.dumps(conversation(request))
     if LEAF in sent:
         return text("replayed leaf")
     if NOTES in sent:
@@ -77,7 +86,7 @@ class SummaryReplayTests(unittest.TestCase):
         session = self.converse(3600)
         turn = self.provider.requests[-1]["request"]
         calls = self.compact(session)
-        replayed = [call for call in calls if LEAF in json.dumps(call["input"])]
+        replayed = [call for call in calls if LEAF in json.dumps(conversation(call))]
         self.assertEqual(len(replayed), 1, calls)
         leaf = replayed[0]
         # Everything the last turn sent comes first, unchanged, so the
@@ -87,14 +96,16 @@ class SummaryReplayTests(unittest.TestCase):
         self.assertIn(LEAF, json.dumps(leaf["input"][-1]))
         self.assertEqual(leaf.get("tools"), turn.get("tools"))
         self.assertEqual(leaf.get("tool_choice"), turn.get("tool_choice"))
-        self.assertEqual(leaf.get("instructions"), turn.get("instructions"))
-        self.assertFalse(any(EVICTED in json.dumps(call["input"]) for call in calls))
-        notes = [call for call in calls if NOTES in json.dumps(call["input"])]
+        self.assertEqual(system_prompt(leaf), system_prompt(turn))
+        self.assertFalse(
+            any(EVICTED in json.dumps(conversation(call)) for call in calls)
+        )
+        notes = [call for call in calls if NOTES in json.dumps(conversation(call))]
         self.assertEqual(len(notes), 1, calls)
         self.assertEqual(notes[0]["input"][: len(turn["input"])], turn["input"])
         self.app.prompt(session, "after fold").close()
         self.app.idle(session)
-        shown = json.dumps(self.provider.requests[-1]["request"]["input"])
+        shown = json.dumps(conversation(self.provider.requests[-1]["request"]))
         self.assertIn("replayed leaf", shown)
         self.assertIn("replayed notes", shown)
 
@@ -117,7 +128,7 @@ BODY_LIMIT = 1_500_000
 
 
 def pictures(request):
-    return json.dumps(request["input"]).count("data:image/png")
+    return json.dumps(conversation(request)).count("data:image/png")
 
 
 @exclusive
@@ -126,7 +137,7 @@ class OverflowReplayTests(unittest.TestCase):
         refused = []
 
         def reply(request):
-            sent = json.dumps(request["input"])
+            sent = json.dumps(conversation(request))
             if len(sent) > BODY_LIMIT:
                 refused.append(request)
                 return Reply(
@@ -168,7 +179,7 @@ class OverflowReplayTests(unittest.TestCase):
             summaries = [
                 call["request"]
                 for call in provider.requests
-                if EVICTED in json.dumps(call["request"]["input"])
+                if EVICTED in json.dumps(conversation(call["request"]))
             ]
             self.assertTrue(summaries, "the refused request must be compacted")
             self.assertTrue(all(pictures(s) < 3 for s in summaries))
@@ -178,7 +189,7 @@ class OverflowReplayTests(unittest.TestCase):
                 if entry["kind"] == "assistant"
             ]
             self.assertIn("looked at it", json.dumps(answers[-1]))
-            sent = json.dumps(provider.requests[-1]["request"]["input"])
+            sent = json.dumps(conversation(provider.requests[-1]["request"]))
             self.assertIn("summary of the early screenshots", sent)
 
 

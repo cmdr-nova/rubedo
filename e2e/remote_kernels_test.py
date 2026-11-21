@@ -37,6 +37,7 @@ from harness import (
     operation_id,
     python,
     text,
+    system_prompt,
 )
 
 from image_limits_test import png
@@ -831,7 +832,7 @@ class RemoteKernelTests(unittest.TestCase):
 
         # A session opening with the host's probe fresh is told what is gone.
         self.cell(self.create(str(checkout))["id"], "1")
-        instructions = self.provider.requests[-1]["request"]["instructions"]
+        instructions = system_prompt(self.provider.requests[-1]["request"])
         self.assertIn(f"{missing} (its folder is gone)", instructions)
         self.assertNotIn(f"{present} (its folder is gone)", instructions)
 

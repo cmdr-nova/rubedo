@@ -13,7 +13,16 @@ import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, operation_id, python, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    operation_id,
+    python,
+    text,
+    wait_until,
+    conversation,
+)
 from image_limits_test import png
 
 
@@ -64,7 +73,8 @@ class QueueTests(unittest.TestCase):
 
     def said(self):
         return [
-            json.dumps(record["request"]["input"]) for record in self.provider.requests
+            json.dumps(conversation(record["request"]))
+            for record in self.provider.requests
         ]
 
     def test_waiting_inputs_are_listed_reordered_and_dropped(self):
@@ -120,7 +130,8 @@ class QueueTests(unittest.TestCase):
         self.app.idle(session)
         self.assertEqual(self.queue(session)["items"], [])
         said = [
-            json.dumps(record["request"]["input"]) for record in self.provider.requests
+            json.dumps(conversation(record["request"]))
+            for record in self.provider.requests
         ]
         later = next(request for request in said if "first waiting" in request)
         self.assertLess(later.index("last waiting"), later.index("first waiting"))

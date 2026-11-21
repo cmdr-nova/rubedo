@@ -15,7 +15,15 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, exclusive, python, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    python,
+    text,
+    system_prompt,
+    conversation,
+)
 
 
 class LinkTests(unittest.TestCase):
@@ -76,7 +84,7 @@ class LinkTests(unittest.TestCase):
         self.app.prompt(session, "hi").close()
         self.app.idle(session)
         request = self.provider.requests[-1]["request"]
-        return json.dumps(request["input"]), request["instructions"]
+        return json.dumps(conversation(request)), system_prompt(request)
 
     def select(self, session, extensions):
         route = f"/sessions/{session}/configuration"
@@ -134,11 +142,13 @@ class LinkTests(unittest.TestCase):
         self.assertIn(f"('profile the gate', '{server}')", read["output"])
         request = self.provider.requests[-1]["request"]
         self.assertIn(
-            "This workspace is linked with " + str(laptop), request["instructions"]
+            "This workspace is linked with " + str(laptop), system_prompt(request)
         )
         # Linked memory is part of the notes the conversation opens with.
-        self.assertIn("the cache key is the prefix hash", json.dumps(request["input"]))
-        self.assertNotIn("the cache key", request["instructions"])
+        self.assertIn(
+            "the cache key is the prefix hash", json.dumps(conversation(request))
+        )
+        self.assertNotIn("the cache key", system_prompt(request))
         # Writes stayed where they were made.
         self.assertEqual(
             self.memory_file(server).read_text(), "chernobog runs the gate\n"

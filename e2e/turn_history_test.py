@@ -10,7 +10,7 @@ import json
 import unittest
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, cell_output, python, text
+from harness import Albedo, Provider, cell_output, python, text, conversation
 
 
 class TurnHistoryTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class TurnHistoryTests(unittest.TestCase):
             app.prompt(session, "second-turn-9183").close()
             app.idle(session)
             self.assertEqual(len(requests), 2)
-            sent = json.dumps(requests[1]["input"])
+            sent = json.dumps(conversation(requests[1]))
             for marker in ("first-turn-7731", "queued-note-5520", "second-turn-9183"):
                 self.assertEqual(sent.count(marker), 1, (marker, sent))
             self.assertLess(

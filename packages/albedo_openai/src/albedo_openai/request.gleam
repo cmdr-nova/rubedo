@@ -33,14 +33,23 @@ pub fn fields(
     #("stream", json.bool(True)),
   ]
   let fields = case protocol {
+    // The system prompt opens the input as a developer message rather than
+    // riding in `instructions`, which GPT-6.2 and later place after the input:
+    // there every new turn moves it, so it is never part of a cached prefix
+    // and is billed in full on each request.
     Responses ->
       [
-        #("input", json.preprocessed_array(input)),
+        #(
+          "input",
+          json.preprocessed_array(case request.instructions {
+            None | Some("") -> input
+            Some(text) -> [message("developer", text), ..input]
+          }),
+        ),
         #("store", json.bool(False)),
         #("include", json.array(["reasoning.encrypted_content"], json.string)),
         ..fields
       ]
-      |> optional("instructions", request.instructions, json.string)
       |> optional("max_output_tokens", request.max_output_tokens, json.int)
     ChatCompletions -> {
       let messages = case request.instructions {

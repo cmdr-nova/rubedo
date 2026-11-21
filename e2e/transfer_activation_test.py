@@ -50,6 +50,7 @@ from harness import (
     python,
     text,
     wait_until,
+    conversation,
 )
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
@@ -526,7 +527,7 @@ class ActivationTests(unittest.TestCase):
         }
         sent = len(self.provider.requests)
         self.say(self.target, session, "after the move")
-        output = json.dumps(self.provider.requests[-1]["request"]["input"])
+        output = json.dumps(conversation(self.provider.requests[-1]["request"]))
         self.assertGreater(len(self.provider.requests), sent)
         self.assertIn("look at this", output)
         self.assertIn(NOTE, output)

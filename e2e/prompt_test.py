@@ -16,7 +16,15 @@ import sys
 import unittest
 from pathlib import Path
 
-from harness import Albedo, Provider, exclusive, mcp_operations, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    exclusive,
+    mcp_operations,
+    operation_id,
+    text,
+    system_prompt,
+)
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
@@ -65,7 +73,7 @@ class PromptTest(unittest.TestCase):
     def test_python_is_the_only_tool_and_the_text_says_so(self):
         request = self.request()
         self.assertEqual([tool["name"] for tool in request["tools"]], ["python"])
-        self.assertIn("python is your only tool", request["instructions"])
+        self.assertIn("python is your only tool", system_prompt(request))
 
     def test_a_strict_tool_requires_every_property_it_declares(self):
         for tool in self.request()["tools"]:

@@ -25,6 +25,7 @@ from harness import (
     python,
     text,
     wait_until,
+    conversation,
 )
 
 
@@ -153,7 +154,7 @@ class ShellCommandTests(unittest.TestCase):
         self.script = script
         self.app.prompt(self.session, "Read the rest of that command output.").close()
         self.app.idle(self.session)
-        sent = json.dumps(self.provider.requests[-1]["request"]["input"])
+        sent = json.dumps(conversation(self.provider.requests[-1]["request"]))
         self.assertIn("read-through-daemon", sent)
         self.assertEqual(len(self.provider.requests), 2)
 
@@ -237,7 +238,7 @@ class ShellCommandTests(unittest.TestCase):
         self.app.idle(branch)
         self.assertIn(
             "forked-shell-output",
-            json.dumps(self.provider.requests[-1]["request"]["input"]),
+            json.dumps(conversation(self.provider.requests[-1]["request"])),
         )
         with self.app.api(
             f"/sessions/{self.session}/rewind",
@@ -389,7 +390,7 @@ class ShellCommandTests(unittest.TestCase):
         self.app.prompt(self.session, "Read the recovered shell receipt.").close()
         self.app.idle(self.session)
         self.assertEqual(self.read(command_id)["delivery"], "delivered")
-        sent = json.dumps(self.provider.requests[-1]["request"]["input"])
+        sent = json.dumps(conversation(self.provider.requests[-1]["request"]))
         self.assertEqual(sent.count("restart-receipt-416"), 1)
         self.app.restart(crash=True)
         self.app.idle(self.session)
