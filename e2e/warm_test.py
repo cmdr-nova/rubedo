@@ -6,17 +6,22 @@ Catches: pings that rebuild the request instead of repeating the one the turn
 sent (which would compact or summarize), ping request rows that do not carry
 the turn's prefix identity, pings that commit or publish anything, warming
 that continues after the waking work finished, a session let go cold while
-its job runs on a remote host its kernel cannot list, warming kept up for a
-job that was started as a service, a parent let go cold while its child sits
-between turns on a build of its own, and a submit that cannot get through
+its job runs on a remote host its kernel cannot list or kept warm for a remote
+service, a call lost or rebuilt differently across a daemon restart, a warmer
+stopped by the idle and unload sweeps, and a submit that cannot get through
 while a ping holds the session. None of this is observable from the
 transcript alone; the provider and the request rows are the witnesses.
 
 When pings go out (the budget, the interval, stale and late ticks, a lost
 cache, compaction) is the warmer's own decision, checked without a daemon by
 the model in extensions/warm/test/albedo_ext_warm/warmer_model_test.gleam.
-Turning the extension off globally or for one session is composition
-selection, which composition's selection tests own.
+What counts as awaited work (listed jobs that are not services or cells,
+counted remote jobs, open children in a turn or on a job, beneath open
+children) is apps/albedo/test/albedo/session/awaited_test.gleam, and the call
+a restart rebuilds over generated tool histories is
+apps/albedo/test/albedo/session/last_call_restore_test.gleam. Turning the
+extension off globally or for one session is composition selection, which
+composition's selection tests own.
 """
 
 import json
@@ -58,7 +63,6 @@ CHILD_USAGE = {
 
 TASK = "hold the fort until released"
 JOB_PROMPT = "wait for the job"
-CHILD_JOB_TASK = "start the build and report back"
 
 
 # A local cache-table override matching the fixture host: a short refresh TTL,
@@ -100,8 +104,6 @@ RESTART_TTL = {
         }
     ],
 }
-# Past a restarted session's first ping, had there been one.
-RESTART_QUIET_SECONDS = 100
 TIME_SCALE = 5
 RESTART_TIME_SCALE = 10
 
@@ -161,10 +163,6 @@ class WarmTest(unittest.TestCase):
         if TASK in sent:
             self.gate.wait(timeout=90)
             return text("scout finished", usage=CHILD_USAGE)
-        if CHILD_JOB_TASK in sent:
-            if "function_call_output" not in sent:
-                return python(self.job_code)
-            return text("build started", usage=CHILD_USAGE)
         if JOB_PROMPT in sent and "function_call_output" not in sent:
             return python(self.job_code)
         return text("orchestrator reply", usage=PARENT_USAGE)
@@ -266,27 +264,6 @@ job.id"""
         self.app.prompt(parent, JOB_PROMPT).close()
         self.app.idle(parent)
         return parent, gate
-
-    def child_job(self):
-        """A parent woken by its scout's report that a build it started is
-        running, idle again with the scout idle between turns on that job."""
-        gate = self.job_gate(service=False)
-        parent = self.app.session(name="warm test")
-        child = self.spawn(parent, CHILD_JOB_TASK)
-        wait_for(lambda: self.requests("/parent/") or None)
-        self.app.idle(child)
-        self.app.idle(parent)
-        return parent, child, gate
-
-    def build_finished(self, gate):
-        """Release the scout's build and wait for its end to wake the scout."""
-        release(gate)
-        wait_for(
-            lambda: any(
-                "job finished" in json.dumps(request)
-                for request in self.requests("/child/")
-            )
-        )
 
     def turns(self, fragment):
         return [
@@ -450,12 +427,6 @@ job.id"""
         time.sleep(fast_seconds(QUIET_SECONDS))
         self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
 
-    def assert_a_service_is_not_warmed_for(self, remote):
-        parent, _ = self.job(service=True, remote=remote)
-        time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.requests("/parent/")), 2)
-        self.assertEqual([row["kind"] for row in self.rows(parent)], ["turn", "turn"])
-
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
     def test_a_running_job_keeps_the_cache_warm_until_it_finishes(self):
@@ -468,45 +439,19 @@ job.id"""
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
-    def test_a_service_job_does_not_keep_the_cache_warm(self):
-        self.assert_a_service_is_not_warmed_for(remote=False)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
     def test_a_remote_service_job_does_not_keep_the_cache_warm(self):
-        self.assert_a_service_is_not_warmed_for(remote=True)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings
-    @exclusive
-    def test_a_child_waiting_on_its_job_keeps_the_parent_warm(self):
-        parent, child, gate = self.child_job()
-        # Neither session is in a turn, yet the scout's build will wake it,
-        # and its report the parent.
-        pings = wait_for(lambda: self.pings(self.requests("/parent/")) or None)
-        turns = self.turns("/parent/")
-        self.assertEqual(pings[0], {**turns[-1], "max_output_tokens": PING_TOKENS})
-
-        # The build's end wakes the scout, and warming ends with the work that
-        # kept it up.
-        self.build_finished(gate)
-        self.app.idle(child)
-        self.app.idle(parent)
-        settled = len(self.pings(self.requests("/parent/")))
+        # The remote kernel counts the jobs its session awaits; a service is
+        # not one of them.
+        parent, _ = self.job(service=True, remote=True)
         time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
+        self.assertEqual(len(self.requests("/parent/")), 2)
+        self.assertEqual([row["kind"] for row in self.rows(parent)], ["turn", "turn"])
 
-    def restarted_pings(self, wait):
-        """The parent's pings after a restart while it idles on `wait`: a
-        job, a remote job, a service, a child, or a child idle on a job."""
+    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
+    @exclusive
+    def test_a_restart_keeps_warming_a_session_waiting_on_a_job(self):
         (self.app.home / "cache-ttl.json").write_text(json.dumps(RESTART_TTL))
-        if wait == "child":
-            parent, gate = self.swarm()
-        elif wait == "child job":
-            parent, _, gate = self.child_job()
-        else:
-            parent, gate = self.job(
-                service=wait == "service", remote=wait == "remote job"
-            )
+        parent, gate = self.job(service=False)
         turn = self.turns("/parent/")[-1]
         self.app.restart(
             prepare=lambda app: app.env.update(
@@ -514,21 +459,16 @@ job.id"""
             )
         )
         before = len(self.provider.requests)
-        return (
-            parent,
-            gate,
-            turn,
-            lambda: self.pings(
+
+        def pings():
+            return self.pings(
                 [
                     record["request"]
                     for record in self.provider.requests[before:]
                     if "/parent/" in record["path"]
                 ]
-            ),
-        )
+            )
 
-    def assert_a_restart_keeps_warming_for(self, wait):
-        parent, gate, turn, pings = self.restarted_pings(wait)
         # The warmer's call lived in memory only; the restarted session
         # rebuilds it from the transcript, exactly as the turn sent it.
         ping = wait_for(pings)[0]
@@ -549,17 +489,6 @@ job.id"""
             )
         )
         self.app.idle(parent)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
-    @exclusive
-    def test_a_restart_keeps_warming_a_session_waiting_on_a_job(self):
-        self.assert_a_restart_keeps_warming_for("job")
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
-    @exclusive
-    def test_a_restart_keeps_warming_a_session_waiting_on_a_remote_job(self):
-        # The reattached kernel's hello carries its remote jobs' count.
-        self.assert_a_restart_keeps_warming_for("remote job")
 
     # exclusive: shortens the daemon's idle and unload limits, restarts
     @exclusive
@@ -588,30 +517,3 @@ job.id"""
         self.gate.set()
         self.app.idle(child)
         self.app.idle(parent)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
-    @exclusive
-    def test_a_restart_keeps_warming_a_parent_waiting_on_its_child(self):
-        parent, child, turn, pings = self.restarted_pings("child")
-        # The restart resumes the scout mid-turn, and its parent with it.
-        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": PING_TOKENS})
-        self.gate.set()
-        self.app.idle(child)
-        self.app.idle(parent)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
-    @exclusive
-    def test_a_restart_keeps_warming_a_parent_whose_child_waits_on_a_job(self):
-        parent, gate, turn, pings = self.restarted_pings("child job")
-        # The scout's kernel comes back running its build, which brings back
-        # the parent waiting on its report.
-        self.assertEqual(wait_for(pings)[0], {**turn, "max_output_tokens": PING_TOKENS})
-        self.build_finished(gate)
-        self.app.idle(parent)
-
-    # exclusive: writes daemon-wide cache TTL and warmer settings, restarts
-    @exclusive
-    def test_a_restart_does_not_warm_a_session_with_only_a_service(self):
-        _, _, _, pings = self.restarted_pings("service")
-        time.sleep(RESTART_QUIET_SECONDS / RESTART_TIME_SCALE)
-        self.assertEqual(pings(), [])
