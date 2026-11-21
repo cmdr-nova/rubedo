@@ -67,7 +67,12 @@ func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistor
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	s, wire := testSession(t)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/events") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/acp-plan"):
+			// What the daemon answers for a session it holds no ACP marker for.
+			testwire.WriteProblem(w, http.StatusConflict, "not_acp_session", "this session was not created over ACP")
+			return
+		case !strings.HasSuffix(r.URL.Path, "/events"):
 			testwire.WriteProblem(w, http.StatusNotFound, "session_not_found", "no such session")
 			return
 		}
