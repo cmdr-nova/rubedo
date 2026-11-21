@@ -4,13 +4,20 @@
 import albedo/runtime
 import albedo/session/session_provider
 import albedo/storage/core_store
+import albedo/support/fresh_vm
+import albedo/support/scratch
+import albedo_env
 import albedo_ext_bedrock/extension as bedrock
 import albedo_ext_bedrock/reasoning
+import albedo_file
 import albedo_model as types
+import albedo_ports/subprocess
 import albedo_property
+import albedo_protect
 import albedo_sdk/extension as harness
 import albedo_sdk/key_environment
 import albedo_sdk/store
+import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -18,7 +25,84 @@ import gleam/string
 /// Its store writes can outlast eunit's default limit on a loaded CI disk.
 pub fn saved_profile_catalog_and_auth_preflight_test_() -> albedo_property.Timed {
   use <- albedo_property.within(30)
-  assert fixtures()
+  // The fixture sets the AWS profile and helper environment, so it runs in
+  // its own VM where parallel suites cannot read or overwrite it.
+  fresh_vm.run(
+    "'albedo@composition@bedrock_effort_catalog_test':isolated_fixtures()",
+    [],
+  )
+}
+
+/// Points the AWS environment at a saved profile whose credential process
+/// counts its calls and fails, then runs `verify`.
+pub fn isolated_fixtures() -> Nil {
+  let dir = scratch.directory("albedo-bedrock-effort-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(dir) })
+  let calls = albedo_file.join(dir, "calls")
+  list.each(
+    [
+      #("HOME", dir),
+      #("ALBEDO_HOME", dir),
+      #("AWS_PROFILE", "fixture"),
+      #("AWS_CONFIG_FILE", albedo_file.join(dir, "config")),
+      #("AWS_SHARED_CREDENTIALS_FILE", albedo_file.join(dir, "credentials")),
+      #("AWS_REGION", "us-east-1"),
+      #("AWS_DEFAULT_REGION", ""),
+      #("AWS_ACCESS_KEY_ID", ""),
+      #("AWS_SECRET_ACCESS_KEY", ""),
+      #("AWS_SESSION_TOKEN", ""),
+      #("AWS_BEARER_TOKEN_BEDROCK", ""),
+    ],
+    fn(entry) { albedo_env.set(entry.0, entry.1) },
+  )
+  let assert Ok(python) = subprocess.on_path("python3")
+  let helper =
+    scratch.write(
+      dir,
+      "helper.py",
+      "import pathlib,sys\npathlib.Path('"
+        <> calls
+        <> "').open('a').write('called\\n')\nsys.exit(7)\n",
+    )
+  let _ =
+    scratch.write(
+      dir,
+      "config",
+      "[profile fixture]\nregion = us-east-1\ncredential_process = \""
+        <> python
+        <> "\" \""
+        <> helper
+        <> "\"\n",
+    )
+  let _ = scratch.write(dir, "config.json", saved_profiles())
+  verify(dir, fn() {
+    case albedo_file.read(calls) {
+      Error(Nil) -> 0
+      Ok(bytes) -> {
+        let assert Ok(text) = bit_array.to_string(bytes)
+        list.length(string.split(text, "called\n")) - 1
+      }
+    }
+  })
+}
+
+fn saved_profiles() -> String {
+  let base =
+    "\"extension\":\"bedrock\",\"baseUrl\":\"https://bedrock-runtime.us-east-1.amazonaws.com\",\"model\":\"anthropic.claude-opus-4-6-v1\",\"protocol\":\"chat_completions\""
+  "{\"active\":\"converse\",\"providers\":{"
+  <> "\"converse\":{"
+  <> base
+  <> ",\"api\":\"converse\"},"
+  <> "\"messages\":{"
+  <> base
+  <> ",\"api\":\"messages\"},"
+  <> "\"legacy\":{"
+  <> base
+  <> "},"
+  <> "\"invalid\":{"
+  <> base
+  <> ",\"api\":\"typo\"},"
+  <> "\"other\":{\"extension\":\"openai\",\"model\":\"same\",\"protocol\":\"responses\",\"api\":\"converse\"}}}"
 }
 
 pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
@@ -212,6 +296,3 @@ fn request(model: String, effort: Option(types.Effort)) -> types.Request {
     types.Options(..types.defaults, effort: effort),
   )
 }
-
-@external(erlang, "albedo_bedrock_effort_catalog_test_support", "fixtures")
-fn fixtures() -> Bool

@@ -2,23 +2,19 @@
 //// scratch home, file modes, and the cache and header cases that need
 //// files or values a typed caller cannot make.
 
+import albedo/support/fresh_vm
 import albedo_ext_bedrock/profiles
 import albedo_ext_codex/catalog
 import albedo_ext_webhooks/ledger
 import albedo_file
 import albedo_file/info as file_info
-import albedo_ports/subprocess
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
 import gleam/string
-
-@external(erlang, "code", "get_path")
-fn code_path() -> List(Charlist)
 
 @external(erlang, "file", "make_symlink")
 fn make_symlink(existing: String, new: String) -> Dynamic
@@ -40,25 +36,9 @@ fn coerce(value: a) -> b
 /// Runs `stamp_zones_test.<function>` in a fresh VM under time zone
 /// `zone`: libc caches TZ, so each zone needs its own VM.
 pub fn zone(zone: String, function: String) -> Nil {
-  let assert Ok(erl) = subprocess.on_path("erl")
-  let path =
-    list.flat_map(code_path(), fn(dir) { ["-pa", charlist.to_string(dir)] })
-  let #(status, output) =
-    subprocess.run_with_environment(
-      erl,
-      list.flatten([
-        ["+S", "2", "-noshell"],
-        path,
-        [
-          "-eval",
-          "'albedo@composition@stamp_zones_test':" <> function <> "(), halt().",
-        ],
-      ]),
-      None,
-      Some(15_000),
-      [#("TZ", zone)],
-    )
-  assert status == 0 as { "calendar fixture failed: " <> output }
+  fresh_vm.run("'albedo@composition@stamp_zones_test':" <> function <> "()", [
+    #("TZ", zone),
+  ])
 }
 
 /// Runs `run` with a fresh directory, removed afterwards.

@@ -3,19 +3,35 @@
 
 import albedo/composition/selection
 import albedo/storage/core_store
+import albedo/support/fresh_vm
+import albedo/support/scratch
+import albedo_env
 import albedo_ext_rolling/extension as rolling_extension
 import albedo_ext_snapcompact/extension as snapcompact
+import albedo_process/lock
+import albedo_protect
 import albedo_sdk/settings
 import albedo_sdk/store
-import gleam/dict
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/process
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid}
 import gleam/json
 import gleam/list
 import gleeunit/should
 
 pub fn rejected_updates_leave_saved_bytes_untouched_test() -> Nil {
-  assert fixtures()
+  fresh_vm.run("'albedo@settings@settings_update_test':isolated()", [])
+}
+
+/// Runs `verify` with `ALBEDO_HOME` at a fresh directory. Only a disposable
+/// VM may change it.
+pub fn isolated() -> Nil {
+  let dir = scratch.directory("settings-update-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(dir) })
+  albedo_env.set("ALBEDO_HOME", dir)
+  verify()
 }
 
 fn section() -> settings.Section(Int) {
@@ -203,16 +219,134 @@ fn each_invalid(
   }
 }
 
-@external(erlang, "albedo_settings_update_test_support", "fixtures")
-fn fixtures() -> Bool
+fn write(document: String) -> Nil {
+  let _ = scratch.write(settings.home(), "extensions.json", document)
+  Nil
+}
 
-@external(erlang, "albedo_settings_update_test_support", "write")
-fn write(document: String) -> Nil
+fn read() -> String {
+  scratch.read(settings.home(), "extensions.json")
+}
 
-@external(erlang, "albedo_settings_update_test_support", "read")
-fn read() -> String
-
-@external(erlang, "albedo_settings_update_test_support", "concurrent")
+/// Holds the first update until the lock owner has queued the second
+/// writer, then checks that the second saw the first's write. Only this
+/// disposable VM traces the lock owner.
 fn concurrent(
   update: fn(fn(Int) -> Result(Int, String)) -> Result(Int, String),
-) -> Nil
+) -> Nil {
+  let entered = process.new_subject()
+  let first_done = process.new_subject()
+  let first =
+    process.spawn(fn() {
+      let result =
+        update(fn(count) {
+          let release = process.new_subject()
+          process.send(entered, release)
+          let assert Ok(Nil) = process.receive(release, 10_000)
+            as "the first update was not released"
+          Ok(count + 1)
+        })
+      process.send(first_done, result)
+    })
+  let assert Ok(release) = process.receive(entered, 10_000)
+    as "the first update did not enter"
+  let ready = process.new_subject()
+  let second_done = process.new_subject()
+  let second =
+    process.spawn(fn() {
+      let go = process.new_subject()
+      process.send(ready, go)
+      let Nil = process.receive_forever(go)
+      process.send(second_done, update(fn(count) { Ok(count + 1) }))
+    })
+  let assert Ok(go) = process.receive(ready, 10_000)
+  let assert Ok(lock) = named_pid(atom.create("albedo_process_lock"))
+  let loop = #(atom.create("albedo_process@lock"), atom.create("loop"), 1)
+  let _ = trace_pattern(loop, True, [Local])
+  let _ = trace(lock, True, [Call, Tracer(process.self())])
+  use <- albedo_protect.finally(after: fn() {
+    let _ = trace(lock, False, [Call])
+    let _ = trace_pattern(loop, False, [Local])
+    process.unlink(first)
+    process.unlink(second)
+    process.kill(first)
+    process.kill(second)
+  })
+  process.send(go, Nil)
+  await_queued(lock, second)
+  process.send(release, Nil)
+  assert process.receive(first_done, 10_000) == Ok(Ok(1))
+    as "the first update failed"
+  assert process.receive(second_done, 10_000) == Ok(Ok(2))
+    as "the second update lost the first's write"
+}
+
+/// Waits for the lock owner to loop with `writer` waiting on a held key.
+fn await_queued(lock: Pid, writer: Pid) -> Nil {
+  let owner = pid_dynamic(lock)
+  let locks =
+    process.new_selector()
+    |> process.select_record(atom.create("trace"), 3, fn(message) {
+      decode.run(message, {
+        use pid <- decode.field(1, decode.dynamic)
+        use args <- decode.subfield([3, 2], decode.list(decode.dynamic))
+        decode.success(#(pid, args))
+      })
+    })
+    |> process.selector_receive(10_000)
+  case locks {
+    Error(Nil) -> panic as "the second update never waited on the lock"
+    Ok(Ok(#(pid, [locks]))) if pid == owner -> {
+      let queued =
+        dict.values(as_locks(locks))
+        |> list.any(fn(held) {
+          list.any(held.waiting, fn(waiter) { waiter.pid == writer })
+        })
+      case queued {
+        True -> Nil
+        False -> await_queued(lock, writer)
+      }
+    }
+    Ok(_) -> await_queued(lock, writer)
+  }
+}
+
+type TraceFlag {
+  Call
+  Tracer(Pid)
+}
+
+type PatternFlag {
+  Local
+}
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern(
+  function: #(atom.Atom, atom.Atom, Int),
+  enable: Bool,
+  flags: List(PatternFlag),
+) -> Int
+
+@external(erlang, "erlang", "trace")
+fn trace(pid: Pid, enable: Bool, flags: List(TraceFlag)) -> Int
+
+/// The argument of `lock.loop`, which a trace message carries untyped.
+@external(erlang, "gleam@function", "identity")
+fn as_locks(locks: Dynamic) -> Dict(Dynamic, lock.Held)
+
+@external(erlang, "gleam@function", "identity")
+fn pid_dynamic(pid: Pid) -> Dynamic
+
+fn named_pid(name: atom.Atom) -> Result(Pid, Nil) {
+  let found = whereis(name)
+  case found == atom.to_dynamic(atom.create("undefined")) {
+    True -> Error(Nil)
+    False -> Ok(as_pid(found))
+  }
+}
+
+@external(erlang, "erlang", "whereis")
+fn whereis(name: atom.Atom) -> Dynamic
+
+@external(erlang, "gleam@function", "identity")
+fn as_pid(found: Dynamic) -> Pid
