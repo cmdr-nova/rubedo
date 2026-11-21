@@ -185,6 +185,14 @@ scrolls up, the chat uses that row's measured position to hold their place. When
 a chat remounts, it loads pages until it finds the saved row, mounts that row,
 and returns to the saved fraction of its height.
 
+[`VirtualList`](../web/src/lib/chat/virtual.svelte.ts) owns the room the undrawn
+rows take: padding above and below the drawn rows, and a margin above a row that
+follows a gap. It sets that room from the rows in the DOM before it measures
+them or the chat reads the reader's place. The markup must not compute it.
+Svelte can add and drop rows a flush before it updates the rows it keeps, and
+room computed there was a whole chat off when the place was read, which sent the
+reader to the end.
+
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
 composer while anything waits in the session's [inbox](inbox.md). It lists what
 waits, in the order the session will read it, and drops, reorders, or clears it

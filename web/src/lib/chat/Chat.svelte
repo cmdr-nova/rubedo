@@ -116,10 +116,7 @@
     type Picture,
   } from '../transcript.svelte';
   import { traceLink } from '../tracelink.svelte';
-  import {
-    defaultRangeExtractor,
-    type VirtualItem,
-  } from '@tanstack/virtual-core';
+  import { defaultRangeExtractor } from '@tanstack/virtual-core';
   import { VirtualList } from './virtual.svelte';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
@@ -608,14 +605,6 @@
   const drawn = $derived(
     rows.items.filter((item) => item.index < transcript.groups.length),
   );
-
-  /** Room above a drawn row for the rows before it that are not drawn. */
-  function skipped(items: VirtualItem[], at: number): number {
-    const previous = items[at - 1];
-    return previous
-      ? items[at].start - previous.end - listBox.gap
-      : items[at].start - listBox.margin;
-  }
 
   // A call picked in a trace whose row is not drawn: the row is brought in
   // and left to settle, then the pick is handed on to its steps, which open
@@ -1486,21 +1475,10 @@
         <p class="quiet">earlier messages load as you scroll up</p>
       {/if}
 
-      <div
-        class="rows"
-        bind:this={list}
-        style:padding-bottom="{drawn.length
-          ? rows.size - (drawn[drawn.length - 1].end - listBox.margin)
-          : 0}px"
-      >
-        {#each drawn as item, at (item.key)}
+      <div class="rows" bind:this={list}>
+        {#each drawn as item (item.key)}
           {@const group = transcript.groups[item.index]}
-          <div
-            class="row"
-            data-index={item.index}
-            data-key={item.key}
-            style:margin-top="{skipped(drawn, at)}px"
-          >
+          <div class="row" data-index={item.index} data-key={item.key}>
             {#if group.kind === 'user'}
               {@const unseen =
                 group.state === 'sending' || group.state === 'sent'}

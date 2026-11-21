@@ -27,8 +27,8 @@ type Options = Omit<
 /**
  * A TanStack virtualizer read through runes. `options` is read again
  * whenever what it reads changes, before the DOM updates, so rows added
- * above keep the place of the rows drawn before them; `items` and `size`
- * change with the scroll position and measured heights.
+ * above keep the place of the rows drawn before them; `items` changes
+ * with the scroll position and measured heights.
  */
 export class VirtualList {
   readonly virtualizer: Virtualizer<HTMLElement, HTMLElement>;
@@ -62,15 +62,18 @@ export class VirtualList {
     });
     $effect(() => this.virtualizer._didMount());
     // After the DOM updates: takes the scroll element, applies the scroll a
-    // change of rows held back for it and measures the rows drawn, all of
-    // them at once.
+    // change of rows held back for it, places the rows drawn and measures
+    // them, all of them at once. Measuring reads the layout, so the rows are
+    // placed first.
     $effect(() => {
       void this.#version;
       this.virtualizer._willUpdate();
       untrack(() => {
         const { list, onUpdate } = options();
-        for (const row of list?.children ?? [])
-          this.measure(row as HTMLElement);
+        if (list) {
+          this.#place(list);
+          for (const row of list.children) this.measure(row as HTMLElement);
+        }
         onUpdate();
       });
     });
@@ -79,11 +82,6 @@ export class VirtualList {
   get items(): VirtualItem[] {
     void this.#version;
     return this.virtualizer.getVirtualItems();
-  }
-
-  get size(): number {
-    void this.#version;
-    return this.virtualizer.getTotalSize();
   }
 
   /** Measures a drawn row, which carries `data-index`. */
@@ -95,6 +93,38 @@ export class VirtualList {
     if (row.isConnected)
       this.virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
   };
+
+  /**
+   * Makes room in `list` for the rows that are not drawn, around the rows it
+   * holds: padding above the first and below the last, and a margin above a
+   * row that follows a gap. Svelte adds and drops rows a flush before it
+   * updates the ones it keeps, so room worked out in the markup can be a
+   * whole chat off when the layout is read. On the list rather than its first
+   * row, the room above is off only by the rows added or dropped since.
+   */
+  #place(list: HTMLElement) {
+    const { gap, scrollMargin } = this.virtualizer.options;
+    const items = this.virtualizer.getVirtualItems();
+    const measured = this.virtualizer.measurementsCache;
+    // Drawn items are shifted by a correction the virtualizer holds back.
+    const held = items.length
+      ? measured[items[0].index].start - items[0].start
+      : 0;
+    let above = 0;
+    let end: number | null = null;
+    for (const row of list.children as HTMLCollectionOf<HTMLElement>) {
+      const item = measured[Number(row.dataset.index)];
+      if (!item) continue;
+      const start = item.start - held;
+      if (end === null) above = start - scrollMargin;
+      row.style.marginTop = `${end === null ? 0 : start - end - gap}px`;
+      end = item.end - held;
+    }
+    const below =
+      end === null ? 0 : this.virtualizer.getTotalSize() - (end - scrollMargin);
+    list.style.paddingTop = `${above}px`;
+    list.style.paddingBottom = `${below}px`;
+  }
 
   /** Keeps the virtualizer's scroll offset in step with a direct `scrollTop` write. */
   syncScroll(offset: number) {

@@ -1,8 +1,11 @@
-"""Verify that a real older history page preserves the visible transcript rows."""
+"""Verify that the visible transcript rows hold while older pages load and replies arrive."""
 
 from __future__ import annotations
 
+import asyncio
+
 from kit import Review
+from seed import Daemon
 
 
 PAGE_BACK = r"""
@@ -151,3 +154,79 @@ async def check_phone_switch(ui: Review) -> None:
     assert other["ids"][:2] == ["1", "2"], result
     assert restored["ids"] == initial["ids"], result
     assert abs(restored["top"] - initial["top"]) <= 1, result
+
+
+SCROLLER = (
+    "[...document.querySelectorAll('.scroller')]"
+    ".sort((a, b) => b.clientHeight - a.clientHeight)[0]"
+)
+
+# Whenever the chat moves its scroll, consecutive rows must sit one gap apart.
+TORN = (
+    f"() => {{ const view = {SCROLLER};"
+    + r"""
+  const gap = parseFloat(getComputedStyle(view.querySelector('.rows')).rowGap) || 0;
+  window.__torn = [];
+  const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(Element.prototype, 'scrollTop', {
+    configurable: true,
+    get() { return own.get.call(this); },
+    set(value) {
+      if (this === view) {
+        const rows = [...view.querySelectorAll('.rows > [data-index]')];
+        for (let i = 1; i < rows.length; i++) {
+          const [a, b] = [rows[i - 1], rows[i]];
+          if (+b.dataset.index !== +a.dataset.index + 1) continue;
+          const room = b.offsetTop - a.offsetTop - a.offsetHeight - gap;
+          if (Math.abs(room) > 100) { window.__torn.push([+b.dataset.index, Math.round(room)]); break; }
+        }
+      }
+      own.set.call(this, value);
+    },
+  });
+}
+"""
+)
+
+
+async def check_history_arriving(ui: Review) -> None:
+    """Scroll up a long chat while replies keep arriving. A reply makes Svelte
+    add and drop rows a flush before it updates the rows it keeps, and the chat
+    once read its place from that layout and sent the reader to the end."""
+    await ui.size(1500, 830)
+    await ui.fresh("canvas")
+    await ui.js(
+        """() => [...document.querySelectorAll('aside .row')]
+          .find((row) => row.textContent.includes('a brisk chat'))
+          .querySelector('button[aria-label="open full screen"]').click()"""
+    )
+    await asyncio.sleep(2.5)
+    session = (await ui.windows())[0]["id"].removeprefix("session:")
+    for _ in range(8):
+        await ui.js(f"() => {{ {SCROLLER}.scrollTop = 0; }}")
+        await asyncio.sleep(1)
+    await ui.js(TORN)
+    daemon = Daemon(ui.home, ui.env)
+    daemon.connect()
+    results = []
+    for _ in range(10):
+        await ui.js(
+            f"() => {{ const view = {SCROLLER}; view.scrollTop = view.scrollHeight; }}"
+        )
+        await asyncio.sleep(1.2)
+        await ui.js("() => { window.__torn = []; }")
+        done = asyncio.Event()
+        replying = asyncio.create_task(reply(daemon, session, done))
+        for _ in range(30):
+            await ui.wheel(750, 415, 0, -120, wait=0.08)
+        done.set()
+        await replying
+        await asyncio.sleep(0.8)
+        results.append(await ui.js("() => window.__torn"))
+    assert not any(results), results
+
+
+async def reply(daemon: Daemon, session: str, done: asyncio.Event) -> None:
+    """Sends short messages until done, each once the last one's turn has ended."""
+    while not done.is_set():
+        await asyncio.to_thread(daemon.say, session, "brief again")

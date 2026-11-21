@@ -172,6 +172,11 @@ helper before using it to understand which state it changes.
   and changes the seed's hello chat.
 - [`artifact_touch_check.py`](artifact_touch_check.py): exercises artifact touch
   behavior and changes preferences and boards. Use a disposable run.
+- [`transcript_paging_check.py`](transcript_paging_check.py): checks that the
+  reader's rows hold while older pages load and across chat switches.
+  `check_history_arriving` scrolls up the seed's brisk chat while replies keep
+  arriving, and fails when the chat reads its place from rows Svelte has not
+  finished updating. It sends messages into that chat, so use a disposable run.
 - [`perf.py`](perf.py):
   - `await perf.start(name, ...)` starts a review with Chrome's `Accessibility`
     domain disabled before the first navigation (avoiding Blink AX-tree

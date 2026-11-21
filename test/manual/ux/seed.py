@@ -182,6 +182,12 @@ CHATS = [
         ]
         * 10,
     ),
+    # Many short rows, for the range a scroll draws to change often.
+    (
+        "a brisk chat",
+        "beta",
+        ["run a tool" if i % 4 == 0 else f"brief {i}" for i in range(240)],
+    ),
     *(
         (f"short {n}", "alpha" if i % 2 else "beta", ["hi"])
         for i, n in enumerate(["one", "two", "three", "four", "five"])
@@ -239,6 +245,10 @@ class Daemon:
 
     def start(self) -> None:
         sh(self.cli, "daemon", env=self.env)
+        self.connect()
+
+    def connect(self) -> None:
+        """Reach the daemon already running on this home."""
         connection = json.loads((self.home / "daemon.json").read_text())
         self.base = f"http://127.0.0.1:{connection['port']}"
         self.token = connection["token"]

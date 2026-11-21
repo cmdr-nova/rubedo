@@ -1,7 +1,7 @@
 """Canned replies for a UI review of the web client, served by fake_provider.py.
 
 The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool, edit,
-make an artifact, think, code, table, long. Anything else gets a short markdown answer.
+make an artifact, think, code, table, long, brief. Anything else gets a short markdown answer.
 
     python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
@@ -234,4 +234,6 @@ def script(request: dict) -> Reply:
         return text(TABLE)
     if "long" in ask:
         return text(long_text(30))
+    if "brief" in ask:
+        return text("ok (\u30fb\u03c9\u30fb)")
     return text(MD)
