@@ -1,56 +1,10 @@
-%% Test-only structural inspection. Never returns inspected actor state.
--module(albedo_context_snapshot_probe).
--export([retention/0, actor/1, actor_json/1]).
-
-capture(Inputs) ->
-    Request = albedo_openai:request(<<"fixture">>, Inputs),
-    'albedo@observation@context_snapshot':from_request(
-        {some, 1234},
-        <<"fixture">>,
-        <<"responses">>,
-        responses,
-        {route, <<"">>, <<"fixture">>, fun 'albedo_model@size':by_bytes/1},
-        Request,
-        none
-    ).
-
-payload(Prefix, Index, Bytes) ->
-    Head = iolist_to_binary([Prefix, integer_to_binary(Index), <<":">>]),
-    <<Head/binary, (binary:copy(<<"x">>, Bytes - byte_size(Head)))/binary>>.
-replay(Index, Bytes) ->
-    Encoded = iolist_to_binary(
-        json:encode(#{
-            type => <<"reasoning">>,
-            opaque => payload(<<"REPLAY_SENTINEL:">>, Index, Bytes)
-        })
-    ),
-    {ok, Item} = 'gleam@json':parse(
-        Encoded,
-        albedo_model:replay_decoder(responses)
-    ),
-    {replay, Item}.
-
-inline() ->
-    {ok, Image} = albedo_model:image(
-        <<"image/png">>,
-        payload(<<"INLINE_SENTINEL:">>, 1, 1048576),
-        10,
-        10,
-        786432
-    ),
-    Image.
-stored() ->
-    Sentinel = payload(<<"READER_SENTINEL:">>, 1, 1048576),
-    {ok, Image} = albedo_model:stored_image(
-        <<"image/png">>,
-        <<"stored-hash">>,
-        1048576,
-        fun() -> {ok, Sentinel} end,
-        10,
-        10,
-        786432
-    ),
-    Image.
+%% Measures what a live session actor retains once its history is evicted.
+%% e2e/context_retention_test.py compiles this module with erlc and loads it
+%% into the daemon through Inspection, so it stays a self-contained Erlang
+%% module: the daemon's release carries no test code. Never returns
+%% inspected actor state.
+-module(albedo_context_retention_probe).
+-export([actor/1, actor_json/1]).
 
 walk(Term, Test) when is_binary(Term) -> Test(Term);
 walk(Term, Test) when is_tuple(Term) -> walk(tuple_to_list(Term), Test);
@@ -66,33 +20,6 @@ contains(Term, Prefix) ->
     walk(Term, fun(Binary) ->
         binary:match(Binary, Prefix) =/= nomatch
     end).
-
-retention() ->
-    Parent = self(),
-    {Producer, Monitor} = spawn_monitor(fun() ->
-        Parent !
-            {snapshot,
-                capture([
-                    {user, <<"VISIBLE_SENTINEL:", (binary:copy(<<"v">>, 256))/binary>>},
-                    replay(1, 1048576),
-                    {user_image, <<"image">>, [inline()]},
-                    {tool_output, <<"call">>, <<"tool">>, [stored()]}
-                ])}
-    end),
-    Snapshot =
-        receive
-            {snapshot, Value} -> Value
-        end,
-    receive
-        {'DOWN', Monitor, process, Producer, normal} -> ok
-    end,
-    erlang:garbage_collect(),
-    {
-        contains(Snapshot, <<"VISIBLE_SENTINEL:">>),
-        contains(Snapshot, <<"REPLAY_SENTINEL:">>),
-        contains(Snapshot, <<"INLINE_SENTINEL:">>),
-        contains(Snapshot, <<"READER_SENTINEL:">>)
-    }.
 
 binary_bytes(Pid) ->
     {binary, Entries} = process_info(Pid, binary),

@@ -80,8 +80,7 @@ class ContextRetentionTest(unittest.TestCase):
             self.assertEqual(read(route)["state"], "ready")
             inspection = Inspection(
                 app,
-                ROOT
-                / "apps/albedo/test/albedo/observation/albedo_context_snapshot_probe.erl",
+                ROOT / "e2e/albedo_context_retention_probe.erl",
             )
             measured = inspection.call_json(
                 "actor_json", f"[<<{json.dumps(session)}>>]"
