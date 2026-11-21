@@ -95,7 +95,7 @@ through `albedo_file`. `files.gleam` encodes import receipts and transfer
 digests in the external term format through
 [`albedo_bytes/term_codec`](../../../../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
 Supporting scenarios live in the
-[snapshot tests](../../../../apps/albedo/test/albedo/composition/memory_snapshot_test.erl),
+[snapshot tests](../../../../apps/albedo/test/albedo/composition/memory_snapshot_test.gleam),
 [receipt compatibility tests](../../test/albedo_ext_memory/files_test.gleam),
 and
 [transfer-owner tests](../../../../apps/albedo/test/albedo/transfer/transfer_owners_test.gleam).
