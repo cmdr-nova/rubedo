@@ -22,6 +22,8 @@ pub type Option {
 pub type Packet {
   /// Each `recv` returns one parsed request line, header, or `http_eoh`.
   HttpBin
+  /// Each `recv` returns bytes.
+  Raw
 }
 
 /// The loopback address.

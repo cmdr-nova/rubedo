@@ -1,7 +1,15 @@
 // A refresh moves a stored token, so it is checked against a local token endpoint rather than a scripted model turn.
+import albedo/support/scratch
+import albedo/support/tcp
+import albedo_file
+import albedo_protect
 import albedo_sdk/credentials
 import albedo_sdk/google_oauth
+import gleam/bit_array
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/erlang/process
+import gleam/int
 import gleam/result
 import gleam/string
 import gleeunit/should
@@ -12,8 +20,9 @@ const stale =
 const other =
   "{\"type\":\"oauth\",\"access\":\"keep\",\"refresh\":\"r2\",\"expires\":0,\"email\":\"b@example.com\"}"
 
-/// The existing loopback fixture supplies only a private home and local URL.
-pub fn refresh_saved(home: String, url: String) -> Result(String, String) {
+/// Refreshes the first saved Google Colab account in `home` against the
+/// token endpoint at `url`.
+fn refresh_saved(home: String, url: String) -> Result(String, String) {
   let decoder = {
     use tokens <- decode.then(google_oauth.decoder())
     use email <- decode.optional_field("email", "", decode.string)
@@ -112,8 +121,102 @@ pub fn malformed_expiry_is_retained_without_attempting_an_exchange_test() -> Nil
   string.contains(stored, "\"access\":\"old\"") |> should.be_true
 }
 
-@external(erlang, "albedo_google_oauth_test_support", "refresh")
+/// Refreshes the first account of `accounts`, a JSON list saved under
+/// `google-colab`, against a one-shot token endpoint answering `answer`'s
+/// status and body: the result, creds.json afterwards, and the form the
+/// endpoint received, or "no request".
 fn refresh(
   accounts: String,
   answer: #(Int, String),
-) -> #(Result(String, String), String, String)
+) -> #(Result(String, String), String, String) {
+  let home = scratch.directory("albedo-google-")
+  let _ =
+    scratch.write(
+      home,
+      "creds.json",
+      "{\"accounts\":{\"google-colab\":" <> accounts <> "}}",
+    )
+  let #(url, await) = serve(answer.0, answer.1)
+  use <- albedo_protect.finally(after: fn() {
+    let _ = await()
+    scratch.cleanup(home)
+  })
+  let result = refresh_saved(home, url)
+  let assert Ok(stored) = albedo_file.read(albedo_file.join(home, "creds.json"))
+  let assert Ok(stored) = bit_array.to_string(stored)
+  #(result, stored, await())
+}
+
+/// A one-shot token endpoint and a function that closes it and returns the
+/// form it received. The form reaches the caller before the answer goes
+/// out, so once the client has its answer the form is already queued;
+/// closing the listener ends an endpoint nobody called.
+fn serve(status: Int, body: String) -> #(String, fn() -> String) {
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Binary,
+      tcp.Active(False),
+      tcp.Packet(tcp.HttpBin),
+      tcp.Ip(tcp.loopback),
+    ])
+  let forms = process.new_subject()
+  process.spawn_unlinked(fn() {
+    case tcp.accept(listener) {
+      Ok(socket) -> {
+        let assert Ok(_request) = tcp.recv_packet(socket, 0, 30_000)
+        let length = content_length(socket, 0)
+        tcp.setopts(socket, [tcp.Packet(tcp.Raw)])
+        let assert Ok(form) = tcp.recv(socket, length, 30_000)
+        let assert Ok(form) = bit_array.to_string(form)
+        process.send(forms, form)
+        let body = bit_array.from_string(body)
+        let assert Ok(Nil) =
+          tcp.send(
+            socket,
+            bit_array.concat([
+              <<"HTTP/1.1 ", int.to_string(status):utf8, " X\r\n">>,
+              <<"Content-Type: application/json\r\nConnection: close\r\n">>,
+              <<
+                "Content-Length: ",
+                int.to_string(bit_array.byte_size(body)):utf8,
+              >>,
+              <<"\r\n\r\n">>,
+              body,
+            ]),
+          )
+        tcp.close(socket)
+        Nil
+      }
+      Error(_) -> Nil
+    }
+  })
+  let url = "http://127.0.0.1:" <> int.to_string(tcp.port(listener)) <> "/token"
+  #(url, fn() {
+    tcp.close(listener)
+    process.receive(forms, 0) |> result.unwrap("no request")
+  })
+}
+
+/// Reads the request's headers and returns its `Content-Length`, or
+/// `length` when it has none.
+fn content_length(socket: tcp.Socket, length: Int) -> Int {
+  let assert Ok(packet) = tcp.recv_packet(socket, 0, 30_000)
+  let header = {
+    use name <- decode.field(2, decode.dynamic)
+    use value <- decode.field(4, decode.string)
+    decode.success(#(name, value))
+  }
+  case packet == atom.to_dynamic(atom.create("http_eoh")) {
+    True -> length
+    False -> {
+      let assert Ok(#(name, value)) = decode.run(packet, header)
+      case name == atom.to_dynamic(atom.create("Content-Length")) {
+        True -> {
+          let assert Ok(length) = int.parse(value)
+          content_length(socket, length)
+        }
+        False -> content_length(socket, length)
+      }
+    }
+  }
+}
