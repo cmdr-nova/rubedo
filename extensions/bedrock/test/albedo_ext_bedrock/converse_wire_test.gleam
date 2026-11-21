@@ -820,3 +820,39 @@ pub fn fast_converse_requires_the_documented_profile_region_and_endpoint_test() 
   assert fast.validate(supported, limited, False) == Ok(Nil)
   Nil
 }
+
+/// Claude may end a turn with no content at all, often right after a tool
+/// result. Replaying that turn sends no assistant message, to the same model
+/// or another, instead of refusing every later request in the session.
+pub fn an_empty_converse_turn_replays_as_no_message_test() -> Nil {
+  let model = request().model
+  let reducer = converse_stream.reducer_for_model(model)
+  let reducer =
+    list.fold(
+      [
+        "{\"messageStart\":{\"role\":\"assistant\"}}",
+        "{\"messageStop\":{\"stopReason\":\"end_turn\"}}",
+        "{\"metadata\":{\"usage\":{\"inputTokens\":1,\"outputTokens\":0}}}",
+      ],
+      reducer,
+      fn(reducer, event) {
+        let assert Ok(#(next, _, None)) = reducer.feed(event)
+        next
+      },
+    )
+  let assert Ok(turn) = reducer.finish()
+  let assert [item] = turn.output
+  use model <- list.each([model, "mistral.mistral-large-2407-v1:0"])
+  let value =
+    body(
+      types.Request(..request(), model:, input: [
+        types.User("hi"),
+        types.Replay(item),
+        types.User("again"),
+      ]),
+    )
+  let assert [user] = at(value, ["messages"], decode.list(decode.dynamic))
+  assert at(user, ["role"], decode.string) == "user"
+  assert at(user, ["content"], decode.list(decode.at(["text"], decode.string)))
+    == ["hi", "again"]
+}

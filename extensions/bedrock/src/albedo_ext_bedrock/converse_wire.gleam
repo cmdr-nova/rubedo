@@ -525,12 +525,10 @@ fn detail_decoder(model: String) -> decode.Decoder(Option(List(Dynamic))) {
     "bedrock_converse" -> {
       use origin <- decode.optional_field("model", "", decode.string)
       use blocks <- decode.field("blocks", decode.list(decode.dynamic))
-      case blocks != [] && list.all(blocks, valid_replay_block) {
+      // A turn with no blocks replays as no message at all.
+      case list.all(blocks, valid_replay_block) {
         False ->
-          decode.failure(
-            None,
-            "Converse replay blocks must be nonempty content unions",
-          )
+          decode.failure(None, "Converse replay blocks must be content unions")
         True ->
           case origin == model && origin != "" {
             True -> decode.success(Some(blocks))
