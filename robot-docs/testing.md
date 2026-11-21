@@ -284,7 +284,7 @@ a deadline.
 
 ## The shared home in `gleam test`
 
-[albedo_test_runner](../apps/albedo/test/albedo_test_runner.erl) runs test
+[albedo_test_runner](../apps/albedo/test/albedo_test_runner.gleam) runs test
 modules in parallel in one VM, and
 [albedo_test_home](../apps/albedo/test/albedo_test_home.gleam) gives them all
 one `ALBEDO_HOME`, with a `HOME` inside it. Every module reads that home's saved

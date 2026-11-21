@@ -2,6 +2,7 @@ import albedo/lifecycle/host_install
 import albedo_ports/subprocess
 import albedo_sdk/priv
 import albedo_test_home
+import albedo_test_runner
 import gleam/int
 import gleam/io
 import gleam/option.{None}
@@ -14,7 +15,7 @@ pub fn main() -> Nil {
   host_install.install()
   ensure_renderer()
   albedo_test_home.isolate()
-  run()
+  albedo_test_runner.main()
 }
 
 /// The snapcompact tests render frames through albedo-render, which the
@@ -59,6 +60,3 @@ fn ensure_renderer() -> Nil {
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool
-
-@external(erlang, "albedo_test_runner", "main")
-fn run() -> Nil

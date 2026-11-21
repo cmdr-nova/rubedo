@@ -12,6 +12,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test"))
+
+import beams  # noqa: E402
 
 
 class TestRunnerTests(unittest.TestCase):
@@ -97,15 +100,16 @@ for collect in [
             (repository / "test/resources.py").write_bytes(
                 (ROOT / "test/resources.py").read_bytes()
             )
-            # The real test home is a Gleam module; the runner needs only its
-            # cleanup, which reports no files left in the shared home.
+            # The runner is the built albedo_test_runner. The real test home
+            # is too; the runner needs only its cleanup, which reports no
+            # files left in the shared home, so a stub ahead of the build on
+            # the code path stands in for it.
             home = repository / "albedo_test_home.erl"
             home.write_text(
                 "-module(albedo_test_home).\n-export([cleanup/0]).\ncleanup() -> [].\n"
             )
-            sources = [ROOT / "apps/albedo/test/albedo_test_runner.erl", home]
             subprocess.run(
-                ["erlc", "-Werror", "-o", directory, *map(str, sources)],
+                ["erlc", "-Werror", "-o", directory, str(home)],
                 check=True,
                 timeout=30,
             )
@@ -138,17 +142,17 @@ for collect in [
                     )
                     # The actual Gleam entrypoint and fixtures must be excluded.
                     (tests / "albedo_test.gleam").write_text("pub fn main() { Nil }\n")
-                    paths = [
-                        directory,
-                        str(ROOT / "apps/albedo/build/dev/erlang/gleeunit/ebin"),
-                    ]
                     result = subprocess.run(
                         [
                             "erl",
                             "+S",
                             "2:2",
+                            # The fixtures, the stub home among them, come
+                            # ahead of the build on the code path.
                             "-pa",
-                            *paths,
+                            directory,
+                            "-pz",
+                            *beams.ebins(),
                             "-noshell",
                             "-eval",
                             "albedo_test_runner:main().",
