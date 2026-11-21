@@ -18,6 +18,7 @@ from albedo_protocol import (
     Reply as Reply,
     Interrupt as Interrupt,
     Shutdown as Shutdown,
+    Chained as Chained,
     Invoke as Invoke,
     Introspect as Introspect,
     Release as Release,

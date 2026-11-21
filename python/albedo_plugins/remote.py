@@ -273,6 +273,10 @@ async def ssh_run(
     return process.returncode, stdout, stderr.decode(errors="replace")
 
 
+async def _raise(error: BaseException) -> Any:
+    raise error
+
+
 def _revive(value: Any) -> Any:
     """Pickle hook target: a reference with a crossed value saves as its value."""
     return value
@@ -577,6 +581,9 @@ class RemoteConnection:
         self._write_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._placeholders: dict[str, RemoteRef] = {}
+        # Invoke frames built this step and not yet written, by every call id
+        # they carry; a call on one of those ids joins the frame's `then`.
+        self._unsent: dict[str, dict[str, Any]] = {}
         self._refs: dict[str, RemoteRef] = {}
         self._mirrors: dict[str, dict[str, Any]] = {}
         self._handshake: asyncio.Future[dict[str, Any]] | None = None
@@ -836,21 +843,53 @@ class RemoteConnection:
     def start(
         self, call: "_RemoteCall", args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> RemoteRef:
-        """Fire one call and return its reference immediately; it settles on await."""
+        """Fire one call and return its reference immediately; it settles on await.
+
+        A call on a pending reference whose frame has not gone out yet rides
+        in that frame's `then` list, and the remote side makes it right after
+        the call it names, with nothing scheduled between them. So
+        run(...).pipe(...) attaches the pipe before the job's output can
+        outgrow the replay limit, as it does locally, however the two calls'
+        bytes cross the channel.
+        """
         call_id = secrets.token_hex(16)
         reference = RemoteRef(self, call_id=call_id, label=call._label)
+        try:
+            frame = self._frame(call._name, call._handle, call._pending, args, kwargs)
+        except Exception as error:
+            reference._task = loop.create_task(_raise(error))
+            return reference
+        frame["id"] = call_id
+        root = self._unsent.get(call._pending) if call._pending is not None else None
+        self._expect(call_id, reference)
+        if root is None:
+            self._unsent[call_id] = frame
+            outgoing: dict[str, Any] | None = frame
+        else:
+            del frame["type"]
+            root.setdefault("then", []).append(frame)
+            self._unsent[call_id] = root
+            outgoing = None
         reference._task = loop.create_task(
-            self.invoke(
-                name=call._name,
-                handle=call._handle,
-                pending=call._pending,
-                args=args,
-                kwargs=kwargs,
-                call_id=call_id,
-                placeholder=reference,
+            self._exchange(
+                call_id, outgoing, call._name, None, INVOKE_TIMEOUT, reference
             )
         )
+        if outgoing is not None:
+            reference._task.add_done_callback(lambda _: self._unsendable(frame))
         return reference
+
+    def _unsendable(self, frame: dict[str, Any]) -> None:
+        """A frame whose call ended before writing it, cancelled before it
+        started, fails the calls riding in it."""
+        if not any(held is frame for held in self._unsent.values()):
+            return
+        for key in [key for key, held in self._unsent.items() if held is frame]:
+            del self._unsent[key]
+        for entry in frame.get("then", ()):
+            waiting = self._pending.get(entry["id"])
+            if waiting is not None and not waiting.done():
+                waiting.set_exception(RemoteLost("the call it follows was never sent"))
 
     async def invoke(
         self,
@@ -872,16 +911,31 @@ class RemoteConnection:
         `placeholder` is the reference the caller already holds; a handle reply
         adopts into it rather than minting a second object.
         """
+        frame = self._frame(name, handle, pending, args, kwargs or {})
+        call_id = call_id or secrets.token_hex(16)
+        frame["id"] = call_id
+        if wait:
+            frame["await"] = True
+        self._expect(call_id, placeholder)
+        return await self._exchange(call_id, frame, name, handle, timeout, placeholder)
+
+    def _frame(
+        self,
+        name: str,
+        handle: str | None,
+        pending: str | None,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> dict[str, Any]:
+        """An invoke frame without its id."""
         if self.degraded is not None:
             raise RemoteError(
                 f"degraded to ssh command mode ({self.degraded}); only rem.run() is available"
             )
-        call_id = call_id or secrets.token_hex(16)
         frame: dict[str, Any] = {
             "type": "invoke",
-            "id": call_id,
             "args": [_encode_arg(item) for item in args],
-            "kwargs": {key: _encode_arg(item) for key, item in (kwargs or {}).items()},
+            "kwargs": {key: _encode_arg(item) for key, item in kwargs.items()},
         }
         if name:
             frame["name"] = name
@@ -889,27 +943,56 @@ class RemoteConnection:
             frame["target"] = {"handle": handle}
         elif pending is not None:
             frame["target"] = {"pending": pending}
-        if wait:
-            frame["await"] = True
-        future: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending[call_id] = future
+        return frame
+
+    def _expect(self, call_id: str, placeholder: RemoteRef | None) -> None:
+        self._pending[call_id] = loop.create_future()
         if placeholder is not None:
             self._placeholders[call_id] = placeholder
-        await self._send(frame)
+
+    async def _exchange(
+        self,
+        call_id: str,
+        frame: dict[str, Any] | None,
+        name: str,
+        handle: str | None,
+        timeout: float,
+        placeholder: RemoteRef | None,
+    ) -> Any:
+        """Write `frame`, unless this call rides in another's, and await the
+        reply to `call_id`. A frame that never goes out fails every call it
+        carries, so none waits for a reply that cannot come."""
+        future = self._pending[call_id]
         try:
-            reply = await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError:
-            await self._interrupt(call_id)
-            raise RemoteTimeout(
-                f"remote call {name or ('await ' + str(handle))!r} did not answer "
-                f"in {timeout:g}s; an interrupt was sent"
-            ) from None
-        except asyncio.CancelledError:
-            await self._interrupt(call_id)
-            raise
+            if frame is not None:
+                for key in [key for key, held in self._unsent.items() if held is frame]:
+                    del self._unsent[key]
+                try:
+                    await self._send(frame)
+                except BaseException as error:
+                    for entry in frame.get("then", ()):
+                        waiting = self._pending.get(entry["id"])
+                        if waiting is not None and not waiting.done():
+                            waiting.set_exception(
+                                RemoteLost(f"the call it follows was not sent: {error}")
+                            )
+                    raise
+            try:
+                reply = await asyncio.wait_for(future, timeout)
+            except asyncio.TimeoutError:
+                await self._interrupt(call_id)
+                raise RemoteTimeout(
+                    f"remote call {name or ('await ' + str(handle))!r} did not answer "
+                    f"in {timeout:g}s; an interrupt was sent"
+                ) from None
+            except asyncio.CancelledError:
+                await self._interrupt(call_id)
+                raise
         finally:
             self._pending.pop(call_id, None)
             self._placeholders.pop(call_id, None)
+            if self._unsent.get(call_id) is frame and frame is not None:
+                del self._unsent[call_id]
         return self._result(reply, placeholder)
 
     def _result(

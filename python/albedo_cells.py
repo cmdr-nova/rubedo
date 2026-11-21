@@ -2069,6 +2069,109 @@ async def _target_object(target: object) -> object | None:
     return None
 
 
+def _method(base: object, name: str) -> object:
+    """The attribute path `name` names on a live or pending object."""
+    parts = name.split(".") if name else []
+    if not all(part.isidentifier() and not part.startswith("_") for part in parts):
+        raise ValueError(f"unaddressable owner invoke: {name!r}")
+    call = base
+    for part in parts:
+        call = getattr(call, part)
+    return call
+
+
+def _mirror_base(base: object) -> None:
+    """A call such as text() can see its job end, and the owner reads
+    exit_code from the mirror, so the job's state goes ahead of the reply."""
+    if isinstance(getattr(base, "capture", None), Capture):
+        key = next((key for key, held in LIVE.items() if held is base), None)
+        if key is not None:
+            send({"type": "mirror", "handle": key, **_mirror_state(base)})
+
+
+def _failed_reply(call_id: str, error: BaseException) -> dict[str, object]:
+    if isinstance(error, asyncio.CancelledError):
+        # The owner cancelled its wait; the remote effect may continue, and the
+        # live reference (a running job, for instance) stays addressable.
+        return {
+            "type": "invoked",
+            "id": call_id,
+            "ok": False,
+            "cancelled": True,
+            "error": {
+                "ename": "CancelledError",
+                "evalue": "the owner cancelled this wait; the remote effect "
+                "may continue and its reference stays addressable",
+                "traceback": [],
+            },
+        }
+    return {
+        "type": "invoked",
+        "id": call_id,
+        "ok": False,
+        "error": {
+            "ename": type(error).__name__,
+            "evalue": str(error)[:8192],
+            "traceback": "".join(traceback.format_exception(error)).splitlines()[-8:],
+        },
+    }
+
+
+def _make_chain(
+    root_id: str,
+    root: tuple[bool, object],
+    chain: list[tuple[str, str, str, list[object], dict[str, object]]],
+) -> list[tuple[str, bool, object, object]]:
+    """Make each chained call on the result it names, in order and without
+    yielding, so nothing the loop runs comes between them: a job's pipe is
+    attached before the job's first output is read."""
+    made = {root_id: root}
+    outcomes: list[tuple[str, bool, object, object]] = []
+    for call_id, target, name, args, kwargs in chain:
+        ok, base = made[target]
+        value = base
+        if ok:
+            try:
+                call = _method(base, name)
+                if not callable(call):
+                    raise TypeError(f"owner invoke {name!r} is not callable")
+                value = call(*args, **kwargs)
+            except Exception as error:
+                ok, value = False, error
+        made[call_id] = (ok, value)
+        outcomes.append((call_id, ok, value, base))
+    return outcomes
+
+
+async def _finish_chained(call_id: str, ok: bool, value: object, base: object) -> None:
+    """Settle and answer one chained call, the way serve_invoke answers its own."""
+    future = PENDING_OBJECTS.get(call_id)
+    failure: BaseException | None = None
+    result: object = None
+    try:
+        if not ok:
+            raise cast(BaseException, value)
+        result = value
+        if inspect.isawaitable(result) and not isinstance(result, tuple(HANDLES)):
+            result = await cast(Awaitable[object], result)
+        _mirror_base(base)
+        state = (
+            _mirror_state(result)
+            if isinstance(getattr(result, "capture", None), Capture)
+            else None
+        )
+        reply = _invoke_reply(call_id, result, state)
+    except BaseException as error:
+        failure = error
+        reply = _failed_reply(call_id, error)
+    finally:
+        if future is not None and not future.done():
+            future.set_result(
+                (failure is None, failure if failure is not None else result)
+            )
+    send(reply)
+
+
 async def serve_invoke(message: albedo_api.Invoke) -> None:
     """One owner tool call: resolve, call, await by the cell rule, answer one reference.
 
@@ -2090,8 +2193,13 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
     future: asyncio.Future[tuple[bool, object]] = LOOP.create_future()
     PENDING_OBJECTS[call_id] = future
     PENDING_OBJECTS.move_to_end(call_id)
+    entries = message.get("then", [])
+    for entry in entries:
+        PENDING_OBJECTS[entry["id"]] = LOOP.create_future()
     while len(PENDING_OBJECTS) > LIVE_LIMIT:
         PENDING_OBJECTS.popitem(last=False)
+    chain: list[tuple[str, str, str, list[object], dict[str, object]]] = []
+    chained: list[tuple[str, bool, object, object]] | None = None
     reply: dict[str, object]
     result: object = None
     state: dict[str, object] | None = None
@@ -2111,18 +2219,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                     result = base
             else:
                 name = message.get("name", "")
-                if base is None:
-                    call = _resolve(name)
-                else:
-                    parts = name.split(".") if name else []
-                    if not all(
-                        part.isidentifier() and not part.startswith("_")
-                        for part in parts
-                    ):
-                        raise ValueError(f"unaddressable owner invoke: {name!r}")
-                    call = base
-                    for part in parts:
-                        call = getattr(call, part)
+                call = _resolve(name) if base is None else _method(base, name)
                 args = [
                     await _owner_args(item)
                     for item in cast(Sequence[object], message.get("args", ()))
@@ -2131,6 +2228,21 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                     key: await _owner_args(item)
                     for key, item in message.get("kwargs", {}).items()
                 }
+                # Chained arguments resolve first: once the call is made, its
+                # chain must follow with nothing awaited in between.
+                for entry in entries:
+                    chain.append(
+                        (
+                            entry["id"],
+                            entry["target"]["pending"],
+                            entry["name"],
+                            [await _owner_args(item) for item in entry.get("args", ())],
+                            {
+                                key: await _owner_args(item)
+                                for key, item in entry.get("kwargs", {}).items()
+                            },
+                        )
+                    )
                 if not callable(call):
                     raise TypeError(f"owner invoke {name!r} is not callable")
                 result = call(*args, **kwargs)
@@ -2138,44 +2250,13 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                     result, tuple(HANDLES)
                 ):
                     result = await cast(Awaitable[object], result)
-                # A call such as text() can see its job end, and the owner reads
-                # exit_code from the mirror, so the job's state goes ahead of the reply.
-                if isinstance(getattr(base, "capture", None), Capture):
-                    key = next(
-                        (key for key, held in LIVE.items() if held is base), None
-                    )
-                    if key is not None:
-                        send({"type": "mirror", "handle": key, **_mirror_state(base)})
+                _mirror_base(base)
+                chained = _make_chain(call_id, (True, result), chain)
             if isinstance(getattr(result, "capture", None), Capture):
                 state = _mirror_state(result)
-    except asyncio.CancelledError as error:
-        failure = error
-        # The owner cancelled its wait; the remote effect may continue, and the
-        # live reference (a running job, for instance) stays addressable.
-        reply = {
-            "type": "invoked",
-            "id": call_id,
-            "ok": False,
-            "cancelled": True,
-            "error": {
-                "ename": "CancelledError",
-                "evalue": "the owner cancelled this wait; the remote effect "
-                "may continue and its reference stays addressable",
-                "traceback": [],
-            },
-        }
     except BaseException as error:
         failure = error
-        reply = {
-            "type": "invoked",
-            "id": call_id,
-            "ok": False,
-            "error": {
-                "ename": type(error).__name__,
-                "evalue": str(error)[:8192],
-                "traceback": traceback.format_exc().splitlines()[-8:],
-            },
-        }
+        reply = _failed_reply(call_id, error)
     else:
         reply = _invoke_reply(call_id, result, state)
     finally:
@@ -2185,6 +2266,12 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                 (failure is None, failure if failure is not None else result)
             )
     send(reply)
+    if chained is None:
+        # The call failed before its chain was made: each chained call fails
+        # with it, since what it was to be made on never existed.
+        chained = [(entry["id"], False, failure, None) for entry in entries]
+    for chained_id, ok, value, base in chained:
+        _ = LOOP.create_task(_finish_chained(chained_id, ok, value, base))
 
 
 def cancel_cell(id: str, *, quiet: bool = False) -> bool:

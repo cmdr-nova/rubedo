@@ -287,9 +287,14 @@ preview as complete output. The job and capture implementations are in
 [run.py](../python/albedo_plugins/run.py) and
 [albedo_capture.py](../python/albedo_capture.py).
 
-Attach `run(...).pipe(...)` in one expression to stream from the start. A later
-pipe can replay only the output still in memory, at most 1 MiB. This limit is
-separate from disk retention. If the complete output is retained, use
+Attach `run(...).pipe(...)` in one expression to stream from the start. This
+holds for `rem.run` too. A method called on a pending remote reference in the
+same step travels in that call's `invoke` frame as its `then` list. The remote
+kernel makes the chained calls right after the call they follow, with no await
+between them, so the pipe is attached before the job's output is read. A pipe
+sent in its own frame could arrive after the job had already written 1 MiB. A
+later pipe can replay only the output still in memory, at most 1 MiB. This limit
+is separate from disk retention. If the complete output is retained, use
 `saved_path = await job.save(path)` after the job finishes. Pass the filename to
 a program on the same host. To stream it into another job, start with
 `run("cat", "--", saved_path).pipe(...)` locally or `rem.run` on the remote
@@ -464,11 +469,12 @@ and `parse_remote` (remote replies and events) validate an untrusted frame
 against that contract with strict standard-library checks on `type` before it
 reaches an event loop: numbers are not booleans, booleans are not integers, and
 strings are never coerced. Unknown fields are kept, because frames such as
-`done` and job views carry payloads their types only partly describe. Two
-relationships need a check beside the shape: an `invoke` target names exactly
-one handle or pending call, and an `invoked` result carries its error when it
-failed and a value or handle when it succeeded. Validation imports no
-third-party package, so importing the module and validating a kernel's first
+`done` and job views carry payloads their types only partly describe. Three
+relationships need a check beside the shape. An `invoke` target names exactly
+one handle or pending call. Each call in an `invoke` frame's `then` list follows
+the frame's own call or an earlier chained call. An `invoked` result carries its
+error when it failed and a value or handle when it succeeded. Validation imports
+no third-party package, so importing the module and validating a kernel's first
 frame in the kernel, spare, and zygote bootstraps do not pay for Pydantic's
 import or schema build. Pydantic stays bundled in the kernel environment for
 cells that import it, not for this wire. Do not route wire validation through

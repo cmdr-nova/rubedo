@@ -49,6 +49,15 @@ VALID_INCOMING: list[dict[str, object]] = [
     },
     {"type": "invoke", "id": "i1", "target": {"handle": "h1"}},
     {"type": "invoke", "id": "i1", "target": {"pending": "p1"}},
+    {
+        "type": "invoke",
+        "id": "i1",
+        "name": "run",
+        "then": [
+            {"id": "i2", "name": "pipe", "target": {"pending": "i1"}},
+            {"id": "i3", "name": "pipe", "target": {"pending": "i2"}, "args": ["x"]},
+        ],
+    },
     {"type": "introspect", "id": "n1"},
     {"type": "release", "handle": "h1"},
     {"type": "snapshot", "id": "s1", "path": "/tmp/state"},
@@ -181,6 +190,26 @@ class ParseIncomingTest(unittest.TestCase):
             with self.subTest(target=target):
                 with self.assertRaises(ValueError):
                     parse_incoming({"type": "invoke", "id": "i1", "target": target})
+
+    def test_a_chained_call_follows_a_call_its_frame_carries(self) -> None:
+        # The receiver makes each chained call on a result it already has; one
+        # naming anything else could only wait, and the wait is the race the
+        # chain exists to remove.
+        call = {"id": "i2", "name": "pipe", "target": {"pending": "i1"}}
+        for then in (
+            [{**call, "target": {"pending": "elsewhere"}}],
+            [{**call, "target": {"handle": "i1"}}],
+            [{**call, "id": "i3", "target": {"pending": "i2"}}, call],
+            [{"id": "i2", "target": {"pending": "i1"}}],
+            [{**call, "args": "x"}],
+            ["i2"],
+            call,
+        ):
+            with self.subTest(then=then):
+                with self.assertRaises(ValueError):
+                    parse_incoming(
+                        {"type": "invoke", "id": "i1", "name": "run", "then": then}
+                    )
 
     def test_validation_errors_do_not_leak_input_values(self) -> None:
         # A frame can carry cell source or a host token; the ValueError a

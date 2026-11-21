@@ -1108,15 +1108,27 @@ class RemoteJobEquivalenceTest(unittest.TestCase):
         self.assertTrue(spills.is_dir() and set(spills.iterdir()) - earlier, spills)
 
     def test_a_pipe_attached_at_once_streams_past_retention(self):
+        # Remotely the pipes ride in the run call's frame and are attached
+        # before the job's output is read, however the frames cross the
+        # channel; a pipe sent on its own could arrive after 1 MiB was read.
         program = "print('s' * 2000000, end='')"
         for label in ("local", "remote"):
             with self.subTest(label):
                 whole = self.workspace / f"whole-{label}.txt"
-                job = self.starts[label](sys.executable, "-c", program).pipe(
-                    "tee", str(whole)
+                job = (
+                    self.starts[label](sys.executable, "-c", program)
+                    .pipe("tee", str(whole))
+                    .pipe("wc", "-c")
                 )
-                self.run_async(job)
+                self.assertEqual(self.run_async(job.text()).strip(), "2000000")
                 self.assertEqual(whole.read_bytes(), b"s" * 2000000)
+
+    def test_a_call_chained_on_a_failed_call_fails_with_it(self):
+        # run() without a program refuses at once; the pipe that rode in its
+        # frame must be answered with a failure, not left waiting an hour.
+        job = self.rem.run().pipe("cat")
+        with self.assertRaises(remote.RemoteError):
+            self.run_async(asyncio.wait_for(job, 10))
 
     def test_a_running_job_and_a_failed_rename_leave_the_destination(self):
         async def case(label):

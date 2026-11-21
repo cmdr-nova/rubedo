@@ -79,8 +79,19 @@ Invoke = TypedDict(
         "args": NotRequired[list[object]],
         "kwargs": NotRequired[dict[str, object]],
         "await": NotRequired[bool],
+        # Calls on this call's result, or on an earlier one of these, made
+        # right after it: each an invoke without `type`, targeting a pending id.
+        "then": NotRequired[list["Chained"]],
     },
 )
+
+
+class Chained(TypedDict):
+    id: str
+    name: str
+    target: dict[str, str]
+    args: NotRequired[list[object]]
+    kwargs: NotRequired[dict[str, object]]
 
 
 class Introspect(TypedDict):
@@ -468,6 +479,29 @@ def parse_incoming(value: object) -> Incoming:
                 raise ValueError(
                     "invoke.target: expected exactly one handle or pending"
                 )
+        if "then" in message:
+            # Each chained call names the call or earlier chained call it
+            # follows, so the receiver can make them in order with no wait.
+            chain = message["then"]
+            if not isinstance(chain, list):
+                raise ValueError("invoke.then: invalid field type")
+            known = {cast(str, message["id"])}
+            for entry in cast(list[object], chain):
+                if not isinstance(entry, dict):
+                    raise ValueError("invoke.then: invalid field type")
+                entry = cast(dict[str, object], entry)
+                _fields(
+                    entry,
+                    "invoke.then",
+                    {"id": "str", "name": "str", "target": "str_dict"},
+                    {"args": "list", "kwargs": "dict"},
+                )
+                target = cast(dict[str, object], entry["target"])
+                if set(target) != {"pending"} or target["pending"] not in known:
+                    raise ValueError(
+                        "invoke.then.target: expected a pending id this frame carries"
+                    )
+                known.add(cast(str, entry["id"]))
     elif kind == "introspect":
         _field(message, "id", "str", kind)
     elif kind == "release":
