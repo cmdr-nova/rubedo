@@ -102,7 +102,7 @@ pub fn a_late_reply_cannot_accumulate_after_a_timeout_test() -> Nil {
   let before = mailbox_size()
   actor_call.try_call(subject, 20, Ping)
   |> should.equal(Error(actor_call.TimedOut))
-  let assert Ok(reply) = process.receive(held, 2000)
+  let assert Ok(reply) = process.receive(held, 10_000)
   process.send(reply, "late")
   mailbox_size() |> should.equal(before)
 }

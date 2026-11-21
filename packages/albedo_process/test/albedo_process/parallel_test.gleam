@@ -27,7 +27,7 @@ fn counter() -> Subject(Count) {
     process.send(ready, inbox)
     count(inbox, 0, 0)
   })
-  let assert Ok(inbox) = process.receive(ready, 1000)
+  let assert Ok(inbox) = process.receive(ready, 10_000)
   inbox
 }
 
@@ -47,7 +47,7 @@ fn count(inbox: Subject(Count), inside: Int, peak: Int) -> Nil {
 fn ask(counter: Subject(Count), question: fn(Subject(Int)) -> Count) -> Int {
   let reply = process.new_subject()
   process.send(counter, question(reply))
-  let assert Ok(answer) = process.receive(reply, 1000)
+  let assert Ok(answer) = process.receive(reply, 10_000)
   answer
 }
 

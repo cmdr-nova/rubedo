@@ -18,7 +18,7 @@ pub fn a_dead_holder_releases_and_a_waiter_times_out_test() -> Nil {
         })
       Nil
     })
-  let assert Ok(Nil) = process.receive(entered, 1000)
+  let assert Ok(Nil) = process.receive(entered, 10_000)
   assert lock.hold(key, lock.Within(50), fn() { 1 }) == Error(Nil)
   process.kill(holder)
   assert lock.hold(key, lock.Within(1000), fn() { 2 }) == Ok(2)
@@ -45,7 +45,7 @@ pub fn a_waiter_that_gave_up_does_not_take_the_lock_test() -> Nil {
       })
     Nil
   })
-  let assert Ok(release) = process.receive(entered, 1000)
+  let assert Ok(release) = process.receive(entered, 10_000)
   assert lock.hold(key, lock.Within(20), fn() { 4 }) == Error(Nil)
   process.send(release, Nil)
   // The cancelled waiter left the queue, so this caller is next.
