@@ -170,8 +170,13 @@ pub fn hard_timeout_requires_explicit_reset_test() -> Nil {
   // event loop, so plugin cleanup cannot start: the kernel reports
   // `kernel_cleanup_failed` after its 1.5 s cleanup deadline, inside the
   // driver's 2 s grace, and the gate log shows that report.
+  //
+  // The kernel's deadline timer starts when it accepts the cell, before the
+  // cell reports `cells.started` to the daemon and its code takes the loop. A
+  // deadline that lands during that round trip finds the loop free and is a
+  // graceful interrupt, so the deadline leaves room for it under load.
   let assert Ok(execution) =
-    runtime.execute(host, session, "while True: pass", 100)
+    runtime.execute(host, session, "while True: pass", 2000)
   execution.result |> should.equal(Error(python.Lost))
   runtime.open_session(host, "a", "/tmp") |> should.equal(Error(python.Lost))
   runtime.reset_session(host, "a")
