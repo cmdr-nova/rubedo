@@ -4,6 +4,7 @@ import albedo_bytes/ids
 import albedo_env
 import albedo_ext_antigravity/accounts
 import albedo_ext_antigravity/catalog
+import albedo_ext_antigravity/discovery
 import albedo_ext_antigravity/extension as antigravity
 import albedo_ext_antigravity/identity
 import albedo_ext_antigravity/stream
@@ -930,8 +931,18 @@ pub fn limit_reset_precedence_and_brief_boundary_test() -> Nil {
   })
 }
 
-@external(erlang, "albedo_antigravity_error_support", "is_offered")
-fn is_offered(id: String, model_json: String) -> Bool
+/// Whether discovery offers the model that `model_json` describes. JSON
+/// other than an object is never offered.
+fn is_offered(id: String, model_json: String) -> Bool {
+  case json.parse(model_json, decode.dynamic) {
+    Ok(model) ->
+      case decode.run(model, decode.dict(decode.string, decode.dynamic)) {
+        Ok(_) -> option.is_some(discovery.offered(id, model))
+        Error(_) -> False
+      }
+    Error(_) -> False
+  }
+}
 
 pub fn disabled_models_are_not_offered_test() -> Nil {
   let active =

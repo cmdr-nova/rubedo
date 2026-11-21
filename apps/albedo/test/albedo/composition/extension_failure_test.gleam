@@ -31,7 +31,7 @@ import gleam/erlang/process
 import gleam/http
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleeunit/should
 
@@ -879,23 +879,115 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   runtime.stop(host)
 }
 
-@external(erlang, "albedo_composition_ownership_test_support", "start")
-fn start_owned(preparer: process.Pid, runtime: process.Pid) -> process.Pid
+/// A resource that monitors its preparer and runtime owner before it is
+/// ready, and ends when either goes down until the runtime adopts it.
+/// Composition tests need a controlled allocator because the production
+/// registry cannot gate plugins.
+type Owned {
+  Owned(pid: process.Pid, adoptions: process.Subject(Adoption))
+}
 
-@external(erlang, "albedo_composition_ownership_test_support", "adopt")
-fn adopt_owned(resource: process.Pid) -> Result(Nil, String)
+/// A request from `caller` to adopt the resource, answered on `reply`.
+type Adoption {
+  Adoption(caller: process.Pid, reply: process.Subject(Result(Nil, String)))
+}
 
-@external(erlang, "albedo_composition_ownership_test_support", "close")
-fn close_owned(resource: process.Pid) -> Nil
+type OwnedEvent {
+  OwnerDown
+  Adopt(Adoption)
+}
 
-@external(erlang, "albedo_composition_ownership_test_support", "down")
-fn resource_down(resource: process.Pid) -> Bool
+fn start_owned(preparer: process.Pid, runtime: process.Pid) -> Owned {
+  let started = process.new_subject()
+  let pid =
+    process.spawn_unlinked(fn() {
+      let preparation = process.monitor(preparer)
+      let host = process.monitor(runtime)
+      let adoptions = process.new_subject()
+      process.send(started, adoptions)
+      owned_loop(adoptions, Some(preparation), host, runtime)
+    })
+  let assert Ok(adoptions) = process.receive(started, 1000)
+    as "resource start timeout"
+  Owned(pid, adoptions)
+}
 
-@external(erlang, "albedo_composition_ownership_test_support", "kill")
-fn kill_preparer(preparer: process.Pid) -> Nil
+fn owned_loop(
+  adoptions: process.Subject(Adoption),
+  preparation: Option(process.Monitor),
+  host: process.Monitor,
+  runtime: process.Pid,
+) -> Nil {
+  let events =
+    process.new_selector()
+    |> process.select_specific_monitor(host, fn(_) { OwnerDown })
+    |> process.select_map(adoptions, Adopt)
+  let events = case preparation {
+    Some(monitor) ->
+      process.select_specific_monitor(events, monitor, fn(_) { OwnerDown })
+    None -> events
+  }
+  case process.selector_receive_forever(events) {
+    OwnerDown -> Nil
+    Adopt(Adoption(caller, reply)) if caller == runtime -> {
+      option.map(preparation, process.demonitor_process)
+      process.send(reply, Ok(Nil))
+      owned_loop(adoptions, None, host, runtime)
+    }
+    Adopt(Adoption(_, reply)) -> {
+      process.send(reply, Error("wrong runtime"))
+      owned_loop(adoptions, preparation, host, runtime)
+    }
+  }
+}
+
+fn adopt_owned(resource: Owned) -> Result(Nil, String) {
+  let monitor = process.monitor(resource.pid)
+  let reply = process.new_subject()
+  process.send(resource.adoptions, Adoption(process.self(), reply))
+  let answer =
+    process.new_selector()
+    |> process.select(reply)
+    |> process.select_specific_monitor(monitor, fn(_) {
+      Error("resource ended")
+    })
+    |> process.selector_receive(1000)
+  process.demonitor_process(monitor)
+  case answer {
+    Ok(answer) -> answer
+    Error(Nil) -> Error("adoption timeout")
+  }
+}
+
+fn close_owned(resource: Owned) -> Nil {
+  kill_preparer(resource.pid)
+}
+
+/// Whether the resource goes down within a second.
+fn resource_down(resource: Owned) -> Bool {
+  let monitor = process.monitor(resource.pid)
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  process.demonitor_process(monitor)
+  down == Ok(Nil)
+}
+
+/// Kills `pid` and waits up to a second for it to go down.
+fn kill_preparer(pid: process.Pid) -> Nil {
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+    as "resource close timeout"
+  Nil
+}
 
 fn owned_plugin(
-  allocated: process.Subject(process.Pid),
+  allocated: process.Subject(Owned),
   adopted: process.Subject(String),
   name: String,
 ) -> extension.Plugin {
