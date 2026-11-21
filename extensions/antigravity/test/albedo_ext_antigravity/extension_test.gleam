@@ -1,17 +1,21 @@
 // Signed replay and provider schema policy are tested offline because Antigravity
 // uses an authenticated fixed endpoint that the loopback E2E provider cannot reach.
+import albedo_bytes/ids
+import albedo_env
 import albedo_ext_antigravity/accounts
 import albedo_ext_antigravity/catalog
 import albedo_ext_antigravity/extension as antigravity
 import albedo_ext_antigravity/identity
 import albedo_ext_antigravity/stream
 import albedo_ext_antigravity/wire
+import albedo_file
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_sdk/auth_accounts
-import gleam/dynamic
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/int
 import gleam/json
 import gleam/list
@@ -594,11 +598,34 @@ pub fn the_thinking_setting_follows_the_variant_without_an_effort_test() -> Nil 
   assert budget("gemini-3.1-pro-high") == 10_001
 }
 
-@external(erlang, "albedo_antigravity_catalog_test_support", "home_with_catalog")
-fn home_with_catalog(json: String) -> String
+/// A fresh home under `TMPDIR` holding `json` as its model catalog.
+fn home_with_catalog(json: String) -> String {
+  let home =
+    albedo_file.join(
+      albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp"),
+      "albedo-antigravity-catalog-" <> ids.random_hex(16),
+    )
+  assert file_make_dir(home) == ok()
+  assert write_file(albedo_file.join(home, "antigravity.json"), json) == ok()
+  home
+}
 
-@external(erlang, "albedo_antigravity_catalog_test_support", "cleanup")
-fn cleanup(home: String) -> Nil
+fn cleanup(home: String) -> Nil {
+  assert del_dir_r(home) == ok()
+}
+
+@external(erlang, "file", "make_dir")
+fn file_make_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, contents: String) -> Dynamic
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
 
 /// Cloud Code caches each Gemini variant apart, so an effort switch that
 /// moved the variant re-read the whole history uncached. The effort reaches

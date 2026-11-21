@@ -19,6 +19,8 @@ import albedo_ext_webhooks/ledger as webhooks
 import albedo_property
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bit_array
+import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/list
@@ -27,8 +29,10 @@ import gleam/string
 import qcheck.{type Generator}
 import sqlight
 
-@external(erlang, "albedo_webhooks_test_support", "sign")
-fn sign(body: BitArray, secret: String) -> String
+fn sign(body: BitArray, secret: String) -> String {
+  let mac = crypto.hmac(body, crypto.Sha256, bit_array.from_string(secret))
+  "sha256=" <> string.lowercase(bit_array.base16_encode(mac))
+}
 
 type Signature {
   Valid

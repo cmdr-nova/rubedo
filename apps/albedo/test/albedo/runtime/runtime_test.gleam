@@ -4,6 +4,7 @@ import albedo/composition/selection
 import albedo/kernel as python
 import albedo/kernel/link
 import albedo/runtime
+import albedo/runtime/copy_support
 import albedo/runtime/state as runtime_state
 import albedo/session
 import albedo/session/session_fixture
@@ -27,9 +28,6 @@ fn temporary_workspace() -> String
 @external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
 fn cleanup_workspace(path: String) -> Nil
 
-@external(erlang, "albedo_copy_test_support", "captured_words")
-fn captured_words(term: a) -> Int
-
 /// Every http request and every turn's worker copies the runtime handle and
 /// a session's selection into a fresh process, so neither may carry the
 /// installed extensions: the handle shares them, a selection points at them.
@@ -39,14 +37,14 @@ pub fn runtime_handle_and_selection_carry_no_installed_copy_test() -> Nil {
   session_fixture.initialise(host)
   session_fixture.create(host, "handle", workspace)
   let assert Ok(_) = runtime.open_session(host, "handle", workspace)
-  let baseline = captured_words(Nil)
+  let baseline = copy_support.captured_words(Nil)
   let installed = runtime.installed(host)
   let assert Ok(enabled) = runtime.global(host)
   // Measured while the runtime lives: its stop releases the shared value,
   // which lands a copy on every heap still holding it.
-  let handle_words = captured_words(host)
-  let installed_words = captured_words(installed)
-  let enabled_words = captured_words(enabled)
+  let handle_words = copy_support.captured_words(host)
+  let installed_words = copy_support.captured_words(installed)
+  let enabled_words = copy_support.captured_words(enabled)
   runtime.stop(host)
   cleanup_workspace(workspace)
   should.be_true(list.length(installed) > 10)

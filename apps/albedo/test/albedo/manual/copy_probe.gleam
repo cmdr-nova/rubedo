@@ -7,21 +7,22 @@
 import albedo/composition/composition
 import albedo/lifecycle/host_install
 import albedo/runtime
+import albedo/runtime/copy_support
 import albedo/session/session_fixture
 import albedo_sdk/extension
 import gleam/int
 import gleam/io
 import gleam/list
 
-@external(erlang, "albedo_copy_test_support", "captured_words")
-fn captured_words(term: a) -> Int
-
 @external(erlang, "erlang", "element")
 fn element(index: Int, term: a) -> b
 
 fn report(name: String, term: a) -> Nil {
   io.println(
-    name <> ": " <> int.to_string(captured_words(term) * 8 / 1024) <> " KiB",
+    name
+    <> ": "
+    <> int.to_string(copy_support.captured_words(term) * 8 / 1024)
+    <> " KiB",
   )
 }
 

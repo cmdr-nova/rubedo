@@ -5,6 +5,7 @@ import albedo/session/family
 import albedo/storage/images as stored_images
 import albedo/storage/migrations/image_store
 import albedo_clock
+import albedo_file
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/image
@@ -13,9 +14,13 @@ import albedo_sdk/images
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bit_array
+import gleam/crypto
 import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit/should
 import sqlight
 
@@ -27,14 +32,49 @@ fn temporary_database() -> String
 @external(erlang, "albedo_runtime_test_support", "cleanup")
 fn cleanup(path: String) -> Nil
 
-@external(erlang, "albedo_image_store_test_support", "legacy_payload")
-fn legacy_payload(text: String, data: String) -> BitArray
+/// A version-1 stored user message holding an inline image, as the store
+/// wrote it before images moved to their own table.
+fn legacy_payload(text: String, data: String) -> BitArray {
+  term_to_binary(#(1, legacy_user_image(text, data)))
+}
 
-@external(erlang, "albedo_image_store_test_support", "exists")
-fn exists(path: String) -> Bool
+/// The compaction fingerprint of one legacy user image message.
+fn old_fingerprint(source: String, text: String, data: String) -> String {
+  term_to_binary_with(#(source, [legacy_user_image(text, data)]), [
+    Deterministic,
+  ])
+  |> crypto.hash(crypto.Sha256, _)
+  |> bit_array.base16_encode
+  |> string.lowercase
+}
 
-@external(erlang, "albedo_image_store_test_support", "legacy_fingerprint")
-fn old_fingerprint(source: String, text: String, data: String) -> String
+/// `{user_image, Text, {image, <<"image/png">>, Data, 2, 3, 45}}`: the
+/// tuple the old store kept, built by hand so a change to today's types
+/// cannot change it.
+fn legacy_user_image(
+  text: String,
+  data: String,
+) -> #(Atom, String, #(Atom, String, String, Int, Int, Int)) {
+  #(
+    atom.create("user_image"),
+    text,
+    #(atom.create("image"), "image/png", data, 2, 3, 45),
+  )
+}
+
+fn exists(path: String) -> Bool {
+  albedo_file.is_regular(path)
+}
+
+type TermOption {
+  Deterministic
+}
+
+@external(erlang, "erlang", "term_to_binary")
+fn term_to_binary(term: a) -> BitArray
+
+@external(erlang, "erlang", "term_to_binary")
+fn term_to_binary_with(term: a, options: List(TermOption)) -> BitArray
 
 fn fingerprint(value: a) -> String {
   compaction.fingerprint(value)

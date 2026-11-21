@@ -8,6 +8,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transfer
 import gleam/bit_array
+import gleam/crypto
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -18,8 +19,10 @@ import gleam/string
 import gleeunit/should
 import sqlight
 
-@external(erlang, "albedo_webhooks_test_support", "sign")
-fn sign(body: BitArray, secret: String) -> String
+fn sign(body: BitArray, secret: String) -> String {
+  let mac = crypto.hmac(body, crypto.Sha256, bit_array.from_string(secret))
+  "sha256=" <> string.lowercase(bit_array.base16_encode(mac))
+}
 
 fn headers(signature: String) -> List(#(String, String)) {
   [#("x-albedo-signature", signature)]

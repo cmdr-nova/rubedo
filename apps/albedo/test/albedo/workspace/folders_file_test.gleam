@@ -5,6 +5,8 @@
 
 import albedo/workspace/folders
 import albedo_sdk/location
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/string
 
 @external(erlang, "albedo_runtime_test_support", "temporary_workspace")
@@ -13,11 +15,19 @@ fn temporary_workspace() -> String
 @external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
 fn cleanup_workspace(path: String) -> Nil
 
-@external(erlang, "albedo_folders_test_support", "write")
-fn write(path: String, bytes: BitArray) -> Nil
+fn write(path: String, bytes: BitArray) -> Nil {
+  assert write_file(path, bytes) == atom.to_dynamic(atom.create("ok"))
+}
 
-@external(erlang, "albedo_folders_test_support", "make_dir")
-fn make_dir(path: String) -> Nil
+fn make_dir(path: String) -> Nil {
+  assert file_make_dir(path) == atom.to_dynamic(atom.create("ok"))
+}
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "make_dir")
+fn file_make_dir(path: String) -> Dynamic
 
 fn in_workspace(run: fn(String, location.Location) -> Nil) -> Nil {
   let dir = temporary_workspace()

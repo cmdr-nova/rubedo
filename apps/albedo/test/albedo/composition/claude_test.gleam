@@ -971,7 +971,6 @@ fn sent(body: StringTree) -> String {
   text
 }
 
-@external(erlang, "albedo_claude_test_support", "stored_image")
 fn stored_image(
   mime: String,
   hash: String,
@@ -980,7 +979,11 @@ fn stored_image(
   width: Int,
   height: Int,
   bytes: Int,
-) -> types.Image
+) -> types.Image {
+  let assert Ok(image) =
+    types.stored_image(mime, hash, size, read, width, height, bytes)
+  image
+}
 
 fn feed_all(
   reducer: Reducer,

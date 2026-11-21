@@ -17,6 +17,8 @@ import albedo_sdk/extension
 import albedo_sdk/links
 import albedo_sdk/store
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/string
@@ -196,8 +198,24 @@ pub fn a_crashing_linked_child_costs_only_its_plugin_test() -> Nil {
   runtime.stop(host)
 }
 
-@external(erlang, "albedo_linked_summaries_test_support", "links")
-fn links_of(pid: process.Pid) -> List(process.Pid)
+/// The processes, not ports, linked to `pid`.
+fn links_of(pid: process.Pid) -> List(process.Pid) {
+  process_info(pid, atom.create("links")).1
+  |> list.filter(is_pid)
+  |> list.map(coerce)
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(
+  pid: process.Pid,
+  item: atom.Atom,
+) -> #(atom.Atom, List(Dynamic))
+
+@external(erlang, "erlang", "is_pid")
+fn is_pid(term: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b
 
 /// A memory-like extension reads the link group while the session
 /// prepares, another extension holds the preparation open, and the group

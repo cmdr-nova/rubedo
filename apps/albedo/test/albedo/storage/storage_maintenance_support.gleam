@@ -1,10 +1,29 @@
 //// Deterministic effect gates for helper lifetime tests; never shipped.
 
 import albedo/storage/storage_cli
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/charlist
 import gleam/erlang/process
+import gleam/io
 
-@external(erlang, "albedo_storage_test_support", "signal")
-fn signal(operation: String, path: String) -> Nil
+/// Says the gate is reached: on stdout when there is no `path`, else by
+/// writing this process's OS pid to `path`.
+fn signal(operation: String, path: String) -> Nil {
+  case path {
+    "" -> io.println("{\"working\":\"" <> operation <> "\"}")
+    _ -> {
+      let pid = charlist.to_string(getpid())
+      assert write_file(path, pid <> "\n") == atom.to_dynamic(atom.create("ok"))
+    }
+  }
+}
+
+@external(erlang, "os", "getpid")
+fn getpid() -> charlist.Charlist
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, contents: String) -> Dynamic
 
 pub fn main() -> Nil {
   let assert [operation, home, path] = storage_cli.arguments()

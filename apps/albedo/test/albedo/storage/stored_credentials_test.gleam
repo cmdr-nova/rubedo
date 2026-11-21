@@ -1,8 +1,12 @@
 //// Renewal callbacks can reenter storage; these tests check their write
 //// postconditions without provider HTTP or background quota timing.
 
+import albedo_file
 import albedo_sdk/credentials
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/json
 import gleam/option.{None}
 import gleam/string
@@ -149,8 +153,19 @@ fn write(base: String, path: String, contents: String) -> String
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil
 
-@external(erlang, "albedo_key_accounts_test_support", "read")
-fn read(base: String, path: String) -> String
+fn read(base: String, path: String) -> String {
+  let assert Ok(bytes) = albedo_file.read(albedo_file.join(base, path))
+  let assert Ok(contents) = bit_array.to_string(bytes)
+  contents
+}
 
-@external(erlang, "albedo_stored_credentials_test_support", "readonly")
-fn readonly(home: String, enabled: Bool) -> Nil
+fn readonly(home: String, enabled: Bool) -> Nil {
+  let mode = case enabled {
+    True -> 0o500
+    False -> 0o700
+  }
+  assert change_mode(home, mode) == atom.to_dynamic(atom.create("ok"))
+}
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic

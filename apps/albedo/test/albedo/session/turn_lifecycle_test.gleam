@@ -13,6 +13,7 @@ import albedo/runtime/ownership_support
 import albedo/session
 import albedo/support/turn_harness as h
 import albedo_model as types
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/list
@@ -27,8 +28,12 @@ fn resume(pid: Pid) -> Nil {
   ownership_support.resume(pid)
 }
 
-@external(erlang, "albedo_turn_lifecycle_test_support", "queue_length")
-fn queue_length(pid: Pid) -> Int
+fn queue_length(pid: Pid) -> Int {
+  process_info(pid, atom.create("message_queue_len")).1
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: Atom) -> #(Atom, Int)
 
 fn runtime_pid(host: runtime.Runtime) -> Pid {
   let assert Ok(pid) = process.subject_owner(host.subject)

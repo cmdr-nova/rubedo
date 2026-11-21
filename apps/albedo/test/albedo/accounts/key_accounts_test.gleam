@@ -1,9 +1,11 @@
 //// Snapshot marking must be conditional on the credential actually used.
 //// Provider requests cannot reliably isolate a stale snapshot from its write.
 
+import albedo_file
 import albedo_model as types
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -193,8 +195,11 @@ fn write(base: String, path: String, contents: String) -> String
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil
 
-@external(erlang, "albedo_key_accounts_test_support", "read")
-fn read(base: String, path: String) -> String
+fn read(base: String, path: String) -> String {
+  let assert Ok(bytes) = albedo_file.read(albedo_file.join(base, path))
+  let assert Ok(contents) = bit_array.to_string(bytes)
+  contents
+}
 
 fn inline_is_limited(home: String, store: String, profile: String) -> Bool {
   let assert Ok([account]) =

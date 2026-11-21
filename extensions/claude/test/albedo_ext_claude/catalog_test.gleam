@@ -1,12 +1,17 @@
 //// Anthropic's authenticated endpoint cannot use the E2E loopback provider.
 //// These fixtures catch forgiving upstream parsing and cache compatibility bugs.
 
+import albedo_bytes/ids
 import albedo_ext_claude/catalog
+import albedo_file
+import albedo_file/info
 import albedo_model as types
 import albedo_openai
 import albedo_sdk/extension
-import gleam/dynamic
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/option.{None, Some}
 import gleeunit/should
@@ -103,14 +108,37 @@ pub fn cache_write_failure_keeps_the_existing_error_test() -> Nil {
   cleanup(home)
 }
 
-@external(erlang, "albedo_claude_catalog_test_support", "temporary_home")
-fn temporary_home() -> String
+fn temporary_home() -> String {
+  let home =
+    albedo_file.join(
+      "/tmp",
+      "albedo-claude-catalog-" <> int.to_string(ids.unique_int()),
+    )
+  assert file_make_dir(home) == ok()
+  home
+}
 
-@external(erlang, "albedo_claude_catalog_test_support", "cache_permissions")
-fn cache_permissions(home: String) -> Int
+/// The permission bits of the saved model list.
+fn cache_permissions(home: String) -> Int {
+  let assert Ok(info) = info.read(albedo_file.join(home, "claude-models.json"))
+  int.bitwise_and(info.mode, 0o777)
+}
 
-@external(erlang, "albedo_claude_catalog_test_support", "block_cache")
-fn block_cache(home: String) -> Nil
+/// A directory where the model list goes, so saving it fails.
+fn block_cache(home: String) -> Nil {
+  assert file_make_dir(albedo_file.join(home, "claude-models.json")) == ok()
+}
 
-@external(erlang, "albedo_claude_catalog_test_support", "cleanup")
-fn cleanup(home: String) -> Nil
+fn cleanup(home: String) -> Nil {
+  assert del_dir_r(home) == ok()
+}
+
+@external(erlang, "file", "make_dir")
+fn file_make_dir(path: String) -> Dynamic
+
+@external(erlang, "file", "del_dir_r")
+fn del_dir_r(path: String) -> Dynamic
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
