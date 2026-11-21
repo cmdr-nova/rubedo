@@ -560,23 +560,20 @@ class DaemonTest(unittest.TestCase):
             session = app.session()
             before = app.history(session)
             token = {"Authorization": "Bearer " + app.connection["token"]}
+            # Which framings refuse is server.body_length's, checked against
+            # RFC 9112 in body_framing_test.gleam; these show a refusal
+            # reaching the client before any body is read.
             for framing, expected_status in (
                 ({"Transfer-Encoding": "chunked", "Content-Length": "2"}, 400),
-                ({"Transfer-Encoding": "identity", "Content-Length": "0"}, 400),
-                ({"Content-Length": "-1"}, 400),
-                ({"Content-Length": "+1"}, 400),
-                ({"Content-Length": "1x"}, 400),
                 ({"Content-Length": "100200001"}, 413),
             ):
                 with self.subTest(framing=framing):
-                    status, _, body = refused_request(
+                    status, _, _ = refused_request(
                         app,
                         f"/sessions/{session}/inputs/{operation_id()}",
                         {**token, **framing},
                     )
                     self.assertEqual(status, expected_status)
-                    if framing.get("Transfer-Encoding") == "identity":
-                        self.assertEqual(json.loads(body)["code"], "invalid_request")
             self.assertEqual(app.history(session), before)
 
             input_id = operation_id()

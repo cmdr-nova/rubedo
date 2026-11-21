@@ -4,7 +4,12 @@
 //// excludes the whitespace around it, which Erlang's parser keeps.
 
 import albedo/lifecycle/server
+import albedo_property
+import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
+import qcheck
 
 fn framing(coding: String) -> Result(Option(Int), #(Int, String)) {
   server.body_length(
@@ -31,4 +36,98 @@ pub fn content_length_ignores_surrounding_space_test() -> Nil {
   }
   assert length("2 ") == Ok(Some(2))
   assert length("+2") == Error(#(400, "invalid_request"))
+}
+
+const limit = 1000
+
+/// A header among the ones a request carries, with its name in any case.
+fn header() -> qcheck.Generator(#(String, String)) {
+  let name = fn(lower: String) {
+    qcheck.from_generators(qcheck.return(lower), [
+      qcheck.return(string.uppercase(lower)),
+      qcheck.return(string.capitalise(lower)),
+    ])
+  }
+  let pick = fn(values: List(String)) {
+    let assert [first, ..rest] = values
+    qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
+  }
+  qcheck.from_weighted_generators(
+    #(
+      3,
+      qcheck.tuple2(
+        name("content-length"),
+        pick([
+          "0", "2", " 2 ", "\t10", "007", "1000", "1001", "-1", "+1", "1x", "",
+          "1 000", "99999999999999999999",
+        ]),
+      ),
+    ),
+    [
+      #(
+        2,
+        qcheck.tuple2(
+          name("transfer-encoding"),
+          pick([
+            "chunked", "Chunked", "CHUNKED \t", "identity", "gzip, chunked",
+            "chunked, chunked", "",
+          ]),
+        ),
+      ),
+      #(1, qcheck.tuple2(name("content-type"), pick(["application/json"]))),
+    ],
+  )
+}
+
+/// RFC 9112 section 6: a body is chunked when its one transfer coding is
+/// chunked, of a decimal Content-Length otherwise, and empty without either.
+/// The daemon refuses what the RFC leaves to a recipient's choice: both
+/// fields together, either one twice, and any other coding.
+fn reference(
+  headers: List(#(String, String)),
+) -> Result(Option(Int), #(Int, String)) {
+  let values = fn(name) {
+    list.filter_map(headers, fn(header) {
+      case string.lowercase(header.0) == name {
+        True -> Ok(string.trim(header.1))
+        False -> Error(Nil)
+      }
+    })
+  }
+  case values("content-length"), values("transfer-encoding") {
+    [], [] -> Ok(Some(0))
+    [], [coding] ->
+      case string.lowercase(coding) {
+        "chunked" -> Ok(None)
+        _ -> Error(#(400, "unsupported_transfer_encoding"))
+      }
+    [length], [] ->
+      case
+        length != ""
+        && string.to_graphemes(length)
+        |> list.all(fn(c) { string.contains("0123456789", c) })
+      {
+        False -> Error(#(400, "invalid_request"))
+        True -> {
+          let assert Ok(n) = int.parse(length)
+          case n <= limit {
+            True -> Ok(Some(n))
+            False -> Error(#(413, "request_body_too_large"))
+          }
+        }
+      }
+    _, _ -> Error(#(400, "invalid_request"))
+  }
+}
+
+pub fn framing_follows_rfc_9112_or_refuses_test() -> Nil {
+  use headers <- albedo_property.run(
+    1000,
+    qcheck.generic_list(header(), qcheck.bounded_int(0, 3)),
+  )
+  assert server.body_length(headers, limit, fn(status, code, _) {
+      #(status, code)
+    })
+    == reference(headers)
+    as string.inspect(headers)
 }
