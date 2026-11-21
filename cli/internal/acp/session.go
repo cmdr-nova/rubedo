@@ -162,6 +162,7 @@ func (s *session) disconnect(message string) {
 		len(s.live) == 0 && len(s.boundaries) == 0 {
 		s.observation = disconnected
 		s.stop()
+		s.adapter.note("session %s: %s while idle; the next prompt reattaches", s.id, message)
 		return
 	}
 	s.fail(message + "; reload the session history")

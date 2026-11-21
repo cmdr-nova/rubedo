@@ -66,7 +66,12 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 // start serves the fake and returns a connector for the adapter.
 func (d *fakeDaemon) start() Connector {
 	server := testwire.NewDaemon(d.t, http.HandlerFunc(d.serve))
-	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
+	// Attach as the CLI does, so optional APIs such as the catalog have the
+	// server's capabilities.
+	conn, err := daemon.Attach(d.t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "fixture-token"}, nil)
+	if err != nil {
+		d.t.Fatal(err)
+	}
 	d.t.Cleanup(conn.HTTPClient().CloseIdleConnections)
 	// Close every stream before the server waits for its handlers.
 	d.t.Cleanup(d.crash)
@@ -202,6 +207,11 @@ func (d *fakeDaemon) serveSession(w http.ResponseWriter, r *http.Request, id str
 		}
 		input := testwire.Input(current.id, rest[1], "acp_prompt", "cancelled")
 		writeJSON(w, 200, map[string]any{"result": "cancelled", "input": input})
+	case route == "GET catalog":
+		d.mu.Lock()
+		discovery := map[string]any{"revision": "discovery-a", "workspace": current.workspace, "candidates": []any{}, "diagnostics": []any{}, "next": nil}
+		d.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"native_commands": []any{}, "discovery": discovery, "discovery_failure": nil, "loaded": map[string]any{"revision": nil, "commands": []any{}, "next": nil}})
 	case route == "GET acp-plan":
 		writeJSON(w, 200, map[string]any{"items": []any{}})
 	default:
@@ -424,6 +434,7 @@ type fakeEditor struct {
 	arrived  chan struct{}
 	done     chan error
 	messages []map[string]any
+	notes    []string
 	mu       sync.Mutex
 	nextID   int
 }
@@ -435,7 +446,7 @@ func startEditor(t *testing.T, connect Connector) *fakeEditor {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &fakeEditor{t: t, input: inW, arrived: make(chan struct{}, 1), done: make(chan error, 1)}
 	go func() {
-		e.done <- Run(ctx, inR, outW, testLog{t}, "test", connect)
+		e.done <- Run(ctx, inR, outW, e, "test", connect)
 		_ = outW.Close()
 	}()
 	go func() {
@@ -622,10 +633,23 @@ func (e *fakeEditor) chunks(session, kind string) string {
 	return text.String()
 }
 
-// testLog shows the adapter's diagnostics with the test's output.
-type testLog struct{ t *testing.T }
-
-func (l testLog) Write(data []byte) (int, error) {
-	l.t.Log(strings.TrimSpace(string(data)))
+// Write receives the adapter's diagnostics: shown with the test's output and
+// kept for noted.
+func (e *fakeEditor) Write(data []byte) (int, error) {
+	line := strings.TrimSpace(string(data))
+	e.t.Log(line)
+	e.mu.Lock()
+	e.notes = append(e.notes, line)
+	e.mu.Unlock()
 	return len(data), nil
+}
+
+// noted waits for a diagnostic containing text.
+func (e *fakeEditor) noted(text string) {
+	e.t.Helper()
+	e.waitUntil("diagnostic "+text, func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return slices.ContainsFunc(e.notes, func(note string) bool { return strings.Contains(note, text) })
+	})
 }

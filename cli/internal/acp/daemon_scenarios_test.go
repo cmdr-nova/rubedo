@@ -129,8 +129,11 @@ func TestReconnectRequiresALoadAfterAnotherEditorChangedHistory(t *testing.T) {
 	first.initialize()
 	session := first.newSession(workspace)
 	first.waitUntil("the session stream", func() bool { return d.subscribed(session) })
-	// A daemon restart ends the stream of the idle session and its lease.
+	// A daemon restart ends the stream of the idle session and its lease. A
+	// prompt sent before the adapter reads that loss is admitted to the dead
+	// stream and fails with it (robot-docs/acp.md), so wait for the loss.
 	d.crash()
+	first.noted("while idle; the next prompt reattaches")
 	second := startEditor(t, connect)
 	second.initialize()
 	second.result(second.request("session/resume", attachParams(session, workspace)))

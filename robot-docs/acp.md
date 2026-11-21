@@ -44,7 +44,12 @@ history cutoff with the last observed transcript position. Recovery requires an
 idle capture with no pending ACP input or unfinished output. The replacement
 stream must deliver its initial batch before the adapter admits the request. The
 adapter releases a failed replacement lease. Cancellation while a prompt waits
-for reattachment discards the waiting prompt.
+for reattachment discards the waiting prompt. The adapter notes on diagnostics
+when an idle session's stream or lease is lost. A prompt that arrives before the
+adapter has read the loss is admitted to the old observation, and the loss then
+fails it as `observation_uncertain`. The adapter cannot tell a dead stream from
+a quiet one until a read fails, so both outcomes are expected after a daemon
+restart.
 
 A disconnect during a turn or an uncertain write requires an explicit session
 load or resume. `lost` is terminal: the adapter cannot prove which output the
