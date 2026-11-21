@@ -25,28 +25,31 @@ type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) er
 type session struct {
 	sessionState
 	reconciler
-	resources         sessionResources
-	bufferFailure     error
-	ctx               context.Context
-	client            *daemon.ChatClient
-	watch             streamFunc
-	replayCancel      context.CancelFunc
-	ready             <-chan struct{}
-	adapter           *adapter
-	stop              context.CancelFunc
-	settings          app.ACPSettings
+	ctx           context.Context
+	bufferFailure error
+	watch         streamFunc
+	client        *daemon.ChatClient
+	replayCancel  context.CancelFunc
+	ready         <-chan struct{}
+	adapter       *adapter
+	stop          context.CancelFunc
+	id            string
+	cwd           string
+	settings      app.ACPSettings
+	usage         usageState
+	cursor        protocol.Cursor
+	buffered      []daemon.StreamEvent
+	servers       []protocol.ACPMCPServer
+	resources     sessionResources
+	lease         protocol.ACPLease
+	// observedHistory is the newest transcript position this session has
+	// seen; a reattach must report the same cutoff.
+	observedHistory int64
+	historyCutoff   int64
+	bufferedBytes   int
+	mu              sync.Mutex
+	// compactionEnabled is whether the editor advertised compaction updates.
 	compactionEnabled bool
-	id                string
-	cursor            protocol.Cursor
-	buffered          []daemon.StreamEvent
-	lease             protocol.ACPLease
-	cwd               string
-	servers           []protocol.ACPMCPServer
-	observedHistory   int64
-	historyCutoff     int64
-	bufferedBytes     int
-	mu                sync.Mutex
-	usage             usageState
 }
 
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
@@ -175,11 +178,11 @@ func (s *session) prompt(message request, blocks []json.RawMessage) bool {
 		return false
 	}
 	if isCompactPrompt(blocks) {
-		effects, refusal := s.sessionState.acceptCompact(message)
+		effects, refusal := s.acceptCompact(message)
 		s.runOrRefuse(message, effects, refusal)
 		return true
 	}
-	effects, refusal := s.sessionState.acceptPrompt(message, blocks)
+	effects, refusal := s.acceptPrompt(message, blocks)
 	s.runOrRefuse(message, effects, refusal)
 	return true
 }
@@ -195,7 +198,7 @@ func (s *session) runOrRefuse(message request, effects []effect, refusal *rpcErr
 func (s *session) admit(a *activity) {
 	handle, err := s.adapter.backend.Prepare(s.id, a.blocks)
 	if err != nil {
-		s.runEffects(s.sessionState.submitted(a, err))
+		s.runEffects(s.submitted(a, err))
 		return
 	}
 	a.handle = handle
@@ -205,7 +208,7 @@ func (s *session) admit(a *activity) {
 func (s *session) cancelPrompt() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.runEffects(s.sessionState.cancel())
+	s.runEffects(s.cancel())
 }
 
 func (s *session) cancelInput(id string, a *activity) {
@@ -213,7 +216,7 @@ func (s *session) cancelInput(id string, a *activity) {
 		receipt, err := s.adapter.backend.Cancel(s.ctx, s.id, id)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.runEffects(s.sessionState.cancelled(id, a, err, receipt))
+		s.runEffects(s.cancelled(id, a, err, receipt))
 	}()
 }
 
@@ -222,11 +225,7 @@ func removeID(ids []string, id string) []string {
 }
 
 func (s *session) fail(message string) {
-	s.runEffects(s.sessionState.markLost("observation_uncertain", message))
-}
-
-func (s *session) turnPendingLocked() bool {
-	return s.sessionState.turnPending()
+	s.runEffects(s.markLost("observation_uncertain", message))
 }
 
 func (s *session) compact(a *activity) {
@@ -236,7 +235,7 @@ func (s *session) compact(a *activity) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	enabled := s.compactionEnabled
-	s.runEffects(s.sessionState.completeCompact(a, result, err, s.id, enabled))
+	s.runEffects(s.completeCompact(a, result, err, s.id, enabled))
 }
 
 func (s *session) usageLocked(info *daemon.Usage) {
@@ -350,7 +349,7 @@ func (s *session) finishWithBarrier(item finishEffect) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.runEffects(s.sessionState.responseWritten(a))
+		s.runEffects(s.responseWritten(a))
 	}()
 }
 
@@ -370,7 +369,7 @@ func (s *session) submit(a *activity) {
 		err := s.adapter.backend.Submit(s.ctx, a.handle)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.runEffects(s.sessionState.submitted(a, err))
+		s.runEffects(s.submitted(a, err))
 	}()
 }
 
@@ -416,10 +415,10 @@ func (s *session) observe(event daemon.StreamEvent) {
 		return
 	}
 	if s.active != nil && s.active.handle != nil && event.OperationID == s.active.handle.ID() && event.Receipt != nil && event.Receipt.Admission == admissionAccepted {
-		s.runEffects(s.sessionState.admitted(s.active))
+		s.runEffects(s.admitted(s.active))
 	}
 	if event.Type == daemon.EventTurnMembership {
-		s.runEffects(s.sessionState.turnMembership(event.TurnID, event.SubmissionIDs))
+		s.runEffects(s.turnMembership(event.TurnID, event.SubmissionIDs))
 	}
 	if s.turn == "" || event.TurnID != "" && event.TurnID != s.turn {
 		return
@@ -480,7 +479,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 			clear(s.withheld)
 		}
 	case daemon.EventTurnCompleted:
-		s.runEffects(s.sessionState.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
+		s.runEffects(s.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
 	}
 }
 
