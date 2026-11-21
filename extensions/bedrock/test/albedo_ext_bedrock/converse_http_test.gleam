@@ -12,6 +12,9 @@ import albedo_anthropic/refusal
 import albedo_clock
 import albedo_ext_bedrock/converse_events.{type Reply}
 import albedo_ext_bedrock/converse_http
+import albedo_ext_bedrock/converse_http_fixture.{
+  type Fixture, Delay, Disconnect, Finish, Headers, Raw, ReceiveRequest, Send,
+} as peer
 import albedo_ext_bedrock/converse_stream
 import albedo_model as types
 import albedo_model_stream
@@ -25,54 +28,6 @@ import gleam/result
 import gleam/string
 import gleam/string_tree
 import qcheck
-
-type Fixture
-
-type Action {
-  Headers
-  Send(BitArray)
-  Raw(BitArray)
-  Delay(Int)
-  Finish
-  ReceiveRequest
-  Disconnect
-}
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "start")
-fn start(status: Int, content_type: String, actions: List(Action)) -> Fixture
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "url")
-fn url(fixture: Fixture) -> String
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "stop")
-fn stop(fixture: Fixture) -> Nil
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "await_closed")
-fn await_closed(fixture: Fixture) -> Bool
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "frame")
-fn frame(headers: List(#(String, String)), payload: BitArray) -> BitArray
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "record")
-fn record(event: types.Event) -> Nil
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "events")
-fn events() -> List(types.Event)
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "clear_events")
-fn clear_events() -> Nil
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "hex_size")
-fn hex_size(bytes: BitArray) -> String
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "string_size")
-fn string_size(text: String) -> String
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "raise_callback")
-fn raise_callback() -> types.Control
-
-@external(erlang, "albedo_bedrock_converse_http_fixture", "caught_callback")
-fn caught_callback(run: fn() -> a) -> Bool
 
 @external(erlang, "erlang", "crc32")
 fn crc32(bytes: BitArray) -> Int
@@ -96,15 +51,16 @@ pub fn a_converse_reply_arrives_whole_at_any_chunking_test_() -> albedo_property
       ]),
     ),
   )
-  clear_events()
+  peer.clear_events()
   let sends = list.map(chunk(bytes(reply), cuts), Send)
-  let fixture = start(200, header, list.flatten([[Headers], sends, [Finish]]))
+  let fixture =
+    peer.start(200, header, list.flatten([[Headers], sends, [Finish]]))
   let result =
     converse_http.exchange(request(fixture), reducer(), keep)
     |> result.map(fn(turn) { types.Turn(..turn, thought_ms: None) })
-  stop(fixture)
+  peer.stop(fixture)
   assert result == Ok(direct(reply))
-  assert events()
+  assert peer.events()
     == [types.Responded(200), ..converse_events.expected_events(reply)]
 }
 
@@ -182,7 +138,7 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
     150,
     qcheck.tuple2(converse_events.reply(), fault()),
   )
-  clear_events()
+  peer.clear_events()
   let frames = list.map(converse_events.frames(reply), encode_frame)
   let count = list.length(frames)
   let all = [types.Responded(200), ..converse_events.expected_events(reply)]
@@ -200,7 +156,7 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
       #(
         [Headers, ..list.append(send(frames), [Finish])],
         fn(event) {
-          record(event)
+          peer.record(event)
           case recorded() > n {
             True -> types.Stop
             False -> types.Continue
@@ -208,7 +164,7 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
         },
         fn(result) {
           assert result == Error(types.Cancelled)
-          assert events() == list.take(all, n + 1)
+          assert peer.events() == list.take(all, n + 1)
         },
       )
     }
@@ -216,7 +172,7 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
       let assert Ok(#(kind, header, name, payload, reason, status)) =
         list.drop(exceptions, row % list.length(exceptions)) |> list.first
       let failure =
-        frame([#(":message-type", kind), #(header, name)], <<payload:utf8>>)
+        peer.frame([#(":message-type", kind), #(header, name)], <<payload:utf8>>)
       #(
         [
           Headers,
@@ -230,7 +186,7 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
           assert actual_status == status
           assert string.contains(detail, name)
           // What came before the failure was still delivered, in order.
-          let seen = events()
+          let seen = peer.events()
           assert list.take(all, list.length(seen)) == seen
         },
       )
@@ -254,12 +210,12 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
       let assert Ok(bad) =
         list.drop(
           [
-            frame([#(":message-type", "event")], <<"{}">>),
-            frame([#(":message-type", "unknown")], <<"{}">>),
-            frame([#(":message-type", "event"), #(":event-type", "text")], <<
+            peer.frame([#(":message-type", "event")], <<"{}">>),
+            peer.frame([#(":message-type", "unknown")], <<"{}">>),
+            peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
               255,
             >>),
-            frame([#(":message-type", "event"), #(":event-type", "text")], <<
+            peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
               "not JSON",
             >>),
           ],
@@ -299,10 +255,10 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
       },
     )
   }
-  let fixture = start(200, content_type, actions)
+  let fixture = peer.start(200, content_type, actions)
   let result = converse_http.exchange(request(fixture), reducer(), on_event)
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   check(result)
   assert closed as "a failed response's connection stayed open"
 }
@@ -385,11 +341,11 @@ pub fn responses_the_pump_cannot_read_fail_and_close_test() -> Nil {
       "too large",
     ),
   ])
-  let fixture = start(status, header, actions)
+  let fixture = peer.start(status, header, actions)
   let result =
     converse_http.exchange(change(request(fixture)), reducer(), ignore)
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   let failed = case expect, result {
     "invalid", Error(types.InvalidEvent(reason)) ->
       string.contains(reason, content_type)
@@ -410,12 +366,12 @@ pub fn an_invalid_budget_fails_before_any_request_test() -> Nil {
       albedo_openai.Exchange(..exchange, first_event_timeout_ms: Some(0))
     },
   ])
-  let fixture = start(200, content_type, [])
+  let fixture = peer.start(200, content_type, [])
   let streamed =
     converse_http.exchange(change(request(fixture)), reducer(), ignore)
   let whole =
     converse_http.exchange_sync(change(request(fixture)), "model", ignore)
-  stop(fixture)
+  peer.stop(fixture)
   let assert Error(types.InvalidRequest(_)) = streamed
   let assert Error(types.InvalidRequest(_)) = whole
   Nil
@@ -430,10 +386,11 @@ pub fn a_reducer_that_settles_before_http_eof_is_refused_test() -> Nil {
       fn(_) { Ok(#(reducer(), [], Some(turn))) },
       fn() { Ok(turn) },
     )
-  let fixture = start(200, content_type, [Headers, Send(event("text", "{}"))])
+  let fixture =
+    peer.start(200, content_type, [Headers, Send(event("text", "{}"))])
   let result = converse_http.exchange(request(fixture), early, ignore)
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   let assert Error(types.InvalidEvent(reason)) = result
   assert string.contains(reason, "before HTTP EOF")
   assert closed
@@ -459,23 +416,23 @@ pub fn the_first_event_deadline_ends_at_the_first_whole_frame_test() -> Nil {
       Ok(direct(text_reply())),
     ),
   ])
-  let fixture = start(200, content_type, actions)
+  let fixture = peer.start(200, content_type, actions)
   let exchange =
     albedo_openai.Exchange(
       ..request(fixture),
       first_event_timeout_ms: Some(200),
     )
   let result = converse_http.exchange(exchange, reducer(), ignore)
-  stop(fixture)
+  peer.stop(fixture)
   assert result == expected
 }
 
 /// TCP bytes arrive inside the budget, but the last header line does not.
 /// An HTTP parser must not restart the first-event clock on each fragment.
 pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> Nil {
-  clear_events()
+  peer.clear_events()
   let fixture =
-    start(200, content_type, [
+    peer.start(200, content_type, [
       Raw(<<"HTTP/1.1 200 fixture\r\n">>),
       Delay(70),
       Raw(<<"content-type: application/vnd.amazon.eventstream\r\n">>),
@@ -494,23 +451,25 @@ pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> N
   let started = albedo_clock.monotonic_ms()
   let result = converse_http.exchange(exchange, reducer(), keep)
   let elapsed = albedo_clock.monotonic_ms() - started
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   assert result == Error(types.Timeout(types.AwaitingHeaders, 200))
   assert elapsed >= 150 && elapsed < 500
-  assert events() == []
+  assert peer.events() == []
   assert closed
 }
 
 /// A chunk extension can drip without exposing any AWS frame to the pump.
 /// Its partial chunk-size line must share the original absolute deadline.
 pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() -> Nil {
-  clear_events()
+  peer.clear_events()
   let bytes = bytes(text_reply())
   let fixture =
-    start(200, content_type, [
+    peer.start(200, content_type, [
       Headers,
-      Raw(bit_array.from_string(hex_size(bytes) <> ";fixture=")),
+      Raw(bit_array.from_string(
+        int.to_base16(bit_array.byte_size(bytes)) <> ";fixture=",
+      )),
       Delay(150),
       Raw(<<"a">>),
       Delay(150),
@@ -529,20 +488,20 @@ pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() 
   let started = albedo_clock.monotonic_ms()
   let result = converse_http.exchange(exchange, reducer(), keep)
   let elapsed = albedo_clock.monotonic_ms() - started
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   assert result == Error(types.Timeout(types.AwaitingFirstEvent, 500))
   assert elapsed >= 450 && elapsed < 850
-  assert events() == [types.Responded(200)]
+  assert peer.events() == [types.Responded(200)]
   assert closed
 }
 
 /// A complete response may queue while a callback runs. Expiry still wins;
 /// neither queued deltas nor tool proposals may be published afterwards.
 pub fn expired_first_event_budget_rejects_an_already_queued_response_test() -> Nil {
-  clear_events()
+  peer.clear_events()
   let fixture =
-    start(200, content_type, [Headers, Send(bytes(tool_reply())), Finish])
+    peer.start(200, content_type, [Headers, Send(bytes(tool_reply())), Finish])
   let exchange =
     albedo_openai.Exchange(
       ..request(fixture),
@@ -550,24 +509,24 @@ pub fn expired_first_event_budget_rejects_an_already_queued_response_test() -> N
     )
   let result =
     converse_http.exchange(exchange, reducer(), fn(event) {
-      record(event)
+      peer.record(event)
       case event {
         types.Responded(_) -> albedo_clock.sleep(250)
         _ -> Nil
       }
       types.Continue
     })
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   assert result == Error(types.Timeout(types.AwaitingFirstEvent, 200))
-  assert events() == [types.Responded(200)]
+  assert peer.events() == [types.Responded(200)]
   assert closed
 }
 
 /// Thinking time runs from the event before the first reasoning delta to the
 /// next other event, and metering still arrives.
 pub fn reasoning_time_is_measured_across_the_stream_test() -> Nil {
-  clear_events()
+  peer.clear_events()
   let reply =
     converse_events.Reply(
       [
@@ -584,7 +543,7 @@ pub fn reasoning_time_is_measured_across_the_stream_test() -> Nil {
     list.map(converse_events.frames(reply), encode_frame)
   let assert [thinking, ..rest] = rest
   let fixture =
-    start(200, content_type, [
+    peer.start(200, content_type, [
       Headers,
       Send(start_frame),
       Delay(30),
@@ -594,12 +553,12 @@ pub fn reasoning_time_is_measured_across_the_stream_test() -> Nil {
       Finish,
     ])
   let result = converse_http.exchange(request(fixture), reducer(), keep)
-  stop(fixture)
+  peer.stop(fixture)
   let assert Ok(turn) = result
   let assert Some(ms) = turn.thought_ms
   assert ms >= 25
   assert list.contains(
-    events(),
+    peer.events(),
     types.Metered(converse_events.expected_usage(reply), Some(3)),
   )
 }
@@ -620,7 +579,7 @@ pub fn a_clean_response_leaves_its_connection_for_the_next_request_test() -> Nil
     }),
   ])
   let fixture =
-    start(200, header, [
+    peer.start(200, header, [
       Headers,
       Send(body),
       Finish,
@@ -636,7 +595,7 @@ pub fn a_clean_response_leaves_its_connection_for_the_next_request_test() -> Nil
     )
   let first = exchange(request)
   let second = exchange(request)
-  stop(fixture)
+  peer.stop(fixture)
   let assert Ok(turn) = first
   assert turn.tool_calls != []
   assert second == first
@@ -660,19 +619,24 @@ pub fn a_synchronous_converse_response_is_read_bounded_and_metered_once_test() -
   use #(actions, framing) <- list.each([
     #([Headers, Send(<<body:utf8>>), Finish], "chunked"),
     #(
-      [head("content-length: " <> string_size(body) <> "\r\n"), Disconnect],
+      [
+        head(
+          "content-length: " <> int.to_string(string.byte_size(body)) <> "\r\n",
+        ),
+        Disconnect,
+      ],
       "length",
     ),
     #([head("connection: close\r\n"), Disconnect], "close"),
   ])
-  clear_events()
-  let fixture = start(200, "application/json", actions)
+  peer.clear_events()
+  let fixture = peer.start(200, "application/json", actions)
   let result =
     converse_http.exchange_sync(request(fixture), converse_events.model, keep)
-  stop(fixture)
+  peer.stop(fixture)
   assert result == Ok(expected) as framing
   let assert Some(usage) = expected.usage
-  assert events()
+  assert peer.events()
     == [
       types.Responded(200),
       types.Metered(usage, Some(usage.input_tokens + usage.output_tokens)),
@@ -687,11 +651,11 @@ pub fn a_synchronous_converse_response_fails_closed_test() -> Nil {
     #([Headers, Send(body), Finish], 8_388_608, stop_on_metering, "cancelled"),
     #([Headers, Send(body), Finish], 8_388_608, raise_on_metering, "raised"),
   ])
-  let fixture = start(200, "application/json", actions)
+  let fixture = peer.start(200, "application/json", actions)
   let exchange =
     albedo_openai.Exchange(..request(fixture), max_event_bytes: budget)
   let raised =
-    caught_callback(fn() {
+    peer.caught_callback(fn() {
       let result =
         converse_http.exchange_sync(exchange, converse_events.model, on_event)
       case expected, result {
@@ -700,8 +664,8 @@ pub fn a_synchronous_converse_response_fails_closed_test() -> Nil {
         _, _ -> panic as { expected <> ": " <> string.inspect(result) }
       }
     })
-  let closed = await_closed(fixture)
-  stop(fixture)
+  let closed = peer.await_closed(fixture)
+  peer.stop(fixture)
   assert raised == { expected == "raised" }
   assert closed as expected
 }
@@ -715,7 +679,7 @@ fn stop_on_metering(event: types.Event) -> types.Control {
 
 fn raise_on_metering(event: types.Event) -> types.Control {
   case event {
-    types.Metered(..) -> raise_callback()
+    types.Metered(..) -> peer.raise_callback()
     _ -> types.Continue
   }
 }
@@ -724,7 +688,7 @@ fn raise_on_metering(event: types.Event) -> types.Control {
 
 fn request(fixture: Fixture) -> albedo_openai.Exchange {
   albedo_openai.Exchange(
-    url(fixture),
+    peer.url(fixture),
     [],
     string_tree.new(),
     2000,
@@ -750,7 +714,7 @@ fn direct(reply: Reply) -> types.Turn {
 }
 
 fn keep(event: types.Event) -> types.Control {
-  record(event)
+  peer.record(event)
   types.Continue
 }
 
@@ -760,13 +724,15 @@ fn ignore(_: types.Event) -> types.Control {
 
 /// How many callbacks have been recorded, leaving them recorded.
 fn recorded() -> Int {
-  let seen = events()
-  list.each(seen, record)
+  let seen = peer.events()
+  list.each(seen, peer.record)
   list.length(seen)
 }
 
 fn event(name: String, payload: String) -> BitArray {
-  frame([#(":message-type", "event"), #(":event-type", name)], <<payload:utf8>>)
+  peer.frame([#(":message-type", "event"), #(":event-type", name)], <<
+    payload:utf8,
+  >>)
 }
 
 fn encode_frame(frame: #(String, String)) -> BitArray {
