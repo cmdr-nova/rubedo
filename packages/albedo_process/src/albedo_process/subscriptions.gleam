@@ -124,6 +124,31 @@ pub fn publish(namespace: String, key: String) -> Nil {
   })
 }
 
+/// The process that forwards `subscription`'s wake, for this package's
+/// tests.
+@internal
+pub fn notifier(subscription: Subscription) -> Pid {
+  subscription.notifier
+}
+
+/// The subject `subscription`'s wake arrives on, for this package's tests.
+@internal
+pub fn wakes(subscription: Subscription) -> Subject(Nil) {
+  subscription.wakes
+}
+
+/// Whether the registry still holds `subscription`, for this package's
+/// tests.
+@internal
+pub fn registered(subscription: Subscription) -> Bool {
+  table.exists(AlbedoProcessSubscriptions)
+  && table.unless_missing(
+    fn() { lookup(AlbedoProcessSubscriptions, subscription.id) },
+    [],
+  )
+  != []
+}
+
 /// Records `notifier` under `id`, creating the table when there is none.
 fn register(id: Id, notifier: Pid) -> Nil {
   table.ensure(AlbedoProcessSubscriptions, fn() {
@@ -251,6 +276,9 @@ fn match_object(
   table: Table,
   pattern: #(#(String, String, Atom), Atom),
 ) -> List(#(Id, Pid))
+
+@external(erlang, "ets", "lookup")
+fn lookup(table: Table, id: Id) -> List(#(Id, Pid))
 
 @external(erlang, "ets", "take")
 fn take(table: Table, id: Id) -> List(#(Id, Pid))
