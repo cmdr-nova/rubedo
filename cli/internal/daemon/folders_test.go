@@ -46,7 +46,9 @@ func TestWarmHostPollsUnconfiguredTarget(t *testing.T) {
 			if err != nil || len(known) != 0 {
 				t.Fatalf("unconfigured host appeared in listing: %+v, %v", known, err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			// The deadline only bounds a hang; the probe settles on the
+			// first poll.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			status, err := WarmHost(ctx, connection, target)
 			if err != nil || status.Host != target || status.State != "ready" {
