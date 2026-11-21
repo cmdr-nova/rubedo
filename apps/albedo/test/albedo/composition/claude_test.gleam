@@ -1,5 +1,6 @@
 // Signed Claude SSE replay, schema unions, billing hashes, and stored-credential enumeration have edge cases absent from the fake E2E provider.
 import albedo/model_loop/loop
+import albedo/support/scratch
 import albedo_anthropic/schema as schemas
 import albedo_anthropic/stream as messages_stream
 import albedo_ext_claude/accounts as claude_accounts
@@ -1006,21 +1007,12 @@ fn list_first(items: List(types.ReplayItem)) -> types.ReplayItem {
   first
 }
 
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
-
-@external(erlang, "albedo_skills_test_support", "write")
-fn write(base: String, path: String, contents: String) -> String
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil
-
 // A missing refresh token once crashed background quota enumeration. Calling
 // quota directly makes the failure visible instead of leaving it in logs.
 pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       "{\"accounts\":{\"anthropic\":[{\"type\":\"oauth\",\"access\":\"legacy-access\"},"
@@ -1032,20 +1024,20 @@ pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
     list.map(claude_accounts.quota(home), fn(entry) {
       json.parse(json.to_string(entry.1), access)
     })
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn malformed_expiry_cannot_authenticate_but_stays_visible_to_quota_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       "{\"accounts\":{\"anthropic\":{\"type\":\"oauth\",\"access\":\"fixture-access\",\"refresh\":\"fixture-refresh\",\"expires\":\"invalid\",\"accountId\":\"fixture-id\"}}}",
     )
   let assert Error(_) = claude_accounts.select(home, "fixture-session", "")
   let assert [#("fixture-id", _)] = claude_accounts.quota(home)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 // Claude's fixed authenticated endpoint cannot receive the E2E fixture payloads.

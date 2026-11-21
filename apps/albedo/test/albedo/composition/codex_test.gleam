@@ -1,5 +1,6 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
 // The login callback identity is internal; /auth replaces it with a public id.
+import albedo/support/scratch
 import albedo_clock
 import albedo_ext_codex/accounts
 import albedo_ext_codex/catalog
@@ -63,29 +64,29 @@ pub fn unidentified_login_accounts_never_use_tokens_as_identities_test() -> Nil 
 }
 
 pub fn sessions_stick_to_and_distribute_across_codex_accounts_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let first = access(home, "session-1")
   access(home, "session-1") |> should.equal(first)
   let accounts =
     [access(home, "session-1"), access(home, "session-2")]
     |> list.unique
   list.length(accounts) |> should.equal(2)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn session_pin_survives_credential_reordering_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let selected = access(home, "durable-session")
-  let _ = write(home, "creds.json", reversed_credentials)
+  let _ = scratch.write(home, "creds.json", reversed_credentials)
   access(home, "durable-session") |> should.equal(selected)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn revoked_codex_account_needs_sign_in_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(revoked, client) = codex_client(home, "revoked-session")
   let assert Some(message) =
     codex.account_failure(
@@ -103,12 +104,12 @@ pub fn revoked_codex_account_needs_sign_in_test() -> Nil {
   let assert Some(_) =
     codex.account_failure(home, last, codex_wire.refusal(401, "token_revoked"))
   let assert Error(_) = selected_access(home, "revoked-session")
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn usage_limit_moves_the_session_to_a_sibling_account_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(limited, client) = codex_client(home, "busy-session")
 
   // Ordinary rate limiting is transient and must not move the session.
@@ -132,7 +133,7 @@ pub fn usage_limit_moves_the_session_to_a_sibling_account_test() -> Nil {
   let assert Some(exhausted) =
     codex.account_failure(home, sibling, codex_wire.refusal(429, body))
   string.contains(exhausted, "no other ChatGPT account") |> should.be_true
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 /// Replays a stream where the named tokens answer 429 with `body` and every
@@ -178,8 +179,8 @@ fn drain(tried: process.Subject(String), found: List(String)) -> List(String) {
 }
 
 pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let session = "fast-rotation-session"
   let #(first_account, first) = codex_client(home, session)
   let second_account = case first_account {
@@ -188,7 +189,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
   }
   let now = albedo_clock.os_system_ms()
   let _ =
-    write(
+    scratch.write(
       home,
       "codex-models.json",
       json.to_string(
@@ -251,7 +252,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
       _ -> "fast"
     },
   )
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn cached_fast_model(now: Int, tier_id: String, access: String) -> json.Json {
@@ -286,8 +287,8 @@ fn cached_fast_model(now: Int, tier_id: String, access: String) -> json.Json {
 }
 
 pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(_, first) = codex_client(home, "swarm-session")
   let tried = process.new_subject()
   let body =
@@ -305,12 +306,12 @@ pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
   let attempts = drain(tried, [])
   list.length(attempts) |> should.equal(2)
   list.first(attempts) |> should.equal(Ok(first.client.connection.api_key))
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(_, first) = codex_client(home, "burst-session")
   let tried = process.new_subject()
   let request = albedo_openai.request("gpt-6-luna", [types.User("hi")])
@@ -328,12 +329,12 @@ pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
   )
   |> should.equal(Error(codex_wire.refusal(500, "second account answered")))
   list.length(drain(tried, [])) |> should.equal(2)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(_, first) = codex_client(home, "busy-swarm")
   let tried = process.new_subject()
   let body =
@@ -358,12 +359,12 @@ pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
   // Each account once, then four waits with a retry after each, then it stops.
   list.length(drain(tried, [])) |> should.equal(6)
   drain(paused, []) |> should.equal(["4000", "8000", "15000", "30000"])
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let #(_, first) = codex_client(home, "spent-swarm")
   let #(_, second) = codex_client(home, "other-spent-swarm")
   let tried = process.new_subject()
@@ -387,19 +388,19 @@ pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
       fn(_) { panic as "a usage limit lasts hours; it must not be waited on" },
     )
   list.length(drain(tried, [])) |> should.equal(2)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn selected_account_overrides_the_session_pin_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let pinned = access(home, "pinned-session")
   let other = case pinned {
     "account-1" -> "account-2"
     _ -> "account-1"
   }
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       string.replace(
@@ -410,7 +411,7 @@ pub fn selected_account_overrides_the_session_pin_test() -> Nil {
     )
   access(home, "pinned-session") |> should.equal(other)
   access(home, "any-session") |> should.equal(other)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn codex_client(home: String, session: String) -> #(String, codex.Connection) {
@@ -433,24 +434,15 @@ fn selected_access(
   codex.Access(value.access, accounts.account_id(value))
 }
 
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
-
-@external(erlang, "albedo_skills_test_support", "write")
-fn write(base: String, relative: String, content: String) -> String
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil
-
 // A rejected in-flight token must not mark or delete a replacement saved under
 // the same public/provider identity. E2E cannot hold this exact mutation point.
 pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", credentials)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", credentials)
   let session = "replaced-token"
   let #(_, attempted) = codex_client(home, session)
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       string.replace(
@@ -473,7 +465,7 @@ pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
   let assert Ok(_) = accounts.revoke(attempted.stored)
   let #(_, current) = codex_client(home, session)
   current.client.connection.api_key |> should.equal("replacement-access")
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 // OpenAI may omit refresh_token and claims on renewal. Losing the stored

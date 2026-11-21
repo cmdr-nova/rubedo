@@ -1,6 +1,7 @@
 //// Account quota, capacity routing, and exact pool ordering require provider
 //// limit states and captured clocks the E2E fake provider cannot reproduce.
 
+import albedo/support/scratch
 import albedo_clock
 import albedo_ext_antigravity/accounts as antigravity_accounts
 import albedo_ext_antigravity/extension as antigravity
@@ -143,8 +144,8 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
 }
 
 pub fn antigravity_sessions_spread_and_stick_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let pool = fn(session) {
     antigravity.pool(home, session, fn(_, _, _) {
       Error(types.Timeout(types.Connecting, 1))
@@ -155,12 +156,12 @@ pub fn antigravity_sessions_spread_and_stick_test() -> Nil {
   again |> should.equal(first)
   let assert Ok(other) = { pool("session-2") }.current()
   { other.access.token == first.access.token } |> should.be_false
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let tried = process.new_subject()
   let pool =
     antigravity.pool(
@@ -205,15 +206,15 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
     )
   string.contains(message, "quota exhausted") |> should.be_true
   string.contains(message, "no other Google account") |> should.be_true
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 /// A profile pinned to one account cannot rotate to its sibling, so a 429 on
 /// it must not invite the user to resend: the same account would answer again.
 pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", pinned_accounts)
-  let _ = write(home, "config.json", pinned_config)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", pinned_accounts)
+  let _ = scratch.write(home, "config.json", pinned_config)
   let assert Ok([snapshot, ..]) = antigravity_accounts.all(home)
   let one =
     antigravity.Connection(
@@ -231,11 +232,11 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
   string.contains(message, "two@example.com") |> should.be_false
   string.contains(message, "next turn will use") |> should.be_false
   string.contains(message, "Send your message again") |> should.be_false
-  cleanup(root)
+  scratch.cleanup(root)
 
   // Unpinned, the same 429 does hand the next turn to the sibling.
-  let #(free_root, _, free_home) = fixture()
-  let _ = write(free_home, "creds.json", pinned_accounts)
+  let #(free_root, _, free_home) = scratch.fixture()
+  let _ = scratch.write(free_home, "creds.json", pinned_accounts)
   let assert Ok([snapshot, ..]) = antigravity_accounts.all(free_home)
   let one =
     antigravity.Connection(
@@ -251,14 +252,14 @@ pub fn antigravity_pinned_profile_names_its_account_instead_of_a_sibling_test() 
     )
   string.contains(open, "pinned to") |> should.be_false
   string.contains(open, "next turn will use two@example.com") |> should.be_true
-  cleanup(free_root)
+  scratch.cleanup(free_root)
 }
 
 /// Claude behind Cloud Code Assist is held to Anthropic's 2000px rule, so an
 /// oversized image is fitted before the request rather than refused after it.
 pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let tried = process.new_subject()
   let claude_pool =
     antigravity.pool_for_model(
@@ -383,12 +384,12 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
   string.contains(gemini_msg, "two@example.com is limited on Claude until")
   |> should.be_true
 
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let tried = process.new_subject()
   let pool =
     antigravity.pool(
@@ -427,12 +428,12 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
   // The session now sticks to the sibling until the quota resets.
   let assert Ok(next) = pool.current()
   { next.access.token == first.access.token } |> should.be_false
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let tried = process.new_subject()
   let paused = process.new_subject()
   let pool =
@@ -464,7 +465,7 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
   // Capacity is the model's, not the account's: the same account each time.
   drain(tried, []) |> list.unique |> should.equal([first.access.token])
   drain(paused, []) |> should.equal(["4000", "8000", "15000", "30000"])
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 const codex_accounts =
@@ -474,9 +475,9 @@ const codex_profiles =
   "{\"providers\":{\"plain\":{\"extension\":\"codex\"},\"pinned\":{\"extension\":\"codex\",\"accountId\":\"one\"},\"last\":{\"extension\":\"codex\",\"accountIds\":[\"one\"]},\"rotating\":{\"extension\":\"codex\",\"accountIds\":[\"one\",\"two\"]}}}"
 
 pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", codex_accounts)
-  let _ = write(home, "config.json", codex_profiles)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", codex_accounts)
+  let _ = scratch.write(home, "config.json", codex_profiles)
   let tried = process.new_subject()
   let pool =
     codex.profile_pool(home, "plain-session", "plain", fn(client, _, _) {
@@ -505,13 +506,13 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
   string.ends_with(message, "run /login") |> should.be_true
   let assert Ok(again) = pool.current()
   again.client.connection.api_key |> should.equal("codex-one")
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn codex_revocation_marks_the_account_and_rotation_skips_it_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", codex_accounts)
-  let _ = write(home, "config.json", codex_profiles)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", codex_accounts)
+  let _ = scratch.write(home, "config.json", codex_profiles)
   let tried = process.new_subject()
   let pool =
     codex.profile_pool(home, "rotate-session", "rotating", fn(client, _, _) {
@@ -543,7 +544,7 @@ pub fn codex_revocation_marks_the_account_and_rotation_skips_it_test() -> Nil {
   pool.reject(second)
   // Account three is still saved but was never a member of this rotation.
   pool.current() |> should.be_error
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 /// A compatible-endpoint stream for a pool whose stream reports no price here.
@@ -556,9 +557,9 @@ fn plain_stream(
 }
 
 pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", codex_accounts)
-  let _ = write(home, "config.json", codex_profiles)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", codex_accounts)
+  let _ = scratch.write(home, "config.json", codex_profiles)
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
   list.each(["plain", "pinned"], fn(profile) {
@@ -572,7 +573,7 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   second.client.connection.api_key |> should.equal("codex-two")
   rotating.mark(second, limit_of(codex_wire.refusal(429, body)))
   |> should.equal(Some(rotation.Marked(types.Lasting, False)))
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn key_accounts(provider: String, a: String, b: String) -> String {
@@ -596,12 +597,16 @@ fn api_key(connection: key_accounts.Connection) -> String {
 }
 
 pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let first_key = "ka-" <> int.to_string(unique())
   let second_key = "kb-" <> int.to_string(unique())
-  let _ = write(home, "config.json", rotating_config("openai"))
+  let _ = scratch.write(home, "config.json", rotating_config("openai"))
   let _ =
-    write(home, "creds.json", key_accounts("openai", first_key, second_key))
+    scratch.write(
+      home,
+      "creds.json",
+      key_accounts("openai", first_key, second_key),
+    )
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"message\":\"Account billing exhausted.\",\"code\":\"Throttling.AllocationQuota\"}}"
@@ -638,26 +643,26 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   let assert Ok(next) = pool.current()
   next.client.api_key |> should.equal(second_key)
   next.client.base_url |> should.equal("http://127.0.0.1:1/b")
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 /// A profile that names no account and keeps its own key, and a `first`
 /// rotation, each send only their own key: a limit fails the request rather
 /// than move it to another saved key.
 pub fn plain_and_first_key_profiles_never_reach_another_saved_key_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let first_key = "ka-" <> int.to_string(unique())
   let second_key = "kb-" <> int.to_string(unique())
   let own_key = "own-" <> int.to_string(unique())
   let _ =
-    write(
+    scratch.write(
       home,
       "config.json",
       "{\"accountsVersion\":2,\"providers\":{\"first\":{\"extension\":\"openai\",\"accountIds\":[\"one\",\"two\"],\"rotation\":\"first\",\"protocol\":\"chat_completions\"},\"plain\":{\"extension\":\"openai\",\"baseUrl\":\"http://127.0.0.1:1/a\",\"protocol\":\"chat_completions\"}}}",
     )
   let saved = key_accounts("openai", first_key, second_key)
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       string.drop_end(saved, 1)
@@ -700,16 +705,16 @@ pub fn plain_and_first_key_profiles_never_reach_another_saved_key_test() -> Nil 
     should_be_limited(outcome)
     assert list.unique(drain(tried, [])) == [key]
   })
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let first_key = "go-a-" <> int.to_string(unique())
   let second_key = "go-b-" <> int.to_string(unique())
-  let _ = write(home, "config.json", rotating_config("opencode-go"))
+  let _ = scratch.write(home, "config.json", rotating_config("opencode-go"))
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       key_accounts("opencode-go", first_key, second_key),
@@ -748,27 +753,27 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   next.client.connection.base_url |> should.equal("http://127.0.0.1:1/b")
   let pinned =
     "{\"providers\":{\"rotating\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"}}}"
-  let _ = write(home, "config.json", pinned)
+  let _ = scratch.write(home, "config.json", pinned)
   let fixed =
     opencode_go.pool(home, "rotating", "pinned", key_environment.empty())
   let assert Ok(fixed_first) = fixed.current()
   let assert Some(rotation.Marked(types.Lasting, False)) =
     fixed.mark(fixed_first, limit_of(opencode_go_wire.refusal(429, body)))
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let first_key = "go-fixed-" <> int.to_string(unique())
   let second_key = "go-unused-" <> int.to_string(unique())
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       key_accounts("opencode-go", first_key, second_key),
     )
   let _ =
-    write(
+    scratch.write(
       home,
       "config.json",
       "{\"providers\":{\"pinned\":{\"extension\":\"opencode-go\",\"accountId\":\"one\"},\"plain\":{\"extension\":\"opencode-go\",\"apiKey\":\""
@@ -806,17 +811,18 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
     let assert Ok(again) = pool.current()
     again.client.connection.api_key |> should.equal(first_key)
   })
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn opencode_go_missing_rotation_member_is_an_error_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "config.json", rotating_config("opencode-go"))
-  let _ = write(home, "creds.json", "{\"accounts\":{\"opencode-go\":[]}}")
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "config.json", rotating_config("opencode-go"))
+  let _ =
+    scratch.write(home, "creds.json", "{\"accounts\":{\"opencode-go\":[]}}")
   let pool =
     opencode_go.pool(home, "rotating", "missing", key_environment.empty())
   pool.current() |> should.be_error
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 /// Google's body for a suspended account, from oh-my-pi issue 18341.
@@ -827,8 +833,8 @@ const suspension =
 /// limit advice; once every account is suspended, selection fails without a
 /// request.
 pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "creds.json", google_accounts)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "creds.json", google_accounts)
   let assert Ok([one, _]) = antigravity_accounts.all(home)
   let connection = fn(snapshot, token, email) {
     antigravity.Connection(snapshot, antigravity.Access(token, "p", email))
@@ -882,7 +888,7 @@ pub fn antigravity_suspended_account_is_never_selected_again_test() -> Nil {
     antigravity_accounts.select(home, "after-suspension", "", None)
   string.contains(refused, "no other Google account can take over")
   |> should.be_true
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn google() -> antigravity.Endpoints {
@@ -891,15 +897,6 @@ fn google() -> antigravity.Endpoints {
 
 @external(erlang, "erlang", "unique_integer")
 fn unique() -> Int
-
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
-
-@external(erlang, "albedo_skills_test_support", "write")
-fn write(base: String, relative: String, content: String) -> String
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil
 
 pub fn account_order_keeps_selected_limited_and_tied_deadlines_distinct_test() -> Nil {
   let entries = [
@@ -1254,7 +1251,7 @@ pub fn claude_accounts_are_an_account_in_an_organization_test() -> Nil {
 /// A quota report with a spent window marks the Claude account until it
 /// resets, so selection passes over it before a request is refused.
 pub fn claude_quota_heal_marks_a_spent_account_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let account = fn(id) {
     "{\"type\":\"oauth\",\"access\":\"a-"
     <> id
@@ -1265,7 +1262,7 @@ pub fn claude_quota_heal_marks_a_spent_account_test() -> Nil {
     <> "\"}"
   }
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       "{\"accounts\":{\"anthropic\":["
@@ -1302,5 +1299,5 @@ pub fn claude_quota_heal_marks_a_spent_account_test() -> Nil {
   let assert [one, two] = values
   credentials.until(one, None) |> should.equal(reset)
   credentials.until(two, None) |> should.equal(0)
-  cleanup(root)
+  scratch.cleanup(root)
 }

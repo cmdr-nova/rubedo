@@ -131,7 +131,7 @@ flush_inputs() ->
 %% the actual OAuth owner. Monitoring proves worker death without a sleep.
 cancellation() ->
     with_server(expires_in(600), [], <<>>, fun(Base, Server) ->
-        {Root, _, Home} = albedo_skills_test_support:fixture(),
+        {Root, _, Home} = 'albedo@support@scratch':fixture(),
         Parent = self(),
         Start = fun() ->
             {ok, {Url, Instructions, Complete}} =
@@ -153,7 +153,7 @@ cancellation() ->
                     {account, <<"key">>, <<"key">>, <<>>, false, none, none, false, none}
                 end,
                 none},
-        Id = albedo_oauth_test_support:identity(),
+        Id = 'albedo@support@uuid':v7(),
         {ok, Flows} = 'albedo_sdk@oauth_flows':start(),
         try
             {ok, _} = 'albedo_sdk@oauth_flows':start_identified(
@@ -184,6 +184,6 @@ cancellation() ->
             [{<<"POST">>, <<"/api/vibe/sign-in">>, _}] = requests(Server),
             nil
         after
-            albedo_skills_test_support:cleanup(Root)
+            'albedo@support@scratch':cleanup(Root)
         end
     end).

@@ -3,6 +3,7 @@
 
 import albedo/settings/capability_preferences
 import albedo/storage/core_store
+import albedo/support/scratch
 import albedo_sdk/capabilities
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -10,17 +11,8 @@ import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight
 
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
-
-@external(erlang, "albedo_skills_test_support", "write")
-fn write(base: String, relative: String, content: String) -> String
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil
-
 pub fn selection_snapshot_survives_replacement_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let assert Ok(ledger) =
     store.start(
       root <> "/preferences.db",
@@ -28,7 +20,7 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
       core_store.tables(),
     )
   let _ =
-    write(
+    scratch.write(
       home,
       "capabilities.json",
       "{\"global\":{\"skills\":{\"demo\":false}}}",
@@ -38,7 +30,7 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
   capabilities.enabled(snapshot, capabilities.Skills, "demo")
   |> should.equal(Ok(False))
   let _ =
-    write(
+    scratch.write(
       home,
       "capabilities.json",
       "{\"global\":{\"skills\":{\"demo\":true}}}",
@@ -62,10 +54,10 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
     capability_preferences.load(home, Some(#(storage.host(ledger), "session")))
   capabilities.enabled(overridden, capabilities.Skills, "demo")
   |> should.equal(Ok(False))
-  let _ = write(home, "capabilities.json", "invalid json")
+  let _ = scratch.write(home, "capabilities.json", "invalid json")
   let assert Ok(unscoped) = capability_preferences.load(home, None)
   capabilities.enabled(unscoped, capabilities.Skills, "demo")
   |> should.equal(Ok(True))
   store.close(ledger)
-  cleanup(root)
+  scratch.cleanup(root)
 }

@@ -1,9 +1,14 @@
 // OAuth callback races, state validation, and fixed-port contention are timing-sensitive and cannot be scripted as an E2E model turn.
+import albedo/support/scratch
+import albedo/support/uuid
+import albedo_http
+import albedo_http/buffered
 import albedo_sdk/auth_accounts
 import albedo_sdk/key_environment
 import albedo_sdk/oauth
 import albedo_sdk/oauth_flows
 import albedo_web/etag
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -77,7 +82,7 @@ fn start(
   home: String,
   login: oauth.Login,
 ) -> #(String, String) {
-  let id = identity()
+  let id = uuid.v7()
   let assert Ok(#(True, flow)) =
     oauth_flows.start_identified(
       flows,
@@ -101,7 +106,7 @@ fn sign_in(
   first: Option(#(String, String)),
 ) -> String {
   let login = ephemeral()
-  let id = identity()
+  let id = uuid.v7()
   let assert Ok(#(True, flow)) =
     oauth_flows.start_identified(
       flows,
@@ -153,7 +158,7 @@ fn account_ids(flow: String) -> List(String) {
 /// and makes it the default; later sign-ins join every rotating or automatic
 /// profile of the extension, and leave pinned and keyed profiles alone.
 pub fn a_model_sign_in_joins_its_service_profiles_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let _ =
     write_file(
       home <> "/config.json",
@@ -219,7 +224,7 @@ pub fn a_model_sign_in_joins_its_service_profiles_test() -> Nil {
   let again = sign_in(flows, home, "two", None)
   assert account_ids(again) == [two]
   assert profile_ids(home, "fake-2") == Ok([one, two])
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn field(flow: String, key: String) -> String {
@@ -259,7 +264,7 @@ fn settle(
 }
 
 pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
   let #(id, flow) = start(flows, home, login)
@@ -294,11 +299,11 @@ pub fn a_pasted_redirect_races_the_callback_test() -> Nil {
       decode.at(["accounts"], decode.list(decode.at(["kind"], decode.string))),
     )
   assert account_kind == "model"
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
   let #(id, flow) = start(flows, home, login)
@@ -318,7 +323,7 @@ pub fn a_pasted_code_for_another_attempt_is_rejected_test() -> Nil {
   assert failure(failed)
     == #("sign_in_failed", "Provider authorization failed.")
   assert auth_accounts.accounts(home, login) == []
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn device_login() -> oauth.Login {
@@ -360,10 +365,10 @@ fn device_login() -> oauth.Login {
 }
 
 pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = device_login()
-  let id = identity()
+  let id = uuid.v7()
   let assert Ok(#(True, flow)) =
     oauth_flows.start_identified(
       flows,
@@ -381,13 +386,13 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
   assert field(complete, "state") == "complete"
   let assert [account] = auth_accounts.accounts(home, login)
   assert account.label == "device@example.com"
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
   let taken = occupy(0)
   let port = taken.1
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let fixed = fake(oauth.Callback("127.0.0.1", port, "/cb", True))
   let #(_, failed) = start(flows, home, fixed)
@@ -402,11 +407,11 @@ pub fn a_busy_fixed_port_fails_instead_of_moving_test() -> Nil {
     oauth_flows.cancel_identified(flows, home, id, [login])
   assert field(cancelled, "state") == "cancelled"
   release(taken)
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
   let #(id, flow) = start(flows, home, login)
@@ -433,11 +438,11 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
   assert account.label == "cb@example.com"
   // The listener closed with the flow.
   assert fetch(redirect).0 == 0
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let flows = service()
   let login = ephemeral()
   // Load every module a cycle uses before counting.
@@ -445,7 +450,7 @@ pub fn starting_and_cancelling_sign_ins_creates_no_atoms_test() -> Nil {
   let before = atom_count()
   list.each(list.repeat(Nil, 50), fn(_) { cycle(flows, home, login) })
   assert atom_count() == before
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 fn cycle(flows: oauth_flows.Service, home: String, login: oauth.Login) -> Nil {
@@ -472,8 +477,26 @@ fn atom_count() -> Int {
 @external(erlang, "erlang", "system_info")
 fn system_info(item: SystemInfo) -> Int
 
-@external(erlang, "albedo_oauth_test_support", "fetch")
-fn fetch(url: String) -> #(Int, String)
+/// The status and body of a GET, or status 0 when no full response arrived.
+fn fetch(url: String) -> #(Int, String) {
+  case
+    buffered.send(
+      albedo_http.options(),
+      "get",
+      url,
+      [],
+      None,
+      buffered.Timeouts(5000, 5000),
+      follow_redirects: True,
+    )
+  {
+    Ok(buffered.Response(status, _, body)) -> {
+      let assert Ok(body) = bit_array.to_string(body)
+      #(status, body)
+    }
+    Error(_) -> #(0, "")
+  }
+}
 
 /// A sign-in service of its own for one test.
 fn service() -> oauth_flows.Service {
@@ -481,26 +504,43 @@ fn service() -> oauth_flows.Service {
   service
 }
 
-@external(erlang, "albedo_oauth_test_support", "identity")
-fn identity() -> String
-
 @external(erlang, "erlang", "integer_to_binary")
 fn int_to_string(value: Int) -> String
 
-@external(erlang, "albedo_oauth_test_support", "occupy")
-fn occupy(port: Int) -> #(dynamic.Dynamic, Int)
+/// A loopback listener on `port`, and the port it bound.
+fn occupy(port: Int) -> #(Socket, Int) {
+  let assert Ok(socket) = tcp_listen(port, [Ip(#(127, 0, 0, 1))])
+  let assert Ok(#(_, bound)) = sockname(socket)
+  #(socket, bound)
+}
 
-@external(erlang, "albedo_oauth_test_support", "release")
-fn release(taken: #(dynamic.Dynamic, Int)) -> Nil
+fn release(taken: #(Socket, Int)) -> Nil {
+  tcp_close(taken.0)
+  Nil
+}
 
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
+type Socket
+
+type ListenOption {
+  Ip(#(Int, Int, Int, Int))
+}
+
+@external(erlang, "gen_tcp", "listen")
+fn tcp_listen(
+  port: Int,
+  options: List(ListenOption),
+) -> Result(Socket, dynamic.Dynamic)
+
+@external(erlang, "inet", "sockname")
+fn sockname(
+  socket: Socket,
+) -> Result(#(#(Int, Int, Int, Int), Int), dynamic.Dynamic)
+
+@external(erlang, "gen_tcp", "close")
+fn tcp_close(socket: Socket) -> dynamic.Dynamic
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, dynamic.Dynamic)
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, content: String) -> dynamic.Dynamic
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil

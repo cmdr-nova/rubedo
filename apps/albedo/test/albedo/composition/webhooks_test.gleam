@@ -9,7 +9,9 @@ import albedo_sdk/store
 import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/crypto
+import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -76,13 +78,66 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
   store.close(storage.ledger(db))
 }
 
-@external(erlang, "albedo_query_count_support", "count")
-fn count_queries(owner: process.Pid, run: fn() -> a) -> #(Int, a)
-
-/// Statements the store runs while `run` runs.
+/// Statements the store runs while `run` runs, counted by tracing calls of
+/// `sqlight:query/4` in the store's own process. An in-memory store runs
+/// every query, read or write, in that process.
 fn counted(db: storage.Storage, run: fn() -> a) -> #(Int, a) {
-  count_queries(storage.owner(db), run)
+  let owner = storage.owner(db)
+  let query = #(atom.create("sqlight"), atom.create("query"), 4)
+  trace_pattern(query, True, [Local])
+  trace(owner, True, [Call])
+  let result = run()
+  trace(owner, False, [Call])
+  trace_pattern(query, False, [Local])
+  // Every trace message the owner sent is in the mailbox once this arrives.
+  let ref = trace_delivered(owner)
+  let delivered =
+    process.new_selector()
+    |> process.select_record(atom.create("trace_delivered"), 2, fn(message) {
+      decode.run(message, decode.at([2], decode.dynamic)) == Ok(ref)
+    })
+  await_delivered(delivered)
+  let calls =
+    process.new_selector()
+    |> process.select_record(atom.create("trace"), 3, fn(_) { Nil })
+  #(drain_calls(calls, 0), result)
 }
+
+fn await_delivered(delivered: process.Selector(Bool)) -> Nil {
+  case process.selector_receive_forever(delivered) {
+    True -> Nil
+    False -> await_delivered(delivered)
+  }
+}
+
+fn drain_calls(calls: process.Selector(Nil), count: Int) -> Int {
+  case process.selector_receive(calls, 0) {
+    Ok(Nil) -> drain_calls(calls, count + 1)
+    Error(Nil) -> count
+  }
+}
+
+type PatternFlag {
+  Local
+}
+
+/// With no `{tracer, _}` flag, the calling process receives the messages.
+type TraceFlag {
+  Call
+}
+
+@external(erlang, "erlang", "trace_pattern")
+fn trace_pattern(
+  function: #(atom.Atom, atom.Atom, Int),
+  enable: Bool,
+  flags: List(PatternFlag),
+) -> Int
+
+@external(erlang, "erlang", "trace")
+fn trace(pid: process.Pid, enable: Bool, flags: List(TraceFlag)) -> Int
+
+@external(erlang, "erlang", "trace_delivered")
+fn trace_delivered(pid: process.Pid) -> dynamic.Dynamic
 
 fn exec(db: storage.Storage, sql: String) -> Nil {
   let assert Ok(_) =

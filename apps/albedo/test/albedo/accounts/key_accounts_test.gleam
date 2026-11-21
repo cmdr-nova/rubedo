@@ -1,11 +1,10 @@
 //// Snapshot marking must be conditional on the credential actually used.
 //// Provider requests cannot reliably isolate a stale snapshot from its write.
 
-import albedo_file
+import albedo/support/scratch
 import albedo_model as types
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment
-import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -31,10 +30,10 @@ fn creds(rows: String) -> String {
 }
 
 fn setup() -> #(String, String, key_accounts.Profile) {
-  let #(root, _, home) = fixture()
-  let _ = write(home, "config.json", config)
+  let #(root, _, home) = scratch.fixture()
+  let _ = scratch.write(home, "config.json", config)
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       creds(
@@ -68,18 +67,18 @@ pub fn stale_snapshot_rejects_changed_key_endpoint_and_deletion_test() -> Nil {
       _ -> "[" <> replacement <> "," <> sibling <> "]"
     }
     let before = creds(rows)
-    let _ = write(home, "creds.json", before)
+    let _ = scratch.write(home, "creds.json", before)
     key_accounts.mark_limited(first, types.Brief) |> should.be_error
-    read(home, "creds.json") |> should.equal(before)
+    scratch.read(home, "creds.json") |> should.equal(before)
   })
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn rename_keeps_snapshot_label_and_marks_only_selected_identity_test() -> Nil {
   let #(root, home, profile) = setup()
   let assert Ok([first, _]) = key_accounts.resolve(profile)
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       creds(
@@ -93,7 +92,7 @@ pub fn rename_keeps_snapshot_label_and_marks_only_selected_identity_test() -> Ni
   let assert Ok(mark) = key_accounts.mark_limited(first, types.Brief)
   mark.account |> should.equal("old")
   mark.next |> should.equal("other")
-  let contents = read(home, "creds.json")
+  let contents = scratch.read(home, "creds.json")
   let assert Ok([first, sibling]) =
     json.parse(
       contents,
@@ -105,7 +104,7 @@ pub fn rename_keeps_snapshot_label_and_marks_only_selected_identity_test() -> Ni
   sibling |> should.equal(#("two", "secret", "a", "other", "preserved", 0))
   json.parse(contents, decode.at(["other"], decode.string))
   |> should.equal(Ok("preserved"))
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn sibling_label_that_is_not_text_names_it_by_identity_test() -> Nil {
@@ -113,7 +112,7 @@ pub fn sibling_label_that_is_not_text_names_it_by_identity_test() -> Nil {
   let assert Ok([first, _]) = key_accounts.resolve(profile)
   // A hand edit after resolution: the summary rereads siblings unvalidated.
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       creds(
@@ -125,49 +124,50 @@ pub fn sibling_label_that_is_not_text_names_it_by_identity_test() -> Nil {
   let assert Ok(mark) = key_accounts.mark_limited(first, types.Brief)
   mark.account |> should.equal("old")
   mark.next |> should.equal("two")
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn singleton_keeps_shape_and_metadata_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let _ =
-    write(
+    scratch.write(
       home,
       "config.json",
       "{\"providers\":{\"p\":{\"accountId\":\"one\"}}}",
     )
-  let _ = write(home, "creds.json", creds(row("one", "secret", "a", "old")))
+  let _ =
+    scratch.write(home, "creds.json", creds(row("one", "secret", "a", "old")))
   let profile =
     key_accounts.Profile(home, "openai", "p", key_environment.empty())
   let assert Ok([account]) = key_accounts.resolve(profile)
   let assert Ok(_) = key_accounts.mark_limited(account, types.Lasting)
-  let contents = read(home, "creds.json")
+  let contents = scratch.read(home, "creds.json")
   let assert Ok(saved) =
     json.parse(contents, decode.at(["accounts", "openai"], saved_row()))
   saved |> should.equal(#("one", "secret", "a", "old", "preserved", saved.5))
   should.be_true(saved.5 > 0)
   json.parse(contents, decode.at(["other"], decode.string))
   |> should.equal(Ok("preserved"))
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn malformed_selected_key_is_refused_test() -> Nil {
   let #(root, home, profile) = setup()
   key_accounts.select(profile, root) |> should.be_ok
   let _ =
-    write(
+    scratch.write(
       home,
       "creds.json",
       "{\"accounts\":{\"openai\":[{\"type\":\"key\",\"_albedo_account_id\":\"one\",\"apiKey\":123},{\"type\":\"key\",\"_albedo_account_id\":\"two\",\"apiKey\":\"valid\"}]}}",
     )
   key_accounts.select(profile, root) |> should.be_error
-  cleanup(root)
+  scratch.cleanup(root)
 }
 
 pub fn inline_limit_survives_resolution_and_changed_inline_refuses_mark_test() -> Nil {
-  let #(root, _, home) = fixture()
+  let #(root, _, home) = scratch.fixture()
   let _ =
-    write(
+    scratch.write(
       home,
       "config.json",
       "{\"providers\":{\"p\":{\"apiKey\":\"inline-secret\"}}}",
@@ -177,28 +177,13 @@ pub fn inline_limit_survives_resolution_and_changed_inline_refuses_mark_test() -
   let assert Ok(_) = key_accounts.mark_limited(account, types.Brief)
   inline_is_limited(home, root, "p") |> should.be_true
   let _ =
-    write(
+    scratch.write(
       home,
       "config.json",
       "{\"providers\":{\"p\":{\"apiKey\":\"replacement\"}}}",
     )
   key_accounts.mark_limited(account, types.Brief) |> should.be_error
-  cleanup(root)
-}
-
-@external(erlang, "albedo_skills_test_support", "fixture")
-fn fixture() -> #(String, String, String)
-
-@external(erlang, "albedo_skills_test_support", "write")
-fn write(base: String, path: String, contents: String) -> String
-
-@external(erlang, "albedo_skills_test_support", "cleanup")
-fn cleanup(root: String) -> Nil
-
-fn read(base: String, path: String) -> String {
-  let assert Ok(bytes) = albedo_file.read(albedo_file.join(base, path))
-  let assert Ok(contents) = bit_array.to_string(bytes)
-  contents
+  scratch.cleanup(root)
 }
 
 fn inline_is_limited(home: String, store: String, profile: String) -> Bool {
