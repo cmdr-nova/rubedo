@@ -8,7 +8,6 @@ import albedo_sdk/http_api
 import albedo_sdk/rpc
 import albedo_sdk/search
 import albedo_sdk/session_control as agents
-import albedo_sdk/session_identity as identity
 import albedo_sdk/storage
 import albedo_sdk/tool
 import gleam/bit_array
@@ -19,7 +18,6 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
 import gleam/result
 import mist
 
@@ -76,13 +74,7 @@ pub fn act(
       |> result.replace(json.bool(True))
     "cancel" -> {
       use tree <- result.try(tree_flag(args))
-      use child <- result.try(family.get(db, target))
-      case child {
-        Some(member) -> stop_all(db, control, [member], tree)
-        None ->
-          agents.stop(control, target)
-          |> result.replace(json.array([], json.string))
-      }
+      stop_all(db, control, [target], tree)
     }
     "messages" -> {
       use #(seq, through, offset, limit) <- result.try(rpc.args(
@@ -134,36 +126,41 @@ pub fn tree_flag(args: dynamic.Dynamic) -> Result(Bool, String) {
   )
 }
 
-/// Interrupts each member's running turn, and with `tree` the turns of
-/// everything beneath it, parents first so none can answer a stop by spawning.
-/// Answers the sessions that were running.
+/// Interrupts each session's running turn, and with `tree` the turns of
+/// everything beneath it, parents first so none can answer a stop by
+/// spawning. Answers the sessions that were running.
 pub fn stop_all(
   db: storage.Storage,
   control: agents.Control,
-  members: List(identity.Member),
+  sessions: List(String),
   tree: Bool,
 ) -> Result(json.Json, String) {
-  use stopped <- result.try(stop_each(db, control, members, tree))
+  use stopped <- result.try(stop_each(db, control, sessions, tree))
   Ok(json.array(stopped, json.string))
 }
 
 fn stop_each(
   db: storage.Storage,
   control: agents.Control,
-  members: List(identity.Member),
+  sessions: List(String),
   tree: Bool,
 ) -> Result(List(String), String) {
-  list.try_fold(members, [], fn(stopped, member) {
-    use running <- result.try(agents.stop(control, member.session))
+  list.try_fold(sessions, [], fn(stopped, session) {
+    use running <- result.try(agents.stop(control, session))
     let stopped = case running {
-      True -> list.append(stopped, [member.session])
+      True -> list.append(stopped, [session])
       False -> stopped
     }
     case tree {
       False -> Ok(stopped)
       True -> {
-        use below <- result.try(family.children(db, member.session))
-        use more <- result.try(stop_each(db, control, below, tree))
+        use below <- result.try(family.children(db, session))
+        use more <- result.try(stop_each(
+          db,
+          control,
+          list.map(below, fn(member) { member.session }),
+          tree,
+        ))
         Ok(list.append(stopped, more))
       }
     }

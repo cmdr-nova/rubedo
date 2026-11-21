@@ -638,7 +638,12 @@ fn dispatch(
     "agents.cancel_all" -> {
       use tree <- result.try(service.tree_flag(args))
       use children <- result.try(family.children(db, session))
-      service.stop_all(db, control, children, tree)
+      service.stop_all(
+        db,
+        control,
+        list.map(children, fn(member) { member.session }),
+        tree,
+      )
     }
     "agents.messages" -> {
       use target <- result.try(addressed(db, session, correspondents, args))
