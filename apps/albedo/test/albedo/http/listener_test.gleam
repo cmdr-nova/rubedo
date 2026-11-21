@@ -20,12 +20,15 @@ import gleeunit/should
 import mist
 
 pub fn a_start_that_outlives_its_wait_never_comes_up_test() -> Nil {
-  let started = process.new_subject()
+  // The start never finishes, so the wait cannot lose a race with it on a
+  // starved scheduler. Once the wait gives up, the keeper running the start
+  // is gone, and a tree it would have started cannot come up later.
+  let keepers = process.new_subject()
   listener.keep(
     0,
     fn() {
-      process.sleep(200)
-      process.send(started, Nil)
+      process.send(keepers, process.self())
+      process.sleep_forever()
       static_supervisor.new(static_supervisor.OneForOne)
       |> static_supervisor.start
     },
@@ -33,7 +36,11 @@ pub fn a_start_that_outlives_its_wait_never_comes_up_test() -> Nil {
     listener.Always,
   )
   |> should.equal(Error(listener.TimedOut))
-  process.receive(started, 400) |> should.equal(Error(Nil))
+  case process.receive(keepers, 0) {
+    Ok(keeper) -> process.is_alive(keeper) |> should.be_false
+    // Killed before it ran the start at all.
+    Error(Nil) -> Nil
+  }
 }
 
 pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
@@ -71,14 +78,15 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
   // The keeper prints each restart and the give-up to stderr, the three
   // `listener ...` lines every gate log shows; "port taken" is this start's.
   process.kill(tree.pid)
-  // The keeper pauses 750 ms in all; a miss says when each start ran.
-  let gave_up = process.receive(stopped, 3000)
+  // The keeper pauses 750 ms in all; the wait leaves a loaded host room, and
+  // a miss says when each start ran.
+  let gave_up = process.receive(stopped, 20_000)
   let starts = drain(calls, [])
   case gave_up {
     Ok(Nil) -> Nil
     Error(Nil) ->
       panic as {
-        "no give-up 3 s after the kill; starts at ms after it: "
+        "no give-up 20 s after the kill; starts at ms after it: "
         <> string.inspect(list.map(starts, fn(start) { start.1 - killed }))
       }
   }
