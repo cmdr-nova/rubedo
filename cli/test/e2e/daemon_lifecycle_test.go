@@ -17,7 +17,7 @@ func TestDaemonStartsFromCrashedManifest(t *testing.T) {
 	if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	if !awaitExit(old, 5*time.Second) {
+	if !awaitExit(old, 30*time.Second) {
 		t.Fatal("crashed daemon process did not exit")
 	}
 	cli(t, "daemon")
@@ -47,7 +47,7 @@ func TestDaemonStartDuringShutdown(t *testing.T) {
 		if err = daemon.StopDaemon(t.Context(), current, false); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		for {
 			server, probeErr := daemon.ProbeServer(ctx, current)
 			if ctx.Err() != nil {

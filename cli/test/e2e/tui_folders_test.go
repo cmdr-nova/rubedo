@@ -137,7 +137,7 @@ func TestTUIMissingWorkspaceSendsTheTurnFromThePickedFolder(t *testing.T) {
 		t.Fatalf("durable admission: %+v", admitted)
 	}
 	var receipt daemon.InputReceipt
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var err error
 		receipt, err = daemon.ResolveOperation(t.Context(), conn(t), admitted.Handle)

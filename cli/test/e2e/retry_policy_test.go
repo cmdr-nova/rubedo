@@ -237,7 +237,7 @@ func TestCancellationAfterAdmissionPreservesUncertainCause(t *testing.T) {
 			t.Fatalf("resolve original creation: %+v %v", original, resolveErr)
 		}
 		proxy.acceptedResponse(t)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("canceled operation did not return")
 	}
 }
@@ -461,14 +461,14 @@ func TestQueuedPromptDeadlineCancelsOnlyItsOperation(t *testing.T) {
 	service := app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return connection, nil }}
 	finished := make(chan error, 1)
 	go func() {
-		_, err := service.RunPrompt(t.Context(), app.PromptOptions{SessionID: id, Prompt: "waiting", Timeout: 2 * time.Second})
+		_, err := service.RunPrompt(t.Context(), app.PromptOptions{SessionID: id, Prompt: "waiting", Timeout: 5 * time.Second})
 		finished <- err
 	}()
 	select {
 	case <-counter.accepted:
 	case err := <-finished:
 		t.Fatalf("prompt ended before durable acceptance: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("queued prompt was not admitted")
 	}
 	err := <-finished

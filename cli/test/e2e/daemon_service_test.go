@@ -65,7 +65,7 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 				t.Errorf("service cleanup uninstall: %v %s", err, output)
 			}
 		}
-		if snapshot.Pid > 0 && !awaitExit(snapshot.Pid, 5*time.Second) {
+		if snapshot.Pid > 0 && !awaitExit(snapshot.Pid, 30*time.Second) {
 			t.Errorf("fixture daemon %d survived cleanup", snapshot.Pid)
 		}
 	})

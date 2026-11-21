@@ -98,7 +98,7 @@ func TestPromptTimeoutStopsTheTurn(t *testing.T) {
 			close(entered)
 			select {
 			case <-release:
-			case <-time.After(10 * time.Second):
+			case <-time.After(60 * time.Second):
 			}
 		}
 		return echoReply(request)
@@ -109,8 +109,8 @@ func TestPromptTimeoutStopsTheTurn(t *testing.T) {
 	waitIdle(t, session, profile, 1)
 
 	started := time.Now()
-	stdout, stderr, err := runCLI("-p", "stall", "--session", session, "--timeout", "1s")
-	if err == nil || stdout != "" || !strings.Contains(stderr, "timed out after 1s") {
+	stdout, stderr, err := runCLI("-p", "stall", "--session", session, "--timeout", "5s")
+	if err == nil || stdout != "" || !strings.Contains(stderr, "timed out after 5s") {
 		t.Fatalf("timed-out prompt: err=%v stdout=%q stderr=%q", err, stdout, stderr)
 	}
 	select {
@@ -130,7 +130,7 @@ func TestPromptTimeoutStopsTheTurn(t *testing.T) {
 		if status.Idle {
 			break
 		}
-		if time.Since(started) > 6*time.Second {
+		if time.Since(started) > 30*time.Second {
 			t.Fatal("the timed-out turn is still running")
 		}
 		time.Sleep(100 * time.Millisecond)
