@@ -97,9 +97,24 @@ fn counted(db: storage.Storage, run: fn() -> a) -> #(Int, a) {
       decode.run(message, decode.at([2], decode.dynamic)) == Ok(ref)
     })
   await_delivered(delivered)
+  // Trace patterns are VM-wide: while a module running alongside this one
+  // traces another function, such as `albedo_sdk/store.rows`, the owner's
+  // calls of it arrive here too. Only its `sqlight:query/4` calls count.
   let calls =
     process.new_selector()
-    |> process.select_record(atom.create("trace"), 3, fn(_) { Nil })
+    |> process.select_record(atom.create("trace"), 3, fn(message) {
+      decode.run(message, {
+        use event <- decode.field(2, decode.dynamic)
+        use module <- decode.subfield([3, 0], decode.dynamic)
+        use function <- decode.subfield([3, 1], decode.dynamic)
+        decode.success(#(event, module, function))
+      })
+      == Ok(#(
+        atom.to_dynamic(atom.create("call")),
+        atom.to_dynamic(query.0),
+        atom.to_dynamic(query.1),
+      ))
+    })
   #(drain_calls(calls, 0), result)
 }
 
@@ -110,9 +125,12 @@ fn await_delivered(delivered: process.Selector(Bool)) -> Nil {
   }
 }
 
-fn drain_calls(calls: process.Selector(Nil), count: Int) -> Int {
+/// The `sqlight:query/4` calls among the trace messages already received,
+/// discarding the rest.
+fn drain_calls(calls: process.Selector(Bool), count: Int) -> Int {
   case process.selector_receive(calls, 0) {
-    Ok(Nil) -> drain_calls(calls, count + 1)
+    Ok(True) -> drain_calls(calls, count + 1)
+    Ok(False) -> drain_calls(calls, count)
     Error(Nil) -> count
   }
 }
