@@ -242,10 +242,15 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(turn["instructions"], formation["instructions"])
         self.assertIn("the message at", last_user(formation))
         self.assertIn("first lorem ipsum", last_user(formation))
-        pending = self.rows(
-            "SELECT summary FROM lcm_pending_memory WHERE session=?", self.session
-        )
-        self.assertEqual(pending, [("MEMORY-1: what i lived",)])
+
+        # The provider saw the formation request; its reply is stored after.
+        def pending():
+            return self.rows(
+                "SELECT summary FROM lcm_pending_memory WHERE session=?", self.session
+            )
+
+        wait_until(pending, 10, "the formed memory was never stored")
+        self.assertEqual(pending(), [("MEMORY-1: what i lived",)])
 
     def test_the_former_survives_a_kernel_restart_and_stops_when_disabled(self):
         # The former is a BEAM process, so no pid records it; a formed
