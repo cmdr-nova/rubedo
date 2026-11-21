@@ -47,8 +47,12 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 			default:
 				return nil, fmt.Errorf("%s has no recovery policy", id)
 			}
+			acp, err := acpOwnership(path, method, op)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", id, err)
+			}
 			fmt.Fprintf(&code, "case %q: return RecoveryPolicy(%q)\n", id, policy)
-			fmt.Fprintf(view, "\n## %s\n\n`%s %s`\n\nRecovery: `%s`.\n", id, strings.ToUpper(method), path, policy)
+			fmt.Fprintf(view, "\n## %s\n\n`%s %s`\n\nRecovery: `%s`.\n%s", id, strings.ToUpper(method), path, policy, acp)
 			if problems, ok := op["x-albedo-problem-codes"].([]any); ok {
 				view.WriteString("\nDocumented HTTP problem codes:\n\n")
 				for _, problem := range problems {
@@ -67,9 +71,10 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		var symbol strings.Builder
-		for _, part := range strings.Split(name, "_") {
+		for part := range strings.SplitSeq(name, "_") {
 			if part != "" {
-				symbol.WriteString(strings.ToUpper(part[:1]) + part[1:])
+				symbol.WriteString(strings.ToUpper(part[:1]))
+				symbol.WriteString(part[1:])
 			}
 		}
 		fmt.Fprintf(&code, "Problem%s = %q\n", symbol.String(), name)
@@ -84,4 +89,30 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 		outputs["docs/api-"+audience+".gen.md"] = view.String()
 	}
 	return outputs, nil
+}
+
+// acpOwnership reads which clients may make a change to an editor's ACP
+// session. Every change under one session must declare it, so a new route
+// cannot leave the question unanswered: `refused` routes answer a client
+// that does not hold the attachment with acp_owned or attachment_lost, and
+// `allowed` routes give the reason any client may call them.
+// e2e/acp_daemon_test.py checks each declaration against the daemon.
+func acpOwnership(path, method string, op map[string]any) (string, error) {
+	declared, present := op["x-albedo-acp-other-clients"]
+	reason, _ := op["x-albedo-acp-reason"].(string)
+	change := method != "get" && method != "head" && strings.HasPrefix(path, "/sessions/{session_id}")
+	switch {
+	case !change && !present && reason == "":
+		return "", nil
+	case !change:
+		return "", fmt.Errorf("x-albedo-acp-other-clients applies only to changes under /sessions/{session_id}")
+	case declared == "refused" && reason == "":
+		return "\nACP sessions: only the editor that holds the attachment.\n", nil
+	case declared == "allowed" && reason != "":
+		// The reason stays in the contract: a generated line must survive
+		// Markdown wrapping unchanged.
+		return "\nACP sessions: any client.\n", nil
+	default:
+		return "", fmt.Errorf("declare x-albedo-acp-other-clients as refused, or as allowed with an x-albedo-acp-reason")
+	}
 }

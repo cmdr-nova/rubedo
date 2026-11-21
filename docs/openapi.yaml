@@ -210,6 +210,7 @@ paths:
           $ref: '#/components/responses/Problem422'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
   /transfers/{transfer_id}/finish:
     post:
       operationId: finishTransfer
@@ -1752,6 +1753,8 @@ paths:
           $ref: '#/components/responses/Problem409'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason: a title is presentation, not execution
   /sessions/{session_id}/fast-mode:
     parameters:
       - name: session_id
@@ -1846,6 +1849,7 @@ paths:
           $ref: '#/components/responses/Problem428'
       x-albedo-audience: client
       x-albedo-recovery: refresh-before-edit
+      x-albedo-acp-other-clients: refused
   /sessions/{session_id}:
     get:
       operationId: getSession
@@ -2099,6 +2103,8 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: repeat-identical-intent
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason: creation takes the attachment token itself
     delete:
       operationId: deleteSession
       summary: Delete a leaf or captured subtree
@@ -2164,6 +2170,9 @@ paths:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        deleting ends a session like stopping it, and the editor sees it go
   /sessions/{session_id}/visits/{visit_id}:
     put:
       operationId: recordVisit
@@ -2220,6 +2229,8 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason: a visit records that a client looked
   /sessions/{session_id}/side-questions/{question_id}:
     put:
       operationId: putSideQuestion
@@ -2269,6 +2280,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
     patch:
       operationId: patchSideQuestion
       tags:
@@ -2315,6 +2327,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: refresh-before-edit
+      x-albedo-acp-other-clients: refused
   /sessions/{session_id}/side-questions/{question_id}/cancel:
     post:
       operationId: cancelSideQuestion
@@ -2364,6 +2377,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
   /sessions/{session_id}/shell-commands/{command_id}:
     put:
       operationId: putShellCommand
@@ -2417,6 +2431,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
     get:
       operationId: getShellCommand
       summary: Read a human shell command
@@ -2503,6 +2518,9 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        it stops only a command that the refused putShellCommand started
   /sessions/{session_id}/shell-commands/{command_id}/output:
     get:
       operationId: getShellCommandOutput
@@ -2684,6 +2702,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: repeat-identical-intent
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - identity_invalid
@@ -2851,6 +2870,7 @@ paths:
         description: The file's bytes, never content-coded except by zstd.
       x-albedo-audience: client
       x-albedo-recovery: repeat-identical-intent
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - identity_invalid
@@ -2921,6 +2941,10 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        cancelling is a stop, and an ACP input checks the attachment token
+        itself
   /sessions/{session_id}/inputs/{input_id}/hold:
     post:
       operationId: holdInput
@@ -2980,6 +3004,9 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        only a typed message waits to be held, and ACP sessions admit none
     delete:
       operationId: releaseInput
       summary: Let a held message be read as it is
@@ -3016,6 +3043,9 @@ paths:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        only a typed message waits to be held, and ACP sessions admit none
   /sessions/{session_id}/inputs/{input_id}/edit:
     post:
       operationId: editInput
@@ -3075,6 +3105,9 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        only a typed message can be edited, and ACP sessions admit none
   /sessions/{session_id}/interrupt:
     post:
       operationId: interruptSession
@@ -3124,6 +3157,8 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason: any client may stop a session
   /sessions/{session_id}/acp-plan:
     get:
       operationId: getACPPlan
@@ -3230,6 +3265,9 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        the attachment routes check the attachment token themselves
     delete:
       operationId: releaseACPSession
       summary: Release this connection's attachment
@@ -3266,6 +3304,9 @@ paths:
         - $ref: '#/components/parameters/AttachmentToken'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        the attachment routes check the attachment token themselves
   /sessions/{session_id}/acp-attachment/renew:
     post:
       operationId: renewACPSession
@@ -3315,6 +3356,9 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: allowed
+      x-albedo-acp-reason:
+        the attachment routes check the attachment token themselves
   /sessions/{session_id}/active-output/{content_id}:
     get:
       operationId: getActiveOutputContent
@@ -4141,6 +4185,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - shake_refused
@@ -4198,6 +4243,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - session_not_found
@@ -4253,6 +4299,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - session_not_found
@@ -4308,6 +4355,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - session_not_found
@@ -4370,6 +4418,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
   /models:
     get:
       operationId: listModels
@@ -8739,6 +8788,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: refresh-before-edit
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - precondition_required
@@ -8904,6 +8954,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - precondition_required
@@ -9081,6 +9132,7 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: repeat-identical-intent
+      x-albedo-acp-other-clients: refused
       x-albedo-problem-codes:
         - invalid_request
         - acp_owned

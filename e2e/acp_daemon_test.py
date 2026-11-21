@@ -118,10 +118,12 @@ class AcpClient:
 
 
 def session_mutations():
-    """Every mutating operation under one session that docs/openapi.yaml
-    lists, as (operation id, method, path template). Read by indentation, so
+    """Every change under one session that docs/openapi.yaml lists, as
+    (operation id, method, path template, whether other clients are refused
+    on an ACP session). The declaration is x-albedo-acp-other-clients, which
+    cli/tools/apigen requires of each such operation. Read by indentation, so
     the test needs no YAML parser."""
-    operations, path, method = [], None, None
+    operations, path, method, operation = [], None, None, None
     for line in (ROOT / "docs/openapi.yaml").read_text().splitlines():
         stripped = line.strip().rstrip(":")
         if line.startswith("  /"):
@@ -134,32 +136,16 @@ def session_mutations():
                 if stripped in ("put", "post", "patch", "delete")
                 else None
             )
+            operation = None
         elif path and method and stripped.startswith("operationId"):
+            operation = line.split(":", 1)[1].strip()
+        elif path and method and stripped.startswith("x-albedo-acp-other-clients"):
+            refused = line.split(":", 1)[1].strip() == "refused"
             if path.startswith("/sessions/{session_id}"):
-                operations.append((line.split(":", 1)[1].strip(), method, path))
+                operations.append((operation, method, path, refused))
             method = None
     return operations
 
-
-# Mutations any client may make to an editor's session, and why. Every other
-# mutating operation under /sessions/{session_id} must refuse a client that
-# does not hold the attachment, so a new route that forgets the ownership
-# check fails here until it is guarded or listed.
-OTHER_CLIENTS_MAY = {
-    "createSession": "creation takes the attachment token itself",
-    "deleteSession": "deleting ends a session like stopping it; the editor sees it go",
-    "interruptSession": "any client may stop a session",
-    "cancelInput": "cancelling is a stop; an ACP input checks the token itself",
-    "holdInput": "only a typed message waits to be held; ACP sessions admit none",
-    "releaseInput": "only a typed message waits to be held; ACP sessions admit none",
-    "editInput": "only a typed message can be edited; ACP sessions admit none",
-    "stopShellCommand": "stops only a command the guarded putShellCommand started",
-    "recordVisit": "a visit records that a client looked",
-    "generateSessionTitle": "a title is presentation, not execution",
-    "attachACPSession": "the attachment routes check the token themselves",
-    "releaseACPSession": "the attachment routes check the token themselves",
-    "renewACPSession": "the attachment routes check the token themselves",
-}
 
 # A body that passes validation, so the request reaches the ownership check.
 VALID_BODY = {
@@ -200,20 +186,6 @@ class AcpAttachmentTest(unittest.TestCase):
         )
         listed = session_read(self.app, session_id)
         self.assertEqual(listed["acp"]["attachment"], "attached")
-
-    def test_creation_resend_recovers_and_changed_intent_conflicts(self):
-        editor = AcpClient(self.app)
-        session_id, first = editor.create()
-        _, again = editor.create(session_id)
-        self.assertEqual(again["id"], first["id"])
-        other = self.app.workspace / "other"
-        other.mkdir()
-        refused(
-            self,
-            lambda: editor.create(session_id, workspace=other),
-            409,
-            "creation_conflict",
-        )
 
     def test_creation_requires_a_token(self):
         refused(
@@ -267,7 +239,21 @@ class AcpAttachmentTest(unittest.TestCase):
     def test_other_clients_read_but_cannot_drive_an_acp_session(self):
         editor, stranger = AcpClient(self.app), AcpClient(self.app)
         session_id, created = editor.create()
-        bodies = [json.dumps(created)]
+        self.assertEqual(created["acp"]["attachment"], "attached")
+        # A resent creation recovers the same session; another intent under
+        # the same identity conflicts. The request decoding is
+        # acp_creation_test's and the ledger rule operations_ledger_test's.
+        _, again = editor.create(session_id)
+        self.assertEqual(again["id"], created["id"])
+        other = self.app.workspace / "other"
+        other.mkdir()
+        refused(
+            self,
+            lambda: editor.create(session_id, workspace=other),
+            409,
+            "creation_conflict",
+        )
+        bodies = [json.dumps(created), json.dumps(again)]
         snapshot = session_read(self.app, session_id)
         etag = snapshot["configuration_resource"]["etag"]
         VALID_BODY["moveSessionWorkspace"] = {
@@ -275,8 +261,8 @@ class AcpAttachmentTest(unittest.TestCase):
             "family_revision": snapshot["family_revision"],
         }
         swept = []
-        for operation, method, template in session_mutations():
-            if operation in OTHER_CLIENTS_MAY:
+        for operation, method, template, refused_here in session_mutations():
+            if not refused_here:
                 continue
             swept.append(operation)
             path = re.sub(

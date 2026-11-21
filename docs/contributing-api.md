@@ -37,6 +37,11 @@ nullable fields explicitly. Declare byte limits as well as character limits
 where needed. For SSE, validate the JSON inside `data`, not just the outer
 string.
 
+A change under `/sessions/{session_id}` also declares
+`x-albedo-acp-other-clients`: `refused` when only the editor holding an ACP
+session's attachment may make it, or `allowed` with an `x-albedo-acp-reason`.
+See [ACP ownership](../robot-docs/acp.md#ownership-and-recovery).
+
 Specify the operation's commit point, identity, and recovery rule. Decide what a
 caller can establish after losing a response. Do not add automatic retries
 around uncertain external effects. Preserve the original intent and ID for

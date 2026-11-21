@@ -108,11 +108,15 @@ Recovery: `safe-read`.
 
 Recovery: `repeat-identical-intent`.
 
+ACP sessions: any client.
+
 ## deleteSession
 
 `DELETE /sessions/{session_id}`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: any client.
 
 ## attachACPSession
 
@@ -120,17 +124,23 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## releaseACPSession
 
 `DELETE /sessions/{session_id}/acp-attachment`
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## renewACPSession
 
 `POST /sessions/{session_id}/acp-attachment/renew`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: any client.
 
 ## getACPPlan
 
@@ -178,6 +188,8 @@ Documented HTTP problem codes:
 
 Recovery: `repeat-identical-intent`.
 
+ACP sessions: only the editor that holds the attachment.
+
 Documented HTTP problem codes:
 
 - `invalid_request`
@@ -207,6 +219,8 @@ Documented HTTP problem codes:
 `PATCH /sessions/{session_id}/configuration`
 
 Recovery: `refresh-before-edit`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 
@@ -254,6 +268,8 @@ Recovery: `safe-read`.
 `PATCH /sessions/{session_id}/fast-mode`
 
 Recovery: `refresh-before-edit`.
+
+ACP sessions: only the editor that holds the attachment.
 
 ## getSessionFile
 
@@ -304,6 +320,8 @@ Documented HTTP problem codes:
 
 Recovery: `repeat-identical-intent`.
 
+ACP sessions: only the editor that holds the attachment.
+
 Documented HTTP problem codes:
 
 - `invalid_request`
@@ -321,11 +339,15 @@ Documented HTTP problem codes:
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## editInput
 
 `POST /sessions/{session_id}/inputs/{input_id}/edit`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: any client.
 
 ## holdInput
 
@@ -333,11 +355,15 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## releaseInput
 
 `DELETE /sessions/{session_id}/inputs/{input_id}/hold`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: any client.
 
 ## interruptSession
 
@@ -345,11 +371,15 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## restartKernel
 
 `POST /sessions/{session_id}/kernel/restart`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 
@@ -362,6 +392,8 @@ Documented HTTP problem codes:
 `POST /sessions/{session_id}/kernel/upgrade`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 
@@ -387,6 +419,8 @@ Documented HTTP problem codes:
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: only the editor that holds the attachment.
+
 Documented HTTP problem codes:
 
 - `invalid_request`
@@ -400,11 +434,15 @@ Documented HTTP problem codes:
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: only the editor that holds the attachment.
+
 ## reloadSession
 
 `POST /sessions/{session_id}/reload`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 
@@ -424,6 +462,8 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: only the editor that holds the attachment.
+
 ## getShellCommand
 
 `GET /sessions/{session_id}/shell-commands/{command_id}`
@@ -435,6 +475,8 @@ Recovery: `safe-read`.
 `PUT /sessions/{session_id}/shell-commands/{command_id}`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 ## getShellCommandOutput
 
@@ -448,11 +490,15 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## putSideQuestion
 
 `PUT /sessions/{session_id}/side-questions/{question_id}`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 ## patchSideQuestion
 
@@ -460,11 +506,15 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `refresh-before-edit`.
 
+ACP sessions: only the editor that holds the attachment.
+
 ## cancelSideQuestion
 
 `POST /sessions/{session_id}/side-questions/{question_id}/cancel`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 ## getSessionStatus
 
@@ -478,11 +528,15 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## putUpload
 
 `PUT /sessions/{session_id}/uploads/{upload_id}`
 
 Recovery: `repeat-identical-intent`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 
@@ -502,11 +556,15 @@ Documented HTTP problem codes:
 
 Recovery: `no-automatic-replay`.
 
+ACP sessions: any client.
+
 ## moveSessionWorkspace
 
 `POST /sessions/{session_id}/workspace`
 
 Recovery: `no-automatic-replay`.
+
+ACP sessions: only the editor that holds the attachment.
 
 Documented HTTP problem codes:
 

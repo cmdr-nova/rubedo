@@ -173,6 +173,18 @@ client without a token still gets `acp_owned`; a wrong token gets
 `attachment_lost`. See
 [`acp_session.gleam`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
+Each change under `/sessions/{session_id}` in
+[`docs/openapi.yaml`](../docs/openapi.yaml) declares
+`x-albedo-acp-other-clients`. `refused` means a client that does not hold the
+attachment gets `acp_owned` or `attachment_lost`; `allowed` comes with an
+`x-albedo-acp-reason` saying why any client may make the change. The API
+generator ([`cli/tools/apigen`](../cli/tools/apigen/metadata.go)) rejects a
+change without a declaration, and the ownership sweep in
+[`e2e/acp_daemon_test.py`](../e2e/acp_daemon_test.py) sends every `refused`
+operation to an ACP session without a token and with another connection's token.
+Declare a new route before adding its guard, and give an `allowed` route the
+reason a reviewer needs.
+
 ## MCP overlays
 
 The Go adapter forwards stdio and Streamable HTTP MCP servers on `session/new`,
