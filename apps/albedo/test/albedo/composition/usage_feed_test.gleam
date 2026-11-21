@@ -5,37 +5,327 @@
 //// the credential landing in argv instead of stdin, responses not replayed,
 //// or the command environment growing beyond the allowlist.
 
+import albedo/support/scratch
+import albedo/support/tcp
+import albedo_clock
+import albedo_env
+import albedo_file
+import albedo_ports/subprocess
+import albedo_protect
 import albedo_sdk/usage_feed
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
 
-pub type Fake
+/// A fake usage CLI, a local HTTP endpoint and a command whose whole job is
+/// to dump the environment it ran with: the three things usage_feed's loop
+/// has to get right (envelope on stdin, responses replayed, allowlist on
+/// commands) without a real provider, a real credential or the network.
+/// ALBEDO_USAGE_CORE points the driver's binary resolution at the fake, so
+/// the daemon is never involved.
+pub opaque type Fake {
+  Fake(dir: String, listener: tcp.Socket, server: Pid, queries: Subject(Query))
+}
 
-@external(erlang, "albedo_usage_test_support", "start")
-fn start_fake() -> Result(Fake, Nil)
+type Query =
+  Subject(List(String))
 
-@external(erlang, "albedo_usage_test_support", "stop")
-fn stop_fake(fake: Fake) -> Nil
+/// The registered name held from `start_fake` to `stop_fake`. eunit runs a
+/// module's tests in parallel, and ALBEDO_USAGE_CORE is one global
+/// environment variable, so the fakes must not overlap. The death of a
+/// crashed test process releases the name.
+const lock = "albedo_usage_fake"
 
-@external(erlang, "albedo_usage_test_support", "envelope")
-fn fake_envelope(fake: Fake) -> String
+fn start_fake() -> Result(Fake, Nil) {
+  await_lock()
+  let dir = scratch.directory("albedo-usage-")
+  let assert Ok(listener) =
+    tcp.listen(0, [
+      tcp.Binary,
+      tcp.Active(False),
+      tcp.Reuseaddr(True),
+      tcp.Packet(tcp.Raw),
+    ])
+  let ready = process.new_subject()
+  let server =
+    process.spawn_unlinked(fn() {
+      let queries = process.new_subject()
+      process.send(ready, queries)
+      serve(listener, queries, [])
+    })
+  let assert Ok(queries) = process.receive(ready, 10_000)
+  let url = "http://127.0.0.1:" <> int.to_string(tcp.port(listener)) <> "/usage"
+  let path = albedo_file.join(dir, _)
+  let _ =
+    scratch.write(
+      dir,
+      "usage",
+      fake_usage(
+        url,
+        path("env-dump.sh"),
+        path("trickle.sh"),
+        path("envelope.txt"),
+      ),
+    )
+  let _ =
+    scratch.write(
+      dir,
+      "env-dump.sh",
+      "#!/bin/sh\nenv >" <> path("env.txt") <> "\necho dumped\n",
+    )
+  // Prints its own pid, then a line forever: a command that always has
+  // output but never exits, for the deadline-kill test.
+  let _ =
+    scratch.write(
+      dir,
+      "trickle.sh",
+      "#!/bin/sh\necho $$ >"
+        <> path("trickle.pid")
+        <> "\nwhile true; do\n  echo tick\n  sleep 0.2\ndone\n",
+    )
+  list.each(["usage", "env-dump.sh", "trickle.sh"], scratch.chmod(dir, _, 0o755))
+  albedo_env.set("ALBEDO_USAGE_CORE", path("usage"))
+  albedo_env.set("ALBEDO_USAGE_TEST_CANARY", "leak")
+  Ok(Fake(dir:, listener:, server:, queries:))
+}
 
-@external(erlang, "albedo_usage_test_support", "env_dump")
-fn fake_env_dump(fake: Fake) -> String
+fn stop_fake(fake: Fake) -> Nil {
+  process.kill(fake.server)
+  let _ = tcp.close(fake.listener)
+  albedo_env.unset("ALBEDO_USAGE_CORE")
+  albedo_env.unset("ALBEDO_USAGE_TEST_CANARY")
+  scratch.cleanup(fake.dir)
+  let _ = albedo_protect.rescue(fn() { unregister(atom.create(lock)) })
+  Nil
+}
 
-@external(erlang, "albedo_usage_test_support", "request_line")
-fn fake_request_line(fake: Fake) -> List(String)
+fn await_lock() -> Nil {
+  let name = atom.create(lock)
+  let holder = whereis(name)
+  case holder == atom.to_dynamic(atom.create("undefined")) {
+    False -> {
+      let monitor = process.monitor(as_pid(holder))
+      let assert Ok(Nil) =
+        process.new_selector()
+        |> process.select_specific_monitor(monitor, fn(_) { Nil })
+        |> process.selector_receive(15_000)
+        as "another usage fake held the lock for 15 s"
+      await_lock()
+    }
+    True ->
+      case albedo_protect.rescue(fn() { register(name, process.self()) }) {
+        Ok(True) -> Nil
+        _ -> await_lock()
+      }
+  }
+}
 
-@external(erlang, "albedo_usage_test_support", "break_binary")
-fn break_binary(fake: Fake) -> Nil
+fn fake_envelope(fake: Fake) -> String {
+  read(fake, "envelope.txt")
+}
 
-@external(erlang, "albedo_usage_test_support", "mono_ms")
-fn mono_ms() -> Int
+fn fake_env_dump(fake: Fake) -> String {
+  read(fake, "env.txt")
+}
 
-@external(erlang, "albedo_usage_test_support", "trickle_pid_gone")
-fn trickle_pid_gone(fake: Fake) -> Bool
+fn read(fake: Fake, name: String) -> String {
+  case albedo_file.read(albedo_file.join(fake.dir, name)) {
+    Ok(bytes) -> bit_array.to_string(bytes) |> result.unwrap("")
+    Error(Nil) -> ""
+  }
+}
+
+/// The request lines the endpoint has answered, oldest first.
+fn fake_request_line(fake: Fake) -> List(String) {
+  let reply = process.new_subject()
+  process.send(fake.queries, reply)
+  process.receive(reply, 10_000) |> result.unwrap([])
+}
+
+/// Points resolution at a path that does not exist: the override must be
+/// authoritative, never silently falling back to PATH.
+fn break_binary(fake: Fake) -> Nil {
+  albedo_env.set("ALBEDO_USAGE_CORE", albedo_file.join(fake.dir, "not-there"))
+}
+
+fn mono_ms() -> Int {
+  albedo_clock.monotonic_ms()
+}
+
+/// The trickle command is killed on timeout, not orphaned: its pid stops
+/// answering signal 0. The VM reaps its port children asynchronously, so
+/// the check polls for up to 10 seconds rather than asserting the first
+/// probe.
+fn trickle_pid_gone(fake: Fake) -> Bool {
+  case int.parse(string.trim(read(fake, "trickle.pid"))) {
+    Ok(pid) -> gone(int.to_string(pid), 200)
+    Error(Nil) -> False
+  }
+}
+
+fn gone(pid: String, probes: Int) -> Bool {
+  case signal(pid), probes {
+    0, 0 -> False
+    0, _ -> {
+      process.sleep(50)
+      gone(pid, probes - 1)
+    }
+    _, _ -> True
+  }
+}
+
+/// The exit status of `kill -0 pid`: 0 while the process exists.
+fn signal(pid: String) -> Int {
+  let assert Ok(kill) = subprocess.on_path("kill")
+    as "kill executable not found in PATH"
+  case subprocess.run(kill, ["-0", pid], None, [], 10_000, None) {
+    subprocess.Exited(status, _) -> status
+    subprocess.TimedOut -> 0
+  }
+}
+
+/// The fake core speaks the real protocol: one envelope line in (the whole
+/// history, on stdin), one step line out, and the provider name decides
+/// what kind of feed it is. The default feed answers round one with an
+/// http request and a command, and round two with a report built from the
+/// http body, so the loop, the envelope and the command environment are
+/// all load-bearing.
+fn fake_usage(
+  url: String,
+  dump: String,
+  trickle: String,
+  envelope_log: String,
+) -> String {
+  "#!/usr/bin/env python3
+import json, sys
+line = sys.stdin.readline()
+open(" <> quote(envelope_log) <> ", 'a').write(line)
+envelope = json.loads(line)
+provider = envelope.get('provider')
+responses = envelope.get('responses', [])
+if provider == 'endless':
+    step = {'requests': [{'kind': 'command', 'command': 'true', 'args': []}]}
+elif provider == 'broken':
+    step = {'report': {'limits': [], 'error': 'the provider is unreachable'}}
+elif provider == 'trickle':
+    if responses:
+        status = responses[-1][0]['status']
+        step = {'report': {'limits': [], 'error': 'command answered %d' % status}}
+    else:
+        step = {'requests': [
+            {'kind': 'command', 'command': " <> quote(trickle) <> ", 'args': [],
+             'timeoutMs': 1000}]}
+elif provider == 'missing-command' and responses:
+    status = responses[-1][0]['status']
+    step = {'report': {'limits': [], 'error': 'command answered %d' % status}}
+elif responses:
+    body = json.loads(responses[-1][0]['body'])
+    step = {'report': {
+        'accountId': 'acct-1', 'email': 'dawn@example.com', 'planType': 'token',
+        'limits': [{'id': 'five_hour', 'label': 'Session',
+                    'usedPercent': body['pct'], 'windowLabel': '5h window',
+                    'windowSeconds': 18000, 'resetsAt': 1893456000000,
+                    'status': 'ok'}],
+        'error': None}}
+elif provider == 'missing-command':
+    step = {'requests': [
+        {'kind': 'command', 'command': 'no-such-binary-xyz', 'args': []}]}
+else:
+    step = {'requests': [
+        {'kind': 'http', 'method': 'GET', 'url': " <> quote(url) <> ",
+         'headers': [['accept', 'application/json']]},
+        {'kind': 'command', 'command': " <> quote(dump) <> ", 'args': [],
+         'timeoutMs': 5000}]}
+print(json.dumps(step))
+"
+}
+
+fn quote(text: String) -> String {
+  "'" <> text <> "'"
+}
+
+/// Answers each request with a fixed usage body, recording its request
+/// line, and each query with the lines so far.
+fn serve(
+  listener: tcp.Socket,
+  queries: Subject(Query),
+  lines: List(String),
+) -> Nil {
+  case process.receive(queries, 0) {
+    Ok(reply) -> process.send(reply, list.reverse(lines))
+    Error(Nil) -> Nil
+  }
+  case tcp.accept_within(listener, 200) {
+    Ok(socket) ->
+      case read_head(socket, <<>>) {
+        Ok(head) -> {
+          let assert Ok(head) = bit_array.to_string(head)
+          let assert [line, ..] = string.split(head, "\r\n")
+          let body = "{\"pct\":37}"
+          let _ =
+            tcp.send(
+              socket,
+              bit_array.from_string(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: "
+                <> int.to_string(string.byte_size(body))
+                <> "\r\n\r\n"
+                <> body,
+              ),
+            )
+          let _ = tcp.close(socket)
+          serve(listener, queries, [line, ..lines])
+        }
+        Error(_) -> {
+          let _ = tcp.close(socket)
+          serve(listener, queries, lines)
+        }
+      }
+    Error(reason) ->
+      case reason == atom.to_dynamic(atom.create("timeout")) {
+        True -> serve(listener, queries, lines)
+        False -> Nil
+      }
+  }
+}
+
+fn read_head(socket: tcp.Socket, read: BitArray) -> Result(BitArray, Dynamic) {
+  case has_end_of_head(read, 0) {
+    True -> Ok(read)
+    False ->
+      case tcp.recv(socket, 0, 10_000) {
+        Ok(bytes) -> read_head(socket, <<read:bits, bytes:bits>>)
+        Error(reason) -> Error(reason)
+      }
+  }
+}
+
+fn has_end_of_head(bytes: BitArray, from: Int) -> Bool {
+  case bit_array.slice(bytes, from, 4) {
+    Ok(<<"\r\n\r\n">>) -> True
+    Ok(_) -> has_end_of_head(bytes, from + 1)
+    Error(Nil) -> False
+  }
+}
+
+@external(erlang, "erlang", "whereis")
+fn whereis(name: atom.Atom) -> Dynamic
+
+@external(erlang, "erlang", "register")
+fn register(name: atom.Atom, pid: Pid) -> Bool
+
+@external(erlang, "erlang", "unregister")
+fn unregister(name: atom.Atom) -> Bool
+
+@external(erlang, "gleam@function", "identity")
+fn as_pid(holder: Dynamic) -> Pid
 
 fn credential() -> json.Json {
   json.object([
