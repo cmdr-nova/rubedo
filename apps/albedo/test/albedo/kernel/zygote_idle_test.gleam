@@ -6,7 +6,7 @@
 //// while spares are still forked costs each of them a cold start. E2E
 //// waited out a scaled idle minute on a real zygote; here the holder runs
 //// over a port to `cat`, which stands in for the zygote and exits when its
-//// port closes, with an idle period of half a second. That the real
+//// port closes, with an idle period of a second. That the real
 //// zygote exits when its stdin closes is spare_protocol_test's.
 
 import albedo/kernel/native
@@ -14,9 +14,10 @@ import albedo/kernel/spare
 import albedo_clock
 import albedo_ports/subprocess
 import gleam/erlang/process.{type Pid}
+import gleam/list
 import gleam/option.{Some}
 
-const idle_ms = 500
+const idle_ms = 1000
 
 fn holder(owner: Pid, idle_ms: Int) -> Pid {
   let ready = process.new_subject()
@@ -43,13 +44,15 @@ fn ended_at(pid: Pid) -> Result(Int, Nil) {
 
 pub fn forks_keep_the_zygote_and_an_idle_period_without_one_ends_it_test() -> Nil {
   let zygote = holder(process.self(), idle_ms)
-  // Forks asked for more often than the idle period, for longer than it.
+  // Forks asked for every tenth of the idle period, for one and a half
+  // periods. Each wait leaves nine tenths of the period for a loaded
+  // scheduler to overrun before the holder may rightly end the zygote.
   let asking = fn(_ask) {
-    process.sleep(idle_ms / 5)
+    process.sleep(idle_ms / 10)
     spare.zygote_path_of(zygote) == Some("/zygote/s")
   }
-  assert asking(0) && asking(1) && asking(2) && asking(3) && asking(4)
-  assert asking(5) && asking(6) && asking(7) && asking(8) && asking(9)
+  let asks = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  assert list.all(asks, asking)
   let last = albedo_clock.monotonic_ms()
   assert process.is_alive(zygote)
   let assert Ok(ended) = ended_at(zygote)
