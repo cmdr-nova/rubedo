@@ -1,32 +1,17 @@
 //// An interrupt or input cancel that arrives while a finished turn's end is
 //// still being committed must say the run already ended: its outcome is
 //// fixed. The window opens only while the store's writer holds the
-//// `finish_turn` commit, so `albedo_writer_step` gates the writer of an
+//// `finish_turn` commit, so `support/writer_step` gates the writer of an
 //// in-process session (`support/turn_harness`) at exactly that write.
 
 import albedo/runtime
 import albedo/session
 import albedo/support/turn_harness as h
-import albedo_sdk/store
+import albedo/support/writer_step
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{None}
 import gleam/string
-
-/// A held writer gate.
-type WriterGate
-
-@external(erlang, "albedo_writer_step", "start")
-fn hold_writer(store: store.Store) -> WriterGate
-
-@external(erlang, "albedo_writer_step", "hold_before")
-fn hold_before(gate: WriterGate, pattern: String) -> String
-
-@external(erlang, "albedo_writer_step", "queued")
-fn queued(gate: WriterGate, pattern: String) -> String
-
-@external(erlang, "albedo_writer_step", "release")
-fn release_writer(gate: WriterGate) -> String
 
 /// A session whose turn has its answer waiting, and that turn's capture.
 fn waiting_turn() -> #(h.Harness, process.Subject(Nil), String, session.Capture) {
@@ -43,10 +28,10 @@ fn waiting_turn() -> #(h.Harness, process.Subject(Nil), String, session.Capture)
 fn hold_finish(
   harness: h.Harness,
   release: process.Subject(Nil),
-) -> WriterGate {
-  let gate = hold_writer(runtime.ledger(harness.host))
+) -> writer_step.Gate {
+  let gate = writer_step.start(runtime.ledger(harness.host))
   process.send(release, Nil)
-  assert hold_before(gate, "-finish_turn/") == "held"
+  assert writer_step.hold_before(gate, "-finish_turn/") == "held"
   gate
 }
 
@@ -72,8 +57,8 @@ pub fn an_interrupt_during_the_finish_commit_finds_the_run_ended_test() -> Nil {
     )
   })
   // Its cancellation of queued inputs commits right behind the run's end.
-  assert queued(gate, "cancel_through") == "queued"
-  assert release_writer(gate) == "released"
+  assert writer_step.queued(gate, "cancel_through") == "queued"
+  assert writer_step.release(gate) == "released"
   let assert Ok(Ok(interruption)) = process.receive(answer, 20_000)
   assert !interruption.requested
   assert completed(harness)
@@ -85,7 +70,7 @@ pub fn an_input_cancel_during_the_finish_commit_is_not_pending_test() -> Nil {
   let #(harness, release, input, _) = waiting_turn()
   let gate = hold_finish(harness, release)
   let outcome = session.cancel_input(harness.session, input, None)
-  assert release_writer(gate) == "released"
+  assert writer_step.release(gate) == "released"
   assert outcome == Ok(session.NotPending)
   assert completed(harness)
   h.stop(harness)

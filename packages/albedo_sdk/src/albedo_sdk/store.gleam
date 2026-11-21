@@ -465,6 +465,15 @@ pub fn await_delivery(
   answer
 }
 
+/// Queues `run` on the writer as a run of its own, outside any batch, and
+/// returns at once. A test holds the writer with a `run` that blocks, then
+/// lets it through one batch at a time.
+@internal
+pub fn queue_alone(store: Store, run: fn(sqlight.Connection) -> Nil) -> Nil {
+  let Store(writer, ..) = store
+  process.send(writer, run_message(True, run, fn(_) { Nil }))
+}
+
 /// `query` for a run that opens or closes a transaction it leaves to a later
 /// run, which a shared batch transaction would break.
 fn query_alone(store: Store, run: fn(sqlight.Connection) -> a) -> a {
