@@ -181,8 +181,10 @@ fn state(id: String) -> json.Json {
 /// Remove an attachment this request created when installing it failed, so
 /// a failed attach leaves no writer behind. A reattach keeps the attachment
 /// the connection already held. A published overlay stays: it is
-/// consistent on its own, as after a release.
-fn abandon_on_error(
+/// consistent on its own, as after a release. Internal: public for
+/// acp_attachments_test.
+@internal
+pub fn abandon_on_error(
   outcome: Result(a, sdk_http_api.Failure),
   id: String,
   digest: acp.Digest,

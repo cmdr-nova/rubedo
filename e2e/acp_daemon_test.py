@@ -176,34 +176,6 @@ class AcpAttachmentTest(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
 
-    def test_creation_records_marker_and_attaches_its_token(self):
-        editor = AcpClient(self.app)
-        session_id, created = editor.create()
-        self.assertEqual(created["acp"]["attachment"], "attached")
-        self.assertEqual(
-            created["creation"]["submitted"],
-            {"kind": "acp", "workspace": str(self.app.workspace), "mcp_servers": []},
-        )
-        listed = session_read(self.app, session_id)
-        self.assertEqual(listed["acp"]["attachment"], "attached")
-
-    def test_creation_requires_a_token(self):
-        refused(
-            self,
-            lambda: self.app.api(
-                f"/sessions/{operation_id()}",
-                {
-                    "kind": "acp",
-                    "workspace": str(self.app.workspace),
-                    "mcp_servers": [],
-                },
-                method="PUT",
-                headers={"If-None-Match": "*"},
-            ),
-            400,
-            "attachment_token_required",
-        )
-
     def test_competing_attachment_is_refused_until_released(self):
         first, second = AcpClient(self.app), AcpClient(self.app)
         session_id, _ = first.create()

@@ -168,6 +168,42 @@ pub fn input_and_cancellation_follow_the_ownership_table_test() -> Nil {
   store.close(ledger)
 }
 
+/// A creation attaches the token it carries, and only that token; and an
+/// attach that fails after taking the attachment leaves no writer behind
+/// (`http_acp.abandon_on_error`). A failed reattach keeps the attachment
+/// the connection already held, and a successful one keeps it too. A
+/// leftover writer would refuse every other editor as attachment_held until
+/// its lease ran out.
+pub fn creation_attaches_and_a_failed_attach_leaves_no_writer_test() -> Nil {
+  let ledger = session_store()
+  let assert Ok(started) = attachments.start()
+  let creator = acp.Digest(<<1>>)
+  let other = acp.Digest(<<2>>)
+  let failure = Error(sdk_http_api.Failure(503, "daemon_unavailable", "x"))
+  http_acp.install_created(ledger, "session", creator, [], [])
+  |> should.equal(Ok(Nil))
+  assert attachments.holds("session", creator)
+  let assert Error(refused) =
+    http_acp.install_created(ledger, "session", other, [], [])
+  refused.code |> should.equal("attachment_held")
+  assert attachments.holds("session", creator)
+  // A reattach by the holder that fails keeps its attachment.
+  http_acp.abandon_on_error(failure, "session", creator, False)
+  |> should.equal(failure)
+  assert attachments.holds("session", creator)
+  http_acp.abandon_on_error(Ok(Nil), "session", creator, True)
+  |> should.equal(Ok(Nil))
+  assert attachments.holds("session", creator)
+  // The attach that created the writer and then failed drops it, so
+  // another editor can attach at once.
+  http_acp.abandon_on_error(failure, "session", creator, True)
+  |> should.equal(failure)
+  assert !attachments.holds("session", creator)
+  let assert Ok(Ok(_)) = attachments.attach(ledger, "session", other)
+  stop(started.pid)
+  store.close(ledger)
+}
+
 fn session_store() -> store.Store {
   let assert Ok(ledger) =
     store.start(
