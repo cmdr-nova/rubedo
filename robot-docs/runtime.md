@@ -134,6 +134,15 @@ each class. Monitored `Work` tickets count active workers, including obsolete
 generations. Results require acknowledgment, and worker exits run the existing
 abandonment handlers.
 
+A composition observation never waits for its own session's preparation. A
+remote session's preparation refreshes the project mirror over ssh, which can
+wait on a slow host's first-visit bundle copy for longer than a session read's
+deadline. The observation reads the existing mirror and the loaded composition.
+If preparation publishes while the observation runs, the result is superseded
+and retried, so the read reports the newly loaded composition. Do not gate
+observations on `preparing` again; `GET /sessions/{id}` and the reload sweep
+depend on them answering.
+
 ## Cleanup reservations
 
 Before resource work starts, admission reserves one of 64 generation cleanup

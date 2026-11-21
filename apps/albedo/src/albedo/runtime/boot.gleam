@@ -44,12 +44,12 @@ fn schedule(state: runtime_state.State) -> runtime_state.State {
       case request {
         runtime_state.StopKernel(..) -> stops >= 2
         runtime_state.WarmSpare(..) -> running >= runtime_state.boot_slots - 1
-        // Observing while the session's composition is prepared repeats its
-        // discovery and comes back stale; once prepared it reads the cache.
-        runtime_state.Observe(id:, ..) ->
+        // Never behind the session's own preparation, which can wait on a
+        // slow remote host. A read that preparation publishes under is
+        // superseded and retried, so it still answers what was loaded.
+        runtime_state.Observe(..) ->
           running >= runtime_state.boot_slots
           || state.observing >= runtime_state.boot_slots - 1
-          || dict.has_key(state.preparing, id)
         _ ->
           running >= runtime_state.boot_slots
           || preparations >= runtime_state.boot_slots - 1

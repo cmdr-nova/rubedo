@@ -1041,6 +1041,35 @@ pub fn observations_progress_while_all_preparation_workers_are_gated_test() -> N
   runtime.stop(host)
 }
 
+/// A remote session's preparation can wait on a slow host for many seconds,
+/// so a composition read answers from what is loaded instead of waiting.
+pub fn composition_read_answers_while_its_session_is_prepared_test() -> Nil {
+  let workspace = temporary_workspace()
+  let notes = process.new_subject()
+  let release = new_gate()
+  let host = killable_host([context_gate("gated", notes, release)], ["gated"])
+  use <- with_runtime_cleanup(runtime_pid(host), workspace)
+  let prepared = process.new_subject()
+  session_fixture.create(host, "preparing", workspace)
+  prepare_async(host, "preparing", workspace, prepared)
+  await_entered(notes, "gated")
+  let read = process.new_subject()
+  process.spawn(fn() {
+    process.send(
+      read,
+      runtime.observe_composition(host, workspace, "preparing"),
+    )
+  })
+  let assert Ok(Ok(observed)) = process.receive(read, 5000)
+  observed.loaded_revision |> should.equal(None)
+  process.send(release, Nil)
+  let assert Ok(Ok(_)) = process.receive(prepared, 10_000)
+  let assert Ok(observed) =
+    runtime.observe_composition(host, workspace, "preparing")
+  observed.loaded_revision |> should.equal(Some(observed.desired_revision))
+  runtime.stop(host)
+}
+
 fn await_shutdown(host: runtime.Runtime) -> Nil {
   ownership_support.await_shutdown(host)
 }
