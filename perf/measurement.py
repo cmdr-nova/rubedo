@@ -19,7 +19,7 @@ from typing import Any
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "test/manual"))
+sys.path[:0] = [str(ROOT / "test"), str(ROOT / "test/manual")]
 from manual.agent_density import linux_home, processes  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
 
@@ -58,6 +58,38 @@ def tree(app, others=False):
             for key in ("Private_Clean:", "Private_Dirty:", "Private_Hugetlb:")
         )
     return items
+
+
+def exited(pid):
+    """Whether a process has exited: gone, or a zombie awaiting its reaper."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] in ("Z", "X")
+
+
+# A release's stop waits for the kernel's exit after TERM, then after KILL
+# (term_ms and kill_ms in kernel/supervision.gleam), and only then drops the
+# kernel from the runtime. Ten seconds covers that on a loaded runner.
+STOP_SETTLE_SECONDS = 10
+
+
+def exited_kernels(kernels, measured, has_exited):
+    """Held kernels that have exited, which a release is still stopping.
+
+    The daemon reports a kernel as held until the stop that releases it
+    completes, so a snapshot taken mid-release names a kernel already gone, and
+    a zombie the tree did list has no memory left to measure. A held kernel
+    that is still running must be in the measured tree.
+    """
+    stopping = []
+    for pid in kernels.values():
+        if has_exited(pid):
+            stopping.append(pid)
+        elif pid not in measured:
+            raise RuntimeError(f"live kernel {pid} missing from measured tree")
+    return stopping
 
 
 def split(items):
@@ -425,8 +457,25 @@ class Measurement:
         # Session actors hibernate after two quiet 100 ms ticks. No adaptive
         # settling or minimum selection: every checkpoint follows the same rule.
         time.sleep(0.3)
-        snapshot = self.probe.call_json("snapshot")
-        snapshot["processes"], snapshot["others"] = split(tree(self.app, others=True))
+        deadline = time.monotonic() + STOP_SETTLE_SECONDS
+        while True:
+            snapshot = self.probe.call_json("snapshot")
+            snapshot["processes"], snapshot["others"] = split(
+                tree(self.app, others=True)
+            )
+            stopping = exited_kernels(
+                snapshot["kernels"],
+                {item["pid"] for item in snapshot["processes"]},
+                exited,
+            )
+            if not stopping:
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"held kernels {stopping} exited, but the daemon still "
+                    f"held them after {STOP_SETTLE_SECONDS} s"
+                )
+            time.sleep(0.1)
         snapshot["writes"] = self.writes.sample()
         snapshot["written_files"] = self.writes.files()
         snapshot["tree_pss"] = sum(item["pss"] for item in snapshot["processes"])
@@ -435,8 +484,6 @@ class Measurement:
             dump_smaps(Path(directory), snapshot["processes"])
         by_pid = {item["pid"]: item for item in snapshot["processes"]}
         for session, pid in snapshot["kernels"].items():
-            if pid not in by_pid:
-                raise RuntimeError(f"live kernel {pid} missing from measured tree")
             snapshot["sessions"].setdefault(session, {"bytes": 0, "processes": 0})[
                 "kernel_uss"
             ] = by_pid[pid]["uss"]

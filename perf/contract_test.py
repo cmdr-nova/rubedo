@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from compare import compare, print_summary
+from measurement import exited_kernels
 from safety import SecretScanner
 from scenarios import pool_cohort_ready, retained_kernel_pid
 
@@ -62,6 +63,17 @@ class PerformanceContract(unittest.TestCase):
             retained_kernel_pid({"session": 101}, "session", original)
         with self.assertRaisesRegex(AssertionError, "released its kernel"):
             retained_kernel_pid({}, "session", original)
+
+    def test_only_a_kernel_that_exited_mid_release_may_be_missing_from_the_tree(self):
+        held = {"measured": 100, "released": 101}
+        gone = {101}.__contains__
+        # The daemon still holds a kernel its release is stopping: retake.
+        self.assertEqual(exited_kernels(held, {100}, gone), [101])
+        # A zombie the tree listed has no memory left to measure either.
+        self.assertEqual(exited_kernels(held, {100, 101}, gone), [101])
+        self.assertEqual(exited_kernels(held, {100, 101}, lambda pid: False), [])
+        with self.assertRaisesRegex(RuntimeError, "live kernel 101 missing"):
+            exited_kernels(held, {100}, lambda pid: False)
 
     def result(self, value, noise=0):
         return {

@@ -70,6 +70,13 @@ spares and waits for that sharing cohort before its warm and adopted
 checkpoints. These workload boundaries live in
 [`scenarios.py`](../perf/scenarios.py).
 
+Every checkpoint measures each held kernel in the process tree. The daemon
+reports a kernel as held until the stop that releases it completes, so a
+checkpoint that sees a held kernel already exited reads the daemon and the tree
+again. A held kernel that is still running but missing from the tree fails the
+run, as does one that stays held after it exits.
+[`measurement.py`](../perf/measurement.py) owns this check.
+
 `kernel_rest_anon`, `kernel_first_anon`, and `kernel_cell_slope` carry the
 `rested-kernel-v2` measurement tag. Older measurements could include late
 initialization or a replacement process and cannot supply their comparison
