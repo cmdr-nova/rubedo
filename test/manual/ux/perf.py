@@ -13,7 +13,8 @@ Subcommands (run in their own process):
 - `python3 test/manual/ux/perf.py heap a.heapsnapshot [b.heapsnapshot]` lists
   what holds a snapshot's memory, or what grew from a to b.
 - `python3 test/manual/ux/perf.py check [--base PATH] [--dist PATH] [--out PATH]`
-  runs the count-based web performance and wheel-scroll gate against a seeded base.
+  runs the count-based web performance and wheel-scroll gate against a seeded base,
+  then checks the chat's rows while replies arrive.
 
 Numbers come from headless Chrome with a software GPU: compare runs with each
 other, not with a person's browser.
@@ -901,6 +902,13 @@ async def check(
             if page_errors:
                 failures.append(f"page errors observed: {page_errors}")
 
+            import transcript_paging_check
+
+            try:
+                await transcript_paging_check.check_history_arriving(ui)
+            except AssertionError as torn:
+                failures.append(f"chat rows tore while replies arrived: {torn}")
+
             return {
                 "verdict": "fail" if failures else "pass",
                 "elapsed_s": round(time.monotonic() - started, 2),
@@ -985,7 +993,7 @@ def _seed_fresh_base(base: Path) -> Path:
 def _run_check_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="perf.py check",
-        description="Run count-based web performance and wheel-scroll checks.",
+        description="Run count-based web performance, wheel-scroll and chat layout checks.",
     )
     parser.add_argument("--base", type=Path, default=None, help="Seeded ALBEDO_UX base")
     parser.add_argument(

@@ -186,7 +186,7 @@ CHATS = [
     (
         "a brisk chat",
         "beta",
-        ["run a tool" if i % 4 == 0 else f"brief {i}" for i in range(240)],
+        ["run a tool" if i % 4 == 0 else f"brief {i}" for i in range(120)],
     ),
     *(
         (f"short {n}", "alpha" if i % 2 else "beta", ["hi"])
