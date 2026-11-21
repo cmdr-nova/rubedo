@@ -25,7 +25,7 @@ func (connector *connector) Status(ctx context.Context) (localdaemon.ServiceStat
 	if err != nil {
 		return localdaemon.ServiceStatus{}, err
 	}
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		status := launchdStatus(view)
 		if note := localdaemon.ServiceOwnershipNote(view.Observation); note != "" {
 			if status.Note != "" {
@@ -44,7 +44,7 @@ func (connector *connector) Status(ctx context.Context) (localdaemon.ServiceStat
 }
 
 func (connector *connector) startService(ctx context.Context) (*daemon.Connection, error) {
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		return connector.startLaunchd(ctx)
 	}
 	lock, err := localdaemon.LockLauncher(ctx, connector.options.HomeDir)
@@ -129,7 +129,7 @@ func (connector *connector) Stop(parent context.Context, kernels bool) error {
 }
 
 func (connector *connector) stopObserved(ctx context.Context, view localdaemon.ServiceView, kernels bool) error {
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		return connector.stopLaunchd(ctx, view, kernels)
 	}
 	if view.Class != localdaemon.NoService && view.Class != localdaemon.StandaloneBeside && view.Class != localdaemon.ManagedService && view.Class != localdaemon.ServiceIdle {
@@ -194,7 +194,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 	if err := connector.serviceOwnershipPreflight(); err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		return connector.installLaunchd(parent)
 	}
 	if runtime.GOOS != "linux" {
@@ -366,7 +366,7 @@ func (connector *connector) Uninstall(parent context.Context) (string, error) {
 	if err := connector.serviceOwnershipPreflight(); err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		return connector.uninstallLaunchd(parent)
 	}
 	if runtime.GOOS != "linux" {

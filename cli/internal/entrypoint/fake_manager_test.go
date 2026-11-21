@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,17 +55,17 @@ func (f fault) String() string { return fmt.Sprintf("%s#%d/%s", f.verb, f.nth, f
 
 // unitState is what the manager holds for one unit name.
 type unitState struct {
-	loaded     []byte // definition read at the last daemon-reload; nil when not loaded
-	enabled    bool
-	main       *fakeDaemon
-	wrapper    *exec.Cmd // a non-exec launcher's process, which is the main pid instead
-	invocation string
-	failed     bool
-	// transition answers this many more observations as a start in progress.
-	transition int
+	main    *fakeDaemon
+	wrapper *exec.Cmd // a non-exec launcher's process, which is the main pid instead
 	// override replaces observed properties, as a drop-in or a stale
 	// loaded definition would.
-	override map[string]string
+	override   map[string]string
+	invocation string
+	loaded     []byte // definition read at the last daemon-reload; nil when not loaded
+	// transition answers this many more observations as a start in progress.
+	transition int
+	enabled    bool
+	failed     bool
 	// hideReload reports NeedDaemonReload=no for a loaded definition that
 	// differs from the file, as systemd does when the file's change escapes
 	// its timestamp check.
@@ -73,21 +74,21 @@ type unitState struct {
 
 type fakeManager struct {
 	checker    *testwire.Checker
-	home       string
 	names      map[string]string // unit name -> file path
-	mu         sync.Mutex
 	units      map[string]*unitState
+	counts     map[string]int
+	fault      *fault
+	cancel     context.CancelFunc
+	home       string
+	wrapperExe string        // ALBEDO_DAEMON value whose units start through a non-exec wrapper
 	daemons    []*fakeDaemon // every daemon started for the home
 	wrappers   []*exec.Cmd   // every non-exec launcher process
 	calls      [][]string
-	counts     map[string]int
-	fault      *fault
-	fired      bool
-	cancel     context.CancelFunc
-	down       bool   // every call fails, as with an unreachable user manager
-	wrapperExe string // ALBEDO_DAEMON value whose units start through a non-exec wrapper
-	nextID     int
 	violations []string
+	mu         sync.Mutex
+	nextID     int
+	fired      bool
+	down       bool // every call fails, as with an unreachable user manager
 }
 
 func newFakeManager(checker *testwire.Checker, home string, names map[string]string, wrapper string) *fakeManager {
@@ -103,6 +104,13 @@ func (m *fakeManager) unit(name string) *unitState {
 
 func (m *fakeManager) violate(format string, args ...any) {
 	m.violations = append(m.violations, fmt.Sprintf(format, args...))
+}
+
+// report records a violation a fake daemon observed.
+func (m *fakeManager) report(format string, args ...any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.violate(format, args...)
 }
 
 // run answers one systemctl --user call.
@@ -180,7 +188,7 @@ func (m *fakeManager) apply(args []string) (string, error) {
 		if unit.main.isAlive() {
 			return "", nil
 		}
-		return "", m.startMain(name, unit)
+		return "", m.startMain(unit)
 	case "stop":
 		// The reconciler stops daemons over HTTP by instance; a name-addressed
 		// stop could end a replacement it never observed.
@@ -195,7 +203,7 @@ func (m *fakeManager) apply(args []string) (string, error) {
 
 // startMain runs the loaded definition: a daemon for its home whose pid is
 // the main pid, or, for a non-exec launcher, a wrapper whose own pid is.
-func (m *fakeManager) startMain(name string, unit *unitState) error {
+func (m *fakeManager) startMain(unit *unitState) error {
 	_, environment, ok := parseUnitCommand(unit.loaded)
 	if !ok {
 		return errors.New("unparseable loaded unit")
@@ -246,9 +254,7 @@ func (m *fakeManager) show(name string) string {
 	unit := m.unit(name)
 	values := map[string]string{"LoadState": "not-found", "ActiveState": "inactive", "SubState": "dead", "MainPID": "0", "Job": "", "FragmentPath": "", "UnitFileState": "disabled", "InvocationID": "", "NeedDaemonReload": "no", "Result": "success", "NRestarts": "0", "ExecMainStatus": "0"}
 	if !known || unit.loaded == nil {
-		for key, value := range unit.override {
-			values[key] = value
-		}
+		maps.Copy(values, unit.override)
 		return formatProperties(values)
 	}
 	values["LoadState"], values["FragmentPath"] = "loaded", path
@@ -277,22 +283,16 @@ func (m *fakeManager) show(name string) string {
 	for index, entry := range environment {
 		quoted[index] = strconv.Quote(entry)
 	}
-	for key, value := range map[string]string{
+	maps.Copy(values, map[string]string{
 		"ExitType": "main", "RemainAfterExit": "no", "DropInPaths": "", "TriggeredBy": "",
 		"ExecCondition": "", "ExecStartPre": "", "ExecStartPost": "", "ExecStop": "", "ExecStopPost": "",
 		"EnvironmentFiles": "", "RestartForceExitStatus": "", "KillSignal": "15", "SendSIGHUP": "no", "SendSIGKILL": "yes",
 		"FinalKillSignal": "9", "TimeoutStopFailureMode": "terminate",
 		"ExecStart":   "{ path=" + executable + " ; argv[]=" + executable + " daemon --serve ; ignore_errors=no ; }",
 		"Environment": strings.Join(quoted, " "),
-	} {
-		values[key] = value
-	}
-	for key, value := range loadedSettings(unit.loaded) {
-		values[key] = value
-	}
-	for key, value := range unit.override {
-		values[key] = value
-	}
+	})
+	maps.Copy(values, loadedSettings(unit.loaded))
+	maps.Copy(values, unit.override)
 	return formatProperties(values)
 }
 
@@ -374,7 +374,7 @@ func (m *fakeManager) crash(name string, restart bool) {
 	}
 	unit.main.exit(true)
 	if restart {
-		if err := m.startMain(name, unit); err != nil {
+		if err := m.startMain(unit); err != nil {
 			m.violate("restart after crash: %v", err)
 		}
 		return
@@ -387,9 +387,9 @@ func (m *fakeManager) crash(name string, restart bool) {
 func (m *fakeManager) replace(draining *fakeDaemon) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for name, unit := range m.units {
+	for _, unit := range m.units {
 		if unit.main == draining {
-			if err := m.startMain(name, unit); err != nil {
+			if err := m.startMain(unit); err != nil {
 				m.violate("replacement: %v", err)
 			}
 		}
@@ -415,27 +415,41 @@ func (m *fakeManager) close() {
 	}
 }
 
+// daemonOwner is the fake service manager a fake daemon reports to.
+type daemonOwner interface {
+	// report records a contract violation.
+	report(format string, args ...any)
+	// replace starts a replacement for a draining daemon.
+	replace(draining *fakeDaemon)
+}
+
 // fakeDaemon answers the daemon's identity and shutdown operations, checked
 // against the OpenAPI contract, from a real process id that ends with it.
 type fakeDaemon struct {
-	server   *httptest.Server
-	process  *exec.Cmd
-	exited   chan struct{}
-	owner    *fakeManager
-	home     string
-	instance string
-	token    string
-	mu       sync.Mutex
-	alive    bool
-	draining bool
+	owner   daemonOwner
+	server  *httptest.Server
+	process *exec.Cmd
+	exited  chan struct{}
+	// dieAtShutdown, when set, makes the daemon die as a shutdown request
+	// reaches it, before any reply: it drops the connection and runs the
+	// hook, which ends it.
+	dieAtShutdown func()
+	home          string
+	instance      string
+	token         string
+	mu            sync.Mutex
 	// shutdowns counts accepted shutdown requests.
 	shutdowns int
+	// lostShutdowns counts shutdown requests that reached it as it died.
+	lostShutdowns int
+	alive         bool
+	draining      bool
 	// replaceOnDrain has the manager start a replacement main process as
 	// this one drains, before it exits.
 	replaceOnDrain bool
 }
 
-func startFakeDaemon(checker *testwire.Checker, home, instance string, owner *fakeManager) (*fakeDaemon, error) {
+func startFakeDaemon(checker *testwire.Checker, home, instance string, owner daemonOwner) (*fakeDaemon, error) {
 	process, err := startProcess()
 	if err != nil {
 		return nil, err
@@ -491,13 +505,23 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		if request.InstanceID != d.instance {
-			d.owner.mu.Lock()
-			d.owner.violate("shutdown for %s reached %s", request.InstanceID, d.instance)
-			d.owner.mu.Unlock()
+			d.owner.report("shutdown for %s reached %s", request.InstanceID, d.instance)
 			testwire.WriteProblem(w, http.StatusConflict, "instance_mismatch", "another daemon")
 			return
 		}
 		d.mu.Lock()
+		if die := d.dieAtShutdown; die != nil {
+			d.dieAtShutdown = nil
+			d.lostShutdowns++
+			d.mu.Unlock()
+			// A hijacked connection no longer holds up the server's Close.
+			conn, _, err := http.NewResponseController(w).Hijack()
+			die()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		d.draining = true
 		d.shutdowns++
 		replace := d.replaceOnDrain

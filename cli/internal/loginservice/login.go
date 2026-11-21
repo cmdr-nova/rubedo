@@ -26,10 +26,10 @@ func For(role, daemonHome string) (Service, error) {
 	}
 	sum := sha256.Sum256([]byte(daemonHome))
 	name := fmt.Sprintf("systems.albedo.%s-%x", role, sum[:8])
-	switch runtime.GOOS {
-	case "darwin":
+	switch {
+	case UsesLaunchd():
 		return Service{role, filepath.Join(home, "Library", "LaunchAgents", name+".plist"), name, "gui/" + strconv.Itoa(os.Getuid()), daemonHome}, nil
-	case "linux":
+	case runtime.GOOS == "linux":
 		root := os.Getenv("XDG_CONFIG_HOME")
 		if root == "" {
 			root = filepath.Join(home, ".config")

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,7 +62,40 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 	_, _ = b.Buffer.Write(p)
 	return n, nil
 }
+
+// Launchctl runs one launchctl command and answers its standard output and
+// standard error. An error with an ExitCode method stands for a nonzero exit.
+type Launchctl func(ctx context.Context, args ...string) (stdout, stderr string, err error)
+
+// launchctl stands in for launchd for daemon units when set.
+var launchctl Launchctl
+
+// UseLaunchctl answers daemon-unit launchctl calls with run instead of
+// executing launchctl, and treats daemon units as launchd jobs on any
+// platform, until restore is called. It exists for in-process tests of the
+// launchd service reconciler, which must not run in parallel with each other.
+func UseLaunchctl(run Launchctl) (restore func()) {
+	previous := launchctl
+	launchctl = run
+	return func() { launchctl = previous }
+}
+
+// UsesLaunchd reports whether daemon units are launchd jobs: on macOS, or
+// while UseLaunchctl stands in for launchd.
+func UsesLaunchd() bool {
+	return launchctl != nil || runtime.GOOS == "darwin"
+}
+
 func launchdCommand(ctx context.Context, args ...string) (string, string, error) {
+	if run := launchctl; run != nil {
+		bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		stdout, stderr, err := run(bounded, args...)
+		if bounded.Err() != nil {
+			return "", "", bounded.Err()
+		}
+		return stdout, stderr, err
+	}
 	name := os.Getenv("ALBEDO_LAUNCHCTL")
 	if name == "" {
 		name = "/bin/launchctl"
@@ -85,7 +119,7 @@ func boundedCommand(ctx context.Context, name string, args ...string) (string, s
 	return out.String(), diagnostic.String(), err
 }
 func launchdAbsent(err error, stdout, stderr, label string, uid int) (bool, bool) {
-	var exit *exec.ExitError
+	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || strings.TrimSpace(stdout) != "" {
 		return false, false
 	}

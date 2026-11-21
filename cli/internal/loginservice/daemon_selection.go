@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 // The default home may be served by either the CLI registration or a stable
@@ -24,7 +23,7 @@ func (s DaemonUnit) companion() (DaemonUnit, bool) {
 	}
 	declared := owned
 	declared.declarative = true
-	if runtime.GOOS == "darwin" {
+	if UsesLaunchd() {
 		declared.name = "systems.albedo.daemon"
 		declared.path = filepath.Join(filepath.Dir(owned.path), declared.name+".plist")
 	} else {

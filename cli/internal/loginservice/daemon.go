@@ -95,7 +95,7 @@ func (s DaemonUnit) Name() string { return s.name }
 func (s DaemonUnit) Path() string { return s.path }
 
 func (s DaemonUnit) Run(ctx context.Context, verb string) error {
-	if runtime.GOOS == "darwin" {
+	if UsesLaunchd() {
 		return errors.New("systemd operations are unavailable under launchd")
 	}
 	budget := 15 * time.Second
@@ -107,7 +107,7 @@ func (s DaemonUnit) Run(ctx context.Context, verb string) error {
 }
 
 func (s DaemonUnit) Reload(ctx context.Context) error {
-	if runtime.GOOS == "darwin" {
+	if UsesLaunchd() {
 		return errors.New("systemd operations are unavailable under launchd")
 	}
 	_, err := s.command(ctx, 15*time.Second, "daemon-reload")
@@ -155,7 +155,7 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 const properties = "LoadState,ActiveState,SubState,MainPID,InvocationID,Job,FragmentPath,DropInPaths,TriggeredBy,ExecStart,ExecCondition,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Environment,EnvironmentFiles,KillMode,Restart,RestartUSec,RestartPreventExitStatus,RestartForceExitStatus,NeedDaemonReload,Type,ExitType,RemainAfterExit,KillSignal,SendSIGHUP,SendSIGKILL,FinalKillSignal,TimeoutStopUSec,TimeoutStopFailureMode,StartLimitIntervalUSec,StartLimitBurst,StandardOutput,StandardError,UnitFileState,Result,NRestarts,ExecMainStatus"
 
 func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
-	if runtime.GOOS == "darwin" {
+	if UsesLaunchd() {
 		return s.observeLaunchd(ctx)
 	}
 	observation := Observation{File: AbsentFile, Properties: map[string]string{}}
@@ -242,7 +242,7 @@ func readServiceFile(path string) ([]byte, error) {
 }
 
 func (s DaemonUnit) Render(definition Definition) ([]byte, error) {
-	if runtime.GOOS == "darwin" {
+	if UsesLaunchd() {
 		return s.renderLaunchd(definition)
 	}
 	if !filepath.IsAbs(definition.Executable) || strings.ContainsAny(definition.Executable, "\x00\n\r;{}") {

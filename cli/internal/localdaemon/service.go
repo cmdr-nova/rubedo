@@ -103,7 +103,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 		view.Problem = managerErr.Error()
 		return view, nil
 	}
-	if runtime.GOOS == "darwin" {
+	if loginservice.UsesLaunchd() {
 		return observeLaunchdIdentity(ctx, home, view)
 	}
 	view.Class = ClassifyService(before, found)

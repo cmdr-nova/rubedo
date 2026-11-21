@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"sync"
 	"time"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/terminal"
 )
 
@@ -73,7 +73,7 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 			}))
 			return connector.chosen, err
 		}
-		if runtime.GOOS == "darwin" {
+		if loginservice.UsesLaunchd() {
 			if startPolicyErr := view.LaunchdStartError(); startPolicyErr != nil {
 				return nil, startPolicyErr
 			}
