@@ -7,7 +7,8 @@ assistant can thread a reply under the text it answers when that makes the
 conversation clearer, such as when it answers an earlier text. You can close the
 terminal while the daemon runs. When the session picks up your text for a turn,
 Albedo asks Photon to mark the conversation as read. You can see Read while the
-answer is still in progress.
+answer is still in progress. Messages shows the assistant typing while it works
+on your text or has an answer left to send.
 
 Send a photo on its own or with a caption. Albedo passes the still image to the
 paired model when it supports image input. On Linux and macOS, Albedo converts

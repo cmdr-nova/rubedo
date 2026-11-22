@@ -220,6 +220,47 @@ fn letter_key(pair: Pair, guid: String) -> String {
   ))
 }
 
+/// The received message an inbox letter of this pairing delivers.
+pub fn letter_guid(pair: Pair, letter_id: String) -> Option(String) {
+  case json.parse(letter_id, decode.list(decode.string)) {
+    Ok(["photon", session, server, recipient, guid])
+      if session == pair.session
+      && server == pair.server
+      && recipient == pair.recipient
+    -> Some(guid)
+    _ -> None
+  }
+}
+
+/// Whether the running turn's reply reached Photon and whether this pairing
+/// has any queued automatic answer, independent of which turn is running.
+pub fn reply_state(
+  db: storage.Storage,
+  pair: Pair,
+  answering: Option(String),
+) -> Result(#(Bool, Bool), String) {
+  let guid = case answering {
+    Some(guid) -> sqlight.text(guid)
+    None -> sqlight.null()
+  }
+  storage.read(
+    db,
+    "SELECT
+      EXISTS (SELECT 1 FROM photon_replies
+        WHERE session=?1 AND server=?2 AND recipient=?3 AND guid=?4
+        AND sent_guid IS NOT NULL),
+      EXISTS (SELECT 1 FROM photon_outbox
+        WHERE session=?1 AND server=?2 AND recipient=?3)",
+    list.append(keys(pair), [guid]),
+    {
+      use sent <- decode.field(0, sqlight.decode_bool())
+      use queued <- decode.field(1, sqlight.decode_bool())
+      decode.success(#(sent, queued))
+    },
+  )
+  |> result.map(fn(rows) { list.first(rows) |> result.unwrap(#(False, False)) })
+}
+
 /// Called inside the turn completion transaction. The inbox row ID is trusted
 /// turn metadata and must match a message received by this exact pairing.
 pub fn enqueue_answer(

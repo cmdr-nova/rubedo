@@ -1,4 +1,5 @@
-"""A paired iMessage turn can text back once, even when Photon replays it."""
+"""A paired iMessage turn can text back once, even when Photon replays it,
+and the chat shows the assistant typing only while a text's turn runs."""
 
 import base64
 import json
@@ -11,7 +12,7 @@ import threading
 import unittest
 
 from _imagegen_support import png
-from harness import Albedo, Provider, exclusive, python, text, wait_until
+from harness import Albedo, Provider, error, exclusive, python, text, wait_until
 
 FIXTURE = Path(__file__).parent.resolve() / "fixtures" / "photon"
 RECIPIENT = "+15550101111"
@@ -159,6 +160,10 @@ class PhotonTests(unittest.TestCase):
         local_turn_started = threading.Event()
         release_local_turn = threading.Event()
         release_answer = threading.Event()
+        release_crash = threading.Event()
+        earlier_started = threading.Event()
+        release_earlier = threading.Event()
+        explicit_mark = []
 
         def prepare(app):
             self.app = app
@@ -176,6 +181,10 @@ class PhotonTests(unittest.TestCase):
         def respond(request):
             last = request["input"][-1]
             if last.get("type") == "function_call_output":
+                # Typing stops once the explicit reply is sent, while the
+                # turn that sent it still runs.
+                if explicit_mark:
+                    self.wait_typing(explicit_mark[0], [True, False])
                 return text("final after explicit reply")
             prompt = json.dumps(last)
             if "send an explicit response" in prompt:
@@ -198,9 +207,19 @@ class PhotonTests(unittest.TestCase):
             if "first managed text" in prompt:
                 if not release_answer.wait(20):
                     raise TimeoutError(
-                        "read receipt missing while the model was answering"
+                        "read receipt or typing missing while the model was answering"
                     )
                 return text("👋 **first** normal response")
+            if "answer before a quiet turn" in prompt:
+                earlier_started.set()
+                if not release_earlier.wait(20):
+                    raise TimeoutError("the quiet text was never accepted")
+                return text("earlier answer")
+            if "fail this turn" in prompt:
+                return error(400, "provider refused")
+            if "hold until the crash" in prompt:
+                release_crash.wait(30)
+                return text("answer after the crash")
             if "new text during restart" in prompt:
                 return text("second normal response")
             return text("answer to local prompt")
@@ -221,8 +240,11 @@ class PhotonTests(unittest.TestCase):
                 self.assertEqual(
                     json.load(response), {"session": session, "ready": True}
                 )
+            # A new helper tells Photon the current typing state.
+            self.wait_typing(0, [False])
 
             self.assertFalse(any(c["kind"] == "read" for c in self.calls()))
+            mark = len(self.calls())
             self.app.prompt(session, "hold this local turn").close()
             self.assertTrue(local_turn_started.wait(10))
             try:
@@ -233,18 +255,30 @@ class PhotonTests(unittest.TestCase):
                     "Photon did not checkpoint the queued text",
                 )
                 self.assertFalse(any(c["kind"] == "read" for c in self.calls()))
+                # A local turn shows no typing, even with a text waiting.
+                self.assertEqual(self.typing_since(mark), [])
             finally:
                 release_local_turn.set()
             try:
                 wait_until(
-                    lambda: any(c["kind"] == "read" for c in self.calls()),
+                    lambda: (
+                        any(c["kind"] == "read" for c in self.calls())
+                        and self.typing_since(mark) == [True]
+                    ),
                     15,
-                    "missing read receipt",
+                    "missing read receipt or typing",
                 )
             finally:
                 release_answer.set()
             self.wait_send("👋 first normal response")
             self.app.idle(session)
+            self.wait_typing(mark, [True, False])
+            kinds = [
+                c["kind"]
+                for c in self.calls()[mark:]
+                if c["kind"] in ("typing", "send")
+            ]
+            self.assertEqual(kinds, ["typing", "send", "typing"])
 
             self.assertEqual(self.photon_captions(session), ["first managed text"])
 
@@ -270,11 +304,14 @@ class PhotonTests(unittest.TestCase):
             self.assertIn(ASSIGNED_NUMBER, imported)
             self.assertNotIn("fixture-secret", imported)
 
+            mark = len(self.calls())
             for session_id in (session, other):
                 # A local turn can even resemble a Photon inbox event.
                 self.app.prompt(session_id, "iMessage [first] manual request").close()
                 self.app.idle(session_id)
+            self.assertEqual(self.typing_since(mark), [])
 
+            explicit_mark.append(len(self.calls()))
             self.publish(
                 {"guid": "echo", "text": "managed outgoing echo", "outgoing": True},
                 {
@@ -287,7 +324,51 @@ class PhotonTests(unittest.TestCase):
             )
             self.wait_send("explicit old response ``a ` *literal*``")
             self.app.idle(session)
+            self.assertEqual(self.typing_since(explicit_mark[0]), [True, False])
 
+            # A turn that fails sends nothing and stops typing.
+            mark = len(self.calls())
+            self.publish({"guid": "failing", "text": "fail this turn"})
+            self.wait_typing(mark, [True, False])
+            self.app.idle(session)
+
+            # The earlier text's answer still waits when the next text's turn
+            # starts at once and ends with nothing to send. Typing stays on
+            # until the earlier answer is sent.
+            mark = len(self.calls())
+            self.publish({"guid": "earlier", "text": "answer before a quiet turn"})
+            self.assertTrue(earlier_started.wait(10))
+            try:
+                self.publish({"guid": "quiet", "text": "fail this turn"})
+                accepted = len(self.events)
+                wait_until(
+                    lambda: any(c.get("after") == accepted for c in self.calls()),
+                    15,
+                    "Photon did not checkpoint the quiet text",
+                )
+            finally:
+                release_earlier.set()
+            self.wait_send("earlier answer")
+            self.app.idle(session)
+            self.wait_typing(mark, [True, False])
+            kinds = [
+                c["kind"]
+                for c in self.calls()[mark:]
+                if c["kind"] in ("typing", "send")
+            ]
+            self.assertEqual(kinds, ["typing", "send", "typing"])
+
+            # The daemon dies while the chat shows typing. The helper that
+            # replaces its helper clears what it left.
+            mark = len(self.calls())
+            self.publish({"guid": "crashed", "text": "hold until the crash"})
+            self.wait_typing(mark, [True])
+            mark = len(self.calls())
+            self.app.restart(crash=True, prepare=lambda _: release_crash.set())
+            self.wait_typing(mark, [False])
+            self.app.idle(session)
+
+            mark = len(self.calls())
             self.app.restart(
                 prepare=lambda _: self.publish(
                     {"guid": "first", "text": "replayed copy of the first text"},
@@ -296,12 +377,21 @@ class PhotonTests(unittest.TestCase):
             )
             self.wait_send("second normal response")
             self.app.idle(session)
+            wait_until(
+                lambda: (
+                    self.typing_since(mark)[-1:] == [False]
+                    and True in self.typing_since(mark)
+                ),
+                30,
+                "typing did not follow the turn after the restart",
+            )
             sends = [c for c in self.calls() if c["kind"] == "send"]
             self.assertEqual(
                 [c["text"] for c in sends],
                 [
                     "👋 first normal response",
                     "explicit old response ``a ` *literal*``",
+                    "earlier answer",
                     "second normal response",
                 ],
             )
@@ -322,6 +412,7 @@ class PhotonTests(unittest.TestCase):
                         {"type": "italic", "start": 0, "length": 8},
                         {"type": "strikethrough", "start": 9, "length": 3},
                     ],
+                    [],
                     [],
                 ],
             )
@@ -494,6 +585,17 @@ class PhotonTests(unittest.TestCase):
             ),
             30,
             f"no iMessage with text {text!r}",
+        )
+
+    def typing_since(self, mark):
+        """The typing states Photon was told after the first `mark` calls."""
+        return [c["on"] for c in self.calls()[mark:] if c["kind"] == "typing"]
+
+    def wait_typing(self, mark, expected):
+        wait_until(
+            lambda: self.typing_since(mark) == expected,
+            30,
+            f"typing after call {mark} was not {expected}",
         )
 
     def wait_reply(self, guid):

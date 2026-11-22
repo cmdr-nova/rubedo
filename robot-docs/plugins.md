@@ -47,12 +47,14 @@ prepared does not need a `ManagedPlugin`. See
 collects these contributions in registry order. Managed contributions can
 observe session events, provide a hook that needs what preparation supplies, and
 define adoption and close callbacks. Observers run inside the session actor and
-must only send and return. Resource close callbacks must be idempotent.
-`OwnedManagedPlugin` returns `Result(Option(Owned), String)`.
-`extension.owned(contribution, adopt, close)` constructs the opaque value with
-both callbacks. `None` retains no resource or contribution. The opaque result
-prevents accidentally returning an ordinary contribution with default callbacks.
-Resource monitoring remains the allocator's responsibility.
+must only send and return. Once a turn's inputs commit, it reports `TurnStarted`
+with its isolated letter ID if it has one, and it reports `TurnEnded` however it
+ends. Resource close callbacks must be idempotent. `OwnedManagedPlugin` returns
+`Result(Option(Owned), String)`. `extension.owned(contribution, adopt, close)`
+constructs the opaque value with both callbacks. `None` retains no resource or
+contribution. The opaque result prevents accidentally returning an ordinary
+contribution with default callbacks. Resource monitoring remains the allocator's
+responsibility.
 
 ## Record an external answer
 

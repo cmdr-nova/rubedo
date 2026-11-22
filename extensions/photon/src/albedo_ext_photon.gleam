@@ -10,11 +10,13 @@ import albedo_sdk/helper_port
 import albedo_sdk/host
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
+import albedo_sdk/worker
 import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/json
-import gleam/option
+import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
@@ -77,7 +79,58 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
       ],
     ),
     status.plugin(gateway),
+    extension.StartedOwnedManaged(fn(preparation) {
+      observe_turns(gateway, preparation)
+    }),
   ]
+}
+
+/// The paired session reports its turns to the manager, which shows the
+/// assistant typing. A worker relays them, so the session actor only sends,
+/// and a manager that is restarting cannot fail the session.
+fn observe_turns(
+  gateway: manager.Manager,
+  preparation: extension.Preparation,
+) -> Result(option.Option(extension.Owned), String) {
+  case config.pair() {
+    Some(pair) if pair.session == preparation.session -> {
+      use started <- result.map(
+        worker.start(
+          preparation.owner,
+          fn(running) { relay(running, gateway) },
+          5000,
+        )
+        |> result.replace_error("the Photon turn observer did not start"),
+      )
+      let inbox = started.inbox
+      let observe = fn(session: extension.Session, event) {
+        case manager.turn(session.id, event) {
+          Some(turn) -> process.send(inbox, turn)
+          None -> Nil
+        }
+      }
+      extension.owned(
+        extension.Managed(..extension.empty(), observe:),
+        started.adopt,
+        started.close,
+      )
+      |> Some
+    }
+    _ -> Ok(None)
+  }
+}
+
+fn relay(
+  running: worker.Running(manager.Message),
+  gateway: manager.Manager,
+) -> Nil {
+  case worker.receive(running) {
+    Ok(turn) -> {
+      manager.observe(gateway, turn)
+      relay(running, gateway)
+    }
+    Error(Nil) -> Nil
+  }
 }
 
 fn record_answer(

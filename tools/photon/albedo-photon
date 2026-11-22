@@ -40,8 +40,10 @@ function connect({ address, token }) {
   });
 }
 
+// The daemon stops reading once it closes the helper's stdin.
+let closed = false;
 function writeFrame(frame) {
-  process.stdout.write(JSON.stringify(frame) + '\n');
+  if (!closed) process.stdout.write(JSON.stringify(frame) + '\n');
 }
 const stop = new AbortController();
 let pendingAck;
@@ -119,17 +121,37 @@ async function react(client, chatGuid, command) {
   }
 }
 
+// Chat actions take no reservation and return no receipt. They run one at a
+// time in the order the daemon sent them, so a later typing state always wins,
+// while replay ACKs and replies keep flowing. A failure is logged by the
+// action's name alone and never stops the helper.
+const chatActions = {
+  read: (client, chat) => client.chats.markRead(chat),
+  typing: (client, chat, command) =>
+    client.chats.setTyping(chat, command.on === true),
+};
+let actions = Promise.resolve();
+
+function act(client, chatGuid, command) {
+  if (!Object.hasOwn(chatActions, command.action)) {
+    throw new BridgeError('Invalid daemon command');
+  }
+  const action = chatActions[command.action];
+  actions = actions
+    .then(() => action(client, chatGuid, command))
+    .catch(() => {
+      console.error(`Photon chat action failed: ${command.action}`);
+    });
+}
+
 async function handleCommands(commands, client, chatGuid) {
   for await (const line of commands) {
     const command = JSON.parse(line);
     if (command.op === 'ack' && pendingAck?.sequence === command.sequence) {
       pendingAck.resolve();
       pendingAck = undefined;
-    } else if (command.op === 'read') {
-      // Presence is best effort. Keep consuming replay ACKs and reply commands.
-      void client.chats.markRead(chatGuid).catch(() => {
-        console.error('Photon could not mark the paired chat as read');
-      });
+    } else if (command.op === 'action') {
+      act(client, chatGuid, command);
     } else if (
       command.op === 'react' &&
       Number.isSafeInteger(command.id) &&
@@ -162,6 +184,10 @@ async function handleCommands(commands, client, chatGuid) {
       throw new BridgeError('Invalid daemon command');
     }
   }
+  // The daemon closed the helper, often right after clearing the typing
+  // indicator. Let queued actions reach Photon before the client closes.
+  closed = true;
+  await actions;
 }
 
 async function run(commands) {

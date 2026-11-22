@@ -88,6 +88,14 @@ server.addService(defs.ChatService.service, {
     record("read", { chatGuid: call.request.chatGuid });
     done(null, {});
   },
+  setTyping(call, done) {
+    if (!authorized(call) || call.request.chatGuid !== chatGuid) {
+      return done({ code: grpc.status.PERMISSION_DENIED });
+    }
+    // proto3 leaves a false boolean off the wire.
+    record("typing", { on: call.request.isTyping === true });
+    done(null, {});
+  },
   createChat(call, done) {
     if (!authorized(call) || call.request.addresses?.[0] !== recipient) {
       return done({

@@ -5356,7 +5356,14 @@ fn opened(
   case committed, turn.owner(state.activity, run_id) {
     Ok(#(timestamp, boundary)), run -> {
       let activity = case run {
-        Some(run) -> turn.Running(turn.open(run, boundary.upper))
+        Some(run) -> {
+          // Extensions hear the turn begin before its worker may act.
+          observe(
+            state,
+            extension.TurnStarted(turn.isolated_event(submissions)),
+          )
+          turn.Running(turn.open(run, boundary.upper))
+        }
         None -> state.activity
       }
       session_state.State(..state, activity: activity)

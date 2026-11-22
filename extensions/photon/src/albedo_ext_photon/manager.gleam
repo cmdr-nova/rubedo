@@ -30,6 +30,11 @@ pub opaque type Message {
   Tick
   Line(generation: Int, line: String)
   Lookup(pair: Pair, reply: Subject(Option(helper_port.Helper)))
+  /// A turn of `session` began. `isolated` names the inbox letter it
+  /// answers when it reads one outside event alone.
+  Began(session: String, isolated: Option(String))
+  /// A turn of `session` ended, completed or not.
+  Ended(session: String)
 }
 
 type State {
@@ -37,10 +42,15 @@ type State {
     host: extension.Startup,
     pair: Option(Pair),
     ready: Bool,
-    sender: Option(process.Pid),
+    sender: Option(#(Pair, process.Pid)),
     self: Subject(Message),
     generation: Int,
     helper: Option(helper_port.Helper),
+    /// The received message whose turn is running, while it has one.
+    answering: Option(String),
+    /// What the running helper last told Photon about typing. A new helper
+    /// has told it nothing.
+    typing: Option(Bool),
   )
 }
 
@@ -51,13 +61,42 @@ pub fn start(
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(host, None, False, None, self, 0, None))
+      actor.initialised(State(
+        host,
+        None,
+        False,
+        None,
+        self,
+        0,
+        None,
+        None,
+        None,
+      ))
       |> actor.returning(self),
     )
   })
   |> actor.named(manager.name)
   |> actor.on_message(handle)
   |> actor.start
+}
+
+/// Project only the events the relay needs, before crossing the mailbox.
+pub fn turn(session: String, event: extension.SessionEvent) -> Option(Message) {
+  case event {
+    extension.TurnStarted(isolated) -> Some(Began(session, isolated))
+    extension.TurnEnded(_) -> Some(Ended(session))
+    _ -> None
+  }
+}
+
+/// Tells the manager about a session's turn. A manager that is not running
+/// misses it.
+pub fn observe(manager: Manager, message: Message) -> Nil {
+  let subject = process.named_subject(manager.name)
+  case process.subject_owner(subject) {
+    Ok(_) -> process.send(subject, message)
+    Error(_) -> Nil
+  }
 }
 
 pub fn connected(
@@ -71,12 +110,20 @@ pub fn connected(
   })
 }
 
+/// Photon does not promise to clear typing when the helper that set it
+/// exits, so clear it before closing the helper, unless this helper already did.
 fn disconnect(state: State) -> State {
   case state.helper {
-    Some(port) -> helper_port.close(port)
+    Some(port) -> {
+      case state.typing {
+        Some(False) -> Nil
+        _ -> act(port, "typing", [#("on", json.bool(False))])
+      }
+      helper_port.close(port)
+    }
     None -> Nil
   }
-  State(..state, helper: None, ready: False)
+  State(..state, helper: None, ready: False, typing: None)
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
@@ -104,11 +151,11 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
       let state = case pair == state.pair {
         True -> state
-        False -> State(..disconnect(state), pair:)
+        False -> State(..disconnect(state), pair:, answering: None)
       }
       actor.continue(case pair {
         None -> state
-        Some(current) -> reconcile(state, current)
+        Some(current) -> reconcile(state, current) |> show_typing
       })
     }
     Line(generation, line) -> {
@@ -120,7 +167,68 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
       actor.continue(next)
     }
+    Began(session, isolated) -> {
+      let answering = case state.pair {
+        Some(pair) if pair.session == session ->
+          option.then(isolated, ledger.letter_guid(pair, _))
+        _ -> state.answering
+      }
+      actor.continue(show_typing(State(..state, answering:)))
+    }
+    Ended(session) -> {
+      let answering = case state.pair {
+        Some(pair) if pair.session == session -> None
+        _ -> state.answering
+      }
+      actor.continue(show_typing(State(..state, answering:)))
+    }
   }
+}
+
+/// The chat shows the assistant typing while the turn for a received message
+/// runs and no reply to it has reached Photon, and while any automatic answer
+/// of the pairing waits in the outbox or is being sent. A later text's turn
+/// therefore cannot hide an earlier answer that is still on its way. A helper
+/// that has told Photon nothing yet, such as one started after a restart,
+/// tells it the current state, clearing one a previous helper left.
+fn show_typing(state: State) -> State {
+  case state.ready, state.helper, state.pair {
+    True, Some(helper), Some(pair) -> {
+      let sending_here = case state.sender {
+        Some(#(owner, pid)) if owner == pair -> process.is_alive(pid)
+        _ -> False
+      }
+      let wanted =
+        sending_here
+        || case ledger.reply_state(state.host.storage, pair, state.answering) {
+          Ok(#(sent, queued)) ->
+            queued || { option.is_some(state.answering) && !sent }
+          Error(_) -> False
+        }
+      case state.typing == Some(wanted) {
+        True -> state
+        False -> {
+          act(helper, "typing", [#("on", json.bool(wanted))])
+          State(..state, typing: Some(wanted))
+        }
+      }
+    }
+    _, _, _ -> state
+  }
+}
+
+/// A chat action is best effort: it takes no reservation and returns no
+/// receipt. The helper runs actions in order and logs a failure by name.
+fn act(
+  helper: helper_port.Helper,
+  action: String,
+  fields: List(#(String, json.Json)),
+) -> Nil {
+  helper_port.notify(helper, [
+    #("op", json.string("action")),
+    #("action", json.string(action)),
+    ..fields
+  ])
 }
 
 fn handle_line(
@@ -133,7 +241,7 @@ fn handle_line(
     disconnect(state)
   })
   case json.parse(line, decode.field("type", decode.string, decode.success)) {
-    Ok("ready") -> State(..state, ready: True)
+    Ok("ready") -> show_typing(State(..state, ready: True, typing: None))
     Ok("event") ->
       case accept(state, pair, line) {
         Ok(sequence) -> {
@@ -164,11 +272,14 @@ fn reconcile(state: State, pair: Pair) -> State {
 fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
   use <- bool.guard(!state.ready, state)
   case ledger.take_read(state.host.storage, pair) {
-    Ok(True) -> helper_port.notify(helper, [#("op", json.string("read"))])
+    Ok(True) -> act(helper, "read", [])
     _ -> Nil
   }
   use <- bool.guard(
-    option.map(state.sender, process.is_alive) == Some(True),
+    case state.sender {
+      Some(#(_, pid)) -> process.is_alive(pid)
+      None -> False
+    },
     state,
   )
   case ledger.claim_queued(state.host.storage, pair) {
@@ -183,7 +294,7 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
               io.println_error("photon: automatic reply: " <> reason)
           }
         })
-      State(..state, sender: Some(pid))
+      State(..state, sender: Some(#(pair, pid)))
     }
     _ -> state
   }

@@ -317,6 +317,10 @@ pub type ExternalAnswer {
 pub type SessionEvent {
   /// A provider call of a turn succeeded.
   CallSent(call: SentCall)
+  /// A turn's inputs are committed and its work begins. `isolated` is the
+  /// inbox letter the turn answers when it reads one outside event alone,
+  /// the letter `ExternalAnswer.letter_id` names when it completes.
+  TurnStarted(isolated: Option(String))
   /// A turn ended; a cancelled one was stopped before it finished.
   TurnEnded(cancelled: Bool)
   /// A forced compaction rewrote the history the next turn sends.
