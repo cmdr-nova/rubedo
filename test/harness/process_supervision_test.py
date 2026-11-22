@@ -6,9 +6,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 import asyncio
 import os
+import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "python"))
@@ -340,6 +342,58 @@ class SupervisionTest(unittest.TestCase):
         line = b"1234 (some cmd) S 1 1234 1234 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 3 0 987654 1 2"
         self.assertEqual(albedo_proc.start_token(line), "987654")
         self.assertIsNone(albedo_proc.start_token(b"nonsense"))
+
+
+class DarwinZombieGroupTest(unittest.TestCase):
+    """macOS answers EPERM to a signal for a group that holds only zombies."""
+
+    def test_eperm_with_no_live_member_is_a_gone_group(self):
+        group = albedo_proc.Group(1)
+        for members, expected in (([], False), ([7], True), (None, True)):
+            with (
+                self.subTest(members=members),
+                mock.patch.object(albedo_proc.sys, "platform", "darwin"),
+                mock.patch.object(os, "killpg", side_effect=PermissionError),
+                mock.patch.object(albedo_proc, "live_members", return_value=members),
+            ):
+                self.assertEqual(albedo_proc.alive(group), expected)
+
+    @unittest.skipUnless(sys.platform == "darwin", "reads Darwin's process list")
+    def test_a_zombie_only_group_ends_without_the_process_table(self):
+        script = (
+            "import os, time\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    os.setpgid(0, 0)\n"
+            "    os._exit(0)\n"
+            "print(pid, flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        parent = subprocess.Popen(
+            [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
+        )
+        assert parent.stdout is not None
+        self.addCleanup(parent.wait)
+        self.addCleanup(parent.kill)
+        self.addCleanup(parent.stdout.close)
+        pgid = int(parent.stdout.readline())
+        group = albedo_proc.Group(pgid)
+        deadline = time.monotonic() + 10
+        while albedo_proc.darwin_group(pgid) != [(pgid, True)]:
+            self.assertLess(
+                time.monotonic(), deadline, "the child never became a zombie"
+            )
+            time.sleep(0.01)
+        with mock.patch.object(
+            subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 0.5)
+        ):
+            self.assertEqual(albedo_proc.live_members(pgid), [])
+            self.assertFalse(albedo_proc.alive(group))
+            started = time.monotonic()
+            ending = run(albedo_proc.terminate([group]))[0]
+        self.assertTrue(ending.gone, ending)
+        self.assertEqual(ending.note, "")
+        self.assertLess(time.monotonic() - started, 1)
 
 
 if __name__ == "__main__":

@@ -214,6 +214,34 @@ def darwin_start(pid: int) -> str | None:
     return f"{seconds}.{micros:06d}"
 
 
+KINFO_PROC_SIZE = 648  # sizeof(struct kinfo_proc) on 64-bit Darwin
+KINFO_P_STAT = 36  # kp_proc.p_stat
+KINFO_P_PID = 40  # kp_proc.p_pid
+SZOMB = 5
+
+
+def darwin_group(pgid: int) -> list[tuple[int, bool]] | None:
+    """A Darwin group's members as (pid, zombie), from the kernel's own list
+    (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PGRP): one call that no process
+    churn can time out. None where sysctl refuses."""
+    mib = (ctypes.c_int * 4)(1, 14, 2, pgid)
+    for _ in range(3):  # the group can grow between the size and the read
+        size = ctypes.c_size_t(0)
+        if LIBC.sysctl(mib, 4, None, ctypes.byref(size), None, 0) != 0:
+            return None
+        buffer = ctypes.create_string_buffer(size.value + 8 * KINFO_PROC_SIZE)
+        size = ctypes.c_size_t(len(buffer))
+        if LIBC.sysctl(mib, 4, buffer, ctypes.byref(size), None, 0) == 0:
+            return [
+                (
+                    struct.unpack_from("=i", buffer.raw, at + KINFO_P_PID)[0],
+                    buffer.raw[at + KINFO_P_STAT] == SZOMB,
+                )
+                for at in range(0, size.value - KINFO_PROC_SIZE + 1, KINFO_PROC_SIZE)
+            ]
+    return None
+
+
 def table() -> list[tuple[int, int, int, bool]] | None:
     """Every process as (pid, ppid, pgid, zombie); None where the view is
     unavailable or incomplete."""
@@ -270,6 +298,8 @@ def table() -> list[tuple[int, int, int, bool]] | None:
 
 def live_members(pgid: int) -> list[int] | None:
     """Pids in a group that are not zombies; None where the process table is unavailable."""
+    if sys.platform == "darwin" and (members := darwin_group(pgid)) is not None:
+        return [pid for pid, zombie in members if not zombie]
     processes = table()
     if processes is None:
         return None
@@ -324,7 +354,12 @@ def alive(group: Group) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True  # existence is known; inability to signal is a cleanup failure
+        # Darwin answers EPERM for a group of only zombies, which is not work.
+        # Any other EPERM is a cleanup failure, and an unreadable view is no proof.
+        zombies_only = (
+            group.whole and sys.platform == "darwin" and live_members(group.pgid) == []
+        )
+        return not zombies_only
     if group.leader is None:
         return True
     token = leader_token(group.pgid)
