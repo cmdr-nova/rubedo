@@ -62,6 +62,7 @@ type adapter struct {
 	workers           sync.WaitGroup
 	setupMu           sync.Mutex
 	mu                sync.Mutex
+	initialized       bool // owned by the stdio reader
 	capabilities      clientCapabilities
 }
 
@@ -155,8 +156,12 @@ func (a *adapter) handle(message request, version string) {
 	switch {
 	case message.Method == "":
 		return
-	case message.Method == methodInitialize:
+	case message.Method == methodInitialize && message.ID != nil:
 		a.initialize(message, version)
+	case !a.initialized:
+		if message.ID != nil {
+			a.respond(message.ID, nil, problem(-32600, "not_initialized", "Initialize the connection first"))
+		}
 	case message.Method == methodCancel && message.ID == nil:
 		a.cancelNotification(message)
 	case message.ID == nil:
@@ -190,6 +195,7 @@ func (a *adapter) initialize(message request, version string) {
 		return
 	}
 	a.mu.Lock()
+	a.initialized = true
 	a.capabilities = decodeClientCapabilities(message.Params)
 	a.mu.Unlock()
 	if message.ID != nil {
@@ -221,6 +227,11 @@ func (a *adapter) response(id json.RawMessage, result any, failure error) map[st
 	}
 	message["error"] = rpc
 	return message
+}
+
+func missingSession(err error) bool {
+	api, ok := errors.AsType[*daemon.APIError](err)
+	return ok && (api.Code == "session_not_found" || api.Code == "not_found")
 }
 
 func daemonProblem(api *daemon.APIError) *rpcError {
@@ -278,6 +289,9 @@ func (a *adapter) setup(message request) {
 	} else {
 		prior = a.pausePrior(params.sessionID)
 		attachment, err = a.backend.Resume(a.ctx, params.sessionID, params.cwd, servers)
+		if missingSession(err) {
+			err = noSession(params.sessionID)
+		}
 		if err != nil && prior != nil {
 			prior.resumeObservation()
 		}
@@ -305,6 +319,7 @@ func (a *adapter) setup(message request) {
 	}
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
+	current.planUpdates = a.capabilities.plan
 	a.sessions[attachment.SessionID] = current
 	if message.Method == methodLoad {
 		current.start()
@@ -367,7 +382,7 @@ func (a *adapter) prompt(message request) {
 	switch {
 	case current == nil:
 		a.mu.Unlock()
-		a.respond(message.ID, nil, noSession())
+		a.respond(message.ID, nil, noSession(params.SessionID))
 		return
 	case a.recoveringPrompts[params.SessionID] != nil:
 		a.mu.Unlock()
@@ -428,10 +443,20 @@ func (a *adapter) closeSession(message request) {
 		a.respond(message.ID, nil, failure)
 		return
 	}
-	a.detach(id)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if !fullSessionID(id) {
+		a.respond(message.ID, struct{}{}, nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
 	defer cancel()
-	if err := a.backend.Release(ctx, id); err != nil {
+	if current := a.attached(id); current != nil {
+		if err := current.cancelForClose(ctx); err != nil {
+			a.respond(message.ID, nil, err)
+			return
+		}
+	}
+	a.detach(id)
+	if err := a.backend.Release(ctx, id); err != nil && !missingSession(err) {
 		a.respond(message.ID, nil, err)
 		return
 	}
@@ -446,7 +471,11 @@ func (a *adapter) deleteSession(message request) {
 	}
 	// Delete first: a refused or partial delete must leave the editor's session
 	// usable, so detaching is the last thing a successful delete does.
-	if err := a.backend.Delete(a.ctx, id); err != nil {
+	if !fullSessionID(id) {
+		a.respond(message.ID, struct{}{}, nil)
+		return
+	}
+	if err := a.backend.Delete(a.ctx, id); err != nil && !missingSession(err) {
 		a.respond(message.ID, nil, err)
 		return
 	}
@@ -458,11 +487,13 @@ func (a *adapter) sessionParam(message request) (string, error) {
 	var params struct {
 		SessionID string `json:"sessionId"`
 	}
-	if decodeParams(message.Params, &params) != nil || !fullSessionID(params.SessionID) {
+	if decodeParams(message.Params, &params) != nil || params.SessionID == "" {
 		return "", invalidParams("A full session ID is required")
 	}
-	if err := a.connectBackend(); err != nil {
-		return "", err
+	if fullSessionID(params.SessionID) {
+		if err := a.connectBackend(); err != nil {
+			return "", err
+		}
 	}
 	return params.SessionID, nil
 }

@@ -47,7 +47,7 @@ func (s *session) acceptConfig(setting settingID, value string) (setting, *rpcEr
 	if s.ctx.Err() != nil {
 		return nil, uncertain(resumeForConfig)
 	}
-	if refusal := s.sessionState.configRefusal(); refusal != nil {
+	if refusal := s.configRefusal(); refusal != nil {
 		return nil, refusal
 	}
 	current, offered := selector.offer(s.settings)
@@ -57,20 +57,20 @@ func (s *session) acceptConfig(setting settingID, value string) (setting, *rpcEr
 	if value == current.Current {
 		return nil, nil
 	}
-	s.sessionState.beginConfig()
+	s.beginConfig()
 	return selector, nil
 }
 
 func (s *session) finishConfig(selector setting, value string, writeErr error, refreshed app.ACPSettings, refreshErr error) ([]option, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.runEffects(s.sessionState.endConfig(s.ctx.Err() != nil))
+	s.runEffects(s.endConfig(s.ctx.Err() != nil))
 	if s.observation == lost {
 		return nil, uncertain(resumeForConfig)
 	}
 	if writeErr != nil {
 		if _, ambiguous := errors.AsType[*daemon.UncertainOutcomeError](writeErr); ambiguous {
-			s.runEffects(s.sessionState.markLost("observation_uncertain", "Session configuration may have changed; resume the session"))
+			s.runEffects(s.markLost("observation_uncertain", "Session configuration may have changed; resume the session"))
 		}
 		return nil, writeErr
 	}
@@ -109,7 +109,7 @@ func (a *adapter) setConfigOption(message request) {
 	}
 	current := a.attached(params.SessionID)
 	if current == nil {
-		a.respond(message.ID, nil, noSession())
+		a.respond(message.ID, nil, noSession(params.SessionID))
 		return
 	}
 	if current.configure(message.ID, settingID(params.Config), value) {

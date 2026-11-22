@@ -556,7 +556,7 @@
 ]
 
 # ACP adapter: before the daemon and harness rules below, which would shadow it.
-"cli/internal/acp/**" = ["acp_test.py", "acp_daemon_test.py"]
+"cli/internal/acp/**" = ["acp_tck_test.py", "acp_test.py", "acp_daemon_test.py"]
 "cli/internal/app/**" = ["acp_test.py", "acp_daemon_test.py"]
 "cli/internal/cli/acp.go" = ["acp_test.py", "acp_daemon_test.py"]
 "cli/internal/daemon/*acp*" = ["acp_test.py", "acp_daemon_test.py"]

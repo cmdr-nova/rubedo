@@ -68,7 +68,7 @@ func testAdapter(t *testing.T) (*adapter, *lifecycleBackend) {
 		releases:    make(chan string, 8),
 		deletes:     make(chan string, 8),
 	}
-	a := &adapter{ctx: ctx, cancel: cancel, backend: backend, sessions: map[string]*session{}, diagnostics: io.Discard, writer: newWriter(capturedWriter{backend.written})}
+	a := &adapter{initialized: true, ctx: ctx, cancel: cancel, backend: backend, sessions: map[string]*session{}, diagnostics: io.Discard, writer: newWriter(capturedWriter{backend.written})}
 	a.watch = func(ctx context.Context, _ func(daemon.StreamEvent) error, _ func()) error {
 		<-ctx.Done()
 		return ctx.Err()

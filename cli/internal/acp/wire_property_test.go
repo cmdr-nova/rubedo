@@ -18,8 +18,8 @@ import (
 // one) and the error code, 0 for a result.
 type wireCase struct {
 	line   string
-	answer bool
 	id     string
+	answer bool
 	code   int
 }
 
@@ -57,9 +57,11 @@ func drawWireCase(t *rapid.T) wireCase {
 func TestWireAnswersEachLineInOrderWithoutTheDaemon(t *testing.T) {
 	property.Check(t, func(t *rapid.T) {
 		cases := rapid.SliceOfN(rapid.Custom(drawWireCase), 1, 12).Draw(t, "lines")
+		cases = append([]wireCase{{line: `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`, answer: true, id: "0"}}, cases...)
 		var stream strings.Builder
 		for _, c := range cases {
-			stream.WriteString(c.line + "\n")
+			stream.WriteString(c.line)
+			stream.WriteByte('\n')
 		}
 		data := []byte(stream.String())
 		var pieces [][]byte

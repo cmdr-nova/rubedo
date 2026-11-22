@@ -31,6 +31,7 @@ type session struct {
 	client        *daemon.ChatClient
 	replayCancel  context.CancelFunc
 	ready         <-chan struct{}
+	closeWait     chan struct{} // signalled after the outstanding prompt response is written
 	adapter       *adapter
 	stop          context.CancelFunc
 	id            string
@@ -50,6 +51,7 @@ type session struct {
 	mu              sync.Mutex
 	// compactionEnabled is whether the editor advertised compaction updates.
 	compactionEnabled bool
+	planUpdates       bool
 }
 
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
@@ -211,6 +213,31 @@ func (s *session) cancelPrompt() {
 	s.runEffects(s.cancel())
 }
 
+// cancelForClose keeps the attachment alive until the outstanding prompt has
+// answered. Pending admission and daemon interrupts use the same state
+// transitions as a session/cancel notification.
+func (s *session) cancelForClose(ctx context.Context) error {
+	s.mu.Lock()
+	s.runEffects(s.cancel())
+	if s.active == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.closeWait == nil {
+		s.closeWait = make(chan struct{})
+	}
+	done := s.closeWait
+	s.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *session) cancelInput(id string, a *activity) {
 	go func() {
 		receipt, err := s.adapter.backend.Cancel(s.ctx, s.id, id)
@@ -350,6 +377,10 @@ func (s *session) finishWithBarrier(item finishEffect) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.runEffects(s.responseWritten(a))
+		if s.closeWait != nil {
+			close(s.closeWait)
+			s.closeWait = nil
+		}
 	}()
 }
 

@@ -99,11 +99,13 @@ func initialize(version string) sdk.InitializeResponse {
 
 type clientCapabilities struct {
 	compaction bool
+	plan       bool
 }
 
 func decodeClientCapabilities(params json.RawMessage) clientCapabilities {
 	var payload struct {
 		ClientCapabilities struct {
+			Plan    json.RawMessage `json:"plan"`
 			Session struct {
 				Compaction json.RawMessage `json:"compaction"`
 			} `json:"session"`
@@ -113,7 +115,8 @@ func decodeClientCapabilities(params json.RawMessage) clientCapabilities {
 		return clientCapabilities{}
 	}
 	advertised := payload.ClientCapabilities.Session.Compaction
-	return clientCapabilities{compaction: len(advertised) > 0 && advertised[0] == '{'}
+	plan := payload.ClientCapabilities.Plan
+	return clientCapabilities{plan: len(plan) > 0 && plan[0] == '{', compaction: len(advertised) > 0 && advertised[0] == '{'}
 }
 
 func decodeParams(raw json.RawMessage, target any) error {

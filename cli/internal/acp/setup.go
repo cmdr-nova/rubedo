@@ -24,7 +24,10 @@ func parseSetup(message request) (setupParams, *rpcError) {
 		return setupParams{}, invalidParams("cwd must be absolute")
 	}
 	if message.Method != methodNew && !fullSessionID(raw.SessionID) {
-		return setupParams{}, invalidParams("A full session ID is required")
+		if raw.SessionID == "" {
+			return setupParams{}, invalidParams("A session ID is required")
+		}
+		return setupParams{}, noSession(raw.SessionID)
 	}
 	return setupParams{cwd: raw.Cwd, sessionID: raw.SessionID, mcpServers: raw.MCPServers}, nil
 }

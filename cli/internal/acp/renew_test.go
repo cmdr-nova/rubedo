@@ -14,8 +14,8 @@ import (
 // renewBackend attaches with a short advertised lease and records renewals.
 type renewBackend struct {
 	*lifecycleBackend
-	lease   protocol.ACPLease
 	renewed chan time.Time
+	lease   protocol.ACPLease
 }
 
 func (b *renewBackend) Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
@@ -50,7 +50,7 @@ func TestTheAdapterRenewsAtTheAdvertisedHeartbeat(t *testing.T) {
 		lease:            protocol.ACPLease{HeartbeatMs: heartbeat.Milliseconds(), LeaseMs: 600_000},
 		renewed:          make(chan time.Time, 64),
 	}
-	a := &adapter{ctx: ctx, cancel: cancel, backend: backend, sessions: map[string]*session{}, diagnostics: io.Discard, writer: newWriter(capturedWriter{lifecycle.written})}
+	a := &adapter{initialized: true, ctx: ctx, cancel: cancel, backend: backend, sessions: map[string]*session{}, diagnostics: io.Discard, writer: newWriter(capturedWriter{lifecycle.written})}
 	a.watch = func(ctx context.Context, _ func(daemon.StreamEvent) error, _ func()) error {
 		<-ctx.Done()
 		return ctx.Err()

@@ -182,5 +182,9 @@ func (s *session) publishPlan(plan protocol.ACPPlan) {
 	}
 	s.resources.plan = entries
 	s.resources.sent |= planResource
+	if s.planUpdates {
+		s.update(sdk.SessionPlanUpdate{SessionUpdate: "plan_update", Plan: sdk.PlanUpdateContent{Items: &sdk.PlanUpdateContentItems{PlanId: "checklist", Type: "items", Entries: entries}}})
+		return
+	}
 	s.update(sdk.SessionUpdatePlan{SessionUpdate: string(updatePlan), Entries: entries})
 }

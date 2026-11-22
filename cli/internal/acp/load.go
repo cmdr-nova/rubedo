@@ -235,7 +235,7 @@ func (s *session) drainBufferedLocked() error {
 func (a *adapter) forInput(id string) (*session, error) {
 	prior := a.attached(id)
 	if prior == nil {
-		return nil, noSession()
+		return nil, noSession(id)
 	}
 	prior.mu.Lock()
 	needsReconnect := prior.observation == disconnected
@@ -277,6 +277,7 @@ func (a *adapter) forInput(id string) (*session, error) {
 	current.cwd, current.servers = prior.cwd, prior.servers
 	current.settings = settings
 	current.compactionEnabled = prior.compactionEnabled
+	current.planUpdates = prior.planUpdates
 	current.pauseObservation()
 	// Wait for a complete initial batch so a reset or protocol error is
 	// observed before this replacement can accept a mutation.

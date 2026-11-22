@@ -22,6 +22,22 @@ _: {
           go
           gopls
           uv
+          (python314Packages.buildPythonApplication {
+            pname = "acp-tck";
+            version = "0.5.0";
+            pyproject = true;
+            src = fetchFromGitHub {
+              owner = "agentclientprotocol";
+              repo = "acp-tck";
+              rev = "7c71c4d1af0994e73bdc100c9f7f6b98f2319cda";
+              hash = "sha256-DoZ+g5XDKKyb0zPzL2qvuFIC8W36Ieb3P30kWV4UuEs=";
+            };
+            buildPhase = ''
+              mkdir -p dist
+              ${uv}/bin/uv build-backend build-wheel dist
+            '';
+            dependencies = with python314Packages; [jsonschema pytest];
+          })
           pre-commit
           ruff
           ty

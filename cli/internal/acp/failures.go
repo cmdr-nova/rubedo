@@ -12,8 +12,10 @@ func unknownMethod() *rpcError {
 	return problem(-32601, "method_not_found", "Unknown method")
 }
 
-func noSession() *rpcError {
-	return problem(-32002, "session_not_found", "Session is not attached")
+func noSession(id string) *rpcError {
+	err := problem(-32002, "session_not_found", "Session not found")
+	err.Data["sessionId"] = id
+	return err
 }
 
 func uncertain(message string) *rpcError {

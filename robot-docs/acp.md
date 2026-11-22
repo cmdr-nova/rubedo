@@ -31,6 +31,13 @@ provider model has no audio input type.
 
 ## Session lifecycle
 
+Requests before a successful `initialize` receive JSON-RPC error `-32600`. An
+unknown session on prompt, configuration, load, or resume receives `-32002` with
+the requested `data.sessionId`. Closing or deleting an unknown session succeeds.
+
+An explicit `session/close` cancels the outstanding editor prompt and waits for
+its response before releasing the attachment.
+
 [`state.go`](../cli/internal/acp/state.go) holds one session's lifecycle as a
 value: an observation phase, one activity slot, one queued activity, and the
 daemon turn that work belongs to. Its transitions are pure and return effects,
@@ -150,10 +157,12 @@ command is still offered if the first command read fails. See
 - `session_info_update` carries the daemon's effective display title, with
   `null` for no title. Changes can arrive while the session is idle. See
   [generated titles](sessions.md#generated-titles).
-- `plan` contains the retained checklist in creation order. Open items are
-  `pending`, checked items are `completed`, and all entries have `medium`
-  priority. An empty checklist sends an empty entries array. Each update
-  replaces the whole plan. The daemon serves the snapshot through
+- Clients advertising `clientCapabilities.plan` receive `plan_update` with an
+  items plan named `checklist`. Other clients receive `plan`. Each contains the
+  retained checklist in creation order. Open items are `pending`, checked items
+  are `completed`, and all entries have `medium` priority. An empty checklist
+  sends an empty entries array. Each update replaces the whole plan. The daemon
+  serves the snapshot through
   [`GET /sessions/{session_id}/acp-plan`](../docs/openapi.yaml). The
   [checklist extension](../extensions/checklist/README.md) announces the change
   after a successful checklist write.
@@ -228,6 +237,25 @@ the composition binds to `extension.Preparation.editor_overlay`. It reads the
 ACP marker first and returns `None` for a session without one, so ordinary turns
 do not load `acp_session`. Its catalogue lookup and save callbacks keep the
 revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
+
+## Protocol compatibility
+
+The [upstream compatibility kit](https://github.com/agentclientprotocol/acp-tck)
+checks ACP v1 against the checkout’s stdio adapter. The
+[compatibility test](../e2e/acp_tck_test.py) runs in the full end-to-end gate
+with a private daemon and scripted provider. Its output gives the path to the
+JSON report, which includes the verdict and unexercised requirements. Any failed
+requirement, including an advisory one, fails the gate.
+
+To run it on its own after building the CLI:
+
+```sh
+nix develop -c go -C cli build -o bin/ ./cmd/albedo...
+nix develop -c python3 e2e/run.py acp_tck_test.py
+```
+
+Keep Albedo-specific attachment, overlay, and recovery scenarios in the
+[adapter integration tests](../e2e/acp_test.py).
 
 ## Related pages
 
