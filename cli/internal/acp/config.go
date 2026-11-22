@@ -21,7 +21,7 @@ func (s *session) configure(id json.RawMessage, setting settingID, value string)
 		s.adapter.respond(id, nil, refusal)
 		return true
 	case selector == nil:
-		s.adapter.respond(id, configResult(s.options()), nil)
+		s.adapter.respond(id, s.configResult(s.options()), nil)
 		return true
 	}
 	writeErr := selector.write(s.ctx, s.adapter.backend, s.id, value)
@@ -35,7 +35,7 @@ func (s *session) configure(id json.RawMessage, setting settingID, value string)
 		s.adapter.respond(id, nil, failure)
 		return true
 	}
-	s.adapter.respond(id, configResult(options), nil)
+	s.adapter.respond(id, s.configResult(options), nil)
 	return true
 }
 
@@ -100,10 +100,11 @@ func (a *adapter) setConfigOption(message request) {
 	var params struct {
 		SessionID string          `json:"sessionId"`
 		Config    string          `json:"configId"`
+		Type      string          `json:"type"`
 		Value     json.RawMessage `json:"value"`
 	}
 	var value string
-	if decodeParams(message.Params, &params) != nil || json.Unmarshal(params.Value, &value) != nil || value == "" {
+	if decodeParams(message.Params, &params) != nil || (a.v2 && params.Type != "id") || json.Unmarshal(params.Value, &value) != nil || value == "" {
 		a.respond(message.ID, nil, invalidParams("A config id and a string value are required"))
 		return
 	}

@@ -13,6 +13,13 @@ import (
 )
 
 func (a *adapter) list(message request) {
+	if a.v2 {
+		var p struct{ Archived *string }
+		if json.Unmarshal(message.Params, &p) != nil || p.Archived != nil && *p.Archived != "exclude" && *p.Archived != "include" {
+			a.respond(message.ID, nil, invalidParams("Unsupported archive filter"))
+			return
+		}
+	}
 	var params sdk.ListSessionsRequest
 	if decodeParams(message.Params, &params) != nil || params.Cwd != nil && !filepath.IsAbs(*params.Cwd) {
 		a.respond(message.ID, nil, invalidParams("cwd must be absolute"))
@@ -105,7 +112,7 @@ func (s *session) load(message request) (failure error) {
 		}
 		return failure
 	}
-	cursor := daemon.ACPHistoryCursor{Done: s.historyCutoff == 0}
+	cursor := daemon.ACPHistoryCursor{Done: s.historyCutoff == 0 || s.v2 && !s.replayV2}
 	for !cursor.Done {
 		events, next, err := s.adapter.backend.History(ctx, s.id, cursor, s.historyCutoff)
 		if err != nil {
@@ -115,10 +122,18 @@ func (s *session) load(message request) (failure error) {
 			!next.Done && (next.Token == "" || next.Token == cursor.Token) {
 			return errors.New("invalid history replay progress")
 		}
+		if s.v2 {
+			s.mu.Lock()
+			for _, event := range events {
+				if event.Type == daemon.EventUser {
+					s.rememberInput(event.OperationID)
+				}
+			}
+			s.mu.Unlock()
+		}
 		if err = s.replayPage(ctx, events); err != nil {
 			return err
 		}
-
 		cursor = next
 	}
 	s.mu.Lock()
@@ -126,7 +141,22 @@ func (s *session) load(message request) (failure error) {
 	if s.bufferFailure != nil {
 		return s.bufferFailure
 	}
-	s.adapter.respond(message.ID, configResult(configOptions(s.settings)), nil)
+	if s.v2 {
+		if s.replayV2 {
+			s.update(map[string]any{"sessionUpdate": "replay_complete"})
+		}
+		info, err := s.client.SessionInfo(ctx)
+		if err != nil {
+			return err
+		}
+		s.publishTitle(info.Title)
+		state := "idle"
+		if s.turn != "" || len(s.inherited) > 0 {
+			state = "running"
+		}
+		s.v2State(state, "")
+	}
+	s.adapter.respond(message.ID, s.configResult(configOptions(s.settings)), nil)
 	return s.drainBufferedLocked()
 }
 
@@ -134,7 +164,11 @@ func (s *session) replay(event daemon.StreamEvent) error {
 	switch event.Type {
 	case daemon.EventUser:
 		if event.Source.FromPerson() {
-			s.chunk(updateUserChunk, event.EntryID, event.Text)
+			id := event.EntryID
+			if s.v2 && event.OperationID != "" {
+				id = event.OperationID
+			}
+			s.chunk(updateUserChunk, id, event.Text)
 		}
 	case daemon.EventMessage, daemon.EventText:
 		s.chunk(updateAgentChunk, event.EntryID, event.Text)
@@ -162,6 +196,11 @@ func (s *session) replay(event daemon.StreamEvent) error {
 
 func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) error {
 	for _, event := range events {
+		if s.v2 { // Pieces from one retained entry are consecutive.
+			s.mu.Lock()
+			clear(s.seenMessages)
+			s.mu.Unlock()
+		}
 		for {
 			piece := event
 			switch event.Type {
@@ -278,6 +317,9 @@ func (a *adapter) forInput(id string) (*session, error) {
 	current.settings = settings
 	current.compactionEnabled = prior.compactionEnabled
 	current.planUpdates = prior.planUpdates
+	current.v2 = prior.v2
+	current.acceptedKeys = prior.acceptedKeys
+	current.keyHistoryCutoff = prior.keyHistoryCutoff
 	current.pauseObservation()
 	// Wait for a complete initial batch so a reset or protocol error is
 	// observed before this replacement can accept a mutation.

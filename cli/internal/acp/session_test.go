@@ -44,8 +44,8 @@ func (f *fakeBackend) SetCompactionStrategy(context.Context, string, *string) er
 	return nil
 }
 
-func (f *fakeBackend) Prepare(id string, blocks []json.RawMessage) (*daemon.OperationHandle, error) {
-	return daemon.NewACPInput(id, "token", blocks)
+func (f *fakeBackend) Prepare(id string, blocks []json.RawMessage, key string) (*daemon.OperationHandle, error) {
+	return daemon.NewACPInput(id, "token", blocks, key)
 }
 func (f *fakeBackend) Submit(ctx context.Context, handle *daemon.OperationHandle) error {
 	f.submitted <- handle.ID()

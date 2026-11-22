@@ -30,33 +30,33 @@ import (
 // receipts, compaction results, and response writes, in any order the
 // generator picks, including stale and stray ones.
 type stateRun struct {
-	t        *rapid.T
-	st       sessionState
-	next     int
-	requests map[string]*modelRequest
-	// started in order; the harness drives only the newest
-	started   []*activity
+	t         *rapid.T
+	requests  map[string]*modelRequest
 	written   map[*activity]bool
 	submitted map[*activity]bool
 	turns     map[*activity]string
-	cancels   []cancelEffect
 	// activities the editor cancelled while they ran
 	cancelled map[*activity]bool
-	lost      bool
-	config    bool
 	// inherited inputs from an earlier attachment still unsettled, each
 	// joined to its own turn (named by the input) or still waiting
 	inherited map[string]bool
-	log       []string
+	// started in order; the harness drives only the newest
+	started []*activity
+	cancels []cancelEffect
+	log     []string
+	st      sessionState
+	next    int
+	lost    bool
+	config  bool
 }
 
 type modelRequest struct {
-	kind     activityKind
-	answers  int
-	refused  bool
 	result   *sdk.PromptResponse
-	failure  error
 	finished *activity // answered by a finish whose write is still due
+	failure  error
+	answers  int
+	kind     activityKind
+	refused  bool
 	started  bool
 }
 
@@ -70,7 +70,7 @@ func (r *stateRun) step(name string, effects []effect) {
 			r.answer(e.request, e.result, e.failure, e.activity)
 		case admitEffect:
 			r.start(e.activity)
-			handle, err := daemon.NewACPInput("s", testAttachmentToken, nil)
+			handle, err := daemon.NewACPInput("s", testAttachmentToken, nil, "")
 			if err != nil {
 				r.t.Fatal(err)
 			}

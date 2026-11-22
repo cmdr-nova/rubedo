@@ -25,24 +25,28 @@ type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) er
 type session struct {
 	sessionState
 	reconciler
-	ctx           context.Context
-	bufferFailure error
-	watch         streamFunc
-	client        *daemon.ChatClient
-	replayCancel  context.CancelFunc
-	ready         <-chan struct{}
-	closeWait     chan struct{} // signalled after the outstanding prompt response is written
-	adapter       *adapter
-	stop          context.CancelFunc
-	id            string
-	cwd           string
-	settings      app.ACPSettings
-	usage         usageState
-	cursor        protocol.Cursor
-	buffered      []daemon.StreamEvent
-	servers       []protocol.ACPMCPServer
-	resources     sessionResources
-	lease         protocol.ACPLease
+	ctx              context.Context
+	bufferFailure    error
+	watch            streamFunc
+	client           *daemon.ChatClient
+	replayCancel     context.CancelFunc
+	ready            <-chan struct{}
+	closeWait        chan struct{} // signalled after the outstanding prompt response is written
+	adapter          *adapter
+	stop             context.CancelFunc
+	acceptedKeys     map[string]string
+	seenMessages     map[string]bool
+	held             []*activity
+	id               string
+	cwd              string
+	settings         app.ACPSettings
+	cursor           protocol.Cursor
+	buffered         []daemon.StreamEvent
+	servers          []protocol.ACPMCPServer
+	resources        sessionResources
+	usage            usageState
+	lease            protocol.ACPLease
+	keyHistoryCutoff int64
 	// observedHistory is the newest transcript position this session has
 	// seen; a reattach must report the same cutoff.
 	observedHistory int64
@@ -52,6 +56,8 @@ type session struct {
 	// compactionEnabled is whether the editor advertised compaction updates.
 	compactionEnabled bool
 	planUpdates       bool
+	v2                bool
+	replayV2          bool
 }
 
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
@@ -179,6 +185,10 @@ func (s *session) prompt(message request, blocks []json.RawMessage) bool {
 	if s.observation == disconnected {
 		return false
 	}
+	if s.v2 {
+		s.v2Prompt(message, blocks)
+		return true
+	}
 	if isCompactPrompt(blocks) {
 		effects, refusal := s.acceptCompact(message)
 		s.runOrRefuse(message, effects, refusal)
@@ -198,7 +208,19 @@ func (s *session) runOrRefuse(message request, effects []effect, refusal *rpcErr
 }
 
 func (s *session) admit(a *activity) {
-	handle, err := s.adapter.backend.Prepare(s.id, a.blocks)
+	if a.key != "" && s.keyHistoryCutoff != 0 {
+		go s.restoreInputKeys(a, s.keyHistoryCutoff)
+		return
+	}
+	s.prepareInput(a)
+}
+
+func (s *session) prepareInput(a *activity) {
+	if id, ok := s.acceptedKeys[a.key]; a.key != "" && ok {
+		s.finishPending(a, map[string]string{"messageId": id}, nil)
+		return
+	}
+	handle, err := s.adapter.backend.Prepare(s.id, a.blocks, a.key)
 	if err != nil {
 		s.runEffects(s.submitted(a, err))
 		return
@@ -210,6 +232,7 @@ func (s *session) admit(a *activity) {
 func (s *session) cancelPrompt() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cancelHeld()
 	s.runEffects(s.cancel())
 }
 
@@ -218,6 +241,7 @@ func (s *session) cancelPrompt() {
 // transitions as a session/cancel notification.
 func (s *session) cancelForClose(ctx context.Context) error {
 	s.mu.Lock()
+	s.cancelHeld()
 	s.runEffects(s.cancel())
 	if s.active == nil {
 		s.mu.Unlock()
@@ -343,6 +367,9 @@ func (s *session) runEffects(effects []effect) {
 	for _, item := range effects {
 		item.apply(s)
 	}
+	if s.observation == lost && len(s.held) > 0 {
+		s.rejectHeld(s.failure)
+	}
 }
 
 func (s *session) compactionID(event daemon.StreamEvent) string {
@@ -360,12 +387,39 @@ func (s *session) compactionID(event daemon.StreamEvent) string {
 }
 
 func (s *session) finishWithBarrier(item finishEffect) {
-	barrier, err := s.adapter.writer.enqueue(s.adapter.response(item.request.ID, item.result, item.failure), true)
+	wire := s.adapter.response(item.request.ID, item.result, item.failure)
+	if s.v2 {
+		a := item.activity
+		if a.acknowledged {
+			reason := "error"
+			if result, ok := item.result.(sdk.PromptResponse); ok {
+				reason = string(result.StopReason)
+			}
+			update := map[string]any{"sessionUpdate": "state_update", "state": "idle", "stopReason": reason}
+			if reason == "error" {
+				update["error"] = map[string]any{"code": -32603, "message": "The turn failed"}
+			}
+			wire = map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": s.id, "update": update}}
+		} else {
+			failure := item.failure
+			if failure == nil {
+				failure = problem(-32800, "cancelled", "Prompt cancelled before insertion")
+			}
+			wire = s.adapter.response(item.request.ID, nil, failure)
+			for _, id := range a.retries {
+				s.adapter.respond(id, nil, failure)
+			}
+		}
+	}
+	s.writeFinal(item.activity, wire)
+}
+
+func (s *session) writeFinal(a *activity, wire map[string]any) {
+	barrier, err := s.adapter.writer.enqueue(wire, true)
 	if err != nil {
 		s.adapter.cancel()
 		return
 	}
-	a := item.activity
 	go func() {
 		select {
 		case <-barrier:
@@ -377,6 +431,7 @@ func (s *session) finishWithBarrier(item finishEffect) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.runEffects(s.responseWritten(a))
+		s.nextHeld()
 		if s.closeWait != nil {
 			close(s.closeWait)
 			s.closeWait = nil
@@ -510,7 +565,18 @@ func (s *session) observe(event daemon.StreamEvent) {
 			clear(s.withheld)
 		}
 	case daemon.EventTurnCompleted:
+		if s.v2 && s.active == nil && s.turn == event.TurnID && s.turn != "" {
+			reason := "end_turn"
+			switch event.Outcome {
+			case daemon.OutcomeInterrupted:
+				reason = "cancelled"
+			case daemon.OutcomeFailed:
+				reason = "error"
+			}
+			s.v2State("idle", reason)
+		}
 		s.runEffects(s.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
+		s.nextHeld()
 	}
 }
 

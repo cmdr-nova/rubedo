@@ -46,8 +46,20 @@ func (a *adapter) decodeMCPServers(raw []json.RawMessage) ([]protocol.ACPMCPServ
 		}
 		names[name] = true
 		var transport string
+		if a.v2 {
+			var kind string
+			if json.Unmarshal(fields["type"], &kind) != nil || (kind != "stdio" && kind != "http") {
+				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unsupported transport", name))
+			}
+			// Optional collections have an empty default in v2.
+			for _, key := range []string{"args", "env", "headers"} {
+				if fields[key] == nil {
+					fields[key] = json.RawMessage("[]")
+				}
+			}
+		}
 		if kind, present := fields["type"]; present {
-			if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse") {
+			if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse" && (!a.v2 || transport != "stdio")) {
 				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unrecognized type", name))
 			}
 		}

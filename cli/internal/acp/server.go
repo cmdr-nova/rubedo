@@ -34,7 +34,7 @@ type Backend interface {
 	Cancel(context.Context, string, string) (protocol.InputCancellation, error)
 	New(context.Context, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)
 	Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error)
-	Prepare(string, []json.RawMessage) (*daemon.OperationHandle, error)
+	Prepare(string, []json.RawMessage, string) (*daemon.OperationHandle, error)
 	Submit(context.Context, *daemon.OperationHandle) error
 	Renew(context.Context, string) error
 	Release(context.Context, string) error
@@ -62,6 +62,8 @@ type adapter struct {
 	workers           sync.WaitGroup
 	setupMu           sync.Mutex
 	mu                sync.Mutex
+	v2                bool
+	used              bool
 	initialized       bool // owned by the stdio reader
 	capabilities      clientCapabilities
 }
@@ -167,8 +169,9 @@ func (a *adapter) handle(message request, version string) {
 	case message.ID == nil:
 		return
 	default:
+		a.used = true
 		route, known := requestRoutes[message.Method]
-		if !known {
+		if !known || a.v2 && (message.Method == methodLoad || message.Method == methodAuthenticate) {
 			a.respond(message.ID, nil, unknownMethod())
 			return
 		}
@@ -190,16 +193,34 @@ func (a *adapter) initialize(message request, version string) {
 	var params struct {
 		ProtocolVersion *int `json:"protocolVersion"`
 	}
-	if json.Unmarshal(message.Params, &params) != nil || params.ProtocolVersion == nil || *params.ProtocolVersion < 1 {
-		a.respond(message.ID, nil, invalidParams("protocolVersion must be a positive integer"))
+	if json.Unmarshal(message.Params, &params) != nil || params.ProtocolVersion == nil || *params.ProtocolVersion < 0 || *params.ProtocolVersion > 65535 {
+		a.respond(message.ID, nil, invalidParams("protocolVersion must be an integer between 0 and 65535"))
+		return
+	}
+	if a.used && (a.v2 || *params.ProtocolVersion >= 2) {
+		a.respond(message.ID, nil, problem(-32600, "already_initialized", "Connection already in use"))
+		return
+	}
+	if *params.ProtocolVersion == 0 {
+		p := problem(-32022, "unsupported_version", "Unsupported protocol version")
+		p.Data["requested"] = 0
+		p.Data["supported"] = []int{1, 2}
+		a.respond(message.ID, nil, p)
 		return
 	}
 	a.mu.Lock()
+	if !a.used {
+		a.v2 = *params.ProtocolVersion >= 2
+	}
 	a.initialized = true
 	a.capabilities = decodeClientCapabilities(message.Params)
 	a.mu.Unlock()
 	if message.ID != nil {
-		a.respond(message.ID, initialize(version), nil)
+		if a.v2 {
+			a.respond(message.ID, initializeV2(version), nil)
+		} else {
+			a.respond(message.ID, initialize(version), nil)
+		}
 	}
 }
 
@@ -258,11 +279,20 @@ func (a *adapter) respond(id json.RawMessage, result any, failure error) {
 }
 
 type newSessionResult struct {
-	SessionID string   `json:"sessionId,omitempty"`
-	Options   []option `json:"configOptions"`
+	Options   any    `json:"configOptions"`
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 func (a *adapter) setup(message request) {
+	var replay bool
+	if a.v2 {
+		var failure error
+		replay, failure = v2Setup(message)
+		if failure != nil {
+			a.respond(message.ID, nil, failure)
+			return
+		}
+	}
 	params, refusal := parseSetup(message)
 	if refusal != nil {
 		a.respond(message.ID, nil, refusal)
@@ -311,7 +341,18 @@ func (a *adapter) setup(message request) {
 	current.cwd, current.servers = params.cwd, servers
 	current.settings = settings
 	a.reportSettings(attachment.SessionID, settings)
-	if message.Method == methodLoad {
+	current.v2 = a.v2
+	current.replayV2 = replay
+	if current.v2 && !replay {
+		current.keyHistoryCutoff = current.historyCutoff
+	}
+	if current.v2 {
+		for _, id := range current.inherited {
+			current.rememberInput(id)
+		}
+	}
+	loading := message.Method == methodLoad || a.v2 && message.Method == methodResume
+	if loading {
 		current.pauseObservation()
 		for id := range current.boundaries {
 			current.withheld[id] = true
@@ -319,9 +360,9 @@ func (a *adapter) setup(message request) {
 	}
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
-	current.planUpdates = a.capabilities.plan
+	current.planUpdates = a.v2 || a.capabilities.plan
 	a.sessions[attachment.SessionID] = current
-	if message.Method == methodLoad {
+	if loading {
 		current.start()
 		a.mu.Unlock()
 		if err := current.load(message); err != nil {
@@ -330,7 +371,7 @@ func (a *adapter) setup(message request) {
 		}
 		return
 	}
-	result := newSessionResult{Options: configOptions(current.settings)}
+	result := newSessionResult{Options: current.wireOptions(configOptions(current.settings))}
 	if message.Method == methodNew {
 		result.SessionID = attachment.SessionID
 	}
@@ -474,6 +515,16 @@ func (a *adapter) deleteSession(message request) {
 	if !fullSessionID(id) {
 		a.respond(message.ID, struct{}{}, nil)
 		return
+	}
+	if a.v2 {
+		if s := a.attached(id); s != nil {
+			ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
+			defer cancel()
+			if err := s.cancelForClose(ctx); err != nil {
+				a.respond(message.ID, nil, err)
+				return
+			}
+		}
 	}
 	if err := a.backend.Delete(a.ctx, id); err != nil && !missingSession(err) {
 		a.respond(message.ID, nil, err)

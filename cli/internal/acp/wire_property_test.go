@@ -33,7 +33,7 @@ func drawWireCase(t *rapid.T) wireCase {
 	case 2:
 		return wireCase{line: `{"jsonrpc":"2.0","id":` + id + `,"method":"authenticate","params":{"methodId":"terminal"}}`, answer: true, id: id, code: -32602}
 	case 3:
-		return wireCase{line: `{"jsonrpc":"2.0","id":` + id + `,"method":"initialize","params":{"protocolVersion":0}}`, answer: true, id: id, code: -32602}
+		return wireCase{line: `{"jsonrpc":"2.0","id":` + id + `,"method":"initialize","params":{"protocolVersion":-1}}`, answer: true, id: id, code: -32602}
 	case 4:
 		return wireCase{line: `{"jsonrpc":"2.0","id":` + id + `}`, answer: true, id: "null", code: -32600}
 	case 5:

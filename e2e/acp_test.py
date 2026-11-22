@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from _imagegen_support import png
 from acp_fault_support import DaemonProxy
-from acp_support import AcpClient
+from acp_support import AcpClient, answered
 from fake_mcp_http_server import Server as HttpMcpServer
 from provider_events import responses_events
 from harness import (
@@ -47,15 +47,6 @@ PROTOCOL = 1
 # the server and never reach a file under ALBEDO_HOME or the daemon log.
 SECRET = "acp-secret-value"
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
-
-
-def answered(request):
-    """Whether a request carries a tool result, so the scripted turn is past its tool call."""
-    return any(
-        item.get("role") == "tool" for item in request.get("messages", [])
-    ) or any(
-        item.get("type") == "function_call_output" for item in request.get("input", [])
-    )
 
 
 def tool_names(request):

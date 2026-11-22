@@ -1,23 +1,38 @@
-"""Run the upstream ACP v1 compatibility kit against the checkout's stdio adapter."""
+"""Run the upstream ACP compatibility kit against the checkout's stdio adapter."""
 
 import json
 import subprocess
 import tempfile
 import unittest
 
-from harness import ROOT, Albedo, Provider, exclusive, latest_user, text
+from acp_support import answered
+from harness import ROOT, Albedo, Provider, exclusive, latest_user, python, text
 from scratch import ROOT as REPORT_DIR
 
 
 class AcpCompatibilityTests(unittest.TestCase):
     @exclusive
     def test_upstream_v1(self):
+        self.run_kit(1)
+
+    @exclusive
+    def test_upstream_v2(self):
+        self.run_kit(2)
+
+    def run_kit(self, version):
         cancel_prompt = "Keep this turn open for the compatibility test."
-        provider = Provider(
-            lambda request: text(
-                "ok", delay=0.5 if latest_user(request) == cancel_prompt else 0
-            )
-        )
+
+        def reply(request):
+            if cancel_prompt in str(latest_user(request)):
+                return text("ok", delay=1)
+            if version == 2 and not answered(request):
+                return python(
+                    "from pathlib import Path\nfrom uuid import uuid4\n"
+                    "Path(f'acp-{uuid4()}.txt').write_text('ok')"
+                )
+            return text("ok")
+
+        provider = Provider(reply)
         self.addCleanup(provider.close)
         with (
             Albedo(provider) as app,
@@ -30,7 +45,7 @@ class AcpCompatibilityTests(unittest.TestCase):
                 [
                     "acp-tck",
                     "--protocol-version",
-                    "1",
+                    str(version),
                     "--cancel-prompt",
                     cancel_prompt,
                     "--report-json",

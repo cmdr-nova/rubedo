@@ -9,10 +9,13 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-func NewACPInput(session, token string, blocks []json.RawMessage) (*OperationHandle, error) {
+func NewACPInput(session, token string, blocks []json.RawMessage, keySuffix string) (*OperationHandle, error) {
 	id, err := operationID()
 	if err != nil {
 		return nil, err
+	}
+	if keySuffix != "" {
+		id = id[:14] + keySuffix
 	}
 	payload, err := json.Marshal(protocol.ACPPromptInputRequest{Kind: "acp_prompt", Blocks: blocks})
 	if err != nil {
@@ -132,6 +135,42 @@ type ACPHistoryCursor struct {
 
 // ACPHistory reads one display page, excluding entries beyond the captured cutoff.
 func ACPHistory(ctx context.Context, conn *Connection, session string, cursor ACPHistoryCursor, cutoff int64) ([]StreamEvent, ACPHistoryCursor, error) {
+	rows, next, err := acpHistoryRows(ctx, conn, session, cursor, cutoff)
+	if err != nil {
+		return nil, cursor, err
+	}
+	entries, err := decodeHistoryEntries(rows)
+	if err != nil {
+		return nil, cursor, err
+	}
+	entries, err = hydrateHistory(ctx, conn, session, entries)
+	if err != nil {
+		return nil, cursor, err
+	}
+	events, err := historyEvents(entries)
+	return events, next, err
+}
+
+// ACPInputIDs reads retained user input identities without hydrating display
+// content. A resumed v2 editor needs them when it first submits a keyed prompt.
+func (c *ChatClient) ACPInputIDs(ctx context.Context, cutoff int64) ([]string, error) {
+	var ids []string
+	for cursor := (ACPHistoryCursor{Done: cutoff == 0}); !cursor.Done; {
+		rows, next, err := acpHistoryRows(ctx, c.conn, c.agentID, cursor, cutoff)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.Kind == "user" && row.InputID != nil {
+				ids = append(ids, *row.InputID)
+			}
+		}
+		cursor = next
+	}
+	return ids, nil
+}
+
+func acpHistoryRows(ctx context.Context, conn *Connection, session string, cursor ACPHistoryCursor, cutoff int64) ([]protocol.HistoryEntry, ACPHistoryCursor, error) {
 	params := protocol.GetHistoryParams{Limit: new(int64(100))}
 	if cursor.Token == "" {
 		params.After = new(int64(0))
@@ -166,14 +205,8 @@ func ACPHistory(ctx context.Context, conn *Connection, session string, cursor AC
 		}
 		next.Done = true
 	}
-	entries, err := decodeHistoryEntries(rows)
-	if err != nil {
-		return nil, cursor, err
+	if !next.Done && (next.Token == "" || next.Token == cursor.Token) {
+		return nil, cursor, fieldError("history pagination")
 	}
-	entries, err = hydrateHistory(ctx, conn, session, entries)
-	if err != nil {
-		return nil, cursor, err
-	}
-	events, err := historyEvents(entries)
-	return events, next, err
+	return rows, next, nil
 }

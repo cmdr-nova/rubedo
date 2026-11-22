@@ -6,10 +6,10 @@ connection; accepted work belongs to the daemon, so an adapter that exits leaves
 its turns running. See [sessions](sessions.md) for the actor and stream it
 observes.
 
-The adapter uses Coder’s Go ACP SDK for protocol method names, initialization,
-session lists, and streamed payloads. Albedo owns stdin dispatch and the output
-queue so requests retain per-session arrival order and slow editors have bounded
-buffered output.
+The adapter uses Coder’s Go ACP SDK for v1 wire types. The v2 adapter reuses
+method names and payloads where the draft preserves their shape. Albedo owns
+stdin dispatch and the output queue so requests retain per-session arrival order
+and slow editors have bounded buffered output.
 
 ## Requests
 
@@ -22,12 +22,32 @@ requests naming one session keep arrival order; other sessions stay free. An
 ordered request reserves its session's place on the reader before its worker
 starts, so two of them cannot overtake each other, and `session/close` and
 `session/delete` join that order so an in-flight resume cannot outlive them. The
-adapter pins ACP schema v1.32.0 in
+v1 adapter pins schema v1.32.0 in
 [`testdata`](../cli/internal/acp/testdata/acp-schema-v1.32.0.json) and
 advertises `loadSession` plus the `resume`, `list`, `close`, and `delete`
 session capabilities, MCP HTTP support, and the `image` and `embeddedContext`
 prompt capabilities. Audio prompt blocks are unsupported because the shared
 provider model has no audio input type.
+
+## ACP v2 draft
+
+The compatibility kit pins draft schema `2.0.0-alpha.16`. An editor selects v2
+with `protocolVersion: 2` in `initialize`. The adapter advertises stdio and HTTP
+MCP servers, image and embedded context inputs, and session deletion. Editors
+use `session/resume` to attach to an existing session. Pass
+`replayFrom: {"type":"start"}` to receive history through the captured cutoff
+and a `replay_complete` notification. Omit the cursor to receive the current
+session snapshot without retransmitting history. See
+[v2 wire handling](../cli/internal/acp/v2.go) and
+[session attachment](../cli/internal/acp/load.go).
+
+A successful `session/prompt` response carries the admitted user message ID.
+Watch `state_update` for the transition back to idle and the turn's stop reason.
+Requests received during a turn wait for admission. Cancellation discards
+waiting requests. Retrying with the same session and `idempotencyKey` returns
+the original message ID, including after reattachment. The adapter uses the
+daemon's durable input IDs to recognize those retries. See
+[prompt admission](../cli/internal/acp/session.go).
 
 ## Session lifecycle
 
@@ -35,8 +55,8 @@ Requests before a successful `initialize` receive JSON-RPC error `-32600`. An
 unknown session on prompt, configuration, load, or resume receives `-32002` with
 the requested `data.sessionId`. Closing or deleting an unknown session succeeds.
 
-An explicit `session/close` cancels the outstanding editor prompt and waits for
-its response before releasing the attachment.
+In v1, an explicit `session/close` cancels the outstanding editor prompt and
+waits for its response before releasing the attachment.
 
 [`state.go`](../cli/internal/acp/state.go) holds one session's lifecycle as a
 value: an observation phase, one activity slot, one queued activity, and the
@@ -141,7 +161,7 @@ cannot reuse an accepted input ID.
 
 ## Session snapshots
 
-After a successful new, resume, or load response, the adapter sends the
+In v1, after a successful new, resume, or load response, the adapter sends the
 session's current title, available commands, and plan. A load replays transcript
 output first and reads the current snapshots after replay. For live changes, the
 adapter rereads the resource named by a matching session-stream invalidation.
@@ -151,18 +171,18 @@ the adapter logs the failure and keeps the last value. The local `compact`
 command is still offered if the first command read fails. See
 [`resources.go`](../cli/internal/acp/resources.go).
 
-- `available_commands_update` contains eligible skill commands and `compact`. A
-  first preparation or catalog reload can add, remove, or change a command. See
-  [skills](skills.md).
+- `available_commands_update` contains eligible skill commands. V1 also offers
+  `compact`. A first preparation or catalog reload can add, remove, or change a
+  command. See [skills](skills.md).
 - `session_info_update` carries the daemon's effective display title, with
   `null` for no title. Changes can arrive while the session is idle. See
   [generated titles](sessions.md#generated-titles).
-- Clients advertising `clientCapabilities.plan` receive `plan_update` with an
-  items plan named `checklist`. Other clients receive `plan`. Each contains the
-  retained checklist in creation order. Open items are `pending`, checked items
-  are `completed`, and all entries have `medium` priority. An empty checklist
-  sends an empty entries array. Each update replaces the whole plan. The daemon
-  serves the snapshot through
+- V2 clients and v1 clients advertising `clientCapabilities.plan` receive
+  `plan_update` with an items plan named `checklist`. Other clients receive
+  `plan`. Each contains the retained checklist in creation order. Open items are
+  `pending`, checked items are `completed`, and all entries have `medium`
+  priority. An empty checklist sends an empty entries array. Each update
+  replaces the whole plan. The daemon serves the snapshot through
   [`GET /sessions/{session_id}/acp-plan`](../docs/openapi.yaml). The
   [checklist extension](../extensions/checklist/README.md) announces the change
   after a successful checklist write.
@@ -202,8 +222,9 @@ reason a reviewer needs.
 ## MCP overlays
 
 The Go adapter forwards stdio and Streamable HTTP MCP servers on `session/new`,
-`session/load`, and `session/resume`. It skips legacy SSE servers with a
-diagnostic. Streamable HTTP can carry SSE responses.
+`session/load`, and `session/resume`. V1 skips legacy SSE servers with a
+diagnostic. V2 rejects them with an invalid-params error. Streamable HTTP can
+carry SSE responses.
 
 On create and reattach, the daemon rejects duplicate editor names, then drops
 editor servers whose names appear in the installed `McpServersPlugin` settings.
@@ -241,11 +262,13 @@ revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
 ## Protocol compatibility
 
 The [upstream compatibility kit](https://github.com/agentclientprotocol/acp-tck)
-checks ACP v1 against the checkout’s stdio adapter. The
+checks ACP v1 and the v2 draft against the checkout’s stdio adapter. The
 [compatibility test](../e2e/acp_tck_test.py) runs in the full end-to-end gate
-with a private daemon and scripted provider. Its output gives the path to the
-JSON report, which includes the verdict and unexercised requirements. Any failed
-requirement, including an advisory one, fails the gate.
+with a private daemon and scripted provider. The v2 provider calls the Python
+tool to write a workspace file so the kit can check tool progress and file
+changes. Its output gives the path to the JSON report, which includes the
+verdict and unexercised requirements. Any failed requirement, including an
+advisory one, fails the gate.
 
 To run it on its own after building the CLI:
 

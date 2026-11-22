@@ -60,7 +60,7 @@ func TestACPInputRecoversLostAckWithToken(t *testing.T) {
 		lookups.Add(1)
 		_ = json.NewEncoder(w).Encode(canonicalInput("s", id, "acp_prompt", "pending"))
 	})
-	handle, err := NewACPInput("s", testwire.AttachmentToken, []json.RawMessage{json.RawMessage(`{"type":"text","text":"hello"}`)})
+	handle, err := NewACPInput("s", testwire.AttachmentToken, []json.RawMessage{json.RawMessage(`{"type":"text","text":"hello"}`)}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,6 +64,15 @@ func (s *session) chunk(kind updateKind, id, text string) {
 	if text == "" {
 		return
 	}
+	if s.v2 {
+		if s.seenMessages == nil {
+			s.seenMessages = make(map[string]bool)
+		}
+		if !s.seenMessages[id] {
+			s.seenMessages[id] = true
+			s.update(map[string]any{"sessionUpdate": strings.TrimSuffix(string(kind), "_chunk"), "messageId": id, "content": []any{}})
+		}
+	}
 	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Chunk: chunkOf(kind, id, text)}); err != nil {
 		s.adapter.cancel()
 	}
@@ -97,6 +106,24 @@ func (s *session) finishTool(event daemon.StreamEvent) {
 }
 
 func (s *session) update(update any) {
+	if s.v2 {
+		switch u := update.(type) {
+		case toolCall:
+			update = s.v2Tool(u)
+		case configOptionsUpdate:
+			update = map[string]any{"sessionUpdate": updateConfigChange, "configOptions": s.wireOptions(u.Options)}
+		case sdk.SessionAvailableCommandsUpdate:
+			commands := make([]map[string]any, 0, len(u.AvailableCommands))
+			for _, c := range u.AvailableCommands {
+				// Local compaction has no durable user-message receipt.
+				if c.Name == compactCommand {
+					continue
+				}
+				commands = append(commands, map[string]any{"type": "command", "name": c.Name, "description": c.Description})
+			}
+			update = map[string]any{"sessionUpdate": updateCommands, "availableCommands": commands}
+		}
+	}
 	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": sdk.ClientMethodSessionUpdate, "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
 		s.adapter.cancel()
 	}
@@ -194,6 +221,7 @@ func (s *session) reconcileReset(snapshot *daemon.Session) bool {
 }
 
 func (s *session) clearReconciliation() {
+	clear(s.seenMessages)
 	clear(s.live)
 	clear(s.boundaries)
 	clear(s.withheld)
@@ -202,7 +230,7 @@ func (s *session) clearReconciliation() {
 }
 
 func (s *session) limitReconciliation() {
-	if s.observation != lost && len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
+	if s.observation != lost && len(s.seenMessages)+len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
 		s.fail("Output reconciliation exceeds its identity limit; resume required")
 	}
 }

@@ -45,14 +45,6 @@ func configChanged(options []option) configOptionsUpdate {
 	return configOptionsUpdate{Kind: updateConfigChange, Options: options}
 }
 
-type configOptionsResult struct {
-	Options []option `json:"configOptions"`
-}
-
-func configResult(options []option) configOptionsResult {
-	return configOptionsResult{Options: options}
-}
-
 const (
 	currencyUSD     = "USD"
 	currencyCredits = "credits"

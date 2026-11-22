@@ -275,8 +275,8 @@ func (a *ACPConnection) Resume(ctx context.Context, id, cwd string, servers []pr
 	return daemon.AttachACP(ctx, a.connection, id, a.token, protocol.ACPAttachRequest{Workspace: cwd, MCPServers: servers})
 }
 
-func (a *ACPConnection) Prepare(id string, blocks []json.RawMessage) (*daemon.OperationHandle, error) {
-	return daemon.NewACPInput(id, a.token, blocks)
+func (a *ACPConnection) Prepare(id string, blocks []json.RawMessage, key string) (*daemon.OperationHandle, error) {
+	return daemon.NewACPInput(id, a.token, blocks, key)
 }
 
 func (a *ACPConnection) Submit(ctx context.Context, handle *daemon.OperationHandle) error {

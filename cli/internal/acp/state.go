@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
@@ -28,11 +29,15 @@ const (
 )
 
 type activity struct {
-	kind            activityKind
 	handle          *daemon.OperationHandle
-	request         request
+	key             string
+	original        []json.RawMessage
+	retries         []json.RawMessage
 	blocks          []json.RawMessage
+	request         request
+	kind            activityKind
 	phase           activityPhase
+	acknowledged    bool
 	cancelRequested bool
 	cancelSent      bool
 }
@@ -61,21 +66,29 @@ type effect interface {
 }
 
 type respondEffect struct {
-	request request
 	result  any
 	failure error
+	request request
 }
 
 func (e respondEffect) apply(s *session) { s.adapter.respond(e.request.ID, e.result, e.failure) }
 
 type finishEffect struct {
 	activity *activity
-	request  request
 	result   any
 	failure  error
+	request  request
 }
 
 func (e finishEffect) apply(s *session) { s.finishWithBarrier(e) }
+
+type acceptedEffect struct{ activity *activity }
+
+func (e acceptedEffect) apply(s *session) {
+	if s.v2 {
+		s.v2Accepted(e.activity)
+	}
+}
 
 type submitEffect struct{ activity *activity }
 
@@ -117,12 +130,12 @@ type updateEffect struct{ update any }
 func (e updateEffect) apply(s *session) { s.update(e.update) }
 
 type sessionState struct {
-	observation observation
 	active      *activity
 	queued      *activity
+	failure     *rpcError
 	turn        string
 	inherited   []string
-	failure     *rpcError
+	observation observation
 }
 
 func (st *sessionState) promptRefusal() *rpcError {
@@ -243,12 +256,16 @@ func (st *sessionState) admitted(a *activity) []effect {
 	if st.active != a || a.phase == activityFinishing {
 		return nil
 	}
+	var effects []effect
+	if a.phase != activityRunning && a.original != nil {
+		effects = append(effects, acceptedEffect{a})
+	}
 	a.phase = activityRunning
 	if a.cancelRequested && !a.cancelSent {
 		a.cancelSent = true
-		return []effect{cancelEffect{activity: a, id: a.handle.ID()}}
+		return append(effects, cancelEffect{activity: a, id: a.handle.ID()})
 	}
-	return nil
+	return effects
 }
 
 func (st *sessionState) cancel() []effect {
@@ -378,11 +395,11 @@ func (st *sessionState) turnMembership(turnID string, submissionIDs []string) []
 	}
 	owned := false
 	if st.active != nil && st.active.handle != nil {
-		owned = contains(submissionIDs, st.active.handle.ID())
+		owned = slices.Contains(submissionIDs, st.active.handle.ID())
 	}
 	if !owned {
 		for _, id := range st.inherited {
-			if contains(submissionIDs, id) {
+			if slices.Contains(submissionIDs, id) {
 				owned = true
 				break
 			}
@@ -392,7 +409,7 @@ func (st *sessionState) turnMembership(turnID string, submissionIDs []string) []
 		return nil
 	}
 	st.turn = turnID
-	if st.active == nil || st.active.handle == nil || !contains(submissionIDs, st.active.handle.ID()) {
+	if st.active == nil || st.active.handle == nil || !slices.Contains(submissionIDs, st.active.handle.ID()) {
 		return nil
 	}
 	return st.admitted(st.active)
@@ -449,19 +466,10 @@ func compactionID(sessionID string, requestID json.RawMessage) string {
 	return "acp-compaction-" + hex.EncodeToString(sum[:12])
 }
 
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
 func removeAll(values, excluded []string) []string {
 	kept := make([]string, 0, len(values))
 	for _, value := range values {
-		if !contains(excluded, value) {
+		if !slices.Contains(excluded, value) {
 			kept = append(kept, value)
 		}
 	}
@@ -484,8 +492,8 @@ type contextWindow struct {
 }
 
 type usageState struct {
-	window  contextWindow
 	pending []*daemon.Usage
+	window  contextWindow
 }
 
 const maxPendingUsage = 16

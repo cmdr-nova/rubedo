@@ -296,3 +296,12 @@ class AcpClient:
     def _join(self) -> None:
         for thread in self._threads:
             thread.join(timeout=2)
+
+
+def answered(request):
+    """Whether a request carries a tool result, so the scripted turn is past its tool call."""
+    return any(
+        item.get("role") == "tool" for item in request.get("messages", [])
+    ) or any(
+        item.get("type") == "function_call_output" for item in request.get("input", [])
+    )
