@@ -91,7 +91,7 @@ fn kept_unless_gone(
   session: runtime_state.Session,
   error: python.Error,
 ) -> Result(runtime_state.Session, python.Error) {
-  case python.alive(session.kernel) {
+  case kernels.survives("kernel upgrade", session.kernel) {
     True -> Ok(runtime_state.Session(..session, origin: runtime_state.Kept))
     False -> Error(error)
   }
@@ -223,7 +223,7 @@ pub fn upgrade_value(
               carried.stopped_jobs,
             )
             Error(error) -> #(
-              case python.alive(current.kernel) {
+              case kernels.survives("kernel upgrade", current.kernel) {
                 True -> Some(current)
                 False -> None
               },

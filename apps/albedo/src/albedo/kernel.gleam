@@ -547,6 +547,12 @@ pub fn alive(kernel: Kernel) -> Bool {
   driver.alive(kernel)
 }
 
+/// Whether a stop already told the kernel to end. Its driver can outlive the
+/// stop that failed to confirm every process, but serves nothing again.
+pub fn stopped(kernel: Kernel) -> Bool {
+  driver.stopped(kernel)
+}
+
 pub fn outcome_decoder() -> decode.Decoder(Outcome) {
   use id <- decode.field("id", decode.string)
   use status <- decode.field("status", decode.string)

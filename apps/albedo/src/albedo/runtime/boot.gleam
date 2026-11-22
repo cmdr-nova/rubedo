@@ -428,7 +428,10 @@ fn start(
           fn(outcome) {
             case outcome {
               Ok(Some(session)) ->
-                kernels.drop_kernel("reattach for a stopped runtime", session)
+                kernels.drop_kernel(
+                  "reattach for a stopped runtime",
+                  session.kernel,
+                )
               _ -> Nil
             }
             process.send(reply, Nil)
@@ -631,9 +634,9 @@ fn kernel_lost(
 fn drop_if_booted(
   context: String,
 ) -> fn(Result(runtime_state.Session, python.Error)) -> Nil {
-  fn(outcome) {
+  fn(outcome: Result(runtime_state.Session, python.Error)) {
     case outcome {
-      Ok(session) -> kernels.drop_kernel(context, session)
+      Ok(session) -> kernels.drop_kernel(context, session.kernel)
       Error(_) -> Nil
     }
   }
@@ -758,7 +761,7 @@ pub fn shutdown(
       list.each(sessions, fn(session) {
         case detach {
           True -> python.detach(session.kernel)
-          False -> kernels.drop_kernel("runtime stop", session)
+          False -> kernels.drop_kernel("runtime stop", session.kernel)
         }
       })
       list.each(compositions, fn(cached) {

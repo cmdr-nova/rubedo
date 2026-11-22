@@ -35,10 +35,24 @@ import gleam/string
 
 /// End the kernel process only: the prepared composition, and any managed
 /// resources it holds, stay ready for the next open.
-pub fn drop_kernel(context: String, session: runtime_state.Session) -> Nil {
-  case python.stop(session.kernel) {
+pub fn drop_kernel(context: String, kernel: python.Kernel) -> Nil {
+  case python.stop(kernel) {
     Ok(_) -> Nil
     Error(report) -> io.println_error(context <> ": " <> report)
+  }
+}
+
+/// Whether a kernel that survived a failed swap can still be kept. One whose
+/// shutdown had already begun cannot serve again, so it is stopped again
+/// rather than handed back to wait out every cell's deadline.
+pub fn survives(context: String, kernel: python.Kernel) -> Bool {
+  case python.alive(kernel), python.stopped(kernel) {
+    True, False -> True
+    True, True -> {
+      drop_kernel(context, kernel)
+      False
+    }
+    False, _ -> False
   }
 }
 

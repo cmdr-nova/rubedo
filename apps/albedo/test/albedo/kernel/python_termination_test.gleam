@@ -8,6 +8,7 @@ import albedo/kernel/native
 import albedo/kernel/spare.{type Atomics}
 import albedo/kernel/supervision
 import albedo/kernel/termination
+import albedo/runtime/kernels
 import albedo/support/tcp
 import albedo_bytes/ids
 import albedo_clock
@@ -24,10 +25,10 @@ import gleam/json
 import gleam/option.{None, Some}
 import gleam/string
 
-/// A job transfer ordered after shutdown cannot be scheduled reliably in
-/// E2E. This drives the real driver loop behind a stand-in relay, and the
-/// real helper checks an absent process group.
-pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
+/// A driver over a stand-in relay whose first ownership cleanup fails, so its
+/// first stop cannot confirm and a second one can. `own` hears the groups the
+/// driver takes over while it shuts down.
+fn failing_stop_rig() -> StopRig {
   let listener = process.new_subject()
   let run_dir =
     "/tmp/albedo-shutdown-"
@@ -73,6 +74,23 @@ pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
       )
     })
   process.send(named, kernel)
+  StopRig(kernel:, relay:, listener:, run_dir:)
+}
+
+type StopRig {
+  StopRig(
+    kernel: process.Pid,
+    relay: process.Pid,
+    listener: process.Subject(String),
+    run_dir: String,
+  )
+}
+
+/// A job transfer ordered after shutdown cannot be scheduled reliably in
+/// E2E. This drives the real driver loop behind a stand-in relay, and the
+/// real helper checks an absent process group.
+pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
+  let StopRig(kernel:, relay:, listener:, run_dir:) = failing_stop_rig()
   let monitor = process.monitor(kernel)
   let first = driver.stop(kernel)
   let owned = case process.receive(listener, 10_000) {
@@ -93,6 +111,33 @@ pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
   let assert Error(_) = first
   assert owned
   assert second == Ok(Nil)
+  assert ended
+}
+
+/// The swap that failed on stopping the old kernel's jobs finds that kernel
+/// told to end, with its driver still owning what survived. Handing it back
+/// as kept would leave every later cell waiting out its deadline.
+pub fn an_upgrade_does_not_keep_a_kernel_whose_stop_failed_test() -> Nil {
+  let StopRig(kernel:, relay:, run_dir:, ..) = failing_stop_rig()
+  let monitor = process.monitor(kernel)
+  let before = kernels.survives("test", kernel)
+  let failed = driver.stop_jobs(kernel)
+  let retained = process.is_alive(kernel) && driver.stopped(kernel)
+  let kept = kernels.survives("test", kernel)
+  let ended =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) {
+      down.reason == process.Normal
+    })
+    |> process.selector_receive(2000)
+    == Ok(True)
+  process.kill(kernel)
+  process.kill(relay)
+  let _ = delete_tree(run_dir)
+  assert before
+  let assert Error(_) = failed
+  assert retained
+  assert !kept
   assert ended
 }
 

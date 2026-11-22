@@ -778,6 +778,16 @@ pub fn alive(kernel: Kernel) -> Bool {
   process.is_alive(kernel)
 }
 
+/// Whether the kernel was told to end and can no longer serve. A stop that
+/// could not confirm every process keeps its driver, owning what survived,
+/// so that another stop can finish the job.
+pub fn stopped(kernel: Kernel) -> Bool {
+  case published(kernel) {
+    Ok(facts) -> facts.exited
+    Error(Nil) -> False
+  }
+}
+
 /// Why the kernel should be swapped, or None while it is current.
 pub fn stale(kernel: Kernel) -> Option(Stale) {
   call(kernel, GetStale) |> result.unwrap(None)
@@ -897,6 +907,7 @@ type Published {
     job_count: Int,
     live_work: Result(Int, Nil),
     bloated: Bool,
+    exited: Bool,
   )
 }
 
@@ -943,6 +954,7 @@ fn publish_observation(state: State) -> State {
               False -> Error(Nil)
             },
             bloated: state.bloated,
+            exited: state.exited,
           ),
         ))
       Nil
@@ -1122,7 +1134,7 @@ fn facts(state: State) -> Dynamic {
     #(state.external, state.awaited_external, state.external_jobs, state.cells),
     state.background_cells,
     dict.keys(state.running) |> list.sort(string.compare),
-    #(state.quiescent, state.bloated, state.target, state.busy),
+    #(state.quiescent, state.bloated, state.target, state.busy, state.exited),
   ))
 }
 
@@ -1809,8 +1821,9 @@ fn requested(request: Request, state: State) -> Next {
           Halt
         }
         #(Error(reason), retained, _) -> {
+          let next = notice(state, retained)
           process.send(reply, Error(reason))
-          Continue(notice(state, retained))
+          Continue(next)
         }
       }
     Stop(reply) ->
@@ -1820,8 +1833,9 @@ fn requested(request: Request, state: State) -> Next {
           Halt
         }
         #(Error(reason), retained, _) -> {
+          let next = notice(state, retained)
           process.send(reply, Error(reason))
-          Continue(notice(state, retained))
+          Continue(next)
         }
       }
     Detach(reply) -> {
@@ -3634,7 +3648,7 @@ fn shutdown_state(
       record_lost(settled, supervised),
       supervision.verdict(supervised),
     )
-  #(result, State(..settled, conn: None), shutdown_jobs)
+  #(result, State(..settled, conn: None, exited: True), shutdown_jobs)
 }
 
 /// The shutdown request goes out even when the link cannot record it, as

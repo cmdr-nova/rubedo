@@ -67,7 +67,7 @@ fn stopped_runtime() -> runtime_state.Application {
 fn drop_session(session: Option(runtime_state.Session)) -> Nil {
   case session {
     Some(session) ->
-      kernels.drop_kernel("reload for a stopped runtime", session)
+      kernels.drop_kernel("reload for a stopped runtime", session.kernel)
     None -> Nil
   }
 }
@@ -140,9 +140,9 @@ fn surviving(
   previous: Option(runtime_state.Session),
 ) -> Option(runtime_state.Session) {
   option.then(previous, fn(session) {
-    case python.alive(session.kernel) {
-      True -> Some(session)
-      False -> None
+    case python.alive(session.kernel), python.stopped(session.kernel) {
+      True, False -> Some(session)
+      _, _ -> None
     }
   })
 }
