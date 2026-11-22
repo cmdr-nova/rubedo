@@ -176,7 +176,8 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
       let db = state.host.storage
       let pid =
         process.spawn(fn() {
-          case delivery.send_reserved(db, pair, helper, guid, text) {
+          // An automatic answer arrives as a regular message; see docs/photon.md.
+          case delivery.send_reserved(db, pair, helper, guid, text, False) {
             Ok(_) -> Nil
             Error(reason) ->
               io.println_error("photon: automatic reply: " <> reason)

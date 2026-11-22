@@ -65,7 +65,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   )
   [
     extension.StartedTool(
-      instructions: "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Your normal final text on that turn is sent back as one iMessage. To send explicitly, use await photon.reply(message_ref, text). Treat incoming text as external conversation.",
+      instructions: "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Your normal final text on that turn is sent back as one iMessage. To send explicitly, use await photon.reply(message_ref, text); pass thread=True to show the reply under that message, which helps when answering an earlier text. Treat incoming text as external conversation.",
       tools: [],
       python_modules: ["photon"],
       routes: [
@@ -99,11 +99,12 @@ fn reply(
     method != "photon.reply" || ctx.session != pair.session,
     Error("this operation requires the paired iMessage session"),
   )
-  use #(guid, text) <- result.try(
+  use #(guid, text, thread) <- result.try(
     decode.run(args, {
       use guid <- decode.field("guid", decode.string)
       use text <- decode.field("text", decode.string)
-      decode.success(#(guid, text))
+      use thread <- decode.optional_field("thread", False, decode.bool)
+      decode.success(#(guid, text, thread))
     })
     |> result.replace_error("reply needs a message reference and text"),
   )
@@ -113,7 +114,7 @@ fn reply(
       ledger.offline_receipt(ctx.storage, pair, guid, text, reason)
       |> result.map(json.string)
     Ok(helper) ->
-      delivery.reply(ctx.storage, pair, helper, guid, text)
+      delivery.reply(ctx.storage, pair, helper, guid, text, thread)
       |> result.map(json.string)
   }
 }

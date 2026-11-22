@@ -23,11 +23,12 @@ class PhotonTests(unittest.TestCase):
     def respond(self, request):
         last = request["input"][-1]
         if last.get("type") != "function_call_output":
-            for guid in ("first-text", "offline-text"):
+            # The first answer threads under its text; the second does not.
+            for guid, thread in (("first-text", True), ("offline-text", False)):
                 if f"iMessage [{guid}]" in json.dumps(last):
                     return python(
                         "from pathlib import Path\n"
-                        f"receipt = await photon.reply({guid!r}, 'answer to {guid}')\n"
+                        f"receipt = await photon.reply({guid!r}, 'answer to {guid}', thread={thread})\n"
                         "assert receipt == 'sent-guid', receipt\n"
                         f"assert await photon.reply({guid!r}, 'answer to {guid}') == receipt\n"
                         f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
@@ -125,6 +126,10 @@ class PhotonTests(unittest.TestCase):
                 ["answer to first-text", "answer to offline-text"],
             )
             self.assertEqual({c["chatGuid"] for c in sends}, {f"any;-;{RECIPIENT}"})
+            self.assertEqual(
+                [c.get("replyTo") for c in sends],
+                [{"messageGuid": "first-text"}, None],
+            )
             prompts = json.dumps(provider.requests)
             self.assertNotIn("iMessage [old]", prompts)
             self.assertNotIn("iMessage [echo]", prompts)

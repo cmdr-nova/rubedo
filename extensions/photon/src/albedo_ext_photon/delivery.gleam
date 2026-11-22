@@ -1,4 +1,6 @@
 //// The single send path shared by automatic answers and explicit replies.
+//// `thread` only changes how the reply appears: it never changes the
+//// reservation, which stays one reply per received message.
 
 import albedo_ext_photon/ledger
 import albedo_sdk/helper_port
@@ -13,11 +15,12 @@ pub fn reply(
   helper: helper_port.Helper,
   guid: String,
   text: String,
+  thread: Bool,
 ) -> Result(String, String) {
   use reservation <- result.try(ledger.reserve_reply(db, pair, guid, text))
   case reservation {
     ledger.AlreadySent(sent) -> Ok(sent)
-    ledger.Send -> send_reserved(db, pair, helper, guid, text)
+    ledger.Send -> send_reserved(db, pair, helper, guid, text, thread)
   }
 }
 
@@ -28,8 +31,9 @@ pub fn send_reserved(
   helper: helper_port.Helper,
   guid: String,
   text: String,
+  thread: Bool,
 ) -> Result(String, String) {
-  use outcome <- result.try(send(helper, guid, text))
+  use outcome <- result.try(send(helper, guid, text, thread))
   case outcome {
     Sent("") -> Error("reply delivery is uncertain: invalid receipt")
     Sent(sent) -> ledger.record_sent(db, pair, guid, sent)
@@ -49,6 +53,7 @@ fn send(
   helper: helper_port.Helper,
   guid: String,
   text: String,
+  thread: Bool,
 ) -> Result(SendOutcome, String) {
   use sent <- result.try(
     helper_port.call(
@@ -57,6 +62,7 @@ fn send(
         #("op", json.string("reply")),
         #("guid", json.string(guid)),
         #("text", json.string(text)),
+        #("thread", json.bool(thread)),
         #("idempotencyKey", json.string("albedo-photon-" <> guid)),
       ],
       20_000,

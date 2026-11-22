@@ -108,8 +108,10 @@ async function handleCommands(commands, client, chatGuid) {
     ) {
       let response;
       try {
+        // A threaded reply appears under the message it answers.
         const sent = await client.messages.sendText(chatGuid, command.text, {
           clientMessageId: command.idempotencyKey,
+          ...(command.thread === true && { replyTo: command.guid }),
         });
         response = { ok: true, result: sent.guid };
       } catch (error) {

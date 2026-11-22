@@ -82,6 +82,15 @@ input refusal releases the reservation for a corrected reply. If the daemon
 loses the outcome of a send, it reports uncertain delivery and leaves the
 reservation in place to prevent a second text.
 
+`photon.reply(message_ref, text, thread=True)` sends the reply with Photon's
+`replyTo` set to the incoming message, so Messages shows it under that text. The
+flag changes only how the reply appears. The reservation and the stored receipt
+ignore it, so repeating a reply with a different flag returns the first receipt.
+The automatic answer never threads. It answers the text that started its turn,
+which in a direct chat is normally the newest message, so a thread would only
+add a quote of the question above every answer. Thread an explicit reply when it
+answers an earlier text.
+
 A session move leaves its pairing, checkpoint, and reply receipts on the source.
 After the move, the source stops the helper and refuses new inputs and reply
 reservations. Pair the target daemon explicitly to start a new checkpoint. See
