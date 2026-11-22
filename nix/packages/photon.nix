@@ -1,6 +1,8 @@
 {
   buildNpmPackage,
   lib,
+  stdenv,
+  python3,
 }:
 buildNpmPackage {
   pname = "albedo-photon";
@@ -11,11 +13,15 @@ buildNpmPackage {
       ../../tools/photon/package.json
       ../../tools/photon/package-lock.json
       ../../tools/photon/albedo-photon
+      ../../tools/photon/normalize-heic.py
       ../../tools/photon/normalize-photo.js
       ../../tools/photon/bridge.mjs
       ../../tools/photon/spectrum.mjs
     ];
   };
+  postPatch = lib.optionalString stdenv.hostPlatform.isLinux ''
+    substituteInPlace bridge.mjs --replace-fail "'python3'" "'${python3.withPackages (ps: [ps.pillow-heif])}/bin/python3'"
+  '';
   npmDepsHash = "sha256-aRRaX7EHc4p37hlj2dlZlFfdLo4eVEAEwBY/ekYGT9A=";
   dontNpmBuild = true;
   # Keep the executable beside the SDK used by the wire-level fixture.

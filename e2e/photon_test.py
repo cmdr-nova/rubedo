@@ -6,6 +6,7 @@ from pathlib import Path
 import selectors
 import shutil
 import subprocess
+import sys
 import threading
 import unittest
 
@@ -293,25 +294,35 @@ class PhotonTests(unittest.TestCase):
             self.assertIn(ASSIGNED_NUMBER, status)
             self.assertNotIn("fixture-secret", status)
 
-    def test_photos_reach_model(self):
-        photo = png(200, 200, noise=True)
+    def test_heic_photo_reaches_session(self):
+        photo = (FIXTURE / "rotated.heic").read_bytes()
         attachment = {
             "guid": "fixture-photo",
-            "mimeType": "image/png",
+            "mimeType": "image/heic",
             "totalBytes": len(photo),
             "transferState": 5,
         }
-        data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
 
         def respond(request):
-            parts = request["input"][-1]["content"]
-            images = [
-                part["image_url"] for part in parts if part["type"] == "input_image"
-            ]
-            if images != [data_url]:
-                return text("missing or changed image")
-            caption = any("where is the cat?" in part.get("text", "") for part in parts)
-            return text("caption and photo" if caption else "photo only")
+            last = request["input"][-1]
+            if last.get("type") == "function_call_output":
+                return text("done")
+            parts = last["content"]
+            if isinstance(parts, str):
+                return text("missing photo")
+            images = [p["image_url"] for p in parts if p["type"] == "input_image"]
+            if len(images) != 1 or not images[0].startswith("data:image/jpeg;base64,"):
+                return text("missing JPEG")
+            if not any("Where is the cat?" in part.get("text", "") for part in parts):
+                return text("missing caption")
+            if sys.platform == "linux" and "resend" not in json.dumps(parts):
+                return text("missing HEIC recovery note")
+            return python(
+                "import base64\n"
+                f"assert await files.image() == base64.b64decode({images[0].split(',')[1]!r})\n"
+                "from pathlib import Path\n"
+                "Path('jpeg-retrieved').touch()"
+            )
 
         def prepare(app):
             self.app = app
@@ -332,36 +343,30 @@ class PhotonTests(unittest.TestCase):
         with Albedo(provider, protocol="responses", prepare=prepare):
             session = self.app.session()
             self.app.cli("photon", "setup", "--phone", RECIPIENT, "--session", session)
-            self.publish(
-                {
-                    "guid": "wrong-sender",
-                    "sender": ASSIGNED_NUMBER,
-                    "attachments": [attachment],
-                },
-                {
-                    "guid": "photo-only",
-                    "placeholderOnly": True,
-                    "text": "\ufffc",
-                    "attachments": [attachment],
-                },
-            )
-            self.wait_send("photo only")
             self.app.restart(
                 prepare=lambda _: self.publish(
                     {
-                        "guid": "captioned",
-                        "text": "where is the cat?",
+                        "guid": "wrong-sender",
+                        "sender": ASSIGNED_NUMBER,
                         "attachments": [attachment],
-                    }
+                    },
+                    {
+                        "guid": "heic",
+                        "placeholderOnly": True,
+                        "text": "Where is the cat?\ufffc",
+                        "attachments": [dict(attachment, guid="truncated"), attachment],
+                    },
                 )
             )
-            self.wait_send("caption and photo")
-            self.assertCountEqual(
-                self.photon_captions(session), ["", "where is the cat?"]
+            wait_until(
+                lambda: (self.app.workspace / "jpeg-retrieved").exists(),
+                30,
+                "could not retrieve the converted Photon upload",
             )
+            self.assertIn("Where is the cat?", "\n".join(self.photon_captions(session)))
             self.assertEqual(
                 [c["guid"] for c in self.calls() if c["kind"] == "download"],
-                ["fixture-photo", "fixture-photo"],
+                ["truncated", "fixture-photo"],
             )
 
     def test_pending_photo_waits_for_the_transfer(self):
@@ -413,6 +418,7 @@ class PhotonTests(unittest.TestCase):
             )
             (self.app.root / "transfer").write_text(json.dumps("finished"))
             self.wait_send("photo only")
+            self.assertEqual(self.photon_captions(session), [""])
             self.assertEqual(
                 [c["guid"] for c in self.calls() if c["kind"] == "download"],
                 ["fixture-photo"],

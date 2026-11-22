@@ -28,7 +28,8 @@ For an existing Advanced iMessage server, leave `photon.json` absent. Set
 `photon` globally and for the session. Restart to apply daemon environment
 changes. A checkout outside the development shell needs
 `npm ci --prefix tools/photon` and the checkout's `tools/photon` directory on
-the daemon's `PATH`.
+the daemon's `PATH`. For HEIC on Linux, the checkout also needs Python with
+Pillow and pillow-heif. Packaged helpers include the decoder.
 
 ## Receive a text
 
@@ -55,7 +56,11 @@ pending or in progress is awaited briefly before admission, because the message
 checkpoint advances with the event and a photo omitted here would never be
 retried; a failed transfer becomes a note. The extension validates the image
 bytes and posts them with the caption in one isolated inbox event. Live Photo
-motion tracks are skipped.
+motion tracks are skipped. On Linux, the bridge recognizes HEIF container brands
+and runs its [HEIC converter](../tools/photon/normalize-heic.py) before applying
+the per-image and per-message byte limits. The primary still becomes a JPEG at
+most 2000 pixels on its longest edge. Failed conversions add a resend
+instruction alongside the remaining photos and caption.
 
 ## Reply in Messages
 

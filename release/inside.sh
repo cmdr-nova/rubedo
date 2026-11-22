@@ -24,7 +24,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential autoconf libncurses-dev libssl-dev perl curl ca-certificates \
-  xz-utils zstd file git squashfs-tools >/dev/null
+  xz-utils zstd file git squashfs-tools zlib1g-dev >/dev/null
 
 mkdir -p /cache/dl
 fetch() {
@@ -92,15 +92,15 @@ rm -f "$tree/lib/albedo/albedo/priv/python/package.nix"
 install -m 755 /work/release/albedo-daemon "$tree/bin/albedo-daemon"
 # The opt-in iMessage helper owns its SDK dependencies and Node runtime.
 mkdir -p "$tree/lib/photon"
-cp tools/photon/{package.json,package-lock.json,bridge.mjs,normalize-photo.js,spectrum.mjs,albedo-photon} "$tree/lib/photon/"
+cp tools/photon/{package.json,package-lock.json,bridge.mjs,normalize-heic.py,normalize-photo.js,spectrum.mjs,albedo-photon} "$tree/lib/photon/"
 npm ci --prefix "$tree/lib/photon" --omit=dev --ignore-scripts --no-audit --no-fund
 install -m 755 /tools/node/bin/node "$tree/lib/photon/node"
 install -m 644 /tools/node/LICENSE "$tree/lib/photon/LICENSE.node"
-cp -L "$(gcc -print-file-name=libstdc++.so.6)" "$(gcc -print-file-name=libgcc_s.so.1)" "$tree/lib/photon/"
+cp -L "$(gcc -print-file-name=libstdc++.so.6)" "$(gcc -print-file-name=libgcc_s.so.1)" "$(gcc -print-file-name=libz.so.1)" "$tree/lib/photon/"
 cat >"$tree/bin/albedo-photon" <<'EOF'
 #!/bin/sh
 root="$(dirname "$(readlink -f "$0")")/../lib/photon"
-LD_LIBRARY_PATH="$root${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$root/node" "$root/albedo-photon" "$@"
+PATH="$root/../../python/bin:$PATH" LD_LIBRARY_PATH="$root${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$root/node" "$root/albedo-photon" "$@"
 EOF
 chmod +x "$tree/bin/albedo-photon"
 
@@ -134,6 +134,12 @@ chmod +x /tools/bin/uv
 uv export --project python --locked --no-dev --no-emit-project --python "$tree/python/bin/python3" --output-file /tmp/kernel-requirements.txt >/dev/null
 uv pip install --system --python "$tree/python/bin/python3" --require-hashes --no-deps -r /tmp/kernel-requirements.txt
 
+# The Photon converter imports its private wheels from beside its script.
+uv pip install --python "$tree/python/bin/python3" --target "$tree/lib/photon" \
+  --only-binary :all: --require-hashes --no-deps -r tools/photon/linux-requirements.txt
+LD_LIBRARY_PATH="$tree/lib/photon" "$tree/python/bin/python3" -Es "$tree/lib/photon/normalize-heic.py" \
+  e2e/fixtures/photon/rotated.heic /tmp/photon-rotated.jpg
+
 CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
 (cd web && npm ci --no-audit --no-fund >/tmp/npm.log 2>&1 && npm run build >>/tmp/npm.log 2>&1) ||
   {
@@ -156,7 +162,7 @@ test -s "$tree/lib/albedo/albedo/.build-digest-v2"
 bundled_libs="$(find "$tree" -name '*.so*' -printf '%f\n' | sort -u)"
 bad="$(find "$tree" -type f -exec sh -c 'file -b "$1" | grep -q "^ELF" && readelf -d "$1" 2>/dev/null |
   sed -n "s/.*Shared library: \[\(.*\)\]/\1/p" | sed "s|.*/||" |
-  grep -vE "^(libc|libm|libdl|libpthread|librt|libutil|ld-linux-x86-64)\.so" |
+  grep -vE "^(libc|libm|libmvec|libdl|libpthread|librt|libutil|ld-linux-x86-64)\.so" |
   grep -vxF "$2" | sed "s|^|$1: |"' _ {} "$bundled_libs" \;)"
 if [ -n "$bad" ]; then
   echo "bundled binaries need host libraries beyond glibc:"

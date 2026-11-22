@@ -10,8 +10,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 // addresses, paths, or message content.
 export class BridgeError extends Error {}
 
+class HeicConversionError extends Error {}
+
 // Filter the sender and conversation before fetching any attachment.
-async function incomingMessage(client, event, chatGuid, recipient) {
+export async function incomingMessage(client, event, chatGuid, recipient) {
   if (
     event.type !== 'message.received' ||
     event.chatGuid?.toLowerCase() !== chatGuid.toLowerCase() ||
@@ -63,20 +65,33 @@ async function incomingMessage(client, event, chatGuid, recipient) {
   const images = [];
   let remaining = 10 * 1024 * 1024;
   for (const item of attachments.slice(0, 8)) {
+    const unknownType =
+      process.platform === 'linux' &&
+      (!item.mimeType || item.mimeType === 'application/octet-stream');
     if (
-      !/^image\//i.test(item.mimeType) &&
-      !/\.(jpe?g|png|webp|heic|heif)$/i.test(item.fileName)
+      (unknownType && /\.(mov|mp4|m4v)$/i.test(item.fileName)) ||
+      (!unknownType &&
+        !/^image\//i.test(item.mimeType) &&
+        !/\.(jpe?g|png|webp|heic|heif)$/i.test(item.fileName))
     ) {
       notes.push('[Non-image attachment omitted.]');
       continue;
     }
     try {
       const ready = await transferred(client, item);
-      const bytes = await downloadPhoto(client, ready, remaining);
+      const bytes = await downloadPhoto(client, ready, remaining, unknownType);
+      if (!bytes) {
+        notes.push('[Non-image attachment omitted.]');
+        continue;
+      }
       images.push(bytes.toString('base64'));
       remaining -= bytes.length;
-    } catch {
-      notes.push('[An image attachment could not be loaded.]');
+    } catch (error) {
+      notes.push(
+        error instanceof HeicConversionError
+          ? '[Could not convert this HEIC photo. Please resend it as JPEG or PNG.]'
+          : '[An image attachment could not be loaded.]',
+      );
     }
   }
   if (attachments.length > 8) notes.push('[Additional attachments omitted.]');
@@ -112,7 +127,48 @@ async function transferred(client, item) {
   return info;
 }
 
-async function downloadPhoto(client, item, remaining) {
+function isSupportedImage(bytes) {
+  return (
+    bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ||
+    bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
+    (bytes.toString('latin1', 0, 4) === 'RIFF' &&
+      bytes.toString('latin1', 8, 12) === 'WEBP')
+  );
+}
+
+// The file type box names a major brand and, after the version, compatible brands.
+function isHeif(bytes) {
+  if (bytes.length < 16 || bytes.toString('latin1', 4, 8) !== 'ftyp')
+    return false;
+  const size = bytes.readUInt32BE(0);
+  const header = size === 1 ? 16 : 8;
+  if (bytes.length < header + 8) return false;
+  const length =
+    size === 1 ? bytes.readBigUInt64BE(8) : BigInt(size || bytes.length);
+  if (length < BigInt(header + 8)) return false;
+  const end = Math.min(Number(length), bytes.length, 4096);
+  for (let offset = header; offset + 4 <= end; offset += 4) {
+    if (
+      offset !== header + 4 &&
+      /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1)$/.test(
+        bytes.toString('latin1', offset, offset + 4),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+export function needsHeicConversion(item, bytes) {
+  // A corrupt HEIC can lose its brand box. Keep the recovery note specific
+  // when Photon supplied a HEIC label, even if the bytes are unreadable.
+  const labeledHeic =
+    /^image\/hei[cf]$/i.test(item.mimeType) ||
+    /\.hei[cf]$/i.test(item.fileName);
+  return isHeif(bytes) || (labeledHeic && !isSupportedImage(bytes));
+}
+
+async function downloadPhoto(client, item, remaining, unknownType) {
   if (remaining <= 0 || item.totalBytes > downloadLimit)
     throw new BridgeError('Photo too large');
   const stream = client.attachments.downloadStream(item.guid);
@@ -135,30 +191,44 @@ async function downloadPhoto(client, item, remaining) {
   }
   if (!size) throw new BridgeError('Empty photo');
   let bytes = Buffer.concat(chunks, size);
+  const linuxHeic =
+    process.platform === 'linux' && needsHeicConversion(item, bytes);
+  if (unknownType && !linuxHeic && !isSupportedImage(bytes)) return null;
   // ImageIO handles the iPhone camera's HEIC format and orientation on macOS.
   if (
-    process.platform === 'darwin' &&
-    (item.mimeType !== 'image/png' ||
-      size > modelImageLimit ||
-      bytes.includes(Buffer.from('eXIf')))
+    linuxHeic ||
+    (process.platform === 'darwin' &&
+      (item.mimeType !== 'image/png' ||
+        size > modelImageLimit ||
+        bytes.includes(Buffer.from('eXIf'))))
   ) {
     const dir = await mkdtemp(join(tmpdir(), 'albedo-photon-'));
     try {
       const src = join(dir, 'photo');
       const dest = join(dir, 'photo.jpg');
       await writeFile(src, bytes);
-      await run(
-        '/usr/bin/osascript',
-        [
-          '-l',
-          'JavaScript',
-          fileURLToPath(new URL('./normalize-photo.js', import.meta.url)),
-          src,
-          dest,
-        ],
-        { timeout: 15000 },
-      );
+      if (linuxHeic) {
+        const script = fileURLToPath(
+          new URL('./normalize-heic.py', import.meta.url),
+        );
+        await run('python3', ['-Es', script, src, dest], { timeout: 15000 });
+      } else {
+        await run(
+          '/usr/bin/osascript',
+          [
+            '-l',
+            'JavaScript',
+            fileURLToPath(new URL('./normalize-photo.js', import.meta.url)),
+            src,
+            dest,
+          ],
+          { timeout: 15000 },
+        );
+      }
       bytes = await readFile(dest);
+    } catch (error) {
+      if (linuxHeic) throw new HeicConversionError();
+      throw error;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

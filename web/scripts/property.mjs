@@ -25,7 +25,7 @@ function seed() {
 /** Run a fast-check property; gateCases is its budget when the cases are unset. */
 export function check(property, gateCases = 100) {
   const cases = process.env.ALBEDO_PROPERTY_CASES;
-  fc.assert(property, {
+  return fc.assert(property, {
     seed: seed(),
     numRuns: cases ? Number(cases) : gateCases,
   });

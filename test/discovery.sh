@@ -28,7 +28,8 @@ mapfile -t go_packages < <(grep -rl 'albedo/cli/internal/property"' cli --includ
 
 mapfile -t web_suites < <(grep -l "from './property.mjs'" web/scripts/*.test.mjs 2>/dev/null)
 
-suites=(gleam packages contracts rust)
+suites=(gleam packages contracts rust photon)
+[[ $(uname -s) == Linux ]] && suites+=(heic)
 ((${#web_suites[@]})) && suites+=(web)
 ((${#python_suites[@]})) && suites+=(python)
 ((${#go_packages[@]})) && suites+=(go)
@@ -41,6 +42,8 @@ run_suite() {
   rust) cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml ;;
   python) python3 test/python_test_runner.py --jobs 4 "${python_suites[@]}" ;;
   go) go -C cli test -count=1 "${go_packages[@]}" ;;
+  heic) env PYTHONPATH=test "$ALBEDO_PHOTON_TEST_PYTHON" tools/photon/test/normalize_heic_test.py ;;
+  photon) node --test tools/photon/test/*.test.mjs ;;
   web) node --test "${web_suites[@]}" ;;
   esac
 }

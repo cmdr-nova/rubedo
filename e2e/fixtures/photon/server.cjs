@@ -116,7 +116,7 @@ server.addService(defs.AttachmentService.service, {
   downloadAttachment(call) {
     const guid = call.request.attachmentGuid;
     record("download", {guid});
-    if (!authorized(call) || guid !== "fixture-photo") {
+    if (!authorized(call) || !["fixture-photo", "truncated"].includes(guid)) {
       call.emit("error", {code: grpc.status.PERMISSION_DENIED});
       return;
     }
@@ -124,7 +124,8 @@ server.addService(defs.AttachmentService.service, {
       call.emit("error", {code: grpc.status.FAILED_PRECONDITION});
       return;
     }
-    const bytes = fs.readFileSync(path.join(state, "photo"));
+    const photo = fs.readFileSync(path.join(state, "photo"));
+    const bytes = guid === "truncated" ? photo.subarray(0, 32) : photo;
     call.write({header: {attachment: photoInfo(guid)}});
     for (let offset = 0; offset < bytes.length; offset += 32768) {
       call.write({primaryChunk: bytes.subarray(offset, offset + 32768)});

@@ -113,6 +113,10 @@ suite "API contract" go -C cli/tools/apigen test .
 # Each wire format two languages share, both directions, batched through one
 # peer process per side (test/contract/run.py). It loads the snapshot's beams.
 suite "contracts" python3 test/contract/run.py
+if [[ $(uname -s) == Linux ]]; then
+  suite "Photon HEIC" env PYTHONPATH=test "$ALBEDO_PHOTON_TEST_PYTHON" tools/photon/test/normalize_heic_test.py
+fi
+suite "Photon bridge" node --test tools/photon/test/*.test.mjs
 suite "web client" node --test web/scripts/*.test.mjs
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.

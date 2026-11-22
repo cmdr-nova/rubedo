@@ -8,8 +8,9 @@ to mark the conversation as read. You can see Read while the answer is still in
 progress.
 
 Send a photo on its own or with a caption. Albedo passes the still image to the
-paired model when it supports image input. On macOS it also converts iPhone HEIC
-photos to JPEG with the camera orientation applied to the pixels.
+paired model when it supports image input. On Linux and macOS, Albedo converts
+iPhone HEIC photos to JPEG with the camera orientation applied to the pixels. If
+conversion fails on Linux, resend the photo as JPEG or PNG.
 
 ## Use an existing Photon line
 

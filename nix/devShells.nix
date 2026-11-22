@@ -11,6 +11,9 @@ _: {
       # The native calendar fixture needs named zones even without system zone data.
       TZDIR = "${pkgs.tzdata}/share/zoneinfo";
       UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
+      env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        ALBEDO_PHOTON_TEST_PYTHON = "${pkgs.python3.withPackages (ps: [ps.hypothesis ps.pillow-heif])}/bin/python3";
+      };
       packages =
         # The test environment comes first, so `python3` is the one with the
         # test-only packages. The kernel environment keeps its role aliases.
