@@ -9,6 +9,7 @@ import {
   ValidationError,
 } from '@photon-ai/advanced-imessage/grpc';
 import { BridgeError, replayBatch } from './bridge.mjs';
+import { formatMessage } from './markdown.mjs';
 import { manage, managedConnection, readPairing } from './spectrum.mjs';
 
 const recipient = process.env.PHOTON_RECIPIENT;
@@ -146,8 +147,9 @@ async function handleCommands(commands, client, chatGuid) {
     ) {
       let response;
       try {
-        // A threaded reply appears under the message it answers.
-        const sent = await client.messages.sendText(chatGuid, command.text, {
+        const { text, formatting } = formatMessage(command.text);
+        const sent = await client.messages.sendText(chatGuid, text, {
+          formatting,
           clientMessageId: command.idempotencyKey,
           ...(command.thread === true && { replyTo: command.guid }),
         });

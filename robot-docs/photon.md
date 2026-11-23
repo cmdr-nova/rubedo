@@ -69,7 +69,10 @@ the same transaction that finishes the turn. The extension matches the
 daemon-issued inbox letter ID to its received message and queues the answer. The
 manager drains this queue when the paired transport is ready. Text from ordinary
 UI turns does not have this origin. The helper sends a regular chat message with
-a stable client message ID.
+a stable client message ID. Both automatic and explicit replies render inline
+Markdown bold, italic, and strikethrough as native iMessage formatting. The
+[formatter](../tools/photon/markdown.mjs) preserves code and leaves other
+Markdown constructs as text.
 
 An agent can also call `await photon.reply(message_ref, text)` with the GUID
 included in the model input. The transcript shows the sender’s caption. The

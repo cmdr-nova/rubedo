@@ -92,7 +92,7 @@ rm -f "$tree/lib/albedo/albedo/priv/python/package.nix"
 install -m 755 /work/release/albedo-daemon "$tree/bin/albedo-daemon"
 # The opt-in iMessage helper owns its SDK dependencies and Node runtime.
 mkdir -p "$tree/lib/photon"
-cp tools/photon/{package.json,package-lock.json,bridge.mjs,normalize-heic.py,normalize-photo.js,spectrum.mjs,albedo-photon} "$tree/lib/photon/"
+cp tools/photon/{package.json,package-lock.json,bridge.mjs,markdown.mjs,normalize-heic.py,normalize-photo.js,spectrum.mjs,albedo-photon} "$tree/lib/photon/"
 npm ci --prefix "$tree/lib/photon" --omit=dev --ignore-scripts --no-audit --no-fund
 install -m 755 /tools/node/bin/node "$tree/lib/photon/node"
 install -m 644 /tools/node/LICENSE "$tree/lib/photon/LICENSE.node"

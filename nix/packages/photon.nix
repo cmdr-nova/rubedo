@@ -16,6 +16,7 @@ buildNpmPackage {
       ../../tools/photon/normalize-heic.py
       ../../tools/photon/normalize-photo.js
       ../../tools/photon/bridge.mjs
+      ../../tools/photon/markdown.mjs
       ../../tools/photon/spectrum.mjs
     ];
   };

@@ -187,7 +187,7 @@ class PhotonTests(unittest.TestCase):
                     "    pass\n"
                     "else:\n"
                     "    raise AssertionError('Tapback cooldown was bypassed')\n"
-                    "assert await photon.reply('explicit', 'explicit response')"
+                    "assert await photon.reply('explicit', '*explicit* ~~old~~ response ``a ` *literal*``')"
                     " == 'sent-guid'"
                 )
             if "hold this local turn" in prompt:
@@ -200,7 +200,7 @@ class PhotonTests(unittest.TestCase):
                     raise TimeoutError(
                         "read receipt missing while the model was answering"
                     )
-                return text("first normal response")
+                return text("👋 **first** normal response")
             if "new text during restart" in prompt:
                 return text("second normal response")
             return text("answer to local prompt")
@@ -243,7 +243,7 @@ class PhotonTests(unittest.TestCase):
                 )
             finally:
                 release_answer.set()
-            self.wait_send("first normal response")
+            self.wait_send("👋 first normal response")
             self.app.idle(session)
 
             self.assertEqual(self.photon_captions(session), ["first managed text"])
@@ -285,7 +285,7 @@ class PhotonTests(unittest.TestCase):
                 {"guid": "group", "text": "group text", "chatGuid": "any;+;group"},
                 {"guid": "explicit", "text": "send an explicit response"},
             )
-            self.wait_send("explicit response")
+            self.wait_send("explicit old response ``a ` *literal*``")
             self.app.idle(session)
 
             self.app.restart(
@@ -300,8 +300,8 @@ class PhotonTests(unittest.TestCase):
             self.assertEqual(
                 [c["text"] for c in sends],
                 [
-                    "first normal response",
-                    "explicit response",
+                    "👋 first normal response",
+                    "explicit old response ``a ` *literal*``",
                     "second normal response",
                 ],
             )
@@ -311,6 +311,20 @@ class PhotonTests(unittest.TestCase):
             self.assertEqual(reactions[0]["target"]["messageGuid"], "explicit")
             self.assertEqual(reactions[0]["reaction"], {"kind": 1})
             self.assertTrue(all(not c.get("replyTo") for c in sends))
+            self.assertEqual(
+                [
+                    [{"start": 0, **part} for part in c.get("formatting", [])]
+                    for c in sends
+                ],
+                [
+                    [{"type": "bold", "start": 3, "length": 5}],
+                    [
+                        {"type": "italic", "start": 0, "length": 8},
+                        {"type": "strikethrough", "start": 9, "length": 3},
+                    ],
+                    [],
+                ],
+            )
             self.assertEqual(
                 sum(
                     c.get("route") == "POST /projects/fixture-project/users/"
