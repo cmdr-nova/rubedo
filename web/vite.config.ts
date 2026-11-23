@@ -101,12 +101,16 @@ function daemonEndpoint(): Endpoint | null {
 // dynamic imports, so the build would emit them all (about 3 MB). The client
 // uses Shiki's regex engine and pierre-dark and pierre-light (DiffView,
 // FileView): the rest resolves to modules that throw if anything asks for them.
+// Pierre's highlighter is stubbed only for @pierre/diffs: Markdown code blocks
+// use their own copy of it (markdown.ts), with two of its themes.
 const UNUSED = [
   '@pierre/highlights',
   '@pierre/highlights/themes/loader',
   'shiki/engine/oniguruma',
   'shiki/wasm',
 ];
+const DIFFS = /[/\\]node_modules[/\\]@pierre[/\\]diffs[/\\]/;
+
 const UNAVAILABLE = `const fail = () => { throw new Error('not in this build: see web/vite.config.ts'); };
 export const LiveTokenizer = fail, codeToTokens = fail, isSupportedLanguage = fail, createOnigurumaEngine = fail, themes = {};
 export default fail;`;
@@ -128,8 +132,10 @@ function trimBundle(): Plugin {
   return {
     name: 'albedo-trim-bundle',
     enforce: 'pre',
-    resolveId(id) {
-      if (UNUSED.includes(id)) return `\0unused:${id}`;
+    resolveId(id, importer) {
+      const markdown =
+        id.startsWith('@pierre/highlights') && !DIFFS.test(importer ?? '');
+      if (UNUSED.includes(id) && !markdown) return `\0unused:${id}`;
       if (id === '@pierre/theming/themes') return '\0pierre-themes';
     },
     load(id) {

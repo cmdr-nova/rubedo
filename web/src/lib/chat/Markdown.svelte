@@ -146,18 +146,61 @@
   .markdown :global([data-markdown='code-block']) {
     position: relative;
     margin: 0 0 0.75em;
+    background: var(--well);
+    border-radius: 10px;
   }
   .markdown :global([data-markdown='code-block'] pre) {
     margin: 0;
+    background: none;
   }
-  /* The copy button floats over the code, and the language stays unsaid. */
+  /* A block that names its language says so above the code, and the copy
+     button joins it on hover. Plain text and diagrams keep only the button,
+     floating over the corner. */
   .markdown :global([data-markdown='code-header']) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 22px;
+    padding: 6px 6px 0 12px;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    user-select: none;
+  }
+  .markdown :global([data-markdown='code-header'] + pre) {
+    padding-top: 2px;
+  }
+  .markdown :global([data-language='mermaid']) {
+    background: none;
+  }
+  .markdown
+    :global(
+      :is([data-language='text'], [data-language='mermaid'])
+        > [data-markdown='code-header']
+    ) {
     position: absolute;
     top: 6px;
     right: 6px;
+    padding: 0;
   }
-  .markdown :global([data-markdown='code-header'] > span:first-child) {
+  .markdown
+    :global(
+      :is([data-language='text'], [data-language='mermaid'])
+        > [data-markdown='code-header']
+        > span:first-child
+    ) {
     display: none;
+  }
+  .markdown
+    :global([data-language='text'] > [data-markdown='code-header'] + pre) {
+    padding-top: 10px;
+  }
+  /* Highlighted tokens carry both themes' colours (markdown.ts). */
+  .markdown :global(pre span[style]) {
+    color: var(--hls-light);
+  }
+  :global(:root[data-theme='dark']) .markdown :global(pre span[style]) {
+    color: var(--hls-dark);
   }
   .markdown :global([data-code-action]) {
     padding: 2px 8px;

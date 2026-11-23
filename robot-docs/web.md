@@ -89,12 +89,15 @@ as a streamed reply grows: completed blocks stay and only the open end is parsed
 again. Words drops raw HTML, so `prepareMarkdown` first writes tag-shaped text
 outside code and maths as `&lt;`, and the reply shows `Vec<String>` or `<think>`
 as written; it also turns `\(…\)` and `\[…\]` maths into the dollar delimiters
-Words reads. Words draws maths as SVG itself; Mermaid diagrams go to Pele,
-loaded with the first one. Links keep only web and mail addresses and open in a
-new tab, and images become links rather than loading. HTML hooks turn off Words'
-fastest streaming path, so a reply carries only the hooks its text needs, and a
-streamed one leaves out the scroll box for display maths until it ends. Do not
-add raw-HTML options or hooks that pass text through unescaped.
+Words reads. Words draws maths as SVG itself; Mermaid diagrams go to Pele, and
+code blocks that name their language to Pierre's highlighter
+(`@pierre/highlights`), each loaded with the first block that needs it.
+`vite.config.ts` stubs that highlighter only for `@pierre/diffs`. Links keep
+only web and mail addresses and open in a new tab, and images become links
+rather than loading. HTML hooks turn off Words' fastest streaming path, so a
+reply carries only the hooks its text needs, and a streamed one leaves out the
+scroll box for display maths until it ends. Do not add raw-HTML options or hooks
+that pass text through unescaped.
 
 ## Unread chats
 

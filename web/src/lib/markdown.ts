@@ -2,6 +2,7 @@ import { createMermaidPlugin } from '@pierre/words/mermaid';
 import {
   createDomRenderer,
   createHtmlRenderer,
+  type CodeHighlighterPlugin,
   type HtmlOptions,
 } from '@pierre/words/html';
 
@@ -507,6 +508,7 @@ const drawer = {
           pele = { draw, purify: purify.default };
           redraw();
         },
+        () => {},
       );
       throw new Error('Pele is loading');
     }
@@ -531,18 +533,50 @@ const drawer = {
 };
 
 let diagrams = createMermaidPlugin(drawer);
+
+// Code blocks that name their language are highlighted by Pierre's
+// highlighter, loaded with the first of them; until then they show plain.
+// Each token carries both themes' colours, which Markdown.svelte picks from.
+let highlightsLoad: Promise<void> | undefined;
+let highlighting: CodeHighlighterPlugin = {
+  highlight() {
+    highlightsLoad ??= Promise.all([
+      import('@pierre/words/highlights'),
+      import('@pierre/highlights/themes/pierre-light'),
+      import('@pierre/highlights/themes/pierre-dark'),
+    ]).then(
+      ([{ createHighlightsPlugin }, light, dark]) => {
+        highlighting = createHighlightsPlugin({
+          themes: { light: light.default, dark: dark.default },
+          defaultColor: false,
+        });
+        redraw();
+      },
+      () => {},
+    );
+    return null;
+  },
+};
+
 const views = new Set<View>();
 
 /**
- * Draw again the diagrams that waited for Pele, with a new plugin: Words keeps
- * what a plugin returned for a finished block, misses included.
+ * Draw again the blocks that waited for Pele or the highlighter, with new
+ * plugins: Words keeps what it formatted for a finished block.
  */
 function redraw() {
   diagrams = createMermaidPlugin(drawer);
   for (const view of views) view.refresh();
 }
 
-const MERMAID = /^[\s>]*(?:`{3,}|~{3,})\s*mermaid\b/im;
+const FENCED = new RegExp(
+  String.raw`${PREFIX}(?:\`{3,}|~{3,})[ \t]*[\w+#.-]`,
+  'm',
+);
+const MERMAID = new RegExp(
+  String.raw`${PREFIX}(?:\`{3,}|~{3,})[ \t]*mermaid\b`,
+  'im',
+);
 
 let made = 0;
 
@@ -560,8 +594,13 @@ export function markdownOptions(
     components: components(text, streaming),
     idPrefix: prefix,
     // Any plugin makes Words format every update in full, so only a reply
-    // that draws a diagram carries one.
-    ...(MERMAID.test(text) && { plugins: { mermaid: diagrams } }),
+    // with a code block that names its language carries them.
+    ...(FENCED.test(text) && {
+      plugins: {
+        code: highlighting,
+        ...(MERMAID.test(text) && { mermaid: diagrams }),
+      },
+    }),
   };
 }
 
@@ -584,6 +623,7 @@ export function markdownView(root: HTMLElement) {
     const next = markdownOptions(text, prefix, streaming);
     if (
       next.components !== current.components ||
+      next.plugins?.code !== current.plugins?.code ||
       next.plugins?.mermaid !== current.plugins?.mermaid
     )
       renderer.configure((current = next));
@@ -701,7 +741,7 @@ export function renderDocument(
   const view: View = { refresh: () => renderer.update(text, false) };
   renderer.connect();
   renderer.update(text, false);
-  if (MERMAID.test(text)) views.add(view);
+  if (FENCED.test(text)) views.add(view);
   return () => {
     views.delete(view);
     renderer.disconnect();

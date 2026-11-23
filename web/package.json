@@ -27,6 +27,7 @@
   "dependencies": {
     "@lobehub/icons-static-svg": "^1.102.0",
     "@pierre/diffs": "^1.6.1",
+    "@pierre/highlights": "0.5.2",
     "@pierre/words": "0.3.0",
     "@tanstack/virtual-core": "3.19.11",
     "@xterm/addon-fit": "^0.11.0",

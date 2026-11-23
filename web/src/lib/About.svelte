@@ -34,6 +34,11 @@
       url: 'https://diffs.com/words',
       license: 'Apache-2.0',
     },
+    {
+      name: 'Highlights, from Pierre',
+      url: 'https://diffs.com/highlights',
+      license: 'Apache-2.0',
+    },
     { name: 'Shiki', url: 'https://shiki.style', license: 'MIT' },
     { name: 'Pele', url: 'https://pele.run', license: 'MIT' },
     { name: 'Lucide', url: 'https://lucide.dev', license: 'ISC' },
