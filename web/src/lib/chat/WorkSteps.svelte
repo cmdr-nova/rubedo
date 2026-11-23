@@ -340,10 +340,18 @@
             data-entry={step.key}
             class:whole={whole.has(thought)}
             onclick={() => toggle(thought)}
-            ><Markdown text={step.text} /></button
+            ><Markdown
+              text={step.text}
+              streaming={step.key.startsWith('live:')}
+            /></button
           >
         {:else if step.kind === 'assistant'}
-          <div data-entry={step.key}><Markdown text={step.text} /></div>
+          <div data-entry={step.key}>
+            <Markdown
+              text={step.text}
+              streaming={step.key.startsWith('live:')}
+            />
+          </div>
         {:else if step.kind === 'tool'}
           <ToolStep
             entry={step.entry}

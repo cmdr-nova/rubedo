@@ -19,7 +19,7 @@ buildNpmPackage {
       ../../web/src
     ];
   };
-  npmDepsHash = "sha256-MOUGEacP8pKukQh2dDXYENjv6Nz9alIwrqGT3EpsdZk=";
+  npmDepsHash = "sha256-LEBZ6DAjqGcgaOtYGyS99a/gpYXDmcnPS3Heq3vMIsw=";
   installPhase = ''
     runHook preInstall
     cp -R dist $out

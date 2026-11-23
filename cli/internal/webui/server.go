@@ -167,9 +167,11 @@ var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 // appPolicy lets the client's page run only its own bundled scripts and the
 // inline ones it was built with, by hash. Transcripts carry text a tool
 // fetched, so HTML that gets past the renderer still cannot run script: no
-// inline handlers, no javascript: links, no eval.
+// inline handlers, no javascript: links, no eval. 'wasm-unsafe-eval' lets
+// those scripts compile WebAssembly, which the Markdown renderer is; it does
+// not allow eval.
 func appPolicy(page []byte) string {
-	scripts := []string{"'self'"}
+	scripts := []string{"'self'", "'wasm-unsafe-eval'"}
 	for _, match := range inlineScript.FindAllSubmatch(page, -1) {
 		sum := sha256.Sum256(match[1])
 		scripts = append(scripts, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")

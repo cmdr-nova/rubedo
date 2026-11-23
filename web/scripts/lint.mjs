@@ -18,8 +18,7 @@ const rules = [
   {
     pattern:
       /\{@html\b|\.(inner|outer)HTML\s*=|insertAdjacentHTML|document\.write/,
-    except: ['lib/chat/Markdown.svelte'],
-    why: 'transcripts carry text tools fetched; HTML reaches the page only through renderMarkdown (markdown.ts), which sanitizes it',
+    why: 'transcripts carry text tools fetched; HTML reaches the page only through markdown.ts, which renders it with Words and keeps raw HTML out',
   },
 ];
 

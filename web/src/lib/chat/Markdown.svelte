@@ -1,29 +1,43 @@
 <script lang="ts">
-  import { enhance } from '../enhance';
-  import { renderDocument, renderMarkdown } from '../markdown';
+  import { markdownView, renderDocument } from '../markdown';
 
-  // `changed` renders a whole document opened as a file: its blocks carry
-  // their lines, and the ones with a changed line are marked.
-  let { text, changed }: { text: string; changed?: ReadonlySet<number> } =
-    $props();
-  const html = $derived(
-    changed ? renderDocument(text, changed) : renderMarkdown(text),
-  );
+  // `streaming` is a reply still arriving: unfinished emphasis, links and
+  // code show finished, and only the changed end is redrawn. `changed`
+  // renders a whole document opened as a file: its blocks carry their lines,
+  // and the ones with a changed line are marked.
+  let {
+    text,
+    changed,
+    streaming = false,
+  }: {
+    text: string;
+    changed?: ReadonlySet<number>;
+    streaming?: boolean;
+  } = $props();
   let element = $state<HTMLElement>();
+  let view = $state.raw<ReturnType<typeof markdownView>>();
 
   $effect(() => {
-    if (
-      element &&
-      (html.includes('<pre') ||
-        html.includes('class="math"') ||
-        html.includes('class="diagram"'))
-    )
-      enhance(element);
+    if (!element || changed) return;
+    const made = markdownView(element);
+    view = made;
+    return () => {
+      made.destroy();
+      view = undefined;
+    };
+  });
+
+  $effect(() => {
+    view?.update(text, streaming);
+  });
+
+  $effect(() => {
+    if (element && changed) return renderDocument(element, text, changed);
   });
 </script>
 
-<!-- renderMarkdown escapes raw HTML and unsafe links, then sanitizes; see markdown.ts. -->
-<div class="markdown" bind:this={element}>{@html html}</div>
+<!-- markdown.ts keeps raw HTML and unsafe links out of what it renders. -->
+<div class="markdown" bind:this={element}></div>
 
 <style>
   .markdown {
@@ -61,18 +75,35 @@
   .markdown :global(h1) {
     font-size: calc(var(--type-xl) * var(--canvas-scale));
   }
-  .markdown :global(a) {
+  .markdown :global(a[href]) {
     color: var(--accent);
     text-decoration: underline;
     text-decoration-color: color-mix(in oklab, var(--accent) 35%, transparent);
     text-underline-offset: 2px;
   }
-  .markdown :global(.math[data-display='1']) {
+  /* STIX Two has a small x-height, so maths is scaled up to sit with the
+     text, by as much as KaTeX did. A wide formula scrolls in its box instead
+     of overflowing a phone. */
+  .markdown :global(svg[data-markdown^='math']) {
+    font-size: 1.21em;
+  }
+  .markdown :global(.math-display) {
     margin: 0 0 0.75em;
     overflow-x: auto;
     overflow-y: hidden;
   }
-  .markdown :global(.diagram) {
+  /* Words sets a 1em margin inline. A finished reply's formula sits in the
+     box above; while it streams, it has none and shrinks to fit instead. */
+  .markdown :global(svg[data-markdown='math-display']) {
+    max-width: 100%;
+    height: auto;
+    margin: 0.25em auto 0.75em !important;
+  }
+  .markdown :global(.math-display svg) {
+    max-width: none;
+    margin: 0.25em auto !important;
+  }
+  .markdown :global([data-markdown='mermaid']) {
     margin: 0 0 0.75em;
     overflow-x: auto;
     --pele-bg: transparent;
@@ -83,7 +114,7 @@
     --pele-surface-alt: var(--field);
     --pele-border: color-mix(in oklab, var(--text) 22%, transparent);
   }
-  .markdown :global(.diagram svg) {
+  .markdown :global([data-markdown='mermaid'] svg) {
     max-width: 100%;
     height: auto;
   }
@@ -109,22 +140,32 @@
     font-size: inherit;
     background: none;
   }
-  .markdown :global(.codeblock) {
+  .markdown :global([data-markdown='code-lines']) {
+    display: block;
+  }
+  .markdown :global([data-markdown='code-block']) {
     position: relative;
     margin: 0 0 0.75em;
   }
-  .markdown :global(.codeblock pre) {
+  .markdown :global([data-markdown='code-block'] pre) {
     margin: 0;
   }
-  .markdown :global(.code-copy) {
+  /* The copy button floats over the code, and the language stays unsaid. */
+  .markdown :global([data-markdown='code-header']) {
     position: absolute;
     top: 6px;
     right: 6px;
+  }
+  .markdown :global([data-markdown='code-header'] > span:first-child) {
+    display: none;
+  }
+  .markdown :global([data-code-action]) {
     padding: 2px 8px;
     color: var(--muted);
     font: inherit;
     font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-weight: var(--weight-strong);
+    text-transform: lowercase;
     background: var(--field);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -136,13 +177,11 @@
       background-color 120ms ease,
       color 120ms ease;
   }
-  .markdown :global(.codeblock:hover .code-copy),
-  .markdown :global(.code-copy:focus-visible),
-  .markdown :global(.code-copy.done) {
+  .markdown :global([data-markdown='code-block']:hover [data-code-action]),
+  .markdown :global([data-code-action]:focus-visible) {
     opacity: 1;
   }
-  .markdown :global(.code-copy:hover),
-  .markdown :global(.code-copy.done) {
+  .markdown :global([data-code-action]:hover) {
     color: var(--text);
     background: var(--hover);
   }
@@ -181,6 +220,13 @@
   .markdown :global(.prose code) {
     white-space: normal;
     box-decoration-break: clone;
+  }
+  .markdown :global(.footnotes) {
+    margin-top: 1em;
+    padding-top: 0.5em;
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    border-top: 1px solid var(--line);
   }
   .markdown :global(hr) {
     height: 0;

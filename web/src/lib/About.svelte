@@ -29,10 +29,13 @@
       url: 'https://diffs.com',
       license: 'Apache-2.0',
     },
+    {
+      name: 'Words, from Pierre',
+      url: 'https://diffs.com/words',
+      license: 'Apache-2.0',
+    },
     { name: 'Shiki', url: 'https://shiki.style', license: 'MIT' },
-    { name: 'KaTeX', url: 'https://katex.org', license: 'MIT' },
     { name: 'Pele', url: 'https://pele.run', license: 'MIT' },
-    { name: 'marked', url: 'https://marked.js.org', license: 'MIT' },
     { name: 'Lucide', url: 'https://lucide.dev', license: 'ISC' },
     {
       name: 'madoromi',

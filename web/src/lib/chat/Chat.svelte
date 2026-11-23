@@ -1689,7 +1689,10 @@
                 {#if group.plate}<span class="plate agent"
                     >{chatName.name.trim() || 'albedo'}</span
                   >{/if}
-                <Markdown text={group.text} />
+                <Markdown
+                  text={group.text}
+                  streaming={group.key.startsWith('live:')}
+                />
               </div>
             {:else if group.kind === 'shell'}
               <ShellCommand

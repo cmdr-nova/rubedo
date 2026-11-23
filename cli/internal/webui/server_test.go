@@ -496,7 +496,7 @@ func TestTheClientPageRunsOnlyItsOwnScripts(t *testing.T) {
 			scripts = sources
 		}
 	}
-	if scripts != "'self' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'" {
+	if scripts != "'self' 'wasm-unsafe-eval' 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'" {
 		t.Fatalf("script-src is %q in %q", scripts, policy)
 	}
 	for _, want := range []string{"object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'"} {

@@ -136,16 +136,6 @@ function trimBundle(): Plugin {
       if (id.startsWith('\0unused:')) return UNAVAILABLE;
       if (id === '\0pierre-themes') return PIERRE_THEMES;
     },
-    // Every browser the client targets reads woff2, so KaTeX's woff and ttf
-    // copies of each font are never fetched; leaving them out of its CSS keeps
-    // them out of the build.
-    transform(code, id) {
-      if (id.endsWith('katex.min.css'))
-        return code.replace(
-          /,url\([^)]*\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g,
-          '',
-        );
-    },
   };
 }
 

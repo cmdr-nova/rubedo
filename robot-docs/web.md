@@ -81,9 +81,20 @@ sandbox headers and forwards artifact requests separately from authenticated
 Markdown, opening a window on the canvas or in the zen desk / phone dock when a
 live turn produces one (`Transcript.displayed`, `Board.displayShown`).
 
-`renderMarkdown` in [`markdown.ts`](../web/src/lib/markdown.ts) caches renders
-by source. A streamed reply renders each of its prefixes in turn, and the cache
-keeps only the latest.
+[`markdown.ts`](../web/src/lib/markdown.ts) renders Markdown with Words
+(`@pierre/words`), a WebAssembly parser, which is why the page's policy allows
+`'wasm-unsafe-eval'` (`appPolicy` in
+[`server.go`](../cli/internal/webui/server.go)). `markdownView` patches the DOM
+as a streamed reply grows: completed blocks stay and only the open end is parsed
+again. Words drops raw HTML, so `prepareMarkdown` first writes tag-shaped text
+outside code and maths as `&lt;`, and the reply shows `Vec<String>` or `<think>`
+as written; it also turns `\(…\)` and `\[…\]` maths into the dollar delimiters
+Words reads. Words draws maths as SVG itself; Mermaid diagrams go to Pele,
+loaded with the first one. Links keep only web and mail addresses and open in a
+new tab, and images become links rather than loading. HTML hooks turn off Words'
+fastest streaming path, so a reply carries only the hooks its text needs, and a
+streamed one leaves out the scroll box for display maths until it ends. Do not
+add raw-HTML options or hooks that pass text through unescaped.
 
 ## Unread chats
 
