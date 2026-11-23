@@ -88,7 +88,7 @@
     defaults.
   </p>
   <label
-    >Persona
+    ><span>Persona</span>
     <select
       bind:value
       onchange={(event) => {
@@ -123,6 +123,7 @@
     /> Apply available persona model and effort defaults</label
   >
   <button
+    class="primary"
     onclick={() => void apply()}
     disabled={loading ||
       saving ||
@@ -147,42 +148,80 @@
     gap: 10px;
     max-width: 620px;
     min-width: 0;
+    color: var(--text);
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   p {
+    margin: 0;
     color: var(--muted);
     line-height: 1.5;
   }
   .pinned {
     margin: 0;
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   label {
     min-width: 0;
     display: grid;
-    gap: 6px;
+    gap: 4px;
+  }
+  label > span,
+  .check {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  button,
+  select {
+    font: inherit;
+    padding: 5px 10px;
+    color: var(--text);
+    background: var(--field);
+    border: 1px solid var(--selected);
+    border-radius: 6px;
   }
   select {
     width: 100%;
     min-width: 0;
-    padding: 9px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
   }
   .check {
     display: flex;
     align-items: center;
+    gap: 6px;
+  }
+  .check input {
+    flex: none;
+    margin: 0;
+    accent-color: var(--accent);
   }
   button {
     justify-self: start;
-    padding: 8px 12px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  select:disabled {
+    color: var(--muted);
+    background: var(--well);
+  }
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--surface);
   }
   .error {
     color: var(--danger);
+  }
+  @media (max-width: 760px) {
+    select {
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
+    }
   }
 </style>

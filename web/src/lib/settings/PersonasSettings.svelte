@@ -341,7 +341,7 @@
     scope shadows global entries with the same ID.
   </p>
   <label
-    >Workspace scope
+    ><span>Workspace scope</span>
     <input
       bind:value={workspace}
       placeholder="/path/to/project (blank for global)"
@@ -354,8 +354,10 @@
     />
   </label>
   <div class="actions">
-    <button onclick={() => beginNew()} disabled={busy || editing || loading}
-      >New persona</button
+    <button
+      class="primary"
+      onclick={() => beginNew()}
+      disabled={busy || editing || loading}>New persona</button
     >
     <button onclick={() => reload()} disabled={busy || editing}
       >Reload files…</button
@@ -368,7 +370,7 @@
     }}
   >
     <label
-      >Import a file path
+      ><span>Import a file path</span>
       <input
         bind:value={path}
         placeholder="/home/you/.albedo/personas/researcher.md"
@@ -410,6 +412,7 @@
           >Duplicate</button
         >
         <button
+          class="danger"
           onclick={() => void archive(item)}
           disabled={busy ||
             editing ||
@@ -446,25 +449,30 @@
       </h3>
       <p class="muted">Saving in {editorWorkspace || 'global'} scope</p>
       <label
-        >ID<input
+        ><span>ID</span><input
           bind:value={id}
           disabled={busy || !!selectedEtag}
           placeholder="researcher"
         /></label
       >
-      <label>Name<input bind:value={name} disabled={busy} /></label>
-      <label
-        >Description<input bind:value={description} disabled={busy} /></label
+      <label><span>Name</span><input bind:value={name} disabled={busy} /></label
       >
       <label
-        >Instructions<textarea bind:value={body} rows="9" disabled={busy}
-        ></textarea></label
+        ><span>Description</span><input
+          bind:value={description}
+          disabled={busy}
+        /></label
       >
       <label
-        >Include files (relative Markdown paths, one per line)<textarea
-          bind:value={includes}
-          rows="3"
+        ><span>Instructions</span><textarea
+          bind:value={body}
+          rows="9"
           disabled={busy}></textarea></label
+      >
+      <label
+        ><span>Include files (relative Markdown paths, one per line)</span
+        ><textarea bind:value={includes} rows="3" disabled={busy}
+        ></textarea></label
       >
       <h4>Default model and reasoning</h4>
       <label class="check">
@@ -481,7 +489,7 @@
       </label>
       {#if hasEffortDefault}
         <label>
-          Reasoning mode
+          <span>Reasoning mode</span>
           <select bind:value={effortMode} disabled={busy}>
             <option value="inherit">Follow profile</option>
             <option value="default">Model default</option>
@@ -513,93 +521,159 @@
       <p class="muted">
         Saving changes the catalog only. Source files are never edited.
       </p>
-      <button onclick={() => void save()} disabled={busy}>Save revision</button>
-      <button
-        disabled={busy}
-        onclick={() => {
-          editing = false;
-        }}>Cancel</button
-      >
+      <div class="actions">
+        <button class="primary" onclick={() => void save()} disabled={busy}
+          >Save revision</button
+        >
+        <button
+          disabled={busy}
+          onclick={() => {
+            editing = false;
+          }}>Cancel</button
+        >
+      </div>
     </article>
   {/if}
 </section>
 
 <style>
   .personas {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
     max-width: 760px;
+    min-width: 0;
     color: var(--text);
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   p {
+    margin: 0;
     color: var(--muted);
     line-height: 1.5;
+  }
+  h3,
+  h4 {
+    margin: 0;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  h3 {
+    font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   form,
   .actions,
   li {
     display: flex;
     align-items: end;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
-  .actions {
-    margin: 12px 0;
+  form > label {
+    flex: 1 1 240px;
   }
   label {
-    flex: 1;
+    min-width: 0;
     display: grid;
-    gap: 5px;
-    margin: 10px 0;
+    gap: 4px;
   }
+  label > span,
+  .check {
+    color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+  }
+  button,
   input,
   textarea,
   select {
     min-width: 0;
-    padding: 9px;
+    padding: 5px 10px;
     color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
+    background: var(--field);
+    border: 1px solid var(--selected);
+    border-radius: 6px;
     font: inherit;
+  }
+  input:disabled,
+  textarea:disabled,
+  select:disabled {
+    color: var(--muted);
+    background: var(--well);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--faint);
   }
   textarea {
     resize: vertical;
   }
   button {
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 7px 10px;
     cursor: pointer;
   }
   button:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: default;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--surface);
+  }
+  .danger {
+    color: var(--danger);
+    border-color: var(--danger);
   }
   .list {
     list-style: none;
     padding: 0;
+    margin: 0;
   }
   li {
     align-items: center;
     padding: 12px 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--selected);
   }
   li .name {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   li span {
+    min-width: 0;
     color: var(--muted);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    overflow-wrap: anywhere;
     flex: 1;
+  }
+  article {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--selected);
+    border-radius: 10px;
+  }
+  article > button {
+    align-self: flex-start;
   }
   pre,
   aside {
-    white-space: pre-wrap;
+    margin: 0;
     max-height: 280px;
     overflow: auto;
     padding: 12px;
-    background: var(--surface);
+    background: var(--field);
     border-radius: 8px;
+    overflow-wrap: anywhere;
+  }
+  pre {
+    white-space: pre-wrap;
+    font-family: var(--mono);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .error {
     color: var(--danger);
@@ -610,10 +684,20 @@
   .check {
     display: flex;
     align-items: center;
+    gap: 6px;
   }
-  .editor {
-    display: grid;
-    gap: 8px;
+  .check input {
+    flex: none;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+  }
+  @media (max-width: 760px) {
+    input,
+    textarea,
+    select {
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
+    }
   }
   @media (max-width: 600px) {
     li {
