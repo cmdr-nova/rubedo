@@ -692,8 +692,9 @@ async def _awaited(item: Awaitable[object]) -> object:
 
 
 async def end_turn(reason: str = "") -> None:
-    """End this turn cleanly without producing user-facing output once this
-    cell finishes. `reason` is yours alone; it is not sent anywhere."""
+    """End this turn cleanly without user-facing output and without returning
+    this cell's output or media to the model. `reason` is yours alone; it is not
+    sent anywhere."""
     try:
         await host("cells.end_turn", {})
     except WorkError as error:
