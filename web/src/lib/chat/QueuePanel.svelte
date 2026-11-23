@@ -12,6 +12,19 @@
     $props();
   const items = $derived(transcript.queue);
   const total = $derived(transcript.queueTotal);
+  // The newest few sit by the composer; the rest open above them on request.
+  const FOLDED = 3;
+  let unfolded = $state(false);
+  const shown = $derived(
+    unfolded
+      ? items
+      : items.filter(
+          (item, index) =>
+            index >= items.length - FOLDED ||
+            transcript.editing?.id === item.id,
+        ),
+  );
+  const folded = $derived(items.length - shown.length);
   let failed = $state('');
   const error = $derived(failed || transcript.queueError || '');
   let dragging = $state<string | null>(null);
@@ -88,6 +101,12 @@
   <section class="queue" aria-label="waiting inputs">
     <header>
       <span class="title">waiting <span class="count">{total}</span></span>
+      {#if items.length > FOLDED}<button
+          class="fold"
+          aria-expanded={unfolded}
+          onclick={() => (unfolded = !unfolded)}
+          >{unfolded ? 'show fewer ▾' : `${folded} more ▴`}</button
+        >{/if}
       {#if total > 1}<button
           class="clear"
           disabled={busy !== null}
@@ -97,7 +116,8 @@
     {#if error}<p class="error">couldn't update the queue · {error}</p>{/if}
     {#if items.length}
       <ol>
-        {#each items as item, index (item.id)}
+        {#each shown as item (item.id)}
+          {@const index = items.indexOf(item)}
           <li
             draggable="true"
             class:dragging={dragging === item.id}
@@ -223,9 +243,12 @@
   header {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
+    gap: 4px;
     padding: 0 6px 3px;
     color: var(--muted);
+  }
+  .title {
+    margin-right: auto;
   }
   .count {
     margin-left: 3px;

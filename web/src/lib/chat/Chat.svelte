@@ -901,7 +901,7 @@
     if (!scroller) return;
     const before = scroller.scrollTop;
     scroller.scrollTop = top;
-    autoScrollTop = scroller.scrollTop;
+    autoScrollTop = lastTop = scroller.scrollTop;
     if (reading?.top === before) reading.top = autoScrollTop;
     rows.syncScroll(autoScrollTop);
   }
@@ -915,15 +915,24 @@
   });
 
   let autoScrollTop: number | null = null;
+  let lastTop = 0;
 
+  // Only the reader moving up leaves the end. The queue or composer growing
+  // under a chat at its end widens the gap without moving the scroll, and a
+  // zoomed scroll reads back a fraction off what was written.
   function scrolled() {
     if (!scroller) return;
-    const automatic = scroller.scrollTop === autoScrollTop;
+    const at = scroller.scrollTop;
+    const automatic =
+      autoScrollTop !== null && Math.abs(at - autoScrollTop) < 1;
+    const rose = at < lastTop - 1;
     autoScrollTop = null;
+    lastTop = at;
     if (automatic) return;
     const was = pinned;
-    pinned =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    const gap = scroller.scrollHeight - at - scroller.clientHeight;
+    pinned = gap < 40 || (was && !rose);
+    if (pinned && gap >= 40) return toBottom();
     if (!pinned) mark();
     if (was && !pinned) leftAt = end;
     else if (pinned) leftAt = null;

@@ -1428,6 +1428,7 @@
   }
   .peek > :global(aside) {
     flex: 1;
+    min-width: 0;
   }
   .right .peek {
     right: 8px;
