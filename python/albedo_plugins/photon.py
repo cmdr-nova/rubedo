@@ -20,8 +20,14 @@ class Photon:
             ),
         )
 
+    async def react(self, message_ref: str, emoji: str) -> str:
+        """Add a Tapback to a paired incoming message and return its GUID."""
+        return cast(
+            str, await host("photon.react", {"guid": message_ref, "emoji": emoji})
+        )
+
 
 def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = api.host
-    return {"photon": Photon()}
+    return {"photon": Photon(), "PhotonError": api.HostError}

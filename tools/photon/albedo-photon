@@ -88,6 +88,36 @@ function sendFailure(error) {
     : { ok: false, error: `Photon send failed (${code})` };
 }
 
+const tapbacks = new Map([
+  ['❤', 'love'],
+  ['❤️', 'love'],
+  ['👍', 'like'],
+  ['👎', 'dislike'],
+  ['😂', 'laugh'],
+  ['‼', 'emphasize'],
+  ['‼️', 'emphasize'],
+  ['❓', 'question'],
+]);
+
+async function react(client, chatGuid, command) {
+  const kind = tapbacks.get(command.emoji);
+  if (!kind && !/^\p{RGI_Emoji}$/v.test(command.emoji))
+    return { ok: false, error: 'Tapback needs a single emoji' };
+  try {
+    const sent = await client.messages.setReaction(
+      chatGuid,
+      command.guid,
+      kind ? { kind } : { kind: 'emoji', emoji: command.emoji },
+      true,
+      { clientMessageId: 'albedo-photon-tapback-' + command.guid },
+    );
+    if (!sent.guid) throw new BridgeError('Missing Tapback receipt');
+    return { ok: true, result: sent.guid };
+  } catch {
+    return { ok: false, error: 'Tapback delivery is uncertain; check Messages' };
+  }
+}
+
 async function handleCommands(commands, client, chatGuid) {
   for await (const line of commands) {
     const command = JSON.parse(line);
@@ -99,6 +129,14 @@ async function handleCommands(commands, client, chatGuid) {
       void client.chats.markRead(chatGuid).catch(() => {
         console.error('Photon could not mark the paired chat as read');
       });
+    } else if (
+      command.op === 'react' &&
+      Number.isSafeInteger(command.id) &&
+      command.guid &&
+      typeof command.emoji === 'string'
+    ) {
+      const response = await react(client, chatGuid, command);
+      writeFrame({ type: 'reply', id: command.id, ...response });
     } else if (
       command.op === 'reply' &&
       Number.isSafeInteger(command.id) &&

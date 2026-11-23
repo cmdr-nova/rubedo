@@ -27,7 +27,7 @@ pub type Text {
 
 pub const tables = [
   "photon_checkpoints", "photon_messages", "photon_replies", "photon_outbox",
-  "photon_pending_reads",
+  "photon_pending_reads", "photon_reactions",
 ]
 
 pub fn initialise(
@@ -51,6 +51,13 @@ pub fn initialise(
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
       text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, guid));
+    CREATE TABLE IF NOT EXISTS photon_reactions (
+      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
+      attempted_at INTEGER NOT NULL,
+      PRIMARY KEY (session, server, recipient, guid));
+    CREATE INDEX IF NOT EXISTS photon_reactions_recent
+      ON photon_reactions(session, server, recipient, attempted_at);
     CREATE TABLE IF NOT EXISTS photon_pending_reads (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,
@@ -430,4 +437,37 @@ pub fn record_sent(
     list.append(keys(pair), [sqlight.text(guid), sqlight.text(sent)]),
   )
   |> result.replace(sent)
+}
+
+// Keep the reservation across helper and daemon restarts, including loss of the
+// provider response. Both the per-message limit and the cooldown use one write.
+pub fn reserve_reaction(
+  db: storage.Storage,
+  pair: Pair,
+  guid: String,
+) -> Result(Nil, String) {
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(require_active(db, conn, pair))
+  use rows <- result.try(storage.rows(
+    conn,
+    "INSERT INTO photon_reactions(session,server,recipient,guid,attempted_at)
+     SELECT session,server,recipient,guid,unixepoch() FROM photon_messages
+      WHERE session=?1 AND server=?2 AND recipient=?3 AND guid=?4
+        AND NOT EXISTS (
+          SELECT 1 FROM photon_reactions
+           WHERE session=?1 AND server=?2 AND recipient=?3
+             AND attempted_at > unixepoch() - 60
+        )
+     ON CONFLICT DO NOTHING RETURNING 1",
+    list.append(keys(pair), [sqlight.text(guid)]),
+    decode.at([0], decode.int),
+  ))
+  case rows {
+    [] ->
+      Error(
+        "Tapback skipped: message reference is unknown, already reacted to, or the chat is on cooldown",
+      )
+    _ -> Ok(Nil)
+  }
 }

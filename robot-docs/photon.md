@@ -91,10 +91,18 @@ which in a direct chat is normally the newest message, so a thread would only
 add a quote of the question above every answer. Thread an explicit reply when it
 answers an earlier text.
 
-A session move leaves its pairing, checkpoint, and reply receipts on the source.
-After the move, the source stops the helper and refuses new inputs and reply
-reservations. Pair the target daemon explicitly to start a new checkpoint. See
-the
+An agent can use `await photon.react(message_ref, emoji)` to add a Tapback that
+fits the conversation. The
+[ledger](../extensions/photon/src/albedo_ext_photon/ledger.gleam) permits one
+attempt per received message and one attempt per paired chat per minute.
+Reservations survive restarts and uncertain delivery. A Tapback does not consume
+the message's reply reservation. Incoming Tapbacks do not start turns. Reply and
+Tapback calls raise `PhotonError` on failure.
+
+A session move leaves its pairing, checkpoint, reply receipts, and Tapback
+reservations on the source. After the move, the source stops the helper and
+refuses new inputs and reply reservations. Pair the target daemon explicitly to
+start a new checkpoint. See the
 [transfer adapter](../extensions/photon/src/albedo_ext_photon/transfer.gleam).
 
 See also [Discord](discord.md) for the shared helper-process pattern and

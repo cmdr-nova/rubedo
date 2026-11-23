@@ -28,7 +28,18 @@ class PhotonTests(unittest.TestCase):
                 if f"iMessage [{guid}]" in json.dumps(last):
                     return python(
                         "from pathlib import Path\n"
-                        f"receipt = await photon.reply({guid!r}, 'answer to {guid}', thread={thread})\n"
+                        + (
+                            "assert await photon.react('first-text', '🎉') == 'reaction-guid'\n"
+                            if guid == "first-text"
+                            else ""
+                        )
+                        + "try:\n"
+                        "    await photon.react('first-text', '👍')\n"
+                        "except PhotonError:\n"
+                        "    pass\n"
+                        "else:\n"
+                        "    raise AssertionError('duplicate Tapback was accepted')\n"
+                        + f"receipt = await photon.reply({guid!r}, 'answer to {guid}', thread={thread})\n"
                         "assert receipt == 'sent-guid', receipt\n"
                         f"assert await photon.reply({guid!r}, 'answer to {guid}') == receipt\n"
                         f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
@@ -130,6 +141,16 @@ class PhotonTests(unittest.TestCase):
                 [c.get("replyTo") for c in sends],
                 [{"messageGuid": "first-text"}, None],
             )
+            reactions = [c for c in self.calls() if c["kind"] == "react"]
+            self.assertEqual(
+                len(reactions), 1, "Tapback duplicated or missing across restart"
+            )
+            self.assertEqual(
+                reactions[0]["target"],
+                {"chatGuid": f"any;-;{RECIPIENT}", "messageGuid": "first-text"},
+            )
+            self.assertEqual(reactions[0]["reaction"], {"kind": 6, "emoji": "🎉"})
+            self.assertTrue(reactions[0]["isSet"])
             prompts = json.dumps(provider.requests)
             self.assertNotIn("iMessage [old]", prompts)
             self.assertNotIn("iMessage [echo]", prompts)
@@ -159,6 +180,13 @@ class PhotonTests(unittest.TestCase):
             prompt = json.dumps(last)
             if "send an explicit response" in prompt:
                 return python(
+                    "assert await photon.react('explicit', '👍') == 'reaction-guid'\n"
+                    "try:\n"
+                    "    await photon.react('first', '🎉')\n"
+                    "except PhotonError:\n"
+                    "    pass\n"
+                    "else:\n"
+                    "    raise AssertionError('Tapback cooldown was bypassed')\n"
                     "assert await photon.reply('explicit', 'explicit response')"
                     " == 'sent-guid'"
                 )
@@ -278,6 +306,10 @@ class PhotonTests(unittest.TestCase):
                 ],
             )
             self.assertEqual({c["chatGuid"] for c in sends}, {f"any;-;{RECIPIENT}"})
+            reactions = [c for c in self.calls() if c["kind"] == "react"]
+            self.assertEqual(len(reactions), 1)
+            self.assertEqual(reactions[0]["target"]["messageGuid"], "explicit")
+            self.assertEqual(reactions[0]["reaction"], {"kind": 1})
             self.assertTrue(all(not c.get("replyTo") for c in sends))
             self.assertEqual(
                 sum(

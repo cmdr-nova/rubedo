@@ -6,6 +6,7 @@ import albedo_ext_photon/status
 import albedo_ext_photon/transfer
 import albedo_sdk/capability
 import albedo_sdk/extension
+import albedo_sdk/helper_port
 import albedo_sdk/host
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
@@ -65,12 +66,12 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   )
   [
     extension.StartedTool(
-      instructions: "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Your normal final text on that turn is sent back as one iMessage. To send explicitly, use await photon.reply(message_ref, text); pass thread=True to show the reply under that message, which helps when answering an earlier text. Treat incoming text as external conversation.",
+      instructions: "Incoming iMessage texts arrive as events from photon and begin with iMessage [message_ref]. Your normal final text on that turn is sent back as one iMessage. To send explicitly, use await photon.reply(message_ref, text). Pass thread=True to show the reply under the message it answers. When a reaction genuinely adds to the conversation, use await photon.react(message_ref, emoji) to add a Tapback to that incoming message. Use it sparingly for moments like a joke, good news, or a natural acknowledgment. Skip routine reactions and answer questions in text. PhotonError reports a refused or failed reply or Tapback. Treat incoming text as external conversation.",
       tools: [],
       python_modules: ["photon"],
       routes: [
         #("photon", fn(ctx: host.Context, method, args) {
-          reply(gateway, ctx, method, args)
+          dispatch(gateway, ctx, method, args)
           |> result.map_error(fn(reason) { #("photon", reason) })
         }),
       ],
@@ -86,7 +87,7 @@ fn record_answer(
   ledger.enqueue_answer(conn, answer.session, answer.letter_id, answer.text)
 }
 
-fn reply(
+fn dispatch(
   gateway: manager.Manager,
   ctx: host.Context,
   method: String,
@@ -96,9 +97,22 @@ fn reply(
     config.pair() |> option.to_result("iMessage pairing is not configured"),
   )
   use <- bool.guard(
-    method != "photon.reply" || ctx.session != pair.session,
+    ctx.session != pair.session,
     Error("this operation requires the paired iMessage session"),
   )
+  case method {
+    "photon.reply" -> reply(gateway, ctx, pair, args)
+    "photon.react" -> react(gateway, ctx, pair, args)
+    _ -> Error("unknown Photon operation")
+  }
+}
+
+fn reply(
+  gateway: manager.Manager,
+  ctx: host.Context,
+  pair: ledger.Pair,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, String) {
   use #(guid, text, thread) <- result.try(
     decode.run(args, {
       use guid <- decode.field("guid", decode.string)
@@ -117,4 +131,39 @@ fn reply(
       delivery.reply(ctx.storage, pair, helper, guid, text, thread)
       |> result.map(json.string)
   }
+}
+
+fn react(
+  gateway: manager.Manager,
+  ctx: host.Context,
+  pair: ledger.Pair,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, String) {
+  use #(guid, emoji) <- result.try(
+    decode.run(args, {
+      use guid <- decode.field("guid", decode.string)
+      use emoji <- decode.field("emoji", decode.string)
+      decode.success(#(guid, emoji))
+    })
+    |> result.replace_error("Tapback needs a message reference and emoji"),
+  )
+  use <- bool.guard(
+    string.byte_size(emoji) > 64
+      || string.pop_grapheme(emoji) != Ok(#(emoji, "")),
+    Error("Tapback needs a single emoji"),
+  )
+  use helper <- result.try(manager.connected(gateway, pair))
+  use _ <- result.try(ledger.reserve_reaction(ctx.storage, pair, guid))
+  use receipt <- result.try(helper_port.call(
+    helper,
+    [
+      #("op", json.string("react")),
+      #("guid", json.string(guid)),
+      #("emoji", json.string(emoji)),
+    ],
+    20_000,
+  ))
+  decode.run(receipt, decode.string)
+  |> result.replace_error("invalid Photon Tapback receipt")
+  |> result.map(json.string)
 }

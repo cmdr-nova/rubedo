@@ -159,6 +159,20 @@ server.addService(defs.MessageService.service, {
     const frame = messageFrame({...event, placeholderOnly:false}, 0);
     done(null, {message: frame.messageChanged.messageReceived.message});
   },
+  setReaction(call, done) {
+    if (!authorized(call)) {
+      return done({ code: grpc.status.UNAUTHENTICATED });
+    }
+    record("react", call.request);
+    done(null, {
+      message: {
+        dateCreated: { seconds: 2 },
+        guid: "reaction-guid",
+        content: {},
+        isFromMe: true,
+      },
+    });
+  },
   sendTextMessage(call, done) {
     if (!authorized(call)) {
       return done({ code: grpc.status.UNAUTHENTICATED });
