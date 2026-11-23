@@ -81,6 +81,11 @@ Issue edits, PR edits, and PR updates accept `--repo` to select the target
 repository. Select the acting account separately with `--account`. For edits,
 use `--title` or `--body`.
 
+`tg pr merge <key>` merges the latest round on the knot and records the PR as
+merged. When the patch needs a manual merge, such as a conflict resolved
+locally, push the result to the target branch first, then record it with
+`tg pr mark-merged <key>`. That command changes only the PR's status.
+
 ## Inspect CI
 
 Find the pipeline for the intended commit, then inspect its status or logs:

@@ -42,9 +42,10 @@
 
     # tg, the Tangled CLI, for the dev shell.
     # A source input built with its own nix/tg.nix: its flake would bring
-    # its own development tooling into this lock for one Go binary.
+    # its own development tooling into this lock for one Go binary. Pinned to a
+    # release: tg's main can require a Go newer than this nixpkgs carries.
     tg = {
-      url = "git+https://tangled.org/aly.codes/tg";
+      url = "git+https://tangled.org/aly.codes/tg?ref=refs/tags/v0.10.0";
       flake = false;
     };
   };
