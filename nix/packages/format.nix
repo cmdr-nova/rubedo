@@ -9,7 +9,7 @@ buildNpmPackage {
   version = "1.0.0";
   inherit src;
 
-  npmDepsHash = "sha256-4hY1atfaIKPHvYonl8sei7yEdHrs6J9Eregp+pvPZYQ=";
+  npmDepsHash = "sha256-+yU6+DFemn84E5SCwRI1JNJ2n2fHGe1keaYUYZOCAfw=";
   dontNpmBuild = true;
   nativeBuildInputs = [makeWrapper];
 
