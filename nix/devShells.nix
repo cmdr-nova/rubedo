@@ -46,6 +46,8 @@ _: {
           nodejs
           ripgrep
           direnv
+          # test/reference-daemon.sh locks its build cache; macOS has no flock.
+          flock
         ])
         ++ [
           gleam
