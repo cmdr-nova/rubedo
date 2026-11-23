@@ -17,6 +17,29 @@ COLORS = [(225, 30, 30), (25, 215, 50), (30, 45, 230), (220, 205, 25)]
 
 
 class NormalizeHeicTests(unittest.TestCase):
+    def test_rotated_tiled_still_keeps_the_full_frame(self):
+        # The 2176x1152 scene was encoded with heif-enc --cut-tiles 512 --rotate-cw 90.
+        fixture = Path(__file__).parent / "fixtures/rotated-grid.heic"
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory) / "preview.jpg"
+            with patch.object(sys, "argv", [str(CONVERTER), str(fixture), str(dest)]):
+                runpy.run_path(str(CONVERTER), run_name="__main__")
+            self.assertLessEqual(dest.stat().st_size, 5 * 1024 * 1024)
+            with Image.open(dest) as output:
+                self.assertEqual(output.format, "JPEG")
+                self.assertEqual(output.height, 2000)
+                self.assertAlmostEqual(
+                    output.width / output.height, 1152 / 2176, delta=0.001
+                )
+                corners = [(1, 1), (3, 1), (1, 3), (3, 3)]
+                colors = [(0, 128, 0), (255, 0, 0), (255, 255, 0), (0, 0, 255)]
+                for (x, y), expected in zip(corners, colors, strict=True):
+                    actual = output.getpixel(
+                        (output.width * x // 4, output.height * y // 4)
+                    )
+                    for channel, value in zip(actual, expected, strict=True):
+                        self.assertAlmostEqual(channel, value, delta=20)
+
     @settings(max_examples=hypothesis_profiles.cases(24))
     @given(
         width=st.one_of(

@@ -57,10 +57,11 @@ checkpoint advances with the event and a photo omitted here would never be
 retried; a failed transfer becomes a note. The extension validates the image
 bytes and posts them with the caption in one isolated inbox event. Live Photo
 motion tracks are skipped. On Linux, the bridge recognizes HEIF container brands
-and runs its [HEIC converter](../tools/photon/normalize-heic.py) before applying
-the per-image and per-message byte limits. The primary still becomes a JPEG at
-most 2000 pixels on its longest edge. Failed conversions add a resend
-instruction alongside the remaining photos and caption.
+and runs its [HEIC converter](../tools/photon/normalize-heic.py) and checks the
+encoded JPEG against the per-image and remaining message byte limits before
+reading it back. The primary still keeps its full frame and orientation at up to
+2,000 pixels on its longest edge. Failed conversions add a resend instruction
+alongside the remaining photos and caption.
 
 ## Reply in Messages
 

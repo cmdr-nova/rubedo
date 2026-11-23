@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -169,7 +169,8 @@ export function needsHeicConversion(item, bytes) {
 }
 
 async function downloadPhoto(client, item, remaining, unknownType) {
-  if (remaining <= 0 || item.totalBytes > downloadLimit)
+  const imageBudget = Math.min(remaining, modelImageLimit);
+  if (imageBudget <= 0 || item.totalBytes > downloadLimit)
     throw new BridgeError('Photo too large');
   const stream = client.attachments.downloadStream(item.guid);
   const timer = setTimeout(() => {
@@ -225,6 +226,8 @@ async function downloadPhoto(client, item, remaining, unknownType) {
           { timeout: 15000 },
         );
       }
+      if ((await stat(dest)).size > imageBudget)
+        throw new BridgeError('Photo too large');
       bytes = await readFile(dest);
     } catch (error) {
       if (linuxHeic) throw new HeicConversionError();
@@ -233,8 +236,7 @@ async function downloadPhoto(client, item, remaining, unknownType) {
       await rm(dir, { recursive: true, force: true });
     }
   }
-  if (bytes.length > Math.min(remaining, modelImageLimit))
-    throw new BridgeError('Photo too large');
+  if (bytes.length > imageBudget) throw new BridgeError('Photo too large');
   return bytes;
 }
 
