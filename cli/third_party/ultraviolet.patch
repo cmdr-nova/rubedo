@@ -1,4 +1,4 @@
-ultraviolet v0.0.0-20261007174847 (tangled.org/okami.mom/ultraviolet), with
+ultraviolet v0.0.0-20261123080825-61c12a926dfd (tangled.org/okami.mom/ultraviolet), with
 40-byte cells instead of 112-byte ones.
 
 a cell was a 16-byte content string, a 56-byte Style holding three color
