@@ -9,7 +9,6 @@ every variable whose value the capture's own environment already held
 (mkShell's env.* among them), so `nix develop -c env` showed no CGO_ENABLED
 and a cgo link failed."""
 
-import json
 import os
 from pathlib import Path
 import shutil
@@ -155,7 +154,7 @@ class CommandNamesTest(unittest.TestCase):
 
 
 class ShimProcessTest(unittest.TestCase):
-    def test_two_homes_shims_reach_the_real_nix(self):
+    def test_symlinked_home_and_second_shim_reach_real_nix_once(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             first, second, real = (
@@ -165,6 +164,8 @@ class ShimProcessTest(unittest.TestCase):
                 directory.mkdir(parents=True)
                 (directory / "nix").write_text(albedo_shims.NIX)
                 (directory / "nix").chmod(0o755)
+            alias = root / "home-link"
+            alias.symlink_to(root / "first", target_is_directory=True)
             real.mkdir(parents=True)
             launches = root / "launches"
             # Bounds a broken resolver: each shim level starts this launcher once.
@@ -187,7 +188,12 @@ class ShimProcessTest(unittest.TestCase):
             environment = {
                 **os.environ,
                 "PATH": os.pathsep.join(
-                    [str(first), str(second), str(real), os.environ.get("PATH", "")]
+                    [
+                        str(alias / "shims" / "nix"),
+                        str(second),
+                        str(real),
+                        os.environ.get("PATH", ""),
+                    ]
                 ),
                 "ALBEDO_HOME": str(root / "home"),
                 "ALBEDO_SHIMS_PYTHON": str(launcher),
@@ -315,68 +321,6 @@ cat <<'RC'
             self.assertEqual(change["set"]["HOOKED"], "from-hook")
             self.assertNotIn("HOME", change["set"])
             self.assertEqual(change["prepend"]["PATH"], "/shell/bin")
-
-
-class SelfExclusionTest(unittest.TestCase):
-    """A shim that does not recognise its own directory on PATH runs itself
-    forever. A symlinked home spells that directory two ways: PATH names
-    /home/me/... while the shim runs from /local/home/me/..., and every level
-    started another Python process until the host ran out of memory."""
-
-    def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name).resolve()
-        real, alias = root / "local-home", root / "home"
-        shims = real / ".albedo" / "shims" / "nix"
-        shims.mkdir(parents=True)
-        alias.symlink_to(real)
-        self.shim = shims / "nix"
-        self.shim.write_text(albedo_shims.NIX)
-        self.shim.chmod(0o755)
-        bin_ = root / "bin"
-        bin_.mkdir()
-        fake = bin_ / "nix"
-        dump = json.dumps({"args": {"flags": {}, "commands": {}}})
-        fake.write_text(
-            f"#!{sys.executable}\n"
-            "import sys\n"
-            f"print({dump!r} if sys.argv[1:] == ['__dump-cli'] else 'REAL-NIX ' + ' '.join(sys.argv[1:]))\n"
-        )
-        fake.chmod(0o755)
-        system = os.pathsep.join(
-            d for d in ("/usr/bin", "/bin") if os.path.isdir(d)
-        ) or os.environ.get("PATH", "")
-        self.env = {
-            "PATH": os.pathsep.join(
-                [str(alias / ".albedo/shims/nix"), str(bin_), system]
-            ),
-            "HOME": str(alias),
-            "ALBEDO_HOME": str(root / "albedo-home"),
-            "ALBEDO_SHIMS_PYTHON": sys.executable,
-            "ALBEDO_SHIMS_LIB": str(Path(albedo_nix.__file__).parent),
-        }
-
-    def run_shim(self, **extra: str) -> str:
-        # its own session, so a shim that keeps starting itself is stopped whole
-        process = subprocess.Popen(
-            [str(self.shim), "--version"],
-            env={**self.env, **extra},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            start_new_session=True,
-        )
-        try:
-            output, _ = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            self.fail("the shim kept running itself instead of the next nix on PATH")
-        return output
-
-    def test_the_python_shim_skips_its_own_directory_under_another_name(self):
-        self.assertIn("REAL-NIX --version", self.run_shim())
 
 
 if __name__ == "__main__":

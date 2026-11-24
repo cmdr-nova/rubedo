@@ -158,9 +158,16 @@ fn fresh_node_reads_v2_cache() -> Bool {
       ]),
     )
   use <- albedo_protect.finally(after: fn() { peer_stop(peer) })
-  assert peer_call(peer, catalogue_module(), atom.create("saved"), [
-      Some(encoded),
-    ])
+  // EUnit bounds the whole test, including this first module load in the peer.
+  assert peer_call(
+      peer,
+      catalogue_module(),
+      atom.create("saved"),
+      [
+        Some(encoded),
+      ],
+      atom.create("infinity"),
+    )
     == Some(fresh)
   True
 }
@@ -271,6 +278,7 @@ fn peer_call(
   module: atom.Atom,
   function: atom.Atom,
   arguments: List(Option(BitArray)),
+  timeout: atom.Atom,
 ) -> Option(#(List(catalogue.Operation), catalogue.Summary))
 
 @external(erlang, "peer", "stop")
