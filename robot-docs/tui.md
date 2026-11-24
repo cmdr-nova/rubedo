@@ -160,6 +160,10 @@ The [Go client boundary](../docs/client-api.md) owns typed daemon operations and
 transport recovery. Follow [Change the HTTP API](../docs/contributing-api.md)
 when a screen needs a new public operation.
 
+The hydration benchmark feeds the requested number of transcript rows, including
+their commit events, into the TUI model. Captures too short for a workload skip
+that size. It measures model updates before terminal output.
+
 ## Related pages
 
 - [All topics](README.md)

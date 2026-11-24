@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,9 +46,9 @@ type perfFixture struct {
 // separate: the tool must not import a test package, and the test must not
 // depend on a file that only exists on the machine that captured it.
 type capturedFixture struct {
-	Session capturedSession      `json:"session"`
 	Tail    []daemon.StreamEvent `json:"tail"`
 	Full    []daemon.StreamEvent `json:"full"`
+	Session capturedSession      `json:"session"`
 }
 
 type capturedSession struct {
@@ -57,9 +58,9 @@ type capturedSession struct {
 	Model           string              `json:"model"`
 	Effort          string              `json:"effort"`
 	Provider        string              `json:"provider"`
-	TranscriptCount int                 `json:"transcript_count"`
-	Status          daemon.AgentStatus  `json:"status"`
 	Glances         []daemon.PageGlance `json:"glances"`
+	Status          daemon.AgentStatus  `json:"status"`
+	TranscriptCount int                 `json:"transcript_count"`
 	Before          int64               `json:"before"`
 	More            bool                `json:"more"`
 }
@@ -127,9 +128,7 @@ func syntheticFixture() perfFixture {
 	fixture := perfFixture{Session: session, Before: 1, More: true}
 	var position int64 = 1
 	for turn := range perfTurnCount {
-		for _, event := range perfTurn(turn, &position) {
-			fixture.Full = append(fixture.Full, event)
-		}
+		fixture.Full = append(fixture.Full, perfTurn(turn, &position)...)
 	}
 	// The opening stream carries the newest page, as the daemon's tail does.
 	tail := 120
@@ -143,7 +142,7 @@ func syntheticFixture() perfFixture {
 
 // perfTurnCount is enough turns for the 5k-row hydrate ladder: a turn is
 // about four rows and their committed stamps.
-const perfTurnCount = 1200
+const perfTurnCount = 1400
 
 // perfTurn is one user message and everything the agent answered it with.
 func perfTurn(turn int, position *int64) []daemon.StreamEvent {
@@ -176,7 +175,7 @@ func perfTurn(turn int, position *int64) []daemon.StreamEvent {
 			trace.Changes = []daemon.FileChange{{
 				Path:  "cli/internal/tui/chat_view.go",
 				Kind:  "diff",
-				Diff:  perfDiff(turn),
+				Diff:  perfDiff(),
 				Added: 6, Removed: 3,
 			}}
 		}
@@ -186,7 +185,7 @@ func perfTurn(turn int, position *int64) []daemon.StreamEvent {
 			Type: daemon.EventTool, EntryID: fmt.Sprintf("%d-tool", at), Position: at,
 			ToolName: "python", ToolTrace: trace,
 			ToolArgs:   map[string]any{"code": perfToolCode(turn)},
-			ToolResult: perfToolResult(turn),
+			ToolResult: perfToolResult(),
 			Timestamp:  &userAt, Replayed: true,
 		})
 	}
@@ -225,7 +224,7 @@ func perfToolCode(turn int) string {
 	return fmt.Sprintf("import json\nfor i in range(%d):\n    rows = [r for r in everything if r.get(%q)]\n    print(len(rows), sum(len(r[%q]) for r in rows))\n", 20+turn%40, "kind", "text")
 }
 
-func perfToolResult(turn int) string {
+func perfToolResult() string {
 	var b strings.Builder
 	for i := range 24 {
 		fmt.Fprintf(&b, "%3d  cli/internal/tui/chat_view.go:%d  rows=%d width=%d bytes=%d\n", i, 380+i, 20+i%7, 100+i%9, 900+i*13)
@@ -234,8 +233,8 @@ func perfToolResult(turn int) string {
 }
 
 // perfDiff is a numbered diff of the kind a tool trace carries.
-func perfDiff(turn int) string {
-	return fmt.Sprintf("@@ -380,9 +380,12 @@ func (m ChatModel) View() string {\n \tstatusStyle := DefaultStyles.Faint\n-\trows = append(rows, statusStyle.Render(status))\n+\trows = append(rows, statusStyle.Render(status))\n \tif len(m.effortOptions) == 0 {\n \t\trows = append(rows, m.chipStrip(width)...)\n \t}\n+\tif m.sidebarWidth() > 0 {\n+\t\trows = m.joinGlances(rows, width)\n+\t}\n \treturn strings.Join(rows, \"\\n\")\n")
+func perfDiff() string {
+	return "@@ -380,9 +380,12 @@ func (m ChatModel) View() string {\n \tstatusStyle := DefaultStyles.Faint\n-\trows = append(rows, statusStyle.Render(status))\n+\trows = append(rows, statusStyle.Render(status))\n \tif len(m.effortOptions) == 0 {\n \t\trows = append(rows, m.chipStrip(width)...)\n \t}\n+\tif m.sidebarWidth() > 0 {\n+\t\trows = m.joinGlances(rows, width)\n+\t}\n \treturn strings.Join(rows, \"\\n\")\n"
 }
 
 // perfDeltas cuts text into provider-sized deltas: a few tokens each, never
@@ -265,7 +264,9 @@ func utf8Start(c byte) bool { return c&0xc0 != 0x80 }
 // daemon, and no clock is awaited.
 func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags) *AppModel {
 	tb.Helper()
-	return perfAppWith(tb, fixture, width, height, flags, fixture.Stream)
+	app := perfAppWith(tb, fixture, width, height, flags, fixture.Stream)
+	tb.Cleanup(app.Chat.Close)
+	return app
 }
 
 // perfAppWith opens the session and hydrates it from events, which is what the
@@ -275,7 +276,6 @@ func perfAppWith(tb testing.TB, fixture perfFixture, width, height int, flags Di
 	session := fixture.Session
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	app := NewAppModel(conn, Bootstrap{Settings: daemon.Settings{Profiles: config.Profiles{}}}, &session, session.Workspace, false, nil)
-	tb.Cleanup(app.Chat.Close)
 	app.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	app.Chat.Flags = flags
 	perfFeed(app, append([]daemon.StreamEvent{perfReset(fixture)}, events...))
@@ -313,10 +313,10 @@ func perfWorking(session daemon.Session) daemon.Session {
 // parse the view string into cells on a screen buffer sized to the frame, draw
 // it, and diff it against the previous screen into the terminal writer.
 type perfTerminal struct {
-	width, height int
-	screen        uv.ScreenBuffer
 	renderer      *uv.TerminalRenderer
 	out           *countingWriter
+	screen        uv.ScreenBuffer
+	width, height int
 }
 
 // countingWriter stands in for the terminal. A tty write is a syscall the
@@ -619,22 +619,24 @@ func BenchmarkHydrate(b *testing.B) {
 	for _, rows := range []int{1000, 5000} {
 		b.Run(fmt.Sprintf("%d-entries", rows), func(b *testing.B) {
 			events := perfHistory(fixture, rows)
-			if len(events) == 0 {
-				b.Fatalf("fixture has no rows to hydrate")
+			actualRows := 0
+			for _, event := range events {
+				if isRowEvent(event) {
+					actualRows++
+				}
 			}
-			if len(events) < rows {
-				b.Logf("fixture carries %d of %d rows", len(events), rows)
+			if actualRows != rows {
+				b.Skipf("fixture has %d of %d requested rows", actualRows, rows)
 			}
+			build := func() *AppModel { return perfAppWith(b, fixture, 200, 50, DisplayFlags{}, events) }
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				perfApp(b, fixture, 200, 50, DisplayFlags{})
+				app := build()
+				app.Chat.Close()
 			}
 			b.StopTimer()
-			retained := perfRetained(func() any {
-				app := perfApp(b, fixture, 200, 50, DisplayFlags{})
-				return app
-			})
+			retained := perfRetained(build)
 			b.ReportMetric(float64(retained), "retained-B")
 			b.ReportMetric(float64(len(events)), "events/op")
 		})
@@ -645,8 +647,14 @@ func BenchmarkHydrate(b *testing.B) {
 // delivers them, with the committed stamps that follow each row.
 func perfHistory(fixture perfFixture, rows int) []daemon.StreamEvent {
 	full := fixture.Full
-	if len(full) > rows {
-		full = full[len(full)-rows:]
+	for i, event := range slices.Backward(full) {
+		if isRowEvent(event) {
+			rows--
+			if rows == 0 {
+				full = full[i:]
+				break
+			}
+		}
 	}
 	// A captured transcript already carries its committed stamps; the generator
 	// leaves them for the benchmark to add, as the daemon does after a row.
@@ -679,15 +687,17 @@ func isRowEvent(event daemon.StreamEvent) bool {
 }
 
 // perfRetained measures the heap a build keeps once the garbage is collected.
-func perfRetained(build func() any) uint64 {
+func perfRetained(build func() *AppModel) int64 {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	kept := build()
-	runtime.KeepAlive(kept)
 	runtime.GC()
 	runtime.ReadMemStats(&after)
-	return after.HeapAlloc - before.HeapAlloc
+	kept.Chat.Close()
+	runtime.KeepAlive(build)
+	runtime.KeepAlive(kept)
+	return int64(after.HeapAlloc) - int64(before.HeapAlloc)
 }
 
 // ---------------------------------------------------------------- scrolling
@@ -697,6 +707,7 @@ func perfRetained(build func() any) uint64 {
 func BenchmarkScroll(b *testing.B) {
 	fixture := perfFixtureFor(b)
 	app := perfAppWith(b, fixture, 200, 50, DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
+	b.Cleanup(app.Chat.Close)
 	terminal := newPerfTerminal(200, 50)
 
 	b.ReportAllocs()
@@ -733,6 +744,7 @@ func BenchmarkScroll(b *testing.B) {
 func BenchmarkRebuild(b *testing.B) {
 	fixture := perfFixtureFor(b)
 	app := perfAppWith(b, fixture, 200, 50, DisplayFlags{}, perfHistory(fixture, len(fixture.Full)))
+	b.Cleanup(app.Chat.Close)
 	chat := &app.Chat
 	if chat.History.Len() == 0 || chat.droppedSettledLines == 0 {
 		b.Fatalf("fixture: %d entries, %d rows dropped", chat.History.Len(), chat.droppedSettledLines)
