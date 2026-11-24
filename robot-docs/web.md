@@ -21,7 +21,12 @@ credentials and origin headers, and adds the daemon bearer token before
 forwarding. The daemon token is not sent to the browser. A page script with the
 web cookie can still make API requests, so the server's content security policy
 and the client's handling of untrusted transcript content are security
-boundaries.
+boundaries. Static files are read from disk on each request, while `appPolicy`
+(including `'wasm-unsafe-eval'` in `script-src` for the WebAssembly Markdown
+renderer) lives in the running `albedo-web` binary.
+[`backgroundWeb`](../cli/internal/cli/web_background.go) reuses a live gateway
+instead of replacing it, so updates to `albedo-web` take effect after
+`albedo web --stop` and restart.
 
 ## Gateway lifecycle
 

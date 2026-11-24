@@ -33,6 +33,41 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
+## Updating
+
+Running `albedo web` when a gateway is already running reuses that process
+instead of starting a new one. The gateway reads the built client from disk on
+each request, so a newly built bundle shows up on reload. HTTP headers such as
+`Content-Security-Policy` come from the running `albedo-web` binary.
+
+After upgrading Albedo, restart the gateway so the new `albedo-web` binary takes
+over:
+
+```sh
+albedo web --stop
+albedo web
+```
+
+Stopping keeps the sign-in key, so signed-in browsers stay signed in.
+
+From a checkout, rebuild the Go commands together and rebuild the web client
+before restarting:
+
+```sh
+go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
+npm --prefix web ci
+npm --prefix web run build
+albedo web --stop
+albedo web
+```
+
+Installing only `./cmd/albedo` leaves the separate `albedo-web` binary on its
+older build. If the browser shows a `Content-Security-Policy` error blocking
+WebAssembly (such as `WebAssembly.Module()` blocked by `script-src`), the
+running `albedo-web` is older than the built client and does not yet include
+`'wasm-unsafe-eval'`. Update `albedo-web` and restart it with
+`albedo web --stop` followed by `albedo web`.
+
 ## Run at login
 
 `albedo web install` installs the gateway as a systemd user service on Linux or
