@@ -435,6 +435,9 @@
   .search {
     display: flex;
     flex: 1;
+    /* The field's own width would push the new-session button off a cover
+       screen as narrow as a Galaxy Z Fold's. */
+    min-width: 0;
     align-items: center;
     gap: 8px;
     height: 46px;

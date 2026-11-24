@@ -551,8 +551,8 @@
     color: var(--text);
     background: var(--selected);
   }
-  /* On a touch screen: rows, filter and buttons a finger hits, and no keys
-     that no on-screen keyboard has. */
+  /* On a touch screen: rows, filter and buttons a finger hits, and with no
+     keyboard or trackpad (keyboard.ts), no keys to press. */
   @media (pointer: coarse) {
     .search,
     .new {
@@ -566,13 +566,11 @@
       height: 32px;
     }
   }
-  @media (hover: none) {
-    .top kbd {
-      display: none;
-    }
-    .new {
-      padding: 0 10px;
-    }
+  :global(html[data-touch]) .top kbd {
+    display: none;
+  }
+  :global(html[data-touch]) .new {
+    padding: 0 10px;
   }
   .fold {
     display: flex;

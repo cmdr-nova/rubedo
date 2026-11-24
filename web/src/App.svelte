@@ -24,6 +24,7 @@
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
   import About from './lib/About.svelte';
+  import './lib/keyboard';
   import { layout } from './lib/layout.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
@@ -1466,9 +1467,10 @@
     padding: 0;
     position: relative;
   }
-  /* On a touch screen the bar's buttons are sized for a finger, and the keys
-     beside them, which no on-screen keyboard has, go. */
-  @media (pointer: coarse) {
+  /* On a touch screen the bar's buttons are sized for a finger, and with no
+     keyboard or trackpad (keyboard.ts) the keys beside them go. A phone on
+     its side keeps the bar short, since it has little height to give. */
+  @media (pointer: coarse) and (min-height: 500px) {
     .shell {
       grid-template-rows: 52px 1fr;
     }
@@ -1483,11 +1485,9 @@
       height: 40px;
     }
   }
-  @media (hover: none) {
-    .command kbd,
-    .rail-toggle kbd {
-      display: none;
-    }
+  :global(html[data-touch]) .command kbd,
+  :global(html[data-touch]) .rail-toggle kbd {
+    display: none;
   }
   .attention {
     position: absolute;

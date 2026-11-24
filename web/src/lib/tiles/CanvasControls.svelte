@@ -30,7 +30,7 @@
   } = $props();
 
   const hints = canvasKeys.filter(({ where }) => where !== 'pane');
-  // What a finger does here, for a touch screen, where none of the keys are.
+  // What a finger does here, for a touch screen with no keyboard (keyboard.ts).
   const touches = [
     { does: 'pan', with: 'drag' },
     { does: 'zoom', with: 'pinch' },
@@ -337,13 +337,12 @@
   .hints.touch {
     display: none;
   }
-  @media (hover: none) {
-    .hints.keys {
-      display: none;
-    }
-    .hints.touch {
-      display: flex;
-    }
+  /* With no keyboard or trackpad (keyboard.ts), the gestures instead. */
+  :global(html[data-touch]) .hints.keys {
+    display: none;
+  }
+  :global(html[data-touch]) .hints.touch {
+    display: flex;
   }
   .hints .hint {
     display: flex;

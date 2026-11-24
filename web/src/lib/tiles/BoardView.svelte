@@ -1063,19 +1063,24 @@
   .touch {
     display: none;
   }
-  /* On a touch screen: its words for the gesture, no keys to press, and
-     buttons a finger hits. */
-  @media (hover: none) {
-    .mouse,
-    .empty kbd {
+  /* Keys show only when there are keys to press (keyboard.ts). The gesture
+     follows the pointer: a tablet with only a keyboard still double-taps.
+     On any touch screen: buttons a finger hits. */
+  :global(html[data-touch]) .empty kbd {
+    display: none;
+  }
+  @media not ((any-hover: hover) or (any-pointer: fine)) {
+    .mouse {
       display: none;
     }
     .touch {
       display: inline;
     }
+  }
+  @media (pointer: coarse) {
     .empty button {
       height: 44px;
-      padding: 0 18px;
+      padding: 0 14px 0 18px;
     }
   }
   .hint {

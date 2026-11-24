@@ -3,11 +3,10 @@ import { prefs } from './prefs.svelte';
 // On a small screen the client is a plain chat app unless the canvas is
 // asked for in settings: the session list, then one session's chat, with the
 // browser's back button between them. With a mouse that means a window under
-// 760px. On a touch screen it means a phone, upright or turned on its side:
-// under 600px across, or under 500px tall. A tablet, or a foldable opened
-// out, gets the canvas.
-const NARROW =
-  '(hover: hover) and (max-width: 760px), (max-width: 599px), (pointer: coarse) and (max-height: 499px)';
+// 760px. On a touch screen it means a phone held upright, under 600px across:
+// a phone on its side, a foldable opened out and a tablet get the canvas,
+// as a small desk.
+const NARROW = '(hover: hover) and (max-width: 760px), (max-width: 599px)';
 // A touch screen too narrow to keep the sessions beside the canvas, or a
 // foldable held open across its fold: the sessions slide over the canvas
 // instead, and go once a session is picked.
