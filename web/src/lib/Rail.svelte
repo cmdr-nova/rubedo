@@ -18,7 +18,13 @@
   let {
     search = $bindable(),
     onnew,
-  }: { search?: HTMLInputElement; onnew?: () => void } = $props();
+    onopen,
+  }: {
+    search?: HTMLInputElement;
+    onnew?: () => void;
+    /** A session was opened from here: a rail sliding over the canvas goes. */
+    onopen?: () => void;
+  } = $props();
   let query = $state('');
 
   const filter = new FilterInput({
@@ -160,6 +166,7 @@
     const known = !!boards.board?.windows[id];
     boards.openSession(session);
     if (known && !layout.phone) flash(id);
+    onopen?.();
   }
 
   // Full screen is the session as a plain chat over the canvas; the window
@@ -167,6 +174,7 @@
   function focus(session: Session) {
     boards.openSession(session);
     layout.focusSession(session.id);
+    onopen?.();
   }
 </script>
 
@@ -542,6 +550,29 @@
   .actions button:hover {
     color: var(--text);
     background: var(--selected);
+  }
+  /* On a touch screen: rows, filter and buttons a finger hits, and no keys
+     that no on-screen keyboard has. */
+  @media (pointer: coarse) {
+    .search,
+    .new {
+      height: 40px;
+    }
+    .main {
+      padding: 11px 12px;
+    }
+    .actions button {
+      width: 36px;
+      height: 32px;
+    }
+  }
+  @media (hover: none) {
+    .top kbd {
+      display: none;
+    }
+    .new {
+      padding: 0 10px;
+    }
   }
   .fold {
     display: flex;

@@ -147,6 +147,7 @@
   } from '../commands';
   import { SideQuestions } from '../side-questions.svelte';
   import { layout } from '../layout.svelte';
+  import { asks } from '../triage';
   import SideQuestion from './SideQuestion.svelte';
   import { cdTarget, splitHost } from '../folderQuery';
   import { CdQuestion } from './cd.svelte';
@@ -1036,6 +1037,24 @@
     held = null;
     draftOf(sessionId).restore([{ text, images, files }]);
   }
+
+  // A yes or no picked from the phone's list, sent once this chat has read
+  // its history, so it lands after the question it answers.
+  $effect(() => {
+    if (!inline || !settled || layout.reply?.session !== sessionId) return;
+    const text = layout.takeReply(sessionId);
+    if (text) untrack(() => send(text, [], []));
+  });
+
+  // The phone offers a yes and a no over the composer while the agent's last
+  // word is a question to you, so the common answer is one tap away.
+  const asked = $derived.by(() => {
+    if (!inline || full || running || !settled || session?.moved) return false;
+    const said = transcript.blocks.findLast(
+      (block) => block.kind === 'user' || block.kind === 'assistant',
+    );
+    return said?.kind === 'assistant' && asks(said.text);
+  });
 
   function deliver(text: string, images: Attached[], files: AttachedFile[]) {
     pinned = true;
@@ -2081,6 +2100,12 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <QueuePanel {sessionId} {transcript} />
+    {#if asked}
+      <div class="quick" role="group" aria-label="quick answers">
+        <button onclick={() => send('yes', [], [])}>yes</button>
+        <button onclick={() => send('no', [], [])}>no</button>
+      </div>
+    {/if}
     {#key composerDraft}
       <Composer
         remote={!!session?.location?.host}
@@ -2388,6 +2413,34 @@
      thread fades out behind them instead of showing between them. */
   .inline:not(.full) .dock {
     background: linear-gradient(transparent, var(--surface) 16px);
+  }
+  /* The yes and no a question invites, on the side your own messages take,
+     in their bubble's tone: the reply as it would read once sent. They step
+     aside while you type one of your own. */
+  .quick {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 2px 8px;
+  }
+  .quick button {
+    min-width: 72px;
+    height: 40px;
+    padding: 0 20px;
+    color: var(--text);
+    font: inherit;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    background: var(--bubble);
+    border: 0;
+    border-radius: 20px;
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--shade) 8%, transparent);
+    cursor: pointer;
+  }
+  .quick button:active {
+    background: color-mix(in oklab, var(--bubble), var(--text) 8%);
+  }
+  .dock:has(:global(.composer:focus-within)) .quick {
+    display: none;
   }
   /* Floats over the end of the thread while it is scrolled up, in the
      composer's tone; on a phone, above the drawer's handle. */

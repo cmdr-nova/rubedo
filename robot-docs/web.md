@@ -1109,6 +1109,32 @@ the summary, because the list holds only the newest sessions.
 [New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
 filter when requesting [recent workspaces](workspaces.md#browsing), and does not
 filter directories you browse or paths you enter.
+## Phones, tablets and foldables
+
+[`layout.svelte.ts`](../web/src/lib/layout.svelte.ts) picks the phone layout for
+a window under 760px wide with a mouse, and on a touch screen for a phone held
+upright (under 600px wide) or on its side (under 500px tall). Tablets and opened
+foldables get the canvas. On a touch screen under 1024px wide, or a foldable
+spanning its fold, the session rail slides over the canvas from the toggle and
+closes when a session is opened; on a spanning foldable it is as wide as the
+first screen. The rail starts closed there, and that state is not saved, so a
+desk keeps its own choice.
+
+The phone's [session picker](../web/src/lib/SessionPicker.svelte) lists what
+waits on you first, using [`triage.ts`](../web/src/lib/triage.ts) on the session
+summaries alone: blocked chats, idle chats whose last answer ends in a question
+(for three days), and unread replies. Working chats follow, each with its
+current step, then the usual pins and recent list. A question has yes and no
+buttons that open the chat and send that word through the composer's normal send
+path, so the terms check and the pending state behave as if it were typed. The
+answer is held in memory, not in the history entry, so back and forward never
+resend it. In an open phone chat whose last message asks something, yes and no
+chips sit above the composer while it is not focused. The drawer handle shows a
+dot when another chat waits on you.
+
+On touch screens (`hover: none`) the top bar, rail and empty board hide keyboard
+hints, the canvas bar lists drag, pinch and double-tap instead of keys, and
+coarse pointers get larger top-bar buttons, rail rows and filter.
 
 ## Streams and artifacts
 

@@ -4,6 +4,8 @@
   import SessionPicker from './SessionPicker.svelte';
   import { sessions } from './sessions.svelte';
   import { mcp } from './settings/mcp.svelte';
+  import { notifications } from './notifications.svelte';
+  import { needOf } from './triage';
 
   // The client on a narrow screen: the session list, or one session's chat
   // filling the screen. A review opens inside the chat.
@@ -21,6 +23,16 @@
   } = $props();
   const session = $derived(
     layout.session ? sessions.byId.get(layout.session) : undefined,
+  );
+  // How many other chats wait on you, shown as a dot on the handle, so a
+  // question elsewhere is not missed while you are in this one.
+  const waiting = $derived(
+    sessions.list.filter(
+      (other) =>
+        other.id !== layout.session &&
+        !other.preferences.archived &&
+        needOf(other, notifications.unread.has(other.id)),
+    ).length,
   );
   $effect(() => {
     if (layout.session) void sessions.ensure(layout.session);
@@ -371,7 +383,10 @@
             {#snippet handle()}
               <button
                 class="handle"
-                aria-label="sessions"
+                class:waiting={waiting > 0}
+                aria-label={waiting
+                  ? `sessions, ${waiting} waiting on you`
+                  : 'sessions'}
                 aria-expanded={drawer}
                 style:transform={raised === null
                   ? undefined
@@ -510,6 +525,22 @@
     height: 8px;
     background: color-mix(in oklab, var(--text) 32%, var(--surface));
     border-radius: 4px;
+  }
+  /* Another chat waits on you: the handle carries the accent and a dot. */
+  .handle.waiting span {
+    position: relative;
+    background: color-mix(in oklab, var(--accent) 70%, var(--surface));
+  }
+  .handle.waiting span::after {
+    position: absolute;
+    top: -3px;
+    right: -6px;
+    width: 9px;
+    height: 9px;
+    background: var(--accent);
+    border: 2px solid var(--surface);
+    border-radius: 999px;
+    content: '';
   }
   .handle.grip {
     flex: none;

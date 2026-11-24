@@ -560,7 +560,9 @@
         <p class="lead">an empty board</p>
         <p>
           open a session to start. windows can sit anywhere; pinch to zoom out
-          and see them all. double-click to leave a note.
+          and see them all. <span class="mouse">double-click</span><span
+            class="touch">double-tap</span
+          > to leave a note.
         </p>
       {/if}
       {#if onpalette && onnew}
@@ -1057,6 +1059,24 @@
   }
   .empty button:active {
     transform: scale(0.97);
+  }
+  .touch {
+    display: none;
+  }
+  /* On a touch screen: its words for the gesture, no keys to press, and
+     buttons a finger hits. */
+  @media (hover: none) {
+    .mouse,
+    .empty kbd {
+      display: none;
+    }
+    .touch {
+      display: inline;
+    }
+    .empty button {
+      height: 44px;
+      padding: 0 18px;
+    }
   }
   .hint {
     max-width: 420px;

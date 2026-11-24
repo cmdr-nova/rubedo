@@ -10,12 +10,17 @@
   import { FilterInput } from './filter-input.svelte';
   import FilterSuggest from './FilterSuggest.svelte';
   import { SessionSearch } from './session-search.svelte';
+  import { notifications } from './notifications.svelte';
   import { sessions } from './sessions.svelte';
+  import { doing, triage } from './triage';
 
-  // The phone's way to pick a session: the few you come back to as tiles
-  // (pinned, then the ones opened most, then today's), everything else as a
-  // list under them, and the search at the bottom where the thumb is. While
-  // searching it is all list.
+  // The phone's way to pick a session, and its way to check on them. First
+  // what waits on you, with a question's own words and a yes or no to send
+  // back from here; then what is at work, each with what it is doing now;
+  // then the few you come back to as tiles (pinned, then the ones opened
+  // most, then today's), and everything else as a list under them. The
+  // search is at the bottom, where the thumb is. While searching it is all
+  // list.
   let { onnew, onselect }: { onnew?: () => void; onselect?: () => void } =
     $props();
   let query = $state('');
@@ -36,6 +41,13 @@
     return { destroy: () => watcher.disconnect() };
   }
 
+  /** Opens the chat and sends `text` there, where it is seen to go. */
+  function answer(session: Session, text: string) {
+    if (layout.phone) layout.answer(session.id, text);
+    else boards.openSession(session);
+    onselect?.();
+  }
+
   const TILES = 6;
   const OFTEN = 3;
   const filter = new FilterInput({
@@ -54,6 +66,8 @@
     ),
   );
 
+  const sorted = $derived(triage(shown, notifications.unread));
+  const triaged = $derived(sorted.needs.length + sorted.working.length > 0);
   const found = $derived(
     query || filter.hasTyped
       ? rank(shown, filter.parsed.text, (session) => [
@@ -65,6 +79,7 @@
   );
   const tiles = $derived.by(() => {
     const midnight = new Date().setHours(0, 0, 0, 0);
+    const shown = sorted.rest;
     const pinned = shown.filter((session) => session.preferences.pinned);
     const often = shown
       .filter((session) => (session.preferences.opens ?? 0) >= OFTEN)
@@ -74,7 +89,9 @@
     );
     return [...new Set([...pinned, ...often, ...today])].slice(0, TILES);
   });
-  const rest = $derived(shown.filter((session) => !tiles.includes(session)));
+  const rest = $derived(
+    sorted.rest.filter((session) => !tiles.includes(session)),
+  );
 </script>
 
 <div class="sessions">
@@ -88,6 +105,81 @@
           nothing matches <span aria-hidden="true">(・_・ )</span>
         </p>{/if}
     {:else}
+      {#if sessions.loaded && shown.length && !triaged}
+        <p class="calm" role="status">
+          <span class="spark" aria-hidden="true">✦</span> all quiet: nothing needs
+          you, nothing running
+        </p>
+      {/if}
+      {#if sorted.needs.length}
+        <section class="group" aria-labelledby="needs-you">
+          <h2 id="needs-you">
+            needs you <span class="count">{sorted.needs.length}</span>
+          </h2>
+          {#each sorted.needs as { session, need } (session.id)}
+            <article
+              class="ask"
+              class:blocked={need.kind === 'blocked'}
+              class:current={session.id === layout.session}
+            >
+              <button class="open" onclick={() => select(session)}>
+                <span class="head">
+                  <span class="name">{session.name || 'untitled session'}</span>
+                  <span class="when">{ago(session.activity_at)}</span>
+                </span>
+                {#if need.kind === 'blocked'}
+                  <span class="flag">blocked</span>
+                {:else if need.kind === 'reply'}
+                  <span class="flag">new reply</span>
+                {/if}
+                {#if need.text}<span class="said">{need.text}</span>{/if}
+              </button>
+              {#if need.kind === 'question'}
+                <div class="answers">
+                  <button
+                    class="yes"
+                    aria-label="answer yes to {session.name ||
+                      'untitled session'}"
+                    onclick={() => answer(session, 'yes')}>yes</button
+                  >
+                  <button
+                    aria-label="answer no to {session.name ||
+                      'untitled session'}"
+                    onclick={() => answer(session, 'no')}>no</button
+                  >
+                  <button class="other" onclick={() => select(session)}
+                    >reply…</button
+                  >
+                </div>
+              {/if}
+            </article>
+          {/each}
+        </section>
+      {/if}
+      {#if sorted.working.length}
+        <section class="group" aria-labelledby="working">
+          <h2 id="working">
+            working <span class="count">{sorted.working.length}</span>
+          </h2>
+          {#each sorted.working as session (session.id)}
+            {@const now = doing(session)}
+            <button
+              class="row busy"
+              class:current={session.id === layout.session}
+              onclick={() => select(session)}
+            >
+              <span class="stack">
+                <span class="name">{session.name || 'untitled session'}</span>
+                {#if now}<span class="doing">{now}</span>{/if}
+              </span>
+              <LiveFace {session} />
+            </button>
+          {/each}
+        </section>
+      {/if}
+      {#if triaged && (tiles.length || rest.length)}
+        <h2 class="all">everything else</h2>
+      {/if}
       {#if tiles.length}
         <div class="tiles">
           {#each tiles as session (session.id)}
@@ -374,5 +466,151 @@
     border: 0;
     border-radius: 23px;
     cursor: pointer;
+  }
+  /* What waits on you and what is at work, each under a quiet label. */
+  .group {
+    margin-bottom: 18px;
+  }
+  h2 {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 10px 6px 8px;
+    color: var(--muted);
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+  }
+  .count {
+    color: var(--faint);
+    font-weight: var(--weight-regular);
+  }
+  .calm {
+    margin: 10px 6px 16px;
+    color: var(--muted);
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  .calm .spark {
+    color: var(--brand-from);
+  }
+  /* A chat that waits on you: its own words, and the answer within reach of
+     the thumb. The card is a step warmer than a tile, so it reads first. */
+  .ask {
+    margin-bottom: 8px;
+    overflow: hidden;
+    background: color-mix(in oklab, var(--field), var(--accent) 6%);
+    border-radius: 16px;
+  }
+  .ask.blocked {
+    background: color-mix(in oklab, var(--field), var(--danger) 6%);
+  }
+  .ask.current {
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+  .ask .open {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    padding: 13px 14px 12px;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .ask .open:active {
+    background: var(--selected);
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .head .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .flag {
+    justify-self: start;
+    color: var(--accent);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+  }
+  .blocked .flag {
+    color: var(--danger);
+  }
+  .said {
+    display: -webkit-box;
+    overflow: hidden;
+    color: color-mix(in oklab, var(--text) 88%, var(--surface));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    line-height: 1.45;
+    white-space: pre-line;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    -webkit-box-orient: vertical;
+  }
+  .answers {
+    display: flex;
+    gap: 8px;
+    padding: 0 10px 10px;
+  }
+  .answers button {
+    flex: 1;
+    /* Thumb-sized, and no wider than a thumb wants on a phone turned sideways. */
+    max-width: 180px;
+    height: 44px;
+    padding: 0 16px;
+    color: var(--text);
+    font: inherit;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+    background: var(--surface);
+    border: 0;
+    border-radius: 22px;
+    cursor: pointer;
+  }
+  .answers .yes {
+    color: var(--surface);
+    background: var(--accent);
+  }
+  .answers .other {
+    flex: none;
+    color: var(--muted);
+    background: none;
+  }
+  .answers button:active {
+    filter: brightness(0.94);
+  }
+  /* A chat at work: its name, and under it what it is doing now. */
+  .row.busy {
+    align-items: center;
+  }
+  .stack {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+  }
+  .stack .name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .doing {
+    overflow: hidden;
+    color: var(--faint);
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .all {
+    margin-top: 4px;
   }
 </style>

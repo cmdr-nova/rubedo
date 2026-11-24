@@ -1,6 +1,6 @@
 <script lang="ts">
   import { paired } from './lib/mode';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { boards } from './lib/boards.svelte';
   import { sendAllNotes } from './lib/notes';
   import BoardView from './lib/tiles/BoardView.svelte';
@@ -52,7 +52,16 @@
   import * as popouts from './lib/popouts.svelte';
 
   const RAIL_KEY = 'albedo.rail';
-  let railOpen = $state(localStorage.getItem(RAIL_KEY) !== 'closed');
+  // On a touch screen with little room (a tablet held upright, a foldable)
+  // the sessions slide over the canvas instead of sitting beside it, so they
+  // start hidden there and that choice is not remembered for the desk.
+  let railOpen = $state(
+    !layout.compact && localStorage.getItem(RAIL_KEY) !== 'closed',
+  );
+  $effect(() => {
+    if (layout.compact) untrack(() => (railOpen = false));
+  });
+  const railBeside = $derived(railOpen && !layout.compact);
   let paletteOpen = $state(false);
   let paletteQuery = $state('');
   let paletteFilter = $state<SessionFilter>({});
@@ -129,7 +138,10 @@
     };
   });
 
-  $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
+  $effect(() => {
+    if (!layout.compact)
+      localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed');
+  });
 
   // The MCP store stays fresh even with Settings closed, so the gear button
   // can show the servers that need a sign-in; a reload mid-sign-in resumes.
@@ -1091,7 +1103,7 @@
 {:else}
   <div
     class="shell"
-    class:rail-closed={!railOpen}
+    class:rail-closed={!railBeside}
     class:right={prefs.sidebarRight}
   >
     <header class="topbar">
@@ -1214,9 +1226,24 @@
       </div>
     </header>
 
-    {#if railOpen}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
+    {#if railBeside}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
 
     <main onpointermovecapture={edge}>
+      {#if railOpen && layout.compact}
+        <button
+          class="scrim"
+          tabindex="-1"
+          aria-label="Hide sessions"
+          onclick={() => (railOpen = false)}
+        ></button>
+        <div class="drawer">
+          <Rail
+            bind:search
+            onnew={() => ((railOpen = false), (newOpen = true))}
+            onopen={() => (railOpen = false)}
+          />
+        </div>
+      {/if}
       {#if peek}
         <div
           class="peek"
@@ -1439,6 +1466,29 @@
     padding: 0;
     position: relative;
   }
+  /* On a touch screen the bar's buttons are sized for a finger, and the keys
+     beside them, which no on-screen keyboard has, go. */
+  @media (pointer: coarse) {
+    .shell {
+      grid-template-rows: 52px 1fr;
+    }
+    .icon {
+      width: 40px;
+      height: 40px;
+    }
+    .icon.rail-toggle {
+      padding: 0 12px;
+    }
+    .command {
+      height: 40px;
+    }
+  }
+  @media (hover: none) {
+    .command kbd,
+    .rail-toggle kbd {
+      display: none;
+    }
+  }
   .attention {
     position: absolute;
     top: 2px;
@@ -1512,5 +1562,66 @@
   .right .peek {
     right: 8px;
     left: auto;
+  }
+  /* The sessions over the canvas on a touch screen with little room: from
+     the edge, full height, and on a foldable held open across its fold,
+     as wide as the first screen so nothing sits on the hinge. */
+  .drawer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-peek);
+    display: flex;
+    width: min(320px, 85%);
+    box-shadow: var(--shadow-lg);
+    animation: slide-in 180ms ease-out;
+  }
+  .drawer > :global(aside) {
+    flex: 1;
+    min-width: 0;
+  }
+  .right .drawer {
+    right: 0;
+    left: auto;
+    animation-name: slide-in-right;
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-peek);
+    padding: 0;
+    background: color-mix(in oklab, var(--text) 18%, transparent);
+    border: 0;
+    animation: fade-in 180ms ease-out;
+  }
+  @media (horizontal-viewport-segments: 2) {
+    .drawer {
+      width: env(viewport-segment-width 0 0, 320px);
+    }
+    .right .drawer {
+      width: env(viewport-segment-width 1 0, 320px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .drawer,
+    .scrim {
+      animation: none;
+    }
+  }
+  @keyframes slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
   }
 </style>

@@ -30,6 +30,12 @@
   } = $props();
 
   const hints = canvasKeys.filter(({ where }) => where !== 'pane');
+  // What a finger does here, for a touch screen, where none of the keys are.
+  const touches = [
+    { does: 'pan', with: 'drag' },
+    { does: 'zoom', with: 'pinch' },
+    { does: 'note', with: 'double-tap' },
+  ];
 
   const nested = $derived(board.root.id !== canvas.id);
   const tiled = $derived(nested && !canvasOf(board.root, canvas.id));
@@ -44,7 +50,12 @@
   role="presentation"
 >
   {#if !nested}
-    <p class="hints" aria-hidden="true">
+    <p class="hints touch" aria-hidden="true">
+      {#each touches as touch (touch.does)}
+        <span class="hint"><kbd>{touch.with}</kbd> {touch.does}</span>
+      {/each}
+    </p>
+    <p class="hints keys" aria-hidden="true">
       {#each hints as { keys, does } (does)}
         <span class="hint">
           <kbd>
@@ -323,6 +334,17 @@
     pointer-events: none;
   }
   /* Centred rather than on a baseline: a key that is all drawing has none. */
+  .hints.touch {
+    display: none;
+  }
+  @media (hover: none) {
+    .hints.keys {
+      display: none;
+    }
+    .hints.touch {
+      display: flex;
+    }
+  }
   .hints .hint {
     display: flex;
     align-items: center;
