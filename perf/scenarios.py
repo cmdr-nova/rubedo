@@ -546,15 +546,24 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             elif name == "pool":
                 assert meter is not None or record
                 first = app.session(name="performance fixture")
+                releases = ReleaseLog(app.home / "daemon.log")
+                releases.start = releases.size()
                 turn(first, cell("print('cold')"), 1)
                 checkpoint("cold", 1)
                 if meter:
+                    if first not in checkpoints[-1]["kernels"]:
+                        if releases.released(first):
+                            raise KernelReleased(
+                                "first kernel released before cold checkpoint"
+                            )
+                        raise AssertionError(
+                            "first kernel missing at cold checkpoint without logged release"
+                        )
                     await_pool(
                         meter,
                         lambda held, _: first not in held,
                         "first kernel released",
                     )
-                releases = ReleaseLog(app.home / "daemon.log")
                 releases.start = releases.size()
                 turn(first, cell("print('wake')"), 2)
                 if meter:
