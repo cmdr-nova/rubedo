@@ -37,10 +37,25 @@ function forgetEarlierLayouts() {
 class Boards {
   #boards = new Map<string, Board>();
   entries = $state.raw<Entry[]>([]);
-  active = $state<string | null>(null);
+  #active = $state<string | null>(null);
   /** The tab whose name is being edited. */
   renaming = $state<string | null>(null);
   tabs = $derived(this.entries.filter((entry) => entry.open));
+  /**
+   * The board on screen. Leaving one parks its windows out of sight first,
+   * while they are still in the page: the board view showing them is destroyed
+   * a moment later, and a window carried out of the page inside its slot loses
+   * what it held (a chat its scroll, a frame its page) before `release` could
+   * park it. Every way a board changes is this one.
+   */
+  get active() {
+    return this.#active;
+  }
+  set active(id: string | null) {
+    const leaving = this.#active;
+    if (leaving && id !== leaving) hosts.shelter(leaving, false);
+    this.#active = id;
+  }
   closed = $derived(this.entries.filter((entry) => !entry.open));
   board = $derived(
     this.active ? (this.#boards.get(this.active) ?? null) : null,

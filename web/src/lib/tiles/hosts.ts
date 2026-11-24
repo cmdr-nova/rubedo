@@ -126,8 +126,13 @@ class Hosts {
    * Parks the windows of `board` before a layout change rebuilds their slots,
    * and puts each one whose slot stayed back once it is done. Only where moves
    * keep a window's state; elsewhere a park would cost what it saves.
+   *
+   * `back` false leaves them all parked: the board itself is leaving the page,
+   * and a window taken out of it with its slot loses its scroll — Chrome
+   * clamps a scroller that is no longer rendered — before `release` could park
+   * it. Only a park while the window is still in the page saves where it was.
    */
-  shelter(board: string) {
+  shelter(board: string, back = true) {
     if (!movable) return;
     const parked = [...this.#entries]
       .filter(
@@ -146,6 +151,7 @@ class Hosts {
       this.#hide(entry.host);
     });
     this.#settle();
+    if (!back) return;
     queueMicrotask(() => {
       for (const entry of parked) {
         if (!entry.slot?.isConnected || entry.host.parentElement === entry.slot)
