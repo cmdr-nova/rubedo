@@ -6,7 +6,7 @@ trap 'echo "inside.sh:$LINENO: \`$BASH_COMMAND\` failed with exit $?" >&2' ERR
 OTP_VERSION=29.1.1
 GLEAM_URL=https://github.com/gleam-lang/gleam/releases/download/v1.19.0/gleam-v1.19.0-x86_64-unknown-linux-musl.tar.gz
 REBAR3_URL=https://github.com/erlang/rebar3/releases/download/3.27.1/rebar3
-GO_URL=https://go.dev/dl/go1.26.8.linux-amd64.tar.gz
+GO_URL=https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
 NODE_URL=https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
 PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
 RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz

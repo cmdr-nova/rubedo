@@ -8,6 +8,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -23,79 +25,79 @@ func init() {
 	pickTwo := cdShotPicks(bytes, 2)
 	noProfile := daemon.TransferPreflight{Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
 		RunsThere: []daemon.RunsThere{{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first"}}}
-	registerShots("cd",
-		shotState{"checking", cdShot(func(q *cdQuestion) {})},
-		shotState{"available", cdShot(func(q *cdQuestion) { q.checked(ready, nil) })},
-		shotState{"available-no", cdShot(func(q *cdQuestion) {
+	tuishots.Register("cd",
+		tuishots.State{Name: "checking", View: cdShot(func(q *cdQuestion) {})},
+		tuishots.State{Name: "available", View: cdShot(func(q *cdQuestion) { q.checked(ready, nil) })},
+		tuishots.State{Name: "available-no", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
 		})},
-		shotState{"unavailable", cdShot(func(q *cdQuestion) { q.checked(refused, nil) })},
-		shotState{"unavailable-older", cdShot(func(q *cdQuestion) { q.checked(older, nil) })},
-		shotState{"unavailable-extension", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "unavailable", View: cdShot(func(q *cdQuestion) { q.checked(refused, nil) })},
+		tuishots.State{Name: "unavailable-older", View: cdShot(func(q *cdQuestion) { q.checked(older, nil) })},
+		tuishots.State{Name: "unavailable-extension", View: cdShot(func(q *cdQuestion) {
 			q.checked(daemon.TransferPreflight{Reason: "extension discord is built in here but failed to load, so it can't receive discord_bots", Code: daemon.TransferExtensionUnavailable, Host: "vassago", Sessions: []string{"a"}}, nil)
 		})},
-		shotState{"pick-one", cdShot(func(q *cdQuestion) { q.checked(pickOne, nil) })},
-		shotState{"pick-one-second", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "pick-one", View: cdShot(func(q *cdQuestion) { q.checked(pickOne, nil) })},
+		tuishots.State{Name: "pick-one-second", View: cdShot(func(q *cdQuestion) {
 			q.checked(pickOne, nil)
 			q.key(keyDown)
 			q.key(keyDown)
 			q.key(keyEnter)
 		})},
-		shotState{"pick-two", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "pick-two", View: cdShot(func(q *cdQuestion) {
 			q.checked(pickTwo, nil)
 			q.key(keyUp)
 			q.key(keyUp)
 		})},
-		shotState{"pick-none-available", cdShot(func(q *cdQuestion) { q.checked(noProfile, nil) })},
-		shotState{"unreachable", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "pick-none-available", View: cdShot(func(q *cdQuestion) { q.checked(noProfile, nil) })},
+		tuishots.State{Name: "unreachable", View: cdShot(func(q *cdQuestion) {
 			q.checked(daemon.TransferPreflight{}, errors.New("could not check vassago: ssh: connect to host vassago port 22: Operation timed out"))
 		})},
-		shotState{"moving", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "moving", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase, q.move = cdMoving, daemon.Move{State: "copying", BytesDone: 20_100_000, BytesTotal: bytes}
 		})},
-		shotState{"attaching", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "attaching", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase = cdAttaching
 		})},
-		shotState{"failed", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "failed", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase, q.failure = cdFailed, "vassago refused the copy: 507 transfer_space, needs 1.1 GiB, has 400 MiB"
 		})},
-		shotState{"failed-older", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "failed-older", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase, q.failure = cdFailed, lacks
 			q.move = daemon.Move{State: "failed", Target: cdShotTarget, ErrorCode: daemon.TransferTargetOlder, Error: lacks}
 		})},
-		shotState{"failed-unsupported", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "failed-unsupported", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			missing := "this daemon has no extension discord to receive discord_bots"
 			q.phase, q.failure = cdFailed, missing
 			q.move = daemon.Move{State: "failed", Target: cdShotTarget, ErrorCode: daemon.TransferUnsupported, Error: missing}
 		})},
-		shotState{"hidden-progress", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "hidden-progress", View: cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase, q.hidden, q.move = cdMoving, true, daemon.Move{State: "copying", BytesDone: 20_100_000, BytesTotal: bytes}
 		})},
-		shotState{"moved-banner", movedChatShot("", false)},
-		shotState{"moved-attaching", movedChatShot("opening it on vassago…", false)},
-		shotState{"moved-attach-failed", movedChatShot("could not open it on vassago (albedo home /home/ana/.albedo): the daemon on vassago did not answer: connection refused", true)},
-		shotState{"moved-in-list", movedListShot},
-		shotState{"checklist", cdShot(func(q *cdQuestion) { checklistShot(q, cdShotBindings()) })},
-		shotState{"checklist-later", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "moved-banner", View: movedChatShot("", false)},
+		tuishots.State{Name: "moved-attaching", View: movedChatShot("opening it on vassago…", false)},
+		tuishots.State{Name: "moved-attach-failed", View: movedChatShot("could not open it on vassago (albedo home /home/ana/.albedo): the daemon on vassago did not answer: connection refused", true)},
+		tuishots.State{Name: "moved-in-list", View: movedListShot},
+		tuishots.State{Name: "checklist", View: cdShot(func(q *cdQuestion) { checklistShot(q, cdShotBindings()) })},
+		tuishots.State{Name: "checklist-later", View: cdShot(func(q *cdQuestion) {
 			checklistShot(q, cdShotBindings())
 			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
 		})},
-		shotState{"checklist-empty", cdShot(func(q *cdQuestion) { checklistShot(q, nil) })},
-		shotState{"checklist-reading", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "checklist-empty", View: cdShot(func(q *cdQuestion) { checklistShot(q, nil) })},
+		tuishots.State{Name: "checklist-reading", View: cdShot(func(q *cdQuestion) {
 			q.transferID, q.phase, q.listed = "t", cdMoving, true
 		})},
-		shotState{"finishing", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "finishing", View: cdShot(func(q *cdQuestion) {
 			checklistShot(q, cdShotBindings())
 			q.phase = cdFinishing
 		})},
-		shotState{"finish-partial", cdShot(func(q *cdQuestion) {
+		tuishots.State{Name: "finish-partial", View: cdShot(func(q *cdQuestion) {
 			bindings := cdShotBindings()
 			for i, status := range []string{"disarmed", "disarmed", "failed", "pending"} {
 				bindings[i].Status = status
@@ -104,9 +106,9 @@ func init() {
 			checklistShot(q, bindings)
 			q.move.Error = "1 of 4 could not be disarmed; the move waits in its checklist"
 		})},
-		shotState{"pending-banner", pendingChatShot},
-		shotState{"pending-in-list", pendingListShot(1)},
-		shotState{"pending-in-list-unselected", pendingListShot(0)},
+		tuishots.State{Name: "pending-banner", View: pendingChatShot},
+		tuishots.State{Name: "pending-in-list", View: pendingListShot(1)},
+		tuishots.State{Name: "pending-in-list-unselected", View: pendingListShot(0)},
 	)
 }
 
@@ -149,15 +151,15 @@ func cdShotSession() daemon.Session {
 func cdShot(setup func(*cdQuestion)) func(width, height int) string {
 	return func(width, height int) string {
 		session := cdShotSession()
-		app := NewAppModel(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+		app := NewWorkspace(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 		defer app.Chat.Close()
-		app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		app.Client.Update(tea.WindowSizeMsg{Width: width, Height: height})
 		// A live chat has had its first status by the time anyone types /cd.
 		app.Chat.Status.Idle = true
 		app.cd = newCDQuestion(session.ID, cdShotTarget, nil)
 		setup(app.cd)
 		app.syncMoveStatus()
-		return app.View().Content
+		return app.Client.View().Content
 	}
 }
 
@@ -181,10 +183,10 @@ func movedListShot(width, height int) string {
 	moved := cdShotSession()
 	moved.Moved = &daemon.SessionMoved{Host: "vassago", Workspace: cdShotTarget, TransferID: "t", At: time.Now()}
 	other := daemon.Session{ID: "b", Title: "nix shim carry fix", Workspace: shotHere, Model: "claude-opus-5-5"}
-	app := NewAppModel(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{moved, other}}, nil, shotHere, false, nil)
-	app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	app := NewWorkspace(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{moved, other}}, nil, shotHere, false, nil)
+	app.Client.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	app.SessionPicker.Init()
-	return app.View().Content
+	return app.Client.View().Content
 }
 
 func pendingChatShot(width, height int) string {
@@ -208,12 +210,12 @@ func pendingListShot(down int) func(width, height int) string {
 		pending.MovePending = &daemon.SessionMovePending{TransferID: "t", Host: "vassago"}
 		moved := daemon.Session{ID: "c", Title: "bonsai cache tuning", Workspace: shotHere, Model: "claude-opus-5-5"}
 		moved.Moved = &daemon.SessionMoved{Host: "vassago", Workspace: cdShotTarget, TransferID: "u", At: time.Now()}
-		app := NewAppModel(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{other, pending, moved}}, nil, shotHere, false, nil)
-		app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		app := NewWorkspace(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Sessions: []daemon.Session{other, pending, moved}}, nil, shotHere, false, nil)
+		app.Client.Update(tea.WindowSizeMsg{Width: width, Height: height})
 		app.SessionPicker.Init()
 		for range down {
-			app.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+			app.Client.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		}
-		return app.View().Content
+		return app.Client.View().Content
 	}
 }

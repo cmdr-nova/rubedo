@@ -23,6 +23,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 )
@@ -262,7 +263,7 @@ func utf8Start(c byte) bool { return c&0xc0 != 0x80 }
 // hydrates it from the daemon's stream events. Nothing is fetched: every
 // command the model returns is dropped, so no benchmark touches a network or a
 // daemon, and no clock is awaited.
-func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags) *AppModel {
+func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags) *Workspace {
 	tb.Helper()
 	app := perfAppWith(tb, fixture, width, height, flags, fixture.Stream)
 	tb.Cleanup(app.Chat.Close)
@@ -271,12 +272,12 @@ func perfApp(tb testing.TB, fixture perfFixture, width, height int, flags Displa
 
 // perfAppWith opens the session and hydrates it from events, which is what the
 // stream does when it delivers a page.
-func perfAppWith(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags, events []daemon.StreamEvent) *AppModel {
+func perfAppWith(tb testing.TB, fixture perfFixture, width, height int, flags DisplayFlags, events []daemon.StreamEvent) *Workspace {
 	tb.Helper()
 	session := fixture.Session
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
-	app := NewAppModel(conn, Bootstrap{Settings: daemon.Settings{Profiles: config.Profiles{}}}, &session, session.Workspace, false, nil)
-	app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	app := NewWorkspace(conn, Bootstrap{Settings: daemon.Settings{Profiles: config.Profiles{}}}, &session, session.Workspace, false, nil)
+	app.Client.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	app.Chat.Flags = flags
 	perfFeed(app, append([]daemon.StreamEvent{perfReset(fixture)}, events...))
 	return app
@@ -290,10 +291,10 @@ func perfReset(fixture perfFixture) daemon.StreamEvent {
 }
 
 // perfFeed delivers events through the app's Update, which is where a real
-// client's do: AppModel.handleChatLifecycle forwards them to ChatModel.Update.
-func perfFeed(app *AppModel, events []daemon.StreamEvent) {
+// client's do: Workspace.handleChatLifecycle forwards them to ChatModel.Update.
+func perfFeed(app *Workspace, events []daemon.StreamEvent) {
 	for _, event := range events {
-		app.Update(ChatStreamEventMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation, Event: event})
+		app.Client.Update(ChatStreamEventMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation, Event: event})
 	}
 }
 
@@ -395,7 +396,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		fixture.Session.Glances = nil
 		app := perfApp(b, fixture, width, height, DisplayFlags{})
 		terminal := newPerfTerminal(width, height)
-		content := app.View().Content
+		content := app.Client.View().Content
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -414,7 +415,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		b.ResetTimer()
 		var size int
 		for range b.N {
-			size = len(app.View().Content)
+			size = len(app.Client.View().Content)
 		}
 		b.ReportMetric(float64(size), "frame-B")
 	})
@@ -428,7 +429,7 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 			b.Fatalf("%dx%d leaves no room for the sidebar", width, height)
 		}
 		terminal := newPerfTerminal(width, height)
-		content := app.View().Content
+		content := app.Client.View().Content
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -447,8 +448,8 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			app.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
-			terminal.flush(app.View().Content)
+			app.Client.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
+			terminal.flush(app.Client.View().Content)
 		}
 		b.ReportMetric(float64(terminal.bytes())/float64(b.N), "wire-B/frame")
 	})
@@ -463,8 +464,8 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		b.ResetTimer()
 		var size int
 		for range b.N {
-			app.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
-			size = len(app.View().Content)
+			app.Client.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
+			size = len(app.Client.View().Content)
 		}
 		b.ReportMetric(float64(size), "frame-B")
 	})
@@ -478,8 +479,8 @@ func benchmarkFrameModes(b *testing.B, width, height int) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			app.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
-			terminal.flush(app.View().Content)
+			app.Client.Update(ChatProgressTickMsg{SessionID: app.Chat.SessionID, Generation: app.Chat.Generation})
+			terminal.flush(app.Client.View().Content)
 		}
 		b.ReportMetric(float64(terminal.bytes())/float64(b.N), "wire-B/frame")
 	})
@@ -528,13 +529,13 @@ func BenchmarkStreamReply(b *testing.B) {
 
 // benchmarkStreamOnce starts a turn, streams the reply and settles it, and
 // returns how many times the growing reply was rendered.
-func benchmarkStreamOnce(app *AppModel, fixture perfFixture, terminal *perfTerminal, deltas []string, reply string) int {
+func benchmarkStreamOnce(app *Workspace, fixture perfFixture, terminal *perfTerminal, deltas []string, reply string) int {
 	session := app.Chat.SessionID
 	generation := app.Chat.Generation
 	// Every reply starts from the same transcript, the way a reconnect's reset
 	// leaves one, so iterations do not measure each other's history.
-	app.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: perfReset(fixture)})
-	app.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
+	app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: perfReset(fixture)})
+	app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
 		Type: daemon.EventUser, EntryID: "stream-user", Position: 1, Text: "hi", Source: "chat", Replayed: true,
 	}})
 	messageID := "stream-reply"
@@ -544,14 +545,14 @@ func benchmarkStreamOnce(app *AppModel, fixture perfFixture, terminal *perfTermi
 	const rate = 320 // bytes per second
 	var clock, next time.Duration
 	for _, delta := range deltas {
-		app.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
+		app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
 			Type: daemon.EventText, MessageID: messageID, Text: delta,
 		}})
 		if app.Chat.liveDue {
 			if clock >= next {
 				// The interval has passed; this is the tick's draw.
 				app.Chat.liveDrawn = time.Time{}
-				app.Update(ChatLiveDrawMsg{SessionID: session, Generation: generation})
+				app.Client.Update(ChatLiveDrawMsg{SessionID: session, Generation: generation})
 				next, draws = clock+app.Chat.liveInterval, draws+1
 			}
 		} else {
@@ -559,17 +560,17 @@ func benchmarkStreamOnce(app *AppModel, fixture perfFixture, terminal *perfTermi
 		}
 		clock += time.Duration(len(delta)) * time.Second / rate
 	}
-	terminal.flush(app.View().Content)
+	terminal.flush(app.Client.View().Content)
 	// The turn's canonical reply arrives, and the commit retires the live text it
 	// replaces: the message identity is the live stream's.
 	at := int64(len(deltas) + 1)
-	app.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
+	app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
 		Type: daemon.EventMessage, EntryID: messageID, MessageID: messageID, Position: at, Text: reply,
 	}})
-	app.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
+	app.Client.Update(ChatStreamEventMsg{SessionID: session, Generation: generation, Event: daemon.StreamEvent{
 		Type: daemon.EventCommitted, Seq: at, ReplacesLiveIDs: []string{messageID},
 	}})
-	terminal.flush(app.View().Content)
+	terminal.flush(app.Client.View().Content)
 	return draws
 }
 
@@ -628,7 +629,7 @@ func BenchmarkHydrate(b *testing.B) {
 			if actualRows != rows {
 				b.Skipf("fixture has %d of %d requested rows", actualRows, rows)
 			}
-			build := func() *AppModel { return perfAppWith(b, fixture, 200, 50, DisplayFlags{}, events) }
+			build := func() *Workspace { return perfAppWith(b, fixture, 200, 50, DisplayFlags{}, events) }
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
@@ -687,7 +688,7 @@ func isRowEvent(event daemon.StreamEvent) bool {
 }
 
 // perfRetained measures the heap a build keeps once the garbage is collected.
-func perfRetained(build func() *AppModel) int64 {
+func perfRetained(build func() *Workspace) int64 {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -716,13 +717,13 @@ func BenchmarkScroll(b *testing.B) {
 	for range b.N {
 		up, down := 0, 0
 		for app.Chat.scrollOffset > 0 && up < 5000 {
-			app.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
-			terminal.flush(app.View().Content)
+			app.Client.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+			terminal.flush(app.Client.View().Content)
 			up++
 		}
 		for !app.Chat.Follow && down < 5000 {
-			app.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
-			terminal.flush(app.View().Content)
+			app.Client.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+			terminal.flush(app.Client.View().Content)
 			down++
 		}
 		steps += up + down
@@ -792,8 +793,8 @@ func BenchmarkIdleTick(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			app.Update(ChatProgressTickMsg{SessionID: session, Generation: generation})
-			terminal.flush(app.View().Content)
+			app.Client.Update(ChatProgressTickMsg{SessionID: session, Generation: generation})
+			terminal.flush(app.Client.View().Content)
 		}
 		b.StopTimer()
 	})
@@ -809,8 +810,8 @@ func BenchmarkIdleTick(b *testing.B) {
 		for range b.N {
 			status := app.Chat.Status
 			glances := app.Chat.Glances
-			app.Update(ChatStatusMsg{SessionID: session, Generation: generation, Revision: app.Chat.statusRevision, Status: &status, Glances: glances})
-			terminal.flush(app.View().Content)
+			app.Client.Update(ChatStatusMsg{SessionID: session, Generation: generation, Revision: app.Chat.statusRevision, Status: &status, Glances: glances})
+			terminal.flush(app.Client.View().Content)
 		}
 		b.StopTimer()
 	})

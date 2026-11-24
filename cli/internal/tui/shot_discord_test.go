@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -79,63 +81,63 @@ func init() {
 		}
 		return all
 	}
-	registerShots("discord",
-		shotState{"list", discordShot(nil)},
-		shotState{"cursor-failed", discordShot(nil, down)},
-		shotState{"filtering", discordShot(nil, typed("garden")...)},
-		shotState{"no-match", discordShot(nil, typed("zzz")...)},
-		shotState{"confirm-delete", discordShot(nil, ctrl('d'))},
-		shotState{"copied-invite", discordShot(nil, ctrl('l'))},
-		shotState{"loading", func(w, h int) string {
+	tuishots.Register("discord",
+		tuishots.State{Name: "list", View: discordShot(nil)},
+		tuishots.State{Name: "cursor-failed", View: discordShot(nil, down)},
+		tuishots.State{Name: "filtering", View: discordShot(nil, typed("garden")...)},
+		tuishots.State{Name: "no-match", View: discordShot(nil, typed("zzz")...)},
+		tuishots.State{Name: "confirm-delete", View: discordShot(nil, ctrl('d'))},
+		tuishots.State{Name: "copied-invite", View: discordShot(nil, ctrl('l'))},
+		tuishots.State{Name: "loading", View: func(w, h int) string {
 			m := NewDiscordPageModel(nil, "v")
 			m.SetSize(w, h)
 			return m.View()
 		}},
-		shotState{"empty", func(w, h int) string {
+		tuishots.State{Name: "empty", View: func(w, h int) string {
 			m := discordModel(w, h, nil)
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions})
 			return m.View()
 		}},
-		shotState{"extension-off", func(w, h int) string {
+		tuishots.State{Name: "extension-off", View: func(w, h int) string {
 			m := NewDiscordPageModel(nil, "v")
 			m.SetSize(w, h)
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation})
 			return m.View()
 		}},
-		shotState{"load-failed", func(w, h int) string {
+		tuishots.State{Name: "load-failed", View: func(w, h int) string {
 			m := NewDiscordPageModel(nil, "v")
 			m.SetSize(w, h)
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
 			return m.View()
 		}},
-		shotState{"form-add", discordShot(nil, ctrl('o'))},
-		shotState{"form-add-session", discordShot(nil, ctrl('o'), tab)},
-		shotState{"form-add-owner", discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("albedo"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab})...)},
-		shotState{"form-invalid", discordShot(nil, ctrl('o'), ctrl('s'))},
-		shotState{"form-session-scrolled", discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{right}, 7))...)},
-		shotState{"form-saving", discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("lab"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab}, typed("80351110224678912"), []tea.Msg{ctrl('s')})...)},
-		shotState{"form-edit", discordShot(nil, ctrl('e'))},
-		shotState{"channels", discordOpenShot(nil)},
-		shotState{"channels-cycled", discordOpenShot(nil, down, down, down, space)},
-		shotState{"channels-filter", discordOpenShot(nil, typed("albe")...)},
-		shotState{"channels-no-servers", func(w, h int) string {
+		tuishots.State{Name: "form-add", View: discordShot(nil, ctrl('o'))},
+		tuishots.State{Name: "form-add-session", View: discordShot(nil, ctrl('o'), tab)},
+		tuishots.State{Name: "form-add-owner", View: discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("albedo"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab})...)},
+		tuishots.State{Name: "form-invalid", View: discordShot(nil, ctrl('o'), ctrl('s'))},
+		tuishots.State{Name: "form-session-scrolled", View: discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{right}, 7))...)},
+		tuishots.State{Name: "form-saving", View: discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("lab"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab}, typed("80351110224678912"), []tea.Msg{ctrl('s')})...)},
+		tuishots.State{Name: "form-edit", View: discordShot(nil, ctrl('e'))},
+		tuishots.State{Name: "channels", View: discordOpenShot(nil)},
+		tuishots.State{Name: "channels-cycled", View: discordOpenShot(nil, down, down, down, space)},
+		tuishots.State{Name: "channels-filter", View: discordOpenShot(nil, typed("albe")...)},
+		tuishots.State{Name: "channels-no-servers", View: func(w, h int) string {
 			m := discordModel(w, h, nil)
 			m, _ = m.Update(enter)
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions, Bots: galleryBots, Guilds: []daemon.DiscordGuild{}, DMs: &daemon.DiscordDMs{Owner: galleryDMs.Owner}})
 			return m.View()
 		}},
-		shotState{"channels-offline", func(w, h int) string {
+		tuishots.State{Name: "channels-offline", View: func(w, h int) string {
 			m := discordModel(w, h, nil)
 			m, _ = m.Update(down)
 			m, _ = m.Update(enter)
 			m, _ = m.Update(discordLoadedMsg{Gen: m.Generation, Mounted: true, Sessions: discordSessions, Bots: galleryBots, DMs: &daemon.DiscordDMs{Owner: galleryDMs.Owner}, GuildsErr: errors.New("bot_offline")})
 			return m.View()
 		}},
-		shotState{"dms", discordOpenShot(nil, tab)},
-		shotState{"dms-request", discordOpenShot(nil, tab, down, down)},
-		shotState{"dms-confirm-remove", discordOpenShot(nil, tab, down, ctrl('d'))},
-		shotState{"dms-add", discordOpenShot(nil, tab, ctrl('o'))},
-		shotState{"save-failed", func(w, h int) string {
+		tuishots.State{Name: "dms", View: discordOpenShot(nil, tab)},
+		tuishots.State{Name: "dms-request", View: discordOpenShot(nil, tab, down, down)},
+		tuishots.State{Name: "dms-confirm-remove", View: discordOpenShot(nil, tab, down, ctrl('d'))},
+		tuishots.State{Name: "dms-add", View: discordOpenShot(nil, tab, ctrl('o'))},
+		tuishots.State{Name: "save-failed", View: func(w, h int) string {
 			m := discordOpenModel(w, h)
 			m, _ = m.Update(space)
 			m, _ = m.Update(discordSavedMsg{Gen: m.Generation, Err: errors.New("daemon refused the change: bot not found")})

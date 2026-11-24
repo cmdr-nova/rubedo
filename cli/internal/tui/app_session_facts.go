@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *AppModel) session(id string) (daemon.Session, bool) {
+func (m *Workspace) session(id string) (daemon.Session, bool) {
 	if m.ActiveSession != nil && m.ActiveSession.ID == id {
 		return *m.ActiveSession, true
 	}
@@ -19,7 +19,7 @@ func (m *AppModel) session(id string) (daemon.Session, bool) {
 	return daemon.Session{}, false
 }
 
-func (m *AppModel) updateSession(session daemon.Session) {
+func (m *Workspace) updateSession(session daemon.Session) {
 	if i := slices.IndexFunc(m.Sessions, func(s daemon.Session) bool { return s.ID == session.ID }); i >= 0 {
 		m.Sessions[i] = session
 	}
@@ -30,7 +30,7 @@ func (m *AppModel) updateSession(session daemon.Session) {
 	m.updateSessionPickerItems()
 }
 
-func (m *AppModel) applySessionList(sessions []daemon.Session) {
+func (m *Workspace) applySessionList(sessions []daemon.Session) {
 	// The reply is the client's listing: the sessions screen shares it rather
 	// than keeping a copy of it.
 	m.Sessions = sessions
@@ -51,9 +51,9 @@ func (m *AppModel) applySessionList(sessions []daemon.Session) {
 
 // sessionFactsMsg is the session representation a refresh read.
 type sessionFactsMsg struct {
-	SessionID string
 	Session   daemon.Session
 	Err       error
+	SessionID string
 	Gen       int
 }
 
@@ -62,7 +62,7 @@ type sessionFactsMsg struct {
 // can save its configuration, and a child spawns or closes beside it, so a copy
 // observed before any of them is refused when it is used. One read in flight at
 // a time answers all of them, and one that arrives meanwhile is read once more.
-func (m *AppModel) refreshSessionFactsCmd() tea.Cmd {
+func (m *Workspace) refreshSessionFactsCmd() tea.Cmd {
 	if m.Conn == nil || m.ActiveSession == nil {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (m *AppModel) refreshSessionFactsCmd() tea.Cmd {
 
 // applySessionFacts takes what the daemon reported for the active session: the
 // validators its next change has to match, and the values it shows.
-func (m *AppModel) applySessionFacts(msg sessionFactsMsg) {
+func (m *Workspace) applySessionFacts(msg sessionFactsMsg) {
 	if msg.Err != nil || m.ActiveSession == nil || m.ActiveSession.ID != msg.SessionID {
 		return
 	}
@@ -111,7 +111,7 @@ func (m *AppModel) applySessionFacts(msg sessionFactsMsg) {
 // based on. The copy on screen is no longer the daemon's, so the same change
 // would keep being refused until the session was closed and opened again, or
 // the client restarted.
-func (m *AppModel) refusedConfigurationCmd(err error) tea.Cmd {
+func (m *Workspace) refusedConfigurationCmd(err error) tea.Cmd {
 	// A model change saves the provider default it switches to as well.
 	if apiErr, known := errors.AsType[*daemon.APIError](err); known && apiErr.Code == "settings_changed" {
 		return m.refreshSettingsCmd()
@@ -131,7 +131,7 @@ func windowTokens(value *int64) int64 {
 }
 
 // sessionCondition is the observed state a workspace move is conditional on.
-func (m *AppModel) sessionCondition() daemon.SessionCondition {
+func (m *Workspace) sessionCondition() daemon.SessionCondition {
 	if m.ActiveSession == nil {
 		return daemon.SessionCondition{}
 	}

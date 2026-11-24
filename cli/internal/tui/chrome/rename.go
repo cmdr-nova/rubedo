@@ -1,4 +1,4 @@
-package tui
+package chrome
 
 import (
 	"strings"
@@ -13,18 +13,18 @@ import (
 // the title back to the daemon, which takes it from the latest message.
 type SessionRenameMsg struct{ ID, Name, ETag string }
 
-// sessionRenamedMsg is the daemon's answer to a SessionRenameMsg: the
+// SessionRenamedMsg is the daemon's answer to a SessionRenameMsg: the
 // session as it is now listed.
-type sessionRenamedMsg struct {
+type SessionRenamedMsg struct {
 	Err           error
 	Configuration daemon.SessionConfiguration
 	SessionRenameMsg
 }
 
-// renameField edits one session's name in place. While it is open its owner
+// RenameField edits one session's name in place. While it is open its owner
 // hands it every key, so typing never reaches search or navigation.
-type renameField struct {
-	id, was, etag string
+type RenameField struct {
+	ID, was, ETag string
 	input         textinput.Model
 	// selected holds until the first key: typing replaces the opening
 	// draft, which a message title can fill to the limit; other keys edit it.
@@ -34,9 +34,9 @@ type renameField struct {
 // renameLimit matches the daemon, which keeps 80 characters of a name.
 const renameLimit = 80
 
-// open starts a draft of current, prompting with placeholder once emptied.
-func (f *renameField) open(id, current, placeholder string) {
-	in := newField()
+// Open starts a draft of current, prompting with placeholder once emptied.
+func (f *RenameField) Open(id, current, placeholder string) {
+	in := NewField()
 	in.CharLimit = renameLimit
 	in.Placeholder = placeholder
 	st := in.Styles()
@@ -46,25 +46,25 @@ func (f *renameField) open(id, current, placeholder string) {
 	in.SetValue(current)
 	in.CursorEnd()
 	in.Focus()
-	f.id, f.was, f.input, f.selected = id, current, in, current != ""
+	f.ID, f.was, f.input, f.selected = id, current, in, current != ""
 }
 
-func (f renameField) active() bool { return f.id != "" }
+func (f RenameField) Active() bool { return f.ID != "" }
 
-// key edits the draft. Enter saves a changed name and esc drops it; both
+// Key edits the draft. Enter saves a changed name and esc drops it; both
 // close the field.
-func (f *renameField) key(msg tea.KeyPressMsg) tea.Cmd {
+func (f *RenameField) Key(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "ctrl+c":
-		f.id = ""
+		f.ID = ""
 		return nil
 	case "enter":
-		id, name := f.id, strings.TrimSpace(f.input.Value())
-		f.id = ""
+		id, name := f.ID, strings.TrimSpace(f.input.Value())
+		f.ID = ""
 		if name == strings.TrimSpace(f.was) {
 			return nil
 		}
-		return func() tea.Msg { return SessionRenameMsg{ID: id, Name: name, ETag: f.etag} }
+		return func() tea.Msg { return SessionRenameMsg{ID: id, Name: name, ETag: f.ETag} }
 	}
 	if f.selected && msg.Text != "" {
 		f.input.SetValue("")
@@ -75,18 +75,18 @@ func (f *renameField) key(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// view is the draft in exactly width cells.
-func (f renameField) view(width int) string {
+// View is the draft in exactly width cells.
+func (f RenameField) View(width int) string {
 	f.input.SetWidth(max(1, width-1))
 	if f.selected {
 		st := f.input.Styles()
 		st.Focused.Text = DefaultStyles.Cursor
 		f.input.SetStyles(st)
 	}
-	return svFit(f.input.View(), width)
+	return Fit(f.input.View(), width)
 }
 
-// renameHints stand in for a screen's key hints while a name is being edited.
-func renameHints(blank string) string {
-	return keyHints(hint{"enter", "save"}, hint{"esc", "cancel"}, hint{"", "empty " + blank})
+// RenameHints stand in for a screen's key hints while a name is being edited.
+func RenameHints(blank string) string {
+	return KeyHints(Hint{"enter", "save"}, Hint{"esc", "cancel"}, Hint{"", "empty " + blank})
 }

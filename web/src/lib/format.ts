@@ -306,7 +306,7 @@ function matchWord(
 }
 
 /**
- * Ranks a row's fields against the search words (mirroring `cli/internal/tui/model_search.go`):
+ * Ranks a row's fields against the search words (mirroring `cli/internal/pickersearch/search.go`):
  * every word must match at least one field; hits are original UTF-16 offsets in fields[0].
  */
 export function matchFields(

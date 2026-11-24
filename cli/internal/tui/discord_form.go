@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -118,13 +120,13 @@ func (f *discordForm) view(width int) []string {
 		title = "edit " + f.Editing.Name
 	}
 	f.fit(width - 17)
-	rows := []string{DefaultStyles.Bold.Render(title)}
+	rows := []string{chrome.DefaultStyles.Bold.Render(title)}
 	indent := strings.Repeat(" ", 16)
 	for i, key := range discordFields {
 		value := f.Inputs[key].View()
 		switch {
 		case key == discordFieldSession && f.Editing != nil:
-			value = DefaultStyles.Faint.Render(f.label())
+			value = chrome.DefaultStyles.Faint.Render(f.label())
 		case key == discordFieldSession && i != f.Focus:
 			value = f.label()
 		}
@@ -136,7 +138,7 @@ func (f *discordForm) view(width int) []string {
 			rows = append(rows, f.rows(f.Inputs[discordFieldSession].Value(), indent, width)...)
 		}
 		for _, line := range svWrap(f.help(), max(1, width-len(indent)), 3) {
-			rows = append(rows, indent+DefaultStyles.Faint.Render(line))
+			rows = append(rows, indent+chrome.DefaultStyles.Faint.Render(line))
 		}
 	}
 	return rows
@@ -160,13 +162,13 @@ func (f *discordForm) help() string {
 
 // footer offers the keys every form shares, and ←→ on the session picker.
 func (f *discordForm) footer(width int) string {
-	var own []hint
+	var own []chrome.Hint
 	if f.current() == discordFieldSession && f.Editing == nil {
-		own = []hint{{"←→", "choose"}}
+		own = []chrome.Hint{{Key: "←→", Does: "choose"}}
 	}
-	keys := append(own, hint{"ctrl+s", "save"})
-	keys = append(keys, hint{"enter", "next"}, hint{"tab/↑↓", "move"}, hint{"esc", "cancel"})
-	return footerLine(width, keys, "", false)
+	keys := append(own, chrome.Hint{Key: "ctrl+s", Does: "save"})
+	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	return chrome.FooterLine(width, keys, "", false)
 }
 
 // discordPersonForm lets one more person DM the bot: their user ID, and a
@@ -209,20 +211,20 @@ func (f *discordPersonForm) person() (id, name string, err error) {
 
 func (f *discordPersonForm) view(width int) []string {
 	f.fit(width - 17)
-	rows := []string{DefaultStyles.Bold.Render("let someone DM this bot")}
+	rows := []string{chrome.DefaultStyles.Bold.Render("let someone DM this bot")}
 	for i, key := range personFields {
 		rows = append(rows, formRow(i == f.Focus, discordFieldLabels[key], 14, f.Inputs[key].View(), width))
 	}
 	note := "Turn on Developer Mode in Discord (Settings → Advanced), right-click them → Copy User ID."
 	rows = append(rows, "")
 	for _, line := range svWrap(note, max(1, width-2), 3) {
-		rows = append(rows, "  "+DefaultStyles.Faint.Render(line))
+		rows = append(rows, "  "+chrome.DefaultStyles.Faint.Render(line))
 	}
 	return rows
 }
 
 func (f *discordPersonForm) footer(width int) string {
-	return footerLine(width, []hint{{"ctrl+s", "allow"}, {"enter", "next"}, {"tab/↑↓", "move"}, {"esc", "cancel"}}, "", false)
+	return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+s", Does: "allow"}, {Key: "enter", Does: "next"}, {Key: "tab/↑↓", Does: "move"}, {Key: "esc", Does: "cancel"}}, "", false)
 }
 
 func validDiscordName(name string) bool {

@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"albedo/cli/internal/terminalui"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/pickersearch"
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -40,8 +44,9 @@ type listShown struct {
 // or type belong to it; keys that act on a row belong to the screen, which
 // asks for them first. Actions are therefore never bare letters.
 type listView struct {
-	rows  []listEntry
-	shown []listShown
+	layout *listLayout
+	rows   []listEntry
+	shown  []listShown
 	// Empty is said when there are no rows at all.
 	Empty      string
 	groupTitle func(group string, width int) string
@@ -54,10 +59,10 @@ type listView struct {
 
 // newFilter is a focused search field.
 func newFilter(placeholder string) textinput.Model {
-	input := newField()
+	input := chrome.NewField()
 	input.Placeholder = placeholder
 	st := input.Styles()
-	st.Focused.Placeholder, st.Blurred.Placeholder = DefaultStyles.Faint, DefaultStyles.Faint
+	st.Focused.Placeholder, st.Blurred.Placeholder = chrome.DefaultStyles.Faint, chrome.DefaultStyles.Faint
 	input.SetStyles(st)
 	input.Focus()
 	return input
@@ -87,10 +92,10 @@ func (l *listView) setRows(rows []listEntry) {
 // section, sections within their group by their best row, and groups by
 // their best section; an empty filter keeps the order the rows came in.
 func (l *listView) refilter(keep string) {
-	words := searchWords(l.input.Value())
+	words := pickersearch.Words(l.input.Value())
 	type scored struct {
 		shown listShown
-		rank  matchRank
+		rank  pickersearch.Rank
 	}
 	type bucket struct{ group, section string }
 	var order []bucket
@@ -107,7 +112,7 @@ func (l *listView) refilter(keep string) {
 		if r.hidden && len(words) == 0 {
 			continue
 		}
-		rank, hits, ok := matchFields(words, append([]string{r.name, r.desc}, r.search...)...)
+		rank, hits, ok := pickersearch.Match(words, append([]string{r.name, r.desc}, r.search...)...)
 		if !ok {
 			continue
 		}
@@ -119,9 +124,9 @@ func (l *listView) refilter(keep string) {
 	}
 	if len(words) > 0 {
 		for _, g := range buckets {
-			slices.SortStableFunc(g, func(a, b scored) int { return b.rank.compare(a.rank) })
+			slices.SortStableFunc(g, func(a, b scored) int { return b.rank.Compare(a.rank) })
 		}
-		slices.SortStableFunc(order, func(a, b bucket) int { return buckets[b][0].rank.compare(buckets[a][0].rank) })
+		slices.SortStableFunc(order, func(a, b bucket) int { return buckets[b][0].rank.Compare(buckets[a][0].rank) })
 	}
 	// A group stands where its best section stands, its other sections after.
 	var groups []string
@@ -151,6 +156,7 @@ func (l *listView) refilter(keep string) {
 			}
 		}
 	}
+	l.layout = &listLayout{}
 	l.Cursor = max(0, slices.IndexFunc(l.shown, func(s listShown) bool { return l.rows[s.row].key == keep }))
 	if keep == "" && len(words) > 0 && len(l.shown) > 1 && l.rows[l.shown[0].row].heading {
 		l.Cursor = 1
@@ -187,14 +193,14 @@ func (l *listView) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (l listView) filterLine() string { return promptLead() + l.input.View() }
+func (l listView) filterLine() string { return chrome.PromptLead() + l.input.View() }
 
 // frame is the screen's layout around this list and the highlighted row's
 // detail.
-func (l listView) frame(title, right, footer string) listFrame {
-	f := listFrame{title: title, right: right, filter: l.filterLine(), list: l.list, footer: footer}
+func (l listView) frame(title, right, footer string) terminalui.Page {
+	f := terminalui.Page{Title: title, Meta: right, Filter: l.filterLine(), List: l.list, Footer: footer}
 	if len(l.shown) > 0 {
-		f.pane = l.pane
+		f.Detail = l.pane
 	}
 	return f
 }
@@ -208,123 +214,100 @@ func (l listView) list(width, height int) []string {
 			note = svWrap(l.Empty, max(1, width-3), height)
 		}
 		for i, line := range note {
-			note[i] = DefaultStyles.Faint.Render("  " + line)
+			note[i] = chrome.DefaultStyles.Faint.Render("  " + line)
 		}
 		return scrollWindow(note, -1, width, height)
 	}
-	leadW, nameW, tagW, described := 0, 0, 0, false
-	for _, s := range l.shown {
-		r := l.rows[s.row]
-		leadW = max(leadW, ansi.StringWidth(r.lead))
-		nameW = max(nameW, ansi.StringWidth(r.name))
-		tagW = max(tagW, ansi.StringWidth(r.tag), ansi.StringWidth(r.selTag))
-		described = described || r.desc != ""
+	layout := l.layout
+	if layout == nil {
+		layout = &listLayout{}
+	}
+	compact := height < 10
+	if !layout.ready || width != layout.width || compact != layout.compact {
+		*layout = l.measureList(width, compact)
+	}
+	lines := layout.index.Window(l.Cursor, height, chrome.DefaultStyles.Faint.Render("   ···"), func(i int, selected bool) string {
+		return l.row(l.shown[i], selected, width, layout.lead, layout.name)
+	})
+	for i, line := range lines {
+		lines[i] = chrome.Fit(line, width)
+	}
+	return lines
+}
+
+type listLayout struct {
+	index             terminalui.ListIndex
+	width, lead, name int
+	compact, ready    bool
+}
+
+// A new query or listing replaces this index; moving the cursor paints only
+// the visible rows. Resizing updates column widths and section headings.
+func (l listView) measureList(width int, compact bool) listLayout {
+	layout := listLayout{ready: true, width: width, compact: compact}
+	tag := 0
+	described := false
+	for start := 0; start < len(l.shown); {
+		first := l.rows[l.shown[start].row]
+		newGroup := start == 0 || first.group != l.rows[l.shown[start-1].row].group
+		if newGroup && first.group != "" {
+			layout.index.Gap()
+			heading := chrome.GroupHeading
+			if l.groupTitle != nil {
+				heading = l.groupTitle
+			}
+			if title := heading(first.group, width); title != "" {
+				layout.index.Heading(title)
+			}
+		}
+		end := start
+		parents := map[string]struct{}{}
+		roots := 0
+		for end < len(l.shown) {
+			r := l.rows[l.shown[end].row]
+			if r.group != first.group || r.section != first.section {
+				break
+			}
+			if r.parent != "" {
+				parents[r.parent] = struct{}{}
+			} else {
+				roots++
+			}
+			layout.lead = max(layout.lead, ansi.StringWidth(r.lead))
+			layout.name = max(layout.name, ansi.StringWidth(r.name))
+			tag = max(tag, ansi.StringWidth(r.selTag), ansi.StringWidth(r.tag))
+			described = described || r.desc != ""
+			end++
+		}
+		if first.section != "" {
+			if !compact && (!newGroup || first.group == "") {
+				layout.index.Gap()
+			}
+			var title string
+			if l.sectionTitle != nil {
+				title = l.sectionTitle(first.section, width)
+			} else {
+				for _, item := range l.shown[start:end] {
+					r := l.rows[item.row]
+					if r.parent == "" {
+						delete(parents, r.key)
+					}
+				}
+				title = chrome.SectionRule(first.section, roots+len(parents), width)
+			}
+			layout.index.Heading(title)
+		}
+		for _, item := range l.shown[start:end] {
+			layout.index.Item(l.rows[item.row].heading)
+		}
+		start = end
 	}
 	if described {
-		nameW = min(nameW, max(12, width/3))
+		layout.name = min(layout.name, max(12, width/3))
 	} else {
-		nameW = min(nameW, width-leadW-6-tagW)
+		layout.name = min(layout.name, max(1, width-layout.lead-6-tag))
 	}
-
-	type line struct {
-		text  string
-		shown int // the row it draws, or -1 for a heading or rule
-	}
-	var all []line
-	selectedAt := -1
-	for i, s := range l.shown {
-		r := l.rows[s.row]
-		var prev *listEntry
-		if i > 0 {
-			prev = &l.rows[l.shown[i-1].row]
-		}
-		newGroup := r.group != "" && (prev == nil || prev.group != r.group)
-		if newGroup {
-			// A group's heading has no rule of its own, so it keeps its gap.
-			if len(all) > 0 {
-				all = append(all, line{shown: -1})
-			}
-			heading := groupHeading(r.group, width)
-			if l.groupTitle != nil {
-				heading = l.groupTitle(r.group, width)
-			}
-			if heading != "" {
-				all = append(all, line{text: heading, shown: -1})
-			}
-		}
-		if r.section != "" && (prev == nil || prev.group != r.group || prev.section != r.section) {
-			var keys, parents []string
-			for _, s := range l.shown[i:] {
-				next := l.rows[s.row]
-				if next.group != r.group || next.section != r.section {
-					break
-				}
-				if next.parent == "" {
-					keys = append(keys, next.key)
-				} else {
-					parents = append(parents, next.parent)
-				}
-			}
-			run := len(keys)
-			slices.Sort(parents)
-			for _, parent := range slices.Compact(parents) {
-				if !slices.Contains(keys, parent) {
-					run++
-				}
-			}
-			if !newGroup && len(all) > 0 && height >= 10 {
-				all = append(all, line{shown: -1})
-			}
-			rule := sectionRule(r.section, run, width)
-			if l.sectionTitle != nil {
-				rule = l.sectionTitle(r.section, width)
-			}
-			all = append(all, line{text: rule, shown: -1})
-		}
-		if i == l.Cursor {
-			selectedAt = len(all)
-		}
-		all = append(all, line{shown: i})
-	}
-	// A window never ends on a heading with none of its rows under it, and
-	// one that starts inside a group shows that group's heading on top.
-	start, cut := windowStart(len(all), selectedAt, height), len(all) > height && height >= 3
-	headingAt := func(at int) bool {
-		if all[at].shown < 0 {
-			return true
-		}
-		r := l.rows[l.shown[all[at].shown].row]
-		if !r.heading || at+1 >= len(all) || all[at+1].shown < 0 {
-			return false
-		}
-		return l.rows[l.shown[all[at+1].shown].row].group == r.group
-	}
-	orphan := func() bool { return cut && start < len(all)-height && headingAt(start+height-2) }
-	for orphan() && start > 0 && selectedAt < start+height-3 {
-		start--
-	}
-	for orphan() && selectedAt > start+1 {
-		start++
-	}
-	out := drawFrom(len(all), func(i int) string {
-		if all[i].shown < 0 {
-			return all[i].text
-		}
-		return l.row(l.shown[all[i].shown], all[i].shown == l.Cursor, width, leadW, nameW)
-	}, start, width, height)
-	if cut && start > 0 && all[start+1].shown >= 0 {
-		for i := start; i >= 0; i-- {
-			if all[i].shown >= 0 && l.rows[l.shown[all[i].shown].row].heading {
-				out[0] = svFit(l.row(l.shown[all[i].shown], false, width, leadW, nameW), width)
-				break
-			}
-			if all[i].shown < 0 && all[i].text != "" {
-				out[0] = svFit(all[i].text, width)
-				break
-			}
-		}
-	}
-	return out
+	return layout
 }
 
 func (l listView) row(s listShown, selected bool, width, leadW, nameW int) string {
@@ -332,23 +315,23 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 	if r.draw != nil {
 		bar := " "
 		if selected {
-			bar = selectBar()
+			bar = chrome.SelectBar()
 		}
 		line := bar + " " + r.draw(max(1, width-3), s.hits)
 		if selected {
-			return selectedLine(line, width)
+			return chrome.SelectedLine(line, width)
 		}
 		return line
 	}
 	bar, nameStyle, tag := " ", lipgloss.NewStyle(), r.tag
 	switch {
 	case selected:
-		bar, nameStyle = selectBar(), DefaultStyles.Bold
+		bar, nameStyle = chrome.SelectBar(), chrome.DefaultStyles.Bold
 		if r.selTag != "" {
 			tag = r.selTag
 		}
 	case r.faint:
-		nameStyle = DefaultStyles.Faint
+		nameStyle = chrome.DefaultStyles.Faint
 	}
 	line := bar + " "
 	if leadW > 0 {
@@ -360,13 +343,13 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 		room -= ansi.StringWidth(tag) + 2
 	}
 	if r.desc != "" && room >= 4 {
-		line += DefaultStyles.Faint.Render("  " + ansi.Truncate(r.desc, room, "…"))
+		line += chrome.DefaultStyles.Faint.Render("  " + ansi.Truncate(r.desc, room, "…"))
 	}
 	if tag != "" {
 		line += strings.Repeat(" ", max(2, width-ansi.StringWidth(line)-ansi.StringWidth(tag)-1)) + tag
 	}
 	if selected {
-		return selectedLine(line, width)
+		return chrome.SelectedLine(line, width)
 	}
 	return line
 }
@@ -392,14 +375,14 @@ func detailPane(detail func(width int) []string) func(width, height int) []strin
 func paneTitle(name, description string, width int) []string {
 	var lines []string
 	for _, l := range svWrap(name, width, 2) {
-		lines = append(lines, DefaultStyles.Bold.Render(l))
+		lines = append(lines, chrome.DefaultStyles.Bold.Render(l))
 	}
 	for _, l := range svWrap(description, width, 3) {
 		if l != "" {
-			lines = append(lines, DefaultStyles.Muted.Render(l))
+			lines = append(lines, chrome.DefaultStyles.Muted.Render(l))
 		}
 	}
-	return append(lines, DefaultStyles.Decor.Render(strings.Repeat("─", width)))
+	return append(lines, chrome.DefaultStyles.Decor.Render(strings.Repeat("─", width)))
 }
 
 // factLabelW is the label column of a detail pane's facts.
@@ -412,7 +395,7 @@ func factRows(label, value string, width int) []string {
 	for i, l := range svWrap(value, max(1, width-factLabelW), 4) {
 		cell := strings.Repeat(" ", factLabelW)
 		if i == 0 {
-			cell = DefaultStyles.Muted.Render(svCell(label, factLabelW, false))
+			cell = chrome.DefaultStyles.Muted.Render(chrome.Cell(label, factLabelW, false))
 		}
 		lines = append(lines, cell+l)
 	}
@@ -423,7 +406,7 @@ func factRows(label, value string, width int) []string {
 func paneNote(text string, width int) []string {
 	var lines []string
 	for _, l := range svWrap(text, width, 6) {
-		lines = append(lines, DefaultStyles.Faint.Render(l))
+		lines = append(lines, chrome.DefaultStyles.Faint.Render(l))
 	}
 	return lines
 }

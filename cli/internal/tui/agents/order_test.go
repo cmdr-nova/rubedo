@@ -1,4 +1,4 @@
-package tui
+package agents
 
 // The agents canvas orders and folds an agent's siblings in the client alone:
 // a daemon run cannot see which dot comes first, that a closed batch folds,
@@ -64,9 +64,9 @@ var orderWorkingOldIdle = func() []orderAgent {
 	return agents
 }()
 
-func orderModel(t *testing.T, agents ...orderAgent) AgentsViewModel {
+func orderModel(t *testing.T, agents ...orderAgent) Model {
 	t.Helper()
-	m := NewAgentsViewModel(nil, "root")
+	m := New(nil, "root")
 	m.Gen = 1
 	m.streamReady = true
 	m.SetSize(200, 60)
@@ -76,7 +76,7 @@ func orderModel(t *testing.T, agents ...orderAgent) AgentsViewModel {
 
 // shownUnder is the order of the dots under parent, its fold by the fold's
 // id and without the agents in it.
-func shownUnder(m AgentsViewModel, parent string) []string {
+func shownUnder(m Model, parent string) []string {
 	fold := m.folds[agentsFoldPrefix+parent]
 	var out []string
 	for _, id := range m.order {

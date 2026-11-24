@@ -12,8 +12,8 @@ import (
 
 // termsLoadedMsg carries the daemon's sign-ins, for their terms warnings.
 type termsLoadedMsg struct {
-	signIns []daemon.SignIn
 	err     error
+	signIns []daemon.SignIn
 }
 
 // termsSeenMsg says the terms warning id was answered with a message sent.
@@ -25,7 +25,7 @@ type termsSavedMsg struct {
 	err   error
 }
 
-func (m *AppModel) loadTermsCmd() tea.Cmd {
+func (m *Workspace) loadTermsCmd() tea.Cmd {
 	conn := m.Conn
 	if conn == nil {
 		return nil
@@ -36,7 +36,7 @@ func (m *AppModel) loadTermsCmd() tea.Cmd {
 	}
 }
 
-func (m *AppModel) handleTerms(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handleTerms(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case termsLoadedMsg:
 		// Without the list no warning shows until a login screen reads it.
@@ -67,7 +67,7 @@ func (m *AppModel) handleTerms(msg tea.Msg) (tea.Cmd, bool) {
 // termsFor is the terms warning a message on profile still owes: the one its
 // sign-in carries, while the profile has no API key of its own and the
 // warning was never dismissed.
-func (m *AppModel) termsFor(profile string) *daemon.Terms {
+func (m *Workspace) termsFor(profile string) *daemon.Terms {
 	settings, known := m.Profiles.Providers[cmp.Or(profile, m.Profiles.Active)]
 	if !known || settings.HasKey {
 		return nil

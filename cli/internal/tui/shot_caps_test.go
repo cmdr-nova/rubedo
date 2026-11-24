@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -52,73 +54,73 @@ func init() {
 	right := tea.KeyPressMsg{Code: tea.KeyRight}
 	up := tea.KeyPressMsg{Code: tea.KeyUp}
 	stdio := slices.Concat([]tea.Msg{chord('o'), up, right, down}, typed("npx -y @modelcontextprotocol/server-filesystem /tmp/notes"), []tea.Msg{down, down}, typed("NOTES_ROOT=/tmp/notes LOG=warn"))
-	registerShots("caps",
-		shotState{"skills-list", capsShot("skills", skills, true, capsDiagnostics)},
-		shotState{"skills-cursor-overridden", capsShot("skills", skills, true, nil, down)},
-		shotState{"skills-cursor-shadowed", capsShot("skills", skills, true, nil, down, down, down)},
-		shotState{"skills-cursor-invalid", capsShot("skills", skills, true, nil, down, down, down, down)},
-		shotState{"skills-filtering", capsShot("skills", skills, true, nil, typed("notes")...)},
-		shotState{"skills-no-match", capsShot("skills", skills, true, nil, typed("zzz")...)},
-		shotState{"skills-confirm-global", capsShot("skills", skills, true, nil, enter)},
-		shotState{"skills-confirm-session", capsShot("skills", skills, true, nil, shiftEnter)},
-		shotState{"skills-confirm-follow-global", capsShot("skills", skills, true, nil, down, chord('x'))},
-		shotState{"skills-saving", capsShot("skills", skills, true, nil, shiftEnter, enter)},
-		shotState{"skills-save-failed", saveFailed("skills", skills, shiftEnter, enter)},
-		shotState{"skills-extension-off", capsShot("skills", skills, false, nil)},
-		shotState{"skills-confirm-extension", capsShot("skills", skills, false, nil, chord('t'))},
-		shotState{"skills-notice", func(w, h int) string {
+	tuishots.Register("caps",
+		tuishots.State{Name: "skills-list", View: capsShot("skills", skills, true, capsDiagnostics)},
+		tuishots.State{Name: "skills-cursor-overridden", View: capsShot("skills", skills, true, nil, down)},
+		tuishots.State{Name: "skills-cursor-shadowed", View: capsShot("skills", skills, true, nil, down, down, down)},
+		tuishots.State{Name: "skills-cursor-invalid", View: capsShot("skills", skills, true, nil, down, down, down, down)},
+		tuishots.State{Name: "skills-filtering", View: capsShot("skills", skills, true, nil, typed("notes")...)},
+		tuishots.State{Name: "skills-no-match", View: capsShot("skills", skills, true, nil, typed("zzz")...)},
+		tuishots.State{Name: "skills-confirm-global", View: capsShot("skills", skills, true, nil, enter)},
+		tuishots.State{Name: "skills-confirm-session", View: capsShot("skills", skills, true, nil, shiftEnter)},
+		tuishots.State{Name: "skills-confirm-follow-global", View: capsShot("skills", skills, true, nil, down, chord('x'))},
+		tuishots.State{Name: "skills-saving", View: capsShot("skills", skills, true, nil, shiftEnter, enter)},
+		tuishots.State{Name: "skills-save-failed", View: saveFailed("skills", skills, shiftEnter, enter)},
+		tuishots.State{Name: "skills-extension-off", View: capsShot("skills", skills, false, nil)},
+		tuishots.State{Name: "skills-confirm-extension", View: capsShot("skills", skills, false, nil, chord('t'))},
+		tuishots.State{Name: "skills-notice", View: func(w, h int) string {
 			m := capsModel("skills", w, h, skills, true, nil)
 			m.Notice = "Saved. Reload the session to apply the selection."
 			return m.View()
 		}},
-		shotState{"skills-loading", loading("skills")},
-		shotState{"skills-empty", capsShot("skills", nil, true, nil)},
-		shotState{"skills-load-failed", loadFailed("skills")},
-		shotState{"instructions-list", capsShot("instructions", instructions, true, nil)},
-		shotState{"instructions-no-match", capsShot("instructions", instructions, true, nil, typed("zzz")...)},
-		shotState{"instructions-confirm-session", capsShot("instructions", instructions, true, nil, shiftEnter)},
-		shotState{"instructions-empty", capsShot("instructions", nil, true, nil)},
-		shotState{"instructions-loading", loading("instructions")},
-		shotState{"instructions-load-failed", loadFailed("instructions")},
-		shotState{"mcp-list", capsShot("mcp", servers, true, nil)},
-		shotState{"mcp-cursor-disabled", capsShot("mcp", servers, true, nil, down)},
-		shotState{"mcp-filtering", capsShot("mcp", servers, true, nil, typed("fil")...)},
-		shotState{"mcp-no-match", capsShot("mcp", servers, true, nil, typed("zzz")...)},
-		shotState{"mcp-confirm-global", capsShot("mcp", servers, true, nil, enter)},
-		shotState{"mcp-confirm-session", capsShot("mcp", servers, true, nil, shiftEnter)},
-		shotState{"mcp-enable-server", capsShot("mcp", servers, true, nil, down, chord('g'))},
-		shotState{"mcp-form-add", capsShot("mcp", servers, true, nil, chord('o'))},
-		shotState{"mcp-form-add-typed", capsShot("mcp", servers, true, nil, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"})},
-		shotState{"mcp-form-invalid", capsShot("mcp", servers, true, nil, chord('o'), chord('s'))},
-		shotState{"mcp-form-edit", capsShot("mcp", servers, true, nil, chord('e'))},
-		shotState{"mcp-form-saving", func(w, h int) string {
+		tuishots.State{Name: "skills-loading", View: loading("skills")},
+		tuishots.State{Name: "skills-empty", View: capsShot("skills", nil, true, nil)},
+		tuishots.State{Name: "skills-load-failed", View: loadFailed("skills")},
+		tuishots.State{Name: "instructions-list", View: capsShot("instructions", instructions, true, nil)},
+		tuishots.State{Name: "instructions-no-match", View: capsShot("instructions", instructions, true, nil, typed("zzz")...)},
+		tuishots.State{Name: "instructions-confirm-session", View: capsShot("instructions", instructions, true, nil, shiftEnter)},
+		tuishots.State{Name: "instructions-empty", View: capsShot("instructions", nil, true, nil)},
+		tuishots.State{Name: "instructions-loading", View: loading("instructions")},
+		tuishots.State{Name: "instructions-load-failed", View: loadFailed("instructions")},
+		tuishots.State{Name: "mcp-list", View: capsShot("mcp", servers, true, nil)},
+		tuishots.State{Name: "mcp-cursor-disabled", View: capsShot("mcp", servers, true, nil, down)},
+		tuishots.State{Name: "mcp-filtering", View: capsShot("mcp", servers, true, nil, typed("fil")...)},
+		tuishots.State{Name: "mcp-no-match", View: capsShot("mcp", servers, true, nil, typed("zzz")...)},
+		tuishots.State{Name: "mcp-confirm-global", View: capsShot("mcp", servers, true, nil, enter)},
+		tuishots.State{Name: "mcp-confirm-session", View: capsShot("mcp", servers, true, nil, shiftEnter)},
+		tuishots.State{Name: "mcp-enable-server", View: capsShot("mcp", servers, true, nil, down, chord('g'))},
+		tuishots.State{Name: "mcp-form-add", View: capsShot("mcp", servers, true, nil, chord('o'))},
+		tuishots.State{Name: "mcp-form-add-typed", View: capsShot("mcp", servers, true, nil, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"})},
+		tuishots.State{Name: "mcp-form-invalid", View: capsShot("mcp", servers, true, nil, chord('o'), chord('s'))},
+		tuishots.State{Name: "mcp-form-edit", View: capsShot("mcp", servers, true, nil, chord('e'))},
+		tuishots.State{Name: "mcp-form-saving", View: func(w, h int) string {
 			m := capsModel("mcp", w, h, servers, true, nil, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"}, chord('s'))
 			return m.View()
 		}},
-		shotState{"mcp-form-save-failed", saveFailed("mcp", servers, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"}, chord('s'))},
-		shotState{"mcp-confirm-delete", capsShot("mcp", servers, true, nil, chord('d'))},
-		shotState{"mcp-delete-save-failed", saveFailed("mcp", servers, chord('d'), enter)},
-		shotState{"mcp-confirm-extension", capsShot("mcp", servers, false, nil, chord('t'))},
-		shotState{"mcp-extension-off", capsShot("mcp", servers, false, nil)},
-		shotState{"mcp-empty", capsShot("mcp", nil, true, nil)},
-		shotState{"mcp-loading", loading("mcp")},
-		shotState{"mcp-load-failed", loadFailed("mcp")},
-		shotState{"mcp-notice", func(w, h int) string {
+		tuishots.State{Name: "mcp-form-save-failed", View: saveFailed("mcp", servers, chord('o'), tea.KeyPressMsg{Code: tea.KeyExtended, Text: "http://127.0.0.1:9/mcp"}, chord('s'))},
+		tuishots.State{Name: "mcp-confirm-delete", View: capsShot("mcp", servers, true, nil, chord('d'))},
+		tuishots.State{Name: "mcp-delete-save-failed", View: saveFailed("mcp", servers, chord('d'), enter)},
+		tuishots.State{Name: "mcp-confirm-extension", View: capsShot("mcp", servers, false, nil, chord('t'))},
+		tuishots.State{Name: "mcp-extension-off", View: capsShot("mcp", servers, false, nil)},
+		tuishots.State{Name: "mcp-empty", View: capsShot("mcp", nil, true, nil)},
+		tuishots.State{Name: "mcp-loading", View: loading("mcp")},
+		tuishots.State{Name: "mcp-load-failed", View: loadFailed("mcp")},
+		tuishots.State{Name: "mcp-notice", View: func(w, h int) string {
 			m := capsModel("mcp", w, h, servers, true, nil)
 			m.Notice = "Saved filesystem. Reload the session to connect it."
 			return m.View()
 		}},
-		shotState{"mcp-form-stdio", capsShot("mcp", servers, true, nil, stdio...)},
-		shotState{"mcp-needs-sign-in", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil)},
-		shotState{"mcp-signed-out", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_out"}), true, nil)},
-		shotState{"mcp-signing-in", func(w, h int) string {
+		tuishots.State{Name: "mcp-form-stdio", View: capsShot("mcp", servers, true, nil, stdio...)},
+		tuishots.State{Name: "mcp-needs-sign-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil)},
+		tuishots.State{Name: "mcp-signed-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_out"}), true, nil)},
+		tuishots.State{Name: "mcp-signing-in", View: func(w, h int) string {
 			m := capsModel("mcp", w, h, capsOAuthServers(daemon.MCPAuth{State: "needs_sign_in", Reason: "the server asks you to sign in"}), true, nil, chord('l'))
 			m, _ = m.Update(mcpSignInStartedMsg{Server: "docs", Started: daemon.StartedSignIn{ID: "login-1", URL: "https://auth.docs.example/authorize?response_type=code&client_id=client-1&resource=https%3A%2F%2Fdocs.example%2Fmcp"}})
 			return m.View()
 		}},
-		shotState{"mcp-signed-in", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ExpiresAt: capsExpiry}), true, nil)},
-		shotState{"mcp-step-up", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
-		shotState{"mcp-confirm-sign-out", capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},
+		tuishots.State{Name: "mcp-signed-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ExpiresAt: capsExpiry}), true, nil)},
+		tuishots.State{Name: "mcp-step-up", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
+		tuishots.State{Name: "mcp-confirm-sign-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},
 	)
 }
 

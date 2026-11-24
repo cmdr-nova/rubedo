@@ -4,6 +4,8 @@ import (
 	"albedo/cli/internal/daemon"
 	"errors"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -43,33 +45,33 @@ func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	branch := tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl}
-	registerShots("tree",
-		shotState{"list", treeShot(down)},
-		shotState{"filtering", treeShot(shotTyped("retry")...)},
-		shotState{"no-match", treeShot(shotTyped("zzz")...)},
-		shotState{"confirm-rewind", treeShot(enter)},
-		shotState{"confirm-summary", treeShot(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
-		shotState{"confirm-branch", treeShot(branch)},
-		shotState{"branching", treeShot(branch, enter)},
-		shotState{"branch-failed", func(width, height int) string {
+	tuishots.Register("tree",
+		tuishots.State{Name: "list", View: treeShot(down)},
+		tuishots.State{Name: "filtering", View: treeShot(shotTyped("retry")...)},
+		tuishots.State{Name: "no-match", View: treeShot(shotTyped("zzz")...)},
+		tuishots.State{Name: "confirm-rewind", View: treeShot(enter)},
+		tuishots.State{Name: "confirm-summary", View: treeShot(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "confirm-branch", View: treeShot(branch)},
+		tuishots.State{Name: "branching", View: treeShot(branch, enter)},
+		tuishots.State{Name: "branch-failed", View: func(width, height int) string {
 			m := treeModel(width, height)
 			m, _ = m.Update(branch)
 			m, _ = m.Update(enter)
 			m, _ = m.Update(treeForkedMsg{Gen: m.Generation, Err: errors.New("the daemon refused the branch")})
 			return m.View()
 		}},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewTreePickerModel(nil, "s")
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			m := NewTreePickerModel(nil, "s")
 			m.SetSize(width, height)
 			m, _ = m.Update(treeLoadedMsg{Gen: m.Generation})
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewTreePickerModel(nil, "s")
 			m.SetSize(width, height)
 			m, _ = m.Update(treeLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

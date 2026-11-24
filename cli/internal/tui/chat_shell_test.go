@@ -10,6 +10,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
 	"github.com/charmbracelet/x/ansi"
 )
 

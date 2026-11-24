@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  buildGoModule,
+  buildGo127Module,
   python311,
   makeBinaryWrapper,
   wl-clipboard,
@@ -22,13 +22,13 @@
     ];
   };
 in
-  buildGoModule {
+  buildGo127Module {
     pname = "albedo-client";
     version = "1.0.0";
     src = tuiSource;
     modRoot = "cli";
     subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
-    vendorHash = "sha256-/5RQfj2hLn6lHAF58O6vvOrIKpeCDywqc2ROCQ9oFBQ=";
+    vendorHash = "sha256-RCjbIsDc/7rcLqIdSyueko7Gx6R51kZFygInOd9SZcE=";
     nativeBuildInputs = [python311 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";

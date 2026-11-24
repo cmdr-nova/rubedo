@@ -1,4 +1,4 @@
-package tui
+package agents
 
 import (
 	"context"
@@ -11,12 +11,12 @@ import (
 
 // Close stops the stream and invalidates batches, completions, and timers
 // already queued for this view.
-func (m *AgentsViewModel) Close() {
+func (m *Model) Close() {
 	m.viewGen++
 	m.stopStream()
 }
 
-func (m *AgentsViewModel) stopStream() {
+func (m *Model) stopStream() {
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
@@ -27,7 +27,7 @@ func (m *AgentsViewModel) stopStream() {
 	m.snapshotInFlight, m.snapshotDirty = false, false
 }
 
-func (m AgentsViewModel) snapshotCmd(gen int) tea.Cmd {
+func (m Model) snapshotCmd(gen int) tea.Cmd {
 	conn, id := m.Conn, m.SessionID
 	return func() tea.Msg {
 		if conn == nil {
@@ -38,7 +38,7 @@ func (m AgentsViewModel) snapshotCmd(gen int) tea.Cmd {
 	}
 }
 
-func (m *AgentsViewModel) startStream(gen int) tea.Cmd {
+func (m *Model) startStream(gen int) tea.Cmd {
 	if m.Conn == nil {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (m *AgentsViewModel) startStream(gen int) tea.Cmd {
 	return waitAgents(events, gen)
 }
 
-func (m *AgentsViewModel) restartStream() tea.Cmd {
+func (m *Model) restartStream() tea.Cmd {
 	m.stopStream()
 	m.snapshotRevision++
 	for _, n := range m.nodes {
@@ -102,7 +102,7 @@ func waitAgents(events <-chan tea.Msg, gen int) tea.Cmd {
 }
 
 // seedCmd loads the selected agent's recent history once; failures retry.
-func (m *AgentsViewModel) seedCmd() tea.Cmd {
+func (m *Model) seedCmd() tea.Cmd {
 	n := m.nodes[m.selected]
 	if !m.streamReady || m.snapshotInFlight || m.err != nil || n == nil || n.seeded || n.id == agentsYou || m.Conn == nil {
 		return nil

@@ -19,8 +19,8 @@ _: {
         # test-only packages. The kernel environment keeps its role aliases.
         [config.packages.albedo-kernel-python-test config.packages.albedo-kernel-python]
         ++ (with pkgs; [
-          go
-          gopls
+          go_1_27
+          (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
           (python314Packages.buildPythonApplication {
             pname = "acp-tck";

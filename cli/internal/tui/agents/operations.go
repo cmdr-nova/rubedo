@@ -1,4 +1,4 @@
-package tui
+package agents
 
 import (
 	"cmp"
@@ -15,7 +15,7 @@ import (
 )
 
 // below counts the agents under id.
-func (m AgentsViewModel) below(id string) int {
+func (m Model) below(id string) int {
 	count := 0
 	for _, n := range m.nodes {
 		for p := n.parent; p != ""; {
@@ -32,7 +32,7 @@ func (m AgentsViewModel) below(id string) int {
 	return count
 }
 
-func (m AgentsViewModel) deleteCmd(id string) tea.Cmd {
+func (m Model) deleteCmd(id string) tea.Cmd {
 	conn, gen, name := m.Conn, m.viewGen, m.label(id, "")
 	condition := daemon.SessionCondition{}
 	if n := m.nodes[id]; n != nil {
@@ -41,20 +41,20 @@ func (m AgentsViewModel) deleteCmd(id string) tea.Cmd {
 	return func() tea.Msg {
 		res, err := daemon.DeleteSession(context.Background(), conn, id, true, condition)
 		if err != nil {
-			return agentsSentMsg{Gen: gen, Action: "delete " + name, Err: err}
+			return OperationResultMsg{Gen: gen, Action: "delete " + name, Err: err}
 		}
-		return agentsSentMsg{Gen: gen, Notice: name + ": " + res.Message}
+		return OperationResultMsg{Gen: gen, Notice: name + ": " + res.Message}
 	}
 }
 
-func (m *AgentsViewModel) sendCmd(id, text string) tea.Cmd {
+func (m *Model) sendCmd(id, text string) tea.Cmd {
 	conn, gen, target := m.Conn, m.viewGen, m.label(id, "agent")
 	handle, err := daemon.NewSubmission(id, daemon.SubmissionRequest{Content: &text})
 	if err == nil {
 		m.pendingOperations[handle.ID()] = agentPendingOperation{Handle: handle, Action: "send a message to " + target, Draft: text, InFlight: true}
 	}
 	return func() tea.Msg {
-		result := agentsSentMsg{Gen: gen, Action: "send a message to " + target, Handle: handle, Draft: text, Err: err}
+		result := OperationResultMsg{Gen: gen, Action: "send a message to " + target, Handle: handle, Draft: text, Err: err}
 		if err == nil {
 			_, result.Err = daemon.SubmitOperation(context.Background(), conn, handle)
 		}
@@ -62,12 +62,12 @@ func (m *AgentsViewModel) sendCmd(id, text string) tea.Cmd {
 	}
 }
 
-func (m *AgentsViewModel) spawnCmd(parent, name, task string) tea.Cmd {
+func (m *Model) spawnCmd(parent, name, task string) tea.Cmd {
 	conn, gen := m.Conn, m.viewGen
 	draft := "/spawn " + name + " " + task
 	if name == "" || task == "" {
 		return func() tea.Msg {
-			return agentsSentMsg{Gen: gen, Action: "start an agent", Draft: draft, Err: errors.New("use /spawn <name> <task>")}
+			return OperationResultMsg{Gen: gen, Action: "start an agent", Draft: draft, Err: errors.New("use /spawn <name> <task>")}
 		}
 	}
 	handle, err := daemon.NewCreation(daemon.CreateSessionRequest{Kind: "child", ParentID: parent, Address: name, Name: name, Task: task})
@@ -75,7 +75,7 @@ func (m *AgentsViewModel) spawnCmd(parent, name, task string) tea.Cmd {
 		m.pendingOperations[handle.ID()] = agentPendingOperation{Handle: handle, Action: "start " + name, Draft: draft, InFlight: true}
 	}
 	return func() tea.Msg {
-		result := agentsSentMsg{Gen: gen, Action: "start " + name, Notice: "spawned " + name, Handle: handle, Draft: draft, Err: err}
+		result := OperationResultMsg{Gen: gen, Action: "start " + name, Notice: "spawned " + name, Handle: handle, Draft: draft, Err: err}
 		if err == nil {
 			_, result.Err = daemon.CreateSessionOperation(context.Background(), conn, handle)
 		}
@@ -87,10 +87,10 @@ func agentOperationTick(id string, gen int) tea.Cmd {
 	return tea.Tick(300*time.Millisecond, func(time.Time) tea.Msg { return agentsOperationPollMsg{ID: id, Gen: gen} })
 }
 
-func (m AgentsViewModel) resolveAgentOperation(pending agentPendingOperation) tea.Cmd {
+func (m Model) resolveAgentOperation(pending agentPendingOperation) tea.Cmd {
 	conn, gen := m.Conn, m.viewGen
 	return func() tea.Msg {
-		result := agentsSentMsg{Gen: gen, Action: pending.Action, Handle: pending.Handle, Draft: pending.Draft, Recovery: true, Notice: "Confirmed: " + pending.Action}
+		result := OperationResultMsg{Gen: gen, Action: pending.Action, Handle: pending.Handle, Draft: pending.Draft, Recovery: true, Notice: "Confirmed: " + pending.Action}
 		if pending.Handle.IsCreation() {
 			_, result.Err = daemon.ResolveCreation(context.Background(), conn, pending.Handle)
 		} else {
@@ -108,7 +108,7 @@ func (m AgentsViewModel) resolveAgentOperation(pending agentPendingOperation) te
 }
 
 // askDelete asks before deleting an agent, and says what goes with it.
-func (m *AgentsViewModel) askDelete(id string) {
+func (m *Model) askDelete(id string) {
 	what := m.label(id, "")
 	switch below := m.below(id); {
 	case below == 1:
@@ -116,22 +116,22 @@ func (m *AgentsViewModel) askDelete(id string) {
 	case below > 1:
 		what += fmt.Sprintf(" and the %d agents below it", below)
 	}
-	m.confirm.ask("delete", id, "delete", "Their transcripts and work will also be deleted. Delete "+what+"?")
+	m.confirm.Ask("delete", id, "delete", "Their transcripts and work will also be deleted. Delete "+what+"?")
 }
 
-func (m AgentsViewModel) key(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd) {
+func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	s, empty := msg.String(), m.input.Value() == ""
-	if m.rename.active() {
-		return m, m.rename.key(msg)
+	if m.rename.Active() {
+		return m, m.rename.Key(msg)
 	}
-	if m.confirm.asking() {
-		id := m.confirm.target
-		if m.confirm.key(msg) {
-			m.confirm.dismiss()
+	if m.confirm.Asking() {
+		id := m.confirm.Target
+		if m.confirm.Key(msg) {
+			m.confirm.Dismiss()
 			m.say("deleting " + m.label(id, "") + "…")
 			return m, m.deleteCmd(id)
 		}
-		if !m.confirm.asking() {
+		if !m.confirm.Asking() {
 			m.say("kept")
 		}
 		return m, nil
@@ -152,9 +152,9 @@ func (m AgentsViewModel) key(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd) {
 		return m, m.restartStream()
 	case s == "ctrl+r":
 		if n := m.nodes[m.selected]; n != nil && n.id != agentsYou {
-			m.rename.open(n.id, n.name, "name this agent")
-			if n := m.nodes[m.rename.id]; n != nil {
-				m.rename.etag = n.session.ETag
+			m.rename.Open(n.id, n.name, "name this agent")
+			if n := m.nodes[m.rename.ID]; n != nil {
+				m.rename.ETag = n.session.ETag
 			}
 		}
 		return m, nil
@@ -172,7 +172,7 @@ func (m AgentsViewModel) key(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd) {
 			m.input.SetValue("")
 			return m, nil
 		}
-		return m, func() tea.Msg { return AgentsDoneMsg{} }
+		return m, func() tea.Msg { return DoneMsg{} }
 	case s == "tab" || (empty && (s == "right" || s == "down")):
 		m.cycle(1)
 		return m, tea.Batch(m.hold(), m.seedCmd())
@@ -193,7 +193,7 @@ func (m AgentsViewModel) key(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd) {
 				n.session = daemon.Session{ID: n.id, Title: n.name, Model: n.model}
 			}
 			sess := n.session
-			return m, func() tea.Msg { return AgentsAttachMsg{Session: sess} }
+			return m, func() tea.Msg { return AttachMsg{Session: sess} }
 		}
 		m.input.SetValue("")
 		if rest, ok := strings.CutPrefix(text, "/spawn "); ok {
@@ -212,12 +212,12 @@ func renameBlank(n *agentNode) string {
 	return cmp.Or(n.address, "its latest message's title")
 }
 
-func (m *AgentsViewModel) say(text string) {
+func (m *Model) say(text string) {
 	m.notice = text
 	m.noticeT = 3
 }
 
-func (m *AgentsViewModel) cycle(d int) {
+func (m *Model) cycle(d int) {
 	if n := len(m.order); n > 0 {
 		i := max(0, slices.Index(m.order, m.selected))
 		m.selected = m.order[(i+d+n)%n]

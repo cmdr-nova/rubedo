@@ -6,10 +6,12 @@ import (
 	"errors"
 	"slices"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *AppModel) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case settingsLoadedMsg:
 		if msg.Gen != m.SettingsGen {
@@ -46,7 +48,7 @@ func (m *AppModel) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.Err != nil {
 			text := msg.Err.Error()
 			if msg.Action != "" {
-				text = operationError(msg.Err, "Could not "+msg.Action+" the session: ", text)
+				text = chrome.OperationError(msg.Err, "Could not "+msg.Action+" the session: ", text)
 			}
 			m.Chat.AddError(text)
 			m.SessionPicker.notice = text
@@ -84,7 +86,7 @@ func (m *AppModel) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // ApplyUI takes acknowledged shared preferences from the daemon.
-func (m *AppModel) ApplyUI(prefs daemon.UIPreferences) {
+func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
 	if len(prefs.SessionETags) != 0 || len(prefs.Opens) != 0 {
 		m.SessionGen++ // Earlier listings predate these acknowledged session facts.
 	}
@@ -125,7 +127,7 @@ func applySessionPreferences(session daemon.Session, prefs daemon.UIPreferences)
 	return session
 }
 
-func (m *AppModel) refreshSettingsCmd() tea.Cmd {
+func (m *Workspace) refreshSettingsCmd() tea.Cmd {
 	if m.UISaving {
 		return nil
 	}
@@ -133,7 +135,7 @@ func (m *AppModel) refreshSettingsCmd() tea.Cmd {
 	return m.loadSettingsCmd(m.SettingsGen)
 }
 
-func (m *AppModel) loadSettingsCmd(gen int) tea.Cmd {
+func (m *Workspace) loadSettingsCmd(gen int) tea.Cmd {
 	if m.UISaving {
 		return nil
 	}
@@ -159,7 +161,7 @@ func sessionAction(patch daemon.UIPreferencesPatch) string {
 	return ""
 }
 
-func (m *AppModel) patchUICmd(session string, patch daemon.UIPreferencesPatch, gen int) tea.Cmd {
+func (m *Workspace) patchUICmd(session string, patch daemon.UIPreferencesPatch, gen int) tea.Cmd {
 	conn := m.Conn
 	if session == "" {
 		patch.ETag = m.UI.ETag
@@ -188,7 +190,7 @@ func (m *AppModel) patchUICmd(session string, patch daemon.UIPreferencesPatch, g
 	}
 }
 
-func (m *AppModel) recordOpenCmd(session string) tea.Cmd {
+func (m *Workspace) recordOpenCmd(session string) tea.Cmd {
 	conn := m.Conn
 	return func() tea.Msg {
 		prefs, err := daemon.RecordOpen(context.Background(), conn, session)

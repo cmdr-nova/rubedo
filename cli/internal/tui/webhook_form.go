@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -22,7 +24,7 @@ type webhookForm struct {
 var hookFields = []string{hookFieldSession, hookFieldName, hookFieldSecret, hookFieldHeader, hookFieldPrefix}
 
 func newWebhookForm(editing *webhookEntry, sessions []daemon.Session, current string) *webhookForm {
-	f := &webhookForm{form: newForm(hookFields, hookFieldSecret), sessionChoice: sessionChoice{Sessions: sessions, Current: current, Chosen: current}}
+	f := &webhookForm{form: newForm(hookFields, hookFieldSecret), Sessions: sessions, Current: current, Chosen: current}
 	f.Inputs[hookFieldSession].Placeholder = "type to filter"
 	f.Inputs[hookFieldName].Placeholder = "github-deploys"
 	f.Inputs[hookFieldHeader].SetValue(defaultSignatureHeader)
@@ -104,17 +106,17 @@ func (f *webhookForm) view(width int) []string {
 		title = "edit " + f.Editing.Name
 	}
 	f.fit(width - 14)
-	rows := []string{DefaultStyles.Bold.Render(title)}
+	rows := []string{chrome.DefaultStyles.Bold.Render(title)}
 	indent := strings.Repeat(" ", 13)
 	for i, key := range hookFields {
 		value := f.Inputs[key].View()
 		switch {
 		case key == hookFieldSession && f.Editing != nil:
-			value = DefaultStyles.Faint.Render(f.label())
+			value = chrome.DefaultStyles.Faint.Render(f.label())
 		case key == hookFieldSession && i != f.Focus:
 			value = f.label()
 		case key == hookFieldName && f.Editing != nil:
-			value = DefaultStyles.Faint.Render(f.Editing.Name)
+			value = chrome.DefaultStyles.Faint.Render(f.Editing.Name)
 		}
 		rows = append(rows, formRow(i == f.Focus, key, 11, value, width))
 		if key == hookFieldSession && i == f.Focus {
@@ -126,11 +128,11 @@ func (f *webhookForm) view(width int) []string {
 
 // footer explains the focused field and offers the keys every form shares.
 func (f *webhookForm) footer(width int) string {
-	var own []hint
+	var own []chrome.Hint
 	var note string
 	switch f.current() {
 	case hookFieldSession:
-		note, own = "which session deliveries wake", []hint{{"←→", "choose"}}
+		note, own = "which session deliveries wake", []chrome.Hint{{Key: "←→", Does: "choose"}}
 	case hookFieldName:
 		note = "letters, digits, _ or -"
 	case hookFieldSecret:
@@ -143,8 +145,8 @@ func (f *webhookForm) footer(width int) string {
 	case hookFieldPrefix:
 		note = "text before the hex digest · blank for none"
 	}
-	keys := append(own, hint{"esc", "cancel"}, hint{"ctrl+s", "save"}, hint{"enter", "next"}, hint{"tab/↑↓", "move"})
-	return footerLine(width, keys, DefaultStyles.Faint.Render(note), false)
+	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"})
+	return chrome.FooterLine(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
 }
 
 const (

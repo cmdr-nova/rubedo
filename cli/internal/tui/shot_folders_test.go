@@ -9,6 +9,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -41,42 +43,42 @@ func busyFolders(workspace string, n int) folderSessions {
 func init() {
 	session := daemon.Session{ID: "a", Workspace: shotHere}
 	right := tea.KeyPressMsg{Code: tea.KeyRight}
-	registerShots("folders",
-		shotState{"browse", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", nil)},
-		shotState{"move-session", folderShot(func() FolderPicker { return NewFolderPicker(remoteFolders("ready", ""), session, nil) }, "", nil)},
-		shotState{"retry-missing", folderShot(func() FolderPicker {
+	tuishots.Register("folders",
+		tuishots.State{Name: "browse", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", nil)},
+		tuishots.State{Name: "move-session", View: folderShot(func() FolderPicker { return NewFolderPicker(remoteFolders("ready", ""), session, nil) }, "", nil)},
+		tuishots.State{Name: "retry-missing", View: folderShot(func() FolderPicker {
 			return NewFolderPicker(remoteFolders("ready", ""), session, &WorkspaceRetry{Missing: "/Users/dawn/proj/gone", Prompt: "fix the bug"})
 		}, "", nil)},
-		shotState{"opening-host", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", func(m *FolderPicker) {
+		tuishots.State{Name: "opening-host", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", func(m *FolderPicker) {
 			delete(m.listings, m.listed)
 			host := m.typedHost().hostKey
 			m.probes[host] = daemon.HostStatus{Host: host, State: "warming", Step: "staging"}
 			m.rebuild()
 		})},
-		shotState{"listing-host", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", nil)},
-		shotState{"hosts", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "@", nil)},
-		shotState{"listing-failed", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "/nowhere/", nil)},
-		shotState{"host-warming", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("warming", ""), shotHere, "") }, "cher", nil)},
-		shotState{"host-needs-sign-in", folderShot(func() FolderPicker {
+		tuishots.State{Name: "listing-host", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", nil)},
+		tuishots.State{Name: "hosts", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "@", nil)},
+		tuishots.State{Name: "listing-failed", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "/nowhere/", nil)},
+		tuishots.State{Name: "host-warming", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("warming", ""), shotHere, "") }, "cher", nil)},
+		tuishots.State{Name: "host-needs-sign-in", View: folderShot(func() FolderPicker {
 			return NewFolderBrowser(remoteFolders("needs_auth", "Permission denied (publickey)"), shotHere, "")
 		}, "cher", nil)},
-		shotState{"host-unreachable", folderShot(func() FolderPicker {
+		tuishots.State{Name: "host-unreachable", View: folderShot(func() FolderPicker {
 			return NewFolderBrowser(remoteFolders("unreachable", "no route to host"), shotHere, "")
 		}, "cher", nil)},
-		shotState{"sessions-stepped", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
+		tuishots.State{Name: "sessions-stepped", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
 			*m, _ = m.Update(right)
 		})},
-		shotState{"sessions-stepped-many", folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotHere, 18), shotHere, "") }, "", func(m *FolderPicker) {
+		tuishots.State{Name: "sessions-stepped-many", View: folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotHere, 18), shotHere, "") }, "", func(m *FolderPicker) {
 			*m, _ = m.Update(right)
 		})},
-		shotState{"long-crumb", folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotDeep, 2), shotDeep, "") }, "", nil)},
-		shotState{"sessions-failed", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
+		tuishots.State{Name: "long-crumb", View: folderShot(func() FolderPicker { return NewFolderBrowser(busyFolders(shotDeep, 2), shotDeep, "") }, "", nil)},
+		tuishots.State{Name: "sessions-failed", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
 			m.sessionsError = "daemon did not answer"
 		})},
-		shotState{"notice", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
+		tuishots.State{Name: "notice", View: folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "", func(m *FolderPicker) {
 			m.Refused(errors.New("chernobog: connection refused"))
 		})},
-		shotState{"moving", folderShot(func() FolderPicker { return NewFolderPicker(remoteFolders("ready", ""), session, nil) }, "", func(m *FolderPicker) {
+		tuishots.State{Name: "moving", View: folderShot(func() FolderPicker { return NewFolderPicker(remoteFolders("ready", ""), session, nil) }, "", func(m *FolderPicker) {
 			m.moving = true
 		})},
 	)

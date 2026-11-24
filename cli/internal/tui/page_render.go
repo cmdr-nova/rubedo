@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -35,7 +38,7 @@ func (m *PageViewModel) focusRow(id string) {
 func pageEntry(row PageRow) listEntry {
 	tag := ""
 	if id := rowID(row); id != "" {
-		tag = DefaultStyles.Faint.Render(id)
+		tag = chrome.DefaultStyles.Faint.Render(id)
 	}
 	return listEntry{
 		key:     row.ID,
@@ -55,7 +58,7 @@ func toneGlyph(tone PageTone) string {
 	case ToneWarning, ToneActive:
 		return toneStyle(tone).Render("●")
 	}
-	return DefaultStyles.Faint.Render("·")
+	return chrome.DefaultStyles.Faint.Render("·")
 }
 
 // pageDetail is a row's pane: its text over its badge and id, then its
@@ -97,9 +100,9 @@ func pageDetailBody(detail string, width int) []string {
 			lines = append(lines, "")
 			continue
 		}
-		for _, part := range strings.Split(ansi.Wrap(line, max(1, width), ""), "\n") {
+		for part := range strings.SplitSeq(ansi.Wrap(line, max(1, width), ""), "\n") {
 			if inFence {
-				part = DefaultStyles.Faint.Render(part)
+				part = chrome.DefaultStyles.Faint.Render(part)
 			}
 			lines = append(lines, part)
 		}
@@ -127,13 +130,13 @@ func (m PageViewModel) emptyText() string {
 func toneStyle(tone PageTone) lipgloss.Style {
 	switch tone {
 	case ToneActive:
-		return DefaultStyles.Success
+		return chrome.DefaultStyles.Success
 	case ToneWarning:
-		return DefaultStyles.Warning
+		return chrome.DefaultStyles.Warning
 	case ToneMuted:
-		return DefaultStyles.Faint
+		return chrome.DefaultStyles.Faint
 	}
-	return DefaultStyles.Muted
+	return chrome.DefaultStyles.Muted
 }
 
 // rowID is the quiet #id a row shows, unless its id is its text.
@@ -154,9 +157,9 @@ func pageNotice(msg pageActionExecutedMsg) string {
 	return notice
 }
 
-// View draws the rows beside the highlighted row's detail; a prompt or a
+// Page draws the rows beside the highlighted row's detail; a prompt or a
 // question takes the footer, and the filter rests while one is open.
-func (m PageViewModel) View() string {
+func (m PageViewModel) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	lv := m.listView
 	lv.Empty = m.emptyText()
@@ -165,13 +168,13 @@ func (m PageViewModel) View() string {
 	}
 	right := ""
 	if m.Doc != nil {
-		right = DefaultStyles.Faint.Render(m.Doc.Summary)
+		right = chrome.DefaultStyles.Faint.Render(m.Doc.Summary)
 	}
-	f := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render(m.Command), right, m.footer(width))
+	f := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(m.Command), right, m.footer(width))
 	if m.Doc != nil && len(m.Doc.Rows) > 0 && !m.hasDetail() {
-		f.pane = nil
+		f.Detail = nil
 	}
-	return f.view(m.Width, m.Height)
+	return f
 }
 
 // prompt is the line above the keys where an action asks for what it needs,
@@ -196,11 +199,11 @@ func (m PageViewModel) prompt() string {
 		for i, opt := range m.fieldChoices() {
 			label := " " + opt + " "
 			if i == m.ChoiceIndex {
-				label = selectedLine(label, 0)
+				label = chrome.SelectedLine(label, 0)
 			}
 			options = append(options, label)
 		}
-		return " " + DefaultStyles.Prompt.Render(m.actionTitle()) + " " + promptLead() + strings.Join(options, "")
+		return " " + chrome.DefaultStyles.Prompt.Render(m.actionTitle()) + " " + chrome.PromptLead() + strings.Join(options, "")
 	case modeText:
 		return m.textLead() + m.TextInput.View()
 	}
@@ -224,17 +227,17 @@ func (m PageViewModel) textLead() string {
 		return ""
 	}
 	field := cmp.Or(m.currentField().Label, m.CurrentAction.Label)
-	return " " + DefaultStyles.Prompt.Render(m.actionTitle()+" · "+field) + " " + promptLead()
+	return " " + chrome.DefaultStyles.Prompt.Render(m.actionTitle()+" · "+field) + " " + chrome.PromptLead()
 }
 
 // footer is the prompt or question above the keys and one status: a failure,
 // a notice, or work in flight.
 func (m PageViewModel) footer(width int) string {
 	if m.Mode == modeConfirm {
-		return m.confirm.footer(width, m.Error)
+		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	line := footerLine(width, m.hints(), status, urgent)
+	line := chrome.FooterLine(width, m.hints(), status, urgent)
 	if prompt := m.prompt(); prompt != "" {
 		return prompt + "\n" + line
 	}
@@ -246,71 +249,49 @@ func (m PageViewModel) footer(width int) string {
 func (m PageViewModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
-		return DefaultStyles.Error.Render(m.Error), true
+		return chrome.DefaultStyles.Error.Render(m.Error), true
 	case m.Busy:
-		return DefaultStyles.Busy.Render("working…"), true
+		return chrome.DefaultStyles.Busy.Render("working…"), true
 	case m.Notice != "":
-		return DefaultStyles.Success.Render(m.Notice), true
+		return chrome.DefaultStyles.Success.Render(m.Notice), true
 	}
 	return "", false
 }
 
 // hints is the keys for the mode the page is in, most important first.
-func (m PageViewModel) hints() []hint {
+func (m PageViewModel) hints() []chrome.Hint {
 	switch {
 	case m.Busy:
-		return []hint{{"esc", "back"}}
+		return []chrome.Hint{{Key: "esc", Does: "back"}}
 	case m.Doc == nil:
-		return []hint{{"ctrl+r", "retry"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	case m.Mode == modeText:
-		return []hint{{"enter", "save"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}
 	case m.Mode == modeChoice:
-		return []hint{{"←→", "choose"}, {"enter", "apply"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "←→", Does: "choose"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "cancel"}}
 	case m.Mode == modeActions:
-		return []hint{{"↑↓", "action"}, {"enter", "choose"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "action"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "cancel"}}
 	}
 	return m.browseHints()
 }
 
 // browseHints lists the first two of the row's chords, the menu that lists
 // them all, the rest of the chords, then refresh, and esc last.
-func (m PageViewModel) browseHints() []hint {
-	var hints, chords []hint
+func (m PageViewModel) browseHints() []chrome.Hint {
+	var hints, chords []chrome.Hint
 	if len(m.rows) > 1 {
-		hints = append(hints, hint{"↑↓", "move"})
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"})
 	}
 	for _, act := range m.Doc.Actions {
 		if act.Key != "" && (!act.Row || m.currentRow() != nil) {
-			chords = append(chords, hint{act.Key, act.Label})
+			chords = append(chords, chrome.Hint{Key: act.Key, Does: act.Label})
 		}
 	}
 	first := min(2, len(chords))
 	hints = append(hints, chords[:first]...)
 	if len(m.Doc.Actions) > 0 {
-		hints = append(hints, hint{"ctrl+a", "actions"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+a", Does: "actions"})
 	}
 	hints = append(hints, chords[first:]...)
-	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
-}
-
-// fitHints is " " and the labelled hints in room columns. A screen lists its
-// hints most important first and esc last. What the screen already says goes
-// first: moving, then the least important hints one at a time from the end,
-// always keeping esc. Empty when not even three of them fit.
-func fitHints(hints []hint, room int) string {
-	still := slices.DeleteFunc(slices.Clone(hints), func(h hint) bool { return h.key == "↑↓" })
-	candidates := [][]hint{hints, still}
-	leaving := slices.IndexFunc(still, func(h hint) bool { return h.key == "esc" })
-	if leaving >= 0 {
-		staying := slices.Delete(slices.Clone(still), leaving, leaving+1)
-		for n := len(staying) - 1; n >= min(2, len(staying)); n-- {
-			candidates = append(candidates, append(slices.Clone(staying[:n]), still[leaving]))
-		}
-	}
-	for _, candidate := range candidates {
-		if line := " " + keyHints(candidate...); len(candidate) > 0 && ansi.StringWidth(line) <= room {
-			return line
-		}
-	}
-	return ""
+	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }

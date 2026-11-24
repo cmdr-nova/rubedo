@@ -6,11 +6,12 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testutil/tuishots"
 )
 
 func init() {
-	registerShots("chat",
-		shotState{name: "generating-titled", view: func(w, h int) string {
+	tuishots.Register("chat",
+		tuishots.State{Name: "generating-titled", View: func(w, h int) string {
 			return renderLiveChatShot(&daemon.ToolProgress{
 				CallID: "p1",
 				Name:   "python",
@@ -19,7 +20,7 @@ func init() {
 				Code:   &daemon.ToolCodePreview{Text: "# find which go files label python cells\nprint(1)"},
 			}, w, h)
 		}},
-		shotState{name: "generating-untitled", view: func(w, h int) string {
+		tuishots.State{Name: "generating-untitled", View: func(w, h int) string {
 			return renderLiveChatShot(&daemon.ToolProgress{
 				CallID: "p2",
 				Name:   "python",
@@ -27,7 +28,7 @@ func init() {
 				Code:   &daemon.ToolCodePreview{Text: "import os\nprint(os.getcwd())"},
 			}, w, h)
 		}},
-		shotState{name: "running-titled", view: func(w, h int) string {
+		tuishots.State{Name: "running-titled", View: func(w, h int) string {
 			return renderLiveChatShot(&daemon.ToolProgress{
 				CallID: "p3",
 				Name:   "python",
@@ -36,7 +37,7 @@ func init() {
 				Code:   &daemon.ToolCodePreview{Text: "print(1)"},
 			}, w, h)
 		}},
-		shotState{name: "running-cjk", view: func(w, h int) string {
+		tuishots.State{Name: "running-cjk", View: func(w, h int) string {
 			return renderLiveChatShot(&daemon.ToolProgress{
 				CallID: "p4",
 				Name:   "python",
@@ -44,35 +45,35 @@ func init() {
 				Title:  "東京e\u0301界のファイルを検索する",
 			}, w, h)
 		}},
-		shotState{name: "settled-titled", view: func(w, h int) string {
+		tuishots.State{Name: "settled-titled", View: func(w, h int) string {
 			return renderSettledChatShot("find which go files label python cells", "# find which go files label python cells\nprint(1)", w, h)
 		}},
-		shotState{name: "settled-no-title", view: func(w, h int) string {
+		tuishots.State{Name: "settled-no-title", View: func(w, h int) string {
 			return renderSettledChatShot("", "import os\nprint(os.getcwd())", w, h)
 		}},
-		shotState{name: "settled-long-title", view: func(w, h int) string {
+		tuishots.State{Name: "settled-long-title", View: func(w, h int) string {
 			return renderSettledChatShot("examine and categorize all repository files across multiple nested directory structures to compute statistics", "# examine and categorize all repository files across multiple nested directory structures to compute statistics\nx = 1", w, h)
 		}},
-		shotState{name: "settled-cjk-title", view: func(w, h int) string {
+		tuishots.State{Name: "settled-cjk-title", View: func(w, h int) string {
 			return renderSettledChatShot("東京e\u0301界のファイルを検索する", "# 東京e\u0301界のファイルを検索する\nprint('done')", w, h)
 		}},
-		shotState{name: "compaction-preparing", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-preparing", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "preparing"}, w, h)
 		}},
-		shotState{name: "compaction-summarizing-start", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-summarizing-start", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "summarizing", Total: new(int64(5))}, w, h)
 		}},
-		shotState{name: "compaction-summarizing-partial", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-summarizing-partial", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "summarizing", Completed: 2, Total: new(int64(5))}, w, h)
 		}},
-		shotState{name: "compaction-merging-partial", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-merging-partial", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "merging", Completed: 1, Total: new(int64(3))}, w, h)
 		}},
-		shotState{name: "compaction-notes-partial", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-notes-partial", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "notes", Completed: 1, Total: new(int64(2))}, w, h)
 		}},
-		shotState{name: "compaction-legacy", view: func(w, h int) string { return renderCompactionChatShot(nil, w, h) }},
-		shotState{name: "usage-cost", view: func(w, h int) string {
+		tuishots.State{Name: "compaction-legacy", View: func(w, h int) string { return renderCompactionChatShot(nil, w, h) }},
+		tuishots.State{Name: "usage-cost", View: func(w, h int) string {
 			return renderUsageChatShot(daemon.Usage{
 				Model:              "claude-haiku-5.5",
 				PromptTokens:       new(int(396_000)),
@@ -81,7 +82,7 @@ func init() {
 				Spent:              &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
 			}, w, h)
 		}},
-		shotState{name: "usage-cost-below-a-cent", view: func(w, h int) string {
+		tuishots.State{Name: "usage-cost-below-a-cent", View: func(w, h int) string {
 			return renderUsageChatShot(daemon.Usage{
 				Model:              "claude-haiku-5.5",
 				PromptTokens:       new(int(1_200)),
@@ -89,14 +90,14 @@ func init() {
 				Spent:              &daemon.Cost{Usd: 0.0018, Basis: daemon.BasisCharged},
 			}, w, h)
 		}},
-		shotState{name: "usage-no-charge", view: func(w, h int) string {
+		tuishots.State{Name: "usage-no-charge", View: func(w, h int) string {
 			return renderUsageChatShot(daemon.Usage{
 				Model:              "deepseek-v4.1-flash",
 				PromptTokens:       new(int(32_000)),
 				CachedPromptTokens: new(int(24_000)),
 			}, w, h)
 		}},
-		shotState{name: "usage-size-after-compaction", view: func(w, h int) string {
+		tuishots.State{Name: "usage-size-after-compaction", View: func(w, h int) string {
 			// A compaction made no call: the footer shows the strategy's size.
 			return renderUsageChatShot(daemon.Usage{
 				Model:        "claude-haiku-5.5",
@@ -110,7 +111,7 @@ func init() {
 				Spent: &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
 			}, w, h)
 		}},
-		shotState{name: "usage-size-counted", view: func(w, h int) string {
+		tuishots.State{Name: "usage-size-counted", View: func(w, h int) string {
 			return renderUsageChatShot(daemon.Usage{
 				Model:        "claude-haiku-5.5",
 				PromptTokens: new(int(12_400)),
@@ -118,7 +119,7 @@ func init() {
 				Size:         &daemon.Size{Tokens: 12_400, Measured: &daemon.MeasuredSize{Tokens: 12_400}},
 			}, w, h)
 		}},
-		shotState{name: "usage-cost-after-model-switch", view: func(w, h int) string {
+		tuishots.State{Name: "usage-cost-after-model-switch", View: func(w, h int) string {
 			// The last call used the old model. The spend belongs to the session,
 			// so it still shows.
 			return renderUsageChatShotForModel(daemon.Usage{
@@ -128,56 +129,56 @@ func init() {
 				Spent:              &daemon.Cost{Usd: 0.4213, Basis: daemon.BasisCounted},
 			}, "deepseek-v4.1-flash", w, h)
 		}},
-		shotState{name: "fast-off", view: func(w, h int) string { return renderFastChatShot(false, w, h) }},
-		shotState{name: "fast-on", view: func(w, h int) string { return renderFastChatShot(true, w, h) }},
-		shotState{name: "direnv-blocked", view: renderDirenvChatShot},
-		shotState{name: "background-jobs-nested", view: renderBackgroundJobsChatShot},
-		shotState{name: "inline-skill", view: func(w, h int) string {
+		tuishots.State{Name: "fast-off", View: func(w, h int) string { return renderFastChatShot(false, w, h) }},
+		tuishots.State{Name: "fast-on", View: func(w, h int) string { return renderFastChatShot(true, w, h) }},
+		tuishots.State{Name: "direnv-blocked", View: renderDirenvChatShot},
+		tuishots.State{Name: "background-jobs-nested", View: renderBackgroundJobsChatShot},
+		tuishots.State{Name: "inline-skill", View: func(w, h int) string {
 			return renderCommandMenuChatShot("Review this patch with $baby", w, h)
 		}},
-		shotState{name: "command-argument-choices", view: func(w, h int) string {
+		tuishots.State{Name: "command-argument-choices", View: func(w, h int) string {
 			return renderCommandMenuChatShot("/reload ", w, h)
 		}},
-		shotState{name: "command-argument-filtered", view: func(w, h int) string {
+		tuishots.State{Name: "command-argument-filtered", View: func(w, h int) string {
 			return renderCommandMenuChatShot("/reload m", w, h)
 		}},
-		shotState{name: "shell-running", view: func(w, h int) string {
+		tuishots.State{Name: "shell-running", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-1", Command: "printf output", Status: "running", Output: "first\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 38}, false, w, h)
 		}},
-		shotState{name: "shell-collapsed", view: func(w, h int) string {
+		tuishots.State{Name: "shell-collapsed", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-2", Command: "echo foobar", Status: "completed", ExitCode: new(int64(0)), Output: "foobar\nsecond\nthird\nfourth\nfifth\nsixth\n", OutputBytes: 39}, false, w, h)
 		}},
-		shotState{name: "shell-queued-for-agent", view: func(w, h int) string {
+		tuishots.State{Name: "shell-queued-for-agent", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-queued", Command: "echo foobar", Status: "completed", Delivery: "pending", Output: "foobar\n"}, false, w, h)
 		}},
-		shotState{name: "shell-sent-to-agent", view: func(w, h int) string {
+		tuishots.State{Name: "shell-sent-to-agent", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-sent", Command: "echo foobar", Status: "completed", Delivery: "delivered", Output: "foobar\n"}, false, w, h)
 		}},
-		shotState{name: "shell-legacy-unknown", view: func(w, h int) string {
+		tuishots.State{Name: "shell-legacy-unknown", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-legacy", Command: "echo foobar", Status: "completed", Delivery: "unknown", Output: "foobar\n"}, false, w, h)
 		}},
-		shotState{name: "shell-running-pending", view: func(w, h int) string {
+		tuishots.State{Name: "shell-running-pending", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-running-pending", Command: "echo foobar", Status: "running", Delivery: "pending", Output: ""}, false, w, h)
 		}},
-		shotState{name: "shell-expanded", view: func(w, h int) string {
+		tuishots.State{Name: "shell-expanded", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-3", Command: "cat report.txt", Status: "completed", ExitCode: new(int64(0)), Output: "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\n", OutputBytes: 48}, true, w, h)
 		}},
-		shotState{name: "shell-empty", view: func(w, h int) string {
+		tuishots.State{Name: "shell-empty", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-4", Command: "true", Status: "completed", ExitCode: new(int64(0))}, false, w, h)
 		}},
-		shotState{name: "shell-error", view: func(w, h int) string {
+		tuishots.State{Name: "shell-error", View: func(w, h int) string {
 			msg := "permission denied"
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-5", Command: "./deploy.sh", Status: "failed", Error: &msg, Output: "could not execute command\n", OutputBytes: 23}, false, w, h)
 		}},
-		shotState{name: "shell-cancelled", view: func(w, h int) string {
+		tuishots.State{Name: "shell-cancelled", View: func(w, h int) string {
 			return renderShellChatShot(daemon.ShellCommand{ID: "shell-6", Command: "sleep 60", Status: "cancelled", Output: "stopped after 3 seconds\n", OutputBytes: 24}, false, w, h)
 		}},
 	)
 	for index, animation := range fastAnimations {
 		for tick := range animation {
-			shotScreens["chat"] = append(shotScreens["chat"], shotState{
-				name: fmt.Sprintf("fast-faces-%d-frame-%d", index, tick),
-				view: func(w, h int) string { return renderFastFaceShot(index, tick, w, h) },
+			tuishots.Register("chat", tuishots.State{
+				Name: fmt.Sprintf("fast-faces-%d-frame-%d", index, tick),
+				View: func(w, h int) string { return renderFastFaceShot(index, tick, w, h) },
 			})
 		}
 	}

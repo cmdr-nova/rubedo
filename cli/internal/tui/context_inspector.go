@@ -2,12 +2,15 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -18,18 +21,18 @@ import (
 // ContextDetail is one section's content, read a page at a time and scrolled
 // line by line.
 type ContextDetail struct {
-	Value   *daemon.ContextPage
-	Error   string
+	Value       *daemon.ContextPage
+	wrappedFrom *daemon.ContextPage
+	Error       string
+	// wrapped is wrappedFrom's content at wrappedWidth, kept because every
+	// scroll step reads it and a page can be long.
+	wrapped []string
 	Section daemon.ContextSection
 	Page    int
 	Scroll  int
 	// visible is the body rows the last frame drew; page jumps move by it.
-	visible int
-	// wrapped is wrappedFrom's content at wrappedWidth, kept because every
-	// scroll step reads it and a page can be long.
-	wrapped      []string
+	visible      int
 	wrappedWidth int
-	wrappedFrom  *daemon.ContextPage
 }
 
 // rows is the page's content wrapped to width.
@@ -52,16 +55,16 @@ func (d *ContextDetail) scroll(by int) {
 // from, any warning, then the scrolled rows.
 func (d *ContextDetail) list(width, height int) []string {
 	sec := d.Section
-	head := []string{DefaultStyles.Faint.Render(fmt.Sprintf("%s · page %d/%d · %s", sec.Source, d.Page+1, sec.Pages, contextCount(sec.ByteCount, "byte")))}
+	head := []string{chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%s · page %d/%d · %s", sec.Source, d.Page+1, sec.Pages, contextCount(sec.ByteCount, "byte")))}
 	var rows []string
 	switch {
 	case d.Error != "":
-		head = append(head, DefaultStyles.Error.Render(d.Error))
+		head = append(head, chrome.DefaultStyles.Error.Render(d.Error))
 	case d.Value == nil:
-		head = append(head, DefaultStyles.Faint.Render("loading inspectable prepared content…"))
+		head = append(head, chrome.DefaultStyles.Faint.Render("loading inspectable prepared content…"))
 	default:
 		if d.Value.Omitted != "" {
-			head = append(head, DefaultStyles.Warning.Render("omitted: "+d.Value.Omitted))
+			head = append(head, chrome.DefaultStyles.Warning.Render("omitted: "+d.Value.Omitted))
 		}
 		head = append(head, "")
 		rows = d.rows(max(1, width-2))
@@ -121,7 +124,7 @@ func NewContextInspectorModel(conn *daemon.Connection, sessionID string) Context
 
 func (m *ContextInspectorModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 
 func (m ContextInspectorModel) Init() tea.Cmd {
@@ -194,13 +197,13 @@ func (m *ContextInspectorModel) setSections() {
 }
 
 func sectionEntry(i int, sec daemon.ContextSection) listEntry {
-	tag := DefaultStyles.Faint.Render("no content")
+	tag := chrome.DefaultStyles.Faint.Render("no content")
 	if sec.Pages > 0 {
-		tag = DefaultStyles.Muted.Render(contextCount(sec.Pages, "page"))
+		tag = chrome.DefaultStyles.Muted.Render(contextCount(sec.Pages, "page"))
 	}
 	return listEntry{
 		key:    sec.ID,
-		lead:   DefaultStyles.Faint.Render(fmt.Sprintf("%d.", i+1)),
+		lead:   chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%d.", i+1)),
 		name:   sec.Label,
 		desc:   sec.Source,
 		tag:    tag,
@@ -343,7 +346,7 @@ func (m ContextInspectorModel) list(width, height int) []string {
 		head = nil
 	}
 	for i := range head {
-		head[i] = svFit("  "+head[i], width)
+		head[i] = chrome.Fit("  "+head[i], width)
 	}
 	lv := m.listView
 	lv.Empty = m.emptyText()
@@ -351,23 +354,23 @@ func (m ContextInspectorModel) list(width, height int) []string {
 }
 
 func (m ContextInspectorModel) footer(width int) string {
-	hints := []hint{{"↑↓", "move"}, {"enter", "inspect"}, {"ctrl+r", "refresh"}, {"esc", "back"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "inspect"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
 	var status string
 	urgent := true
 	switch {
 	case m.Error != "":
-		status = DefaultStyles.Error.Render(m.Error)
+		status = chrome.DefaultStyles.Error.Render(m.Error)
 	case m.Loading:
-		status, urgent = DefaultStyles.Faint.Render("loading…"), false
+		status, urgent = chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Snapshot != nil:
-		status, urgent = DefaultStyles.Faint.Render(counted(len(m.Snapshot.Sections), "section")), false
+		status, urgent = chrome.DefaultStyles.Faint.Render(counted(len(m.Snapshot.Sections), "section")), false
 	}
-	return footerLine(width, hints, status, urgent)
+	return chrome.FooterLine(width, hints, status, urgent)
 }
 
 // readerFooter is the footer while a section's content is open.
 func readerFooter(width int) string {
-	return footerLine(width, []hint{{"↑↓", "scroll"}, {"pgup/pgdn", "jump"}, {"←→", "page"}, {"esc", "sections"}}, "", false)
+	return chrome.FooterLine(width, []chrome.Hint{{Key: "↑↓", Does: "scroll"}, {Key: "pgup/pgdn", Does: "jump"}, {Key: "←→", Does: "page"}, {Key: "esc", Does: "sections"}}, "", false)
 }
 
 func (m ContextInspectorModel) Update(msg tea.Msg) (ContextInspectorModel, tea.Cmd) {
@@ -397,7 +400,7 @@ func (m ContextInspectorModel) Update(msg tea.Msg) (ContextInspectorModel, tea.C
 		}
 		return m.sectionsKey(msg)
 	}
-	cmd := m.listView.update(msg)
+	cmd := m.update(msg)
 	return m, cmd
 }
 
@@ -448,7 +451,7 @@ func (m ContextInspectorModel) sectionsKey(msg tea.KeyPressMsg) (ContextInspecto
 		m.Generation = nextPageGeneration()
 		return m, m.loadSnapshotCmd(m.Generation)
 	}
-	cmd := m.listView.update(msg)
+	cmd := m.update(msg)
 	return m, cmd
 }
 
@@ -469,22 +472,22 @@ func contextCount(n int, unit string) string {
 }
 
 // reader is the section's content as a list with no filter and no pane.
-func (m ContextInspectorModel) reader() listFrame {
-	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/context")
-	return listFrame{
-		title:  title,
-		right:  DefaultStyles.Faint.Render(m.Detail.Section.Label),
-		list:   m.Detail.list,
-		footer: readerFooter(max(1, m.Width)),
+func (m ContextInspectorModel) reader() terminalui.Page {
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/context")
+	return terminalui.Page{
+		Title:  title,
+		Meta:   chrome.DefaultStyles.Faint.Render(m.Detail.Section.Label),
+		List:   m.Detail.list,
+		Footer: readerFooter(max(1, m.Width)),
 	}
 }
 
-func (m ContextInspectorModel) View() string {
+func (m ContextInspectorModel) Page() terminalui.Page {
 	if m.Detail != nil {
-		return m.reader().view(m.Width, m.Height)
+		return m.reader()
 	}
-	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/context")
-	f := m.listView.frame(title, DefaultStyles.Faint.Render("prepared request"), m.footer(max(1, m.Width)))
-	f.list = m.list
-	return f.view(m.Width, m.Height)
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/context")
+	f := m.frame(title, chrome.DefaultStyles.Faint.Render("prepared request"), m.footer(max(1, m.Width)))
+	f.List = m.list
+	return f
 }

@@ -5,10 +5,11 @@ package tui
 import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
-	tea "charm.land/bubbletea/v2"
 	"slices"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestEffortSourceSwitchStagesAndAppliesOnlyOnEnter(t *testing.T) {
@@ -77,11 +78,11 @@ func TestModelPickerSavingDefaultsRequiresSeparateConfirmation(t *testing.T) {
 	}
 	save := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 	m, cmd = m.Update(save)
-	if cmd != nil || !m.confirm.asking() {
+	if cmd != nil || !m.confirm.Asking() {
 		t.Fatal("saving a profile default must ask first")
 	}
 	m, cmd = m.Update(keyEsc)
-	if cmd != nil || m.confirm.asking() {
+	if cmd != nil || m.confirm.Asking() {
 		t.Fatal("escape must cancel saving defaults")
 	}
 	m, _ = m.Update(save)

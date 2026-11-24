@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -14,13 +16,6 @@ import (
 type form struct {
 	Inputs map[string]*textinput.Model
 	Focus  int
-}
-
-// newField is a text input that follows a label instead of a prompt.
-func newField() textinput.Model {
-	input := newTextInput()
-	input.Prompt = ""
-	return input
 }
 
 // ask re-arms input for the next question, masking a secret, and reports
@@ -45,7 +40,7 @@ func echo(secret bool) textinput.EchoMode {
 func newForm(keys []string, masked ...string) form {
 	f := form{Inputs: map[string]*textinput.Model{}}
 	for _, key := range keys {
-		input := newField()
+		input := chrome.NewField()
 		input.CharLimit, input.EchoMode = 4096, echo(slices.Contains(masked, key))
 		f.Inputs[key] = &input
 	}
@@ -110,23 +105,23 @@ func (f form) fit(width int) {
 func formRow(focused bool, label string, pad int, value string, width int) string {
 	lead := "  "
 	if focused {
-		lead = promptLead()
+		lead = chrome.PromptLead()
 	}
 	return ansi.Truncate(lead+padRight(label, pad)+value, width, "…")
 }
 
 // formFooter explains the focused field, then offers the keys every form
 // shares after any of its own.
-func formFooter(note string, width int, own ...hint) string {
-	hints := append(own, hint{"tab/↑↓", "move"}, hint{"ctrl+s", "save"}, hint{"enter", "next"}, hint{"esc", "cancel"})
+func formFooter(note string, width int, own ...chrome.Hint) string {
+	hints := append(own, chrome.Hint{Key: "tab/↑↓", Does: "move"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "esc", Does: "cancel"})
 	if note == "" {
-		return footerLine(width, hints, "", false)
+		return chrome.FooterLine(width, hints, "", false)
 	}
-	note = DefaultStyles.Faint.Render(note)
-	if keys := fitHints(hints, width-ansi.StringWidth(note)-3); keys != "" {
-		return " " + note + DefaultStyles.Decor.Render(" · ") + keys[1:]
+	note = chrome.DefaultStyles.Faint.Render(note)
+	if keys := chrome.FitHints(hints, width-ansi.StringWidth(note)-3); keys != "" {
+		return " " + note + chrome.DefaultStyles.Decor.Render(" · ") + keys[1:]
 	}
-	return " " + ansi.Truncate(note, max(1, width-2), "…") + "\n" + footerLine(width, hints, "", false)
+	return " " + ansi.Truncate(note, max(1, width-2), "…") + "\n" + chrome.FooterLine(width, hints, "", false)
 }
 
 func padRight(s string, n int) string {

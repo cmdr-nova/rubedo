@@ -64,7 +64,7 @@ type detachMsg struct{}
 // attachedApp is a session's new daemon, shown in place of this one's
 // screens until it quits.
 type attachedApp struct {
-	app        *AppModel
+	app        *Workspace
 	attachment *attach.Attachment
 }
 
@@ -86,7 +86,7 @@ func cdTarget(workspace, input string) (string, bool) {
 // askCD opens the /cd question for target and asks the daemon whether the
 // session can move there, naming the folder first when it was typed under
 // the host's home.
-func (m *AppModel) askCD(target string, retry *WorkspaceRetry) tea.Cmd {
+func (m *Workspace) askCD(target string, retry *WorkspaceRetry) tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -113,12 +113,12 @@ func (m *AppModel) askCD(target string, retry *WorkspaceRetry) tea.Cmd {
 	}, m.cdTick(gen))
 }
 
-func (m *AppModel) cdTick(gen int64) tea.Cmd {
+func (m *Workspace) cdTick(gen int64) tea.Cmd {
 	return tea.Tick(faceInterval, func(time.Time) tea.Msg { return cdTickMsg{Gen: gen} })
 }
 
 // handleCD takes the /cd question's messages and its keys while it shows.
-func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case cdAskMsg:
 		return m.askCD(msg.Target, msg.Retry), true
@@ -176,7 +176,7 @@ func (m *AppModel) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // cdKey does what a key on the question chose.
-func (m *AppModel) cdKey(choice cdChoice) tea.Cmd {
+func (m *Workspace) cdKey(choice cdChoice) tea.Cmd {
 	q := m.cd
 	switch choice {
 	case cdClose, cdLater:
@@ -206,7 +206,7 @@ func (m *AppModel) cdKey(choice cdChoice) tea.Cmd {
 // after a move that failed takes a new transfer id; after a request that
 // failed it asks again under the same one, which joins the move if it went
 // on.
-func (m *AppModel) startMove() tea.Cmd {
+func (m *Workspace) startMove() tea.Cmd {
 	q := m.cd
 	if q.listed && q.move.State != "failed" {
 		q.phase, q.failure = cdMoving, ""
@@ -230,7 +230,7 @@ func (m *AppModel) startMove() tea.Cmd {
 
 // moveProgressed takes the move's latest state: a settled move fails in the
 // box or opens the session where it went; otherwise it is read again.
-func (m *AppModel) moveProgressed(msg cdMoveMsg) tea.Cmd {
+func (m *Workspace) moveProgressed(msg cdMoveMsg) tea.Cmd {
 	q := m.cd
 	defer m.syncMoveStatus()
 	if msg.Err != nil {
@@ -260,7 +260,7 @@ func (m *AppModel) moveProgressed(msg cdMoveMsg) tea.Cmd {
 
 // movedAway marks the session moved here and opens it on the daemon it
 // went to, with what was typed or waiting to be sent.
-func (m *AppModel) movedAway(move daemon.Move) tea.Cmd {
+func (m *Workspace) movedAway(move daemon.Move) tea.Cmd {
 	q := m.cd
 	host, _ := daemon.SplitLocation(q.target)
 	m.markMove(q.sessionID, &daemon.SessionMoved{Host: q.host(), Workspace: q.target, TransferID: q.transferID, At: time.Now()}, nil)
@@ -276,7 +276,7 @@ func (m *AppModel) movedAway(move daemon.Move) tea.Cmd {
 }
 
 // attachMoved opens the chat's moved session where it went.
-func (m *AppModel) attachMoved(msg ChatAttachMsg) tea.Cmd {
+func (m *Workspace) attachMoved(msg ChatAttachMsg) tea.Cmd {
 	moved := m.Chat.moved
 	if moved == nil || msg.SessionID != m.Chat.SessionID {
 		return nil
@@ -289,7 +289,7 @@ func (m *AppModel) attachMoved(msg ChatAttachMsg) tea.Cmd {
 // attachCmd forwards a port to host's daemon and reads what the attached
 // view opens with. home is that daemon's albedo home there, read from the
 // transfer when it is not known.
-func (m *AppModel) attachCmd(host, home, sessionID, transferID, draft string) tea.Cmd {
+func (m *Workspace) attachCmd(host, home, sessionID, transferID, draft string) tea.Cmd {
 	conn, open := m.Conn, m.openAttachment
 	if open == nil {
 		open = func(ctx context.Context, host, home string) (*attach.Attachment, error) {
@@ -329,7 +329,7 @@ func (m *AppModel) attachCmd(host, home, sessionID, transferID, draft string) te
 
 // attached shows the session on its new daemon, or why it could not be
 // reached in the moved session's banner.
-func (m *AppModel) attached(msg attachedMsg) tea.Cmd {
+func (m *Workspace) attached(msg attachedMsg) tea.Cmd {
 	var lost []string
 	if m.cd != nil {
 		lost = m.cd.move.Lost
@@ -360,7 +360,7 @@ func (m *AppModel) attached(msg attachedMsg) tea.Cmd {
 	m.Chat.Close()
 	m.State = AppStateSessionPicker
 	session := msg.Session
-	child := NewAppModel(msg.Attachment.Conn, Bootstrap{Sessions: msg.Sessions, Settings: msg.Settings}, &session, session.Workspace, false, m.openBrowser)
+	child := NewWorkspace(msg.Attachment.Conn, Bootstrap{Sessions: msg.Sessions, Settings: msg.Settings}, &session, session.Workspace, false, m.openBrowser)
 	child.nested, child.Tick, child.Graphemes = true, m.Tick, m.Graphemes
 	if msg.Draft != "" {
 		child.Chat.TextArea.SetValue(msg.Draft)
@@ -370,12 +370,12 @@ func (m *AppModel) attached(msg attachedMsg) tea.Cmd {
 	}
 	m.attachedTo = &attachedApp{app: child, attachment: msg.Attachment}
 	w, h := m.Width, m.Height
-	return tea.Batch(child.Init(), func() tea.Msg { return tea.WindowSizeMsg{Width: w, Height: h} })
+	return tea.Batch(child.Client.Init(), func() tea.Msg { return tea.WindowSizeMsg{Width: w, Height: h} })
 }
 
 // updateAttached hands msg to the attached view; it returns false while
 // nothing is attached.
-func (m *AppModel) updateAttached(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) updateAttached(msg tea.Msg) (tea.Cmd, bool) {
 	if m.attachedTo == nil {
 		return nil, false
 	}
@@ -385,14 +385,12 @@ func (m *AppModel) updateAttached(msg tea.Msg) (tea.Cmd, bool) {
 	case tea.WindowSizeMsg:
 		m.Width, m.Height = msg.Width, msg.Height
 	}
-	model, cmd := m.attachedTo.app.Update(msg)
-	m.attachedTo.app = model.(*AppModel)
-	return cmd, true
+	return m.attachedTo.app.Client.Dispatch(msg), true
 }
 
 // detach closes the attached view and its forward, and shows this daemon's
 // session list.
-func (m *AppModel) detach() tea.Cmd {
+func (m *Workspace) detach() tea.Cmd {
 	attached := m.attachedTo
 	m.attachedTo = nil
 	cleanup := attached.app.Close()
@@ -404,7 +402,7 @@ func (m *AppModel) detach() tea.Cmd {
 }
 
 // quit ends the program, or, attached under another view, returns to it.
-func (m *AppModel) quit() tea.Cmd {
+func (m *Workspace) quit() tea.Cmd {
 	if m.nested {
 		return func() tea.Msg { return detachMsg{} }
 	}
@@ -412,7 +410,7 @@ func (m *AppModel) quit() tea.Cmd {
 }
 
 // syncMoveStatus puts a hidden box's move in the chat's status line.
-func (m *AppModel) syncMoveStatus() {
+func (m *Workspace) syncMoveStatus() {
 	m.Chat.moveStatus = ""
 	if m.cd != nil && m.cd.hidden {
 		m.Chat.moveStatus = m.cd.statusText()
@@ -420,7 +418,7 @@ func (m *AppModel) syncMoveStatus() {
 }
 
 // readMove reads the box's move again.
-func (m *AppModel) readMove() tea.Cmd {
+func (m *Workspace) readMove() tea.Cmd {
 	conn, id, gen := m.Conn, m.cd.transferID, m.cd.gen
 	return func() tea.Msg {
 		move, err := daemon.GetTransfer(context.Background(), conn, id)
@@ -430,7 +428,7 @@ func (m *AppModel) readMove() tea.Cmd {
 
 // reopenChecklist opens the box on the session's move waiting in its
 // checklist, read afresh from the daemon.
-func (m *AppModel) reopenChecklist(sessionID string) tea.Cmd {
+func (m *Workspace) reopenChecklist(sessionID string) tea.Cmd {
 	s, ok := m.session(sessionID)
 	if !ok || s.MovePending == nil {
 		return nil
@@ -444,7 +442,7 @@ func (m *AppModel) reopenChecklist(sessionID string) tea.Cmd {
 }
 
 // finishMove asks the daemon to disarm the checklist and finish the move.
-func (m *AppModel) finishMove() tea.Cmd {
+func (m *Workspace) finishMove() tea.Cmd {
 	q := m.cd
 	q.phase, q.failure = cdFinishing, ""
 	conn, id, gen := m.Conn, q.transferID, q.gen
@@ -456,7 +454,7 @@ func (m *AppModel) finishMove() tea.Cmd {
 
 // finished takes a finish's outcome: a finished move opens the session where
 // it went; one still in checklist shows each binding's status, to retry.
-func (m *AppModel) finished(msg cdFinishedMsg) tea.Cmd {
+func (m *Workspace) finished(msg cdFinishedMsg) tea.Cmd {
 	q := m.cd
 	defer m.syncMoveStatus()
 	if msg.Err != nil {
@@ -468,7 +466,7 @@ func (m *AppModel) finished(msg cdFinishedMsg) tea.Cmd {
 }
 
 // markMove records where session id stands in its move, here and in its chat.
-func (m *AppModel) markMove(id string, moved *daemon.SessionMoved, pending *daemon.SessionMovePending) {
+func (m *Workspace) markMove(id string, moved *daemon.SessionMoved, pending *daemon.SessionMovePending) {
 	if s, ok := m.session(id); ok {
 		s.Moved, s.MovePending = moved, pending
 		m.updateSession(s)

@@ -1,4 +1,4 @@
-package tui
+package agents
 
 import (
 	"hash/fnv"
@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 )
 
 // node finds or makes the dot for a session.
-func (m *AgentsViewModel) node(id, name string) *agentNode {
+func (m *Model) node(id, name string) *agentNode {
 	if n, ok := m.nodes[id]; ok {
 		if name != "" {
 			n.name = name
@@ -34,13 +35,13 @@ func hashOf(s string) uint32 {
 	return h.Sum32()
 }
 
-func hueFor(id string) rgb {
-	hues := agentColors().hues
+func hueFor(id string) chrome.RGB {
+	hues := chrome.AgentColors().Hues
 	return hues[hashOf(id)%uint32(len(hues))]
 }
 
 // apply folds one bus event into the view; true when the tree changed shape.
-func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
+func (m *Model) apply(event daemon.AgentEvent) (reshaped bool) {
 	kind := event.Type
 	id := event.Session
 	if kind == daemon.AgentMail {
@@ -155,7 +156,7 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 	return false
 }
 
-func (m *AgentsViewModel) rememberProgress(node *agentNode, progress *daemon.ToolProgress) {
+func (m *Model) rememberProgress(node *agentNode, progress *daemon.ToolProgress) {
 	if node.progressByCallID == nil {
 		node.progressByCallID = make(map[string]*daemon.ToolProgress)
 	}

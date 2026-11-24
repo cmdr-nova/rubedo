@@ -134,11 +134,11 @@ detached work, so finishing the CLI command does not prove the daemon stopped.
 Render UI changes and inspect the result before calling them done. Code review
 and text output do not replace a visual check.
 
-For TUI changes, use the [shot gallery](cli/internal/tui/shot_test.go). Cover
-the relevant normal, empty, error, pending, and confirmation states at wide and
-narrow sizes. Set `ALBEDO_SHOT_DIR`, run the matching `TestShotGallery`
-selection, and render its output with
-`python3 test/manual/tui_shot.py /tmp/shots`.
+For TUI changes, use the
+[shot gallery](cli/internal/testutil/tuishots/gallery.go). Cover the relevant
+normal, empty, error, pending, and confirmation states at wide and narrow sizes.
+Set `ALBEDO_SHOT_DIR`, run the matching `TestShotGallery` selection, and render
+its output with `python3 test/manual/tui_shot.py /tmp/shots`.
 
 For web changes, use a private daemon, build with `npm --prefix web run build`,
 and run `albedo web --no-open` against that private home. Inspect desktop and

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -327,7 +329,7 @@ func (m ChatModel) editRows(width int) []string {
 	if m.editing.saving {
 		line = "saving the edit…"
 	}
-	return []string{DefaultStyles.Warning.Render(ansi.Truncate(line, width, "…"))}
+	return []string{chrome.DefaultStyles.Warning.Render(ansi.Truncate(line, width, "…"))}
 }
 
 // renewLater renews the hold a third of its lease from now.

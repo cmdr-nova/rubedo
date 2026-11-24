@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -25,12 +27,12 @@ type WebhooksPageModel struct {
 	Reveal         *webhookSecret
 	SessionID      string
 	PermissionETag string
+	confirm        chrome.Confirm
 	// Sessions are the ones a hook can target, the current one first.
 	Sessions []daemon.Session
 	Hooks    []webhookEntry
-	pageStatus
 	listView
-	confirm
+	pageStatus
 	AgentManagement bool
 	// Mounted reports whether the extension is on globally; the daemon only
 	// listens for deliveries then.
@@ -91,11 +93,11 @@ func NewWebhooksPageModel(conn *daemon.Connection, sessionID string) WebhooksPag
 
 func (m *WebhooksPageModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m WebhooksPageModel) Confirming() bool { return m.confirm.asking() }
+func (m WebhooksPageModel) Confirming() bool { return m.confirm.Asking() }
 
 func (m WebhooksPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
 
@@ -221,7 +223,7 @@ func sessionLabel(sessions []daemon.Session, id, current string) string {
 		s := sessions[i]
 		parts = []string{ansi.Truncate(sessionTitle(s), 32, "…")}
 		if s.Workspace != "" {
-			parts = append(parts, homePath(s.Workspace))
+			parts = append(parts, chrome.HomePath(s.Workspace))
 		}
 	}
 	if id == current {
@@ -323,7 +325,7 @@ func (m WebhooksPageModel) handleKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 		return m.revealKey(key)
 	case m.Form != nil:
 		return m.formKey(msg)
-	case m.confirm.asking():
+	case m.confirm.Asking():
 		return m.confirmKey(msg)
 	case key == "esc" || key == "ctrl+c":
 		return m, func() tea.Msg { return WebhooksPageDoneMsg{} }
@@ -372,11 +374,11 @@ func (m WebhooksPageModel) formKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.
 // confirmKey runs the change a question asked about on enter; esc cancels and
 // every other key is ignored.
 func (m WebhooksPageModel) confirmKey(msg tea.KeyPressMsg) (WebhooksPageModel, tea.Cmd) {
-	if !m.confirm.key(msg) {
+	if !m.confirm.Key(msg) {
 		return m, nil
 	}
-	what, id := m.confirm.what, m.confirm.target
-	m.confirm.dismiss()
+	what, id := m.confirm.What, m.confirm.Target
+	m.confirm.Dismiss()
 	hook, ok := m.hook(id)
 	if !ok {
 		return m, nil
@@ -438,7 +440,7 @@ func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 			return m, CopyText(address)
 		}
 	default:
-		cmd := m.listView.update(msg)
+		cmd := m.update(msg)
 		return m, cmd
 	}
 	return m, nil
@@ -464,7 +466,7 @@ func (m WebhooksPageModel) toggleAgent() (WebhooksPageModel, tea.Cmd) {
 
 func (m *WebhooksPageModel) askHook(action daemon.WebhookAction, hook webhookEntry, verb, prompt string) {
 	m.Error = ""
-	m.confirm.ask(string(action), hook.ID, verb, prompt)
+	m.confirm.Ask(string(action), hook.ID, verb, prompt)
 }
 
 func optionalWebhookText(text string) *string {

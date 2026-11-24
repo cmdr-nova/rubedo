@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 )
 
 // sessionHost is how a session's host reads: the daemon's label, which
@@ -28,11 +29,11 @@ func placeText(workspace, label, home string) string {
 	host, p := daemon.SplitLocation(workspace)
 	switch {
 	case host != "":
-		return cmp.Or(label, host) + ":" + scpRelative(underHome(p, home))
+		return cmp.Or(label, host) + ":" + chrome.ScpRelative(chrome.UnderHome(p, home))
 	case home == "":
-		return homePath(workspace)
+		return chrome.HomePath(workspace)
 	}
-	return underHome(workspace, home)
+	return chrome.UnderHome(workspace, home)
 }
 
 // sessionPlace is where a session works, as placeText shows it.

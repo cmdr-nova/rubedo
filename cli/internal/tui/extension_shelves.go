@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -114,7 +116,7 @@ func extensionEntry(ext ExtensionItem) listEntry {
 	if name == "notes" {
 		name = "+ notes"
 	}
-	global, here := stateLead(ext.GlobalEnabled), DefaultStyles.Faint.Render("·")
+	global, here := stateLead(ext.GlobalEnabled), chrome.DefaultStyles.Faint.Render("·")
 	if memoryStrategy(ext) {
 		global = memoryDot(ext.GlobalEnabled)
 	}
@@ -123,15 +125,15 @@ func extensionEntry(ext ExtensionItem) listEntry {
 		if memoryStrategy(ext) {
 			here = memoryDot(ext.Enabled)
 		}
-		here = DefaultStyles.Bold.Render(here)
+		here = chrome.DefaultStyles.Bold.Render(here)
 	}
 	return listEntry{
 		key: ext.Name, name: name, desc: ext.Summary,
 		search: slices.Concat([]string{ext.Description, ext.Shelf}, ext.Plugins, ext.Requires),
 		draw: func(width int, hits []int) string {
-			style := DefaultStyles.Bold.UnsetBold()
+			style := chrome.DefaultStyles.Bold.UnsetBold()
 			if ext.Quarantined != "" {
-				style = DefaultStyles.Error
+				style = chrome.DefaultStyles.Error
 			}
 			label := markedCell(name, hits, min(17, max(1, width-22)), style)
 			return shelfColumns(label, ext.Summary, global, here, width, false)
@@ -142,9 +144,9 @@ func extensionEntry(ext ExtensionItem) listEntry {
 
 func memoryDot(on bool) string {
 	if on {
-		return DefaultStyles.Success.Render("●")
+		return chrome.DefaultStyles.Success.Render("●")
 	}
-	return DefaultStyles.Faint.Render("○")
+	return chrome.DefaultStyles.Faint.Render("○")
 }
 
 // shelfColumns keeps both scope columns when the summary no longer fits.
@@ -155,14 +157,14 @@ func shelfColumns(name, summary, global, here string, width int, heading bool) s
 	if heading {
 		nameW = min(ansi.StringWidth(name), leftW)
 	}
-	left := svCell(name, nameW, false)
+	left := chrome.Cell(name, nameW, false)
 	if heading {
-		left = DefaultStyles.Bold.Render(left)
+		left = chrome.DefaultStyles.Bold.Render(left)
 	}
 	room := leftW - nameW - 2
 	if summary != "" && room >= 12 {
-		left += DefaultStyles.Faint.Render("  " + ansi.Truncate(summary, room, "…"))
+		left += chrome.DefaultStyles.Faint.Render("  " + ansi.Truncate(summary, room, "…"))
 	}
 	left += strings.Repeat(" ", max(0, leftW-ansi.StringWidth(left)))
-	return left + "  " + svCell(global, globalW, false) + " " + svCell(here, hereW, false)
+	return left + "  " + chrome.Cell(global, globalW, false) + " " + chrome.Cell(here, hereW, false)
 }

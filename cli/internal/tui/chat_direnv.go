@@ -10,6 +10,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -131,12 +133,12 @@ func (m ChatModel) direnvRows(width int) []string {
 		return nil
 	}
 	question := "this folder's .envrc is blocked · direnv allow it for run() jobs?"
-	keys := keyHints(hint{"y", "allow"}, hint{"n", "not now"})
+	keys := chrome.KeyHints(chrome.Hint{Key: "y", Does: "allow"}, chrome.Hint{Key: "n", Does: "not now"})
 	if ansi.StringWidth(question)+3+ansi.StringWidth(keys) <= width {
-		return []string{DefaultStyles.Warning.Render(question) + "   " + keys}
+		return []string{chrome.DefaultStyles.Warning.Render(question) + "   " + keys}
 	}
 	return []string{
-		DefaultStyles.Warning.Render(ansi.Truncate(question, width, "…")),
+		chrome.DefaultStyles.Warning.Render(ansi.Truncate(question, width, "…")),
 		ansi.Truncate(keys, width, "…"),
 	}
 }

@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case modelChangedMsg:
 		if msg.Gen != m.ModelGen || m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID {
@@ -49,7 +51,7 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.ClearNotices()
 		}
 		if msg.Err != nil {
-			message := operationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
+			message := chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
 			if refusedConfiguration(msg.Err) {
 				message += " Re-read the settings; try again."
 			}
@@ -87,7 +89,7 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if msg.Err != nil {
-			m.AddError(operationError(msg.Err, "Command error: ", msg.Name+" may have run; check its result before running it again."))
+			m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run; check its result before running it again."))
 			return m.refusedConfigurationCmd(msg.Err), true
 		}
 		if msg.Page != nil && m.State == AppStateChat && m.ActiveSession != nil {
@@ -154,7 +156,7 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-func (m *AppModel) loadProfilesCmd(provider string, gen int) tea.Cmd {
+func (m *Workspace) loadProfilesCmd(provider string, gen int) tea.Cmd {
 	conn := m.Conn
 	return func() tea.Msg {
 		p, err := daemon.ProviderProfiles(context.Background(), conn)
@@ -162,7 +164,7 @@ func (m *AppModel) loadProfilesCmd(provider string, gen int) tea.Cmd {
 	}
 }
 
-func (m *AppModel) loadCommandCatalogCmd(gen int) tea.Cmd {
+func (m *Workspace) loadCommandCatalogCmd(gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID string
 	if hasSession {
@@ -180,7 +182,7 @@ func (m *AppModel) loadCommandCatalogCmd(gen int) tea.Cmd {
 
 // saveCapsCmd saves a model's cap change against the models settings as this
 // app last read them.
-func (m *AppModel) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
+func (m *Workspace) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
 	conn, caps := m.Conn, msg.Caps
 	caps.ETag = m.SettingsETags["models"]
 	return func() tea.Msg {
@@ -189,11 +191,11 @@ func (m *AppModel) saveCapsCmd(msg ModelPickerCapsMsg) tea.Cmd {
 	}
 }
 
-func (m *AppModel) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
+func (m *Workspace) changeModelCmd(model, provider, effort string, gen int) tea.Cmd {
 	return m.changeModelAccessCmd(model, provider, effort, nil, false, gen)
 }
 
-func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *string, makeDefault bool, gen int) tea.Cmd {
+func (m *Workspace) changeModelAccessCmd(model, provider, effort string, access *string, makeDefault bool, gen int) tea.Cmd {
 	conn, hasSession := m.Conn, m.ActiveSession != nil
 	var sessionID, currentProvider, etag string
 	if hasSession {
@@ -224,7 +226,7 @@ func (m *AppModel) changeModelAccessCmd(model, provider, effort string, access *
 	}
 }
 
-func (m *AppModel) executeCommandCmd(name, args string, gen int) tea.Cmd {
+func (m *Workspace) executeCommandCmd(name, args string, gen int) tea.Cmd {
 	var captured daemon.Session
 	if m.ActiveSession != nil {
 		captured = *m.ActiveSession
@@ -378,7 +380,7 @@ func profilesForSession(profiles config.Profiles, session daemon.Session) config
 	return profile
 }
 
-func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case ChatExecuteCommandMsg:
 		if slices.ContainsFunc(m.CommandCatalog, func(command daemon.SessionCommand) bool {

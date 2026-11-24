@@ -1,10 +1,11 @@
-package tui
+package agents
 
 import (
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
+
 	"github.com/charmbracelet/x/ansi"
 )
 

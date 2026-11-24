@@ -2,9 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -273,14 +277,14 @@ func (q *cdQuestion) view(width, height int) []string {
 		return q.checklistView(width, height)
 	}
 	for tight := 0; ; tight++ {
-		if box := q.draw(width, tight); len(box) <= height || tight == cdTightest {
+		if box := q.draw(width, height, tight); len(box) <= height || tight == cdTightest {
 			return box
 		}
 	}
 }
 
 // draw is the box with tight steps of view's dropped.
-func (q *cdQuestion) draw(width, tight int) []string {
+func (q *cdQuestion) draw(width, height, tight int) []string {
 	outer := cdBoxWidth(width)
 	inner := outer - 6 // a border and two spaces each side
 	var body []string
@@ -290,20 +294,21 @@ func (q *cdQuestion) draw(width, tight int) []string {
 		}
 	}
 	plain := func(s string) string { return s }
-	faint := func(s string) string { return DefaultStyles.Faint.Render(s) }
+	faint := func(s string) string { return chrome.DefaultStyles.Faint.Render(s) }
 	host := q.host()
 	face := connectingFace(host, q.frame)
 
 	if tight < cdTightest {
 		body = append(body, "")
 	}
-	wrap(func(s string) string { return DefaultStyles.Muted.Render(s) }, q.target)
+	wrap(func(s string) string { return chrome.DefaultStyles.Muted.Render(s) }, q.target)
 	wrap(plain, cdQuestionText)
 	if tight < 1 {
 		wrap(faint, cdQuestionNote)
 	}
 	body = append(body, "")
-	var keys []hint
+	head := len(body)
+	var keys []chrome.Hint
 	switch q.phase {
 	case cdAsking:
 		body = append(body, q.choices(inner, tight)...)
@@ -314,29 +319,32 @@ func (q *cdQuestion) draw(width, tight int) []string {
 		case q.yes:
 			verb = "move"
 		}
-		keys = []hint{{"esc", "cancel"}, {"enter", verb}}
+		keys = []chrome.Hint{{Key: "esc", Does: "cancel"}, {Key: "enter", Does: verb}}
 	case cdMoving:
-		body = append(body, DefaultStyles.Muted.Render("moving to "+host)+" "+DefaultStyles.Agent.Render(face))
+		body = append(body, chrome.DefaultStyles.Muted.Render("moving to "+host)+" "+chrome.DefaultStyles.Agent.Render(face))
 		wrap(faint, q.progress())
-		keys = []hint{{"esc", "hide · the move goes on"}}
+		keys = []chrome.Hint{{Key: "esc", Does: "hide · the move goes on"}}
 	case cdAttaching:
-		body = append(body, DefaultStyles.Success.Render("moved")+DefaultStyles.Muted.Render(" · opening it on "+host)+" "+DefaultStyles.Agent.Render(face))
-		keys = []hint{{"esc", "hide"}}
+		body = append(body, chrome.DefaultStyles.Success.Render("moved")+chrome.DefaultStyles.Muted.Render(" · opening it on "+host)+" "+chrome.DefaultStyles.Agent.Render(face))
+		keys = []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdFailed:
 		why, words := q.failed()
-		wrap(func(s string) string { return DefaultStyles.Error.Render(s) }, why)
+		wrap(func(s string) string { return chrome.DefaultStyles.Error.Render(s) }, why)
 		wrap(faint, "the session stays here, as it was.")
 		if words != "" {
 			body = append(body, "")
 			wrap(faint, words)
 		}
-		keys = []hint{{"esc", "close"}, {"enter", "retry"}}
+		keys = []chrome.Hint{{Key: "esc", Does: "close"}, {Key: "enter", Does: "retry"}}
 	}
 	body = append(body, "")
 	hints := cdKeys(keys)
 	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints)
 	if tight < cdTightest {
 		body = append(body, "")
+	}
+	if tight == cdTightest {
+		return fitCDFrame(body[:head], body[head:], outer, height)
 	}
 	return cdFrame("/cd", body, outer)
 }
@@ -349,29 +357,29 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 	line := func(selected bool, label, aside string) string {
 		switch {
 		case selected:
-			return DefaultStyles.Prompt.Render("› " + label)
+			return chrome.DefaultStyles.Prompt.Render("› " + label)
 		case aside != "":
-			return DefaultStyles.Faint.Render("  "+label) + "   " + aside
+			return chrome.DefaultStyles.Faint.Render("  "+label) + "   " + aside
 		}
-		return DefaultStyles.Muted.Render("  " + label)
+		return chrome.DefaultStyles.Muted.Render("  " + label)
 	}
 	detail := func(text string) {
 		for l := range strings.SplitSeq(ansi.Wrap(text, inner-4, " "), "\n") {
-			rows = append(rows, "    "+DefaultStyles.Faint.Render(l))
+			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(l))
 		}
 	}
 	switch {
 	case q.checking():
-		rows = append(rows, line(false, "yes", DefaultStyles.Faint.Render("checking "+host+" ")+DefaultStyles.Agent.Render(connectingFace(host, q.frame))))
+		rows = append(rows, line(false, "yes", chrome.DefaultStyles.Faint.Render("checking "+host+" ")+chrome.DefaultStyles.Agent.Render(connectingFace(host, q.frame))))
 	case !q.canMove():
-		rows = append(rows, line(false, "yes", DefaultStyles.Muted.Render("unavailable")))
+		rows = append(rows, line(false, "yes", chrome.DefaultStyles.Muted.Render("unavailable")))
 		why, words := q.unavailable()
 		if words == "" {
 			detail(why)
 			break
 		}
 		for l := range strings.SplitSeq(ansi.Wrap(why, inner-4, " "), "\n") {
-			rows = append(rows, "    "+DefaultStyles.Muted.Render(l))
+			rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render(l))
 		}
 		detail(words)
 	default:
@@ -379,7 +387,7 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 		if tight < cdTightest {
 			detail(q.facts())
 		} else {
-			rows = append(rows, "    "+DefaultStyles.Faint.Render(ansi.Truncate(q.facts(), inner-4, "…")))
+			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(ansi.Truncate(q.facts(), inner-4, "…")))
 		}
 		rows = append(rows, q.pickRows(inner, tight >= 2)...)
 	}
@@ -397,9 +405,9 @@ func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
 		if !gapless {
 			rows = append(rows, "")
 		}
-		rows = append(rows, "    "+DefaultStyles.Muted.Render(r.Name+" · "+r.Model))
+		rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render(r.Name+" · "+r.Model))
 		for l := range strings.SplitSeq(ansi.Wrap(r.Reason+"; run it there on", inner-4, " "), "\n") {
-			rows = append(rows, "    "+DefaultStyles.Faint.Render(l))
+			rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render(l))
 		}
 		for _, profile := range r.Alternatives {
 			n++
@@ -409,11 +417,11 @@ func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
 			}
 			switch {
 			case q.option == n:
-				rows = append(rows, "    "+DefaultStyles.Prompt.Render("› "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Prompt.Render("› "+mark+profile))
 			case mark == "● ":
-				rows = append(rows, "    "+DefaultStyles.Muted.Render("  "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Muted.Render("  "+mark+profile))
 			default:
-				rows = append(rows, "    "+DefaultStyles.Faint.Render("  "+mark+profile))
+				rows = append(rows, "    "+chrome.DefaultStyles.Faint.Render("  "+mark+profile))
 			}
 		}
 	}
@@ -468,21 +476,43 @@ func (q *cdQuestion) statusText() string {
 	return ""
 }
 
-func cdKeys(keys []hint) string {
+func cdKeys(keys []chrome.Hint) string {
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = DefaultStyles.Muted.Render(k.key) + " " + DefaultStyles.Faint.Render(k.does)
+		parts[i] = chrome.DefaultStyles.Muted.Render(k.Key) + " " + chrome.DefaultStyles.Faint.Render(k.Does)
 	}
 	return strings.Join(parts, "   ")
+}
+
+// Keep the destination and question fixed. When choices overflow, move
+// their window with the keyboard focus and keep the action hints below it.
+func fitCDFrame(head, body []string, width, height int) []string {
+	if len(head)+len(body)+2 <= height {
+		return cdFrame("/cd", append(head, body...), width)
+	}
+	compact := func(rows []string) []string {
+		return slices.DeleteFunc(rows, func(s string) bool { return strings.TrimSpace(s) == "" })
+	}
+	head, body = compact(head), compact(body)
+	room := height - 2 - len(head)
+	if len(body) > room && room >= 2 {
+		choices, keys := body[:len(body)-1], body[len(body)-1]
+		selected := slices.IndexFunc(choices, func(s string) bool {
+			return strings.HasPrefix(strings.TrimSpace(ansi.Strip(s)), "›")
+		})
+		start := windowStart(len(choices), selected, room-1)
+		body = append(choices[start:start+room-1:start+room-1], keys)
+	}
+	return cdFrame("/cd", append(head, body...), width)
 }
 
 // cdFrame draws body in a rounded box outer columns wide, title in its top
 // edge.
 func cdFrame(title string, body []string, outer int) []string {
 	inner := outer - 2
-	decor := DefaultStyles.Decor.Render
+	decor := chrome.DefaultStyles.Decor.Render
 	head := "─ " + title + " "
-	top := decor("╭─ ") + DefaultStyles.Bold.Render(title) + decor(" "+strings.Repeat("─", max(0, inner-ansi.StringWidth(head)))+"╮")
+	top := decor("╭─ ") + chrome.DefaultStyles.Bold.Render(title) + decor(" "+strings.Repeat("─", max(0, inner-ansi.StringWidth(head)))+"╮")
 	rows := []string{top}
 	for _, line := range body {
 		line = ansi.Truncate(line, inner-4, "…")
@@ -494,28 +524,7 @@ func cdFrame(title string, body []string, outer int) []string {
 // overlay lays box centred over the screen, which steps back to the faint
 // ink under it.
 func overlay(screen string, box []string, width, height int) string {
-	lines := strings.Split(screen, "\n")
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	boxWidth := 0
-	for _, b := range box {
-		boxWidth = max(boxWidth, ansi.StringWidth(b))
-	}
-	left := max(0, (width-boxWidth)/2)
-	top := max(0, (height-len(box))/2)
-	for i, line := range lines {
-		plain := ansi.Strip(line)
-		if i < top || i >= top+len(box) {
-			lines[i] = DefaultStyles.Decor.Render(plain)
-			continue
-		}
-		before := ansi.Truncate(plain, left, "")
-		before += strings.Repeat(" ", left-ansi.StringWidth(before))
-		after := ansi.TruncateLeft(plain, left+boxWidth, "")
-		lines[i] = DefaultStyles.Decor.Render(before) + box[i-top] + DefaultStyles.Decor.Render(after)
-	}
-	return strings.Join(lines, "\n")
+	return terminalui.Dialog(screen, box, width, height, chrome.DefaultStyles.Decor)
 }
 
 // sizeText is a byte count as a person reads it.

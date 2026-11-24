@@ -117,7 +117,7 @@ func TestPreparedStartupReusesReadsAndRefreshesNoticeValidator(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			model := tui.NewAppModel(conn, tui.Bootstrap{Sessions: prepared.Sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, nil)
+			model := tui.NewWorkspace(conn, tui.Bootstrap{Sessions: prepared.Sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, nil)
 			t.Cleanup(func() { _ = model.Close() })
 			if scenario.selected || scenario.fresh {
 				if model.ActiveSession == nil || !model.Chat.Flags.Thinking || model.Chat.Flags.Tools {
@@ -131,7 +131,7 @@ func TestPreparedStartupReusesReadsAndRefreshesNoticeValidator(t *testing.T) {
 					t.Fatal("selected or created session missing from bootstrap")
 				}
 			} else {
-				runInitialCommands(model, model.Init())
+				runInitialCommands(model.Client, model.Client.Init())
 				if model.SessionPicker.Loading || len(model.Sessions) != len(prepared.Sessions) {
 					t.Fatal("prepared list was discarded, including its known empty state")
 				}

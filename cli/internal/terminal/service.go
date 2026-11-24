@@ -14,7 +14,9 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
+
 	"albedo/cli/internal/tui"
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -81,51 +83,47 @@ func Confirmed(answer string) bool {
 }
 
 func (t *Service) Open(ctx context.Context, prepared app.PreparedOpen) error {
-	final, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.AppModel {
-		return tui.NewAppModel(prepared.Connection, tui.Bootstrap{Sessions: prepared.Sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, t.OpenBrowser)
+	final, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.Workspace {
+		return tui.NewWorkspace(prepared.Connection, tui.Bootstrap{Sessions: prepared.Sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, t.OpenBrowser)
 	})
 	if err != nil {
 		return err
 	}
-	if m, ok := final.(*tui.AppModel); ok && m.ActiveSession != nil {
-		_, err = fmt.Fprintf(t.Out, "To reopen this session, run albedo resume %s\n", m.ActiveSession.ID)
+	if final.ActiveSession != nil {
+		_, err = fmt.Fprintf(t.Out, "To reopen this session, run albedo resume %s\n", final.ActiveSession.ID)
 	}
 	return err
 }
 
 func (t *Service) Login(ctx context.Context, prepared app.PreparedOpen, workspace, name string) error {
-	_, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.AppModel {
-		return tui.NewLoginAppModel(prepared.Connection, tui.Bootstrap{Settings: settings}, workspace, name, t.OpenBrowser)
+	_, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.Workspace {
+		return tui.NewLoginWorkspace(prepared.Connection, tui.Bootstrap{Settings: settings}, workspace, name, t.OpenBrowser)
 	})
 	return err
 }
 
-func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build func(daemon.Settings) *tui.AppModel) (tea.Model, error) {
+func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build func(daemon.Settings) *tui.Workspace) (*tui.Workspace, error) {
 	settings, err := t.announceMigration(ctx, prepared.Connection, prepared.Settings)
 	if err != nil {
 		return nil, err
 	}
-	if err = tui.DetectInk(); err != nil {
+	if err = chrome.DetectInk(); err != nil {
 		return nil, err
 	}
 	tui.LoadPrefs()
 	leanHeap()
 	model := build(settings)
-	program := tea.NewProgram(model, tea.WithInput(t.In), tea.WithOutput(t.Out))
+	program := tea.NewProgram(model.Client, tea.WithInput(t.In), tea.WithOutput(t.Out))
 	stopCancellation := context.AfterFunc(ctx, func() { program.Send(tea.Quit()) })
 	defer stopCancellation()
-	final, err := program.Run()
-	closed, ok := final.(*tui.AppModel)
-	if !ok {
-		closed = model
-	}
-	if cleanup := closed.Close(); cleanup != nil {
+	_, err = program.Run()
+	if cleanup := model.Close(); cleanup != nil {
 		cleanup()
 	}
 	if ctx.Err() != nil {
-		return final, ctx.Err()
+		return model, ctx.Err()
 	}
-	return final, err
+	return model, err
 }
 
 func (t *Service) ConfirmCleanup(sessions bool) (bool, error) {

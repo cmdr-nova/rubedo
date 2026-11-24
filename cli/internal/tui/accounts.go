@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -303,7 +305,7 @@ func (m *LoginModel) buildAccountsPicker() {
 	titles := map[string]func(width int) string{}
 	pendingRow := func(section string) listEntry {
 		return listEntry{key: rowPending, section: section, name: "signing in…", draw: func(int, []int) string {
-			return DefaultStyles.Agent.Render("◌") + "  " + DefaultStyles.Agent.Render("signing in… finish in your browser")
+			return chrome.DefaultStyles.Agent.Render("◌") + "  " + chrome.DefaultStyles.Agent.Render("signing in… finish in your browser")
 		}, detail: m.pendingPane}
 	}
 	var more []listEntry
@@ -383,8 +385,8 @@ func (m *LoginModel) buildAccountsPicker() {
 		search: []string{"profiles", "advanced"},
 		draw: func(width int, hits []int) string {
 			lw, _, _ := accountColumns(width)
-			return DefaultStyles.Muted.Render("⋯") + "  " + markedCell("setups", hits, lw, lipgloss.NewStyle()) + " " +
-				DefaultStyles.Faint.Render(ansi.Truncate("models, endpoints, protocols, pins", max(1, width-lw-4), "…"))
+			return chrome.DefaultStyles.Muted.Render("⋯") + "  " + markedCell("setups", hits, lw, lipgloss.NewStyle()) + " " +
+				chrome.DefaultStyles.Faint.Render(ansi.Truncate("models, endpoints, protocols, pins", max(1, width-lw-4), "…"))
 		},
 		detail: m.advancedPane})
 
@@ -408,7 +410,7 @@ func (m *LoginModel) buildAccountsPicker() {
 		if title, ok := titles[section]; ok {
 			return title(width)
 		}
-		return sectionRule(section, 0, width)
+		return chrome.SectionRule(section, 0, width)
 	}
 	for _, r := range rows {
 		p.items = append(p.items, loginItem{ID: r.key, Label: r.name})
@@ -432,11 +434,11 @@ func accountsRule(label string, count int, extra string, width int) string {
 	if extra != "" {
 		used++
 	}
-	out := DefaultStyles.Decor.Render(" ─") + DefaultStyles.Muted.Bold(true).Render(head) + DefaultStyles.Decor.Render(tail)
+	out := chrome.DefaultStyles.Decor.Render(" ─") + chrome.DefaultStyles.Muted.Bold(true).Render(head) + chrome.DefaultStyles.Decor.Render(tail)
 	if extra != "" {
 		out += extra + " "
 	}
-	return out + DefaultStyles.Decor.Render(strings.Repeat("─", max(2, width-used)))
+	return out + chrome.DefaultStyles.Decor.Render(strings.Repeat("─", max(2, width-used)))
 }
 
 // groupTitle is a service's rule: its name, how many accounts it has, and
@@ -444,10 +446,10 @@ func accountsRule(label string, count int, extra string, width int) string {
 func (m LoginModel) groupTitle(g serviceGroup) func(width int) string {
 	extra := ""
 	if back, all := g.allLimited(); all {
-		extra = DefaultStyles.Faint.Render("· ") + DefaultStyles.Warning.Render("all limited · back "+clock(back))
+		extra = chrome.DefaultStyles.Faint.Render("· ") + chrome.DefaultStyles.Warning.Render("all limited · back "+clock(back))
 	} else if g.rotates() {
 		label, _ := rotationMode(g.Mode)
-		extra = DefaultStyles.Faint.Render("· " + label)
+		extra = chrome.DefaultStyles.Faint.Render("· " + label)
 	}
 	return func(width int) string { return accountsRule(g.Label, len(g.Accounts), extra, width) }
 }
@@ -456,15 +458,15 @@ func (m LoginModel) groupTitle(g serviceGroup) func(width int) string {
 // longer one for the pane, each in its colour.
 func accountState(a daemon.Account) (dot, short, long string) {
 	if a.NeedsSignIn {
-		return DefaultStyles.Error.Render("✕"), DefaultStyles.Error.Render("sign in again"), DefaultStyles.Error.Render("needs sign-in")
+		return chrome.DefaultStyles.Error.Render("✕"), chrome.DefaultStyles.Error.Render("sign in again"), chrome.DefaultStyles.Error.Render("needs sign-in")
 	}
 	if until, limited := limitedUntil(a); limited {
-		return DefaultStyles.Warning.Render("◐"), DefaultStyles.Warning.Render("back " + clock(until)), DefaultStyles.Warning.Render("limited until " + clock(until))
+		return chrome.DefaultStyles.Warning.Render("◐"), chrome.DefaultStyles.Warning.Render("back " + clock(until)), chrome.DefaultStyles.Warning.Render("limited until " + clock(until))
 	}
 	if a.Source == "env" {
-		return DefaultStyles.Success.Render("●"), DefaultStyles.Faint.Render("environment"), DefaultStyles.Success.Render("ready")
+		return chrome.DefaultStyles.Success.Render("●"), chrome.DefaultStyles.Faint.Render("environment"), chrome.DefaultStyles.Success.Render("ready")
 	}
-	return DefaultStyles.Success.Render("●"), DefaultStyles.Muted.Render("ready"), DefaultStyles.Success.Render("ready")
+	return chrome.DefaultStyles.Success.Render("●"), chrome.DefaultStyles.Muted.Render("ready"), chrome.DefaultStyles.Success.Render("ready")
 }
 
 // accountPlan is the small tag after an account's label: its plan, or for a
@@ -490,7 +492,7 @@ func (m LoginModel) accountRow(a daemon.Account, section string, g serviceGroup,
 			dot, short, _ := accountState(a)
 			status := short + strings.Repeat(" ", max(1, sw-ansi.StringWidth(short)))
 			return dot + "  " + markedCell(a.Label, hits, lw, lipgloss.NewStyle()) + " " +
-				DefaultStyles.Muted.Render(svCell(plan, pw-1, false)) + " " + status + DefaultStyles.Faint.Render(place)
+				chrome.DefaultStyles.Muted.Render(chrome.Cell(plan, pw-1, false)) + " " + status + chrome.DefaultStyles.Faint.Render(place)
 		},
 		detail: func(width int) []string { return m.accountPane(a, width) }}
 }
@@ -498,7 +500,7 @@ func (m LoginModel) accountRow(a daemon.Account, section string, g serviceGroup,
 // addRow closes a section with what adds to it.
 func (m LoginModel) addRow(key, section, label string, pane func(int) []string) listEntry {
 	return listEntry{key: key, section: section, name: label, draw: func(width int, hits []int) string {
-		return DefaultStyles.Muted.Render("+") + "  " + markedCell(label, hits, max(1, width-3), DefaultStyles.Muted)
+		return chrome.DefaultStyles.Muted.Render("+") + "  " + markedCell(label, hits, max(1, width-3), chrome.DefaultStyles.Muted)
 	}, detail: pane}
 }
 
@@ -506,9 +508,9 @@ func (m LoginModel) addRow(key, section, label string, pane func(int) []string) 
 func (m LoginModel) moreRow(key, label, blurb string, pane func(int) []string) listEntry {
 	return listEntry{key: key, section: sectionMore, name: label, desc: blurb, draw: func(width int, hits []int) string {
 		lw, _, _ := accountColumns(width)
-		line := DefaultStyles.Muted.Render("+") + "  " + markedCell(label, hits, lw, lipgloss.NewStyle())
+		line := chrome.DefaultStyles.Muted.Render("+") + "  " + markedCell(label, hits, lw, lipgloss.NewStyle())
 		if room := width - lw - 4; room > 3 && blurb != "" {
-			line += " " + DefaultStyles.Muted.Render(ansi.Truncate(blurb, room, "…"))
+			line += " " + chrome.DefaultStyles.Muted.Render(ansi.Truncate(blurb, room, "…"))
 		}
 		return line
 	}, detail: pane}
@@ -622,7 +624,7 @@ func (m LoginModel) pendingPane(width int) []string {
 	label, _ := m.serviceName(m.Provider)
 	lines := paneTitle("Signing in to "+label, "", width)
 	if m.SignInURL == "" {
-		lines = append(lines, DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…")))
+		lines = append(lines, chrome.DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…")))
 	} else {
 		lead := "Open this page to sign in, or on another machine:"
 		if m.openBrowser != nil {
@@ -654,16 +656,16 @@ func (m LoginModel) pendingPane(width int) []string {
 }
 
 // accountsHints are the keys for the highlighted row of the accounts list.
-func (m LoginModel) accountsHints(width int) []hint {
+func (m LoginModel) accountsHints(width int) []chrome.Hint {
 	if m.signingInline() {
 		if m.signInOver() {
-			return []hint{{"enter", "try again"}, {"esc", "back"}}
+			return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "back"}}
 		}
-		return []hint{{"enter", "submit code"}, {"ctrl+o", "open browser again"}, {"esc", "cancel sign-in"}}
+		return []chrome.Hint{{Key: "enter", Does: "submit code"}, {Key: "ctrl+o", Does: "open browser again"}, {Key: "esc", Does: "cancel sign-in"}}
 	}
 	row, ok := m.ChoosePicker.highlighted()
 	if !ok {
-		return []hint{{"↑↓", "move"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "esc", Does: "back"}}
 	}
 	id, isAccount := strings.CutPrefix(row.key, rowAccount)
 	if !isAccount {
@@ -674,23 +676,23 @@ func (m LoginModel) accountsHints(width int) []hint {
 		case rowAdvanced:
 			verb = "open"
 		}
-		return []hint{{"↑↓", "move"}, {"enter", verb}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: verb}, {Key: "esc", Does: "back"}}
 	}
 	a, _ := m.accountByID(id)
 	if a.Source == "env" {
-		return []hint{{"↑↓", "move"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "esc", Does: "back"}}
 	}
 	if a.NeedsSignIn {
-		return []hint{{"enter", "sign in again"}, {"↑↓", "move"}, {"ctrl+x", "sign out"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "enter", Does: "sign in again"}, {Key: "↑↓", Does: "move"}, {Key: "ctrl+x", Does: "sign out"}, {Key: "esc", Does: "back"}}
 	}
-	hints := []hint{{"↑↓", "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
 	if g, ok := m.groupOf(a); ok && g.rotates() {
-		hints = append(hints, hint{"tab", "rotation"}, hint{"alt+↑↓", "order"})
+		hints = append(hints, chrome.Hint{Key: "tab", Does: "rotation"}, chrome.Hint{Key: "alt+↑↓", Does: "order"})
 	}
 	if width >= 100 {
-		hints = append(hints, hint{"ctrl+r", "rename"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 	}
-	return append(hints, hint{"ctrl+x", "sign out"}, hint{"esc", "back"})
+	return append(hints, chrome.Hint{Key: "ctrl+x", Does: "sign out"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // accountsFooter is the list's keys with the status or error beside them,
@@ -700,56 +702,56 @@ func (m LoginModel) accountsFooter(width int) string {
 		return m.signOutFooter(width)
 	}
 	if m.Step == StepSaving {
-		return statusRows(width, DefaultStyles.Faint.Render(cmp.Or(m.listBusy, "saving…")))
+		return chrome.StatusRows(width, chrome.DefaultStyles.Faint.Render(cmp.Or(m.listBusy, "saving…")))
 	}
 	if m.accountsEmpty() {
-		hints := []hint{{"↑↓", "move"}, {"enter", "sign in"}, {"esc", "later"}}
+		hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "sign in"}, {Key: "esc", Does: "later"}}
 		if m.Error != "" {
-			return footerLine(width, hints, DefaultStyles.Error.Render(m.Error), true)
+			return chrome.FooterLine(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
 		}
-		return footerLine(width, hints, "", false)
+		return chrome.FooterLine(width, hints, "", false)
 	}
 	hints := m.accountsHints(width)
 	if m.Error != "" {
-		return footerLine(width, hints, DefaultStyles.Error.Render(m.Error), true)
+		return chrome.FooterLine(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	status := m.Status
 	if m.signingInline() {
 		status = ""
 	}
 	if status != "" {
-		return footerLine(width, hints, DefaultStyles.Faint.Render(status), true)
+		return chrome.FooterLine(width, hints, chrome.DefaultStyles.Faint.Render(status), true)
 	}
-	return footerLine(width, hints, "", false)
+	return chrome.FooterLine(width, hints, "", false)
 }
 
 // signOutFooter asks before signing out, saying what keeps running or
 // stops: the question and its consequence on one row when they fit.
 func (m LoginModel) signOutFooter(width int) string {
 	if m.Removing.Kind != "account" {
-		return m.confirm.footer(width, m.Error)
+		return m.confirm.Footer(width, m.Error)
 	}
 	question := " Sign out " + m.Removing.Label + "? "
-	consequence := m.prompt
-	style := DefaultStyles.Muted
+	consequence := m.confirm.Prompt
+	style := chrome.DefaultStyles.Muted
 	if a, ok := m.accountByID(m.Removing.ID); ok && m.lastOfService(a) {
-		style = DefaultStyles.Warning
+		style = chrome.DefaultStyles.Warning
 	}
 	var rows []string
 	if ansi.StringWidth(question+consequence) <= width-1 {
-		rows = append(rows, DefaultStyles.Bold.Render(question)+style.Render(consequence))
+		rows = append(rows, chrome.DefaultStyles.Bold.Render(question)+style.Render(consequence))
 	} else {
-		rows = append(rows, DefaultStyles.Bold.Render(ansi.Truncate(question, width-1, "…")))
+		rows = append(rows, chrome.DefaultStyles.Bold.Render(ansi.Truncate(question, width-1, "…")))
 		for line := range strings.SplitSeq(ansi.Wrap(consequence, max(1, width-2), " "), "\n") {
 			rows = append(rows, " "+style.Render(line))
 		}
 	}
 	verb := "sign out"
 	if m.Error != "" {
-		rows = append(rows, " "+DefaultStyles.Error.Render(ansi.Truncate(m.Error, max(1, width-1), "…")))
+		rows = append(rows, " "+chrome.DefaultStyles.Error.Render(ansi.Truncate(m.Error, max(1, width-1), "…")))
 		verb = "retry"
 	}
-	return strings.Join(append(rows, " "+keyHints(hint{"enter", verb}, hint{"esc", "keep"})), "\n")
+	return strings.Join(append(rows, " "+chrome.KeyHints(chrome.Hint{Key: "enter", Does: verb}, chrome.Hint{Key: "esc", Does: "keep"})), "\n")
 }
 
 // accountsKey handles the accounts list's own keys and reports whether it
@@ -956,23 +958,23 @@ func (m *LoginModel) firstRunKey(msg tea.KeyPressMsg) tea.Cmd {
 // the sign-ins, and a note on adding more.
 func (m LoginModel) firstRunList(width, _ int) []string {
 	width = max(1, width-1)
-	lines := []string{"", "  " + DefaultStyles.Bold.Render("Sign in to start. Your subscription works; no API key needed."), ""}
+	lines := []string{"", "  " + chrome.DefaultStyles.Bold.Render("Sign in to start. Your subscription works; no API key needed."), ""}
 	for i, row := range m.firstRunRows() {
 		detail := row.Blurb
 		if row.Plans != "" {
 			detail = row.Plans + " · " + row.Blurb
 		}
-		name := svCell(row.Label, 12, false)
+		name := chrome.Cell(row.Label, 12, false)
 		if i == m.firstCursor {
-			line := selectBar() + " " + DefaultStyles.Prompt.Render("› ") + DefaultStyles.Bold.Render(name) + DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…"))
-			lines = append(lines, selectedLine(line, width))
+			line := chrome.SelectBar() + " " + chrome.DefaultStyles.Prompt.Render("› ") + chrome.DefaultStyles.Bold.Render(name) + chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…"))
+			lines = append(lines, chrome.SelectedLine(line, width))
 			continue
 		}
-		lines = append(lines, "    "+name+DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…")))
+		lines = append(lines, "    "+name+chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…")))
 	}
 	lines = append(lines, "", "")
 	for _, l := range svWrap("Add more accounts later; albedo switches between them when one hits a limit.", max(1, width-4), 3) {
-		lines = append(lines, "  "+DefaultStyles.Faint.Render(l))
+		lines = append(lines, "  "+chrome.DefaultStyles.Faint.Render(l))
 	}
 	return inset(lines)
 }

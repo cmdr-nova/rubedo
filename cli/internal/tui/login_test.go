@@ -125,7 +125,7 @@ func TestAccountsSignOutSaysWhatKeepsRunningAndAsksEvenWhenPinned(t *testing.T) 
 	if !strings.Contains(plainView(m), "ChatGPT models stop working until you sign in again. Sessions keep their history.") {
 		t.Fatalf("the last account's question does not warn:\n%s", plainView(m))
 	}
-	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.asking() {
+	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.confirm.Asking() {
 		t.Fatalf("esc did not keep the account: step %v", m.Step)
 	}
 }

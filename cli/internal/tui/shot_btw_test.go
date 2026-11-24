@@ -6,43 +6,45 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
 func init() {
-	registerShots("btw",
-		shotState{"running", btwShot(func(m *ChatModel) {
+	tuishots.Register("btw",
+		tuishots.State{Name: "running", View: btwShot(func(m *ChatModel) {
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "running")
 		})},
-		shotState{"answered", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "answered", View: btwShot(func(m *ChatModel) {
 			answer := "Retries live in `retry.go`. The caller sets the budget, and the transport only reports the outcome."
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "answered")
 			m.btw.exchange.Answer = &answer
 		})},
-		shotState{"answered-long-scrolled", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "answered-long-scrolled", View: btwShot(func(m *ChatModel) {
 			answer := strings.Repeat("The retry budget is set by the caller before the transport runs.\n\nEach attempt reports its outcome, and the caller decides whether another attempt fits the budget.\n\n", 8)
 			m.btw.exchange = btwExchange("how does the retry budget work?", "answered")
 			m.btw.exchange.Answer = &answer
 			m.btw.scroll = 6
 		})},
-		shotState{"failed", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "failed", View: btwShot(func(m *ChatModel) {
 			reason := "the provider returned an error"
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "failed")
 			m.btw.exchange.Error = &reason
 		})},
-		shotState{"cancelled", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "cancelled", View: btwShot(func(m *ChatModel) {
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "cancelled")
 		})},
-		shotState{"refusal", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "refusal", View: btwShot(func(m *ChatModel) {
 			m.btw.notice = "This daemon is too old for side questions. Update the daemon, then ask again."
 		})},
-		shotState{"continue-in-flight", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "continue-in-flight", View: btwShot(func(m *ChatModel) {
 			answer := "Retries live in `retry.go`."
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "answered")
 			m.btw.exchange.Answer = &answer
 			m.btw.continuing = true
 		})},
-		shotState{"continue-failed", btwShot(func(m *ChatModel) {
+		tuishots.State{Name: "continue-failed", View: btwShot(func(m *ChatModel) {
 			answer := "Retries live in `retry.go`."
 			m.btw.exchange = btwExchange("which file did we decide owns retries?", "answered")
 			m.btw.exchange.Answer = &answer

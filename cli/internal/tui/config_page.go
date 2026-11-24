@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -35,7 +38,7 @@ type ConfigPageModel struct {
 	Sections []daemon.ExtensionSettingsSection
 	ETag     string
 	places   map[string]configPlace
-	confirm
+	confirm  chrome.Confirm
 	pageStatus
 	listView
 	// noticeWarns says the notice is a warning rather than a save that went through.
@@ -70,8 +73,8 @@ func (p configPlace) key() string {
 
 type configLoadedMsg struct {
 	UI       daemon.UIPreferences
-	Settings daemon.ExtensionSettings
 	Err      error
+	Settings daemon.ExtensionSettings
 	Gen      int
 }
 
@@ -131,7 +134,7 @@ func NewConfigPageModel(conn *daemon.Connection) ConfigPageModel {
 
 func (m *ConfigPageModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 
 func (m ConfigPageModel) Init() tea.Cmd { return m.loadCmd(m.Generation) }
@@ -207,7 +210,7 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 		switch {
 		case m.Form != nil:
 			return m.formKey(msg)
-		case m.asking():
+		case m.confirm.Asking():
 			return m.confirmKey(msg)
 		case msg.String() == "esc" || msg.String() == "ctrl+c":
 			return m, func() tea.Msg { return ConfigPageDoneMsg{} }
@@ -216,7 +219,7 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 		}
 		return m.listKey(msg)
 	}
-	return m, m.listView.update(msg)
+	return m, m.update(msg)
 }
 
 // formKey routes keys to the open form; esc closes it without saving. A value
@@ -263,7 +266,7 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 	case key == "ctrl+d":
 		if ok && kind == daemon.SettingMap && place.entry != "" {
 			m.Error = ""
-			m.ask("delete", place.entry, "delete", fmt.Sprintf("Delete %s from %s?", place.entry, place.setting.Label))
+			m.confirm.Ask("delete", place.entry, "delete", fmt.Sprintf("Delete %s from %s?", place.entry, place.setting.Label))
 		}
 	case (key == "left" || key == "right") && ok && kind == daemon.SettingChoices && place.entry != "":
 		return m.pick(place, map[string]int{"left": -1, "right": 1}[key])
@@ -272,18 +275,18 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 		m.Generation = nextPageGeneration()
 		return m, m.loadCmd(m.Generation)
 	default:
-		return m, m.listView.update(msg)
+		return m, m.update(msg)
 	}
 	return m, nil
 }
 
 // confirmKey deletes the map entry the question asked about on enter.
 func (m ConfigPageModel) confirmKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
-	if !m.key(msg) {
+	if !m.confirm.Key(msg) {
 		return m, nil
 	}
-	entry := m.target
-	m.dismiss()
+	entry := m.confirm.Target
+	m.confirm.Dismiss()
 	place, ok := m.current()
 	if !ok || place.entry != entry {
 		return m, nil
@@ -463,11 +466,11 @@ func (m ConfigPageModel) placeEntry(place configPlace) listEntry {
 		entry.name = "  + " + configAddEntry
 	case setting.Kind == daemon.SettingMap && place.entry != "":
 		entry.name = "  " + place.entry
-		entry.tag = DefaultStyles.Bold.Render(ansi.Truncate(setting.Saved.Map[place.entry], configTagWidth, "…"))
+		entry.tag = chrome.DefaultStyles.Bold.Render(ansi.Truncate(setting.Saved.Map[place.entry], configTagWidth, "…"))
 	case place.entry != "":
-		style, pick := DefaultStyles.Bold, setting.Saved.Map[place.entry]
+		style, pick := chrome.DefaultStyles.Bold, setting.Saved.Map[place.entry]
 		if pick == "" {
-			style, pick = DefaultStyles.Muted, place.unset
+			style, pick = chrome.DefaultStyles.Muted, place.unset
 		}
 		entry.name = "  " + place.entry
 		entry.tag, entry.selTag = style.Render(pick), style.Render("‹ "+pick+" ›")
@@ -496,7 +499,7 @@ func (m ConfigPageModel) sectionEntry(section daemon.ExtensionSettingsSection) l
 // every row of that section.
 func (m ConfigPageModel) sectionProblem(entry listEntry, section daemon.ExtensionSettingsSection) listEntry {
 	if section.Problem != "" {
-		entry.lead = DefaultStyles.Warning.Render("problem")
+		entry.lead = chrome.DefaultStyles.Warning.Render("problem")
 		entry.desc = section.Problem
 	}
 	return entry
@@ -506,9 +509,9 @@ func (m ConfigPageModel) sectionProblem(entry listEntry, section daemon.Extensio
 // default in muted style, the colour alone saying it is only the default.
 func configTag(setting daemon.ExtensionSetting) string {
 	if setting.Saved.Set() {
-		return DefaultStyles.Bold.Render(ansi.Truncate(configValue(setting, setting.Saved), configTagWidth, "…"))
+		return chrome.DefaultStyles.Bold.Render(ansi.Truncate(configValue(setting, setting.Saved), configTagWidth, "…"))
 	}
-	return DefaultStyles.Muted.Render(ansi.Truncate(configDefault(setting), configTagWidth, "…"))
+	return chrome.DefaultStyles.Muted.Render(ansi.Truncate(configDefault(setting), configTagWidth, "…"))
 }
 
 // settingDetails is the pane: what the setting is, what it takes, and what it
@@ -558,23 +561,23 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 }
 
 // hints are the keys this screen answers now for the highlighted row.
-func (m ConfigPageModel) hints(place configPlace, ok bool) []hint {
-	hints := []hint{{"↑↓", "move"}}
+func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
 	switch kind := place.setting.Kind; {
 	case !ok:
 	case place.add:
-		hints = append(hints, hint{"enter", "add"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "add"})
 	case kind == daemon.SettingMap && place.entry != "":
-		hints = append(hints, hint{"enter", "edit"}, hint{"ctrl+d", "delete"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
 	case kind == daemon.SettingChoices && place.entry != "":
-		hints = append(hints, hint{"←→", "pick"})
+		hints = append(hints, chrome.Hint{Key: "←→", Does: "pick"})
 	case !place.inline():
-		hints = append(hints, hint{"enter", "edit"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"})
 	}
 	if ok && place.field() && place.setting.Saved.Set() {
-		hints = append(hints, hint{"ctrl+x", "reset"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "reset"})
 	}
-	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
+	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // status is the footer's one line: work in flight, the last refusal or
@@ -585,34 +588,34 @@ func (m ConfigPageModel) status() (string, bool) {
 	}
 	switch {
 	case m.Saving:
-		return DefaultStyles.Busy.Render("saving…"), true
+		return chrome.DefaultStyles.Busy.Render("saving…"), true
 	case m.Loading:
-		return DefaultStyles.Faint.Render("loading…"), false
+		return chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Error != "":
-		return DefaultStyles.Error.Render(m.Error), true
+		return chrome.DefaultStyles.Error.Render(m.Error), true
 	case m.Notice != "":
 		return notice(m.Notice, m.noticeWarns), true
 	}
-	return DefaultStyles.Faint.Render(counted(len(m.Sections), "section")), false
+	return chrome.DefaultStyles.Faint.Render(counted(len(m.Sections), "section")), false
 }
 
 func (m ConfigPageModel) footer(width int) string {
 	status, urgent := m.status()
 	switch {
 	case m.Form != nil:
-		hints := []hint{{"enter", "save"}, {"ctrl+s", "save"}, {"esc", "cancel"}}
+		hints := []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "ctrl+s", Does: "save"}, {Key: "esc", Does: "cancel"}}
 		if m.Form.Setting.Kind == daemon.SettingMap {
-			hints = append([]hint{{"tab", "move"}}, hints...)
+			hints = append([]chrome.Hint{{Key: "tab", Does: "move"}}, hints...)
 		}
 		if m.Form.Setting.Kind == daemon.SettingMap && m.Form.Focus == 0 {
-			hints[1].does = "next"
+			hints[1].Does = "next"
 		}
-		return footerLine(width, hints, status, urgent)
-	case m.asking():
-		return m.confirm.footer(width, m.Error)
+		return chrome.FooterLine(width, hints, status, urgent)
+	case m.confirm.Asking():
+		return m.confirm.Footer(width, m.Error)
 	}
 	place, ok := m.current()
-	return footerLine(width, m.hints(place, ok), status, urgent)
+	return chrome.FooterLine(width, m.hints(place, ok), status, urgent)
 }
 
 // summary is the highlighted row's place and rule, for a width too narrow for
@@ -631,7 +634,7 @@ func (m ConfigPageModel) formList(width, height int) []string {
 	return rows[:min(len(rows), height)]
 }
 
-func (m ConfigPageModel) View() string {
+func (m ConfigPageModel) Page() terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
 	lv.Empty = "Nothing declares settings."
@@ -641,11 +644,11 @@ func (m ConfigPageModel) View() string {
 	case m.Error != "" && len(m.Sections) == 0:
 		lv.Empty = "Could not load settings; the reason is in the footer."
 	}
-	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/config"), "", m.footer(width))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/config"), "", m.footer(width))
 	if m.Form != nil {
-		frame.filter, frame.pane, frame.list = "", nil, m.formList
+		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
 	} else {
-		frame.summary = m.summary()
+		frame.Summary = m.summary()
 	}
-	return frame.view(m.Width, m.Height)
+	return frame
 }

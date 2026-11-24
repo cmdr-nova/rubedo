@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -49,25 +51,25 @@ func (m ChatModel) movedRows(width int) []string {
 		if m.moved.Workspace != "" {
 			where += " · " + m.moved.Workspace
 		}
-		keys = keyHints(hint{"enter", "open it there"})
+		keys = chrome.KeyHints(chrome.Hint{Key: "enter", Does: "open it there"})
 		if m.movedNote != "" && !m.movedFailed {
-			keys = DefaultStyles.Faint.Render(m.movedNote)
+			keys = chrome.DefaultStyles.Faint.Render(m.movedNote)
 		}
 	case m.movePending != nil:
 		where = "moving to " + m.movePending.Host + " · checklist pending"
-		keys = keyHints(hint{"enter", "open the checklist"})
+		keys = chrome.KeyHints(chrome.Hint{Key: "enter", Does: "open the checklist"})
 	default:
 		return nil
 	}
 	var rows []string
 	if ansi.StringWidth(where)+3+ansi.StringWidth(keys) <= width {
-		rows = []string{DefaultStyles.Muted.Render(where) + "   " + keys}
+		rows = []string{chrome.DefaultStyles.Muted.Render(where) + "   " + keys}
 	} else {
-		rows = []string{DefaultStyles.Muted.Render(ansi.Truncate(where, width, "…")), ansi.Truncate(keys, width, "…")}
+		rows = []string{chrome.DefaultStyles.Muted.Render(ansi.Truncate(where, width, "…")), ansi.Truncate(keys, width, "…")}
 	}
 	if m.movedFailed {
 		for line := range strings.SplitSeq(ansi.Wrap(m.movedNote, width, " "), "\n") {
-			rows = append(rows, DefaultStyles.Error.Render(line))
+			rows = append(rows, chrome.DefaultStyles.Error.Render(line))
 		}
 	}
 	return rows

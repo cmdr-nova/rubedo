@@ -2,12 +2,15 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -40,9 +43,9 @@ type TreeRewindSuccessMsg struct {
 }
 type TreeRewindReloadMsg struct {
 	Session    daemon.Session
+	Err        error
 	Outcome    daemon.RewindOutcome
 	Generation int
-	Err        error
 }
 
 type TreeForkSuccessMsg struct {
@@ -59,8 +62,8 @@ type treeLoadedMsg struct {
 }
 
 type treeRewoundMsg struct {
-	Outcome daemon.RewindOutcome
 	Err     error
+	Outcome daemon.RewindOutcome
 	Gen     int
 }
 
@@ -73,15 +76,15 @@ type treeForkedMsg struct {
 // TreePickerModel lists a session's checkpoints. Enter asks, and a second
 // enter branches the session from the checkpoint under the cursor.
 type TreePickerModel struct {
-	Conn        *daemon.Connection
 	NextCursor  *int
+	Conn        *daemon.Connection
 	SessionID   string
 	ForkError   string
+	confirm     chrome.Confirm
 	Cursors     []int
 	Checkpoints []daemon.TreeCheckpoint
-	pageStatus
 	listView
-	confirm
+	pageStatus
 	PageIndex   int
 	HasMore     bool
 	Forking     bool
@@ -109,11 +112,11 @@ func NewForkPickerModel(conn *daemon.Connection, sessionID string) TreePickerMod
 
 func (m *TreePickerModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m TreePickerModel) Confirming() bool { return m.confirm.asking() }
+func (m TreePickerModel) Confirming() bool { return m.confirm.Asking() }
 
 func (m TreePickerModel) Init() tea.Cmd {
 	return m.loadTreeCmd(0, m.Generation)
@@ -183,7 +186,7 @@ func (m *TreePickerModel) setCheckpoints(items []daemon.TreeCheckpoint) {
 	for i, cp := range items {
 		rows[i] = listEntry{
 			key:    cp.ID,
-			lead:   DefaultStyles.Faint.Render(cp.Type),
+			lead:   chrome.DefaultStyles.Faint.Render(cp.Type),
 			name:   previewText(cp.Preview),
 			search: []string{cp.Type},
 			detail: func(width int) []string { return checkpointDetails(cp, width, m.ForkOnly) },
@@ -207,8 +210,8 @@ func checkpointDetails(cp daemon.TreeCheckpoint, width int, forkOnly bool) []str
 // fork branches the session from the checkpoint the question named.
 func (m *TreePickerModel) fork() tea.Cmd {
 	cp, ok := m.current()
-	if !ok || cp.ID != m.confirm.target {
-		m.confirm.dismiss()
+	if !ok || cp.ID != m.confirm.Target {
+		m.confirm.Dismiss()
 		return nil
 	}
 	m.Forking, m.ForkError, m.Error = true, "", ""
@@ -218,8 +221,8 @@ func (m *TreePickerModel) fork() tea.Cmd {
 
 func (m *TreePickerModel) rewind(summarize bool) tea.Cmd {
 	cp, ok := m.current()
-	if !ok || cp.ID != m.confirm.target {
-		m.confirm.dismiss()
+	if !ok || cp.ID != m.confirm.Target {
+		m.confirm.Dismiss()
 		return nil
 	}
 	m.Rewinding, m.Summarizing = true, summarize
@@ -235,7 +238,7 @@ func (m TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
 		}
 		m.setCheckpoints(msg.Items)
 		m.NextCursor, m.HasMore = msg.NextCursor, msg.HasMore
-		m.confirm.dismiss()
+		m.confirm.Dismiss()
 		m.ForkError, m.Error = "", ""
 		return m, nil
 
@@ -245,7 +248,7 @@ func (m TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
 		}
 		m.Rewinding, m.Summarizing = false, false
 		if msg.Err != nil {
-			m.ForkError = operationError(msg.Err, "", "Rewind failed; try again.")
+			m.ForkError = chrome.OperationError(msg.Err, "", "Rewind failed; try again.")
 			return m, nil
 		}
 		return m, func() tea.Msg { return TreeRewindSuccessMsg{Outcome: msg.Outcome, Generation: msg.Gen} }
@@ -257,7 +260,7 @@ func (m TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
 		m.Forking = false
 		if msg.Err != nil {
 			// The question stays open, so enter retries.
-			m.ForkError = operationError(msg.Err, "", "Branch may have been created; check the session list before branching again.")
+			m.ForkError = chrome.OperationError(msg.Err, "", "Branch may have been created; check the session list before branching again.")
 			return m, nil
 		}
 		return m, func() tea.Msg { return TreeForkSuccessMsg{Session: msg.Session, Generation: msg.Gen} }
@@ -265,24 +268,24 @@ func (m TreePickerModel) Update(msg tea.Msg) (TreePickerModel, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
-	cmd := m.listView.update(msg)
+	cmd := m.update(msg)
 	return m, cmd
 }
 
 func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	key := msg.String()
 	switch {
-	case m.confirm.asking() && !m.Forking && !m.Rewinding:
-		if m.confirm.key(msg) {
+	case m.confirm.Asking() && !m.Forking && !m.Rewinding:
+		if m.confirm.Key(msg) {
 			var cmd tea.Cmd
-			if m.confirm.what == "branch" {
+			if m.confirm.What == "branch" {
 				cmd = m.fork()
 			} else {
-				cmd = m.rewind(m.confirm.what == "summary")
+				cmd = m.rewind(m.confirm.What == "summary")
 			}
 			return m, cmd
 		}
-		if !m.confirm.asking() {
+		if !m.confirm.Asking() {
 			m.ForkError = ""
 		}
 		return m, nil
@@ -297,11 +300,11 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 		if cp, ok := m.current(); ok && (key == "enter" || !m.ForkOnly) {
 			m.ForkError = ""
 			if key == "ctrl+g" || m.ForkOnly {
-				m.confirm.ask("branch", cp.ID, "branch", fmt.Sprintf("Branch after %s · %s?", cp.Type, readablePreview(cp.Preview)))
+				m.confirm.Ask("branch", cp.ID, "branch", fmt.Sprintf("Branch after %s · %s?", cp.Type, readablePreview(cp.Preview)))
 			} else if key == "ctrl+s" {
-				m.confirm.ask("summary", cp.ID, "summary", fmt.Sprintf("Rewind to before %q and summarize what you leave?", readablePreview(cp.Preview)))
+				m.confirm.Ask("summary", cp.ID, "summary", fmt.Sprintf("Rewind to before %q and summarize what you leave?", readablePreview(cp.Preview)))
 			} else {
-				m.confirm.ask("rewind", cp.ID, "rewind", fmt.Sprintf("Rewind to before %q? Everything after it moves to an archived session.", readablePreview(cp.Preview)))
+				m.confirm.Ask("rewind", cp.ID, "rewind", fmt.Sprintf("Rewind to before %q? Everything after it moves to an archived session.", readablePreview(cp.Preview)))
 			}
 		}
 		return m, nil
@@ -321,41 +324,41 @@ func (m TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 			return m.loadPage(m.Cursors[m.PageIndex])
 		}
 	}
-	cmd := m.listView.update(msg)
+	cmd := m.update(msg)
 	return m, cmd
 }
 
 func (m TreePickerModel) footer(width int) string {
-	if m.confirm.asking() && !m.Forking && !m.Rewinding {
-		return m.confirm.footer(width, m.ForkError)
+	if m.confirm.Asking() && !m.Forking && !m.Rewinding {
+		return m.confirm.Footer(width, m.ForkError)
 	}
-	hints := []hint{{"↑↓", "move"}, {"enter", "rewind"}, {"ctrl+s", "rewind + summarize"}, {"ctrl+g", "fork"}, {"esc", "back"}, {"pgup/pgdn", "page"}, {"ctrl+r", "refresh"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "rewind"}, {Key: "ctrl+s", Does: "rewind + summarize"}, {Key: "ctrl+g", Does: "fork"}, {Key: "esc", Does: "back"}, {Key: "pgup/pgdn", Does: "page"}, {Key: "ctrl+r", Does: "refresh"}}
 	if m.ForkOnly {
-		hints = []hint{{"↑↓", "move"}, {"enter", "branch"}, {"esc", "back"}, {"pgup/pgdn", "page"}, {"ctrl+r", "refresh"}}
+		hints = []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "branch"}, {Key: "esc", Does: "back"}, {Key: "pgup/pgdn", Does: "page"}, {Key: "ctrl+r", Does: "refresh"}}
 	}
 	if m.Error != "" {
-		hints = []hint{{"ctrl+r", "retry"}, {"esc", "back"}}
+		hints = []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	}
 	var status string
 	urgent := true
 	switch {
 	case m.Forking:
-		status = DefaultStyles.Busy.Render("forking…")
+		status = chrome.DefaultStyles.Busy.Render("forking…")
 	case m.Rewinding:
 		if m.Summarizing {
-			status = DefaultStyles.Busy.Render("summarizing…")
+			status = chrome.DefaultStyles.Busy.Render("summarizing…")
 		} else {
-			status = DefaultStyles.Busy.Render("rewinding…")
+			status = chrome.DefaultStyles.Busy.Render("rewinding…")
 		}
 	case m.Loading:
-		status, urgent = DefaultStyles.Faint.Render("loading…"), false
+		status, urgent = chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Error != "":
-		status = DefaultStyles.Error.Render(m.Error)
+		status = chrome.DefaultStyles.Error.Render(m.Error)
 	}
-	return footerLine(width, hints, status, urgent)
+	return chrome.FooterLine(width, hints, status, urgent)
 }
 
-func (m TreePickerModel) View() string {
+func (m TreePickerModel) Page() terminalui.Page {
 	lv := m.listView
 	command, subtitle, summary := "/tree", "rewind history", "everything from this message on moves to an archived session"
 	lv.Empty = "No history checkpoints available to rewind to."
@@ -369,11 +372,11 @@ func (m TreePickerModel) View() string {
 	case m.Error != "":
 		lv.Empty = "could not load history"
 	}
-	title := brand("albedo") + " " + DefaultStyles.Muted.Render(command)
-	f := lv.frame(title, DefaultStyles.Faint.Render(subtitle), m.footer(max(1, m.Width)))
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(command)
+	f := lv.frame(title, chrome.DefaultStyles.Faint.Render(subtitle), m.footer(max(1, m.Width)))
 	// Without the pane's room, the note still reads as one line.
 	if m.Error == "" {
-		f.summary = summary
+		f.Summary = summary
 	}
-	return f.view(m.Width, m.Height)
+	return f
 }

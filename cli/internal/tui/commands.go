@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -222,9 +224,9 @@ func (m CommandMenuModel) View(input string, cursor, width int) string {
 	var b strings.Builder
 	for i := start; i < end; i++ {
 		cmd := matches[i]
-		desc := ansi.Truncate(cmd.Name+"  "+DefaultStyles.Faint.Render(cmd.Description), max(0, width-2), "…")
+		desc := ansi.Truncate(cmd.Name+"  "+chrome.DefaultStyles.Faint.Render(cmd.Description), max(0, width-2), "…")
 		if i == idx {
-			b.WriteString(selectedLine(selectBar()+" "+desc, 0))
+			b.WriteString(chrome.SelectedLine(chrome.SelectBar()+" "+desc, 0))
 		} else {
 			b.WriteString("  ")
 			b.WriteString(desc)

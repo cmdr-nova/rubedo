@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -76,15 +78,15 @@ func sizedContext(size daemon.Size, provider *int) func(width, height int) strin
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
-	registerShots("context",
-		shotState{"list", contextShot(down, down)},
-		shotState{"no-content", contextShot(down, down, down)},
-		shotState{"filtering", contextShot(shotTyped("hist")...)},
-		shotState{"no-match", contextShot(shotTyped("zzz")...)},
-		shotState{"reader", func(width, height int) string {
+	tuishots.Register("context",
+		tuishots.State{Name: "list", View: contextShot(down, down)},
+		tuishots.State{Name: "no-content", View: contextShot(down, down, down)},
+		tuishots.State{Name: "filtering", View: contextShot(shotTyped("hist")...)},
+		tuishots.State{Name: "no-match", View: contextShot(shotTyped("zzz")...)},
+		tuishots.State{Name: "reader", View: func(width, height int) string {
 			return contextReader(width, height, historyPage()).View()
 		}},
-		shotState{"reader-scrolled", func(width, height int) string {
+		tuishots.State{Name: "reader-scrolled", View: func(width, height int) string {
 			m := contextReader(width, height, historyPage())
 			m.View()
 			for range 12 {
@@ -92,14 +94,14 @@ func init() {
 			}
 			return m.View()
 		}},
-		shotState{"reader-loading", func(width, height int) string {
+		tuishots.State{Name: "reader-loading", View: func(width, height int) string {
 			m := contextModel(width, height)
 			m, _ = m.Update(down)
 			m, _ = m.Update(down)
 			m, _ = m.Update(enter)
 			return m.View()
 		}},
-		shotState{"reader-failed", func(width, height int) string {
+		tuishots.State{Name: "reader-failed", View: func(width, height int) string {
 			m := contextModel(width, height)
 			m, _ = m.Update(down)
 			m, _ = m.Update(down)
@@ -107,12 +109,12 @@ func init() {
 			m, _ = m.Update(contextPageLoadedMsg{Gen: m.Generation, SectionID: "history", Err: errors.New("page 1 is no longer available")})
 			return m.View()
 		}},
-		shotState{"reader-omitted", func(width, height int) string {
+		tuishots.State{Name: "reader-omitted", View: func(width, height int) string {
 			page := historyPage()
 			page.Omitted = "earlier turns were dropped from this request"
 			return contextReader(width, height, page).View()
 		}},
-		shotState{"long-list", func(width, height int) string {
+		tuishots.State{Name: "long-list", View: func(width, height int) string {
 			snapshot := contextSnapshot()
 			history := snapshot.Sections[2]
 			snapshot.Sections = snapshot.Sections[:2]
@@ -130,7 +132,7 @@ func init() {
 			}
 			return m.View()
 		}},
-		shotState{"reader-next-page", func(width, height int) string {
+		tuishots.State{Name: "reader-next-page", View: func(width, height int) string {
 			m := contextReader(width, height, historyPage())
 			m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 			page := historyPage()
@@ -138,44 +140,44 @@ func init() {
 			m, _ = m.Update(contextPageLoadedMsg{Gen: m.Generation, SectionID: "history", Page: 1, Data: &page})
 			return m.View()
 		}},
-		shotState{"size-counted", sizedContext(daemon.Size{Tokens: 48210, Measured: &daemon.MeasuredSize{Tokens: 48210, Counted: true}}, nil)},
-		shotState{"size-counted-and-estimated", sizedContext(daemon.Size{
+		tuishots.State{Name: "size-counted", View: sizedContext(daemon.Size{Tokens: 48210, Measured: &daemon.MeasuredSize{Tokens: 48210, Counted: true}}, nil)},
+		tuishots.State{Name: "size-counted-and-estimated", View: sizedContext(daemon.Size{
 			Tokens:    48410,
 			Measured:  &daemon.MeasuredSize{Tokens: 48210, Counted: true},
 			Estimated: &daemon.EstimatedSize{Tokens: 200, Correction: &daemon.SizeCorrection{PerMille: 1310, Calibrated: true}},
 		}, nil)},
-		shotState{"size-reported-and-estimated", sizedContext(daemon.Size{
+		tuishots.State{Name: "size-reported-and-estimated", View: sizedContext(daemon.Size{
 			Tokens:    51240,
 			Measured:  &daemon.MeasuredSize{Tokens: 50000},
 			Estimated: &daemon.EstimatedSize{Tokens: 1240, Correction: &daemon.SizeCorrection{PerMille: 1500, Reports: 1}},
 		}, nil)},
-		shotState{"size-estimated-only", sizedContext(daemon.Size{
+		tuishots.State{Name: "size-estimated-only", View: sizedContext(daemon.Size{
 			Tokens:    9800,
 			Estimated: &daemon.EstimatedSize{Tokens: 9800, Correction: &daemon.SizeCorrection{PerMille: 1500}},
 		}, nil)},
-		shotState{"size-with-provider-input", sizedContext(daemon.Size{
+		tuishots.State{Name: "size-with-provider-input", View: sizedContext(daemon.Size{
 			Tokens:    48410,
 			Measured:  &daemon.MeasuredSize{Tokens: 48210, Counted: true},
 			Estimated: &daemon.EstimatedSize{Tokens: 200, Correction: &daemon.SizeCorrection{PerMille: 1310, Calibrated: true}},
 		}, new(48390))},
-		shotState{"pending", func(width, height int) string {
+		tuishots.State{Name: "pending", View: func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")
 			m.SetSize(width, height)
 			m, _ = m.Update(contextSnapshotLoadedMsg{Gen: m.Generation, Snapshot: &daemon.ContextSnapshot{State: "pending", Reason: "the session has not sent a request yet"}})
 			return m.View()
 		}},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")
 			m.SetSize(width, height)
 			m, _ = m.Update(contextSnapshotLoadedMsg{Gen: m.Generation, Snapshot: &daemon.ContextSnapshot{State: "ready", Provider: "claude", Model: "claude-sonnet"}})
 			return m.View()
 		}},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewContextInspectorModel(nil, "s")
 			m.SetSize(width, height)
 			m, _ = m.Update(contextSnapshotLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

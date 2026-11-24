@@ -1,4 +1,5 @@
-package tui
+// Package agents implements the interactive agent tree and its subscriptions.
+package agents
 
 import (
 	"cmp"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -19,11 +22,10 @@ import (
 // it; the selected agent's tail sits beside it, and what you type goes to
 // that agent as you.
 
-type ChatOpenAgentsMsg struct{}
-type AgentsDoneMsg struct{}
+type DoneMsg struct{}
 
-// AgentsAttachMsg opens the agent's session in the chat screen.
-type AgentsAttachMsg struct{ Session daemon.Session }
+// AttachMsg opens the agent's session in the chat screen.
+type AttachMsg struct{ Session daemon.Session }
 
 type agentsSnapshotMsg struct {
 	Err   error
@@ -38,24 +40,24 @@ type agentsEventsMsg struct {
 }
 
 type agentsStreamClosedMsg struct {
-	Gen int
 	Err error
+	Gen int
 }
 type agentsSnapshotRetryMsg struct{ Gen int }
 
 // agentsSeedMsg is an agent's recent history, so its tail starts from where
 // it is rather than empty.
 type agentsSeedMsg struct {
-	Snapshot int
+	Session  *daemon.Session
 	ID       string
 	Items    []daemon.PreviewItem
-	Session  *daemon.Session
+	Snapshot int
 	Gen      int
 }
 type agentsSeedErrMsg struct {
-	Snapshot int
 	Err      error
 	ID       string
+	Snapshot int
 	Gen      int
 }
 
@@ -66,14 +68,14 @@ type agentsSettleMsg struct {
 	Until time.Time
 	Gen   int
 }
-type agentsSentMsg struct {
+type OperationResultMsg struct {
+	Err      error
 	Handle   *daemon.OperationHandle
 	Draft    string
-	Recovery bool
-	Err      error
 	Action   string
 	Notice   string
 	Gen      int
+	Recovery bool
 }
 type agentsOperationPollMsg struct {
 	ID  string
@@ -121,7 +123,7 @@ type agentNode struct {
 	tail                           agentTail
 	preview                        agentTail
 	revision                       uint64
-	hue                            rgb
+	hue                            chrome.RGB
 	rate                           float64
 	flash                          float64
 	phase                          float64
@@ -151,46 +153,45 @@ type tailLine struct {
 	kind tailKind
 }
 
-type AgentsViewModel struct {
-	seenMail          []string
+type Model struct {
+	last              time.Time
+	holdUntil         time.Time
+	err               error
+	streamCtx         context.Context
 	pendingOperations map[string]agentPendingOperation
 	bufferedActivity  map[string]daemon.AgentEvent
-	last              time.Time
-	err               error
 	heat              map[string]float64
 	events            chan tea.Msg
-	streamCtx         context.Context
-	streamReady       bool
-	snapshotInFlight  bool
-	snapshotDirty     bool
-	snapshotRevision  int
 	cancel            context.CancelFunc
 	Conn              *daemon.Connection
 	nodes             map[string]*agentNode
 	folds             map[string]*agentFold // by fold id, rebuilt by layout
 	expanded          map[string]bool       // parents whose closed agents are shown
 	held              map[string]agentRank  // the ranks the order holds to
-	holdUntil         time.Time
 	SessionID         string
 	root              string
 	selected          string
-
-	notice    string
-	confirm   confirm // the delete waiting for enter; esc keeps the agent
-	packets   []agentPacket
-	floats    []agentFloat
-	order     []string
-	input     textinput.Model
-	rename    renameField
-	find      agentFind
-	tailCache agentTailCache
-	Width     int
-	clock     float64
-	Height    int
-	Gen       int
-	viewGen   int // User operation outcomes survive stream replacement.
-	noticeT   float64
-	ticking   bool // a frame tick is in flight
+	notice            string
+	confirm           chrome.Confirm // the delete waiting for enter; esc keeps the agent
+	seenMail          []string
+	packets           []agentPacket
+	floats            []agentFloat
+	order             []string
+	input             textinput.Model
+	rename            chrome.RenameField
+	find              agentFind
+	tailCache         agentTailCache
+	snapshotRevision  int
+	Width             int
+	clock             float64
+	Height            int
+	Gen               int
+	viewGen           int // User operation outcomes survive stream replacement.
+	noticeT           float64
+	streamReady       bool
+	snapshotInFlight  bool
+	snapshotDirty     bool
+	ticking           bool // a frame tick is in flight
 }
 
 const (
@@ -213,11 +214,11 @@ type agentFold struct {
 
 var agentsBars = []rune("▁▂▃▄▅▆▇█")
 
-func NewAgentsViewModel(conn *daemon.Connection, sessionID string) AgentsViewModel {
-	input := newField()
+func New(conn *daemon.Connection, sessionID string) Model {
+	input := chrome.NewField()
 	input.CharLimit = 4000
 	input.Focus()
-	return AgentsViewModel{
+	return Model{
 		Conn:              conn,
 		pendingOperations: map[string]agentPendingOperation{},
 		SessionID:         sessionID,
@@ -231,14 +232,27 @@ func NewAgentsViewModel(conn *daemon.Connection, sessionID string) AgentsViewMod
 	}
 }
 
-func (m *AgentsViewModel) SetSize(w, h int) {
+// Reopen rebuilds the tree while preserving the draft and outstanding sends.
+// Keep both generations monotonic so queued messages from the old tree expire.
+func (m *Model) Reopen(conn *daemon.Connection, sessionID string) {
+	m.Close()
+	next := New(conn, sessionID)
+	next.Gen, next.viewGen = m.Gen, m.viewGen
+	if m.pendingOperations != nil {
+		next.pendingOperations = m.pendingOperations
+	}
+	next.input.SetValue(m.input.Value())
+	*m = next
+}
+
+func (m *Model) SetSize(w, h int) {
 	m.Width = w
 	m.Height = h
 	m.layout()
 	m.refreshTail()
 }
 
-func (m *AgentsViewModel) Init() tea.Cmd {
+func (m *Model) Init() tea.Cmd {
 	m.viewGen++
 	m.Gen++
 	m.ticking = true
@@ -251,13 +265,13 @@ func (m *AgentsViewModel) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m AgentsViewModel) frameCmd(gen int) tea.Cmd {
+func (m Model) frameCmd(gen int) tea.Cmd {
 	return tea.Tick(agentsFrame, func(time.Time) tea.Msg { return agentsFrameMsg{Gen: gen} })
 }
 
 // Update handles msg, then starts the frame tick again if something began to
 // move while it was stopped.
-func (m AgentsViewModel) Update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
+func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.refreshTail()
 	if m.ticking || !m.moving() {
@@ -267,7 +281,7 @@ func (m AgentsViewModel) Update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 	return m, tea.Batch(cmd, m.frameCmd(m.Gen))
 }
 
-func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
+func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	if g, ok := msg.(agentsGenMsg); ok && g.gen() != m.Gen {
 		return m, nil
 	}
@@ -316,11 +330,11 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 		if m.nodes[m.selected] == nil {
 			m.selected = m.root
 		}
-		if m.nodes[m.confirm.target] == nil {
-			m.confirm.dismiss()
+		if m.nodes[m.confirm.Target] == nil {
+			m.confirm.Dismiss()
 		}
-		if m.nodes[m.rename.id] == nil {
-			m.rename = renameField{}
+		if m.nodes[m.rename.ID] == nil {
+			m.rename = chrome.RenameField{}
 		}
 		for _, event := range m.bufferedActivity {
 			m.apply(event)
@@ -345,7 +359,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 				if item.Type == "tool" {
 					prefix = "▸ "
 				}
-				seeded.push(tailLine{kind: tailMeta, text: prefix + firstLine(item.Preview)})
+				seeded.push(tailLine{kind: tailMeta, text: prefix + chrome.FirstLine(item.Preview)})
 			default:
 				for line := range strings.SplitSeq(item.Preview, "\n") {
 					seeded.push(tailLine{kind: tailText, text: line})
@@ -450,7 +464,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.resolveAgentOperation(pending)
-	case agentsSentMsg:
+	case OperationResultMsg:
 		if msg.Gen != m.viewGen {
 			if msg.Handle == nil {
 				return m, nil
@@ -475,7 +489,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 					return m, nil
 				}
 				m.pendingOperations[msg.Handle.ID()] = pending
-				m.say(operationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
+				m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
 				if pending.Expired {
 					return m, nil
 				}
@@ -487,7 +501,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 			if msg.Handle != nil {
 				delete(m.pendingOperations, msg.Handle.ID())
 			}
-			m.say(operationError(msg.Err, "Could not "+msg.Action+": ", "The request may have been accepted; refresh before trying again."))
+			m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The request may have been accepted; refresh before trying again."))
 		} else {
 			if msg.Handle != nil {
 				delete(m.pendingOperations, msg.Handle.ID())
@@ -498,10 +512,10 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 		}
 		return m, nil
 
-	case sessionRenamedMsg:
+	case chrome.SessionRenamedMsg:
 		switch {
 		case msg.Err != nil:
-			m.say(operationError(msg.Err, "Could not rename the session. Try again: ", "Session may have been renamed; refresh before trying again."))
+			m.say(chrome.OperationError(msg.Err, "Could not rename the session. Try again: ", "Session may have been renamed; refresh before trying again."))
 		case msg.Name == "":
 			m.say("name cleared")
 		default:
@@ -517,7 +531,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *AgentsViewModel) label(id, fallback string) string {
+func (m *Model) label(id, fallback string) string {
 	if id == agentsYou {
 		return agentsYou
 	}
@@ -526,7 +540,3 @@ func (m *AgentsViewModel) label(id, fallback string) string {
 	}
 	return cmp.Or(fallback, shortID(id))
 }
-
-// ─── layout ───
-
-// ─── drawing ───

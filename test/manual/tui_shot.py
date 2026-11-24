@@ -1,16 +1,16 @@
 """Draw a screen's ANSI text as a PNG, so a person or a model can look at it.
 
 TUI tests write what a view draws to $ALBEDO_SHOT_DIR/<name>.ans (see shot in
-cli/internal/tui/shot_test.go). This turns every .ans in a directory, or the
+cli/internal/testutil/tuishots/gallery.go). This turns every .ans in a directory, or the
 files named, into a .svg and a .png beside it. Needs rsvg-convert.
 
-    ALBEDO_SHOT_DIR=/tmp/shots go -C cli test ./internal/tui -run TestShotGallery
+    ALBEDO_SHOT_DIR=/tmp/shots go -C cli test ./internal/tui/... -run TestShotGallery
     python3 test/manual/tui_shot.py /tmp/shots
 
 For a directory it also makes contact sheets per screen, sheet-<screen>-<page>.png,
 six states to a sheet so a model can read them (images over 2000px a side are
 refused). The screen is the file name up to the first "-". Screens register
-their states with registerShots in the tests.
+their states with tuishots.Register in the tests.
 
 --blockout draws text as flat bars, the way the Flow Block wireframe font does,
 so a screen's layout can be judged without reading it. Box drawing, bars,

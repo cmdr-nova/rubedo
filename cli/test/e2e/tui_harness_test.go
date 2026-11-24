@@ -1,6 +1,6 @@
 //go:build unix
 
-// Real-daemon TUI fixture: drives an AppModel directly through Bubble Tea
+// Real-daemon TUI fixture: drives an Workspace directly through Bubble Tea
 // update steps against the suite's shared daemon.
 package e2e
 
@@ -27,11 +27,11 @@ func immediateTick(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
 	return func() tea.Msg { return fn(time.Now()) }
 }
 
-// tuiDriver drives a full tui.AppModel against the suite's real daemon,
+// tuiDriver drives a full tui.Workspace against the suite's real daemon,
 // stepping Bubble Tea commands synchronously in place of the event loop.
 type tuiDriver struct {
 	t   *testing.T
-	App *tui.AppModel
+	App *tui.Workspace
 }
 
 // newTUIDriver opens a fresh daemon session in a temp workspace.
@@ -41,7 +41,7 @@ func newTUIDriver(t *testing.T) *tuiDriver {
 	return driveTUI(t, &session)
 }
 
-// driveTUI boots an AppModel on session, or on the session picker when nil.
+// driveTUI boots an Workspace on session, or on the session picker when nil.
 func driveTUI(t *testing.T, session *daemon.Session) *tuiDriver {
 	t.Helper()
 	return driveTUIWithConnection(t, session, conn(t))
@@ -61,7 +61,7 @@ func driveTUIWithConnection(t *testing.T, session *daemon.Session, connection *d
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &tuiDriver{t: t, App: tui.NewAppModel(connection, tui.Bootstrap{Sessions: sessions, Settings: settings}, session, workspace, false, nil)}
+	d := &tuiDriver{t: t, App: tui.NewWorkspace(connection, tui.Bootstrap{Sessions: sessions, Settings: settings}, session, workspace, false, nil)}
 	d.App.Tick = immediateTick
 	d.App.FolderPicker.Tick = immediateTick
 	d.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
@@ -89,8 +89,7 @@ func daemonSession(t *testing.T, id string) daemon.Session {
 // Update feeds one message to the model and returns its command.
 func (d *tuiDriver) Update(msg tea.Msg) tea.Cmd {
 	d.t.Helper()
-	updated, cmd := d.App.Update(msg)
-	d.App = updated.(*tui.AppModel)
+	_, cmd := d.App.Client.Update(msg)
 	return cmd
 }
 
@@ -200,7 +199,7 @@ func (d *tuiDriver) pasteImage(image *daemon.ImageAttachment) {
 // View returns the rendered terminal contents without styling.
 func (d *tuiDriver) View() string {
 	d.t.Helper()
-	content := d.App.View().Content
+	content := d.App.Client.View().Content
 	if strings.Contains(content, "\x1b_albedo:") {
 		d.t.Fatalf("private row marks reached the terminal: %q", content)
 	}

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil/tuishots"
+	"albedo/cli/internal/tui/chrome"
 )
 
 func init() {
@@ -16,16 +18,16 @@ func init() {
 			theme = "light"
 		}
 		for _, sample := range []string{"python", "run", "wrapped", "file", "failed"} {
-			registerShots("cards", shotState{name: theme + "-" + sample, view: func(w, h int) string {
-				before, styles := transcriptInk, DefaultStyles
-				defer func() { transcriptInk, DefaultStyles = before, styles }()
+			tuishots.Register("cards", tuishots.State{Name: theme + "-" + sample, View: func(w, h int) string {
+				before, styles := chrome.CurrentInk, chrome.DefaultStyles
+				defer func() { chrome.CurrentInk, chrome.DefaultStyles = before, styles }()
 				if light {
-					palette := map[int]rgb{}
-					for slot, hex := range map[int]string{ansiRed: "#d20f39", ansiGreen: "#40a02b", ansiBlue: "#1e66f5", ansiMagenta: "#8839ef", ansiCyan: "#179299"} {
-						palette[slot] = *parseHex(hex)
+					palette := map[int]chrome.RGB{}
+					for slot, hex := range map[int]string{chrome.AnsiRed: "#d20f39", chrome.AnsiGreen: "#40a02b", chrome.AnsiBlue: "#1e66f5", chrome.AnsiMagenta: "#8839ef", chrome.AnsiCyan: "#179299"} {
+						palette[slot] = *chrome.ParseHex(hex)
 					}
-					colors, _ := mixInk(termColors{fg: parseHex("#4c4f69"), bg: parseHex("#eff1f5"), palette: palette})
-					useInk(colors)
+					colors, _ := chrome.MixInk(chrome.TermColors{Fg: chrome.ParseHex("#4c4f69"), Bg: chrome.ParseHex("#eff1f5"), Palette: palette})
+					chrome.UseInk(colors)
 				}
 				conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 				session := &daemon.Session{ID: "s", Workspace: "/work", Model: "claude-opus-5-5"}
@@ -69,7 +71,7 @@ func cardShotEntry(sample string) HistoryEntry {
 }
 
 func TestHighlightedCardCopiesPlainCode(t *testing.T) {
-	shotTerminal(t)
+	tuishots.UseTerminal(t)
 	entry := cardShotEntry("wrapped")
 	renderer := TranscriptRenderer{highlights: &highlightCache{}}
 	for _, width := range []int{70, 120} {

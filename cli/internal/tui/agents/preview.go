@@ -1,7 +1,8 @@
-package tui
+package agents
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 	"iter"
 	"slices"
 	"strings"
@@ -163,7 +164,7 @@ func (tail *agentTail) setCode(code *daemon.ToolCodePreview) {
 
 type agentTailCache struct {
 	node     *agentNode
-	ink      ink
+	ink      chrome.Ink
 	rows     []string
 	revision uint64
 	width    int
@@ -172,7 +173,7 @@ type agentTailCache struct {
 
 // refreshTail runs after updates, never from View. Only the selected node
 // needs wrapped rows; animation-only frames reuse the previous result.
-func (m *AgentsViewModel) refreshTail() {
+func (m *Model) refreshTail() {
 	node := m.nodes[m.selected]
 	width, height := m.paneWidth()-1, max(0, m.Height)
 	cache := &m.tailCache
@@ -180,7 +181,7 @@ func (m *AgentsViewModel) refreshTail() {
 		*cache = agentTailCache{}
 		return
 	}
-	if cache.node == node && cache.revision == node.revision && cache.width == width && cache.height == height && cache.ink == transcriptInk {
+	if cache.node == node && cache.revision == node.revision && cache.width == width && cache.height == height && cache.ink == chrome.CurrentInk {
 		return
 	}
 	rows := make([]string, 0, height)
@@ -207,5 +208,5 @@ func (m *AgentsViewModel) refreshTail() {
 		}
 	}
 	slices.Reverse(rows)
-	*cache = agentTailCache{node: node, rows: rows, ink: transcriptInk, revision: node.revision, width: width, height: height}
+	*cache = agentTailCache{node: node, rows: rows, ink: chrome.CurrentInk, revision: node.revision, width: width, height: height}
 }

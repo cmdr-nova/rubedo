@@ -1,8 +1,9 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/daemon"
 )
@@ -19,7 +20,7 @@ func heldMsg(m ChatModel, id string) ChatQueueHeldMsg {
 // without its attachments.
 func TestEditLoadsQueuedMessageAndKeepsTheDraft(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "s"})
-	image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png"}}
+	image := daemon.ImageAttachment{MimeType: "image/png"}
 	m.TextArea.SetValue("my draft")
 	m.pendingUsers = []PendingUserTurn{queuedPending("a", "first"), queuedPending("b", "second [Image #1]")}
 	m.pendingUsers[1].Images = []daemon.ImageAttachment{image}
@@ -157,8 +158,8 @@ func TestHoldAnsweredAsReadChangesNothing(t *testing.T) {
 // Catches a joined draft that renumbers attachments twice, so one composer
 // marker names the wrong image.
 func TestJoinDraftsNumbersAttachmentsOnce(t *testing.T) {
-	one := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 1}}
-	two := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 2}}
+	one := daemon.ImageAttachment{MimeType: "image/png", Width: 1}
+	two := daemon.ImageAttachment{MimeType: "image/png", Width: 2}
 	var first, second editDraft
 	first.text = first.images.add(pastedImage{ImageAttachment: one})
 	second.text = second.images.add(pastedImage{ImageAttachment: two})

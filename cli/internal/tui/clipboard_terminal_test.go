@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
+
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
@@ -58,13 +59,13 @@ func TestTerminalClipboardReadAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name    string
 		style   func(pending string) terminalStyle
+		name    string
 		wantImg bool
 	}{
-		{"echoed id", func(pending string) terminalStyle { return terminalStyle{id: pending, chunk: 4096} }, true},
-		{"foot", func(string) terminalStyle { return terminalStyle{chunk: 4099, okPerMime: true} }, true},
-		{"another client's id", func(string) terminalStyle { return terminalStyle{id: "someone-else", chunk: 4096} }, false},
+		{name: "echoed id", style: func(pending string) terminalStyle { return terminalStyle{id: pending, chunk: 4096} }, wantImg: true},
+		{name: "foot", style: func(string) terminalStyle { return terminalStyle{chunk: 4099, okPerMime: true} }, wantImg: true},
+		{name: "another client's id", style: func(string) terminalStyle { return terminalStyle{id: "someone-else", chunk: 4096} }, wantImg: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newTestChatModel(t, &daemon.Session{ID: "s"})

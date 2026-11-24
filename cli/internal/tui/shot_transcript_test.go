@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil/tuishots"
 )
 
 const shotReply = `the footer was showing counts you can already see, so it now says when the daemon last polled.
@@ -22,21 +23,21 @@ func (m QuotaModel) polled() string {
 the screen does not tick, so the age is as of the fetch.`
 
 func init() {
-	registerShots("chat",
-		shotState{name: "transcript", view: func(w, h int) string {
+	tuishots.Register("chat",
+		tuishots.State{Name: "transcript", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil, shotConversation()...)
 		}},
-		shotState{name: "assistant-name", view: func(w, h int) string {
+		tuishots.State{Name: "assistant-name", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.Flags.AssistantName = "Luna"
 				m.rebuildSettledLines()
 				m.refreshViewportContent()
 			})
 		}},
-		shotState{name: "transcript-glances", view: func(w, h int) string {
+		tuishots.State{Name: "transcript-glances", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, shotGlances(), shotConversation()...)
 		}},
-		shotState{name: "transcript-notes", view: func(w, h int) string {
+		tuishots.State{Name: "transcript-notes", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil,
 				HistoryEntry{Kind: EntryUser, Speaker: "You", Text: "fan the review out to three children", Timestamp: 1},
 				HistoryEntry{Kind: EntryCompacted, Strategy: "rolling", Evicted: 42, Timestamp: 2},
@@ -48,26 +49,26 @@ func init() {
 				HistoryEntry{Kind: EntryTurnEnd, Mood: moodStopped, ElapsedMs: 900, Timestamp: 8},
 			)
 		}},
-		shotState{name: "transcript-skills", view: func(w, h int) string {
+		tuishots.State{Name: "transcript-skills", View: func(w, h int) string {
 			glances := append([]PageGlance{{Title: "skills", Rows: []PageRow{
 				{ID: "research", Text: "research", Badge: "built-in", Tone: ToneMuted},
 				{ID: "gleam-design", Text: "gleam-design", Badge: "workspace", Tone: ToneMuted},
 			}}}, shotGlances()[:1]...)
 			return renderTranscriptShot(w, h, glances, shotSkillConversation()...)
 		}},
-		shotState{name: "transcript-skill-only", view: func(w, h int) string {
+		tuishots.State{Name: "transcript-skill-only", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil, shotSkillConversation()[0], HistoryEntry{
 				Kind: EntryTool, ToolName: "python", ToolTitle: "load the complexity review skill", ToolArgs: map[string]any{"code": "# load the complexity review skill\nprint(1)"}, ToolResult: `{"status":"ok","output":"ok"}`, Timestamp: 2,
 				ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{{Kind: "skill", Target: "complexity-review", Skill: &daemon.SkillActivity{Scope: "built-in", Source: "/nix/store/albedo/priv/skills/complexity-review/SKILL.md"}}}},
 			})
 		}},
-		shotState{name: "empty", view: func(w, h int) string {
+		tuishots.State{Name: "empty", View: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil)
 		}},
-		shotState{name: "running-transcript", view: func(w, h int) string {
+		tuishots.State{Name: "running-transcript", View: func(w, h int) string {
 			return renderChatShot(w, h, shotRunning)
 		}},
-		shotState{name: "queued", view: func(w, h int) string {
+		tuishots.State{Name: "queued", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				shotRunning(m)
 				m.pendingUsers = []PendingUserTurn{
@@ -76,7 +77,7 @@ func init() {
 				}
 			})
 		}},
-		shotState{name: "stopped-restored", view: func(w, h int) string {
+		tuishots.State{Name: "stopped-restored", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.TextArea.SetValue("and the narrow one too")
 				m.pendingUsers = []PendingUserTurn{
@@ -86,31 +87,31 @@ func init() {
 				m.restoreCancelled([]string{"op-1", "op-2"})
 			})
 		}},
-		shotState{name: "composer-multiline", view: func(w, h int) string {
+		tuishots.State{Name: "composer-multiline", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.TextArea.SetValue("make the footer say when it polled\n\n- keep the counts out\n- under a minute, say just now")
 			})
 		}},
-		shotState{name: "image-attached", view: func(w, h int) string {
+		tuishots.State{Name: "image-attached", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
-				image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 1280, Height: 720}}
+				image := daemon.ImageAttachment{MimeType: "image/png", Width: 1280, Height: 720}
 				m.TextArea.SetValue("why does the footer wrap here " + m.Images.add(pastedImage{ImageAttachment: image}))
 			})
 		}},
-		shotState{name: "clip-attached", view: func(w, h int) string {
+		tuishots.State{Name: "clip-attached", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
-				image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 1280, Height: 720}}
-				clip := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "audio/mpeg"}}
+				image := daemon.ImageAttachment{MimeType: "image/png", Width: 1280, Height: 720}
+				clip := daemon.ImageAttachment{MimeType: "audio/mpeg"}
 				m.TextArea.SetValue("does the hum start before the click " + m.Images.add(pastedImage{ImageAttachment: image}) + " " + m.Images.add(pastedImage{ImageAttachment: clip}))
 			})
 		}},
-		shotState{name: "paste-refused", view: func(w, h int) string {
+		tuishots.State{Name: "paste-refused", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.TextArea.SetValue("what is in this recording ")
 				m.AddError("Could not paste: notes.txt is not a picture or clip albedo reads")
 			})
 		}},
-		shotState{name: "notice", view: func(w, h int) string {
+		tuishots.State{Name: "notice", View: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.AddNotice("Recovered the created session 01a172c2")
 			})
@@ -122,6 +123,8 @@ func init() {
 func shotRunning(m *ChatModel) {
 	m.Status = daemon.AgentStatus{Phase: &phaseTool, Running: true}
 	m.appendSettledEntry(HistoryEntry{Kind: EntryUser, Speaker: "You", Text: "now make it tick once a minute", Timestamp: 7})
+	m.progressAt = 7007
+	m.transcript.turn = newOpenTurn(7)
 	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventToolProgress, Progress: &daemon.ToolProgress{
 		CallID: "p1", Name: "python", Phase: "running", Title: "vet and test the tui package",
 		Code: &daemon.ToolCodePreview{Text: "# vet and test the tui package\nprint(1)"},

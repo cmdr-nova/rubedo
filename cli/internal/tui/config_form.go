@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -158,7 +160,7 @@ func (f *configForm) view(width int) []string {
 	// declared label is cut here instead of pushing the row past the frame.
 	const labelWidth = 16
 	f.fit(width - labelWidth - 3)
-	rows := []string{DefaultStyles.Bold.Render("edit " + f.Section + " · " + f.Setting.Key)}
+	rows := []string{chrome.DefaultStyles.Bold.Render("edit " + f.Section + " · " + f.Setting.Key)}
 	for i, field := range f.fields() {
 		label := map[string]string{configFieldName: "Name", configFieldValue: "Value"}[field]
 		if f.Setting.Kind != daemon.SettingMap {
@@ -166,7 +168,7 @@ func (f *configForm) view(width int) []string {
 		}
 		rows = append(rows, formRow(i == f.Focus, label, labelWidth, f.Inputs[field].View(), width))
 	}
-	return append(rows, DefaultStyles.Faint.Render(configContext(f.Setting)))
+	return append(rows, chrome.DefaultStyles.Faint.Render(configContext(f.Setting)))
 }
 
 // configContext is the line under the fields: what a map entry holds, or what

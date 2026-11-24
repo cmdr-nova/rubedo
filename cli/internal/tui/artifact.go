@@ -10,19 +10,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+
 	"time"
 
 	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
 	"albedo/cli/internal/webui"
+
 	tea "charm.land/bubbletea/v2"
 )
 
 type artifactOpenResult struct {
+	Err    error
 	Notice string
 	Copied string
-	Err    error
 }
 
 // artifactRow renders one selectable artifact activity consistently in transcript and cards.
@@ -35,8 +37,8 @@ func artifactRow(activity daemon.ToolActivity, width int) string {
 		label = fmt.Sprintf("↗ open artifact albedo updated: %s · v%d", activity.Target, activity.Artifact.Version)
 	}
 	key := activity.Artifact.ID + "." + strconv.FormatInt(activity.Artifact.Version, 10)
-	tail := DefaultStyles.Faint.Render(" · ") + DefaultStyles.Muted.Render("⧉")
-	return fit(rowAction{verb: verbArtifact, key: key}.mark()+DefaultStyles.Busy.Render(label), tail, width)
+	tail := chrome.DefaultStyles.Faint.Render(" · ") + chrome.DefaultStyles.Muted.Render("⧉")
+	return fit(rowAction{verb: verbArtifact, key: key}.mark()+chrome.DefaultStyles.Busy.Render(label), tail, width)
 }
 
 // openArtifactAction opens or copies the version a row names. The first
@@ -117,7 +119,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 	}
 	command := exec.Command(executable, append([]string{"--no-open"}, extra...)...)
 	command.Stdout, command.Stderr, command.Env = log, log, os.Environ()
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	component.Detach(command)
 	if err := command.Start(); err != nil {
 		log.Close()
 		return "", fmt.Errorf("cannot start albedo web: %w", err)

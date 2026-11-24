@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
 
-package tui
+package chrome
 
 import (
 	"fmt"
@@ -12,6 +12,8 @@ import (
 	"github.com/charmbracelet/x/term"
 	"golang.org/x/sys/unix"
 )
+
+var queriedPalette = []int{AnsiRed, AnsiGreen, ansiYellow, AnsiBlue, AnsiMagenta, AnsiCyan}
 
 // queryColors asks for the text and background colors and the palette entries the theme mixes from, then asks
 // for the device attributes every terminal answers, so a terminal that

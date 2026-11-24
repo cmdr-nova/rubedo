@@ -1,7 +1,10 @@
-package tui
+package agents
 
 import (
 	"slices"
+
+	"albedo/cli/internal/pickersearch"
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -20,8 +23,8 @@ type agentFind struct {
 func (f agentFind) active() bool { return f.open }
 
 // matches is the agents the query finds, or nil when it finds everything.
-func (f agentFind) matches(m *AgentsViewModel) map[string]bool {
-	words := searchWords(f.input.Value())
+func (f agentFind) matches(m *Model) map[string]bool {
+	words := pickersearch.Words(f.input.Value())
 	if !f.open || len(words) == 0 {
 		return nil
 	}
@@ -30,7 +33,7 @@ func (f agentFind) matches(m *AgentsViewModel) map[string]bool {
 		if id == agentsYou {
 			continue
 		}
-		if _, _, ok := matchFields(words, n.name, n.address, n.model); ok {
+		if _, _, ok := pickersearch.Match(words, n.name, n.address, n.model); ok {
 			found[id] = true
 		}
 	}
@@ -38,29 +41,29 @@ func (f agentFind) matches(m *AgentsViewModel) map[string]bool {
 }
 
 // best is the agent the query finds best, the first shown among equals.
-func (f agentFind) best(m *AgentsViewModel) string {
-	words := searchWords(f.input.Value())
-	best, bestRank := "", matchRank{}
+func (f agentFind) best(m *Model) string {
+	words := pickersearch.Words(f.input.Value())
+	best, bestRank := "", pickersearch.Rank{}
 	for _, id := range m.order {
 		n := m.nodes[id]
 		if n == nil || id == agentsYou {
 			continue
 		}
-		rank, _, ok := matchFields(words, n.name, n.address, n.model)
-		if ok && (best == "" || rank.compare(bestRank) > 0) {
+		rank, _, ok := pickersearch.Match(words, n.name, n.address, n.model)
+		if ok && (best == "" || rank.Compare(bestRank) > 0) {
 			best, bestRank = id, rank
 		}
 	}
 	return best
 }
 
-func (m *AgentsViewModel) openFind() tea.Cmd {
-	m.find = agentFind{input: newField(), was: m.selected, open: true}
+func (m *Model) openFind() tea.Cmd {
+	m.find = agentFind{input: chrome.NewField(), was: m.selected, open: true}
 	m.find.input.Placeholder = "an agent's name or model"
 	return tea.Batch(m.find.input.Focus(), m.hold())
 }
 
-func (m *AgentsViewModel) closeFind(keep bool) {
+func (m *Model) closeFind(keep bool) {
 	if !keep {
 		m.selected = m.find.was
 	}
@@ -69,7 +72,7 @@ func (m *AgentsViewModel) closeFind(keep bool) {
 }
 
 // findKey takes every key while the search is open.
-func (m AgentsViewModel) findKey(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd) {
+func (m Model) findKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch s := msg.String(); s {
 	case "esc", "ctrl+c":
 		m.closeFind(false)
@@ -98,7 +101,7 @@ func (m AgentsViewModel) findKey(msg tea.KeyPressMsg) (AgentsViewModel, tea.Cmd)
 }
 
 // cycleMatches moves to the next agent the query finds, in the order shown.
-func (m *AgentsViewModel) cycleMatches(d int) {
+func (m *Model) cycleMatches(d int) {
 	matches := m.find.matches(m)
 	if matches == nil {
 		m.cycle(d)
@@ -115,10 +118,10 @@ func (m *AgentsViewModel) cycleMatches(d int) {
 }
 
 // findLine is the prompt row while the search is open.
-func (m AgentsViewModel) findLine() string {
-	line := DefaultStyles.Prompt.Render("find ") + m.find.input.View()
+func (m Model) findLine() string {
+	line := chrome.DefaultStyles.Prompt.Render("find ") + m.find.input.View()
 	if m.find.input.Value() != "" && len(m.find.matches(&m)) == 0 {
-		line += DefaultStyles.Faint.Render("  no agent matches")
+		line += chrome.DefaultStyles.Faint.Render("  no agent matches")
 	}
 	return line
 }

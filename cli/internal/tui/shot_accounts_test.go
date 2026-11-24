@@ -7,55 +7,57 @@ import (
 	"albedo/cli/internal/daemon"
 	"time"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
 func init() {
-	registerShots("accounts",
-		shotState{"today", accountsShot(func(m *LoginModel) {
+	tuishots.Register("accounts",
+		tuishots.State{Name: "today", View: accountsShot(func(m *LoginModel) {
 			m.Accounts = []daemon.Account{{Provider: "claude", ID: "real", Label: "Claude Pro/Max", Plan: "Max", Kind: "model", Source: "saved"}}
 			m.Profiles.Providers = map[string]config.Settings{"claude": {Extension: "claude", Model: "claude-opus-4-5", Protocol: "chat_completions"}}
 		})},
-		shotState{"rotating", accountsShot(nil)},
-		shotState{"rotating-spread", accountsShot(nil, tea.KeyPressMsg{Code: tea.KeyTab})},
-		shotState{"rotating-second", accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:work") })},
-		shotState{"signing-in", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "rotating", View: accountsShot(nil)},
+		tuishots.State{Name: "rotating-spread", View: accountsShot(nil, tea.KeyPressMsg{Code: tea.KeyTab})},
+		tuishots.State{Name: "rotating-second", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:work") })},
+		tuishots.State{Name: "signing-in", View: accountsShot(func(m *LoginModel) {
 			m.Accounts = m.Accounts[:1:1]
 			m.Accounts = append(m.Accounts, accountsFixture()[2])
 			startInline(m, "claude", "")
 		})},
-		shotState{"signing-in-new-service", accountsShot(func(m *LoginModel) { startInline(m, "antigravity", "") })},
-		shotState{"signing-in-code-typed", accountsShot(func(m *LoginModel) { startInline(m, "claude", "") }, typedKeys("4/0AbCdEf-code")...)},
-		shotState{"signing-in-failed", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "signing-in-new-service", View: accountsShot(func(m *LoginModel) { startInline(m, "antigravity", "") })},
+		tuishots.State{Name: "signing-in-code-typed", View: accountsShot(func(m *LoginModel) { startInline(m, "claude", "") }, typedKeys("4/0AbCdEf-code")...)},
+		tuishots.State{Name: "signing-in-failed", View: accountsShot(func(m *LoginModel) {
 			startInline(m, "claude", "")
 			*m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "failed", Message: "The sign-in was denied in the browser (access_denied)."})
 		})},
-		shotState{"signed-in", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "signed-in", View: accountsShot(func(m *LoginModel) {
 			startInline(m, "claude", "")
 			added := daemon.Account{Provider: "claude", ID: "new", Label: "ana@valefar.dev", Plan: "Pro", Kind: "model", Source: "saved"}
 			*m, _ = m.Update(signInStatusMsg{ID: "login-1", Gen: m.Generation, State: "complete", Accounts: []daemon.Account{added}})
 		})},
-		shotState{"sign-out-confirm", accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:work") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
-		shotState{"sign-out-last", accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:gpt") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
-		shotState{"sign-out-failed", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "sign-out-confirm", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:work") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "sign-out-last", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "acct:gpt") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "sign-out-failed", View: accountsShot(func(m *LoginModel) {
 			focusLoginRow(m, "acct:gpt")
 			*m, _ = pressCtrl(*m, 'x')
 			m.Error = "daemon connection unavailable"
 		})},
-		shotState{"signing-out", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "signing-out", View: accountsShot(func(m *LoginModel) {
 			focusLoginRow(m, "acct:work")
 			*m, _ = pressCtrl(*m, 'x')
 			m.Step, m.listBusy = StepSaving, "signing out work@studio.io…"
 		})},
-		shotState{"all-limited", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "all-limited", View: accountsShot(func(m *LoginModel) {
 			m.Accounts[0].LimitedUntil = soon(40 * time.Minute)
 		})},
-		shotState{"needs-sign-in", accountsShot(func(m *LoginModel) { m.Accounts[0].NeedsSignIn = true })},
-		shotState{"sign-in-again", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "needs-sign-in", View: accountsShot(func(m *LoginModel) { m.Accounts[0].NeedsSignIn = true })},
+		tuishots.State{Name: "sign-in-again", View: accountsShot(func(m *LoginModel) {
 			m.Accounts[0].NeedsSignIn = true
 			startInline(m, "claude", "me")
 		})},
-		shotState{"api-keys", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "api-keys", View: accountsShot(func(m *LoginModel) {
 			or, ms := "https://openrouter.ai/api/v1", "https://api.mistral.ai/v1"
 			m.Accounts = append(m.Accounts[:1:1], m.Accounts[2],
 				daemon.Account{Provider: "openai", ID: "or", Label: "openrouter-main", Kind: "key", Source: "saved", Endpoint: &or},
@@ -65,33 +67,33 @@ func init() {
 			m.buildChoosePicker()
 			focusLoginRow(m, "acct:or")
 		})},
-		shotState{"api-key-env", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "api-key-env", View: accountsShot(func(m *LoginModel) {
 			m.Accounts = append(m.Accounts, daemon.Account{Provider: "openai", ID: "env:OPENAI_API_KEY", Label: "$OPENAI_API_KEY", Detail: "api.openai.com", Kind: "key", Source: "env"})
 			m.buildChoosePicker()
 			focusLoginRow(m, "acct:env:OPENAI_API_KEY")
 		})},
-		shotState{"add-row", accountsShot(func(m *LoginModel) { focusLoginRow(m, "add:claude") })},
-		shotState{"more-row", accountsShot(func(m *LoginModel) { focusLoginRow(m, "more:antigravity") })},
-		shotState{"key-providers", accountsShot(nil, PickerSelectMsg{ID: rowKeys})},
-		shotState{"advanced-row", accountsShot(func(m *LoginModel) { focusLoginRow(m, "advanced") })},
-		shotState{"advanced-open", accountsShot(func(m *LoginModel) { *m, _ = m.Update(PickerSelectMsg{ID: rowAdvanced}) })},
-		shotState{"tool-sign-ins", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "add-row", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "add:claude") })},
+		tuishots.State{Name: "more-row", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "more:antigravity") })},
+		tuishots.State{Name: "key-providers", View: accountsShot(nil, PickerSelectMsg{ID: rowKeys})},
+		tuishots.State{Name: "advanced-row", View: accountsShot(func(m *LoginModel) { focusLoginRow(m, "advanced") })},
+		tuishots.State{Name: "advanced-open", View: accountsShot(func(m *LoginModel) { *m, _ = m.Update(PickerSelectMsg{ID: rowAdvanced}) })},
+		tuishots.State{Name: "tool-sign-ins", View: accountsShot(func(m *LoginModel) {
 			m.SignIns = append(m.SignIns, daemon.SignIn{Provider: "colab", Label: "Google Colab", Detail: "notebooks for tools", Kind: "service"})
 			m.Accounts = append(m.Accounts, daemon.Account{Provider: "colab", ID: "colab-1", Label: "ana@valefar", Kind: "service", Source: "saved"})
 			m.buildChoosePicker()
 			focusLoginRow(m, "acct:colab-1")
 		})},
-		shotState{"filter", accountsShot(nil, typedKeys("studio")...)},
-		shotState{"rotation-saved", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "filter", View: accountsShot(nil, typedKeys("studio")...)},
+		tuishots.State{Name: "rotation-saved", View: accountsShot(func(m *LoginModel) {
 			m.Status = "Claude: spread evenly. Each new session or agent starts on the next account and stays there."
 		})},
-		shotState{"error", accountsShot(func(m *LoginModel) {
+		tuishots.State{Name: "error", View: accountsShot(func(m *LoginModel) {
 			m.Error = "daemon refused the change: the settings changed while this screen was open"
 		})},
-		shotState{"first-run", accountsFirstRun(nil)},
-		shotState{"first-run-other", accountsFirstRun(func(m *LoginModel) { m.firstCursor = 3 })},
-		shotState{"first-run-error", accountsFirstRun(func(m *LoginModel) { m.Error = "daemon connection unavailable" })},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "first-run", View: accountsFirstRun(nil)},
+		tuishots.State{Name: "first-run-other", View: accountsFirstRun(func(m *LoginModel) { m.firstCursor = 3 })},
+		tuishots.State{Name: "first-run-error", View: accountsFirstRun(func(m *LoginModel) { m.Error = "daemon connection unavailable" })},
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewLoginModel(&daemon.Connection{}, "", nil)
 			m.SetSize(width, height)
 			return m.View()

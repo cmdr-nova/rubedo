@@ -190,11 +190,11 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 			var shellSnapshot struct {
 				ShellCommands []ShellCommand `json:"shell_commands"`
 			}
-			if err := json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
+			if err = json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
 				return streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
 			}
 			for _, command := range shellSnapshot.ShellCommands {
-				if err := validShellCommand(command); err != nil || command.HistorySeq != nil {
+				if err = validShellCommand(command); err != nil || command.HistorySeq != nil {
 					return streamFailure(StreamProtocol, fieldError("shell command snapshot"))
 				}
 			}
@@ -202,7 +202,7 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 			if len(snapshot.wire.History.Items) > 0 {
 				before = snapshot.wire.History.Items[0].Position
 			}
-			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion}})
+			events = append(events, wireChatEvent{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion})
 			decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
 			if err != nil {
 				return streamFailure(StreamProtocol, err)
@@ -218,14 +218,14 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 			for _, event := range history {
 				events = append(events, wireChatEvent{StreamEvent: event})
 			}
-			events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true}})
+			events = append(events, wireChatEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true, EndsIdleHistory: snapshot.Status.Idle})
 			for _, progress := range snapshot.wire.CurrentProgress {
 				parsed, err := validateToolProgress(progress)
 				if err != nil || parsed == nil {
 					return streamFailure(StreamProtocol, fieldError("current progress"))
 				}
 				current = append(current, *parsed)
-				events = append(events, wireChatEvent{StreamEvent: StreamEvent{Type: EventToolProgress, Progress: parsed}})
+				events = append(events, wireChatEvent{Type: EventToolProgress, Progress: parsed})
 			}
 		} else if batch.Snapshot != nil || generation == "" || generation != batch.Generation {
 			return streamFailure(StreamProtocol, errors.New("initial or changed generation requires a snapshot reset"))

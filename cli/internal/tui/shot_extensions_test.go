@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -16,20 +18,20 @@ func init() {
 		}
 		return keys
 	}
-	registerShots("extensions",
-		shotState{"list", extensionsShot(nil)},
-		shotState{"filtering", extensionsShot(nil, typed("codex")...)},
-		shotState{"no-match", extensionsShot(nil, typed("zzz")...)},
-		shotState{"quarantined", extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("mcp"); m.refilter("") })},
-		shotState{"own-choice", extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("cua"); m.refilter("") })},
-		shotState{"folded-shelf", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("shelf:providers") })},
-		shotState{"builtins-open", extensionsShot(func(m *ExtensionPickerModel) { m.builtinsOpen = true; m.rebuildShelves(); m.refilter("run") })},
-		shotState{"confirm-memory", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("persistent-agent") }, shiftEnter)},
-		shotState{"confirm-global", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, enter)},
-		shotState{"confirm-session", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, shiftEnter)},
-		shotState{"confirm-follow-global", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
-		shotState{"saving", extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, shiftEnter, enter)},
-		shotState{"save-failed", func(w, h int) string {
+	tuishots.Register("extensions",
+		tuishots.State{Name: "list", View: extensionsShot(nil)},
+		tuishots.State{Name: "filtering", View: extensionsShot(nil, typed("codex")...)},
+		tuishots.State{Name: "no-match", View: extensionsShot(nil, typed("zzz")...)},
+		tuishots.State{Name: "quarantined", View: extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("mcp"); m.refilter("") })},
+		tuishots.State{Name: "own-choice", View: extensionsShot(func(m *ExtensionPickerModel) { m.input.SetValue("cua"); m.refilter("") })},
+		tuishots.State{Name: "folded-shelf", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("shelf:providers") })},
+		tuishots.State{Name: "builtins-open", View: extensionsShot(func(m *ExtensionPickerModel) { m.builtinsOpen = true; m.rebuildShelves(); m.refilter("run") })},
+		tuishots.State{Name: "confirm-memory", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("persistent-agent") }, shiftEnter)},
+		tuishots.State{Name: "confirm-global", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, enter)},
+		tuishots.State{Name: "confirm-session", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, shiftEnter)},
+		tuishots.State{Name: "confirm-follow-global", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "saving", View: extensionsShot(func(m *ExtensionPickerModel) { m.refilter("cua") }, shiftEnter, enter)},
+		tuishots.State{Name: "save-failed", View: func(w, h int) string {
 			m := extensionsModel(w, h, nil)
 			m.refilter("cua")
 			m, _ = m.Update(shiftEnter)
@@ -37,32 +39,32 @@ func init() {
 			m, _ = m.Update(extensionToggledMsg{Gen: m.Generation, Err: errors.New("daemon refused the change")})
 			return m.View()
 		}},
-		shotState{"notice", extensionsShot(func(m *ExtensionPickerModel) {
+		tuishots.State{Name: "notice", View: extensionsShot(func(m *ExtensionPickerModel) {
 			m.Notice = "Saved the global default. Reload sessions to apply it."
 		})},
-		shotState{"overridden-quarantined", extensionsShot(func(m *ExtensionPickerModel) {
+		tuishots.State{Name: "overridden-quarantined", View: extensionsShot(func(m *ExtensionPickerModel) {
 			*m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Extensions: append(m.Extensions, ExtensionItem{
 				Name: "discord-extra", Shelf: "channels", Description: "a bot that answers in a channel", Enabled: true, Overridden: true, Quarantined: "token rejected on startup", Plugins: []string{"service"},
 			})})
 			m.refilter("discord-extra")
 		})},
-		shotState{"reload-failed", func(w, h int) string {
+		tuishots.State{Name: "reload-failed", View: func(w, h int) string {
 			m := extensionsModel(w, h, nil)
 			m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
 			return m.View()
 		}},
-		shotState{"loading", func(w, h int) string {
+		tuishots.State{Name: "loading", View: func(w, h int) string {
 			m := NewExtensionPickerModel(nil, "s")
 			m.SetSize(w, h)
 			return m.View()
 		}},
-		shotState{"empty", func(w, h int) string {
+		tuishots.State{Name: "empty", View: func(w, h int) string {
 			m := NewExtensionPickerModel(nil, "s")
 			m.SetSize(w, h)
 			m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation})
 			return m.View()
 		}},
-		shotState{"load-failed", func(w, h int) string {
+		tuishots.State{Name: "load-failed", View: func(w, h int) string {
 			m := NewExtensionPickerModel(nil, "s")
 			m.SetSize(w, h)
 			m, _ = m.Update(extensionsLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

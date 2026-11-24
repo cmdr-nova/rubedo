@@ -3,7 +3,9 @@ package tui
 import (
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
+	"albedo/cli/internal/terminalclient"
+	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/chrome"
 )
 
 // markPrefix opens a private APC mark, which describes a row for selection and
@@ -44,74 +46,35 @@ func stripPrivateMarks(s string) string {
 	return b.String()
 }
 
-// View draws the active screen. The chat strips its own row marks as it builds
-// a frame (and caches the result), so only other screens need the scan here.
-func (m *AppModel) View() tea.View {
-	if m.attachedTo != nil {
-		return m.attachedTo.app.View()
+func (m *Workspace) Route() terminalclient.Route { return m.State }
+func (m *Workspace) Attached() *terminalclient.Client {
+	if m.attachedTo == nil {
+		return nil
 	}
-	content := m.content()
+	return m.attachedTo.app.Client
+}
+func (m *Workspace) Size(width, height int) { m.Width, m.Height = width, height }
+func (m *Workspace) WindowTitle() string    { return windowTitle(m.titleMode, m.ActiveSession) }
+func (m *Workspace) Overlay(content string) string {
 	if m.State != AppStateChat {
 		content = stripPrivateMarks(content)
 	}
+	if m.State == AppStateLogin {
+		content = m.Login.overlay(content)
+	}
 	if m.cd != nil && !m.cd.hidden {
-		content = overlay(content, m.cd.view(m.Width, m.Height), m.Width, m.Height)
+		return overlay(content, m.cd.view(m.Width, m.Height), m.Width, m.Height)
 	}
-	v := tea.NewView(content)
-	v.WindowTitle = windowTitle(m.titleMode, m.ActiveSession)
-	v.MouseMode = tea.MouseModeNone
-	// ReportFocus lets a client animate only while its terminal is focused.
-	v.ReportFocus = true
-	if m.State == AppStateChat {
-		v.MouseMode = tea.MouseModeCellMotion
-	}
-	return v
+	return content
 }
-
-func (m *AppModel) content() string {
-	switch m.State {
-	case AppStateChat:
-		return m.Chat.View()
-	case AppStateSessionPicker:
-		var b strings.Builder
-		for _, n := range m.Notices {
-			style := DefaultStyles.Faint
-			if n.Error {
-				style = DefaultStyles.Error
-			}
-			b.WriteString(style.Render(n.Message))
-			b.WriteByte('\n')
+func (m *Workspace) sessionsPage() terminalui.Page {
+	page := m.SessionPicker.Page()
+	for _, n := range m.Notices {
+		style := chrome.DefaultStyles.Faint
+		if n.Error {
+			style = chrome.DefaultStyles.Error
 		}
-		return b.String() + m.SessionPicker.View()
-	case AppStateModelPicker:
-		return m.ModelPicker.View()
-	case AppStateExtensionPicker:
-		return m.ExtensionPicker.View()
-	case AppStateTreePicker:
-		return m.TreePicker.View()
-	case AppStateContextInspector:
-		return m.ContextInspector.View()
-	case AppStatePageView:
-		return m.PageView.View()
-	case AppStateCapabilityPage:
-		return m.CapabilityPage.View()
-	case AppStateWebhooksPage:
-		return m.WebhooksPage.View()
-	case AppStateDiscordPage:
-		return m.DiscordPage.View()
-	case AppStateConfigPage:
-		return m.ConfigPage.View()
-	case AppStateAgents:
-		return m.Agents.View()
-	case AppStateFolderPicker:
-		return m.FolderPicker.View()
-	case AppStateLogin:
-		return m.Login.View()
-	case AppStateQuota:
-		return m.Quota.View()
-	case AppStateUsage:
-		return m.Usage.View()
-	default:
-		return ""
+		page.Notices = append(page.Notices, style.Render(n.Message))
 	}
+	return page
 }

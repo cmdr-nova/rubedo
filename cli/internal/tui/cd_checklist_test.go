@@ -102,12 +102,12 @@ func (d *checklistDaemon) serve(t *testing.T) *daemon.Connection {
 
 // pendingApp is a chat on session a, its move to vassago waiting in its
 // checklist.
-func pendingApp(t *testing.T, conn *daemon.Connection) *AppModel {
+func pendingApp(t *testing.T, conn *daemon.Connection) *Workspace {
 	session := cdShotSession()
 	session.MovePending = &daemon.SessionMovePending{TransferID: "t1", Host: "vassago"}
-	app := NewAppModel(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 	t.Cleanup(func() { app.Chat.Close() })
-	app.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	app.Client.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	return app
 }
 
@@ -117,7 +117,7 @@ func TestCDChecklistLaterLeavesTheMoveToResumeFromTheChatAndCD(t *testing.T) {
 	if !strings.Contains(strings.Join(app.Chat.movedRows(120), "\n"), "moving to vassago · checklist pending") {
 		t.Fatal("the chat does not say its move waits")
 	}
-	_, cmd := app.Update(keyEnter)
+	_, cmd := app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
 	if app.cd == nil || app.cd.phase != cdChecklist || fake.reads != 1 {
 		t.Fatal("enter on an empty composer must reopen the checklist, read afresh")
@@ -125,11 +125,11 @@ func TestCDChecklistLaterLeavesTheMoveToResumeFromTheChatAndCD(t *testing.T) {
 	if app.cd.target != cdShotTarget {
 		t.Fatalf("the reopened box names %q", app.cd.target)
 	}
-	app.Update(keyEsc)
+	app.Client.Update(keyEsc)
 	if app.cd != nil || app.ActiveSession.MovePending == nil || app.Chat.movePending == nil {
 		t.Fatal("later must close the box and leave the move pending")
 	}
-	_, cmd = app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: "elsewhere"})
+	_, cmd = app.Client.Update(ChatExecuteCommandMsg{Name: "/cd", Args: "elsewhere"})
 	settleCD(t, app, cmd)
 	if app.cd == nil || app.cd.phase != cdChecklist || fake.reads != 2 {
 		t.Fatal("/cd on a session whose move waits must reopen its checklist")
@@ -147,9 +147,9 @@ func TestCDChecklistRetriesAPartialFinishThenOpensTheSessionThere(t *testing.T) 
 		opened = append(opened, host+" "+home)
 		return nil, errors.New("connection refused")
 	}
-	_, cmd := app.Update(keyEnter)
+	_, cmd := app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
-	_, cmd = app.Update(keyEnter)
+	_, cmd = app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
 	if app.cd == nil || app.cd.phase != cdChecklist {
 		t.Fatal("a partial finish must keep the checklist")
@@ -160,7 +160,7 @@ func TestCDChecklistRetriesAPartialFinishThenOpensTheSessionThere(t *testing.T) 
 			t.Fatalf("box lacks %q:\n%s", want, box)
 		}
 	}
-	_, cmd = app.Update(keyEnter)
+	_, cmd = app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
 	if len(fake.finishes) != 0 || len(opened) != 1 || opened[0] != "vassago /home/ana/.albedo" {
 		t.Fatalf("finishes left %d, attached to %q", len(fake.finishes), opened)

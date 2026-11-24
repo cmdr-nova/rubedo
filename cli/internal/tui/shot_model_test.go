@@ -5,6 +5,9 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -31,80 +34,80 @@ func init() {
 	}
 	saved, refused := capsAnswer{}, capsAnswer{errors.New("settings changed")}
 	tab := key(tea.KeyTab, 0)
-	registerShots("model",
-		shotState{"list", pickerShot()},
-		shotState{"save-default-confirm", pickerShot(key('s', tea.ModCtrl))},
-		shotState{"effort-profile-unsupported", pickerShot(pickerSet(func(m *ModelPickerModel) {
+	tuishots.Register("model",
+		tuishots.State{Name: "list", View: pickerShot()},
+		tuishots.State{Name: "save-default-confirm", View: pickerShot(key('s', tea.ModCtrl))},
+		tuishots.State{Name: "effort-profile-unsupported", View: pickerShot(pickerSet(func(m *ModelPickerModel) {
 			m.Effort = "inherit"
 			m.catalogs[0].settings.Effort = new("max")
 		}))},
-		shotState{"effort-legacy", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "" }))},
-		shotState{"effort-no-control", pickerShot(down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
-		shotState{"effort-default-known", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "inherit" }))},
-		shotState{"effort-fallback", pickerShot(pickerSet(func(m *ModelPickerModel) {
+		tuishots.State{Name: "effort-legacy", View: pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "" }))},
+		tuishots.State{Name: "effort-no-control", View: pickerShot(down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+		tuishots.State{Name: "effort-default-known", View: pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "inherit" }))},
+		tuishots.State{Name: "effort-fallback", View: pickerShot(pickerSet(func(m *ModelPickerModel) {
 			m.Effort = "default"
 			m.catalogs[0].models[0].DefaultEffortSource = "albedo"
 			m.rows[0].model.DefaultEffortSource = "albedo"
 		}))},
-		shotState{"effort-model-default", pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
-		shotState{"effort-profile-override", pickerShot(pickerSet(func(m *ModelPickerModel) {
+		tuishots.State{Name: "effort-model-default", View: pickerShot(pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+		tuishots.State{Name: "effort-profile-override", View: pickerShot(pickerSet(func(m *ModelPickerModel) {
 			m.Effort = "inherit"
 			m.catalogs[0].settings.Effort = new("high")
 		}))},
-		shotState{"effort-profile-bypass", pickerShot(pickerSet(func(m *ModelPickerModel) {
+		tuishots.State{Name: "effort-profile-bypass", View: pickerShot(pickerSet(func(m *ModelPickerModel) {
 			m.Effort = "inherit"
 			m.catalogs[0].settings.Effort = new("high")
 		}), key('t', tea.ModCtrl))},
-		shotState{"effort-unsupported", pickerShot(down, down)},
-		shotState{"effort-default-unknown", pickerShot(down, down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
+		tuishots.State{Name: "effort-unsupported", View: pickerShot(down, down)},
+		tuishots.State{Name: "effort-default-unknown", View: pickerShot(down, down, pickerSet(func(m *ModelPickerModel) { m.Effort = "default" }))},
 
-		shotState{"effort-selector-default", effortSelectorShot("inherit", "medium", "")},
-		shotState{"effort-selector-profile", effortSelectorShot("inherit", "medium", "high")},
-		shotState{"effort-selector-model", effortSelectorShot("default", "", "high")},
-		shotState{"effort-selector-bypass", effortSelectorShot("default", "medium", "high")},
-		shotState{"effort-selector-override", effortSelectorShot("high", "medium", "")},
+		tuishots.State{Name: "effort-selector-default", View: effortSelectorShot("inherit", "medium", "")},
+		tuishots.State{Name: "effort-selector-profile", View: effortSelectorShot("inherit", "medium", "high")},
+		tuishots.State{Name: "effort-selector-model", View: effortSelectorShot("default", "", "high")},
+		tuishots.State{Name: "effort-selector-bypass", View: effortSelectorShot("default", "medium", "high")},
+		tuishots.State{Name: "effort-selector-override", View: effortSelectorShot("high", "medium", "")},
 
-		shotState{"blue-chat-saved", blueChatShot("daybreak_blue")},
-		shotState{"blue-chat-standard", blueChatShot("")},
-		shotState{"blue-supported", bluePickerShot("supported", "", "", false, "")},
-		shotState{"blue-ineligible", bluePickerShot("unsupported", "", "", false, "")},
-		shotState{"blue-unknown", bluePickerShot("unknown", "", "", false, "")},
-		shotState{"blue-saved", bluePickerShot("supported", "daybreak_blue", "", false, "")},
-		shotState{"blue-saved-unknown", bluePickerShot("unknown", "daybreak_blue", "", false, "")},
-		shotState{"blue-filter", bluePickerShot("supported", "", "daybreak blue", false, "")},
-		shotState{"blue-pending", bluePickerShot("supported", "", "daybreak blue", true, "")},
-		shotState{"blue-refused", bluePickerShot("supported", "", "daybreak blue", false, "Daybreak Blue unavailable for selected account/model")},
-		shotState{"compact-saved", pickerShot(down, down)},
-		shotState{"compact-editing", pickerShot(edit)},
-		shotState{"compact-typed", pickerShot(edit, text("100k"))},
-		shotState{"compact-invalid", pickerShot(edit, text("2m"), enter)},
-		shotState{"compact-garbled", pickerShot(edit, text("lots"), enter)},
-		shotState{"compact-saving", pickerShot(edit, text("100k"), enter)},
-		shotState{"compact-chosen", pickerShot(edit, text("100k"), enter, saved)},
-		shotState{"compact-refused", pickerShot(edit, text("100k"), enter, refused)},
-		shotState{"compact-edit-saved", pickerShot(down, down, edit)},
-		shotState{"compact-cleared", pickerShot(append([]tea.Msg{down, down, edit}, append(backspaces(4), enter, saved)...)...)},
-		shotState{"compact-no-window", pickerShot(down, down, down)},
-		shotState{"cap-default", pickerShot(down, down, down, down)},
-		shotState{"cap-saving", pickerShot(down, down, down, down, tab)},
-		shotState{"cap-raised", pickerShot(down, down, down, down, tab, saved)},
-		shotState{"filtering", pickerShot(text("mini"))},
-		shotState{"no-match", pickerShot(text("zzz"))},
-		shotState{"catalogs-loading", func(width, height int) string {
+		tuishots.State{Name: "blue-chat-saved", View: blueChatShot("daybreak_blue")},
+		tuishots.State{Name: "blue-chat-standard", View: blueChatShot("")},
+		tuishots.State{Name: "blue-supported", View: bluePickerShot("supported", "", "", false, "")},
+		tuishots.State{Name: "blue-ineligible", View: bluePickerShot("unsupported", "", "", false, "")},
+		tuishots.State{Name: "blue-unknown", View: bluePickerShot("unknown", "", "", false, "")},
+		tuishots.State{Name: "blue-saved", View: bluePickerShot("supported", "daybreak_blue", "", false, "")},
+		tuishots.State{Name: "blue-saved-unknown", View: bluePickerShot("unknown", "daybreak_blue", "", false, "")},
+		tuishots.State{Name: "blue-filter", View: bluePickerShot("supported", "", "daybreak blue", false, "")},
+		tuishots.State{Name: "blue-pending", View: bluePickerShot("supported", "", "daybreak blue", true, "")},
+		tuishots.State{Name: "blue-refused", View: bluePickerShot("supported", "", "daybreak blue", false, "Daybreak Blue unavailable for selected account/model")},
+		tuishots.State{Name: "compact-saved", View: pickerShot(down, down)},
+		tuishots.State{Name: "compact-editing", View: pickerShot(edit)},
+		tuishots.State{Name: "compact-typed", View: pickerShot(edit, text("100k"))},
+		tuishots.State{Name: "compact-invalid", View: pickerShot(edit, text("2m"), enter)},
+		tuishots.State{Name: "compact-garbled", View: pickerShot(edit, text("lots"), enter)},
+		tuishots.State{Name: "compact-saving", View: pickerShot(edit, text("100k"), enter)},
+		tuishots.State{Name: "compact-chosen", View: pickerShot(edit, text("100k"), enter, saved)},
+		tuishots.State{Name: "compact-refused", View: pickerShot(edit, text("100k"), enter, refused)},
+		tuishots.State{Name: "compact-edit-saved", View: pickerShot(down, down, edit)},
+		tuishots.State{Name: "compact-cleared", View: pickerShot(append([]tea.Msg{down, down, edit}, append(backspaces(4), enter, saved)...)...)},
+		tuishots.State{Name: "compact-no-window", View: pickerShot(down, down, down)},
+		tuishots.State{Name: "cap-default", View: pickerShot(down, down, down, down)},
+		tuishots.State{Name: "cap-saving", View: pickerShot(down, down, down, down, tab)},
+		tuishots.State{Name: "cap-raised", View: pickerShot(down, down, down, down, tab, saved)},
+		tuishots.State{Name: "filtering", View: pickerShot(text("mini"))},
+		tuishots.State{Name: "no-match", View: pickerShot(text("zzz"))},
+		tuishots.State{Name: "catalogs-loading", View: func(width, height int) string {
 			m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"pretty", withNames(namesPretty, pickerShot())},
-		shotState{"pretty-filter", withNames(namesPretty, pickerShot(text("codex")))},
-		shotState{"pretty-effort-selector", withNames(namesPretty, effortSelectorShot("inherit", "medium", "high"))},
-		shotState{"chat-name", namedChatShot},
-		shotState{"pretty-chat", withNames(namesPretty, namedChatShot)},
-		shotState{"lowercase", withNames(namesLowercase, pickerShot())},
-		shotState{"lowercase-chat", withNames(namesLowercase, namedChatShot)},
-		shotState{"switching", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) { m.Saving = true }))},
-		shotState{"switch-failed", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) {
-			m.Error = operationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
+		tuishots.State{Name: "pretty", View: withNames(namesPretty, pickerShot())},
+		tuishots.State{Name: "pretty-filter", View: withNames(namesPretty, pickerShot(text("codex")))},
+		tuishots.State{Name: "pretty-effort-selector", View: withNames(namesPretty, effortSelectorShot("inherit", "medium", "high"))},
+		tuishots.State{Name: "chat-name", View: namedChatShot},
+		tuishots.State{Name: "pretty-chat", View: withNames(namesPretty, namedChatShot)},
+		tuishots.State{Name: "lowercase", View: withNames(namesLowercase, pickerShot())},
+		tuishots.State{Name: "lowercase-chat", View: withNames(namesLowercase, namedChatShot)},
+		tuishots.State{Name: "switching", View: pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) { m.Saving = true }))},
+		tuishots.State{Name: "switch-failed", View: pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) {
+			m.Error = chrome.OperationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
 		}))},
 	)
 }

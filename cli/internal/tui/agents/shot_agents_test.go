@@ -1,4 +1,4 @@
-package tui
+package agents
 
 import (
 	"errors"
@@ -6,12 +6,14 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
 // agentsShotModel is agentsFixture's tree without a *testing.T, for the gallery.
-func agentsShotModel(width, height int) AgentsViewModel {
-	m := NewAgentsViewModel(nil, "lead")
+func agentsShotModel(width, height int) Model {
+	m := New(nil, "lead")
 	m.Gen = 1
 	m.streamReady = true
 	m.SetSize(width, height)
@@ -29,7 +31,7 @@ func agentsShotModel(width, height int) AgentsViewModel {
 // closed leaves under lead and two under coder fold, then keys are pressed.
 func agentsFamilyShot(selected string, keys ...tea.KeyPressMsg) func(width, height int) string {
 	return func(width, height int) string {
-		m := NewAgentsViewModel(nil, "lead")
+		m := New(nil, "lead")
 		m.Gen = 1
 		m.streamReady = true
 		m.SetSize(width, height)
@@ -94,7 +96,7 @@ func agentsDeleteShot(id string, keys ...tea.KeyPressMsg) func(width, height int
 }
 
 // agentsShot draws the tree after setup.
-func agentsShot(setup func(*AgentsViewModel)) func(width, height int) string {
+func agentsShot(setup func(*Model)) func(width, height int) string {
 	return func(width, height int) string {
 		m := agentsShotModel(width, height)
 		setup(&m)
@@ -105,7 +107,7 @@ func agentsShot(setup func(*AgentsViewModel)) func(width, height int) string {
 // agentsBare is the view before its first snapshot, after msgs.
 func agentsBare(msgs ...tea.Msg) func(width, height int) string {
 	return func(width, height int) string {
-		m := NewAgentsViewModel(nil, "lead")
+		m := New(nil, "lead")
 		m.Gen = 1
 		m.streamReady = true
 		m.SetSize(width, height)
@@ -118,9 +120,9 @@ func agentsBare(msgs ...tea.Msg) func(width, height int) string {
 
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
-	registerShots("agents",
-		shotState{"graph", agentsShot(func(m *AgentsViewModel) { m.selected = "coder" })},
-		shotState{"graph-activity", agentsShot(func(m *AgentsViewModel) {
+	tuishots.Register("agents",
+		tuishots.State{Name: "graph", View: agentsShot(func(m *Model) { m.selected = "coder" })},
+		tuishots.State{Name: "graph-activity", View: agentsShot(func(m *Model) {
 			m.selected = "coder"
 			m.apply(daemon.AgentEvent{Type: "mail", From: "lead", To: "coder", Kind: "message", Bytes: 3000})
 			m.apply(daemon.AgentEvent{Type: "mail", From: "coder", To: "lead", Kind: "message", Bytes: 420})
@@ -134,27 +136,27 @@ func init() {
 				m.step()
 			}
 		})},
-		shotState{"family-folded", agentsFamilyShot("coder")},
-		shotState{"fold-selected", agentsFamilyShot(agentsFoldPrefix + "lead")},
-		shotState{"fold-expanded", agentsFamilyShot(agentsFoldPrefix+"lead", tea.KeyPressMsg{Code: tea.KeyRight})},
-		shotState{"find-folded", agentsFamilyShot("coder", findKeys("bench")...)},
-		shotState{"find-none", agentsFamilyShot("coder", findKeys("zzz")...)},
-		shotState{"root-selected", agentsShot(func(m *AgentsViewModel) { m.selected = "lead" })},
-		shotState{"no-agents", agentsBare(agentsSnapshotMsg{Gen: 1, Root: "lead", Nodes: []daemon.AgentNode{
+		tuishots.State{Name: "family-folded", View: agentsFamilyShot("coder")},
+		tuishots.State{Name: "fold-selected", View: agentsFamilyShot(agentsFoldPrefix + "lead")},
+		tuishots.State{Name: "fold-expanded", View: agentsFamilyShot(agentsFoldPrefix+"lead", tea.KeyPressMsg{Code: tea.KeyRight})},
+		tuishots.State{Name: "find-folded", View: agentsFamilyShot("coder", findKeys("bench")...)},
+		tuishots.State{Name: "find-none", View: agentsFamilyShot("coder", findKeys("zzz")...)},
+		tuishots.State{Name: "root-selected", View: agentsShot(func(m *Model) { m.selected = "lead" })},
+		tuishots.State{Name: "no-agents", View: agentsBare(agentsSnapshotMsg{Gen: 1, Root: "lead", Nodes: []daemon.AgentNode{
 			{Session: daemon.Session{ID: "lead", Title: "lead", Model: "gpt-6-luna"}, Name: "lead"},
 		}})},
-		shotState{"loading", agentsBare()},
-		shotState{"load-failed", agentsBare(agentsSnapshotMsg{Gen: 1, Err: errors.New("daemon connection unavailable")})},
-		shotState{"delete-confirm", agentsDeleteShot("coder")},
-		shotState{"delete-leaf-confirm", agentsDeleteShot("scout")},
-		shotState{"delete-kept", agentsDeleteShot("coder", tea.KeyPressMsg{Code: tea.KeyEscape})},
-		shotState{"deleting", agentsDeleteShot("coder", enter)},
-		shotState{"delete-failed", func(width, height int) string {
+		tuishots.State{Name: "loading", View: agentsBare()},
+		tuishots.State{Name: "load-failed", View: agentsBare(agentsSnapshotMsg{Gen: 1, Err: errors.New("daemon connection unavailable")})},
+		tuishots.State{Name: "delete-confirm", View: agentsDeleteShot("coder")},
+		tuishots.State{Name: "delete-leaf-confirm", View: agentsDeleteShot("scout")},
+		tuishots.State{Name: "delete-kept", View: agentsDeleteShot("coder", tea.KeyPressMsg{Code: tea.KeyEscape})},
+		tuishots.State{Name: "deleting", View: agentsDeleteShot("coder", enter)},
+		tuishots.State{Name: "delete-failed", View: func(width, height int) string {
 			m := agentsShotModel(width, height)
 			m.selected = "coder"
 			m, _ = m.key(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
 			m, _ = m.key(enter)
-			m, _ = m.Update(agentsSentMsg{Gen: m.viewGen, Action: "delete coder", Err: errors.New("coder changed since the view loaded it")})
+			m, _ = m.Update(OperationResultMsg{Gen: m.viewGen, Action: "delete coder", Err: errors.New("coder changed since the view loaded it")})
 			return m.View()
 		}},
 	)

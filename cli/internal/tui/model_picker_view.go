@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
@@ -81,20 +84,20 @@ func (m ModelPickerModel) tag(r modelRow) string {
 	return ""
 }
 
-func (m ModelPickerModel) View() string {
+func (m ModelPickerModel) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
-	f := listFrame{
-		title:  brand("albedo") + " " + DefaultStyles.Muted.Render("/model"),
-		right:  m.selection(),
-		filter: promptLead() + m.search.View(),
-		list:   m.list,
-		pane:   m.details,
-		footer: m.footer(width),
+	f := terminalui.Page{
+		Title:  chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/model"),
+		Meta:   m.selection(),
+		Filter: chrome.PromptLead() + m.search.View(),
+		List:   m.list,
+		Detail: m.details,
+		Footer: m.footer(width),
 	}
 	if r, ok := m.highlighted(); ok {
-		f.summary = m.summary(r)
+		f.Summary = m.summary(r)
 	}
-	return f.view(m.Width, m.Height)
+	return f
 }
 
 // selection is the session's profile, model and effort for the title.
@@ -111,18 +114,18 @@ func (m ModelPickerModel) selection() string {
 	if m.CyberAccess == "daybreak_blue" {
 		label += " · Daybreak Blue (current)"
 	}
-	model := DefaultStyles.Muted.Render(label)
+	model := chrome.DefaultStyles.Muted.Render(label)
 	if m.Effort != "" {
 		profile := ""
 		if effort := m.catalog(m.Profile).settings.Effort; effort != nil {
 			profile = *effort
 		}
-		model += DefaultStyles.Faint.Render(levelJoin() + reasoningValue(m.Effort, modelDefault, profile))
+		model += chrome.DefaultStyles.Faint.Render(levelJoin() + reasoningValue(m.Effort, modelDefault, profile))
 	}
-	selection := DefaultStyles.Faint.Render(m.Profile) + DefaultStyles.Decor.Render(" · ") + model
+	selection := chrome.DefaultStyles.Faint.Render(m.Profile) + chrome.DefaultStyles.Decor.Render(" · ") + model
 	// Keep the current model visible when its display name and effective level
 	// leave no room for the profile beside the screen title.
-	available := max(0, cmp.Or(m.Width, 80)-ansi.StringWidth(brand("albedo")+" /model")-4)
+	available := max(0, cmp.Or(m.Width, 80)-ansi.StringWidth(chrome.Brand("albedo")+" /model")-4)
 	if ansi.StringWidth(selection) > available {
 		return ansi.Truncate(model, available, "…")
 	}
@@ -144,7 +147,7 @@ func (m ModelPickerModel) list(width, height int) []string {
 		if len(all) > 0 && height >= 10 {
 			note("")
 		}
-		note(sectionRule(label, count, width))
+		note(chrome.SectionRule(label, count, width))
 	}
 	add := func(i int) {
 		if i == m.cursor {
@@ -165,9 +168,9 @@ func (m ModelPickerModel) list(width, height int) []string {
 		}
 		switch c := m.catalog(profile); {
 		case c.loading:
-			note(DefaultStyles.Faint.Render("  listing models…"))
+			note(chrome.DefaultStyles.Faint.Render("  listing models…"))
 		case c.failed:
-			note(DefaultStyles.Faint.Render("  Could not list models. Type a model ID to continue."))
+			note(chrome.DefaultStyles.Faint.Render("  Could not list models. Type a model ID to continue."))
 		}
 	}
 	if i < len(m.rows) {
@@ -177,7 +180,7 @@ func (m ModelPickerModel) list(width, height int) []string {
 		}
 	}
 	if len(m.rows) == 0 {
-		note(DefaultStyles.Faint.Render("  no models match"))
+		note(chrome.DefaultStyles.Faint.Render("  no models match"))
 	}
 	return drawWindow(len(all), func(i int) string {
 		l := all[i]
@@ -191,26 +194,26 @@ func (m ModelPickerModel) list(width, height int) []string {
 func (m ModelPickerModel) row(r modelRow, selected bool, width int, cols modelColumns) string {
 	bar, nameStyle := " ", lipgloss.NewStyle()
 	if selected {
-		bar, nameStyle = selectBar(), DefaultStyles.Bold
+		bar, nameStyle = chrome.SelectBar(), chrome.DefaultStyles.Bold
 	}
 	line := bar + " "
 	if r.typed {
-		line += nameStyle.Render(ansi.Truncate(r.model.ID, max(1, width/2), "…")) + DefaultStyles.Faint.Render("  on "+r.profile)
+		line += nameStyle.Render(ansi.Truncate(r.model.ID, max(1, width/2), "…")) + chrome.DefaultStyles.Faint.Render("  on "+r.profile)
 	} else {
 		line += markedCell(r.displayName(), r.hits, cols.name, nameStyle)
 		if cols.cluster() > 0 {
 			line += "  " + m.ladder(r, selected, cols)
 		}
 		if tag := m.tag(r); tag != "" {
-			style := DefaultStyles.Faint
+			style := chrome.DefaultStyles.Faint
 			if tag == "current" {
-				style = DefaultStyles.Success
+				style = chrome.DefaultStyles.Success
 			}
 			line += strings.Repeat(" ", max(2, width-ansi.StringWidth(line)-ansi.StringWidth(tag)-1)) + style.Render(tag)
 		}
 	}
 	if selected {
-		return selectedLine(line, width)
+		return chrome.SelectedLine(line, width)
 	}
 	return line
 }
@@ -226,7 +229,7 @@ func markedCell(s string, hits []int, width int, base lipgloss.Style) string {
 	if plain != s {
 		kept -= len("…")
 	}
-	hit := DefaultStyles.Prompt.Inherit(base)
+	hit := chrome.DefaultStyles.Prompt.Inherit(base)
 	var b strings.Builder
 	start, marked := 0, false
 	flush := func(end int) {
@@ -264,11 +267,11 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 		case i >= len(steps):
 			squares.WriteByte(' ')
 		case i >= filled:
-			squares.WriteString(DefaultStyles.Decor.Render("▱"))
+			squares.WriteString(chrome.DefaultStyles.Decor.Render("▱"))
 		case selected:
-			squares.WriteString(brandInk(float64(i) / float64(max(1, len(steps)-1))).Render("▰"))
+			squares.WriteString(chrome.BrandInk(float64(i) / float64(max(1, len(steps)-1))).Render("▰"))
 		default:
-			squares.WriteString(DefaultStyles.Muted.Render("▰"))
+			squares.WriteString(chrome.DefaultStyles.Muted.Render("▰"))
 		}
 	}
 	arrow := func(glyph string, open bool) string {
@@ -276,9 +279,9 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 			return " "
 		}
 		if open {
-			return DefaultStyles.Muted.Render(glyph)
+			return chrome.DefaultStyles.Muted.Render(glyph)
 		}
-		return DefaultStyles.Decor.Render(glyph)
+		return chrome.DefaultStyles.Decor.Render(glyph)
 	}
 	choices := m.effortLevelsFor(r)
 	primary := reasoningEffort(effort, r.model.DefaultEffort, m.rowProfileEffort(r))
@@ -288,11 +291,11 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 	at := slices.Index(choices, primary)
 	out := arrow("‹", at > 0) + " " + squares.String() + " " + arrow("›", at < len(choices)-1)
 	if cols.label > 0 {
-		label := DefaultStyles.Faint
+		label := chrome.DefaultStyles.Faint
 		if selected {
 			label = lipgloss.NewStyle()
 		}
-		out += " " + label.Render(svCell(m.effortDescription(r), cols.label, false))
+		out += " " + label.Render(chrome.Cell(m.effortDescription(r), cols.label, false))
 	}
 	return out
 }
@@ -311,11 +314,11 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 		facts = append(facts, [2]string{"context", compactTokens(m.window(r)) + " tokens"})
 	}
 	if raisable(r.model) {
-		state := DefaultStyles.Faint.Render("default") + DefaultStyles.Decor.Render(" · ") +
-			DefaultStyles.Faint.Render("tab raises to "+compactTokens(r.model.MaxContext))
+		state := chrome.DefaultStyles.Faint.Render("default") + chrome.DefaultStyles.Decor.Render(" · ") +
+			chrome.DefaultStyles.Faint.Render("tab raises to "+compactTokens(r.model.MaxContext))
 		if r.model.Raised {
-			state = brandInk(1).Bold(true).Render("raised") + DefaultStyles.Decor.Render(" · ") +
-				DefaultStyles.Faint.Render("tab restores "+compactTokens(r.model.Context))
+			state = chrome.BrandInk(1).Bold(true).Render("raised") + chrome.DefaultStyles.Decor.Render(" · ") +
+				chrome.DefaultStyles.Faint.Render("tab restores "+compactTokens(r.model.Context))
 		}
 		facts = append(facts, [2]string{"cap", state})
 	}
@@ -334,7 +337,7 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 // compactFact is where a row's model compacts: the window field while it is
 // open, else the saved window.
 func (m ModelPickerModel) compactFact(r modelRow) string {
-	faint, dot := DefaultStyles.Faint, DefaultStyles.Decor.Render(" · ")
+	faint, dot := chrome.DefaultStyles.Faint, chrome.DefaultStyles.Decor.Render(" · ")
 	switch {
 	case m.editing:
 		return m.edit.View()
@@ -354,12 +357,12 @@ func compactTokensOrEmpty(n int) string {
 
 // newWindowField is the details pane's window input.
 func newWindowField() textinput.Model {
-	input := newField()
+	input := chrome.NewField()
 	input.Prompt = ""
 	input.Placeholder = "100k"
 	input.SetWidth(10)
 	st := input.Styles()
-	st.Focused.Placeholder = DefaultStyles.Faint
+	st.Focused.Placeholder = chrome.DefaultStyles.Faint
 	input.SetStyles(st)
 	input.Focus()
 	return input
@@ -379,7 +382,7 @@ func compactTokens(n int) string {
 // summary is the highlighted row's facts on one line, for narrow screens.
 func (m ModelPickerModel) summary(r modelRow) string {
 	if r.typed {
-		return DefaultStyles.Faint.Render("sent to " + r.profile + " as typed")
+		return chrome.DefaultStyles.Faint.Render("sent to " + r.profile + " as typed")
 	}
 	var parts []string
 	if r.model.Context > 0 {
@@ -400,7 +403,7 @@ func (m ModelPickerModel) summary(r modelRow) string {
 	if effort := m.effort(r); effort != "" {
 		parts = append(parts, m.effortDescription(r))
 	}
-	return DefaultStyles.Faint.Render(strings.Join(parts, " · "))
+	return chrome.DefaultStyles.Faint.Render(strings.Join(parts, " · "))
 }
 
 // details renders the highlighted row's pane at exactly width × height.
@@ -408,28 +411,28 @@ func (m ModelPickerModel) details(width, height int) []string {
 	inner := max(1, width-2)
 	r, ok := m.highlighted()
 	if !ok {
-		return paneBox([]string{"", DefaultStyles.Muted.Render("nothing matches"), DefaultStyles.Faint.Render("Type a model ID to use it as entered")}, inner, width, height)
+		return paneBox([]string{"", chrome.DefaultStyles.Muted.Render("nothing matches"), chrome.DefaultStyles.Faint.Render("Type a model ID to use it as entered")}, inner, width, height)
 	}
 	var lines []string
 	for _, l := range svWrap(r.displayName(), inner, 2) {
-		lines = append(lines, DefaultStyles.Bold.Render(l))
+		lines = append(lines, chrome.DefaultStyles.Bold.Render(l))
 	}
-	meta := []string{DefaultStyles.Muted.Render(r.profile)}
+	meta := []string{chrome.DefaultStyles.Muted.Render(r.profile)}
 	if protocol := m.catalog(r.profile).settings.Protocol; protocol != "" {
-		meta = append(meta, DefaultStyles.Faint.Render(protocol))
+		meta = append(meta, chrome.DefaultStyles.Faint.Render(protocol))
 	}
 	if tag := m.tag(r); tag != "" {
-		style := DefaultStyles.Faint
+		style := chrome.DefaultStyles.Faint
 		if tag == "current" {
-			style = DefaultStyles.Success
+			style = chrome.DefaultStyles.Success
 		}
 		meta = append(meta, style.Render(tag))
 	}
-	lines = append(lines, strings.Join(meta, DefaultStyles.Decor.Render(" · ")), DefaultStyles.Decor.Render(strings.Repeat("─", inner)))
+	lines = append(lines, strings.Join(meta, chrome.DefaultStyles.Decor.Render(" · ")), chrome.DefaultStyles.Decor.Render(strings.Repeat("─", inner)))
 
 	note := func(text string) {
 		for _, l := range svWrap(text, inner, 3) {
-			lines = append(lines, DefaultStyles.Faint.Render(l))
+			lines = append(lines, chrome.DefaultStyles.Faint.Render(l))
 		}
 	}
 	if r.typed {
@@ -447,18 +450,19 @@ func (m ModelPickerModel) details(width, height int) []string {
 				label := reasoningName(level)
 				if level == "inherit" {
 					label = "Provider default"
-				} else if !slices.Contains(r.model.Efforts, level) && !(level == m.defaultLevel(r) && r.model.DefaultEffortSource == "albedo" && (chosen == "default" || !profileEffort(m.rowProfileEffort(r)))) {
+				} else if supportedDefault := level == m.defaultLevel(r) && r.model.DefaultEffortSource == "albedo" &&
+					(chosen == "default" || !profileEffort(m.rowProfileEffort(r))); !slices.Contains(r.model.Efforts, level) && !supportedDefault {
 					label += " (unsupported)"
 				} else if level == m.defaultLevel(r) {
 					label += " (default)"
 				}
-				marks[i] = DefaultStyles.Faint.Render(label)
+				marks[i] = chrome.DefaultStyles.Faint.Render(label)
 				selected := reasoningEffort(chosen, r.model.DefaultEffort, m.rowProfileEffort(r))
 				if level == selected || level == "inherit" && selected == "" {
-					marks[i] = brandInk(1).Bold(true).Render(label)
+					marks[i] = chrome.BrandInk(1).Bold(true).Render(label)
 				}
 			}
-			reasoning := [][2]string{{"reasoning", m.effortDescription(r)}, {"source", m.effortSource(r)}, {"levels", strings.Join(marks, DefaultStyles.Decor.Render(" · "))}}
+			reasoning := [][2]string{{"reasoning", m.effortDescription(r)}, {"source", m.effortSource(r)}, {"levels", strings.Join(marks, chrome.DefaultStyles.Decor.Render(" · "))}}
 			if profileEffort(m.rowProfileEffort(r)) {
 				action := "ctrl+t use model default"
 				if chosen == "default" {
@@ -481,29 +485,29 @@ func (m ModelPickerModel) details(width, height int) []string {
 }
 
 func (m ModelPickerModel) footer(width int) string {
-	if m.confirm.asking() {
-		return m.confirm.footer(width, m.Error)
+	if m.confirm.Asking() {
+		return m.confirm.Footer(width, m.Error)
 	}
-	hints := []hint{{"↑↓", "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
 	if !m.Saving {
-		hints = append(hints, hint{"enter", "switch"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "switch"})
 	}
-	hints = append(hints, hint{"←→", "reasoning"}, hint{"ctrl+s", "save default"})
+	hints = append(hints, chrome.Hint{Key: "←→", Does: "reasoning"}, chrome.Hint{Key: "ctrl+s", Does: "save default"})
 	if r, ok := m.highlighted(); ok && m.effort(r) != "inherit" {
-		hints = append(hints, hint{"ctrl+x", "reset"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "reset"})
 	}
 	if r, ok := m.highlighted(); ok && profileEffort(m.rowProfileEffort(r)) {
-		hints = append(hints, hint{"ctrl+t", "source"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "source"})
 	}
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
-		hints = append(hints, hint{"tab", "cap"})
+		hints = append(hints, chrome.Hint{Key: "tab", Does: "cap"})
 	}
 	if r, ok := m.highlighted(); ok && compactable(r) {
-		hints = append(hints, hint{"ctrl+e", "edit"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
 	}
-	hints = append(hints, hint{"esc", "back"})
+	hints = append(hints, chrome.Hint{Key: "esc", Does: "back"})
 	if m.editing {
-		hints = []hint{{"enter", "save"}, {"esc", "drop"}}
+		hints = []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "drop"}}
 	}
 	loading, models := 0, 0
 	for _, c := range m.catalogs {
@@ -515,18 +519,18 @@ func (m ModelPickerModel) footer(width int) string {
 	var right string
 	switch {
 	case m.Saving:
-		right = DefaultStyles.Busy.Render("switching…")
+		right = chrome.DefaultStyles.Busy.Render("switching…")
 	case m.saving != nil:
-		right = DefaultStyles.Busy.Render("saving…")
+		right = chrome.DefaultStyles.Busy.Render("saving…")
 	case m.Error != "":
-		right = DefaultStyles.Error.Render(m.Error)
+		right = chrome.DefaultStyles.Error.Render(m.Error)
 	case loading > 0:
-		right = DefaultStyles.Faint.Render(fmt.Sprintf("%d of %d profiles listed…", len(m.catalogs)-loading, len(m.catalogs)))
+		right = chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%d of %d profiles listed…", len(m.catalogs)-loading, len(m.catalogs)))
 	default:
-		right = DefaultStyles.Faint.Render(counted(models, "model")) + DefaultStyles.Decor.Render(" · ") +
-			DefaultStyles.Faint.Render(counted(len(m.catalogs), "profile"))
+		right = chrome.DefaultStyles.Faint.Render(counted(models, "model")) + chrome.DefaultStyles.Decor.Render(" · ") +
+			chrome.DefaultStyles.Faint.Render(counted(len(m.catalogs), "profile"))
 	}
-	return footerLine(width, hints, right, m.Saving || m.saving != nil || m.Error != "")
+	return chrome.FooterLine(width, hints, right, m.Saving || m.saving != nil || m.Error != "")
 }
 
 func counted(n int, noun string) string {

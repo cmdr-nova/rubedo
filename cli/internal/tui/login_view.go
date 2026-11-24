@@ -2,8 +2,11 @@ package tui
 
 import (
 	"albedo/cli/internal/config"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -20,7 +23,7 @@ func linkRows(url string, width int) []string {
 	id := "id=albedo-link"
 	out := make([]string, len(rows))
 	for i, row := range rows {
-		out[i] = ansi.SetHyperlink(url, id) + DefaultStyles.Faint.Render(row) + ansi.ResetHyperlink()
+		out[i] = ansi.SetHyperlink(url, id) + chrome.DefaultStyles.Faint.Render(row) + ansi.ResetHyperlink()
 	}
 	return out
 }
@@ -81,8 +84,7 @@ func (m *LoginModel) SetSize(width, height int) {
 // question's input in the search line for a text step, and the step's text
 // above it. Errors and progress sit in the footer. A terms warning sits over
 // all of it.
-func (m LoginModel) View() string {
-	screen := m.screen()
+func (m LoginModel) overlay(screen string) string {
 	if m.terms != nil {
 		width, height := cmp.Or(m.Width, 80), cmp.Or(m.Height, 24)
 		return overlay(screen, m.terms.view(width, height), width, height)
@@ -90,64 +92,64 @@ func (m LoginModel) View() string {
 	return screen
 }
 
-func (m LoginModel) screen() string {
+func (m LoginModel) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
-	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/accounts")
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/accounts")
 	if m.advanced {
-		title += DefaultStyles.Faint.Render(" › ") + DefaultStyles.Muted.Render("advanced")
+		title += chrome.DefaultStyles.Faint.Render(" › ") + chrome.DefaultStyles.Muted.Render("advanced")
 	}
 	right := m.Name
 	onList := m.Step == StepChoose || m.Step == StepAdvanced || m.Step == StepAddKey || m.Step == StepRemove || m.Step == StepRotationPrompt || m.signingInline() || (m.Step == StepSaving && m.listBusy != "")
 	if onList {
-		right = homePath(config.HomeDir())
+		right = chrome.HomePath(config.HomeDir())
 	}
 	if m.Step == StepChoose && m.accountsEmpty() {
 		right = "no accounts yet"
 	}
 	if right != "" {
-		right = DefaultStyles.Faint.Render(right)
+		right = chrome.DefaultStyles.Faint.Render(right)
 	}
 	footer := m.footer(width)
 	if m.Step == StepChoose && m.accountsEmpty() {
-		return listFrame{title: title, right: right, list: m.firstRunList, footer: footer}.view(m.Width, m.Height)
+		return terminalui.Page{Title: title, Meta: right, List: m.firstRunList, Footer: footer}
 	}
 	if m.signingInline() {
 		f := m.accountsFrame(title, right, footer)
 		if !m.signInOver() {
-			f.filter = promptLead() + DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
+			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
 		} else {
-			f.filter = promptLead() + DefaultStyles.Faint.Render("the sign-in did not finish")
+			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Faint.Render("the sign-in did not finish")
 		}
-		return f.view(m.Width, m.Height)
+		return f
 	}
 	if m.Step == StepSaving && m.listBusy != "" {
-		return m.accountsFrame(title, right, footer).view(m.Width, m.Height)
+		return m.accountsFrame(title, right, footer)
 	}
 	// A removal question keeps the list it asks about on screen, the way every
 	// other confirm does.
 	if m.listing() || (m.Step == StepRemove || m.Step == StepRotationPrompt) {
 		if !m.advanced && (m.Step == StepChoose || m.Step == StepRemove) {
-			return m.accountsFrame(title, right, footer).view(m.Width, m.Height)
+			return m.accountsFrame(title, right, footer)
 		}
 		lv := m.pickerFor().listView
 		lv.Empty = cmp.Or(lv.Empty, "nothing to choose")
-		return lv.frame(title, right, footer).view(m.Width, m.Height)
+		return lv.frame(title, right, footer)
 	}
-	f := listFrame{
-		title:  title,
-		right:  right,
-		filter: m.filterLine(),
-		list:   m.bodyList,
-		footer: footer,
+	f := terminalui.Page{
+		Title:  title,
+		Meta:   right,
+		Filter: m.filterLine(),
+		List:   m.bodyList,
+		Footer: footer,
 	}
-	return f.view(m.Width, m.Height)
+	return f
 }
 
 // accountsFrame is the accounts list in the frame, with a pane wide enough
 // for an account's facts on one row each.
-func (m LoginModel) accountsFrame(title, right, footer string) listFrame {
+func (m LoginModel) accountsFrame(title, right, footer string) terminalui.Page {
 	f := m.ChoosePicker.frame(title, right, footer)
-	f.paneWidth = func(width int) int { return min(max(width*38/100, 36), 48) }
+	f.DetailWidth = func(width int) int { return min(max(width*38/100, 36), 48) }
 	return f
 }
 
@@ -157,7 +159,7 @@ func (m LoginModel) filterLine() string {
 	if m.Step == StepSaving || m.signInOver() {
 		return ""
 	}
-	return promptLead() + DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
+	return chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
 }
 
 // bodyList is the body in the list's place, on the frame's gutter.
@@ -177,12 +179,12 @@ func (m LoginModel) body(width int) []string {
 		case m.Editing:
 			state = "saving " + m.Name + "…"
 		}
-		return []string{DefaultStyles.Faint.Render(state)}
+		return []string{chrome.DefaultStyles.Faint.Render(state)}
 	case StepOAuth:
 		if m.signInOver() {
-			return []string{DefaultStyles.Muted.Render("The sign-in did not finish; the reason is in the footer.")}
+			return []string{chrome.DefaultStyles.Muted.Render("The sign-in did not finish; the reason is in the footer.")}
 		}
-		lines := []string{DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…"))}
+		lines := []string{chrome.DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…"))}
 		if m.LoginInstructions != "" {
 			lines = append(lines, paneNote(m.LoginInstructions, width)...)
 		}
@@ -193,7 +195,7 @@ func (m LoginModel) body(width int) []string {
 		lines = append(lines, "")
 		return append(lines, paneNote(m.signInHint(), width)...)
 	case StepModels, StepOAuthModels:
-		return []string{DefaultStyles.Faint.Render("loading models…")}
+		return []string{chrome.DefaultStyles.Faint.Render("loading models…")}
 	}
 	_, notes := m.question()
 	var lines []string
@@ -249,52 +251,52 @@ func (m LoginModel) question() (string, []string) {
 }
 
 // hints are the keys for the step, most important first.
-func (m LoginModel) hints() []hint {
+func (m LoginModel) hints() []chrome.Hint {
 	switch {
 	case m.Step == StepSaving:
 		return nil
 	case (m.Step == StepModels || m.Step == StepOAuthModels) && !m.listing():
-		return []hint{{"esc", "back"}}
+		return []chrome.Hint{{Key: "esc", Does: "back"}}
 	case m.Step == StepCredential:
-		return []hint{{"space", "tick"}, {"enter", m.enterVerb()}, {"↑↓", "move"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "space", Does: "tick"}, {Key: "enter", Does: m.enterVerb()}, {Key: "↑↓", Does: "move"}, {Key: "esc", Does: "back"}}
 	case m.listing():
-		hints := []hint{{"↑↓", "move"}}
+		hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
 		if verb := m.enterVerb(); verb != "" {
-			hints = append(hints, hint{"enter", verb})
+			hints = append(hints, chrome.Hint{Key: "enter", Does: verb})
 		}
 		if item, ok := m.ChoosePicker.Highlighted(); ok && m.Step == StepAdvanced {
 			if name, ok := m.highlightedProfile(); ok {
 				if m.editable(name) {
-					hints = append(hints, hint{"ctrl+e", "edit"})
+					hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
 				}
-				hints = append(hints, hint{"ctrl+r", "rename"})
+				hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 			}
 			account, isAccount := m.accountAt(item.ID)
 			external := isAccount && account.Source == "env"
 			if isAccount && !external {
-				hints = append(hints, hint{"ctrl+r", "rename"})
+				hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 			}
 			if _, removable := m.removalFor(item.ID); removable && !external {
 				verb := "remove"
 				if isAccount {
 					verb = "sign out"
 				}
-				hints = append(hints, hint{"ctrl+x", verb})
+				hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: verb})
 			}
 		}
-		return append(hints, hint{"esc", "back"})
+		return append(hints, chrome.Hint{Key: "esc", Does: "back"})
 	case m.signInOver():
-		return []hint{{"enter", "try again"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepOAuth:
-		return []hint{{"enter", "submit code"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "enter", Does: "submit code"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepAPIKey && m.Draft.APIKey != "":
-		return []hint{{"enter", "keeps the saved key"}, {"esc", "cancel"}}
+		return []chrome.Hint{{Key: "enter", Does: "keeps the saved key"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepRename:
-		return []hint{{"enter", "rename"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "enter", Does: "rename"}, {Key: "esc", Does: "back"}}
 	case m.Step == StepProfileName:
-		return []hint{{"enter", "continue"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "enter", Does: "continue"}, {Key: "esc", Does: "back"}}
 	}
-	return []hint{{"enter", "continue"}, {"esc", "cancel"}}
+	return []chrome.Hint{{Key: "enter", Does: "continue"}, {Key: "esc", Does: "cancel"}}
 }
 
 // enterVerb says what enter does on the list the step shows, naming the
@@ -397,19 +399,19 @@ func (m LoginModel) footer(width int) string {
 		return m.signOutFooter(width)
 	}
 	if m.Step == StepRotationPrompt {
-		return footerLine(width, []hint{{"↑↓", "choose"}, {"enter", "continue"}, {"esc", "no"}}, DefaultStyles.Warning.Render(m.confirm.prompt), true)
+		return chrome.FooterLine(width, []chrome.Hint{{Key: "↑↓", Does: "choose"}, {Key: "enter", Does: "continue"}, {Key: "esc", Does: "no"}}, chrome.DefaultStyles.Warning.Render(m.confirm.Prompt), true)
 	}
 	if m.Step == StepRemove {
-		return m.confirm.footer(width, m.Error)
+		return m.confirm.Footer(width, m.Error)
 	}
 	if m.Error != "" {
-		return footerLine(width, m.hints(), DefaultStyles.Error.Render(m.Error), true)
+		return chrome.FooterLine(width, m.hints(), chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	status := ""
 	if m.CatalogNote != "" && (m.Step == StepModels || m.Step == StepOAuthModels) {
-		status = DefaultStyles.Faint.Render(m.CatalogNote)
+		status = chrome.DefaultStyles.Faint.Render(m.CatalogNote)
 	} else if m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced) {
-		status = DefaultStyles.Faint.Render(m.Status)
+		status = chrome.DefaultStyles.Faint.Render(m.Status)
 	}
-	return footerLine(width, m.hints(), status, m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced))
+	return chrome.FooterLine(width, m.hints(), status, m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced))
 }

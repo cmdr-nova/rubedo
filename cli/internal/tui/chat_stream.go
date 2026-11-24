@@ -149,6 +149,11 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 	}
 	watchedThought := !m.transcript.thinkingSince.IsZero()
 	entries := m.transcript.apply(evt, m.AgentName)
+	// The snapshot's usage summary follows its complete history. An idle
+	// snapshot has no live completion event left to close its last reply.
+	if evt.EndsIdleHistory {
+		entries = append(entries, m.transcript.closeTurn(false)...)
+	}
 	if retired {
 		m.replaceHistory(anchor, func() {
 			for _, entry := range entries {

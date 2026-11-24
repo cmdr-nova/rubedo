@@ -6,12 +6,17 @@ independently.
 
 ## Compose the shared components
 
-Build list screens from [`listFrame`](../cli/internal/tui/frame.go),
+Build list screens from
+[`terminalui.Page`](../cli/internal/terminalui/layout.go),
 [`listView`](../cli/internal/tui/list_view.go),
-[`confirm`](../cli/internal/tui/confirm.go), and the
-[`matchFields` and `searchWords` matcher](../cli/internal/tui/model_search.go).
+[`chrome.Confirm`](../cli/internal/tui/chrome/confirm.go), and the
+[`pickersearch.Match` and `Words`](../cli/internal/pickersearch/search.go).
 Embed [`pageStatus`](../cli/internal/tui/page.go) for loading, saving, errors,
 and request generations.
+
+Return the page from the screen’s `Page` method and register it with
+`terminalclient.BindPage` in `Workspace.mount`. The client renders the active
+page at the current terminal size.
 
 Let the frame own clipping, pane placement, and height arithmetic. Supply the
 list, pane, summary, and footer. Do not add screen-specific terminal clipping or
@@ -64,7 +69,7 @@ Do not clear the filter on Escape instead of going back. Keep ordinary typing,
 including spaces, available to the filter. Existing exceptions include Ctrl+R
 for rename in the [session picker](../cli/internal/tui/session_viewer.go) and
 [login profile picker](../cli/internal/tui/login.go). The
-[agents canvas](../cli/internal/tui/agents_operations.go) uses Ctrl+X to delete
+[agents canvas](../cli/internal/tui/agents/operations.go) uses Ctrl+X to delete
 and Ctrl+F to search. The
 [Discord channel view](../cli/internal/tui/discord_page.go) uses Space to cycle
 delivery. Preserve existing exceptions when changing those screens rather than
@@ -84,12 +89,15 @@ asking a question that can only fail.
 
 ## Check the screen
 
-Register relevant states in the [shot gallery](../cli/internal/tui/shot_test.go)
-and inspect the rendered result at wide and narrow sizes. Cover filtering,
-loading, empty results, errors, forms, and confirmations where applicable. Set
-`ALBEDO_SHOT_DIR` to run the gallery; ordinary test runs skip rendering it.
-Follow the [repository UI review instructions](../AGENTS.md#inspect-ui-changes)
-for commands and cleanup.
+Register relevant states in the
+[shot gallery](../cli/internal/testutil/tuishots/gallery.go) and inspect the
+rendered result at wide and narrow sizes. Cover filtering, loading, empty
+results, errors, forms, and confirmations where applicable. Set
+`ALBEDO_SHOT_DIR` and run
+`go -C cli test ./internal/tui/... -run TestShotGallery -count=1` for all screen
+packages; ordinary test runs skip rendering it. Follow the
+[repository UI review instructions](../AGENTS.md#inspect-ui-changes) for
+commands and cleanup.
 
 When keys change, update the affected key-routing tests, real-daemon scenarios
 in [`cli/test/e2e`](../cli/test/e2e), and gallery states that show the footer.

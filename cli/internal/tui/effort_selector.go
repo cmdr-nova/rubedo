@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -57,14 +59,14 @@ func (m ChatModel) effortSelectorView() string {
 		preferred := reasoningEffort(m.effortDefaultChoice, m.effortDefault, m.effortProfile)
 		if choice == "inherit" {
 			label = "Provider default · level not reported"
-		} else if !slices.Contains(m.effortLevels, choice) && !(choice == preferred && m.usesAdapterEffortDefault()) {
+		} else if !slices.Contains(m.effortLevels, choice) && (choice != preferred || !m.usesAdapterEffortDefault()) {
 			label += " · Unsupported"
 		} else if choice == preferred {
 			label += " · Default"
 		}
-		marker, style := "  ", DefaultStyles.Muted
+		marker, style := "  ", chrome.DefaultStyles.Muted
 		if i == m.effortSelected {
-			marker, style = "● ", DefaultStyles.Selected.Bold(true)
+			marker, style = "● ", chrome.DefaultStyles.Selected.Bold(true)
 		}
 		rows = append(rows, style.Render(ansi.Truncate(marker+label, width, "…")))
 	}

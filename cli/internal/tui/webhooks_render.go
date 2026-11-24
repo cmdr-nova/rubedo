@@ -1,35 +1,38 @@
 package tui
 
 import (
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// View draws the list beside the highlighted hook's detail. The form and the
+// Page draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
-func (m WebhooksPageModel) View() string {
-	frame := m.listView.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/webhooks"), DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
+func (m WebhooksPageModel) Page() terminalui.Page {
+	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
-		frame.filter, frame.pane, frame.list = "", nil, m.revealRows
+		frame.Filter, frame.Detail, frame.List = "", nil, m.revealRows
 	case m.Form != nil:
-		frame.filter, frame.pane, frame.list = "", nil, m.formRows
+		frame.Filter, frame.Detail, frame.List = "", nil, m.formRows
 	case !m.Loaded || len(m.Hooks) == 0:
-		frame.filter, frame.pane = "", nil
-		frame.list = func(width, _ int) []string { return m.guide(width) }
+		frame.Filter, frame.Detail = "", nil
+		frame.List = func(width, _ int) []string { return m.guide(width) }
 	}
-	return frame.view(m.Width, m.Height)
+	return frame
 }
 
 // guide stands in for the list while there is nothing to list: loading, a
 // failed load, the extension off, or no hooks yet.
 func (m WebhooksPageModel) guide(width int) []string {
-	faint := DefaultStyles.Faint.Render
+	faint := chrome.DefaultStyles.Faint.Render
 	switch {
 	case m.Loading && !m.Loaded:
 		return []string{faint("  loading webhooks…")}
@@ -37,15 +40,15 @@ func (m WebhooksPageModel) guide(width int) []string {
 		return []string{faint("  webhooks did not load · ctrl+r retries")}
 	case !m.Mounted:
 		return slices.Concat(
-			guideText(width, DefaultStyles.Bold, "Webhooks are off."),
+			guideText(width, chrome.DefaultStyles.Bold, "Webhooks are off."),
 			[]string{""},
 			guideText(width, lipgloss.NewStyle(), "Open /extensions, select webhooks and press enter to turn it on for every session."),
-			guideText(width, DefaultStyles.Faint, "The daemon listens for deliveries as soon as it is on; come back here to add a hook."),
+			guideText(width, chrome.DefaultStyles.Faint, "The daemon listens for deliveries as soon as it is on; come back here to add a hook."),
 		)
 	}
 	rows := slices.Concat(
-		guideText(width, DefaultStyles.Bold, "Wake a session with a signed request"),
-		guideText(width, DefaultStyles.Faint, "Each hook has its own URL and secret; a delivery it accepts wakes the session it belongs to."),
+		guideText(width, chrome.DefaultStyles.Bold, "Wake a session with a signed request"),
+		guideText(width, chrome.DefaultStyles.Faint, "Each hook has its own URL and secret; a delivery it accepts wakes the session it belongs to."),
 		[]string{""},
 	)
 	rows = append(rows, guideStep(width, "1", "Add a hook with ctrl+o", "Name it and pick the session it wakes. A generated secret is shown once, right after you add it.")...)
@@ -60,14 +63,14 @@ func (m WebhooksPageModel) footer(width int) string {
 	switch {
 	case m.Reveal != nil:
 		status, urgent := m.status()
-		return footerLine(width, []hint{{"ctrl+l", "copy"}, {"enter", "done"}}, status, urgent)
+		return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+l", Does: "copy"}, {Key: "enter", Does: "done"}}, status, urgent)
 	case m.Form != nil:
 		return m.formFooter(width)
-	case m.confirm.asking():
-		return m.confirm.footer(width, m.Error)
+	case m.confirm.Asking():
+		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	return footerLine(width, m.browseHints(), status, urgent)
+	return chrome.FooterLine(width, m.browseHints(), status, urgent)
 }
 
 // status is the footer's state beside the keys. An urgent status takes a row
@@ -75,35 +78,35 @@ func (m WebhooksPageModel) footer(width int) string {
 func (m WebhooksPageModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
-		return DefaultStyles.Error.Render(m.Error), true
+		return chrome.DefaultStyles.Error.Render(m.Error), true
 	case m.Saving:
-		return DefaultStyles.Busy.Render("saving…"), true
+		return chrome.DefaultStyles.Busy.Render("saving…"), true
 	case m.Loading:
-		return DefaultStyles.Faint.Render("loading…"), false
+		return chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
-		return DefaultStyles.Success.Render(m.Notice), true
+		return chrome.DefaultStyles.Success.Render(m.Notice), true
 	case !m.Mounted && len(m.Hooks) > 0:
-		return DefaultStyles.Warning.Render("Webhooks are not listening · enable them in /extensions"), true
+		return chrome.DefaultStyles.Warning.Render("Webhooks are not listening · enable them in /extensions"), true
 	}
 	return "", false
 }
 
 // browseHints keeps the main hook action and session agent access visible
 // first, then the hook's own actions.
-func (m WebhooksPageModel) browseHints() []hint {
+func (m WebhooksPageModel) browseHints() []chrome.Hint {
 	if !m.Loaded {
-		return []hint{{"ctrl+r", "retry"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	}
 	_, selected := m.current()
-	var hints []hint
+	var hints []chrome.Hint
 	if selected {
-		hints = append(hints, hint{"enter", "on/off"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "on/off"})
 	}
-	hints = append(hints, hint{"ctrl+t", "agent access"}, hint{"ctrl+o", "add hook"})
+	hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "agent access"}, chrome.Hint{Key: "ctrl+o", Does: "add hook"})
 	if selected {
-		hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+l", "copy url"}, hint{"ctrl+x", "delete"}, hint{"ctrl+g", "new secret"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+l", Does: "copy url"}, chrome.Hint{Key: "ctrl+x", Does: "delete"}, chrome.Hint{Key: "ctrl+g", Does: "new secret"})
 	}
-	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
+	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // formFooter is the form's keys, with a failure or the save in flight above them.
@@ -113,11 +116,11 @@ func (m WebhooksPageModel) formFooter(width int) string {
 	case m.Error != "":
 		var rows []string
 		for _, l := range svWrap(m.Error, max(1, width-2), 2) {
-			rows = append(rows, " "+DefaultStyles.Error.Render(l))
+			rows = append(rows, " "+chrome.DefaultStyles.Error.Render(l))
 		}
 		return strings.Join(append(rows, line), "\n")
 	case m.Saving:
-		return footerLine(width, nil, DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
+		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
 	}
 	return line
 }
@@ -132,11 +135,11 @@ func (m WebhooksPageModel) formRows(width, height int) []string {
 func (m WebhooksPageModel) revealRows(_, _ int) []string {
 	r := m.Reveal
 	return inset([]string{
-		DefaultStyles.Bold.Render("signing secret for " + r.Hook),
-		DefaultStyles.Faint.Render("→ " + sessionLabel(m.Sessions, r.Session, m.SessionID)),
-		DefaultStyles.Warning.Render("shown only once; copy it now"),
+		chrome.DefaultStyles.Bold.Render("signing secret for " + r.Hook),
+		chrome.DefaultStyles.Faint.Render("→ " + sessionLabel(m.Sessions, r.Session, m.SessionID)),
+		chrome.DefaultStyles.Warning.Render("shown only once; copy it now"),
 		"",
-		"  " + DefaultStyles.Prompt.Render(r.Secret),
+		"  " + chrome.DefaultStyles.Prompt.Render(r.Secret),
 	})
 }
 
@@ -147,12 +150,12 @@ const intakeStopped = "intake stopped · restart the daemon"
 // entry is how a hook reads in the list: its state in front, its URL under
 // its name, and the deliveries waiting for its session at the edge.
 func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
-	lead, tag := DefaultStyles.Faint.Render("off"), ""
+	lead, tag := chrome.DefaultStyles.Faint.Render("off"), ""
 	if hook.Enabled {
-		lead = DefaultStyles.Success.Render("on")
+		lead = chrome.DefaultStyles.Success.Render("on")
 	}
 	if hook.Queued > 0 {
-		tag = DefaultStyles.Warning.Render(fmt.Sprintf("%d queued", hook.Queued))
+		tag = chrome.DefaultStyles.Warning.Render(fmt.Sprintf("%d queued", hook.Queued))
 	}
 	section := sessionLabel(m.Sessions, hook.Session, m.SessionID)
 	return listEntry{

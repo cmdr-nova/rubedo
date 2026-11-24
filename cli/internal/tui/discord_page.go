@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -18,24 +20,32 @@ import (
 // screen polls while it is open.
 type DiscordPageModel struct {
 	Conn      *daemon.Connection
-	SessionID string
-	Sessions  []daemon.Session
-	Bots      []daemon.DiscordBot
 	Form      *discordForm
 	Person    *discordPersonForm
+	now       func() time.Time
+	SessionID string
 	// Open is the bot whose channels or DMs are shown; empty for the list.
-	Open string
-	Tab  discordTab
+	Open      string
+	GuildsErr string
+	// pollErr is the last failure a background refresh showed, so the next
+	// good one can clear it.
+	pollErr string
+	// selected is the bot to put the cursor on once it is listed.
+	selected string
+	DMs      daemon.DiscordDMs
+	confirm  chrome.Confirm
+	Sessions []daemon.Session
+	Bots     []daemon.DiscordBot
 	// Guilds are the open bot's servers, read from the running bot;
 	// GuildsErr says why they could not be, usually that it is offline.
-	Guilds    []daemon.DiscordGuild
-	GuildsErr string
-	DMs       daemon.DiscordDMs
+	Guilds []daemon.DiscordGuild
 	// inner is the open bot's channels or DMs, with its own filter.
 	inner listView
-	pageStatus
 	listView
-	confirm
+	pageStatus
+	Tab discordTab
+	// ticker tells this screen's poll ticks from an earlier one's.
+	ticker int
 	// Mounted reports the extension on globally; its API exists only then.
 	Mounted bool
 	// SessionOff reports the extension off for this session, whose agent
@@ -44,15 +54,6 @@ type DiscordPageModel struct {
 	Loaded     bool
 	// Missing reports a daemon without the extension at all.
 	Missing bool
-	// pollErr is the last failure a background refresh showed, so the next
-	// good one can clear it.
-	pollErr string
-	// ticker tells this screen's poll ticks from an earlier one's.
-	ticker int
-	now    func() time.Time
-
-	// selected is the bot to put the cursor on once it is listed.
-	selected string
 }
 
 type discordTab int
@@ -64,11 +65,11 @@ const (
 
 type discordLoadedMsg struct {
 	Err        error
+	GuildsErr  error
+	DMs        *daemon.DiscordDMs
 	Sessions   []daemon.Session
 	Bots       []daemon.DiscordBot
 	Guilds     []daemon.DiscordGuild
-	GuildsErr  error
-	DMs        *daemon.DiscordDMs
 	Gen        int
 	Quiet      bool
 	Mounted    bool
@@ -106,12 +107,12 @@ func NewDiscordPageModel(conn *daemon.Connection, sessionID string) DiscordPageM
 
 func (m *DiscordPageModel) SetSize(width, height int) {
 	m.pageStatus.SetSize(width, height)
-	m.listView.setSize(width, height)
+	m.setSize(width, height)
 	m.inner.setSize(width, height)
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m DiscordPageModel) Confirming() bool { return m.confirm.asking() }
+func (m DiscordPageModel) Confirming() bool { return m.confirm.Asking() }
 
 func (m DiscordPageModel) Init() tea.Cmd {
 	return tea.Batch(m.loadCmd(m.Generation, false), m.tick())
@@ -150,9 +151,9 @@ func (m DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
 			return msg
 		}
 		if !quiet {
-			all, err := daemon.ListAllSessions(ctx, conn)
-			if err != nil {
-				msg.Err = err
+			all, listErr := daemon.ListAllSessions(ctx, conn)
+			if listErr != nil {
+				msg.Err = listErr
 				return msg
 			}
 			for _, s := range all {
@@ -370,7 +371,7 @@ func (m DiscordPageModel) handleKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 		return m.formKey(msg)
 	case m.Person != nil:
 		return m.personKey(msg)
-	case m.confirm.asking():
+	case m.confirm.Asking():
 		return m.confirmKey(msg)
 	case (key == "esc" || key == "ctrl+c") && m.Open != "":
 		m.Open, m.Guilds, m.GuildsErr, m.Error, m.Notice = "", nil, "", "", ""
@@ -459,11 +460,11 @@ func (m DiscordPageModel) personKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 // confirmKey runs the change a question asked about on enter; esc cancels and
 // every other key is ignored.
 func (m DiscordPageModel) confirmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd) {
-	if !m.confirm.key(msg) {
+	if !m.confirm.Key(msg) {
 		return m, nil
 	}
-	what, target := m.confirm.what, m.confirm.target
-	m.confirm.dismiss()
+	what, target := m.confirm.What, m.confirm.Target
+	m.confirm.Dismiss()
 	switch what {
 	case "delete":
 		bot, ok := m.bot(target)
@@ -506,7 +507,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 	case "ctrl+d", "ctrl+x":
 		if selected {
 			m.Error = ""
-			m.confirm.ask("delete", bot.ID, "delete", "The bot goes offline and forgets its channels and DM list; the Discord application stays. Delete "+bot.Name+"?")
+			m.confirm.Ask("delete", bot.ID, "delete", "The bot goes offline and forgets its channels and DM list; the Discord application stays. Delete "+bot.Name+"?")
 		}
 	case "ctrl+t":
 		if selected {
@@ -517,7 +518,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 			return m.copyInvite(bot)
 		}
 	default:
-		cmd := m.listView.update(msg)
+		cmd := m.update(msg)
 		return m, cmd
 	}
 	return m, nil
@@ -632,7 +633,7 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 			})
 		case selected && kind == "allowed":
 			m.Error = ""
-			m.confirm.ask("remove", user, "remove", "They will no longer reach the session by DM. Remove "+row.name+"?")
+			m.confirm.Ask("remove", user, "remove", "They will no longer reach the session by DM. Remove "+row.name+"?")
 		}
 		return m, nil
 	}

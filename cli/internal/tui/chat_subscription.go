@@ -31,7 +31,7 @@ func (m *ChatModel) startAnimation() tea.Cmd {
 
 func (m ChatModel) progressTickCmd() tea.Cmd {
 	id, generation := m.SessionID, m.Generation
-	return tea.Tick(faceInterval, func(time.Time) tea.Msg { return ChatProgressTickMsg{SessionID: id, Generation: generation} })
+	return tea.Tick(faceInterval, func(at time.Time) tea.Msg { return ChatProgressTickMsg{SessionID: id, Generation: generation, At: at} })
 }
 
 // onlyGrew is whether an event did nothing but lengthen the reply streaming

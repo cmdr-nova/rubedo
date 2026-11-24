@@ -11,6 +11,8 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/tui/chrome"
+
 	"pgregory.net/rapid"
 )
 
@@ -19,36 +21,36 @@ func TestWindowTitleTracksActiveSession(t *testing.T) {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	first := daemon.Session{ID: "01901234-1234-5678-9012-123456789012", Title: "First"}
 	second := daemon.Session{ID: "01901234-1234-5678-9012-123456789013", Title: "Second"}
-	app := NewAppModel(conn, Bootstrap{Sessions: []daemon.Session{first, second}}, &first, "", false, nil)
+	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{first, second}}, &first, "", false, nil)
 	t.Cleanup(func() { app.Chat.Close() })
 	assertTitle := func(name, id string) {
 		t.Helper()
-		if got, want := app.View().WindowTitle, name+" — albedo ["+id+"]"; got != want {
+		if got, want := app.Client.View().WindowTitle, name+" — albedo ["+id+"]"; got != want {
 			t.Fatalf("title = %q, want %q", got, want)
 		}
 	}
 	assertTitle("First", first.ID)
 	first.Title = "Renamed"
-	app.Update(sessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: first.ID, Name: &first.Title}}})
+	app.Client.Update(chrome.SessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: first.ID, Name: &first.Title}}})
 	assertTitle("Renamed", first.ID)
 	// Renaming another session must not retitle this window.
 	second.Title = "Other renamed"
-	app.Update(sessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: second.ID, Name: &second.Title}}})
+	app.Client.Update(chrome.SessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: second.ID, Name: &second.Title}}})
 	assertTitle("Renamed", first.ID)
 	app.State = AppStateSessionPicker
-	app.Update(PickerSelectMsg{ID: second.ID})
+	app.Client.Update(PickerSelectMsg{ID: second.ID})
 	assertTitle("Other renamed", second.ID)
 	snapshot := second
 	snapshot.Title = "Snapshot name"
-	app.Update(ChatStreamEventMsg{SessionID: second.ID, Generation: app.Chat.Generation,
+	app.Client.Update(ChatStreamEventMsg{SessionID: second.ID, Generation: app.Chat.Generation,
 		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &snapshot}})
 	assertTitle("Snapshot name", second.ID)
 	// A reset from an old stream must not rename the newly selected session.
-	app.Update(ChatStreamEventMsg{SessionID: first.ID, Generation: app.Chat.Generation,
+	app.Client.Update(ChatStreamEventMsg{SessionID: first.ID, Generation: app.Chat.Generation,
 		Event: daemon.StreamEvent{Type: daemon.EventReset, Snapshot: &first}})
 	assertTitle("Snapshot name", second.ID)
 	snapshot.Title = "Listing name"
-	app.Update(sessionsLoadedMsg{Gen: app.SessionGen, Sessions: []daemon.Session{snapshot}})
+	app.Client.Update(sessionsLoadedMsg{Gen: app.SessionGen, Sessions: []daemon.Session{snapshot}})
 	assertTitle("Listing name", second.ID)
 }
 

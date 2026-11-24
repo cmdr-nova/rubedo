@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -85,57 +87,57 @@ func init() {
 		}
 		return keys
 	}
-	registerShots("config",
-		shotState{"list", configShot(nil, down)},
-		shotState{"list-saved", configShot(nil, down, down)},
-		shotState{"list-problem", configShot(nil)},
-		shotState{"section-without-fields", func(width, height int) string {
+	tuishots.Register("config",
+		tuishots.State{Name: "list", View: configShot(nil, down)},
+		tuishots.State{Name: "list-saved", View: configShot(nil, down, down)},
+		tuishots.State{Name: "list-problem", View: configShot(nil)},
+		tuishots.State{Name: "section-without-fields", View: func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
 			sections := slices.Concat(gallerySections, []daemon.ExtensionSettingsSection{{Name: "notes", Label: "Compaction notes", Category: daemon.SettingContext, Description: "Scratch notes the model keeps", Problem: "notes must be an object"}})
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: sections, ETag: `"settings-a"`}})
 			return m.View()
 		}},
-		shotState{"filtering", configShot(nil, typed("trigger")...)},
-		shotState{"filter-extension", configShot(nil, typed("exa")...)},
-		shotState{"no-match", configShot(nil, typed("zzz")...)},
-		shotState{"saving", configShot(func(m *ConfigPageModel) { m.Saving = true })},
-		shotState{"notice", configShot(func(m *ConfigPageModel) {
+		tuishots.State{Name: "filtering", View: configShot(nil, typed("trigger")...)},
+		tuishots.State{Name: "filter-extension", View: configShot(nil, typed("exa")...)},
+		tuishots.State{Name: "no-match", View: configShot(nil, typed("zzz")...)},
+		tuishots.State{Name: "saving", View: configShot(func(m *ConfigPageModel) { m.Saving = true })},
+		tuishots.State{Name: "notice", View: configShot(func(m *ConfigPageModel) {
 			m.Notice, m.noticeWarns = "These settings changed elsewhere. Review them before saving again.", true
 		})},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{ETag: `"settings-a"`}})
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})
 			return m.View()
 		}},
-		shotState{"form-open", configShot(nil, down, enter)},
-		shotState{"form-invalid", configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
-		shotState{"form-saving", configShot(nil, down, enter, enter)},
-		shotState{"form-long-value", configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
-		shotState{"network", configShot(nil, downs(6)...)},
-		shotState{"network-choice", configShot(nil, downs(12)...)},
-		shotState{"network-proxy", configShot(nil, downs(7)...)},
-		shotState{"filter-network", configShot(nil, typed("discord")...)},
-		shotState{"pick-saving", configShot(nil, downs(12, right)...)},
-		shotState{"proxy-form", configShot(nil, downs(7, enter)...)},
-		shotState{"proxy-add", configShot(nil, append(downs(9, enter), typed("home")...)...)},
-		shotState{"proxy-add-taken", configShot(nil, append(downs(9, enter), typed("lab")...)...)},
-		shotState{"proxy-delete", configShot(nil, downs(7, ctrlD)...)},
-		shotState{"proxy-delete-refused", refused("services discord: trimounts is not one of direct, lab", downs(8, ctrlD, enter)...)},
-		shotState{"proxy-form-refused", refused("proxy URL requires a host and a port", slices.Concat(downs(7, enter), typed("x"), []tea.Msg{enter})...)},
-		shotState{"form-changed-elsewhere", func(width, height int) string {
+		tuishots.State{Name: "form-open", View: configShot(nil, down, enter)},
+		tuishots.State{Name: "form-invalid", View: configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
+		tuishots.State{Name: "form-saving", View: configShot(nil, down, enter, enter)},
+		tuishots.State{Name: "form-long-value", View: configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
+		tuishots.State{Name: "network", View: configShot(nil, downs(6)...)},
+		tuishots.State{Name: "network-choice", View: configShot(nil, downs(12)...)},
+		tuishots.State{Name: "network-proxy", View: configShot(nil, downs(7)...)},
+		tuishots.State{Name: "filter-network", View: configShot(nil, typed("discord")...)},
+		tuishots.State{Name: "pick-saving", View: configShot(nil, downs(12, right)...)},
+		tuishots.State{Name: "proxy-form", View: configShot(nil, downs(7, enter)...)},
+		tuishots.State{Name: "proxy-add", View: configShot(nil, append(downs(9, enter), typed("home")...)...)},
+		tuishots.State{Name: "proxy-add-taken", View: configShot(nil, append(downs(9, enter), typed("lab")...)...)},
+		tuishots.State{Name: "proxy-delete", View: configShot(nil, downs(7, ctrlD)...)},
+		tuishots.State{Name: "proxy-delete-refused", View: refused("services discord: trimounts is not one of direct, lab", downs(8, ctrlD, enter)...)},
+		tuishots.State{Name: "proxy-form-refused", View: refused("proxy URL requires a host and a port", slices.Concat(downs(7, enter), typed("x"), []tea.Msg{enter})...)},
+		tuishots.State{Name: "form-changed-elsewhere", View: func(width, height int) string {
 			m := configModel(width, height, nil)
 			for _, key := range []tea.Msg{down, enter, enter} {
 				m, _ = m.Update(key)
@@ -144,10 +146,10 @@ func init() {
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: gallerySections, ETag: `"settings-b"`}})
 			return m.View()
 		}},
-		shotState{"form-refused", refused("rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100", down, enter)},
-		shotState{"terminal", configShot(nil, downs(34)...)},
-		shotState{"terminal-saving", configShot(nil, downs(34, right)...)},
-		shotState{"terminal-pretty", withNames(namesPretty, configShot(nil, downs(34)...))},
+		tuishots.State{Name: "form-refused", View: refused("rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100", down, enter)},
+		tuishots.State{Name: "terminal", View: configShot(nil, downs(34)...)},
+		tuishots.State{Name: "terminal-saving", View: configShot(nil, downs(34, right)...)},
+		tuishots.State{Name: "terminal-pretty", View: withNames(namesPretty, configShot(nil, downs(34)...))},
 	)
 }
 

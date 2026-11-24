@@ -5,6 +5,8 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -31,16 +33,16 @@ var shotTerms = map[string]daemon.Terms{
 
 func init() {
 	enter, esc := tea.KeyPressMsg{Code: tea.KeyEnter}, tea.KeyPressMsg{Code: tea.KeyEscape}
-	registerShots("terms",
-		shotState{"sign-in-antigravity", termsSignInShot("antigravity")},
-		shotState{"sign-in-claude", termsSignInShot("claude")},
-		shotState{"sign-in-stray-key", termsSignInShot("claude", tea.KeyPressMsg{Code: 'x', Text: "x"})},
-		shotState{"sign-in-anyway", termsSignInShot("claude", enter)},
-		shotState{"sign-in-back", termsSignInShot("claude", esc)},
-		shotState{"first-message", termsMessageShot("claude")},
-		shotState{"first-message-antigravity", termsMessageShot("antigravity")},
-		shotState{"first-message-edit", termsMessageShot("claude", esc)},
-		shotState{"first-message-api-key", termsMessageShot("claude-console")},
+	tuishots.Register("terms",
+		tuishots.State{Name: "sign-in-antigravity", View: termsSignInShot("antigravity")},
+		tuishots.State{Name: "sign-in-claude", View: termsSignInShot("claude")},
+		tuishots.State{Name: "sign-in-stray-key", View: termsSignInShot("claude", tea.KeyPressMsg{Code: 'x', Text: "x"})},
+		tuishots.State{Name: "sign-in-anyway", View: termsSignInShot("claude", enter)},
+		tuishots.State{Name: "sign-in-back", View: termsSignInShot("claude", esc)},
+		tuishots.State{Name: "first-message", View: termsMessageShot("claude")},
+		tuishots.State{Name: "first-message-antigravity", View: termsMessageShot("antigravity")},
+		tuishots.State{Name: "first-message-edit", View: termsMessageShot("claude", esc)},
+		tuishots.State{Name: "first-message-api-key", View: termsMessageShot("claude-console")},
 	)
 }
 
@@ -65,9 +67,9 @@ func termsMessageShot(profile string, keys ...tea.Msg) func(width, height int) s
 			"claude-console": {Extension: "claude", Model: "claude-opus-5-5", Protocol: "chat_completions", HasKey: true},
 			"antigravity":    {Extension: "antigravity", Model: "gemini-3.5-pro", Protocol: "chat_completions"},
 		}}}
-		app := NewAppModel(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Settings: settings, Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+		app := NewWorkspace(daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil), Bootstrap{Settings: settings, Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 		defer app.Chat.Close()
-		app.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		app.Client.Update(tea.WindowSizeMsg{Width: width, Height: height})
 		app.Chat.Status.Idle = true
 		for _, provider := range []string{"claude", "antigravity"} {
 			terms := shotTerms[provider]
@@ -76,8 +78,8 @@ func termsMessageShot(profile string, keys ...tea.Msg) func(width, height int) s
 		var cmds []tea.Cmd
 		app.Chat.submitInput("refactor the upload retry loop so it backs off", &cmds)
 		for _, key := range keys {
-			app.Update(key)
+			app.Client.Update(key)
 		}
-		return app.View().Content
+		return app.Client.View().Content
 	}
 }

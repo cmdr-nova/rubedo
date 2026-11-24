@@ -2,25 +2,28 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// View draws the bot list beside the highlighted bot, or the open bot's
+// Page draws the bot list beside the highlighted bot, or the open bot's
 // channels or DMs beside the highlighted one. A form takes the list's place,
 // and a question takes the footer.
-func (m DiscordPageModel) View() string {
-	title := brand("albedo") + " " + DefaultStyles.Muted.Render("/discord")
-	lv, right := m.listView, DefaultStyles.Faint.Render("all sessions")
+func (m DiscordPageModel) Page() terminalui.Page {
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/discord")
+	lv, right := m.listView, chrome.DefaultStyles.Faint.Render("all sessions")
 	bot, open := m.bot(m.Open)
 	if open {
-		title += DefaultStyles.Muted.Render(" › " + bot.Name)
+		title += chrome.DefaultStyles.Muted.Render(" › " + bot.Name)
 		lv, right = m.inner, m.tabs()
 		lv.Empty = m.innerEmpty(bot)
 	} else {
@@ -29,17 +32,17 @@ func (m DiscordPageModel) View() string {
 	frame := lv.frame(title, right, m.footer(max(1, m.Width)))
 	switch {
 	case m.Form != nil:
-		frame.filter, frame.pane = "", nil
-		frame.list = func(width, height int) []string { return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height)) }
+		frame.Filter, frame.Detail = "", nil
+		frame.List = func(width, height int) []string { return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height)) }
 	case m.Person != nil:
-		frame.filter, frame.pane = "", nil
-		frame.list = func(width, height int) []string { return inset(m.Person.view(width - 1)) }
+		frame.Filter, frame.Detail = "", nil
+		frame.List = func(width, height int) []string { return inset(m.Person.view(width - 1)) }
 	case !m.Loaded || !m.Mounted || (!open && len(m.Bots) == 0):
-		frame.filter, frame.pane = "", nil
-		frame.list = func(width, _ int) []string { return m.guide(width) }
+		frame.Filter, frame.Detail = "", nil
+		frame.List = func(width, _ int) []string { return m.guide(width) }
 	case open:
-		list := frame.list
-		frame.list = func(width, height int) []string {
+		list := frame.List
+		frame.List = func(width, height int) []string {
 			head := m.statusRows(bot, width)
 			if height < len(head)+3 {
 				return list(width, height)
@@ -47,7 +50,7 @@ func (m DiscordPageModel) View() string {
 			return append(head, list(width, height-len(head))...)
 		}
 	}
-	return frame.view(m.Width, m.Height)
+	return frame
 }
 
 // tabs is the open bot's two lists, the shown one bright.
@@ -62,22 +65,22 @@ func (m DiscordPageModel) tabs() string {
 	}
 	names := []string{fmt.Sprintf("channels %d", channels), fmt.Sprintf("dms %d", 1+len(m.DMs.Allowed))}
 	if n := len(m.DMs.Requests); n > 0 {
-		names[1] += DefaultStyles.Warning.Render(fmt.Sprintf(" +%d", n))
+		names[1] += chrome.DefaultStyles.Warning.Render(fmt.Sprintf(" +%d", n))
 	}
 	for i := range names {
 		if discordTab(i) == m.Tab {
-			names[i] = DefaultStyles.Bold.Render(names[i])
+			names[i] = chrome.DefaultStyles.Bold.Render(names[i])
 		} else {
-			names[i] = DefaultStyles.Faint.Render(names[i])
+			names[i] = chrome.DefaultStyles.Faint.Render(names[i])
 		}
 	}
-	return names[0] + DefaultStyles.Decor.Render(" │ ") + names[1]
+	return names[0] + chrome.DefaultStyles.Decor.Render(" │ ") + names[1]
 }
 
 // guide stands in for the list while there is nothing to list: loading,
 // a failed load, the extension off, or no bots yet.
 func (m DiscordPageModel) guide(width int) []string {
-	faint := DefaultStyles.Faint.Render
+	faint := chrome.DefaultStyles.Faint.Render
 	switch {
 	case m.Loading && !m.Loaded:
 		return []string{faint("  loading discord bots…")}
@@ -85,20 +88,20 @@ func (m DiscordPageModel) guide(width int) []string {
 		return []string{faint("  discord bots did not load · ctrl+r retries")}
 	case m.Missing:
 		return slices.Concat(
-			guideText(width, DefaultStyles.Bold, "This daemon has no discord extension."),
-			guideText(width, DefaultStyles.Faint, "Update albedo, restart the daemon, and come back."),
+			guideText(width, chrome.DefaultStyles.Bold, "This daemon has no discord extension."),
+			guideText(width, chrome.DefaultStyles.Faint, "Update albedo, restart the daemon, and come back."),
 		)
 	case !m.Mounted:
 		return slices.Concat(
-			guideText(width, DefaultStyles.Bold, "Discord bots are off."),
+			guideText(width, chrome.DefaultStyles.Bold, "Discord bots are off."),
 			[]string{""},
 			guideText(width, lipgloss.NewStyle(), "Open /extensions, select discord and press enter to turn it on for every session."),
-			guideText(width, DefaultStyles.Faint, "Bots connect as soon as it is on; come back here to add one."),
+			guideText(width, chrome.DefaultStyles.Faint, "Bots connect as soon as it is on; come back here to add one."),
 		)
 	}
 	rows := slices.Concat(
-		guideText(width, DefaultStyles.Bold, "Give a session its own Discord bot"),
-		guideText(width, DefaultStyles.Faint, "It reads the channels you pick and DMs from people you allow, and replies as the session."),
+		guideText(width, chrome.DefaultStyles.Bold, "Give a session its own Discord bot"),
+		guideText(width, chrome.DefaultStyles.Faint, "It reads the channels you pick and DMs from people you allow, and replies as the session."),
 		[]string{""},
 	)
 	rows = append(rows, guideStep(width, "1", "Create the bot in Discord", "discord.com/developers/applications → New Application → Bot → Reset Token, and turn on Message Content Intent on the same page.")...)
@@ -131,19 +134,19 @@ func (m DiscordPageModel) innerEmpty(bot daemon.DiscordBot) string {
 // statusRows head the open bot's lists: its state, and its invite link.
 func (m DiscordPageModel) statusRows(bot daemon.DiscordBot, width int) []string {
 	lead, state := botState(bot)
-	invite := DefaultStyles.Faint.Render("invite  ") + bot.Invite + DefaultStyles.Faint.Render("  ctrl+l copies")
+	invite := chrome.DefaultStyles.Faint.Render("invite  ") + bot.Invite + chrome.DefaultStyles.Faint.Render("  ctrl+l copies")
 	if bot.Invite == "" {
-		invite = DefaultStyles.Faint.Render("invite  appears once the bot has connected")
+		invite = chrome.DefaultStyles.Faint.Render("invite  appears once the bot has connected")
 	}
 	rows := []string{"  " + lead + " " + state}
 	if bot.State == "failed" && bot.Detail != "" {
 		for _, l := range svWrap(bot.Detail, max(1, width-6), 2) {
-			rows = append(rows, "    "+DefaultStyles.Error.Render(l))
+			rows = append(rows, "    "+chrome.DefaultStyles.Error.Render(l))
 		}
 	}
 	rows = append(rows, "  "+invite, "")
 	for i, row := range rows {
-		rows[i] = svFit(row, width)
+		rows[i] = chrome.Fit(row, width)
 	}
 	return rows
 }
@@ -156,15 +159,15 @@ func botState(bot daemon.DiscordBot) (string, string) {
 	}
 	switch bot.State {
 	case "online":
-		return DefaultStyles.Success.Render("●"), "online" + as
+		return chrome.DefaultStyles.Success.Render("●"), "online" + as
 	case "connecting":
-		return DefaultStyles.Busy.Render("◌"), "connecting…"
+		return chrome.DefaultStyles.Busy.Render("◌"), "connecting…"
 	case "reconnecting":
-		return DefaultStyles.Warning.Render("◌"), "reconnecting" + cmp.Or(prefixed(" · ", bot.Detail), "…")
+		return chrome.DefaultStyles.Warning.Render("◌"), "reconnecting" + cmp.Or(prefixed(" · ", bot.Detail), "…")
 	case "failed":
-		return DefaultStyles.Error.Render("●"), "failed"
+		return chrome.DefaultStyles.Error.Render("●"), "failed"
 	}
-	return DefaultStyles.Faint.Render("○"), "off"
+	return chrome.DefaultStyles.Faint.Render("○"), "off"
 }
 
 func prefixed(prefix, text string) string {
@@ -181,72 +184,72 @@ func (m DiscordPageModel) footer(width int) string {
 		return m.formFooter(width, m.Form.footer(width))
 	case m.Person != nil:
 		return m.formFooter(width, m.Person.footer(width))
-	case m.confirm.asking():
-		return m.confirm.footer(width, m.Error)
+	case m.confirm.Asking():
+		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	return footerLine(width, m.hints(), status, urgent)
+	return chrome.FooterLine(width, m.hints(), status, urgent)
 }
 
 // status is the footer's state beside the keys.
 func (m DiscordPageModel) status() (string, bool) {
 	switch {
 	case m.Error != "":
-		return DefaultStyles.Error.Render(m.Error), true
+		return chrome.DefaultStyles.Error.Render(m.Error), true
 	case m.Saving:
-		return DefaultStyles.Busy.Render("saving…"), true
+		return chrome.DefaultStyles.Busy.Render("saving…"), true
 	case m.Loading:
-		return DefaultStyles.Faint.Render("loading…"), false
+		return chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Notice != "":
-		return DefaultStyles.Success.Render(m.Notice), true
+		return chrome.DefaultStyles.Success.Render(m.Notice), true
 	case m.SessionOff && m.Mounted:
-		return DefaultStyles.Warning.Render("discord is off for this session · /extensions"), false
+		return chrome.DefaultStyles.Warning.Render("discord is off for this session · /extensions"), false
 	}
 	return "", false
 }
 
 // hints are the keys of what is shown, the row's main action first.
-func (m DiscordPageModel) hints() []hint {
+func (m DiscordPageModel) hints() []chrome.Hint {
 	switch {
 	case !m.Loaded || !m.Mounted:
-		return []hint{{"ctrl+r", "retry"}, {"esc", "back"}}
+		return []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	case m.Open != "" && m.Tab == discordDMs:
 		row, selected := m.inner.highlighted()
 		kind, _ := dmRowKind(row.key)
-		var hints []hint
+		var hints []chrome.Hint
 		switch {
 		case selected && kind == "request":
-			hints = append(hints, hint{"enter", "allow"}, hint{"ctrl+x", "dismiss"})
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "allow"}, chrome.Hint{Key: "ctrl+x", Does: "dismiss"})
 		case selected && kind == "allowed":
-			hints = append(hints, hint{"ctrl+x", "remove"})
+			hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "remove"})
 		}
-		return append(hints, hint{"ctrl+o", "add person"}, hint{"tab", "channels"}, hint{"ctrl+l", "copy invite"}, hint{"ctrl+e", "edit bot"}, hint{"ctrl+r", "refresh"}, hint{"esc", "bots"})
+		return append(hints, chrome.Hint{Key: "ctrl+o", Does: "add person"}, chrome.Hint{Key: "tab", Does: "channels"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "bots"})
 	case m.Open != "":
-		var hints []hint
+		var hints []chrome.Hint
 		if _, selected := m.inner.highlighted(); selected {
-			hints = append(hints, hint{"space", "delivery"}, hint{"ctrl+t", "mentions only"})
+			hints = append(hints, chrome.Hint{Key: "space", Does: "delivery"}, chrome.Hint{Key: "ctrl+t", Does: "mentions only"})
 		}
-		return append(hints, hint{"tab", "dms"}, hint{"ctrl+l", "copy invite"}, hint{"ctrl+e", "edit bot"}, hint{"ctrl+r", "refresh"}, hint{"esc", "bots"})
+		return append(hints, chrome.Hint{Key: "tab", Does: "dms"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "bots"})
 	}
 	bot, selected := m.current()
-	var hints []hint
+	var hints []chrome.Hint
 	if selected {
-		hints = append(hints, hint{"enter", "channels & dms"}, hint{"ctrl+l", "copy invite"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "channels & dms"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"})
 	}
-	hints = append(hints, hint{"ctrl+o", "add bot"})
+	hints = append(hints, chrome.Hint{Key: "ctrl+o", Does: "add bot"})
 	if selected {
-		hints = append(hints, hint{"ctrl+t", "turn " + onOff(!bot.Enabled)}, hint{"ctrl+e", "edit"}, hint{"ctrl+x", "delete"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "turn " + onOff(!bot.Enabled)}, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+x", Does: "delete"})
 	}
-	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
+	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // formFooter is a form's keys, with a failure or the save in flight above them.
 func (m DiscordPageModel) formFooter(width int, line string) string {
 	switch {
 	case m.Error != "":
-		return footerLine(width, nil, DefaultStyles.Error.Render(m.Error), true) + "\n" + line
+		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Error.Render(m.Error), true) + "\n" + line
 	case m.Saving:
-		return footerLine(width, nil, DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
+		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
 	}
 	return line
 }
@@ -262,9 +265,9 @@ func (m DiscordPageModel) botEntry(bot daemon.DiscordBot) listEntry {
 	tag := ""
 	switch {
 	case bot.Requests > 0:
-		tag = DefaultStyles.Warning.Render(plural(bot.Requests, "DM request"))
+		tag = chrome.DefaultStyles.Warning.Render(plural(bot.Requests, "DM request"))
 	case bot.State == "failed":
-		tag = DefaultStyles.Error.Render("failed")
+		tag = chrome.DefaultStyles.Error.Render("failed")
 	}
 	section := sessionLabel(m.Sessions, bot.SessionID, m.SessionID)
 	return listEntry{
@@ -281,7 +284,7 @@ func (m DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string 
 	lines := paneTitle(bot.Name, state, width)
 	if bot.State == "failed" || bot.State == "reconnecting" {
 		for _, l := range svWrap(cmp.Or(bot.Detail, "no reason given"), width, 4) {
-			lines = append(lines, DefaultStyles.Error.Render(l))
+			lines = append(lines, chrome.DefaultStyles.Error.Render(l))
 		}
 		lines = append(lines, "")
 	}
@@ -336,7 +339,7 @@ func (m DiscordPageModel) channelEntry(g daemon.DiscordGuild, section, category 
 	desc := map[int]string{2: "voice chat", 5: "announcements", 15: "forum"}[c.Type]
 	tag := ""
 	if c.MentionsOnly && c.Delivery != "off" {
-		tag = DefaultStyles.Muted.Render("@mentions only")
+		tag = chrome.DefaultStyles.Muted.Render("@mentions only")
 	}
 	return listEntry{
 		key: c.ID, section: section, lead: deliveryBadge(c.Delivery), name: "#" + c.Name, desc: desc, tag: tag,
@@ -349,11 +352,11 @@ func (m DiscordPageModel) channelEntry(g daemon.DiscordGuild, section, category 
 func deliveryBadge(delivery string) string {
 	switch delivery {
 	case "turn":
-		return DefaultStyles.Success.Render("end of turn")
+		return chrome.DefaultStyles.Success.Render("end of turn")
 	case "tool":
-		return DefaultStyles.Prompt.Render("after tool")
+		return chrome.DefaultStyles.Prompt.Render("after tool")
 	}
-	return DefaultStyles.Faint.Render("off")
+	return chrome.DefaultStyles.Faint.Render("off")
 }
 
 // channelDetails explain what the channel's setting does.
@@ -383,21 +386,21 @@ func (m DiscordPageModel) dmEntries() []listEntry {
 	owner := m.DMs.Owner
 	rows := []listEntry{{
 		key: "owner:" + owner.UserID, section: "you", name: cmp.Or(owner.Name, "you"), desc: owner.UserID,
-		tag:    DefaultStyles.Faint.Render("always allowed"),
+		tag:    chrome.DefaultStyles.Faint.Render("always allowed"),
 		detail: func(width int) []string { return m.personDetails("owner", owner.UserID, width) },
 	}}
 	now := m.now()
 	for _, p := range m.DMs.Allowed {
 		rows = append(rows, listEntry{
 			key: "allowed:" + p.UserID, section: "allowed", name: cmp.Or(p.Name, p.UserID), desc: p.UserID,
-			tag:    DefaultStyles.Faint.Render("added " + ago(now, p.AddedAt)),
+			tag:    chrome.DefaultStyles.Faint.Render("added " + ago(now, p.AddedAt)),
 			detail: func(width int) []string { return m.personDetails("allowed", p.UserID, width) },
 		})
 	}
 	for _, r := range m.DMs.Requests {
 		rows = append(rows, listEntry{
 			key: "request:" + r.UserID, section: "wants to DM you", name: "@" + r.Username, desc: "“" + r.Preview + "”",
-			tag:    DefaultStyles.Warning.Render(plural(r.Count, "message") + " · " + ago(now, r.LastAt)),
+			tag:    chrome.DefaultStyles.Warning.Render(plural(r.Count, "message") + " · " + ago(now, r.LastAt)),
 			search: []string{r.UserID},
 			detail: func(width int) []string { return m.personDetails("request", r.UserID, width) },
 		})
@@ -432,7 +435,7 @@ func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
 	lines := paneTitle("@"+r.Username, "", width)
 	lines = append(lines, factRows("user id", r.UserID, width)...)
 	lines = append(lines, factRows("sent", plural(r.Count, "message")+" · last "+ago(now, r.LastAt), width)...)
-	lines = append(lines, "", DefaultStyles.Muted.Render("latest"))
+	lines = append(lines, "", chrome.DefaultStyles.Muted.Render("latest"))
 	for _, l := range svWrap(r.Preview, max(1, width-2), 6) {
 		lines = append(lines, "  "+l)
 	}

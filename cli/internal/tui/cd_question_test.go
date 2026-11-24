@@ -137,6 +137,14 @@ func TestCDQuestionWithPicksFitsAShortScreen(t *testing.T) {
 	if len(box) > 20 {
 		t.Fatalf("the box is %d rows on a 20-row screen:\n%s", len(box), text)
 	}
+	q.key(keyUp)
+	q.key(keyUp)
+	box = q.view(90, 16)
+	text = ansi.Strip(strings.Join(box, "\n"))
+	if len(box) > 16 || !strings.Contains(text, cdShotTarget) || !strings.Contains(text, "› ● opencode-zen") || !strings.Contains(text, "enter pick") {
+		t.Fatalf("the move destination, current profile and keys must fit in 16 rows:\n%s", text)
+	}
+
 }
 
 func TestCDQuestionWithoutAnAlternativeShowsWhyAndOffersOnlyNo(t *testing.T) {
@@ -199,7 +207,7 @@ func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
 
 // settleCD runs cmd and feeds what it returns back into app until nothing is
 // left but ticks, which it drops.
-func settleCD(t *testing.T, app *AppModel, cmd tea.Cmd) {
+func settleCD(t *testing.T, app *Workspace, cmd tea.Cmd) {
 	t.Helper()
 	queue := []tea.Cmd{cmd}
 	for len(queue) > 0 {
@@ -223,7 +231,7 @@ func settleCD(t *testing.T, app *AppModel, cmd tea.Cmd) {
 		case cdTickMsg, nil:
 			continue
 		}
-		_, more := app.Update(msg)
+		_, more := app.Client.Update(msg)
 		queue = append(queue, more)
 	}
 }
@@ -231,20 +239,20 @@ func settleCD(t *testing.T, app *AppModel, cmd tea.Cmd) {
 func TestCDYesMovesThenShowsAnUnreachableTargetInTheBanner(t *testing.T) {
 	fake := &moveDaemon{}
 	session := cdShotSession()
-	app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	app := NewWorkspace(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 	defer app.Chat.Close()
 	var opened []string
 	app.openAttachment = func(_ context.Context, host, home string) (*attach.Attachment, error) {
 		opened = append(opened, host+" "+home)
 		return nil, errors.New("connection refused")
 	}
-	app.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	_, cmd := app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
+	app.Client.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	_, cmd := app.Client.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
 	settleCD(t, app, cmd)
 	if app.cd == nil || !app.cd.yes {
 		t.Fatal("the question did not open on yes for an available target")
 	}
-	_, cmd = app.Update(keyEnter)
+	_, cmd = app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
 	if len(fake.moves) != 1 || fake.moves[0].Target != cdShotTarget || fake.moves[0].TransferID == "" || fake.moves[0].Profiles != nil {
 		t.Fatalf("moves = %v", fake.moves)
@@ -268,18 +276,18 @@ func TestCDYesSendsTheProfilesPicked(t *testing.T) {
 		`{"session_id":"a","name":"fleet rollout","ok":false,"profile":"claude","model":"claude-opus-5-5","reason":"vassago has no claude profile: sign in there first","alternatives":["bedrock","vertex"]},` +
 		`{"session_id":"b","name":"scout","ok":true,"profile":"codex","model":"gpt-5.6-luna","reason":null,"alternatives":[]}]}`}
 	session := cdShotSession()
-	app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	app := NewWorkspace(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 	defer app.Chat.Close()
 	app.openAttachment = func(context.Context, string, string) (*attach.Attachment, error) {
 		return nil, errors.New("connection refused")
 	}
-	app.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	_, cmd := app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
+	app.Client.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	_, cmd := app.Client.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
 	settleCD(t, app, cmd)
 	for _, key := range []tea.KeyPressMsg{keyDown, keyDown, keyEnter, keyUp, keyUp} {
-		app.Update(key)
+		app.Client.Update(key)
 	}
-	_, cmd = app.Update(keyEnter)
+	_, cmd = app.Client.Update(keyEnter)
 	settleCD(t, app, cmd)
 	if len(fake.moves) != 1 || len(fake.moves[0].Profiles) != 1 || fake.moves[0].Profiles["a"] != "vertex" {
 		t.Fatalf("moves = %+v", fake.moves)
@@ -291,16 +299,16 @@ func TestCDYesSendsTheProfilesPicked(t *testing.T) {
 // the target's words, which name what it lacks, beneath.
 func TestCDAnOlderTargetSaysToUpdateItAndKeepsItsWords(t *testing.T) {
 	const lacks = "core/sessions here lacks pending_switch_caller, pending_switch_model"
-	boxed := func(app *AppModel) string {
+	boxed := func(app *Workspace) string {
 		box := strings.ReplaceAll(ansi.Strip(strings.Join(app.cd.view(120, 40), "\n")), "│", "")
 		return strings.Join(strings.Fields(box), " ")
 	}
-	open := func(fake *moveDaemon) *AppModel {
+	open := func(fake *moveDaemon) *Workspace {
 		session := cdShotSession()
-		app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+		app := NewWorkspace(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 		t.Cleanup(app.Chat.Close)
-		app.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-		_, cmd := app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
+		app.Client.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+		_, cmd := app.Client.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
 		settleCD(t, app, cmd)
 		return app
 	}
@@ -321,7 +329,7 @@ func TestCDAnOlderTargetSaysToUpdateItAndKeepsItsWords(t *testing.T) {
 
 	fake := &moveDaemon{polled: `{"id":"x","session_id":"a","target":"` + cdShotTarget + `","state":"failed","progress":{"bytes_done":0,"bytes_total":0},"error":{"code":"transfer_target_older","detail":"` + lacks + `"},"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`}
 	during := open(fake)
-	_, cmd := during.Update(keyEnter)
+	_, cmd := during.Client.Update(keyEnter)
 	settleCD(t, during, cmd)
 	if during.cd == nil || during.cd.phase != cdFailed {
 		t.Fatal("a move refused at staging must fail in the box")
@@ -361,12 +369,12 @@ func TestCDAMissingExtensionDoesNotAlwaysMeanUpdate(t *testing.T) {
 func TestCDNoMovesOnlyTheKernel(t *testing.T) {
 	fake := &moveDaemon{}
 	session := cdShotSession()
-	app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	app := NewWorkspace(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 	defer app.Chat.Close()
 	app.cd = newCDQuestion("a", cdShotTarget, nil)
 	app.cd.checked(daemon.TransferPreflight{Available: true}, nil)
-	app.Update(keyDown)
-	_, cmd := app.Update(keyEnter)
+	app.Client.Update(keyDown)
+	_, cmd := app.Client.Update(keyEnter)
 	if app.cd != nil || cmd == nil {
 		t.Fatal("no must close the box and move the session's folder")
 	}
@@ -381,16 +389,16 @@ func TestCDNoMovesOnlyTheKernel(t *testing.T) {
 func TestQuittingTheAttachedViewReturnsToTheSessionList(t *testing.T) {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	session := cdShotSession()
-	app := NewAppModel(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
-	child := NewAppModel(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	app := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+	child := NewWorkspace(conn, Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
 	child.nested = true
 	app.attachedTo = &attachedApp{app: child, attachment: &attach.Attachment{}}
-	_, cmd := app.Update(ChatQuitMsg{})
+	_, cmd := app.Client.Update(ChatQuitMsg{})
 	msg := cmd()
 	if _, ok := msg.(detachMsg); !ok {
 		t.Fatalf("the attached view quit the program: %T", msg)
 	}
-	app.Update(msg)
+	app.Client.Update(msg)
 	if app.attachedTo != nil || app.State != AppStateSessionPicker {
 		t.Fatal("detaching must return to this daemon's session list")
 	}

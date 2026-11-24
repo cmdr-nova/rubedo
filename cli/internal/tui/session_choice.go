@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -13,8 +15,8 @@ import (
 // the one the screen was opened from, and the one chosen, which starts there.
 // The form's field text filters the offer.
 type sessionChoice struct {
-	Sessions        []daemon.Session
 	Current, Chosen string
+	Sessions        []daemon.Session
 }
 
 // matches are the sessions query leaves, in order.
@@ -22,7 +24,7 @@ func (c sessionChoice) matches(query string) []daemon.Session {
 	query = strings.ToLower(strings.TrimSpace(query))
 	var out []daemon.Session
 	for _, s := range c.Sessions {
-		if query == "" || strings.Contains(strings.ToLower(sessionTitle(s)+" "+homePath(s.Workspace)+" "+s.ID), query) {
+		if query == "" || strings.Contains(strings.ToLower(sessionTitle(s)+" "+chrome.HomePath(s.Workspace)+" "+s.ID), query) {
 			out = append(out, s)
 		}
 	}
@@ -68,7 +70,7 @@ func (c sessionChoice) label() string { return sessionLabel(c.Sessions, c.Chosen
 func (c sessionChoice) rows(query, indent string, width int) []string {
 	matches := c.matches(query)
 	if len(matches) == 0 {
-		return []string{indent + DefaultStyles.Faint.Render("No sessions match. Try another search.")}
+		return []string{indent + chrome.DefaultStyles.Faint.Render("No sessions match. Try another search.")}
 	}
 	chosen := max(0, c.chosenIndex(matches))
 	start := max(0, min(chosen-sessionChoices/2, len(matches)-sessionChoices))
@@ -78,9 +80,9 @@ func (c sessionChoice) rows(query, indent string, width int) []string {
 	for i := start; i < end; i++ {
 		label := sessionLabel(c.Sessions, matches[i].ID, c.Current)
 		if i == chosen {
-			rows = append(rows, indent+selectedLine(ansi.Truncate(selectBar()+" "+label, w, "…"), w))
+			rows = append(rows, indent+chrome.SelectedLine(ansi.Truncate(chrome.SelectBar()+" "+label, w, "…"), w))
 		} else {
-			rows = append(rows, indent+DefaultStyles.Faint.Render(ansi.Truncate("  "+label, w, "…")))
+			rows = append(rows, indent+chrome.DefaultStyles.Faint.Render(ansi.Truncate("  "+label, w, "…")))
 		}
 	}
 	var hidden []string
@@ -91,7 +93,7 @@ func (c sessionChoice) rows(query, indent string, width int) []string {
 		hidden = append(hidden, fmt.Sprintf("%d below", len(matches)-end))
 	}
 	if len(hidden) > 0 {
-		rows = append(rows, indent+DefaultStyles.Faint.Render("  "+strings.Join(append(hidden, "type to filter"), " · ")))
+		rows = append(rows, indent+chrome.DefaultStyles.Faint.Render("  "+strings.Join(append(hidden, "type to filter"), " · ")))
 	}
 	return rows
 }

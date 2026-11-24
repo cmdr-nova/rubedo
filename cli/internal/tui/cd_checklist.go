@@ -8,6 +8,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -52,7 +54,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 	}
 	inner := outer - 6
 	host := q.host()
-	face := DefaultStyles.Agent.Render(connectingFace(host, q.frame))
+	face := chrome.DefaultStyles.Agent.Render(connectingFace(host, q.frame))
 	var head, tail []string
 	wrap := func(rows *[]string, style func(...string) string, text string) {
 		for line := range strings.SplitSeq(ansi.Wrap(text, inner, " "), "\n") {
@@ -61,17 +63,17 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 	}
 	head = append(head, "")
 	if _, path := daemon.SplitLocation(q.target); path != "" {
-		wrap(&head, DefaultStyles.Muted.Render, q.target)
+		wrap(&head, chrome.DefaultStyles.Muted.Render, q.target)
 	}
-	var keys []hint
+	var keys []chrome.Hint
 	var bindings, compact [][]string
 	switch q.phase {
 	case cdMoving:
-		head = append(head, DefaultStyles.Muted.Render("reading the move to "+host)+" "+face)
-		keys = []hint{{"esc", "hide"}}
+		head = append(head, chrome.DefaultStyles.Muted.Render("reading the move to "+host)+" "+face)
+		keys = []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdFailed:
-		wrap(&head, DefaultStyles.Error.Render, q.failure)
-		keys = []hint{{"esc", "close"}, {"enter", "retry"}}
+		wrap(&head, chrome.DefaultStyles.Error.Render, q.failure)
+		keys = []chrome.Hint{{Key: "esc", Does: "close"}, {Key: "enter", Does: "retry"}}
 	default:
 		intro := "Live on " + host + " now; this copy still runs until the move finishes."
 		if len(q.move.Bindings) == 0 {
@@ -89,7 +91,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 			tail = append(tail, "")
 		}
 		if failure := q.finishFailure(); failure != "" {
-			wrap(&tail, DefaultStyles.Error.Render, failure)
+			wrap(&tail, chrome.DefaultStyles.Error.Render, failure)
 			tail = append(tail, "")
 		}
 		tail, keys = q.checklistChoices(tail, face)
@@ -101,7 +103,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 	if len(slices.Concat(bindings...)) > room {
 		bindings = compact
 	}
-	return cdFrame("/cd", append(append(head, fitBindings(bindings, room)...), tail...), outer)
+	return fitCDFrame(head, append(fitBindings(bindings, room), tail...), outer, height)
 }
 
 // listedBindings are the move's bindings in the order the checklist lists
@@ -133,12 +135,12 @@ func (q *cdQuestion) finishFailure() string { return cmp.Or(q.failure, q.move.Er
 
 // checklistChoices adds the two lines, or what replaced them, to rows and
 // returns them with the keys under the box.
-func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []hint) {
+func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []chrome.Hint) {
 	switch q.phase {
 	case cdFinishing:
-		return append(rows, DefaultStyles.Muted.Render("disarming and finishing")+" "+face), []hint{{"esc", "hide"}}
+		return append(rows, chrome.DefaultStyles.Muted.Render("disarming and finishing")+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdAttaching:
-		return append(rows, DefaultStyles.Success.Render("moved")+DefaultStyles.Muted.Render(" · opening it on "+q.host())+" "+face), []hint{{"esc", "hide"}}
+		return append(rows, chrome.DefaultStyles.Success.Render("moved")+chrome.DefaultStyles.Muted.Render(" · opening it on "+q.host())+" "+face), []chrome.Hint{{Key: "esc", Does: "hide"}}
 	}
 	finish, verb := "disarm all and finish the move", "finish"
 	switch {
@@ -149,28 +151,28 @@ func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []h
 	}
 	line := func(selected bool, label string) string {
 		if selected {
-			return DefaultStyles.Prompt.Render("› " + label)
+			return chrome.DefaultStyles.Prompt.Render("› " + label)
 		}
-		return DefaultStyles.Muted.Render("  " + label)
+		return chrome.DefaultStyles.Muted.Render("  " + label)
 	}
 	rows = append(rows, line(!q.later, finish), line(q.later, "later"))
 	if q.later {
 		verb = "later"
 	}
-	return rows, []hint{{"esc", "later"}, {"enter", verb}}
+	return rows, []chrome.Hint{{Key: "esc", Does: "later"}, {Key: "enter", Does: verb}}
 }
 
 // bindingRows is one binding as the checklist lists it: its kind and label,
 // what it does, a webhook's old and new address, and once a finish was
 // tried, whether it was disarmed. compact leaves only the kind and label.
 func (q *cdQuestion) bindingRows(b daemon.MoveBinding, inner int, compact bool) []string {
-	mark := DefaultStyles.Faint.Render("· ")
+	mark := chrome.DefaultStyles.Faint.Render("· ")
 	if q.tried() {
 		switch b.Status {
 		case "disarmed":
-			mark = DefaultStyles.Success.Render("✓ ")
+			mark = chrome.DefaultStyles.Success.Render("✓ ")
 		case "failed":
-			mark = DefaultStyles.Error.Render("✗ ")
+			mark = chrome.DefaultStyles.Error.Render("✗ ")
 		}
 	}
 	const indent = 12 // the mark, the kind and a gap
@@ -185,25 +187,25 @@ func (q *cdQuestion) bindingRows(b daemon.MoveBinding, inner int, compact bool) 
 			rows = append(rows, lead+style(line))
 		}
 	}
-	hang(mark+DefaultStyles.Muted.Render(fmt.Sprintf("%-10s", b.Kind)), unstyled, b.Label)
+	hang(mark+chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%-10s", b.Kind)), unstyled, b.Label)
 	if compact {
 		return rows
 	}
 	if b.Detail != "" && b.Detail != b.Label {
-		hang(pad, DefaultStyles.Faint.Render, b.Detail)
+		hang(pad, chrome.DefaultStyles.Faint.Render, b.Detail)
 	}
 	switch {
 	case b.NewURL != "":
-		hang(pad, DefaultStyles.Faint.Render, "re-point its sender")
+		hang(pad, chrome.DefaultStyles.Faint.Render, "re-point its sender")
 		if b.OldURL != "" {
-			hang(pad, DefaultStyles.Faint.Render, "from "+b.OldURL)
+			hang(pad, chrome.DefaultStyles.Faint.Render, "from "+b.OldURL)
 		}
 		hang(pad, unstyled, "to   "+b.NewURL)
 	case b.OldURL != "":
-		hang(pad, DefaultStyles.Faint.Render, "senders post to "+b.OldURL)
+		hang(pad, chrome.DefaultStyles.Faint.Render, "senders post to "+b.OldURL)
 	}
 	if b.Status == "failed" && b.Error != "" {
-		hang(pad, DefaultStyles.Error.Render, b.Error)
+		hang(pad, chrome.DefaultStyles.Error.Render, b.Error)
 	}
 	return rows
 }
@@ -222,7 +224,7 @@ func fitBindings(bindings [][]string, room int) []string {
 			need++ // the line saying how many more
 		}
 		if len(rows)+need > room {
-			return append(rows, DefaultStyles.Faint.Render(fmt.Sprintf("  … and %d more", len(bindings)-i)))
+			return append(rows, chrome.DefaultStyles.Faint.Render(fmt.Sprintf("  … and %d more", len(bindings)-i)))
 		}
 		rows = append(rows, b...)
 	}

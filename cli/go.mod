@@ -1,8 +1,9 @@
 module albedo/cli
 
-go 1.26.8
+go 1.27.3
 
 require (
+	bloomfx.dev/bloom v0.0.0-alpha.14
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.1.2
 	charm.land/glamour/v2 v2.0.1

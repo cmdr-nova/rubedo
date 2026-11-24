@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -22,15 +24,15 @@ type mcpSignIn struct {
 }
 
 type mcpSignInStartedMsg struct {
-	Server  string
-	Started daemon.StartedSignIn
 	Err     error
+	Started daemon.StartedSignIn
+	Server  string
 }
 
 type mcpSignInPolledMsg struct {
+	Err    error
 	ID     string
 	Status daemon.SignInStatus
-	Err    error
 }
 
 // signInPollEvery is how often the page asks whether the browser finished.
@@ -172,17 +174,17 @@ func (m CapabilityPageModel) signInRows(item capabilityItem, width int) []string
 }
 
 // signInHints are the sign-in keys the highlighted server answers.
-func (m CapabilityPageModel) signInHints(item capabilityItem) []hint {
+func (m CapabilityPageModel) signInHints(item capabilityItem) []chrome.Hint {
 	switch {
 	case m.SignIn != nil:
-		return []hint{{"esc", "cancel sign-in"}}
+		return []chrome.Hint{{Key: "esc", Does: "cancel sign-in"}}
 	case !canSignIn(item):
 		return nil
 	case item.Secrets.Auth.State == "signed_in" && item.Secrets.Auth.StepUp == "":
-		return []hint{{"ctrl+l", "sign in again"}, {"ctrl+u", "sign out"}}
+		return []chrome.Hint{{Key: "ctrl+l", Does: "sign in again"}, {Key: "ctrl+u", Does: "sign out"}}
 	case item.Secrets.Auth.State == "signed_in":
-		return []hint{{"ctrl+l", "grant access"}, {"ctrl+u", "sign out"}}
+		return []chrome.Hint{{Key: "ctrl+l", Does: "grant access"}, {Key: "ctrl+u", Does: "sign out"}}
 	default:
-		return []hint{{"ctrl+l", "sign in"}}
+		return []chrome.Hint{{Key: "ctrl+l", Does: "sign in"}}
 	}
 }

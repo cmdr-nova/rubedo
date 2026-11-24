@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
@@ -32,33 +34,33 @@ type ModelPickerSelectMsg struct {
 // they save as soon as you make them rather than with a switch. Zero
 // CompactAt clears the window.
 type ModelPickerCapsMsg struct {
-	Generation int
 	Caps       daemon.ModelCapsRequest
+	Generation int
 }
 
 // modelCapsSavedMsg answers a ModelPickerCapsMsg with the models settings'
 // new ETag.
 type modelCapsSavedMsg struct {
-	Generation int
-	ETag       string
 	Err        error
+	ETag       string
+	Generation int
 }
 
 type ModelPickerCancelMsg struct{}
 
 type modelCatalogLoadedMsg struct {
-	Generation int
 	Err        error
 	Profile    string
 	Models     []daemon.Model
+	Generation int
 }
 
 // profileCatalog is one profile's models: the ones the session and the
 // profile already use, then whatever the daemon lists.
 type profileCatalog struct {
-	settings config.Settings
 	name     string
 	models   []daemon.Model
+	settings config.Settings
 	loading  bool
 	failed   bool
 }
@@ -81,28 +83,27 @@ func (r modelRow) key() string {
 }
 
 type ModelPickerModel struct {
-	confirm          confirm
-	defaultSelection *ModelPickerSelectMsg
-	Generation       int
 	readCtx          context.Context
+	defaultSelection *ModelPickerSelectMsg
 	cancelReads      context.CancelFunc
 	Conn             *daemon.Connection
 	efforts          map[string]string
 	// saving is the cap change waiting on the daemon; keys wait with it.
 	saving *daemon.ModelCapsRequest
-	// edit is the window field in the details pane, live while editing.
-	edit    textinput.Model
-	editing bool
 	// The session's selection when the picker opened.
 	Profile, Model, Effort string
 	SessionID, CyberAccess string
 	Error                  string
+	confirm                chrome.Confirm
 	rows                   []modelRow
-
-	catalogs      []profileCatalog
+	catalogs               []profileCatalog
+	// edit is the window field in the details pane, live while editing.
+	edit          textinput.Model
 	search        textinput.Model
+	Generation    int
 	Width, Height int
 	cursor        int
+	editing       bool
 	Saving        bool
 	// browsing is set once you move through the list, so arrows change the
 	// effort even while a search is typed.
@@ -467,7 +468,7 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		saved := *m.saving
 		m.saving = nil
 		if msg.Err != nil {
-			m.Error = operationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
+			m.Error = chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
 			return m, nil
 		}
 		m.applyCaps(saved)
@@ -480,14 +481,14 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		if m.editing {
 			return m.updateEdit(msg)
 		}
-		if m.confirm.asking() {
-			if m.confirm.key(msg) {
+		if m.confirm.Asking() {
+			if m.confirm.Key(msg) {
 				choice := *m.defaultSelection
-				m.confirm.dismiss()
+				m.confirm.Dismiss()
 				m.defaultSelection = nil
 				return m, func() tea.Msg { return choice }
 			}
-			if !m.confirm.asking() {
+			if !m.confirm.Asking() {
 				m.defaultSelection = nil
 			}
 			return m, nil
@@ -518,7 +519,7 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 			}
 			choice := ModelPickerSelectMsg{Model: r.model.ID, Provider: r.profile, Effort: m.effort(r), CyberAccess: r.cyberAccess, MakeDefault: true}
 			m.defaultSelection = &choice
-			m.confirm.ask("profile-default", r.profile, "save", "Apply here and save "+r.model.ID+" / "+effortChoiceLabel(choice.Effort)+" as defaults for profile "+r.profile+"? Reasoning changes also affect sessions following this profile.")
+			m.confirm.Ask("profile-default", r.profile, "save", "Apply here and save "+r.model.ID+" / "+effortChoiceLabel(choice.Effort)+" as defaults for profile "+r.profile+"? Reasoning changes also affect sessions following this profile.")
 			return m, nil
 		case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 			m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])

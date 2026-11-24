@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -333,9 +335,9 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 		head = append(head, line)
 	}
 	if status != "" && (m.btw.exchange == nil || m.btw.exchange.Status != "answered") {
-		style := DefaultStyles.Faint.Render
+		style := chrome.DefaultStyles.Faint.Render
 		if m.btw.exchange != nil && m.btw.exchange.Status == "failed" {
-			style = DefaultStyles.Error.Render
+			style = chrome.DefaultStyles.Error.Render
 		}
 		for line := range strings.SplitSeq(ansi.Wrap(status, inner, " "), "\n") {
 			head = append(head, style(line))
@@ -343,7 +345,7 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 	}
 	if m.btw.continueErr != "" {
 		for line := range strings.SplitSeq(ansi.Wrap(m.btw.continueErr, inner, " "), "\n") {
-			head = append(head, DefaultStyles.Error.Render(line))
+			head = append(head, chrome.DefaultStyles.Error.Render(line))
 		}
 	}
 
@@ -359,7 +361,7 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 		body = append(body, answer[m.btw.scroll:min(len(answer), m.btw.scroll+visible)]...)
 	}
 	body = append(body, "")
-	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hint)))+DefaultStyles.Faint.Render(hint))
+	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hint)))+chrome.DefaultStyles.Faint.Render(hint))
 	return cdFrame("/btw", body, outer)
 }
 

@@ -1,19 +1,31 @@
 # Terminal client
 
-The Go terminal client lives in
-[`cli/internal/tui`](../cli/internal/tui/app.go). It uses Bubble Tea models and
-the daemon client. The dispatcher launches the sibling `albedo-tui` for the
-default interface and the `new`, `resume`, and `login` commands. The
-[web client](web.md) is another client of the daemon.
+The Go terminal client uses Bubble Tea, Bloom, Lip Gloss and the daemon client.
+The dispatcher launches the sibling `albedo-tui` for the default interface and
+the `new`, `resume`, and `login` commands. The [web client](web.md) is another
+client of the daemon.
 
 ## Application and screens
 
-[`AppModel`](../cli/internal/tui/app.go) owns navigation between chat, session
-selection, and other screens. `Update` routes messages to the relevant model and
-handles transitions such as opening the model picker, [webhooks](webhooks.md),
-and [Discord](discord.md) pages. [`listFrame`](../cli/internal/tui/frame.go)
-renders shared list-screen framing. [`pageStatus`](../cli/internal/tui/page.go)
-tracks loading and request generations for pages.
+The [client](../cli/internal/terminalclient/client.go) runs the Bubble Tea event
+loop. Each route registers a renderer, input handler and resize handler
+together. The [workspace](../cli/internal/tui/app.go) binds those routes to
+daemon operations, including remote attachment and sign-in. The outer client
+owns focus, mouse mode, window titles and the navigation animation.
+
+[Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
+filter, list, detail and footer using Bloom flex tracks. The
+[list index](../cli/internal/terminalui/list.go) maps selections to visible
+lines and keeps section headings with their rows. Session notices wrap above the
+list, leaving room for the selection and action keys. Chat composes its viewport
+and input with the
+[conversation renderer](../cli/internal/terminalui/conversation.go), preserving
+terminal image sequences and transcript selection coordinates. The
+[agents screen](../cli/internal/tui/agents/view.go) owns its tree, draft, and
+outstanding sends. It draws the graph into a
+[viewport-sized buffer](../cli/internal/tui/agents/canvas.go). Screens share
+[palette and controls](../cli/internal/tui/chrome/theme.go) and the
+[picker search matcher](../cli/internal/pickersearch/search.go).
 
 Follow [Add or change a terminal screen](tui-contributing.md) for shared
 components, keyboard conventions, confirmation behavior, and stale-request
@@ -26,7 +38,13 @@ subscription and status requests. The subscription delivers daemon events as
 Bubble Tea messages. Cancellation and stream termination are handled in the
 subscription code. Chat transcript state and rendering live in
 [`transcript_state.go`](../cli/internal/tui/transcript_state.go) and
-[`transcript.go`](../cli/internal/tui/transcript.go).
+[`transcript.go`](../cli/internal/tui/transcript.go). The active turn shows
+elapsed time beside its animated face. A completed reply ends with its outcome
+face, duration, and a clickable ⧉ that copies the original Markdown. When an
+idle session resumes, the client restores that row from recorded history,
+including the outcome of a stopped response. Loading
+[older history](../cli/internal/tui/chat_history.go) joins a reply across page
+boundaries so its duration and copy action cover the whole reply.
 
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Shell
@@ -130,8 +148,9 @@ arrives.
 `/cd` to another host's folder opens the
 [question box](../cli/internal/tui/cd_question.go). It asks the daemon's
 preflight, and [`cd_move.go`](../cli/internal/tui/cd_move.go) starts and follows
-the move when the user chooses yes. An unavailable preflight shows its reason
-under yes and offers only no.
+the move when the user chooses yes. In a short terminal the question and
+destination stay above the scrolling profile choices. An unavailable preflight
+shows its reason under yes and offers only no.
 
 A target that can't take this daemon's data refuses in the preflight or when a
 move reaches staging. `cdRefusal` reads three codes for a person:

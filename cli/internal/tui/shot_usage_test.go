@@ -7,6 +7,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -113,21 +115,21 @@ func init() {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	// The rows are today's models, then the days newest first: two models, then
 	// today, the 24th, the busy 23rd, and so on back to the idle 20th.
-	registerShots("usage",
-		shotState{"list", usageShot()},
-		shotState{"a-model", usageShot(down)},
-		shotState{"a-day", usageShot(down, down)},
-		shotState{"a-busy-day", usageShot(down, down, down, down)},
-		shotState{"an-idle-day", usageShot(down, down, down, down, down, down, down)},
-		shotState{"filtering", usageShot(shotTyped("mini")...)},
-		shotState{"no-match", usageShot(shotTyped("zzz")...)},
-		shotState{"refreshing", usageShot(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
-		shotState{"loading", func(width, height int) string {
+	tuishots.Register("usage",
+		tuishots.State{Name: "list", View: usageShot()},
+		tuishots.State{Name: "a-model", View: usageShot(down)},
+		tuishots.State{Name: "a-day", View: usageShot(down, down)},
+		tuishots.State{Name: "a-busy-day", View: usageShot(down, down, down, down)},
+		tuishots.State{Name: "an-idle-day", View: usageShot(down, down, down, down, down, down, down)},
+		tuishots.State{Name: "filtering", View: usageShot(shotTyped("mini")...)},
+		tuishots.State{Name: "no-match", View: usageShot(shotTyped("zzz")...)},
+		tuishots.State{Name: "refreshing", View: usageShot(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewUsageModel(nil)
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"first-day", func(width, height int) string {
+		tuishots.State{Name: "first-day", View: func(width, height int) string {
 			m := NewUsageModel(nil)
 			m.SetSize(width, height)
 			one := daemon.UsageSummary{GeneratedAt: usageNow, Days: usageToday().Days}
@@ -136,7 +138,7 @@ func init() {
 		}},
 		// A window with more than the busiest hundred models: the list is cut,
 		// and says so rather than looking whole.
-		shotState{"cut-lines", func(width, height int) string {
+		tuishots.State{Name: "cut-lines", View: func(width, height int) string {
 			m := usageModel(width, height)
 			today := usageToday()
 			today.LinesTruncated = true
@@ -145,12 +147,12 @@ func init() {
 		}},
 		// A week a heavy account reaches: billions in one model, a cache-heavy
 		// day, and names that do not fit their columns.
-		shotState{"long-names", usageShotFrom(usageHeavy)},
+		tuishots.State{Name: "long-names", View: usageShotFrom(usageHeavy)},
 		// The accounts the ledger really records: uuids under one profile, an
 		// account named after its profile, and one with no account at all.
-		shotState{"uuid-accounts", usageShotFrom(usagePools)},
+		tuishots.State{Name: "uuid-accounts", View: usageShotFrom(usagePools)},
 		// A refresh that failed with the last good read still on screen.
-		shotState{"failed-refresh", func(width, height int) string {
+		tuishots.State{Name: "failed-refresh", View: func(width, height int) string {
 			m := usageModel(width, height)
 			m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: usageError{&url.Error{
 				Op:  "Get",
@@ -159,13 +161,13 @@ func init() {
 			}}})
 			return m.View()
 		}},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			m := NewUsageModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(usageLoadedMsg{Gen: m.Generation})
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewUsageModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(usageLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

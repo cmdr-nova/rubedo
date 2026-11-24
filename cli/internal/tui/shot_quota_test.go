@@ -8,6 +8,8 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -122,37 +124,37 @@ func quotaReadings(readings []daemon.QuotaObservation) func(width, height int) Q
 func init() {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	single := quotaReadings(quotaSingleFixture("dawn-chatgpt"))
-	registerShots("quota",
-		shotState{"list", quotaShot(quotaWithTrails)},
-		shotState{"warm", quotaShot(quotaWithTrails, down, down, down, down)},
-		shotState{"hot", quotaShot(quotaWithTrails, down, down, down, down, down)},
-		shotState{"stale", quotaShot(quotaWithTrails, down, down, down)},
-		shotState{"failed", quotaShot(quotaWithTrails, down, down)},
-		shotState{"history-loading", quotaShot(quotaModel)},
-		shotState{"filtering", quotaShot(quotaWithTrails, shotTyped("hyper")...)},
-		shotState{"no-match", quotaShot(quotaWithTrails, shotTyped("zzz")...)},
-		shotState{"history-failed", func(width, height int) string {
+	tuishots.Register("quota",
+		tuishots.State{Name: "list", View: quotaShot(quotaWithTrails)},
+		tuishots.State{Name: "warm", View: quotaShot(quotaWithTrails, down, down, down, down)},
+		tuishots.State{Name: "hot", View: quotaShot(quotaWithTrails, down, down, down, down, down)},
+		tuishots.State{Name: "stale", View: quotaShot(quotaWithTrails, down, down, down)},
+		tuishots.State{Name: "failed", View: quotaShot(quotaWithTrails, down, down)},
+		tuishots.State{Name: "history-loading", View: quotaShot(quotaModel)},
+		tuishots.State{Name: "filtering", View: quotaShot(quotaWithTrails, shotTyped("hyper")...)},
+		tuishots.State{Name: "no-match", View: quotaShot(quotaWithTrails, shotTyped("zzz")...)},
+		tuishots.State{Name: "history-failed", View: func(width, height int) string {
 			m := quotaModel(width, height)
 			r, _ := m.current()
 			m, _ = m.Update(quotaHistoryMsg{Gen: m.Generation, Key: quotaKey(r), Err: errors.New("daemon connection unavailable")})
 			return m.View()
 		}},
-		shotState{"refreshing", quotaShot(quotaWithTrails, down, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
-		shotState{"single-group", quotaShot(single)},
-		shotState{"limit-spent", quotaShot(single, down)},
-		shotState{"long-account", quotaShot(quotaReadings(quotaSingleFixture("dawn.mayer+albedo-quota@research-team.workspace.example.com")))},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "refreshing", View: quotaShot(quotaWithTrails, down, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})},
+		tuishots.State{Name: "single-group", View: quotaShot(single)},
+		tuishots.State{Name: "limit-spent", View: quotaShot(single, down)},
+		tuishots.State{Name: "long-account", View: quotaShot(quotaReadings(quotaSingleFixture("dawn.mayer+albedo-quota@research-team.workspace.example.com")))},
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewQuotaModel(nil)
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			m := NewQuotaModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(quotaLoadedMsg{Gen: m.Generation, At: quotaNow})
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewQuotaModel(nil)
 			m.SetSize(width, height)
 			m, _ = m.Update(quotaLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

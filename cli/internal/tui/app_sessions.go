@@ -8,10 +8,12 @@ import (
 	"slices"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
+func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case sessionFactsMsg:
 		if msg.Gen != m.SessionFactsGen {
@@ -49,7 +51,7 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 
 	case sessionDeletedMsg:
 		if msg.Err != nil {
-			m.AddError(operationError(msg.Err, "Could not delete the session: ", "Session may have been deleted; refresh the session list before trying again."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not delete the session: ", "Session may have been deleted; refresh the session list before trying again."))
 			return nil, true
 		}
 		m.ClearNotices()
@@ -73,16 +75,16 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			return m.loadSessionsCmd(m.SessionGen, msg.Result.Message), true
 		}
 		return nil, true
-	case SessionRenameMsg:
+	case chrome.SessionRenameMsg:
 		m.SessionGen++
 		return m.renameSessionCmd(msg), true
-	case sessionRenamedMsg:
+	case chrome.SessionRenamedMsg:
 		var cmd tea.Cmd
 		if m.State == AppStateAgents {
 			m.Agents, cmd = m.Agents.Update(msg)
 		}
 		if msg.Err != nil {
-			m.SessionPicker.notice = operationError(msg.Err, "Could not rename the session: ", "Session may have been renamed; refresh the session list before trying again.")
+			m.SessionPicker.notice = chrome.OperationError(msg.Err, "Could not rename the session: ", "Session may have been renamed; refresh the session list before trying again.")
 			return tea.Batch(cmd, m.refusedConfigurationCmd(msg.Err)), true
 		}
 		if current, ok := m.session(msg.Configuration.Value.ID); ok {
@@ -160,11 +162,11 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if msg.Err != nil && m.State == AppStateFolderPicker {
-			m.FolderPicker.Refused(errors.New(operationError(msg.Err, "", "Session may have been created; check the session list before creating another.")))
+			m.FolderPicker.Refused(errors.New(chrome.OperationError(msg.Err, "", "Session may have been created; check the session list before creating another.")))
 			return nil, true
 		}
 		if msg.Err != nil {
-			m.AddError(operationError(msg.Err, "Could not create a session: ", "Session may have been created; check the session list before creating another."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not create a session: ", "Session may have been created; check the session list before creating another."))
 			return nil, true
 		}
 		return m.setChatSession(msg.Session, true), true
@@ -172,7 +174,7 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-func (m *AppModel) loadSessionsCmd(gen int, notices ...string) tea.Cmd {
+func (m *Workspace) loadSessionsCmd(gen int, notices ...string) tea.Cmd {
 	m.listingSessions = true
 	conn := m.Conn
 	notice := ""
@@ -188,26 +190,26 @@ func (m *AppModel) loadSessionsCmd(gen int, notices ...string) tea.Cmd {
 	}
 }
 
-func (m *AppModel) renameSessionCmd(rename SessionRenameMsg) tea.Cmd {
+func (m *Workspace) renameSessionCmd(rename chrome.SessionRenameMsg) tea.Cmd {
 	conn := m.Conn
 	return func() tea.Msg {
 		if conn == nil {
-			return sessionRenamedMsg{SessionRenameMsg: rename, Err: errors.New("daemon connection unavailable")}
+			return chrome.SessionRenamedMsg{SessionRenameMsg: rename, Err: errors.New("daemon connection unavailable")}
 		}
 		etag := rename.ETag
 		if etag == "" {
 			current, err := currentCondition(conn, rename.ID)
 			if err != nil {
-				return sessionRenamedMsg{SessionRenameMsg: rename, Err: err}
+				return chrome.SessionRenamedMsg{SessionRenameMsg: rename, Err: err}
 			}
 			etag = current.ETag
 		}
 		s, err := daemon.RenameSession(context.Background(), conn, rename.ID, rename.Name, etag)
-		return sessionRenamedMsg{SessionRenameMsg: rename, Configuration: s, Err: err}
+		return chrome.SessionRenamedMsg{SessionRenameMsg: rename, Configuration: s, Err: err}
 	}
 }
 
-func (m *AppModel) deleteSessionCmd(id string, condition daemon.SessionCondition) tea.Cmd {
+func (m *Workspace) deleteSessionCmd(id string, condition daemon.SessionCondition) tea.Cmd {
 	m.SessionGen++
 	conn := m.Conn
 	return func() tea.Msg {
@@ -239,7 +241,7 @@ func sessionPreviewCmd(conn *daemon.Connection, id, etag string) tea.Cmd {
 	}
 }
 
-func (m *AppModel) createSessionCmd(gen int, workspace string) tea.Cmd {
+func (m *Workspace) createSessionCmd(gen int, workspace string) tea.Cmd {
 	conn := m.Conn
 	handle, preparationErr := daemon.NewCreation(daemon.CreateSessionRequest{Workspace: workspace})
 	if preparationErr == nil {
@@ -267,11 +269,11 @@ func creationRecoveryCmd(tick TickFunc, handle *daemon.OperationHandle, gen int)
 // updateSessionPickerItems hands the sessions screen the listing it draws. The
 // screen keeps the listing rather than a copy and builds its rows when it is
 // drawn, so a refresh in the chat costs one slice header.
-func (m *AppModel) updateSessionPickerItems() {
+func (m *Workspace) updateSessionPickerItems() {
 	m.SessionPicker.SetSessions(m.Sessions, m.ActiveSession)
 }
 
-func (m *AppModel) setChatSession(s daemon.Session, prepend bool) tea.Cmd {
+func (m *Workspace) setChatSession(s daemon.Session, prepend bool) tea.Cmd {
 	m.SessionGen++
 	m.afterReset = ""
 	if m.pendingBySession == nil {
@@ -303,12 +305,12 @@ func (m *AppModel) setChatSession(s daemon.Session, prepend bool) tea.Cmd {
 }
 
 // openSession makes session the chat on screen.
-func (m *AppModel) openSession(s daemon.Session) tea.Cmd {
+func (m *Workspace) openSession(s daemon.Session) tea.Cmd {
 	m.ClearNotices()
 	return tea.Batch(m.setChatSession(s, false), m.recordOpenCmd(s.ID))
 }
 
-func (m *AppModel) newSessionCmd() tea.Cmd {
+func (m *Workspace) newSessionCmd() tea.Cmd {
 	m.SessionGen++
 	return m.createSessionCmd(m.SessionGen, m.Workspace)
 }

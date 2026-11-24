@@ -2,11 +2,14 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -45,7 +48,7 @@ type ExtensionPickerModel struct {
 	SessionID  string
 	Extensions []ExtensionItem
 	listView
-	confirm
+	confirm chrome.Confirm
 	pageStatus
 	// noticeWarns says the notice is a warning rather than a save that went through.
 	noticeWarns                 bool
@@ -67,7 +70,7 @@ func (m *ExtensionPickerModel) SetSize(width, height int) {
 }
 
 // Confirming reports a question waiting for enter or esc.
-func (m ExtensionPickerModel) Confirming() bool { return m.asking() }
+func (m ExtensionPickerModel) Confirming() bool { return m.confirm.Asking() }
 
 func (m ExtensionPickerModel) Init() tea.Cmd {
 	return m.loadExtensionsCmd(m.Generation)
@@ -208,7 +211,7 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 		if scope == scopeSession {
 			prompt += " This will reload this session."
 		}
-		m.ask(scope, ext.Name, "switch", prompt)
+		m.confirm.Ask(scope, ext.Name, "switch", prompt)
 		return
 	}
 	verb := "enable"
@@ -217,31 +220,31 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 	}
 	switch scope {
 	case scopeInherit:
-		m.ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", ext.Name))
+		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", ext.Name))
 	case scopeSession:
-		m.ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
 	default:
-		m.ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
 	}
 }
 
 // save sends the change the confirmation asked about.
 func (m *ExtensionPickerModel) save() tea.Cmd {
 	ext, ok := m.current()
-	if !ok || ext.Name != m.target {
-		m.dismiss()
+	if !ok || ext.Name != m.confirm.Target {
+		m.confirm.Dismiss()
 		return nil
 	}
 	m.Saving, m.Error = true, ""
 	m.Generation = nextPageGeneration()
 	enabled := !ext.GlobalEnabled
-	switch m.what {
+	switch m.confirm.What {
 	case scopeSession:
 		enabled = !ext.Enabled
 	case scopeInherit:
 		enabled = false
 	}
-	return m.changeExtensionCmd(ext.Name, m.what, enabled, m.Generation)
+	return m.changeExtensionCmd(ext.Name, m.confirm.What, enabled, m.Generation)
 }
 
 func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {
@@ -258,17 +261,17 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 		if msg.Gen == m.Generation {
 			if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == 412 {
 				m.Saving, m.Loading, m.Error = false, true, ""
-				m.dismiss()
+				m.confirm.Dismiss()
 				m.Notice, m.noticeWarns = "The configuration changed. Review the refreshed choices before saving.", true
 				m.Generation = nextPageGeneration()
 				return m, m.loadExtensionsCmd(m.Generation)
 			}
 		}
 		if !m.settle(msg.Gen, msg.Err, &m.Saving) {
-			m.failed = msg.Gen == m.Generation
+			m.confirm.Failed = msg.Gen == m.Generation
 			return m, nil
 		}
-		m.dismiss()
+		m.confirm.Dismiss()
 		m.setExtensions(msg.Extensions)
 		m.Error = ""
 		m.Notice, m.noticeWarns = msg.Notice, msg.Warns
@@ -277,12 +280,12 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 	case tea.KeyPressMsg:
 		key := msg.String()
 		switch {
-		case m.asking() && !m.Saving:
-			if m.key(msg) {
+		case m.confirm.Asking() && !m.Saving:
+			if m.confirm.Key(msg) {
 				cmd := m.save()
 				return m, cmd
 			}
-			if !m.asking() {
+			if !m.confirm.Asking() {
 				m.Error = ""
 			}
 			return m, nil
@@ -342,15 +345,15 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 
 func stateLead(on bool) string {
 	if on {
-		return DefaultStyles.Success.Render("on")
+		return chrome.DefaultStyles.Success.Render("on")
 	}
-	return DefaultStyles.Faint.Render("off")
+	return chrome.DefaultStyles.Faint.Render("off")
 }
 
 // daggered marks a row's state as this session's own choice.
 func daggered(lead string, overridden bool) string {
 	if overridden {
-		return lead + DefaultStyles.Muted.Render("†")
+		return lead + chrome.DefaultStyles.Muted.Render("†")
 	}
 	return lead
 }
@@ -360,7 +363,7 @@ func daggerLegend(marked bool) string {
 	if !marked {
 		return ""
 	}
-	return DefaultStyles.Muted.Render("†") + DefaultStyles.Faint.Render(" session override")
+	return chrome.DefaultStyles.Muted.Render("†") + chrome.DefaultStyles.Faint.Render(" session override")
 }
 
 func onOff(on bool) string {
@@ -375,7 +378,7 @@ func extensionDetails(ext ExtensionItem, asked string, width int) []string {
 	lines := paneTitle(ext.Name, ext.Description, width)
 	if ext.Quarantined != "" {
 		for _, line := range svWrap("quarantined: "+ext.Quarantined, width, 6) {
-			lines = append(lines, DefaultStyles.Error.Render(line))
+			lines = append(lines, chrome.DefaultStyles.Error.Render(line))
 		}
 		lines = append(lines, "")
 	}
@@ -420,34 +423,34 @@ func joinOr(items []string, sep, empty string) string {
 }
 
 func (m ExtensionPickerModel) footer(width int) string {
-	if m.asking() && !m.Saving {
-		return m.confirm.footer(width, m.Error)
+	if m.confirm.Asking() && !m.Saving {
+		return m.confirm.Footer(width, m.Error)
 	}
 	if len(m.Extensions) == 0 && m.Error != "" {
-		return footerLine(width, []hint{{"ctrl+r", "retry"}, {"esc", "back"}}, DefaultStyles.Error.Render(m.Error), true)
+		return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}, chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	ext, _ := m.current()
-	hints := []hint{{"↑↓", "move"}, {"enter", "everywhere"}, {"shift+enter", "here"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "everywhere"}, {Key: "shift+enter", Does: "here"}}
 	if row, ok := m.highlighted(); ok && row.heading {
-		hints = []hint{{"↑↓", "move"}, {"enter", "open/close"}}
+		hints = []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "open/close"}}
 	}
 	if ext.Overridden {
-		hints = append(hints, hint{"ctrl+x", "follow global"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "follow global"})
 	}
 	if (ext.Name == "webhooks" || ext.Name == "discord") && ext.Enabled {
-		hints = append(hints, hint{"ctrl+w", ext.Name})
+		hints = append(hints, chrome.Hint{Key: "ctrl+w", Does: ext.Name})
 	}
-	hints = append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
+	hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 
 	var status string
 	urgent := true
 	switch {
 	case m.Saving:
-		status = DefaultStyles.Busy.Render("saving…")
+		status = chrome.DefaultStyles.Busy.Render("saving…")
 	case m.Loading:
-		status, urgent = DefaultStyles.Faint.Render("loading…"), false
+		status, urgent = chrome.DefaultStyles.Faint.Render("loading…"), false
 	case m.Error != "":
-		status = DefaultStyles.Error.Render(m.Error)
+		status = chrome.DefaultStyles.Error.Render(m.Error)
 	case m.Notice != "":
 		status = notice(m.Notice, m.noticeWarns)
 	default:
@@ -457,12 +460,12 @@ func (m ExtensionPickerModel) footer(width int) string {
 				on++
 			}
 		}
-		status, urgent = DefaultStyles.Faint.Render(fmt.Sprintf("%s · %d on here", counted(len(m.Extensions), "extension"), on)), false
+		status, urgent = chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%s · %d on here", counted(len(m.Extensions), "extension"), on)), false
 	}
-	return footerLine(width, hints, status, urgent)
+	return chrome.FooterLine(width, hints, status, urgent)
 }
 
-func (m ExtensionPickerModel) View() string {
+func (m ExtensionPickerModel) Page() terminalui.Page {
 	lv := m.listView
 	lv.Empty = "No extensions are available for this session."
 	switch {
@@ -479,11 +482,11 @@ func (m ExtensionPickerModel) View() string {
 	}
 	right := ""
 	if own > 0 {
-		right = DefaultStyles.Muted.Render(fmt.Sprintf("%d own choices here", own))
+		right = chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%d own choices here", own))
 	}
-	frame := lv.frame(brand("albedo")+" "+DefaultStyles.Muted.Render("/extensions"), right, m.footer(max(1, m.Width)))
-	if ext, ok := m.current(); ok && m.asking() {
-		frame.pane = detailPane(func(width int) []string { return extensionDetails(ext, m.what, width) })
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/extensions"), right, m.footer(max(1, m.Width)))
+	if ext, ok := m.current(); ok && m.confirm.Asking() {
+		frame.Detail = detailPane(func(width int) []string { return extensionDetails(ext, m.confirm.What, width) })
 	}
-	return frame.view(m.Width, m.Height)
+	return frame
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -237,11 +239,11 @@ func (m ChatModel) headerLines() []string {
 	var line string
 	switch {
 	case m.loadingOlder:
-		line = DefaultStyles.Faint.Render("↑ loading earlier messages…")
+		line = chrome.DefaultStyles.Faint.Render("↑ loading earlier messages…")
 	case m.hasOlder():
-		line = DefaultStyles.Faint.Render("↑ earlier messages load as you scroll up")
+		line = chrome.DefaultStyles.Faint.Render("↑ earlier messages load as you scroll up")
 	case m.History.TruncationNotice() != "":
-		line = DefaultStyles.Warning.Render(m.History.TruncationNotice())
+		line = chrome.DefaultStyles.Warning.Render(m.History.TruncationNotice())
 	default:
 		return nil
 	}
@@ -280,12 +282,12 @@ type settledKey struct {
 	burstFirst     string
 	burstLast      string
 	prior          prior
+	flags          DisplayFlags
 	burst          int
 	epoch          int
 	width          int
 	follows        lane
 	burstFollows   lane
-	flags          DisplayFlags
 	separated      bool
 	burstSeparated bool
 }
@@ -517,7 +519,7 @@ func (m *ChatModel) refreshViewportContent() int {
 		action = m.renderProgress()
 	case m.ThoughtProgressText != "" && !m.Flags.Thinking:
 		width := max(1, m.Renderer.BodyWidth-railWidth)
-		action = markChrome + DefaultStyles.Faint.Render(ansi.Truncate(m.ThoughtProgressText, width, "…"))
+		action = markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.ThoughtProgressText, width, "…"))
 	}
 	if action != "" {
 		if len(allLines) > 0 && !stacks {
@@ -567,7 +569,7 @@ func (m *ChatModel) liveBlock(entry HistoryEntry) []string {
 	start := time.Now()
 	switch {
 	case !grows || previous.burstRowsKey != key.burstRowsKey || previous.kind != key.kind ||
-		live.ink != transcriptInk || !strings.HasPrefix(key.text, previous.text):
+		live.ink != chrome.CurrentInk || !strings.HasPrefix(key.text, previous.text):
 		// a new reply, one whose transcript end or palette changed under it, or
 		// text that is not this reply growing
 		live.reset(m.Renderer, m.History.Entries(), entry, m.Flags)
@@ -596,14 +598,14 @@ type liveRender struct {
 	rows   []string
 	shown  []string
 	line   string
-	ink    ink
+	ink    chrome.Ink
 	blocks growingMarkdown
 }
 
 // reset renders the entry whole, which is what a new reply and one whose
 // rendering changed under it need.
 func (l *liveRender) reset(r TranscriptRenderer, before []HistoryEntry, entry HistoryEntry, flags DisplayFlags) {
-	l.ink, l.blocks = transcriptInk, growingMarkdown{}
+	l.ink, l.blocks = chrome.CurrentInk, growingMarkdown{}
 	l.rows, l.line = r.LiveHead(before, entry, flags), ""
 	l.shown = l.rows
 	if !l.grow(r, entry, flags) {
@@ -793,7 +795,7 @@ func (m *ChatModel) showOlder(msg ChatOlderLoadedMsg) ChatModel {
 			events = append(events, event)
 		}
 	}
-	older := replayTranscript(events, m.AgentName)
+	older, tail := replayTranscript(events, m.AgentName)
 	for i := range older {
 		if Compact(older[i], m.Flags) {
 			facts := factsOf(older[i])
@@ -801,6 +803,16 @@ func (m *ChatModel) showOlder(msg ChatOlderLoadedMsg) ChatModel {
 		}
 	}
 	anchor := m.captureAnchor()
+	if tail != nil {
+		if inserted := m.joinOlderTurn(tail); inserted >= 0 {
+			if anchor.entry >= inserted {
+				anchor.entry++
+			}
+			if anchor.burst >= inserted {
+				anchor.burst++
+			}
+		}
+	}
 	beforeLen := m.History.Len()
 	m.History.Prepend(older)
 	prepended := m.History.Len() - beforeLen
@@ -810,4 +822,45 @@ func (m *ChatModel) showOlder(msg ChatOlderLoadedMsg) ChatModel {
 	m.rebuildSettledLinesWith(anchor)
 	m.refreshViewportContent()
 	return *m
+}
+
+// The fetched page and the retained history can meet anywhere in a turn.
+// Merge only that turn, leaving all later live timings and copy targets intact.
+func (m *ChatModel) joinOlderTurn(older *openTurn) int {
+	retained := m.History.Entries()
+	tools := older.tools
+	for i := range retained {
+		e := &retained[i]
+		switch {
+		case e.Kind == EntryTool:
+			tools++
+		case e.Kind == EntryTurnEnd:
+			e.ElapsedMs = max(e.ElapsedMs, e.Timestamp-older.start)
+			e.Mood = outcome(e.Mood == moodFailed, e.Mood == moodStopped, e.ElapsedMs)
+			e.Tools = max(e.Tools, tools)
+			return -1
+		case e.Kind == EntryUser && e.Source.FromPerson():
+			return m.insertOlderSignoff(i, older)
+		}
+	}
+	if current := m.transcript.turn; current != nil {
+		current.start = min(older.start, current.start)
+		current.last = max(older.last, current.last)
+		current.answered = current.answered || older.answered
+		current.tools = max(current.tools, tools)
+	} else if m.Status.Idle {
+		return m.insertOlderSignoff(m.History.Len(), older)
+	} else {
+		m.transcript.turn = older
+	}
+	return -1
+}
+
+func (m *ChatModel) insertOlderSignoff(at int, turn *openTurn) int {
+	state := transcriptState{turn: turn}
+	for _, end := range state.closeTurn(false) {
+		m.History.insert(at, end)
+		return at
+	}
+	return -1
 }

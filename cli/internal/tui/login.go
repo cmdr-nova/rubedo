@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
@@ -59,10 +61,16 @@ type removal struct {
 }
 
 type LoginModel struct {
-	readCtx                      context.Context
-	cancelReads                  context.CancelFunc
-	Conn                         *daemon.Connection
-	openBrowser                  func(url string)
+	termsLogin      daemon.SignIn
+	readCtx         context.Context
+	cancelReads     context.CancelFunc
+	Conn            *daemon.Connection
+	openBrowser     func(url string)
+	LoginValues     map[string]json.RawMessage
+	SelectedAccount *daemon.Account
+	CredentialTicks map[string]bool
+	// terms warns before a sign-in in termsLogin starts.
+	terms                        *termsBox
 	Removing                     removal
 	Profiles                     config.Profiles
 	Hint                         string
@@ -70,29 +78,12 @@ type LoginModel struct {
 	Provider                     string // sign-in provider in flight, or just finished
 	LoginETag                    string
 	LoginFlow, LoginInstructions string
-	LoginFields                  []daemon.FormField
-	LoginFieldIndex              int
-	LoginValues                  map[string]json.RawMessage
-	SelectedAccount              *daemon.Account
 	LoginID                      string // daemon id of the sign-in in flight
 	SignInURL                    string
 	Status                       string // daemon progress line while a sign-in runs
 	CatalogNote                  string
 	Error                        string
-	Draft                        config.Settings
-	SignIns                      []daemon.SignIn
-	Accounts                     []daemon.Account
-	Catalog                      []string
-	TextInput                    textinput.Model
-	ChoosePicker                 loginPick
-	CredentialTicks              map[string]bool
-	ProtocolPicker               loginPick
-	ModelPicker                  loginPick
-	confirm
-	// terms warns before a sign-in in termsLogin starts.
-	terms           *termsBox
-	termsLogin      daemon.SignIn
-	RenameAccountID string
+	RenameAccountID              string
 	// reSignIn is the account an inline sign-in signs in again.
 	reSignIn string
 	// focus is the row the next rebuild of the accounts list highlights.
@@ -100,6 +91,17 @@ type LoginModel struct {
 	// listBusy is what the accounts list says while a change it made is
 	// saved; rotationNote is what it says once that change is saved.
 	listBusy, rotationNote string
+	confirm                chrome.Confirm
+	LoginFields            []daemon.FormField
+	SignIns                []daemon.SignIn
+	Accounts               []daemon.Account
+	Catalog                []string
+	TextInput              textinput.Model
+	Draft                  config.Settings
+	ChoosePicker           loginPick
+	ProtocolPicker         loginPick
+	ModelPicker            loginPick
+	LoginFieldIndex        int
 	Generation             int
 	Width                  int
 	Height                 int
@@ -136,7 +138,7 @@ func NewLoginModel(conn *daemon.Connection, nameHint string, openBrowser func(st
 		Profiles:    profiles,
 		Hint:        strings.TrimSpace(nameHint),
 		Draft:       config.Settings{Extension: "openai", BaseURL: "https://api.openai.com/v1", Protocol: "responses"},
-		TextInput:   newField(),
+		TextInput:   chrome.NewField(),
 		openBrowser: openBrowser,
 	}
 	m.buildChoosePicker()
@@ -206,7 +208,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 		m.LoginID = msg.ID
 		m.LoginETag = msg.ETag
 		if msg.Err != nil {
-			m.Error = operationError(msg.Err, "", "Sign-in may have started; check your accounts before starting another. Its outcome cannot be confirmed from this response.")
+			m.Error = chrome.OperationError(msg.Err, "", "Sign-in may have started; check your accounts before starting another. Its outcome cannot be confirmed from this response.")
 			if m.inline {
 				m.buildChoosePicker()
 			}

@@ -9,6 +9,8 @@
 package tui
 
 import (
+	"albedo/cli/internal/testutil/tuishots"
+	"albedo/cli/internal/tui/chrome"
 	"os"
 	"strconv"
 	"strings"
@@ -100,15 +102,15 @@ func TestChromaHighlightsLikeStock(t *testing.T) {
 // columns, or the lines of a diff highlighted for a file.
 func chromaRender(t *testing.T) []string {
 	t.Helper()
-	before, styles := transcriptInk, DefaultStyles
-	t.Cleanup(func() { useInk(before); DefaultStyles = styles })
+	before, styles := chrome.CurrentInk, chrome.DefaultStyles
+	t.Cleanup(func() { chrome.UseInk(before); chrome.DefaultStyles = styles })
 	var out []string
 	render := func(section string, text string) {
 		out = append(out, strconv.Quote(section+"\x00"+text))
 	}
 	for _, palette := range []bool{false, true} {
 		if palette {
-			useInk(testInk(t))
+			chrome.UseInk(tuishots.TestInk(t))
 		}
 		for _, c := range chromaFences {
 			fence := "```"

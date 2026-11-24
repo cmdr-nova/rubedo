@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
 	"math"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/tui/chrome"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -65,31 +68,31 @@ func (m FolderPicker) visibleRows() (first, last int) {
 	return first, last
 }
 
-func (m FolderPicker) View() string {
+func (m FolderPicker) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	heading, title := "sessions by folder", ""
 	if !m.browse {
-		heading, title = "move session", DefaultStyles.Faint.Render(sessionTitle(m.session))
+		heading, title = "move session", chrome.DefaultStyles.Faint.Render(sessionTitle(m.session))
 	}
-	frame := listFrame{
-		title:     brand("albedo") + " " + DefaultStyles.Muted.Render(heading),
-		right:     title,
-		filter:    promptLead() + m.input.View(),
-		list:      m.list,
-		paneWidth: halfPane,
-		pane: func(w, h int) []string {
+	frame := terminalui.Page{
+		Title:       chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(heading),
+		Meta:        title,
+		Filter:      chrome.PromptLead() + m.input.View(),
+		List:        m.list,
+		DetailWidth: halfPane,
+		Detail: func(w, h int) []string {
 			pane := m.preview(w-1, h)
 			for i := range pane {
-				pane[i] = svFit(pane[i], w-1) + " "
+				pane[i] = chrome.Fit(pane[i], w-1) + " "
 			}
 			return pane
 		},
-		footer: m.footer(width),
+		Footer: m.footer(width),
 	}
 	if m.waitingForFolders() {
-		frame.pane = nil
+		frame.Detail = nil
 	}
-	return frame.view(m.Width, m.Height)
+	return frame
 }
 
 // narrowKeys is the width the full keys need beside a status; less than that
@@ -101,16 +104,16 @@ const narrowKeys = 28
 // the keys leave.
 func (m FolderPicker) footer(width int) string {
 	hints := m.hints()
-	keys := " " + keyHints(hints...)
+	keys := " " + chrome.KeyHints(hints...)
 	if m.sessionsError != "" && width-ansi.StringWidth(keys) < narrowKeys {
-		hints = []hint{m.retryHint()}
-		keys = " " + keyHints(hints...)
+		hints = []chrome.Hint{m.retryHint()}
+		keys = " " + chrome.KeyHints(hints...)
 	}
 	status, urgent := m.status(width - 2)
 	if !urgent {
 		status, _ = m.status(width - ansi.StringWidth(keys) - 3)
 	}
-	return footerLine(width, hints, status, urgent)
+	return chrome.FooterLine(width, hints, status, urgent)
 }
 
 // status is the most pressing thing to say in room columns: a move in
@@ -119,14 +122,14 @@ func (m FolderPicker) footer(width int) string {
 func (m FolderPicker) status(room int) (string, bool) {
 	switch {
 	case m.moving:
-		return DefaultStyles.Faint.Render("moving…"), true
+		return chrome.DefaultStyles.Faint.Render("moving…"), true
 	case m.notice != "":
-		return DefaultStyles.Warning.Render(tailFit(m.notice, room)), true
+		return chrome.DefaultStyles.Warning.Render(tailFit(m.notice, room)), true
 	case m.sessionsError != "":
-		return DefaultStyles.Warning.Render(ansi.Truncate("Recent sessions: "+m.sessionsError, room, "…")), true
+		return chrome.DefaultStyles.Warning.Render(ansi.Truncate("Recent sessions: "+m.sessionsError, room, "…")), true
 	case m.retry != nil:
 		const missing = "Folder not found: "
-		return DefaultStyles.Warning.Render(missing) + DefaultStyles.Muted.Render(tailFit(m.homed(m.retry.Missing), room-ansi.StringWidth(missing))), true
+		return chrome.DefaultStyles.Warning.Render(missing) + chrome.DefaultStyles.Muted.Render(tailFit(m.homed(m.retry.Missing), room-ansi.StringWidth(missing))), true
 	case m.browse: // nothing moves, so there is no "now in"
 		return "", false
 	}
@@ -135,46 +138,46 @@ func (m FolderPicker) status(room int) (string, bool) {
 	if where == "" {
 		return "", false
 	}
-	return DefaultStyles.Faint.Render(here) + DefaultStyles.Muted.Render(where), false
+	return chrome.DefaultStyles.Faint.Render(here) + chrome.DefaultStyles.Muted.Render(where), false
 }
 
 // hints are the footer's keys for where the cursor is; → shows only when
 // the highlighted folder has sessions to step into.
-func (m FolderPicker) hints() []hint {
-	var hints []hint
+func (m FolderPicker) hints() []chrome.Hint {
+	var hints []chrome.Hint
 	if m.sessionsError != "" {
 		hints = append(hints, m.retryHint())
 	}
 	if m.inSessions {
-		return append(hints, hint{"↑↓", "move"}, hint{"enter", "open"}, hint{"←", "folders"})
+		return append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "enter", Does: "open"}, chrome.Hint{Key: "←", Does: "folders"})
 	}
 	row, ok := m.highlighted()
 	if ok {
-		hints = append(hints, hint{"↑↓", "move"}, hint{"tab", "open"})
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "tab", Does: "open"})
 	}
-	hints = append(hints, hint{"shift+tab", "up"})
+	hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "up"})
 	if ok && len(m.sessionsFor(row)) > 0 {
-		hints = append(hints, hint{"→", "sessions"})
+		hints = append(hints, chrome.Hint{Key: "→", Does: "sessions"})
 	}
 	if ok && m.probe(row.hostKey).State == "needs_auth" {
-		hints = append(hints, hint{"ctrl+l", "sign in"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+l", Does: "sign in"})
 	}
 	if m.target() != "" {
 		action := "move here"
 		if m.browse {
 			action = "new session"
 		}
-		hints = append(hints, hint{"enter", action})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: action})
 	}
-	return append(hints, hint{"esc", "back"})
+	return append(hints, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // retryHint is the way back into a session list that failed to load.
-func (m FolderPicker) retryHint() hint {
+func (m FolderPicker) retryHint() chrome.Hint {
 	if m.sessionsLoading {
-		return hint{"ctrl+r", "retrying…"}
+		return chrome.Hint{Key: "ctrl+r", Does: "retrying…"}
 	}
-	return hint{"ctrl+r", "retry sessions"}
+	return chrome.Hint{Key: "ctrl+r", Does: "retry sessions"}
 }
 
 // tailFit keeps the end of plain text, where a path names its folder.
@@ -191,11 +194,11 @@ func tailFit(s string, w int) string {
 // list is the section rule over the rows, at exactly width × height.
 func (m FolderPicker) list(width, height int) []string {
 	if len(m.rows) == 0 {
-		rule := sectionRule(m.section, 0, width)
+		rule := chrome.SectionRule(m.section, 0, width)
 		if m.waitingForFolders() {
 			rule = plainRule("opening "+m.homed(m.listed), width)
 		}
-		return scrollWindow([]string{rule, DefaultStyles.Faint.Render("   " + m.emptyNote())}, 1, width, height)
+		return scrollWindow([]string{rule, chrome.DefaultStyles.Faint.Render("   " + m.emptyNote())}, 1, width, height)
 	}
 	here := m.workspace()
 	tagW := 0
@@ -214,9 +217,9 @@ func (m FolderPicker) list(width, height int) []string {
 	return drawWindow(n, func(i int) string {
 		switch {
 		case i == 0:
-			return sectionRule(sec, topCount, width)
+			return chrome.SectionRule(sec, topCount, width)
 		case split > 0 && i == split+1:
-			return sectionRule("hosts", len(m.rows)-split, width)
+			return chrome.SectionRule("hosts", len(m.rows)-split, width)
 		}
 		r := i - 1
 		if split > 0 && i > split+1 {
@@ -253,11 +256,11 @@ func (m FolderPicker) emptyNote() string {
 		return "no matches"
 	case l == nil && remote && m.probe(m.canonical(host)).State == "warming":
 		label := m.labelOf(host)
-		return reachingText(label, m.probe(m.canonical(host)).Step) + " " + DefaultStyles.Agent.Render(connectingFace(label, m.frame))
+		return reachingText(label, m.probe(m.canonical(host)).Step) + " " + chrome.DefaultStyles.Agent.Render(connectingFace(label, m.frame))
 	case l == nil:
 		return "loading…"
 	case l.Err != nil:
-		return DefaultStyles.Error.Render(l.Err.Error())
+		return chrome.DefaultStyles.Error.Render(l.Err.Error())
 	case len(l.List.Entries) == 0:
 		return "No folders here"
 	}
@@ -274,7 +277,7 @@ func (m FolderPicker) where(row folderRow) string {
 		return strings.Join(crumbParts(m.homed(path.Dir(p))), " › ")
 	}
 	// the host leads the first crumb, as in the preview's rule
-	crumbs := crumbParts(scpRelative(underHome(path.Dir(p), m.homes[m.canonical(host)])))
+	crumbs := crumbParts(chrome.ScpRelative(chrome.UnderHome(path.Dir(p), m.homes[m.canonical(host)])))
 	crumbs[0] = cmp.Or(row.host, m.labelOf(host)) + ":" + crumbs[0]
 	return strings.Join(crumbs, " › ")
 }
@@ -286,13 +289,13 @@ func (m FolderPicker) reach(row folderRow) (note string, style lipgloss.Style, d
 	p := m.probe(row.hostKey)
 	switch p.State {
 	case "warming":
-		return "", DefaultStyles.Faint, true
+		return "", chrome.DefaultStyles.Faint, true
 	case "needs_auth":
-		return "sign in · ctrl+l", DefaultStyles.Warning, false
+		return "sign in · ctrl+l", chrome.DefaultStyles.Warning, false
 	case "unreachable", "unsupported":
-		return cmp.Or(p.Detail, p.State), DefaultStyles.Error, false
+		return cmp.Or(p.Detail, p.State), chrome.DefaultStyles.Error, false
 	}
-	return "", DefaultStyles.Faint, false
+	return "", chrome.DefaultStyles.Faint, false
 }
 
 // row is a folder in the sessions view's grammar: bar, glyph, name with
@@ -300,12 +303,12 @@ func (m FolderPicker) reach(row folderRow) (note string, style lipgloss.Style, d
 // head column is tagW wide, none when no row has a head, and where takes
 // what the others leave.
 func (m FolderPicker) row(row folderRow, selected, here bool, width, tagW int, now time.Time) string {
-	glyph, glyphStyle := "· ", DefaultStyles.Faint
+	glyph, glyphStyle := "· ", chrome.DefaultStyles.Faint
 	switch {
 	case selected:
-		glyph, glyphStyle = "◆ ", DefaultStyles.Agent
+		glyph, glyphStyle = "◆ ", chrome.DefaultStyles.Agent
 	case here:
-		glyph, glyphStyle = "● ", DefaultStyles.Success
+		glyph, glyphStyle = "● ", chrome.DefaultStyles.Success
 	}
 	ageW := 4
 	if here {
@@ -322,17 +325,17 @@ func (m FolderPicker) row(row folderRow, selected, here bool, width, tagW int, n
 	}
 	bar := " "
 	if selected {
-		bar = selectBar()
+		bar = chrome.SelectBar()
 	}
 	note, noteStyle, dim := m.reach(row)
 	base := lipgloss.NewStyle()
 	switch {
 	case dim:
-		base = DefaultStyles.Faint
+		base = chrome.DefaultStyles.Faint
 	case row.hostRow:
-		base = hostStyle(row.host).Bold(selected)
+		base = chrome.HostStyle(row.host).Bold(selected)
 	case selected:
-		base = DefaultStyles.Bold
+		base = chrome.DefaultStyles.Bold
 	}
 	line := bar + glyphStyle.Render(glyph) + " " + litName(row.name, row.matched, nameW, base)
 	if note != "" {
@@ -341,34 +344,34 @@ func (m FolderPicker) row(row folderRow, selected, here bool, width, tagW int, n
 		}
 	}
 	if whereW > 0 {
-		line += "  " + DefaultStyles.Faint.Render(svCell(m.where(row), whereW, false))
+		line += "  " + chrome.DefaultStyles.Faint.Render(chrome.Cell(m.where(row), whereW, false))
 	}
 	if note != "" {
-		line += "  " + noteStyle.Render(svCell(note, noteW, false))
+		line += "  " + noteStyle.Render(chrome.Cell(note, noteW, false))
 		if selected {
-			return selectedLine(line, width)
+			return chrome.SelectedLine(line, width)
 		}
 		return line
 	}
 	if tagW > 0 {
-		line += "  " + DefaultStyles.Faint.Render(svCell(repoTag(m.repos[row.path]), tagW, false))
+		line += "  " + chrome.DefaultStyles.Faint.Render(chrome.Cell(repoTag(m.repos[row.path]), tagW, false))
 	}
-	age, ageStyle := "", DefaultStyles.Faint
+	age, ageStyle := "", chrome.DefaultStyles.Faint
 	if here {
-		age, ageStyle = "current", DefaultStyles.Success
+		age, ageStyle = "current", chrome.DefaultStyles.Success
 	} else if row.age != nil {
 		age = svCompactAge(row.age, now)
 	}
-	line += "  " + ageStyle.Render(svCell(age, ageW, true))
+	line += "  " + ageStyle.Render(chrome.Cell(age, ageW, true))
 	if selected {
-		return selectedLine(line, width)
+		return chrome.SelectedLine(line, width)
 	}
 	return line
 }
 
 // litName fits name into w columns in base, its fuzzy-matched letters lit.
 func litName(name string, matched []int, w int, base lipgloss.Style) string {
-	lit := DefaultStyles.Prompt.Bold(true).Underline(true)
+	lit := chrome.DefaultStyles.Prompt.Bold(true).Underline(true)
 	fitted := ansi.Truncate(name, w, "…")
 	var b strings.Builder
 	for i, r := range fitted {
@@ -433,9 +436,9 @@ func (m FolderPicker) preview(width, height int) []string {
 	var tree *daemon.FolderPreview
 	switch {
 	case c == nil || c.loading:
-		body = []string{DefaultStyles.Faint.Render("looking…")}
+		body = []string{chrome.DefaultStyles.Faint.Render("looking…")}
 	case c.err:
-		body = []string{DefaultStyles.Faint.Render("Could not open this folder")}
+		body = []string{chrome.DefaultStyles.Faint.Render("Could not open this folder")}
 	default:
 		languages, tree = c.Languages, &c.FolderPreview
 		if c.Repo != nil {
@@ -481,22 +484,22 @@ func (m FolderPicker) hostPane(row folderRow, width, height int) []string {
 	var body []string
 	switch p.State {
 	case "", "warming":
-		body = []string{DefaultStyles.Faint.Render(reachingText(label, p.Step)+" ") + DefaultStyles.Agent.Render(connectingFace(label, m.frame))}
+		body = []string{chrome.DefaultStyles.Faint.Render(reachingText(label, p.Step)+" ") + chrome.DefaultStyles.Agent.Render(connectingFace(label, m.frame))}
 	case "ready":
 		if p.OS != "" {
-			body = append(body, DefaultStyles.Muted.Render(strings.TrimSpace(p.OS+" "+p.Arch)))
+			body = append(body, chrome.DefaultStyles.Muted.Render(strings.TrimSpace(p.OS+" "+p.Arch)))
 		}
 		if home := m.homes[m.canonical(row.hostKey)]; home != "" {
-			body = append(body, DefaultStyles.Faint.Render("~ is ")+DefaultStyles.Muted.Render(home))
+			body = append(body, chrome.DefaultStyles.Faint.Render("~ is ")+chrome.DefaultStyles.Muted.Render(home))
 		}
 	case "needs_auth":
-		body = []string{DefaultStyles.Warning.Render(cmp.Or(p.Detail, "needs a person to sign in")), DefaultStyles.Faint.Render("ctrl+l signs in here")}
+		body = []string{chrome.DefaultStyles.Warning.Render(cmp.Or(p.Detail, "needs a person to sign in")), chrome.DefaultStyles.Faint.Render("ctrl+l signs in here")}
 	default:
-		body = []string{DefaultStyles.Error.Render(cmp.Or(p.Detail, p.State))}
+		body = []string{chrome.DefaultStyles.Error.Render(cmp.Or(p.Detail, p.State))}
 	}
-	head := DefaultStyles.Decor.Render("─ ") + hostStyle(label).Render(label) + " " + DefaultStyles.Decor.Render(strings.Repeat("─", max(0, width-3-ansi.StringWidth(label))))
+	head := chrome.DefaultStyles.Decor.Render("─ ") + chrome.HostStyle(label).Render(label) + " " + chrome.DefaultStyles.Decor.Render(strings.Repeat("─", max(0, width-3-ansi.StringWidth(label))))
 	if m.stacked() {
-		head = hostStyle(label).Bold(true).Render(label)
+		head = chrome.HostStyle(label).Bold(true).Render(label)
 	}
 	lines := []string{head, ""}
 	for _, l := range body {
@@ -524,31 +527,31 @@ func (m FolderPicker) sessionRows(sessions []daemon.Session, width, room int) []
 	rows := make([]string, len(sessions))
 	for i, s := range sessions {
 		selected := m.inSessions && i == m.sessionCursor
-		glyph, style := "· ", DefaultStyles.Faint
+		glyph, style := "· ", chrome.DefaultStyles.Faint
 		switch {
 		case selected:
-			glyph, style = "◆ ", DefaultStyles.Agent
+			glyph, style = "◆ ", chrome.DefaultStyles.Agent
 		case s.LastAssistantAt != nil && now.Sub(time.Unix(*s.LastAssistantAt, 0)) < time.Hour:
-			glyph, style = "● ", DefaultStyles.Success
+			glyph, style = "● ", chrome.DefaultStyles.Success
 		}
-		titleStyle := DefaultStyles.Muted
+		titleStyle := chrome.DefaultStyles.Muted
 		bar := " "
 		if selected {
-			titleStyle = DefaultStyles.Bold
-			bar = selectBar()
+			titleStyle = chrome.DefaultStyles.Bold
+			bar = chrome.SelectBar()
 		}
 		title := titleStyle.Render(sessionTitle(s))
 		line := bar + " " + style.Render(glyph) + title
 		if s.LastAssistantAt != nil {
-			line += DefaultStyles.Faint.Render("  " + svCompactAge(s.LastAssistantAt, now))
+			line += chrome.DefaultStyles.Faint.Render("  " + svCompactAge(s.LastAssistantAt, now))
 		}
 		if selected {
-			line = selectedLine(line, width)
+			line = chrome.SelectedLine(line, width)
 		}
 		rows[i] = line
 	}
 	if len(rows) > room && !m.inSessions {
-		rows = append(rows[:room-1], DefaultStyles.Faint.Render(fmt.Sprintf("   … %d more", len(sessions)-room+1)))
+		rows = append(rows[:room-1], chrome.DefaultStyles.Faint.Render(fmt.Sprintf("   … %d more", len(sessions)-room+1)))
 	}
 	return scrollWindow(rows, m.sessionCursor, width, min(room, len(rows)))
 }
@@ -573,10 +576,10 @@ func (m FolderPicker) sessionsFor(row folderRow) []daemon.Session {
 // leads.
 func (m FolderPicker) paneRule(p string, languages []daemon.LanguageShare, w int) string {
 	parts := crumbParts(m.homed(p))
-	lead := func() string { return DefaultStyles.Decor.Render("─ ") + crumbs(parts) + " " }
+	lead := func() string { return chrome.DefaultStyles.Decor.Render("─ ") + crumbs(parts) + " " }
 	tail := ""
 	if len(languages) > 0 {
-		tail = " " + languageStyle(languages[0].Name, knownLanguageColor(languages[0].Color)).Render(strings.ToLower(languages[0].Name)) + " "
+		tail = " " + chrome.LanguageStyle(languages[0].Name, knownLanguageColor(languages[0].Color)).Render(strings.ToLower(languages[0].Name)) + " "
 	}
 	for len(parts) > 2 && ansi.StringWidth(lead()+tail) > w-8 {
 		parts = append([]string{"…"}, parts[2:]...)
@@ -590,10 +593,10 @@ func (m FolderPicker) paneRule(p string, languages []daemon.LanguageShare, w int
 	for _, l := range languages {
 		sum += l.Share
 		k := min(n, int(float64(n)*sum+0.5)) - used
-		rule.WriteString(languageStyle(l.Name, knownLanguageColor(l.Color)).Render(strings.Repeat("─", k)))
+		rule.WriteString(chrome.LanguageStyle(l.Name, knownLanguageColor(l.Color)).Render(strings.Repeat("─", k)))
 		used += k
 	}
-	rule.WriteString(DefaultStyles.Decor.Render(strings.Repeat("─", n-used)))
+	rule.WriteString(chrome.DefaultStyles.Decor.Render(strings.Repeat("─", n-used)))
 	return lead() + rule.String() + tail
 }
 
@@ -601,15 +604,15 @@ func (m FolderPicker) paneRule(p string, languages []daemon.LanguageShare, w int
 func crumbs(parts []string) string {
 	out := make([]string, len(parts))
 	for i, p := range parts {
-		out[i] = DefaultStyles.Muted.Bold(i == len(parts)-1).Render(p)
+		out[i] = chrome.DefaultStyles.Muted.Bold(i == len(parts)-1).Render(p)
 	}
-	return strings.Join(out, DefaultStyles.Decor.Render(" › "))
+	return strings.Join(out, chrome.DefaultStyles.Decor.Render(" › "))
 }
 
 // plainRule is a section rule without a count.
 func plainRule(label string, w int) string {
 	head := " " + label + " "
-	return DefaultStyles.Decor.Render("─") + DefaultStyles.Muted.Bold(true).Render(head) + DefaultStyles.Decor.Render(strings.Repeat("─", max(0, w-1-ansi.StringWidth(head))))
+	return chrome.DefaultStyles.Decor.Render("─") + chrome.DefaultStyles.Muted.Bold(true).Render(head) + chrome.DefaultStyles.Decor.Render(strings.Repeat("─", max(0, w-1-ansi.StringWidth(head))))
 }
 
 // repoLine is the repository at the root of the tree: the head, how many
@@ -620,23 +623,23 @@ func repoLine(r *daemon.Repo, now time.Time) string {
 	case r.Kind == "jj":
 		head := ""
 		if r.Bookmark != nil {
-			head = DefaultStyles.Agent.Render("⚑ " + r.Bookmark.Name)
+			head = chrome.DefaultStyles.Agent.Render("⚑ " + r.Bookmark.Name)
 			if r.Bookmark.Ahead > 0 {
-				head += DefaultStyles.Faint.Render(fmt.Sprintf("+%d", r.Bookmark.Ahead))
+				head += chrome.DefaultStyles.Faint.Render(fmt.Sprintf("+%d", r.Bookmark.Ahead))
 			}
 			parts = append(parts, head)
 		}
 		if r.Change != "" {
-			parts = append(parts, DefaultStyles.Faint.Render("@ ")+DefaultStyles.Muted.Render(r.Change))
+			parts = append(parts, chrome.DefaultStyles.Faint.Render("@ ")+chrome.DefaultStyles.Muted.Render(r.Change))
 		}
 	case r.Branch != "" || r.Commit != "":
-		parts = append(parts, DefaultStyles.Agent.Render("⎇ "+cmp.Or(r.Branch, r.Commit)))
+		parts = append(parts, chrome.DefaultStyles.Agent.Render("⎇ "+cmp.Or(r.Branch, r.Commit)))
 	}
 	if r.Changed != nil && *r.Changed > 0 {
-		parts = append(parts, DefaultStyles.Warning.Render(fmt.Sprintf("✎ %d", *r.Changed)))
+		parts = append(parts, chrome.DefaultStyles.Warning.Render(fmt.Sprintf("✎ %d", *r.Changed)))
 	}
 	if r.Touched != nil {
-		parts = append(parts, DefaultStyles.Faint.Render(svCompactAge(r.Touched, now)))
+		parts = append(parts, chrome.DefaultStyles.Faint.Render(svCompactAge(r.Touched, now)))
 	}
 	return strings.Join(parts, "  ")
 }
@@ -672,16 +675,16 @@ func folderTree(p daemon.FolderPreview, children, top int) []string {
 		if last {
 			text = "╰─ "
 		}
-		return DefaultStyles.Decor.Render(text)
+		return chrome.DefaultStyles.Decor.Render(text)
 	}
-	more := func(n int) string { return DefaultStyles.Faint.Render(fmt.Sprintf("… %d more", n)) }
+	more := func(n int) string { return chrome.DefaultStyles.Faint.Render(fmt.Sprintf("… %d more", n)) }
 	name := func(n daemon.FolderNode) string {
-		s := DefaultStyles.Muted.Render(n.Name) + DefaultStyles.Decor.Render("/")
+		s := chrome.DefaultStyles.Muted.Render(n.Name) + chrome.DefaultStyles.Decor.Render("/")
 		if !n.Dir {
-			s = languageStyle(n.Language, colors[n.Language]).Render(n.Name)
+			s = chrome.LanguageStyle(n.Language, colors[n.Language]).Render(n.Name)
 		}
 		if n.Changed > 0 {
-			s += "  " + DefaultStyles.Faint.Render(fmt.Sprintf("✎ %d", n.Changed))
+			s += "  " + chrome.DefaultStyles.Faint.Render(fmt.Sprintf("✎ %d", n.Changed))
 		}
 		return s
 	}
@@ -697,7 +700,7 @@ func folderTree(p daemon.FolderPreview, children, top int) []string {
 		if last {
 			indentText = "   "
 		}
-		indent := DefaultStyles.Decor.Render(indentText)
+		indent := chrome.DefaultStyles.Decor.Render(indentText)
 		shown := entry.Children[:min(children, len(entry.Children))]
 		rest := entry.More + len(entry.Children) - len(shown)
 		for j, child := range shown {

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"albedo/cli/internal/daemon"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -49,11 +50,11 @@ func (p *promptEditorProcess) Run() error {
 	}
 	path := file.Name()
 	defer os.Remove(path)
-	if _, err := file.WriteString(p.prompt); err != nil {
+	if _, err = file.WriteString(p.prompt); err != nil {
 		file.Close()
 		return fmt.Errorf("could not write to temporary file: %w", err)
 	}
-	if err := file.Close(); err != nil {
+	if err = file.Close(); err != nil {
 		return fmt.Errorf("could not close temporary file: %w", err)
 	}
 

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"albedo/cli/internal/tui/chrome"
 	"math"
 	"slices"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 // Row marks are zero-width APC strings that widths and ansi.Strip skip.
-// They tell a copy what a row is beyond its text. AppModel.View removes them
+// They tell a copy what a row is beyond its text. The transcript renderer removes them
 // before Bubble Tea renders; they must never reach the terminal.
 const (
 	// markChrome labels the transcript rather than being part of it: who
@@ -22,8 +23,8 @@ const (
 	markSplit = "\x1b_albedo:split\x1b\\"
 )
 
-// chrome marks every row of s.
-func chrome(s string) string {
+// markChromeRows marks every row of s.
+func markChromeRows(s string) string {
 	return markChrome + strings.ReplaceAll(s, "\n", "\n"+markChrome)
 }
 
@@ -260,7 +261,7 @@ func HighlightSelection(lines []string, sel Selection) []string {
 		from, to := selBounds(out[row], sel, start, end, row)
 		before, text, after := selectedRange(out[row], from, to, nil)
 		if text != "" {
-			out[row] = before + DefaultStyles.Cursor.Render(text) + after
+			out[row] = before + chrome.DefaultStyles.Cursor.Render(text) + after
 		}
 	}
 	return out

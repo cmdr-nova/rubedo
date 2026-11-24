@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -38,10 +40,10 @@ const (
 
 // SessionPreviewMsg carries a fetched preview back to the viewer.
 type SessionPreviewMsg struct {
-	ExpectedETag string
-	Err          error
-	ID           string
 	Preview      daemon.SessionPreview
+	Err          error
+	ExpectedETag string
+	ID           string
 }
 
 type sessionPreviewTickMsg struct{ ID string }
@@ -72,6 +74,7 @@ type SessionViewer struct {
 	archivedIDs  map[string]bool
 	Workspace    string
 	notice       string
+	confirm      chrome.Confirm
 	// raw is the root model's listing, held rather than copied: it is one
 	// slice the whole client shares, and every row here points into it.
 	raw []daemon.Session
@@ -79,20 +82,17 @@ type SessionViewer struct {
 	// standing for itself when the daemon's recent list does not carry it.
 	order  []*daemon.Session
 	groups []sessionGroup
+	rename chrome.RenameField
+	PickerModel
+	sectionCounts [len(sectionTitles)]int
 	// stale says order and the picker rows predate the listing SetSessions
 	// kept, and first that this viewer has never built them: its first build
 	// picks the session to open on. ensure does both.
 	stale, first bool
-
-	rename renameField
-	confirm
-	PickerModel
-	sectionCounts [len(sectionTitles)]int
-	Loading       bool
-
-	HasActive   bool
-	ArchiveView bool
-	Saving      bool
+	Loading      bool
+	HasActive    bool
+	ArchiveView  bool
+	Saving       bool
 }
 
 // workspacePlace is the viewer's folder as text, its host labelled the way
@@ -108,7 +108,7 @@ func NewSessionViewer(workspace string) SessionViewer {
 	p := NewPickerModel("", sessionViewerActions(workspace), true, "new")
 	p.SearchInput.Placeholder = "search sessions, models, folders…"
 	st := p.SearchInput.Styles()
-	st.Focused.Placeholder, st.Blurred.Placeholder = DefaultStyles.Faint, DefaultStyles.Faint
+	st.Focused.Placeholder, st.Blurred.Placeholder = chrome.DefaultStyles.Faint, chrome.DefaultStyles.Faint
 	p.SearchInput.SetStyles(st)
 	m := SessionViewer{
 		PickerModel: p,
@@ -455,8 +455,8 @@ func (m *SessionViewer) startRename() {
 	if current == untitled {
 		current = ""
 	}
-	m.rename.open(s.ID, current, "Name this session")
-	m.rename.etag = s.ETag
+	m.rename.Open(s.ID, current, "Name this session")
+	m.rename.ETag = s.ETag
 }
 
 func (m *SessionViewer) toggleArchive() tea.Cmd {
@@ -480,7 +480,7 @@ func (m *SessionViewer) CloseArchive() { m.setArchive(false) }
 // delete confirmation and the search.
 func (m *SessionViewer) setArchive(open bool) {
 	m.ArchiveView = open
-	m.confirm.dismiss()
+	m.confirm.Dismiss()
 	m.SearchInput.SetValue("")
 	m.stale = true
 	m.ensure()
@@ -492,7 +492,7 @@ func (m *SessionViewer) setArchive(open bool) {
 
 func (m *SessionViewer) ForgetPreview(id string) {
 	delete(m.previews, id)
-	m.confirm.dismiss()
+	m.confirm.Dismiss()
 }
 
 // Init is the sessions screen opening: it builds the rows it draws.
@@ -519,15 +519,15 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyPressMsg:
-		if m.rename.active() {
-			return m, m.rename.key(msg)
+		if m.rename.Active() {
+			return m, m.rename.Key(msg)
 		}
-		if m.confirm.asking() {
-			if !m.confirm.key(msg) {
+		if m.confirm.Asking() {
+			if !m.confirm.Key(msg) {
 				return m, nil
 			}
-			id := m.confirm.target
-			m.confirm.dismiss()
+			id := m.confirm.Target
+			m.confirm.Dismiss()
 			s, _ := m.session(id)
 			return m, func() tea.Msg {
 				return SessionDeleteMsg{ID: id, Condition: daemon.SessionCondition{ETag: s.ETag, FamilyRevision: s.FamilyRevision}}
@@ -540,7 +540,7 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 		switch key := msg.String(); {
 		case (key == "ctrl+d" || key == "ctrl+x") && m.ArchiveView:
 			if item, ok := m.Highlighted(); ok {
-				m.confirm.ask("delete", item.ID, "delete", sessionDeletePrompt)
+				m.confirm.Ask("delete", item.ID, "delete", sessionDeletePrompt)
 			}
 			return m, nil
 		case key == "ctrl+a":

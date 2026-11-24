@@ -123,7 +123,7 @@ for communication.
 Clients rank working agents before idle agents, then closed agents. More recent
 activity ranks first within a state. A branch uses its best descendant rank so a
 working child can bring its ancestors forward. Equal branches use creation order
-and ID. See [TUI ordering](../cli/internal/tui/agents_order.go) and
+and ID. See [TUI ordering](../cli/internal/tui/agents/order.go) and
 [web ordering](../web/src/lib/agentTree.ts). Check both clients when changing
 this policy.
 

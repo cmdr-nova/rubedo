@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -220,7 +222,7 @@ func (f *mcpForm) view(width int) []string {
 	if f.Editing != "" {
 		title = "edit " + f.Editing
 	}
-	rows := []string{DefaultStyles.Bold.Render(title)}
+	rows := []string{chrome.DefaultStyles.Bold.Render(title)}
 	for i, key := range f.fields() {
 		value, pad := f.Transport, 13
 		if key != fieldTransport {
@@ -239,12 +241,12 @@ func (f *mcpForm) view(width int) []string {
 
 // footer explains the focused field and lists the form's keys.
 func (f *mcpForm) footer(width int) string {
-	var own []hint
+	var own []chrome.Hint
 	note := ""
 	switch f.current() {
 	case fieldTransport:
 		if f.Editing == "" {
-			own = []hint{{"←→", "http or stdio"}}
+			own = []chrome.Hint{{Key: "←→", Does: "http or stdio"}}
 		}
 	case fieldToken:
 		note = "optional · sent as an Authorization: Bearer header"

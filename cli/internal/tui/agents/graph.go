@@ -1,11 +1,14 @@
-package tui
+package agents
 
 import (
+	"albedo/cli/internal/terminalui"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -15,7 +18,7 @@ type agentPacket struct {
 	to     string
 	edge   string
 	path   [][2]int
-	hue    rgb
+	hue    chrome.RGB
 	pos    float64
 	blocks int
 	bytes  int
@@ -23,30 +26,25 @@ type agentPacket struct {
 
 type agentFloat struct {
 	text string
-	hue  rgb
+	hue  chrome.RGB
 	x, y int
 	t    float64
 }
 
-func (m *AgentsViewModel) dagWidth() int {
-	w := m.paneWidth()
-	if w > 0 {
-		return m.Width - w - 2
-	}
-	return m.Width - 1
+func (m *Model) dagWidth() int {
+	width, _ := terminalui.GraphColumns(m.Width)
+	return width
 }
 
-func (m *AgentsViewModel) paneWidth() int {
-	if m.Width < paneMinWidth {
-		return 0
-	}
-	return min(46, max(36, m.Width/3))
+func (m *Model) paneWidth() int {
+	_, width := terminalui.GraphColumns(m.Width)
+	return width
 }
 
 // layout places dots by depth, each depth wrapped into rows that fit the
 // pane, parents before their children so a family stays together. Siblings
 // go in agentRank order, and a parent's closed leaves fold into one dot.
-func (m *AgentsViewModel) layout() {
+func (m *Model) layout() {
 	// The app sizes every screen, including this one before it first opens.
 	if m.nodes == nil {
 		return
@@ -157,7 +155,7 @@ func ids(nodes []*agentNode) []string {
 
 // ranks is every agent's rank; while the view holds still an agent keeps the
 // rank it had, and one that joined since takes its own.
-func (m *AgentsViewModel) ranks() map[string]agentRank {
+func (m *Model) ranks() map[string]agentRank {
 	if !m.holding() {
 		m.held = nil
 	}
@@ -172,13 +170,13 @@ func (m *AgentsViewModel) ranks() map[string]agentRank {
 	return ranks
 }
 
-func (m *AgentsViewModel) holding() bool {
+func (m *Model) holding() bool {
 	return m.find.active() || time.Now().Before(m.holdUntil)
 }
 
 // hold keeps the order as it is for agentsHold after the selection moves,
 // so the next key lands where the reader looked; agentsSettleMsg lets it go.
-func (m *AgentsViewModel) hold() tea.Cmd {
+func (m *Model) hold() tea.Cmd {
 	if m.held == nil || !m.holding() {
 		m.held = m.ranks()
 	}
@@ -188,7 +186,7 @@ func (m *AgentsViewModel) hold() tea.Cmd {
 }
 
 // at is where the dot for id (an agent or a fold) is.
-func (m *AgentsViewModel) at(id string) (x, y int, ok bool) {
+func (m *Model) at(id string) (x, y int, ok bool) {
 	if f := m.folds[id]; f != nil {
 		return f.x, f.y, true
 	}
@@ -230,7 +228,7 @@ func edgeKey(a, b string) string { return a + ">" + b }
 // send starts a packet from one dot to another. Its weight is the bytes the
 // letter or message carried, which the daemon counted; nothing here estimates
 // tokens, because no provider measured them.
-func (m *AgentsViewModel) send(from, to string, bytes int) {
+func (m *Model) send(from, to string, bytes int) {
 	a, b := m.nodes[from], m.nodes[to]
 	if a == nil || b == nil || from == to {
 		return
@@ -251,7 +249,7 @@ func (m *AgentsViewModel) send(from, to string, bytes int) {
 }
 
 // step advances one frame of animation.
-func (m *AgentsViewModel) step() {
+func (m *Model) step() {
 	now := time.Now()
 	dt := math.Min(0.2, now.Sub(m.last).Seconds())
 	m.last = now
@@ -298,7 +296,7 @@ func (m *AgentsViewModel) step() {
 
 // moving is whether the next frame can differ from this one: running agents
 // pulse, and packets, heat, floats, flashes, and notices play out.
-func (m AgentsViewModel) moving() bool {
+func (m Model) moving() bool {
 	if len(m.packets) > 0 || len(m.heat) > 0 || len(m.floats) > 0 || m.noticeT > 0 {
 		return true
 	}
@@ -331,11 +329,11 @@ func compactBytes(n int) string {
 
 var agentGlyphs = map[int]rune{5: '│', 10: '─', 6: '╭', 12: '╮', 3: '╰', 9: '╯', 7: '├', 13: '┤', 14: '┬', 11: '┴', 15: '┼', 1: '│', 4: '│', 2: '─', 8: '─'}
 
-func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
+func (m *Model) drawEdges(c *agentCanvas) {
 	type mark struct {
 		mask   int
 		heat   float64
-		hue    rgb
+		hue    chrome.RGB
 		dotted bool
 	}
 	marks := map[[2]int]*mark{}
@@ -356,6 +354,9 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 		cells := append([][2]int{{from.x, from.y}}, route(from, to)...)
 		for i := 1; i < len(cells); i++ {
 			cell, prev := cells[i], cells[i-1]
+			if !c.visible(cell[1]) {
+				continue
+			}
 			mk := marks[cell]
 			if mk == nil {
 				mk = &mark{hue: from.hue}
@@ -407,7 +408,7 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 		}
 		draw(a, b, heat, true)
 	}
-	decor := agentColors().decor
+	decor := chrome.AgentColors().Decor
 	for cell, mk := range marks {
 		g := agentGlyphs[mk.mask]
 		if g == 0 {
@@ -421,12 +422,12 @@ func (m *AgentsViewModel) drawEdges(c *agentCanvas) {
 				g = '┄'
 			}
 		}
-		c.put(cell[0], cell[1], string(g), decor.mix(mk.hue, math.Min(1, mk.heat*1.1)))
+		c.put(cell[0], cell[1], string(g), decor.Mix(mk.hue, math.Min(1, mk.heat*1.1)))
 	}
 }
 
-func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
-	t, colors := m.clock, agentColors()
+func (m *Model) drawNodes(c *agentCanvas) {
+	t, colors := m.clock, chrome.AgentColors()
 	matches := m.find.matches(m)
 	for _, f := range m.folds {
 		glyph := "▸"
@@ -434,12 +435,12 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			glyph = "▾"
 		}
 		label := fmt.Sprintf("%d closed", len(f.members))
-		hue := colors.faint
+		hue := colors.Faint
 		c.put(f.x, f.y, glyph, hue)
 		if f.id == m.selected {
 			c.put(f.x-1, f.y, "[", hue)
 			c.put(f.x+2+ansi.StringWidth(label), f.y, "]", hue)
-			hue = colors.hi
+			hue = colors.Hi
 		}
 		c.put(f.x+2, f.y, label, hue)
 	}
@@ -448,37 +449,37 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			continue
 		}
 		glyph := "●"
-		var hue rgb
+		var hue chrome.RGB
 		switch {
 		case id == agentsYou:
-			glyph, hue = "◆", colors.you
+			glyph, hue = "◆", colors.You
 		case n.running:
 			p := 0.5 + 0.5*math.Sin(t*5+n.phase)
 			if p > 0.55 {
 				glyph = "◉"
 			}
-			hue = n.hue.mix(colors.faint, 0.2).mix(n.hue, p)
+			hue = n.hue.Mix(colors.Faint, 0.2).Mix(n.hue, p)
 		case n.closed:
-			glyph, hue = "✓", n.hue.mix(colors.faint, 0.5)
+			glyph, hue = "✓", n.hue.Mix(colors.Faint, 0.5)
 		default:
 			glyph = "○"
 			if n.peer {
 				glyph = "◇"
 			}
-			hue = n.hue.mix(colors.faint, 0.3)
+			hue = n.hue.Mix(colors.Faint, 0.3)
 		}
 		if n.flash > 0 {
-			hue = hue.mix(colors.hi, n.flash*0.7)
+			hue = hue.Mix(colors.Hi, n.flash*0.7)
 		}
-		label := n.hue.mix(colors.hi, 0.35)
+		label := n.hue.Mix(colors.Hi, 0.35)
 		// A search dims the agents it does not find.
 		if matches != nil && !matches[id] && id != agentsYou {
-			label, hue = colors.faint, colors.faint
+			label, hue = colors.Faint, colors.Faint
 		}
 		c.put(n.x, n.y, glyph, hue)
 		name := ansi.Truncate(n.name, agentsSlotW-4, "…")
 		if id == m.selected {
-			label = colors.hi
+			label = colors.Hi
 			c.put(n.x-1, n.y, "[", n.hue)
 			c.put(n.x+2+ansi.StringWidth(name), n.y, "]", n.hue)
 		}
@@ -487,9 +488,9 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			switch {
 			case m.root != "":
 			case m.err != nil:
-				c.put(n.x, n.y+2, "could not load agents", colors.faint)
+				c.put(n.x, n.y+2, "could not load agents", colors.Faint)
 			default:
-				c.put(n.x, n.y+2, "loading agents…", colors.faint)
+				c.put(n.x, n.y+2, "loading agents…", colors.Faint)
 			}
 			continue
 		}
@@ -503,13 +504,13 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			}
 			bars.WriteRune(agentsBars[max(0, min(7, int(math.Round(v*7))))])
 		}
-		barHue := colors.decor
+		barHue := colors.Decor
 		if n.running && (matches == nil || matches[id]) {
 			barHue = n.hue
 		}
 		c.put(n.x+2, n.y+1, bars.String(), barHue)
 		if n.outputBytes > 0 {
-			c.put(n.x+8, n.y+1, compactBytes(n.outputBytes), colors.faint)
+			c.put(n.x+8, n.y+1, compactBytes(n.outputBytes), colors.Faint)
 		}
 	}
 	for _, p := range m.packets {
@@ -521,13 +522,13 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			}
 			glyph, hue := "▪", p.hue
 			if i == 0 {
-				glyph, hue = "■", p.hue.mix(colors.hi, 0.35)
+				glyph, hue = "■", p.hue.Mix(colors.Hi, 0.35)
 			}
 			c.put(p.path[idx][0], p.path[idx][1], glyph, hue)
 		}
 	}
 	for _, f := range m.floats {
 		rise := min(2, int(f.t*2.2))
-		c.put(f.x, f.y-rise, f.text, f.hue.mix(colors.decor, math.Min(1, f.t/1.4)))
+		c.put(f.x, f.y-rise, f.text, f.hue.Mix(colors.Decor, math.Min(1, f.t/1.4)))
 	}
 }

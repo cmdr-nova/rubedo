@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 )
 
-func (m *AppModel) initScreen() tea.Cmd {
+func (m *Workspace) initScreen() tea.Cmd {
 	switch m.State {
 	case AppStateChat:
 		return tea.Batch(m.Chat.Init(), m.loadCommandCatalogCmd(m.CatalogGen), m.recordOpenCmd(m.ActiveSession.ID))
@@ -16,7 +18,7 @@ func (m *AppModel) initScreen() tea.Cmd {
 	return nil
 }
 
-func (m *AppModel) returnToChat() tea.Cmd {
+func (m *Workspace) returnToChat() tea.Cmd {
 	if m.Chat.SessionID != m.ActiveSession.ID {
 		return tea.Batch(m.setChatSession(*m.ActiveSession, false), m.recordOpenCmd(m.ActiveSession.ID))
 	}
@@ -24,7 +26,7 @@ func (m *AppModel) returnToChat() tea.Cmd {
 	return nil
 }
 
-func (m *AppModel) openLogin(name string) tea.Cmd {
+func (m *Workspace) openLogin(name string) tea.Cmd {
 	previous := m.Login.Close()
 	m.Login = NewLoginModel(m.Conn, name, m.openBrowser)
 	m.Login.SetSize(m.Width, m.Height)
@@ -32,7 +34,7 @@ func (m *AppModel) openLogin(name string) tea.Cmd {
 	return tea.Batch(previous, m.Login.Init())
 }
 
-func (m *AppModel) openSessions() tea.Cmd {
+func (m *Workspace) openSessions() tea.Cmd {
 	m.State = AppStateSessionPicker
 	m.updateSessionPickerItems()
 	m.SessionGen++
@@ -44,13 +46,13 @@ type screen interface {
 	Init() tea.Cmd
 }
 
-func (m *AppModel) openScreen(state AppState, s screen) tea.Cmd {
+func (m *Workspace) openScreen(state AppState, s screen) tea.Cmd {
 	s.SetSize(m.Width, m.Height)
 	m.State = state
 	return s.Init()
 }
 
-func (m *AppModel) openModelPicker() tea.Cmd {
+func (m *Workspace) openModelPicker() tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -60,7 +62,7 @@ func (m *AppModel) openModelPicker() tea.Cmd {
 	return m.openScreen(AppStateModelPicker, &m.ModelPicker)
 }
 
-func (m *AppModel) openExtensionPicker() tea.Cmd {
+func (m *Workspace) openExtensionPicker() tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -70,12 +72,12 @@ func (m *AppModel) openExtensionPicker() tea.Cmd {
 
 // openConfigPage opens the extension settings screen, which is not scoped to
 // a session.
-func (m *AppModel) openConfigPage() tea.Cmd {
+func (m *Workspace) openConfigPage() tea.Cmd {
 	m.ConfigPage = NewConfigPageModel(m.Conn)
 	return m.openScreen(AppStateConfigPage, &m.ConfigPage)
 }
 
-func (m *AppModel) openTreePicker(forkOnly bool) tea.Cmd {
+func (m *Workspace) openTreePicker(forkOnly bool) tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -86,18 +88,18 @@ func (m *AppModel) openTreePicker(forkOnly bool) tea.Cmd {
 	return m.openScreen(AppStateTreePicker, &m.TreePicker)
 }
 
-func (m *AppModel) openQuota() tea.Cmd {
+func (m *Workspace) openQuota() tea.Cmd {
 	m.Quota = NewQuotaModel(m.Conn)
 	return m.openScreen(AppStateQuota, &m.Quota)
 }
 
 // openUsage opens the usage screen, which is not scoped to a session.
-func (m *AppModel) openUsage() tea.Cmd {
+func (m *Workspace) openUsage() tea.Cmd {
 	m.Usage = NewUsageModel(m.Conn)
 	return m.openScreen(AppStateUsage, &m.Usage)
 }
 
-func (m *AppModel) openContextInspector() tea.Cmd {
+func (m *Workspace) openContextInspector() tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -107,7 +109,7 @@ func (m *AppModel) openContextInspector() tea.Cmd {
 
 // openFolderPicker offers the session another folder; a retry is the turn
 // its missing folder refused.
-func (m *AppModel) openFolderPicker(retry *WorkspaceRetry) tea.Cmd {
+func (m *Workspace) openFolderPicker(retry *WorkspaceRetry) tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil
 	}
@@ -119,7 +121,7 @@ func (m *AppModel) openFolderPicker(retry *WorkspaceRetry) tea.Cmd {
 }
 
 // openFolderBrowser lists sessions by folder, from the sessions view.
-func (m *AppModel) openFolderBrowser(query string) tea.Cmd {
+func (m *Workspace) openFolderBrowser(query string) tea.Cmd {
 	m.FolderPicker.Close()
 	m.FolderPicker = NewFolderBrowser(daemonFolders{conn: m.Conn}, m.Workspace, query)
 	m.FolderPicker.Tick = m.Tick
@@ -128,7 +130,7 @@ func (m *AppModel) openFolderBrowser(query string) tea.Cmd {
 }
 
 // moved takes the daemon's answer to moving the session on screen.
-func (m *AppModel) moved(msg FolderMovedMsg) tea.Cmd {
+func (m *Workspace) moved(msg FolderMovedMsg) tea.Cmd {
 	if m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID {
 		return nil
 	}
@@ -136,7 +138,7 @@ func (m *AppModel) moved(msg FolderMovedMsg) tea.Cmd {
 		if m.State == AppStateFolderPicker {
 			m.FolderPicker.Refused(msg.Err)
 		} else {
-			m.AddError(operationError(msg.Err, "Could not move this session: ", "Session may have moved; check its folder before trying again."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not move this session: ", "Session may have moved; check its folder before trying again."))
 		}
 		return m.refusedConfigurationCmd(msg.Err)
 	}
@@ -152,7 +154,7 @@ func (m *AppModel) moved(msg FolderMovedMsg) tea.Cmd {
 
 // Close releases this application's reads and subscriptions. Shared daemon
 // work and admitted mutations continue independently of the terminal.
-func (m *AppModel) Close() tea.Cmd {
+func (m *Workspace) Close() tea.Cmd {
 	m.Chat.Close()
 	m.Agents.Close()
 	m.ModelPicker.Close()

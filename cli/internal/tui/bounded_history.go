@@ -23,26 +23,25 @@ const (
 )
 
 type HistoryEntry struct {
-	MessageID       string
-	ID              string
-	Source          daemon.InputSource
-	MailKind        string
-	SenderSessionID string
-	ToolArgs        map[string]any
+	ToolArgs map[string]any
 	// facts is what this entry contributes to a grouped row, computed once
 	// when the entry settles. Targets stay as recorded; naming is at render.
-	facts               *entryFacts
-	ToolTrace           *daemon.ToolTrace
-	ShellCommand        *daemon.ShellCommand
-	ShellOutputLoaded   bool
-	ShellExpandedOutput string
+	facts        *entryFacts
+	ToolTrace    *daemon.ToolTrace
+	ShellCommand *daemon.ShellCommand
 	// Skill is the skill a user's slash activation loaded.
-	Skill      *daemon.SkillLoad
-	Speaker    string
-	Mood       mood
-	Text       string
-	ToolName   string
-	ToolResult string
+	Skill               *daemon.SkillLoad
+	MessageID           string
+	ID                  string
+	Source              daemon.InputSource
+	MailKind            string
+	SenderSessionID     string
+	ShellExpandedOutput string
+	Speaker             string
+	Mood                mood
+	Text                string
+	ToolName            string
+	ToolResult          string
 	// ToolStatus is the daemon's outcome of the call: "completed" or "failed".
 	ToolStatus string
 	ToolTitle  string
@@ -67,7 +66,8 @@ type HistoryEntry struct {
 	CacheDriftTokens int
 	// Seq is the newest transcript row this entry came from; 0 until a
 	// `committed` event says which rows cover it.
-	Seq int64
+	Seq               int64
+	ShellOutputLoaded bool
 	// Live is a reply still streaming in. It renders on every token, so it
 	// skips the second rendering that marks wraps for a copy until it settles.
 	Live bool
@@ -187,6 +187,12 @@ func (h *BoundedHistory) Replace(entry HistoryEntry) bool {
 	h.entries[index] = entry
 	h.enforceBounds()
 	return true
+}
+
+// insert adds a reconstructed boundary while an older page is being joined.
+func (h *BoundedHistory) insert(at int, entry HistoryEntry) {
+	h.totalBytes += entry.ComputeSize()
+	h.entries = slices.Insert(h.entries, at, entry)
 }
 
 // Prepend puts older entries before the retained ones. It does not evict:

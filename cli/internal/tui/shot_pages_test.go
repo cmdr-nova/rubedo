@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"albedo/cli/internal/testutil/tuishots"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -84,9 +86,9 @@ func pagesStatusField() daemon.FormField {
 func init() {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
-	registerShots("pages",
-		shotState{"list", pagesShot()},
-		shotState{"jobs-nested", func(width, height int) string {
+	tuishots.Register("pages",
+		tuishots.State{Name: "list", View: pagesShot()},
+		tuishots.State{Name: "jobs-nested", View: func(width, height int) string {
 			doc := &PageDocument{
 				Title:   "jobs",
 				Summary: "2 background jobs running",
@@ -123,51 +125,51 @@ func init() {
 			m.Busy = false
 			return m.View()
 		}},
-		shotState{"filtering", pagesShot(shotTyped("ruff")...)},
-		shotState{"no-match", pagesShot(shotTyped("zzz")...)},
-		shotState{"row-detail", pagesShot(down, down, down)},
-		shotState{"confirm", pagesShot(pagesChord('d'))},
-		shotState{"text-prompt", pagesShot(pagesChord('o'))},
-		shotState{"secret-prompt", pagesShot(down, down, down, pagesChord('g'), tea.KeyPressMsg{Code: 's', Text: "s"})},
-		shotState{"choice-prompt", pagesShot(down, pagesChord('t'))},
-		shotState{"actions-menu", pagesShot(pagesChord('a'))},
-		shotState{"busy", func(width, height int) string {
+		tuishots.State{Name: "filtering", View: pagesShot(shotTyped("ruff")...)},
+		tuishots.State{Name: "no-match", View: pagesShot(shotTyped("zzz")...)},
+		tuishots.State{Name: "row-detail", View: pagesShot(down, down, down)},
+		tuishots.State{Name: "confirm", View: pagesShot(pagesChord('d'))},
+		tuishots.State{Name: "text-prompt", View: pagesShot(pagesChord('o'))},
+		tuishots.State{Name: "secret-prompt", View: pagesShot(down, down, down, pagesChord('g'), tea.KeyPressMsg{Code: 's', Text: "s"})},
+		tuishots.State{Name: "choice-prompt", View: pagesShot(down, pagesChord('t'))},
+		tuishots.State{Name: "actions-menu", View: pagesShot(pagesChord('a'))},
+		tuishots.State{Name: "busy", View: func(width, height int) string {
 			m := pagesModel(width, height, pagesDoc())
 			m.Busy = true
 			return m.View()
 		}},
-		shotState{"notice", func(width, height int) string {
+		tuishots.State{Name: "notice", View: func(width, height int) string {
 			m := pagesModel(width, height, pagesDoc())
 			m.Notice = "added: write the release notes"
 			return m.View()
 		}},
-		shotState{"error", func(width, height int) string {
+		tuishots.State{Name: "error", View: func(width, height int) string {
 			m := pagesModel(width, height, pagesDoc())
 			m.Error = "daemon refused the change"
 			return m.View()
 		}},
-		shotState{"no-detail", pagesDocShot(func(doc *PageDocument) { doc.Rows[3].Detail = "" })},
-		shotState{"second-field", pagesDocShot(func(doc *PageDocument) {
+		tuishots.State{Name: "no-detail", View: pagesDocShot(func(doc *PageDocument) { doc.Rows[3].Detail = "" })},
+		tuishots.State{Name: "second-field", View: pagesDocShot(func(doc *PageDocument) {
 			doc.Actions[0].Fields = append(doc.Actions[0].Fields, daemon.FormField{Name: "notes", Label: "notes", Type: "text", Description: "what done looks like"})
 		}, append(append([]tea.Msg{pagesChord('o')}, shotTyped("write the release notes")...), enter)...)},
-		shotState{"choice-many", pagesDocShot(func(doc *PageDocument) {
+		tuishots.State{Name: "choice-many", View: pagesDocShot(func(doc *PageDocument) {
 			doc.Actions[3].Fields = []daemon.FormField{pagesStatusField()}
 		}, down, pagesChord('t'))},
-		shotState{"long-row", pagesDocShot(func(doc *PageDocument) {
+		tuishots.State{Name: "long-row", View: pagesDocShot(func(doc *PageDocument) {
 			doc.Rows[0].Text = "fix the webhook retry so a 502 from the receiver backs off instead of hammering it every second until the queue drains"
 		})},
-		shotState{"prompt-error", pagesShot(pagesChord('o'), enter)},
-		shotState{"empty", func(width, height int) string {
+		tuishots.State{Name: "prompt-error", View: pagesShot(pagesChord('o'), enter)},
+		tuishots.State{Name: "empty", View: func(width, height int) string {
 			doc := pagesDoc()
 			doc.Rows = nil
 			return pagesModel(width, height, doc).View()
 		}},
-		shotState{"loading", func(width, height int) string {
+		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewPageViewModel(nil, "s", "/work")
 			m.SetSize(width, height)
 			return m.View()
 		}},
-		shotState{"load-failed", func(width, height int) string {
+		tuishots.State{Name: "load-failed", View: func(width, height int) string {
 			m := NewPageViewModel(nil, "s", "/work")
 			m.SetSize(width, height)
 			m, _ = m.Update(pageLoadedMsg{Gen: m.Generation, Err: errors.New("daemon connection unavailable")})

@@ -5,6 +5,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 
+	"albedo/cli/internal/tui/chrome"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -14,10 +16,10 @@ import (
 // sign-in outside its own apps. Enter goes on, esc backs out, and every other
 // key is ignored.
 type termsBox struct {
-	terms daemon.Terms
 	title string
 	// back and proceed are what esc and enter do.
 	back, proceed string
+	terms         daemon.Terms
 	// once says the box will not come back after enter.
 	once bool
 }
@@ -66,19 +68,19 @@ func (b *termsBox) draw(inner int, tight bool) []string {
 		}
 	}
 	gap()
-	headline := DefaultStyles.Warning.Bold(true)
+	headline := chrome.DefaultStyles.Warning.Bold(true)
 	wrap(func(s string) string { return s }, b.terms.About)
 	wrap(func(s string) string { return headline.Render(s) }, b.terms.Headline)
 	for _, paragraph := range b.terms.Paragraphs {
 		gap()
-		wrap(func(s string) string { return DefaultStyles.Muted.Render(s) }, paragraph)
+		wrap(func(s string) string { return chrome.DefaultStyles.Muted.Render(s) }, paragraph)
 	}
 	if b.once {
 		gap()
-		wrap(func(s string) string { return DefaultStyles.Faint.Render(s) }, "albedo shows this once per provider.")
+		wrap(func(s string) string { return chrome.DefaultStyles.Faint.Render(s) }, "albedo shows this once per provider.")
 	}
 	gap()
-	hints := cdKeys([]hint{{"esc", b.back}, {"enter", b.proceed}})
+	hints := cdKeys([]chrome.Hint{{Key: "esc", Does: b.back}, {Key: "enter", Does: b.proceed}})
 	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints)
 	gap()
 	return body
