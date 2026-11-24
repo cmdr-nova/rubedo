@@ -98,8 +98,16 @@ func spell(line, text string) (string, bool) {
 
 // rowText is what a row says: its plain text without quote bars or padding.
 func rowText(line string) string {
-	_, text, _ := selectedRange(line, 0, math.MaxInt, quoteColumns(line))
-	return strings.TrimRight(text, " ")
+	// Printable ASCII has one cell per byte and carries no quote bars.
+	// Whole-row comparisons need no grapheme or column boundaries here.
+	plain := ansi.Strip(line)
+	for i := 0; i < len(plain); i++ {
+		if plain[i] < ' ' || plain[i] > '~' {
+			_, text, _ := selectedRange(line, 0, math.MaxInt, quoteColumns(line))
+			return strings.TrimRight(text, " ")
+		}
+	}
+	return strings.TrimRight(plain, " ")
 }
 
 type Point struct {
