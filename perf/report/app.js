@@ -235,7 +235,7 @@
       ([, m]) => m.verdict === 'over_budget' || m.verdict === 'regressed',
     );
     if (failing.length) {
-      const [key, metric] = failing[0];
+      const [key, metric] = failing.find(([, m]) => !m.advisory) ?? failing[0];
       const base = metric.baseline;
       const rise = base
         ? ` went up ${Math.round((100 * (metric.value - base)) / base)}%`
@@ -243,7 +243,7 @@
       const why =
         metric.verdict === 'over_budget' ? 'over budget' : 'a regression';
       const more = failing.length > 1 ? `, and ${failing.length - 1} more` : '';
-      return `${NAMES[key] ?? key}${rise} (${why})${more}.`;
+      return `${NAMES[key] ?? key}${rise} (${why}${metric.advisory ? ', advisory' : ''})${more}.`;
     }
     if (!state.other)
       return state.runs.length > 1
@@ -314,32 +314,34 @@
         value,
         el('p', 'meaning', meaning),
       );
+      const notes = el('div', 'secondary');
       if (isSingle(metric))
-        tile.append(el('p', 'secondary', 'one run, no noise estimate'));
+        notes.append(el('p', null, 'one run, no noise estimate'));
       if (metric.comparison === 'absolute')
-        tile.append(
-          el('p', 'secondary', 'Gated against its absolute ceiling only'),
+        notes.append(
+          el(
+            'p',
+            null,
+            metric.advisory
+              ? 'Advisory absolute ceiling'
+              : 'Gated against its absolute ceiling only',
+          ),
         );
       if (metric.baselineSkipped) {
-        const note = el(
-          'p',
-          'secondary',
-          'Baseline skipped; measurement changed',
-        );
+        const note = el('p', null, 'Baseline skipped; measurement changed');
         note.title = metric.baselineSkipped;
-        tile.append(note);
+        notes.append(note);
       }
       if (key === 'boot_beam' && metric.regressionLimit != null) {
         const limit = el(
           'p',
-          'secondary',
+          null,
           `Regression limit ${size(metric.regressionLimit)}`,
         );
         limit.title = `${exact(metric.regressionLimit)}; baseline ${exact(metric.baseline)}${metric.baseCommit ? ` from ${metric.baseCommit}` : ''}`;
-        tile.append(limit);
+        notes.append(limit);
       }
       if (key === 'retained_turn_beam') {
-        const notes = el('div', 'secondary');
         const process = run.gated.retained_turn_tree_uss;
         if (process) {
           const line = el(
@@ -359,28 +361,28 @@
           warm.title = `memory after the first ${run.warmup.turns} turns minus before the first: ${exact(run.warmup.memory)}, not gated`;
           notes.append(warm);
         }
-        if (notes.childElementCount) tile.append(notes);
       }
       const appended = run.gated.disk_appended_per_turn;
       if (key === 'disk_written_per_turn' && appended) {
         const line = el(
           'p',
-          'secondary',
+          null,
           `${size(appended.value)} by write calls, without checkpoints`,
         );
         line.title = `${exact(appended.value)} per turn to every file but the database, which checkpoints copy into on a timer`;
-        tile.append(line);
+        notes.append(line);
       }
       const backfilled = run.gated.disk_backfilled_per_turn;
       if (key === 'disk_written_per_turn' && backfilled) {
         const line = el(
           'p',
-          'secondary',
+          null,
           `+${size(backfilled.value)} copied in by checkpoints`,
         );
         line.title = `${exact(backfilled.value)} per turn that WAL checkpoints copy into the database, up to 30 s after the turn`;
-        tile.append(line);
+        notes.append(line);
       }
+      if (notes.childElementCount) tile.append(notes);
       if (metric.budget) {
         const used = Math.min(1, metric.value / metric.budget);
         const bar = el('div', 'budget');
@@ -1122,6 +1124,7 @@
             baseline: m.baseline,
             budget: m.budget,
             verdict: m.verdict,
+            advisory: m.advisory,
             accept: m.accept,
             comparison: m.comparison,
             regressionLimit: m.regression_limit,

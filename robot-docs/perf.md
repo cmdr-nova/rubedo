@@ -17,10 +17,13 @@ nix develop -c python3 perf/run.py --mode replay --runs 5 --out /tmp/perf/result
 nix develop -c python3 perf/compare.py /tmp/perf/results.json --baseline /tmp/perf/baseline.json
 ```
 
-`--scenario NAME` selects a diagnostic subset and does not derive gates. Record
-mode requires `--runs 1` and `--url`. It records responses instead of measuring.
-[`run.py`](../perf/run.py) defines the arguments and exit status.
-[`scenarios.py`](../perf/scenarios.py) defines the workloads.
+Use `--scenario NAME` to reproduce the gates for one workload. Repeat the flag
+to combine workloads. The two peak gates require `chat`, `coding`, and `long`
+together. `agents` supplies diagnostic observations. Pass the same baseline JSON
+to reproduce historical comparisons. Record mode requires `--runs 1` and
+`--url`. It records responses instead of measuring. [`run.py`](../perf/run.py)
+defines the arguments and exit status. [`scenarios.py`](../perf/scenarios.py)
+defines the workloads.
 
 ## Measurements
 
@@ -159,8 +162,12 @@ Each metric defaults to `comparison = "regression"`. A metric with
 `comparison = "absolute"` checks only its ceiling and retains the historical
 baseline for reference. Byte metrics use 1% of the baseline. Disk metrics use
 the larger of three times baseline noise and the configured floor. Other metrics
-also include 5% of the baseline in that maximum. A result over its ceiling fails
-even without a baseline. Candidate noise never widens its own tolerance.
+also include 5% of the baseline in that maximum. The `[required]` table pairs
+the four PR workloads with their five blocking ceilings. All other ceilings and
+historical increases are advisory. Main and manual runs also collect the
+remaining scenarios. To reproduce the PR workload, pass
+`--scenario fan-out --scenario pool --scenario kernel --scenario long` with
+`--runs 5`. Candidate noise never widens its own tolerance.
 
 A metric's optional `measurement` tag identifies its workload contract. Missing
 tags mean `legacy`. Different tags skip the historical baseline comparison and
@@ -168,11 +175,11 @@ print the reason, while the absolute ceiling still applies. Change a tag only
 when the measurement boundary changes, not to accept a production regression. A
 later result with the same tag uses the normal regression rules.
 
-`boot_tree_uss` uses an absolute ceiling because allocator and process-memory
-variation can move its batch median without comparable retained BEAM growth.
-`boot_beam` compares retained BEAM at the same empty checkpoint using
-`beam_kept`. These gates bound the process footprint and detect retained-memory
-growth separately. Older records without `boot_beam` supply no baseline for that
+`boot_tree_uss` reports an advisory absolute ceiling because allocator and
+process-memory variation can move its batch median without comparable retained
+BEAM growth. `boot_beam` compares retained BEAM at the same empty checkpoint
+using `beam_kept`. The process footprint remains visible alongside the retained
+BEAM measurement. Older records without `boot_beam` supply no baseline for that
 metric, so its first comparison uses only the ceiling.
 
 `retained_turn_tree_uss` also uses its fixed absolute ceiling. Unused allocator

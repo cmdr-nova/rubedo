@@ -7,11 +7,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from urllib.error import URLError
 
 from isolation import IsolationError, Sandbox
 from records import Repo, accepted, baseline as compose, is_main_push
 from render import SCANNER, build_site, read_result
-from compare import print_summary
+from compare import load_budgets, print_summary, required_metrics
 
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
@@ -102,23 +103,42 @@ def baseline(shared, sha):
 def replay(root, shared, sandbox, runner_env):
     """Replay as perf-agent; copy its result into root and return its exit code."""
     output = sandbox.directory / "results.json"
-    base = baseline(shared, runner_env["PERF_COMMIT"])
-    measured = sandbox.run(
-        [
-            "python3",
-            "perf/run.py",
-            "--mode",
-            "replay",
-            "--runs",
-            "5",
-            "--out",
-            str(output),
-            *(["--baseline", str(base)] if base else []),
-        ],
-        runner_env,
-        # Spindle stops a workflow at 40 minutes; fail here first, with a reason.
-        timeout=1800,
-    )
+    pr = os.environ.get("TANGLED_PIPELINE_KIND") == "pull_request"
+    try:
+        base = None if pr else baseline(shared, runner_env["PERF_COMMIT"])
+    except (URLError, TimeoutError) as error:
+        print(
+            f"historical baseline unavailable ({error}); checking absolute budgets",
+            flush=True,
+        )
+        base = None
+    scenarios = load_budgets()["required"] if pr else ()
+    try:
+        measured = sandbox.run(
+            [
+                "python3",
+                "perf/run.py",
+                "--mode",
+                "replay",
+                "--runs",
+                "5",
+                "--out",
+                str(output),
+                *(arg for name in scenarios for arg in ("--scenario", name)),
+                *(["--baseline", str(base)] if base else []),
+            ],
+            runner_env,
+            # Spindle stops a workflow at 40 minutes; fail here first, with a reason.
+            timeout=1800,
+        )
+    except subprocess.TimeoutExpired:
+        data = sandbox.read(output)
+        if data:
+            SCANNER.check(data, label="interrupted replay")
+            print_summary(json.loads(data))
+        raise SystemExit(
+            "measurement incomplete: replay exceeded 1800 seconds"
+        ) from None
     data = sandbox.read(output)
     if data is None:
         raise SystemExit(measured.returncode or 1)
@@ -137,12 +157,13 @@ def main():
         measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"
         result = read_result(result_path)
-        # run.py writes after every scenario, so a crash leaves a partial
-        # result with no gated numbers. It is not a run; publish nothing.
-        if not result["gated"]:
-            scenarios = ", ".join(result["scenarios"]) or "none"
+        missing = required_metrics(load_budgets()) - result["gated"].keys()
+        if missing:
+            print(f"missing required metrics: {', '.join(sorted(missing))}", flush=True)
+        if result.get("errors") or result.get("pending") or missing:
+            print_summary(result)
             raise SystemExit(
-                f"replay did not finish (scenarios done: {scenarios}); nothing published"
+                "measurement incomplete; partial metrics excluded from baselines"
             )
         print(f"replay process exit: {measurement}", flush=True)
         print(
@@ -150,7 +171,8 @@ def main():
             flush=True,
         )
         print_summary(result)
-        publication = 0
+        if result.get("subset"):
+            raise SystemExit(measurement or (result["verdict"] != "pass"))
         try:
             # Publication can expose a password in argv. End the model-controlled
             # uid before starting the publisher, even after scenario teardown.
@@ -173,6 +195,11 @@ def main():
                     ]
                 ).returncode
                 print(f"publication process exit: {publication}", flush=True)
+                if publication:
+                    print(
+                        "performance report publication failed; see publisher output above",
+                        flush=True,
+                    )
             else:
                 print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
         except Exception as error:
@@ -181,8 +208,7 @@ def main():
         finally:
             # Preserve fork-PR raw data after every outcome's compact diagnostics.
             print(json.dumps(result, indent=2), flush=True)
-        # Neither a successful deploy nor an unavailable publisher can hide red.
-        raise SystemExit(measurement or (result["verdict"] != "pass") or publication)
+        raise SystemExit(measurement or (result["verdict"] != "pass"))
 
 
 if __name__ == "__main__":

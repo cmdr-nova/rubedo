@@ -12,7 +12,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from compare import compare, load
+from compare import compare, load, print_summary
 from scenarios import (
     KERNEL_WARMUP_CELLS,
     KernelReleased,
@@ -251,11 +251,12 @@ def derived(runs):
         if len(values) == 1:
             metrics[name]["single_sample"] = True
 
-    if runs["boot"][0]["checkpoints"]:
+    if "boot" in runs:
         add(
             "boot_tree_uss", [run["checkpoints"][0]["tree_uss"] for run in runs["boot"]]
         )
         add("boot_beam", [beam_kept(run["checkpoints"][0]) for run in runs["boot"]])
+    if "fan-out" in runs or "long" in runs:
         # USS, not PSS: PSS splits shared library pages with whatever other
         # process maps the same files (another BEAM on the host moved it 8 MB).
         for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
@@ -265,33 +266,36 @@ def derived(runs):
 
             fit = robust_slope if field == "beam" else slope
 
-            add(
-                "idle_session_" + label,
-                [
-                    fit(
-                        [
-                            (point["count"], value(point))
-                            for point in run["checkpoints"]
-                            if point["label"] == "sessions"
-                        ]
-                    )
-                    for run in runs["fan-out"]
-                ],
-            )
-            add(
-                "retained_turn_" + label,
-                [
-                    fit(
-                        [
-                            (point["count"], value(point))
-                            for point in run["checkpoints"]
-                            if point["label"] == "turn"
-                            and point["count"] >= WARMUP_TURNS
-                        ]
-                    )
-                    for run in runs["long"]
-                ],
-            )
+            if "fan-out" in runs:
+                add(
+                    "idle_session_" + label,
+                    [
+                        fit(
+                            [
+                                (point["count"], value(point))
+                                for point in run["checkpoints"]
+                                if point["label"] == "sessions"
+                            ]
+                        )
+                        for run in runs["fan-out"]
+                    ],
+                )
+            if "long" in runs:
+                add(
+                    "retained_turn_" + label,
+                    [
+                        fit(
+                            [
+                                (point["count"], value(point))
+                                for point in run["checkpoints"]
+                                if point["label"] == "turn"
+                                and point["count"] >= WARMUP_TURNS
+                            ]
+                        )
+                        for run in runs["long"]
+                    ],
+                )
+    if {"chat", "coding", "long"} <= runs.keys():
         # The daemon's own peak over a turn, kernels and jobs left out. Coding's
         # first turn starts the session's kernel: the daemon's side of that
         # is kernel_start_daemon_uss, the kernel's own the kernel gates.
@@ -311,6 +315,7 @@ def derived(runs):
                     for i in range(len(runs["long"]))
                 ],
             )
+    if "coding" in runs:
         add(
             "kernel_start_daemon_uss",
             [
@@ -318,11 +323,12 @@ def derived(runs):
                 for run in runs["coding"]
             ],
         )
-    if runs["boot"][0]["checkpoints"]:
+    if "boot" in runs:
         add(
             "disk_written_boot",
             [run["checkpoints"][0]["writes"]["written"] for run in runs["boot"]],
         )
+    if "long" in runs:
         # A median, not a slope: a turn that lands on a WAL checkpoint, or
         # rewrites pages still dirty from the last one, is lumpy.
         add(
@@ -367,6 +373,7 @@ def derived(runs):
                 for first, last in gated
             ],
         )
+    if "idle" in runs:
         add(
             "disk_written_idle_hour",
             [
@@ -374,22 +381,23 @@ def derived(runs):
                 for first, last in (write_window("idle", run) for run in runs["idle"])
             ],
         )
-    add(
-        "request_bytes_per_turn",
-        [
-            statistics.mean(turn["sent"] for turn in run["turns"])
-            for run in runs["long"]
-        ],
-    )
-    add(
-        "request_bytes_slope",
-        [
-            slope([(turn["turn"], turn["sent"]) for turn in run["turns"]])
-            for run in runs["long"]
-        ],
-    )
-    add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
-    if runs["kernel"][0]["checkpoints"]:
+    if "long" in runs:
+        add(
+            "request_bytes_per_turn",
+            [
+                statistics.mean(turn["sent"] for turn in run["turns"])
+                for run in runs["long"]
+            ],
+        )
+        add(
+            "request_bytes_slope",
+            [
+                slope([(turn["turn"], turn["sent"]) for turn in run["turns"]])
+                for run in runs["long"]
+            ],
+        )
+        add("attach_bytes", [run["wire"]["attach_received"] for run in runs["long"]])
+    if "kernel" in runs:
         add(
             "kernel_rest_anon",
             [kernel_uss(run, "turn", 1, "pss_anon") for run in runs["kernel"]],
@@ -397,16 +405,6 @@ def derived(runs):
         add(
             "kernel_first_anon",
             [python_anon(run, "turn", 1) for run in runs["kernel"]],
-        )
-        add(
-            "kernel_forked_anon",
-            [
-                held_kernel(
-                    next(p for p in run["checkpoints"] if p["label"] == "adopted"),
-                    run["pool_sessions"]["second"],
-                )["pss_anon"]
-                for run in runs["pool"]
-            ],
         )
         add(
             "kernel_cell_slope",
@@ -425,6 +423,22 @@ def derived(runs):
                 for run in runs["kernel"]
             ],
         )
+        # Older runs sampled before the first namespace checkpoint and could
+        # mix different kernel PIDs in one slope. Their baselines are not
+        # comparable to this continuously held, checkpointed workload.
+        for name in ("kernel_rest_anon", "kernel_first_anon", "kernel_cell_slope"):
+            metrics[name]["measurement"] = "rested-kernel-v2"
+    if "pool" in runs:
+        add(
+            "kernel_forked_anon",
+            [
+                held_kernel(
+                    next(p for p in run["checkpoints"] if p["label"] == "adopted"),
+                    run["pool_sessions"]["second"],
+                )["pss_anon"]
+                for run in runs["pool"]
+            ],
+        )
         add(
             "kernel_pool_pss",
             [
@@ -437,11 +451,6 @@ def derived(runs):
                 if point["label"] == "rest"
             ],
         )
-        # Older runs sampled before the first namespace checkpoint and could
-        # mix different kernel PIDs in one slope. Their baselines are not
-        # comparable to this continuously held, checkpointed workload.
-        for name in ("kernel_rest_anon", "kernel_first_anon", "kernel_cell_slope"):
-            metrics[name]["measurement"] = "rested-kernel-v2"
     return metrics
 
 
@@ -470,7 +479,7 @@ def main():
         "--scenario",
         choices=NAMES,
         action="append",
-        help="diagnostic subset; never used by CI",
+        help="run only these scenarios and compare their available metrics",
     )
     args = parser.parse_args()
     record = args.mode == "record"
@@ -478,6 +487,8 @@ def main():
         parser.error("runs must be positive; recording requires --runs 1")
     if record != bool(args.url):
         parser.error("--url is required to record and unused in replay")
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be positive")
     jobs = args.jobs or args.runs
     if not record:
         # Five daemons replay at once, beside whatever else the runner has
@@ -489,7 +500,8 @@ def main():
     if not record and sys.platform != "linux":
         parser.error("replay memory gates require Linux /proc")
     harness.snapshot_daemon()
-    names = args.scenario or NAMES
+    names = list(dict.fromkeys(args.scenario or NAMES))
+    baseline = load(args.baseline) if args.baseline and not record else None
     raw = {}
     result = {
         "schema": 1,
@@ -518,7 +530,10 @@ def main():
         },
         "scenarios": {},
         "gated": {},
-        "verdict": "pass",
+        "subset": set(names) != set(NAMES),
+        "pending": names.copy(),
+        "errors": {},
+        "verdict": "incomplete",
     }
     try:
         for name in names:
@@ -547,26 +562,40 @@ def main():
                             flush=True,
                         )
 
-            with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
-                raw[name] = list(pool.map(repetition, range(args.runs)))
-            print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
-            result["scenarios"][name] = aggregate(name, raw[name])
-            if name == "long" and raw[name][0]["checkpoints"]:
-                result["scenarios"][name]["warmup_retained"] = warmup_retained(
-                    raw[name]
-                )
-            if name == "pool" and not record and raw[name][0]["checkpoints"]:
-                result["scenarios"][name]["pool"] = pool_report(raw[name])
-            if raw[name][0]["checkpoints"]:
-                result["scenarios"][name]["writes"] = write_report(name, raw[name])
-            args.out.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
+                    raw[name] = list(pool.map(repetition, range(args.runs)))
+                print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
+                result["scenarios"][name] = aggregate(name, raw[name])
+                if name == "long" and raw[name][0]["checkpoints"]:
+                    result["scenarios"][name]["warmup_retained"] = warmup_retained(
+                        raw[name]
+                    )
+                if name == "pool" and not record and raw[name][0]["checkpoints"]:
+                    result["scenarios"][name]["pool"] = pool_report(raw[name])
+                if raw[name][0]["checkpoints"]:
+                    result["scenarios"][name]["writes"] = write_report(name, raw[name])
+                if not record:
+                    result["gated"] = derived(raw)
+            except Exception as error:
+                if record:
+                    raise
+                raw.pop(name, None)
+                result["scenarios"].pop(name, None)
+                reason = f"{type(error).__name__}: {error}"
+                scanner.check(reason, label="scenario failure")
+                result["errors"][name] = reason
+                print(f"{name}: measurement incomplete ({reason})", flush=True)
+            result["pending"].remove(name)
+            if not record:
+                compare(result, baseline)
             scanner.write_json(args.out, result)
-        # A recording is not a measurement: slow bonsai replies release kernels.
-        if not args.scenario and not record:
-            result["gated"] = derived(raw)
-            compare(result, load(args.baseline) if args.baseline else None)
-        scanner.write_json(args.out, result)
-        return int(result["verdict"] == "fail")
+        if record:
+            result["verdict"] = "pass"
+            scanner.write_json(args.out, result)
+        else:
+            print_summary(result)
+        return int(result["verdict"] != "pass")
     finally:
         harness.shutdown()
 

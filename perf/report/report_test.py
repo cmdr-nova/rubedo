@@ -20,7 +20,7 @@ import isolation
 import publish
 from records import baseline, run_url
 from render import build_site, page, write_file
-from compare import accept_line, compare  # render put perf on the path
+from compare import compare  # render put perf on the path
 
 ROUTES = Path(__file__).with_name("routes.js")
 A, B = "a" * 40, "ab" + "c" * 38
@@ -59,6 +59,21 @@ def run_record(
 
 
 class PublicationIsolationTest(unittest.TestCase):
+    def test_partial_measurements_never_become_public_baselines(self):
+        for partial in (
+            {"pending": ["kernel"]},
+            {"errors": {"pool": "missing kernel"}},
+            {"subset": True},
+        ):
+            result = {"gated": {"boot_beam": {"value": 10}}, **partial}
+            with (
+                mock.patch.object(publish, "read_result", return_value=result),
+                mock.patch.object(publish, "Repo") as repo,
+            ):
+                with self.assertRaisesRegex(ValueError, "complete full replay"):
+                    publish.publish("result.json", "fixture")
+                repo.assert_not_called()
+
     def test_failed_process_observation_prevents_cleanup_success(self):
         sandbox = isolation.Sandbox(Path("/tmp/fixture-perf-agent"))
         with mock.patch.object(
@@ -117,7 +132,8 @@ class PublicationIsolationTest(unittest.TestCase):
                         "read_result",
                         return_value={
                             "gated": {
-                                "boot": {"value": 1, "budget": 2, "verdict": "pass"}
+                                name: {"value": 1, "budget": 2, "verdict": "pass"}
+                                for name in ci.required_metrics(ci.load_budgets())
                             },
                             "verdict": verdict,
                         },
@@ -135,7 +151,7 @@ class PublicationIsolationTest(unittest.TestCase):
                             ci.main()
                         self.assertEqual(
                             bool(stopped.exception.code),
-                            bool(measurement or verdict != "pass" or publication),
+                            bool(measurement or verdict != "pass"),
                         )
                 log = output.getvalue()
                 self.assertLess(
@@ -237,7 +253,7 @@ class BaselineTest(unittest.TestCase):
         ]
         self.assertEqual(baseline(records, {})["gated"]["turn"]["commit"], A)
 
-    def test_the_printed_accept_line_accepts_that_measurement(self):
+    def test_advisory_prompt_growth_can_supply_the_next_baseline(self):
         result = {
             "commit": B,
             "mode": "replay",
@@ -247,11 +263,10 @@ class BaselineTest(unittest.TestCase):
         compare(result, old)
         metric = result["gated"]["request_bytes_per_turn"]
         self.assertEqual((metric["verdict"], metric["base_commit"]), ("regressed", A))
-        line = accept_line("request_bytes_per_turn", B, 49956.1)
-        self.assertEqual(metric["accept"], line)
-        accepted = tomllib.loads(line)
-        record = run_record(B, request_bytes_per_turn=(49956.1, "regressed"))
-        chosen = baseline([record], accepted)["gated"]["request_bytes_per_turn"]
+        self.assertEqual(result["verdict"], "pass")
+        self.assertNotIn("accept", metric)
+        record = {"commit": B, "summary": json.dumps({"gated": result["gated"]})}
+        chosen = baseline([record], {})["gated"]["request_bytes_per_turn"]
         self.assertEqual(chosen["commit"], B)
 
     def test_the_committed_acceptances_parse(self):

@@ -9,7 +9,9 @@ replay commands. This guide covers CI, publication, and interpretation.
 
 The workflow declares pushes and pull requests to `main`, plus manual runs.
 [`ci.py`](ci.py) runs the performance and report tests, builds the CLI and a
-snapshot daemon, and replays each scenario with five fresh-home samples. It
+snapshot daemon, and takes five fresh-home samples per selected scenario. PRs
+run the four required workloads and report their verdict in the job log. Main
+pushes and manual runs replay all nine scenarios and build the report. It
 invokes measurement once, without retrying a failed measurement. CI reporting
 uses replay. The runner also supports recording.
 
@@ -17,20 +19,23 @@ The orchestration has separate outcomes:
 
 - Tests, build, isolation probes, baseline lookup, or timeouts can fail before a
   completed result exists.
-- A failed replay can leave a partial result. A failure before its first
-  completed scenario can leave no result. CI does not publish results without
-  gated metrics.
+- After each replay scenario, the runner saves completed observations and all
+  metrics whose inputs are available. A scenario exception records its name and
+  reason and allows subsequent scenarios to finish. An interrupted run lists
+  pending scenarios in its last saved result. CI prints available metric
+  verdicts and fails incomplete measurements without publishing them as
+  baselines.
 - A completed result prints the replay process exit status and a compact gate
   summary before the full JSON. The summary names each failed metric and its
   ceiling or regression limit. It includes baseline sources and acceptance
   guidance where applicable, so a truncated raw log still explains the verdict.
-  The site is built even without publishing credentials. This keeps fork-PR logs
-  useful when secrets are unavailable.
-- Without `WISP_APP_PASSWORD`, publication is skipped. Public baseline reads
-  still require network access.
-- With credentials, CI publishes before returning the gate verdict. Measurement
-  failure, a failed verdict, or publication failure makes the job fail. A green
-  measurement can therefore have a failed job because publication failed.
+  Full runs build the site even without publishing credentials.
+- Without `WISP_APP_PASSWORD`, publication is skipped. When the public baseline
+  service is unreachable, CI reports that loss of historical comparisons and
+  checks the absolute budgets.
+- With credentials, CI attempts publication after verifying measurement-user
+  cleanup and building the site. A publisher exit failure is reported
+  separately. The job enforces the replay verdict, isolation, and report build.
 
 The log also prints the publication process exit status. A skipped publication
 reports that credentials are absent. Daemon build, startup, isolation, and
@@ -77,6 +82,7 @@ baseline can draw metrics from different commits. A metric is eligible when:
 
 - Its verdict is `pass`, with no comparison baseline or a value at least as high
   as that baseline.
+- Its verdict is an advisory regression within the absolute budget.
 - Its value is lower than its comparison baseline and the next newer encountered
   result also reports a lower value. This includes `pass` results whose drop was
   inside the noise floor, as well as `improved` results. The older of those
@@ -88,9 +94,9 @@ A single low measurement must not tighten the baseline and fail later normal
 measurements. The [baseline tests](report_test.py) cover that noise defense,
 per-metric selection, and exact-value acceptance.
 
-An unaccepted regression does not become a baseline automatically. A later fix
-can still pass. Acceptance changes baseline eligibility, not the absolute
-ceilings in [`budgets.toml`](../budgets.toml).
+Historical blocking regressions require explicit acceptance. A later fix can
+still pass. Acceptance changes baseline eligibility, not the absolute ceilings
+in [`budgets.toml`](../budgets.toml).
 
 CI logs each selected metric's source and passes the composite to the runner.
 The comparison skips a metric when its measurement tag differs from the
@@ -98,9 +104,9 @@ candidate's tag. Missing tags mean `legacy`. This preserves absolute ceilings
 when a workload contract changes, without comparing incompatible measurements.
 The first passing result with the new tag can supply subsequent baselines.
 Compared metrics retain `base_commit`. With no eligible ancestor baseline, only
-budgets apply. Regressed metrics carry suggested `accept` entries, printed in CI
-and shown on the run page. Review the measurement and add a reason before
-accepting it.
+budgets apply. Blocking baseline regressions carry suggested `accept` entries,
+printed in CI and shown on the run page. Review the measurement and add a reason
+before accepting it.
 
 ## Publish records and shared assets
 

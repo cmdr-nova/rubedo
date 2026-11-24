@@ -67,8 +67,8 @@ def accepted(path=ACCEPTED):
 def baseline(records, accepted):
     """Each gated metric's baseline: the metric from the newest of `records`
     (main ancestors, newest first) that passed it, or that accepted.toml names
-    for it with the value it measured. A regressed metric never becomes a
-    baseline by itself. A lower reading needs confirmation from the next newer
+    for it with the value it measured. An in-budget advisory increase can supply the next
+    baseline. Historical blocking regressions require explicit acceptance. A lower reading needs confirmation from the next newer
     record, even when the drop was inside the noise floor and reported pass.
     None when no record has a usable metric."""
     gated, base, wanted, newer = {}, None, None, {}
@@ -87,6 +87,7 @@ def baseline(records, accepted):
                 verdict = "improved"
             usable = (
                 verdict == "pass"
+                or (verdict == "regressed" and metric.get("advisory"))
                 or (verdict == "improved" and newer.get(name) == "improved")
                 or (entry and entry["value"] == metric["value"])
             )

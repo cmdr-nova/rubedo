@@ -29,10 +29,17 @@ def accept_line(name, commit, value):
     return f'{name}.{commit} = {{ value = {value!r}, reason = "why this is expected" }}'
 
 
+def load_budgets():
+    return tomllib.loads(Path(__file__).with_name("budgets.toml").read_text())
+
+
+def required_metrics(budgets):
+    return {name for names in budgets["required"].values() for name in names}
+
+
 def compare(result, baseline=None, budgets=None):
-    limits = budgets or tomllib.loads(
-        Path(__file__).with_name("budgets.toml").read_text()
-    )
+    limits = budgets or load_budgets()
+    blocking = required_metrics(limits) if "required" in limits else limits["metrics"]
     old_metrics = baseline.get("gated", {}) if baseline else {}
     failed = False
     for name, metric in result["gated"].items():
@@ -79,18 +86,31 @@ def compare(result, baseline=None, budgets=None):
         elif tolerance is not None:
             if value > previous + tolerance:
                 metric["verdict"] = "regressed"
-                metric["accept"] = accept_line(name, result["commit"], value)
+                if not limits.get("advisory_drift", False):
+                    metric["accept"] = accept_line(name, result["commit"], value)
             elif value < previous - tolerance:
                 metric["verdict"] = "improved"
-        failed |= metric["verdict"] in ("regressed", "over_budget")
+        metric["advisory"] = name not in blocking or (
+            metric["verdict"] == "regressed" and limits.get("advisory_drift", False)
+        )
+        failed |= not metric["advisory"] and metric["verdict"] in (
+            "regressed",
+            "over_budget",
+        )
     result["base_commit"] = baseline["commit"] if baseline else None
     result["verdict"] = "fail" if failed else "pass"
+    if result.get("pending") or result.get("errors"):
+        result["verdict"] = "incomplete"
     return result
 
 
 def print_summary(result: dict[str, Any]) -> None:
     """Keep the verdict and its limits ahead of potentially truncated raw logs."""
     print(f"performance verdict: {result['verdict']}", flush=True)
+    for name, error in result.get("errors", {}).items():
+        print(f"{name}: measurement incomplete ({error})", flush=True)
+    if result.get("pending"):
+        print(f"unfinished scenarios: {', '.join(result['pending'])}", flush=True)
     for name, metric in result["gated"].items():
         limits = f"ceiling {metric['budget']:.1f}"
         if metric.get("regression_limit") is not None:
@@ -101,8 +121,11 @@ def print_summary(result: dict[str, Any]) -> None:
             )
         elif metric.get("comparison") == "absolute":
             limits += ", absolute only"
+        if metric.get("advisory"):
+            limits += ", advisory"
         print(
-            f"{name}: {metric['value']:.1f} {metric['verdict']} ({limits})", flush=True
+            f"{name}: {metric['value']:.1f} {metric['verdict']} ({limits})",
+            flush=True,
         )
         if "baseline_skipped" in metric:
             print(f"  baseline skipped: {metric['baseline_skipped']}", flush=True)
@@ -134,7 +157,7 @@ def main():
     )
     SecretScanner().write_json(args.results, result)
     print_summary(result)
-    return int(result["verdict"] == "fail")
+    return int(result["verdict"] != "pass")
 
 
 if __name__ == "__main__":

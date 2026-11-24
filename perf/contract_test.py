@@ -179,6 +179,19 @@ class PerformanceContract(unittest.TestCase):
             "fail",
         )
 
+    def test_advisory_drift_keeps_the_absolute_budget_blocking(self):
+        budgets = {
+            "metrics": {"cost": {"ceiling": 200, "kind": "bytes"}},
+            "advisory_drift": True,
+        }
+        baseline = self.result(100)
+        result = compare(self.result(150), baseline, budgets)
+        self.assertEqual(result["gated"]["cost"]["verdict"], "regressed")
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(
+            compare(self.result(201), baseline, budgets)["verdict"], "fail"
+        )
+
     def test_disk_regression_ignores_the_percentage_share(self):
         budgets = {
             "metrics": {"cost": {"ceiling": 600_000, "floor": 6_000, "kind": "disk"}}

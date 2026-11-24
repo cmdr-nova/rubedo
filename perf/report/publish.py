@@ -98,8 +98,13 @@ def update_site(event, ref, password):
 def publish(result_path, password):
     """Record one replay run and return its page URL."""
     result = read_result(result_path)
-    if not result["gated"]:
-        raise ValueError("an unfinished replay has no gated numbers to publish")
+    if (
+        result.get("subset")
+        or result.get("errors")
+        or result.get("pending")
+        or not result["gated"]
+    ):
+        raise ValueError("only a complete full replay can supply a published baseline")
     repo = Repo(password)
     blobs = {"result": repo.upload(Path(result_path).read_bytes())}
     created = now()
