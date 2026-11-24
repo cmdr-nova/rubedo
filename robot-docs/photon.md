@@ -76,12 +76,12 @@ helper's input, the helper waits for queued actions before it closes its Photon
 client. `read` and `typing` are the actions.
 
 The chat shows the assistant typing while a turn answers a received text. The
-extension's managed contribution, for the paired session only, starts a worker
-that relays the session's `TurnStarted` and `TurnEnded` signals to the manager.
-The observer sends only those signals, so provider requests and other events
-never enter the relay. `TurnStarted` names the inbox letter of an isolated
-outside event, and the manager matches it to a received message of this pairing.
-A local or scheduled prompt starts no typing.
+extension's managed contribution forwards only `TurnStarted` and `TurnEnded`
+signals to the manager with a non-blocking send that ignores a missing manager,
+so provider requests and other events are skipped and the manager ignores
+unpaired sessions. `TurnStarted` names the inbox letter of an isolated outside
+event, and the manager matches it to a received message of this pairing. A local
+or scheduled prompt starts no typing.
 
 The manager computes the state it wants, checked when a turn starts or ends and
 on each 1.5-second tick, and tells the helper only when that differs from what
@@ -100,10 +100,10 @@ quietly with nothing left to send.
 The manager does not assume Photon clears typing when the helper that set it
 exits. A new helper has told Photon nothing, so once it reports ready the
 manager sends the current state. That clears a state left by a helper that died
-with its daemon. Before the manager closes a helper, because the pairing
-changed, the session moved or was disabled for Photon, or the route stopped
-being direct, it sends typing off unless that helper already did. While no
-helper can connect, nothing changes what Photon was last told.
+with its daemon. Before the manager closes a helper that has turned typing on,
+because the pairing changed, the session moved or was disabled for Photon, or
+the route stopped being direct, it sends typing off. While no helper can
+connect, nothing changes what Photon was last told.
 
 ## Reply in Messages
 

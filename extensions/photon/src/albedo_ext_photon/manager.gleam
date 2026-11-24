@@ -80,7 +80,7 @@ pub fn start(
   |> actor.start
 }
 
-/// Project only the events the relay needs, before crossing the mailbox.
+/// Project only the turn events the manager needs.
 pub fn turn(session: String, event: extension.SessionEvent) -> Option(Message) {
   case event {
     extension.TurnStarted(isolated) -> Some(Began(session, isolated))
@@ -89,14 +89,10 @@ pub fn turn(session: String, event: extension.SessionEvent) -> Option(Message) {
   }
 }
 
-/// Tells the manager about a session's turn. A manager that is not running
-/// misses it.
+/// Sends a turn event to the manager, dropping it if the manager is not
+/// running.
 pub fn observe(manager: Manager, message: Message) -> Nil {
-  let subject = process.named_subject(manager.name)
-  case process.subject_owner(subject) {
-    Ok(_) -> process.send(subject, message)
-    Error(_) -> Nil
-  }
+  actor_call.try_send(process.named_subject(manager.name), message)
 }
 
 pub fn connected(
@@ -111,13 +107,13 @@ pub fn connected(
 }
 
 /// Photon does not promise to clear typing when the helper that set it
-/// exits, so clear it before closing the helper, unless this helper already did.
+/// exits, so clear it before closing a helper that turned it on.
 fn disconnect(state: State) -> State {
   case state.helper {
     Some(port) -> {
       case state.typing {
-        Some(False) -> Nil
-        _ -> act(port, "typing", [#("on", json.bool(False))])
+        Some(True) -> act(port, "typing", [#("on", json.bool(False))])
+        _ -> Nil
       }
       helper_port.close(port)
     }
@@ -167,21 +163,25 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
       actor.continue(next)
     }
-    Began(session, isolated) -> {
-      let answering = case state.pair {
+    Began(session, isolated) ->
+      case state.pair {
         Some(pair) if pair.session == session ->
-          option.then(isolated, ledger.letter_guid(pair, _))
-        _ -> state.answering
+          State(
+            ..state,
+            answering: option.then(isolated, ledger.letter_guid(pair, _)),
+          )
+          |> show_typing
+          |> actor.continue
+        _ -> actor.continue(state)
       }
-      actor.continue(show_typing(State(..state, answering:)))
-    }
-    Ended(session) -> {
-      let answering = case state.pair {
-        Some(pair) if pair.session == session -> None
-        _ -> state.answering
+    Ended(session) ->
+      case state.pair {
+        Some(pair) if pair.session == session ->
+          State(..state, answering: None)
+          |> show_typing
+          |> actor.continue
+        _ -> actor.continue(state)
       }
-      actor.continue(show_typing(State(..state, answering:)))
-    }
   }
 }
 

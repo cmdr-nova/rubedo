@@ -40,8 +40,16 @@ function connect({ address, token }) {
   });
 }
 
-// The daemon stops reading once it closes the helper's stdin.
+// The daemon closes both stdin and stdout when disconnecting, so an
+// in-flight reply or poll can hit EPIPE before queued actions drain.
 let closed = false;
+process.stdout.on('error', (error) => {
+  if (error.code === 'EPIPE') {
+    closed = true;
+    return;
+  }
+  throw error;
+});
 function writeFrame(frame) {
   if (!closed) process.stdout.write(JSON.stringify(frame) + '\n');
 }
@@ -184,10 +192,6 @@ async function handleCommands(commands, client, chatGuid) {
       throw new BridgeError('Invalid daemon command');
     }
   }
-  // The daemon closed the helper, often right after clearing the typing
-  // indicator. Let queued actions reach Photon before the client closes.
-  closed = true;
-  await actions;
 }
 
 async function run(commands) {
@@ -208,12 +212,26 @@ async function run(commands) {
   const client = connect(connection);
   try {
     const chatGuid = connection.directChat || (await createDirectChat(client));
-    await Promise.race([
-      receive(client, chatGuid, start.sequence, connection.assignedNumber),
-      handleCommands(commands, client, chatGuid),
-    ]);
+    const receiving = receive(
+      client,
+      chatGuid,
+      start.sequence,
+      connection.assignedNumber,
+    );
+    try {
+      await Promise.race([
+        receiving,
+        handleCommands(commands, client, chatGuid),
+      ]);
+    } finally {
+      // Stop polling once the daemon closes the helper, and let queued actions
+      // (such as clearing the typing indicator) reach Photon before closing.
+      closed = true;
+      stop.abort();
+      receiving.catch(() => {});
+      await actions;
+    }
   } finally {
-    stop.abort();
     await client.close();
   }
 }

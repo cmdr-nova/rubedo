@@ -24,7 +24,7 @@ pub fn try_call(
     Error(_) -> Error(CalleeDown)
     Ok(callee) -> {
       use reply, monitor <- with_reply(callee)
-      process.send(subject, make_request(reply))
+      send_to_owner(subject, callee, make_request(reply))
       let answer =
         process.new_selector()
         |> process.select_map(reply, Ok)
@@ -55,6 +55,16 @@ pub fn await_reply(
       |> process.select_specific_monitor(monitor, fn(_) { Error(CalleeDown) })
       |> process.selector_receive_forever
     }
+  }
+}
+
+/// Send `message` to `subject`, dropping it if a named subject has no
+/// registered owner. Delivers to the resolved pid so a concurrent exit cannot
+/// panic.
+pub fn try_send(subject: Subject(message), message: message) -> Nil {
+  case process.subject_owner(subject) {
+    Ok(owner) -> send_to_owner(subject, owner, message)
+    Error(_) -> Nil
   }
 }
 

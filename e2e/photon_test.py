@@ -161,6 +161,7 @@ class PhotonTests(unittest.TestCase):
         release_local_turn = threading.Event()
         release_answer = threading.Event()
         release_crash = threading.Event()
+        release_disconnect = threading.Event()
         earlier_started = threading.Event()
         release_earlier = threading.Event()
         explicit_mark = []
@@ -220,6 +221,9 @@ class PhotonTests(unittest.TestCase):
             if "hold until the crash" in prompt:
                 release_crash.wait(30)
                 return text("answer after the crash")
+            if "hold until disconnect" in prompt:
+                release_disconnect.wait(30)
+                return text("answer after disconnect")
             if "new text during restart" in prompt:
                 return text("second normal response")
             return text("answer to local prompt")
@@ -435,6 +439,19 @@ class PhotonTests(unittest.TestCase):
             status = self.app.cli("photon", "status")
             self.assertIn(ASSIGNED_NUMBER, status)
             self.assertNotIn("fixture-secret", status)
+
+            # Removing the pairing while typing is on disconnects the helper,
+            # which flushes typing off before closing its Photon client.
+            mark = len(self.calls())
+            self.publish({"guid": "disconnect", "text": "hold until disconnect"})
+            self.wait_typing(mark, [True])
+            mark = len(self.calls())
+            try:
+                pairing_file.unlink()
+                self.wait_typing(mark, [False])
+            finally:
+                release_disconnect.set()
+            self.app.idle(session)
 
     def test_heic_photo_reaches_session(self):
         photo = (FIXTURE / "rotated.heic").read_bytes()

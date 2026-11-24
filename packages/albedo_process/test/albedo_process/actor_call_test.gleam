@@ -182,3 +182,19 @@ pub fn waiting_pins_delivery_to_the_monitored_incarnation_test() -> Nil {
   })
   |> should.equal(Ok("pong"))
 }
+
+pub fn try_send_delivers_to_named_subject_and_ignores_missing_test() -> Nil {
+  let missing =
+    process.new_name("actor_call_try_send_missing") |> process.named_subject
+  actor_call.try_send(missing, Ping(process.new_subject()))
+
+  let name = process.new_name("actor_call_try_send_live")
+  let assert Ok(_) =
+    actor.new(Nil)
+    |> actor.on_message(fn(_, message) { answers(message) })
+    |> actor.named(name)
+    |> actor.start
+  let reply = process.new_subject()
+  actor_call.try_send(process.named_subject(name), Ping(reply))
+  process.receive(reply, 2000) |> should.equal(Ok("pong"))
+}
