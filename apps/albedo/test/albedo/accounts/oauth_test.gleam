@@ -9,6 +9,7 @@ import albedo_sdk/auth_accounts
 import albedo_sdk/key_environment
 import albedo_sdk/oauth
 import albedo_sdk/oauth_flows
+import albedo_sdk/oauth_page
 import albedo_web/etag
 import gleam/bit_array
 import gleam/dict
@@ -437,12 +438,7 @@ pub fn the_browser_gets_its_page_when_the_callback_completes_test() -> Nil {
   // The callback ends the flow, which closes its listener; the browser
   // still gets the whole page.
   assert fetch(redirect <> "?code=cb&state=" <> state)
-    == #(
-      200,
-      page(
-        "Authentication completed. You can close this window and return to albedo.",
-      ),
-    )
+    == #(200, oauth_page.completed())
   let complete = settle(flows, home, id, login, soon())
   assert field(complete, "state") == "complete"
   let assert [account] = auth_accounts.accounts(home, login)

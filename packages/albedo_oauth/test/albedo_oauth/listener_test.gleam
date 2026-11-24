@@ -5,10 +5,12 @@
 //// not open ::1, where another program may hold the port.
 
 import albedo_oauth/listener
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/string
 
 const v4 = #(127, 0, 0, 1)
 
@@ -65,25 +67,68 @@ pub fn a_numeric_redirect_is_served_on_its_address_alone_test() -> Nil {
 }
 
 fn pages() -> listener.Pages {
-  listener.Pages(title: "Sign-in", completed: "Done.", failed: "Failed.")
+  listener.Pages(
+    title: "Sign-in",
+    completed: listener.Text("Done."),
+    failed: listener.Text("Failed."),
+  )
 }
 
-/// Deliver a redirect to `address`, as a browser would, and read the page.
+pub fn an_html_page_is_served_as_given_test() -> Nil {
+  let callbacks = process.new_subject()
+  let doc = "<!doctype html><title>ok</title><canvas></canvas>"
+  let assert Ok(open) =
+    listener.listen(
+      host: "127.0.0.1",
+      port: 0,
+      fixed: False,
+      path: "/cb",
+      pages: listener.Pages(
+        title: "Sign-in",
+        completed: listener.Html(doc),
+        failed: listener.Text("Failed."),
+      ),
+      callbacks:,
+    )
+  let assert Ok(response) =
+    callback_body(to_dynamic(v4), listener.port(open), "code=ok")
+  assert response == doc
+  listener.close(open)
+}
+
 fn callback(address: Dynamic, port: Int, code: String) -> Result(Nil, Nil) {
+  case callback_body(address, port, "code=" <> code <> "&state=s") {
+    Ok(_) -> Ok(Nil)
+    Error(_) -> Error(Nil)
+  }
+}
+
+/// Deliver a redirect to `address`, as a browser would, and return its body.
+fn callback_body(
+  address: Dynamic,
+  port: Int,
+  query: String,
+) -> Result(String, Nil) {
   case connect(address, port, options(), 10_000) {
     Error(_) -> Error(Nil)
     Ok(socket) -> {
       let _ =
         send(
           socket,
-          "GET /cb?code="
-            <> code
-            <> "&state=s HTTP/1.1\r\nHost: localhost\r\n\r\n",
+          "GET /cb?" <> query <> " HTTP/1.1\r\nHost: localhost\r\n\r\n",
         )
       let read = recv(socket, 0, 10_000)
       let _ = close(socket)
       case read {
-        Ok(_) -> Ok(Nil)
+        Ok(bytes) ->
+          case bit_array.to_string(bytes) {
+            Ok(raw) ->
+              case string.split_once(raw, "\r\n\r\n") {
+                Ok(#(_, body)) -> Ok(body)
+                Error(Nil) -> Error(Nil)
+              }
+            Error(Nil) -> Error(Nil)
+          }
         Error(_) -> Error(Nil)
       }
     }

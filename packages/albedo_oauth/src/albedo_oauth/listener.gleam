@@ -30,16 +30,23 @@ pub opaque type Listener {
   Listener(sockets: List(Socket), port: Int)
 }
 
-/// What the browser shows once its redirect arrives. Each text is written
-/// into an HTML page as it is, so it must not hold markup it does not mean.
+/// One callback page body: plain text that the listener wraps in a minimal
+/// HTML document, or a complete HTML document written as it is.
+pub type Page {
+  Text(String)
+  Html(String)
+}
+
+/// What the browser shows once its redirect arrives. Plain text is written
+/// into an HTML paragraph as it is, so it must not hold markup it does not mean.
 pub type Pages {
   Pages(
-    /// The page title.
+    /// The page title for plain text and error responses.
     title: String,
     /// Shown when the redirect carries a `code`.
-    completed: String,
+    completed: Page,
     /// Shown when it does not, such as when it carries an `error`.
-    failed: String,
+    failed: Page,
   )
 }
 
@@ -165,15 +172,15 @@ fn respond(
   callbacks: Subject(Dict(String, String)),
 ) -> Nil {
   let deadline = albedo_clock.monotonic_ms() + request_ms
-  let #(status, text, query) = case read_target(connection, deadline) {
-    Error(Nil) -> #(400, "Bad request.", None)
+  let #(status, content, query) = case read_target(connection, deadline) {
+    Error(Nil) -> #(400, Text("Bad request."), None)
     Ok(target) -> {
       let #(requested, query) = case string.split_once(target, "?") {
         Ok(#(requested, query)) -> #(requested, query)
         Error(Nil) -> #(target, "")
       }
       case requested == path {
-        False -> #(404, "Not found.", None)
+        False -> #(404, Text("Not found."), None)
         True -> {
           let query = parse_query(query)
           #(
@@ -188,7 +195,7 @@ fn respond(
       }
     }
   }
-  tcp_send(connection, page(pages.title, status, text))
+  tcp_send(connection, page(pages.title, status, content))
   tcp_close(connection)
   case query {
     Some(query) -> process.send(callbacks, query)
@@ -240,13 +247,16 @@ fn remaining(deadline: Int) -> Int {
   int.max(deadline - albedo_clock.monotonic_ms(), 0)
 }
 
-fn page(title: String, status: Int, text: String) -> String {
-  let body =
-    "<!doctype html><meta charset=utf-8><title>"
-    <> title
-    <> "</title><p>"
-    <> text
-    <> "</p>"
+fn page(title: String, status: Int, content: Page) -> String {
+  let body = case content {
+    Text(text) ->
+      "<!doctype html><meta charset=utf-8><title>"
+      <> title
+      <> "</title><p>"
+      <> text
+      <> "</p>"
+    Html(document) -> document
+  }
   let reason = case status {
     200 -> "OK"
     404 -> "Not Found"
