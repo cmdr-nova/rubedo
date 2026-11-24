@@ -53,14 +53,17 @@
   import * as popouts from './lib/popouts.svelte';
 
   const RAIL_KEY = 'albedo.rail';
-  // On a touch screen with little room (a tablet held upright, a foldable)
-  // the sessions slide over the canvas instead of sitting beside it, so they
-  // start hidden there and that choice is not remembered for the desk.
+  // On a touch screen with little room (a tablet held upright) the sessions
+  // slide over the canvas instead of sitting beside it, so they start hidden
+  // there. On an opened foldable they are one of its two panes, so they start
+  // shown. Neither choice is remembered for the desk.
   let railOpen = $state(
-    !layout.compact && localStorage.getItem(RAIL_KEY) !== 'closed',
+    layout.split ||
+      (!layout.compact && localStorage.getItem(RAIL_KEY) !== 'closed'),
   );
   $effect(() => {
     if (layout.compact) untrack(() => (railOpen = false));
+    else if (layout.split) untrack(() => (railOpen = true));
   });
   const railBeside = $derived(railOpen && !layout.compact);
   let paletteOpen = $state(false);
@@ -140,7 +143,7 @@
   });
 
   $effect(() => {
-    if (!layout.compact)
+    if (!layout.compact && !layout.split)
       localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed');
   });
 
@@ -1106,6 +1109,7 @@
     class="shell"
     class:rail-closed={!railBeside}
     class:right={prefs.sidebarRight}
+    class:split={layout.split}
   >
     <header class="topbar">
       <div class="start">
@@ -1227,7 +1231,11 @@
       </div>
     </header>
 
-    {#if railBeside}<Rail bind:search onnew={() => (newOpen = true)} />{/if}
+    {#if railBeside}<Rail
+        bind:search
+        onnew={() => (newOpen = true)}
+        onopen={(session) => layout.split && layout.focusSession(session.id)}
+      />{/if}
 
     <main onpointermovecapture={edge}>
       {#if railOpen && layout.compact}
@@ -1257,6 +1265,12 @@
           <Rail bind:search onnew={() => (newOpen = true)} />
         </div>
       {/if}
+      {#if layout.focus && layout.split}
+        {#key layout.focus}{#await focusChat() then FocusChat}<FocusChat
+              sessionId={layout.focus}
+              docked
+            />{/await}{/key}
+      {/if}
       {#if boards.board}
         {#key boards.board}
           <BoardView
@@ -1278,7 +1292,7 @@
   </div>
 {/if}
 
-{#if layout.focus && !layout.phone}
+{#if layout.focus && !layout.phone && !layout.split}
   {#key layout.focus}{#await focusChat() then FocusChat}<FocusChat
         sessionId={layout.focus}
       />{/await}{/key}
@@ -1397,6 +1411,37 @@
   }
   .shell.right > main {
     grid-area: 2 / 1;
+  }
+  /* An opened foldable: the sessions take one half and the canvas, or the
+     chat docked over it, the other, split where the fold is when the browser
+     says so. */
+  .shell.split {
+    --pane: 50%;
+    grid-template-columns: var(--pane) 1fr;
+  }
+  .split .topbar {
+    grid-template-columns: var(--pane) 1fr auto auto;
+  }
+  .shell.right.split {
+    grid-template-columns: 1fr var(--pane);
+  }
+  .right.split .topbar {
+    grid-template-columns: auto 1fr auto var(--pane);
+  }
+  .shell.split.rail-closed,
+  .shell.right.split.rail-closed {
+    grid-template-columns: 1fr;
+  }
+  .split.rail-closed .topbar {
+    grid-template-columns: auto 1fr auto auto;
+  }
+  @media (horizontal-viewport-segments: 2) {
+    .shell.split {
+      --pane: env(viewport-segment-width 0 0, 50%);
+    }
+    .shell.right.split {
+      --pane: env(viewport-segment-width 1 0, 50%);
+    }
   }
   .right .topbar {
     grid-template-columns: auto 1fr auto 264px;
@@ -1564,8 +1609,7 @@
     left: auto;
   }
   /* The sessions over the canvas on a touch screen with little room: from
-     the edge, full height, and on a foldable held open across its fold,
-     as wide as the first screen so nothing sits on the hinge. */
+     the edge, full height. */
   .drawer {
     position: absolute;
     top: 0;
@@ -1594,14 +1638,6 @@
     background: color-mix(in oklab, var(--text) 18%, transparent);
     border: 0;
     animation: fade-in 180ms ease-out;
-  }
-  @media (horizontal-viewport-segments: 2) {
-    .drawer {
-      width: env(viewport-segment-width 0 0, 320px);
-    }
-    .right .drawer {
-      width: env(viewport-segment-width 1 0, 320px);
-    }
   }
   @media (prefers-reduced-motion: reduce) {
     .drawer,

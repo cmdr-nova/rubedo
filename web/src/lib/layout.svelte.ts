@@ -7,17 +7,30 @@ import { prefs } from './prefs.svelte';
 // a phone on its side, a foldable opened out and a tablet get the canvas,
 // as a small desk.
 const NARROW = '(hover: hover) and (max-width: 760px), (max-width: 599px)';
-// A touch screen too narrow to keep the sessions beside the canvas, or a
-// foldable held open across its fold: the sessions slide over the canvas
-// instead, and go once a session is picked.
-const COMPACT =
-  '(hover: none) and (max-width: 1023px), (horizontal-viewport-segments: 2)';
+// A touch screen too narrow to keep the sessions beside the canvas: they
+// slide over it instead, and go once a session is picked.
+const COMPACT = '(hover: none) and (max-width: 1023px)';
+// A foldable opened out: a touch screen near square, or one the browser says
+// spans a fold. Its two halves are two panes, the sessions on one and the
+// open chat docked on the other, so nothing sits across the hinge.
+const SPLIT =
+  '(pointer: coarse) and (min-width: 600px) and (max-width: 1023px) and (min-height: 600px) and (min-aspect-ratio: 4/5) and (max-aspect-ratio: 13/10), (horizontal-viewport-segments: 2)';
+// A finger is the main way to point, even with a keyboard or trackpad at hand.
+const COARSE = '(pointer: coarse)';
+
+const watch = (query: string, set: (matches: boolean) => void) =>
+  matchMedia(query).addEventListener('change', (event) => set(event.matches));
 
 class Layout {
   #narrow = $state(matchMedia(NARROW).matches);
   phone = $derived(this.#narrow && !prefs.canvasOnPhone);
+  #compact = $state(matchMedia(COMPACT).matches);
+  /** An opened foldable: the sessions and the open chat as two panes. */
+  split = $state(matchMedia(SPLIT).matches);
   /** A touch screen showing the canvas with little room beside it. */
-  compact = $state(matchMedia(COMPACT).matches);
+  compact = $derived(this.#compact && !this.split);
+  /** A finger is the main pointer: what waits on you is kept within reach. */
+  coarse = $state(matchMedia(COARSE).matches);
   /** The session open on the phone, or none for the list. */
   session = $state<string | null>(history.state?.session ?? null);
   /** The session open full-screen over the canvas, or none. */
@@ -30,14 +43,10 @@ class Layout {
   reply = $state<{ session: string; text: string } | null>(null);
 
   constructor() {
-    matchMedia(NARROW).addEventListener(
-      'change',
-      (event) => (this.#narrow = event.matches),
-    );
-    matchMedia(COMPACT).addEventListener(
-      'change',
-      (event) => (this.compact = event.matches),
-    );
+    watch(NARROW, (matches) => (this.#narrow = matches));
+    watch(COMPACT, (matches) => (this.#compact = matches));
+    watch(SPLIT, (matches) => (this.split = matches));
+    watch(COARSE, (matches) => (this.coarse = matches));
     addEventListener(
       'popstate',
       (event) => (this.session = event.state?.session ?? null),
@@ -54,6 +63,14 @@ class Layout {
   answer(sessionId: string, text: string) {
     this.reply = { session: sessionId, text };
     this.open(sessionId);
+  }
+
+  /**
+   * Leaves `text` for `sessionId`'s chat to send once it has read its
+   * history, for a list on the canvas that opens the chat itself.
+   */
+  queue(sessionId: string, text: string) {
+    this.reply = { session: sessionId, text };
   }
 
   /** The waiting quick answer for `sessionId`, taken so it is sent only once. */

@@ -6,6 +6,9 @@
   import { ago, homePath, sessionPlace } from './format';
   import { layout } from './layout.svelte';
   import { busy } from './live.svelte';
+  import Ask from './Ask.svelte';
+  import { notifications } from './notifications.svelte';
+  import { triage } from './triage';
   import LiveFace from './LiveFace.svelte';
   import { tick } from 'svelte';
   import FilterChips from './FilterChips.svelte';
@@ -22,8 +25,11 @@
   }: {
     search?: HTMLInputElement;
     onnew?: () => void;
-    /** A session was opened from here: a rail sliding over the canvas goes. */
-    onopen?: () => void;
+    /**
+     * A session was opened from here: a rail sliding over the canvas goes,
+     * and beside a docked chat it shows the session there.
+     */
+    onopen?: (session: Session) => void;
   } = $props();
   let query = $state('');
 
@@ -55,6 +61,12 @@
     found.filter((session) => session.preferences.archived),
   );
   let showArchived = $state(false);
+  // Where a finger is the pointer, what waits on you comes first with its
+  // yes and no, as on the phone, and leaves the dated sections below.
+  const needs = $derived(
+    layout.coarse && !query ? triage(visible, notifications.unread).needs : [],
+  );
+  const waiting = $derived(new Set(needs.map(({ session }) => session.id)));
   // Grouped as the terminal groups them: pinned, then by when they last moved.
   const DAY = 86_400_000;
   const sections = $derived.by(() => {
@@ -67,11 +79,13 @@
       ['this week', (session) => when(session) >= midnight - 6 * DAY],
       ['earlier', () => true],
     ];
-    const left = [...visible].sort(
-      (a, b) =>
-        (a.preferences.pin_order ?? Infinity) -
-        (b.preferences.pin_order ?? Infinity),
-    );
+    const left = visible
+      .filter((session) => !waiting.has(session.id))
+      .sort(
+        (a, b) =>
+          (a.preferences.pin_order ?? Infinity) -
+          (b.preferences.pin_order ?? Infinity),
+      );
     return named
       .map(([label, belongs]) => {
         const rows = left.filter(belongs);
@@ -166,7 +180,12 @@
     const known = !!boards.board?.windows[id];
     boards.openSession(session);
     if (known && !layout.phone) flash(id);
-    onopen?.();
+    onopen?.(session);
+  }
+
+  function answer(session: Session, text: string) {
+    layout.queue(session.id, text);
+    open(session);
   }
 
   // Full screen is the session as a plain chat over the canvas; the window
@@ -174,7 +193,7 @@
   function focus(session: Session) {
     boards.openSession(session);
     layout.focusSession(session.id);
-    onopen?.();
+    onopen?.(session);
   }
 </script>
 
@@ -249,6 +268,21 @@
   {/if}
 
   <nav>
+    {#if needs.length}
+      <h3>needs you<span class="count">{needs.length}</span></h3>
+      <div class="needs">
+        {#each needs as { session, need } (session.id)}
+          <Ask
+            {session}
+            {need}
+            dense
+            current={current === session.id}
+            onopen={() => open(session)}
+            onanswer={(text) => answer(session, text)}
+          />
+        {/each}
+      </div>
+    {/if}
     {#each sections as section (section.label)}
       <h3>{section.label}<span class="count">{section.rows.length}</span></h3>
       <div class="rows">
@@ -475,6 +509,9 @@
     height: 1px;
     background: color-mix(in oklab, var(--text) 28%, transparent);
     content: '';
+  }
+  .needs {
+    padding: 0 4px;
   }
   .count {
     color: var(--faint);

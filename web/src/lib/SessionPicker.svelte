@@ -4,6 +4,7 @@
   import { ago, place, rank, sessionPlace } from './format';
   import { busy } from './live.svelte';
   import { layout } from './layout.svelte';
+  import Ask from './Ask.svelte';
   import LiveFace from './LiveFace.svelte';
   import FilterChips from './FilterChips.svelte';
   import FilterMenu from './FilterMenu.svelte';
@@ -44,7 +45,10 @@
   /** Opens the chat and sends `text` there, where it is seen to go. */
   function answer(session: Session, text: string) {
     if (layout.phone) layout.answer(session.id, text);
-    else boards.openSession(session);
+    else {
+      layout.queue(session.id, text);
+      boards.openSession(session);
+    }
     onselect?.();
   }
 
@@ -117,42 +121,13 @@
             needs you <span class="count">{sorted.needs.length}</span>
           </h2>
           {#each sorted.needs as { session, need } (session.id)}
-            <article
-              class="ask"
-              class:blocked={need.kind === 'blocked'}
-              class:current={session.id === layout.session}
-            >
-              <button class="open" onclick={() => select(session)}>
-                <span class="head">
-                  <span class="name">{session.name || 'untitled session'}</span>
-                  <span class="when">{ago(session.activity_at)}</span>
-                </span>
-                {#if need.kind === 'blocked'}
-                  <span class="flag">blocked</span>
-                {:else if need.kind === 'reply'}
-                  <span class="flag">new reply</span>
-                {/if}
-                {#if need.text}<span class="said">{need.text}</span>{/if}
-              </button>
-              {#if need.kind === 'question'}
-                <div class="answers">
-                  <button
-                    class="yes"
-                    aria-label="answer yes to {session.name ||
-                      'untitled session'}"
-                    onclick={() => answer(session, 'yes')}>yes</button
-                  >
-                  <button
-                    aria-label="answer no to {session.name ||
-                      'untitled session'}"
-                    onclick={() => answer(session, 'no')}>no</button
-                  >
-                  <button class="other" onclick={() => select(session)}
-                    >reply…</button
-                  >
-                </div>
-              {/if}
-            </article>
+            <Ask
+              {session}
+              {need}
+              current={session.id === layout.session}
+              onopen={() => select(session)}
+              onanswer={(text) => answer(session, text)}
+            />
           {/each}
         </section>
       {/if}
@@ -494,102 +469,6 @@
   }
   .calm .spark {
     color: var(--brand-from);
-  }
-  /* A chat that waits on you: its own words, and the answer within reach of
-     the thumb. The card is a step warmer than a tile, so it reads first. */
-  .ask {
-    margin-bottom: 8px;
-    overflow: hidden;
-    background: color-mix(in oklab, var(--field), var(--accent) 6%);
-    border-radius: 16px;
-  }
-  .ask.blocked {
-    background: color-mix(in oklab, var(--field), var(--danger) 6%);
-  }
-  .ask.current {
-    box-shadow: inset 0 0 0 1px
-      color-mix(in oklab, var(--accent) 35%, transparent);
-  }
-  .ask .open {
-    display: grid;
-    gap: 6px;
-    width: 100%;
-    padding: 13px 14px 12px;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    background: none;
-    border: 0;
-    cursor: pointer;
-  }
-  .ask .open:active {
-    background: var(--selected);
-  }
-  .head {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
-  .head .name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    font-weight: var(--weight-medium);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .flag {
-    justify-self: start;
-    color: var(--accent);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-  }
-  .blocked .flag {
-    color: var(--danger);
-  }
-  .said {
-    display: -webkit-box;
-    overflow: hidden;
-    color: color-mix(in oklab, var(--text) 88%, var(--surface));
-    font-size: calc(var(--type-lg) * var(--ui-scale));
-    line-height: 1.45;
-    white-space: pre-line;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
-    -webkit-box-orient: vertical;
-  }
-  .answers {
-    display: flex;
-    gap: 8px;
-    padding: 0 10px 10px;
-  }
-  .answers button {
-    flex: 1;
-    /* Thumb-sized, and no wider than a thumb wants on a phone turned sideways. */
-    max-width: 180px;
-    height: 44px;
-    padding: 0 16px;
-    color: var(--text);
-    font: inherit;
-    font-size: calc(var(--type-xl) * var(--ui-scale));
-    font-weight: var(--weight-medium);
-    background: var(--surface);
-    border: 0;
-    border-radius: 22px;
-    cursor: pointer;
-  }
-  .answers .yes {
-    color: var(--surface);
-    background: var(--accent);
-  }
-  .answers .other {
-    flex: none;
-    color: var(--muted);
-    background: none;
-  }
-  .answers button:active {
-    filter: brightness(0.94);
   }
   /* A chat at work: its name, and under it what it is doing now. */
   .row.busy {

@@ -1114,11 +1114,18 @@ filter directories you browse or paths you enter.
 [`layout.svelte.ts`](../web/src/lib/layout.svelte.ts) picks the phone layout for
 a window under 760px wide with a mouse, and on a touch screen for a phone held
 upright (under 600px wide). A phone on its side, an opened foldable and a tablet
-get the canvas, as a small desk. On a touch screen under 1024px wide, or a
-foldable spanning its fold, the session rail slides over the canvas from the
-toggle and closes when a session is opened; on a spanning foldable it is as wide
-as the first screen. The rail starts closed there, and that state is not saved,
-so a desk keeps its own choice.
+get the canvas, as a small desk. On a touch screen under 1024px wide the session
+rail slides over the canvas from the toggle and closes when a session is opened.
+The rail starts closed there, and that state is not saved, so a desk keeps its
+own choice.
+
+An opened foldable is split at its fold instead: a touch screen 600 to 1023px
+wide and at least 600px tall whose shape is near square (aspect ratio 4/5 to
+13/10), or any window spanning two side-by-side viewport segments. The rail
+stays open as the first pane, as wide as the first screen where
+`env(viewport-segment-width)` reports one and half the window otherwise, and a
+session opened from it is docked as a full chat in the second pane, so no window
+straddles the hinge. Closing that chat shows the canvas there again.
 
 The phone's [session picker](../web/src/lib/SessionPicker.svelte) lists what
 waits on you first, using [`triage.ts`](../web/src/lib/triage.ts) on the session
@@ -1131,6 +1138,13 @@ answer is held in memory, not in the history entry, so back and forward never
 resend it. In an open phone chat whose last message asks something, yes and no
 chips sit above the composer while it is not focused. The drawer handle shows a
 dot when another chat waits on you.
+
+On any coarse pointer, the rail shows the same needs-you cards (through the
+shared [`Ask.svelte`](../web/src/lib/Ask.svelte)) above its pinned and recent
+lists while it is not being filtered, and those sessions leave the lists below.
+Yes or no there queues the answer, opens the chat, and the chat sends it once
+its history has loaded. Canvas and docked chats on a coarse pointer show the
+same yes and no chips above the composer.
 
 [`keyboard.ts`](../web/src/lib/keyboard.ts) decides whether there are keys to
 press: at once for a mouse or trackpad (`any-hover: hover` or

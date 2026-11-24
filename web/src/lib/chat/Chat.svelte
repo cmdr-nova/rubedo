@@ -1038,18 +1038,20 @@
     draftOf(sessionId).restore([{ text, images, files }]);
   }
 
-  // A yes or no picked from the phone's list, sent once this chat has read
-  // its history, so it lands after the question it answers.
+  // A yes or no picked from a list of what waits on you, sent once this chat
+  // has read its history, so it lands after the question it answers.
   $effect(() => {
-    if (!inline || !settled || layout.reply?.session !== sessionId) return;
+    if (!settled || layout.reply?.session !== sessionId) return;
     const text = layout.takeReply(sessionId);
     if (text) untrack(() => send(text, [], []));
   });
 
-  // The phone offers a yes and a no over the composer while the agent's last
-  // word is a question to you, so the common answer is one tap away.
+  // On a phone or any touch screen a yes and a no sit over the composer while
+  // the agent's last word is a question to you, so the common answer is one
+  // tap away.
   const asked = $derived.by(() => {
-    if (!inline || full || running || !settled || session?.moved) return false;
+    if (!(inline || layout.coarse) || running || !settled || session?.moved)
+      return false;
     const said = transcript.blocks.findLast(
       (block) => block.kind === 'user' || block.kind === 'assistant',
     );
@@ -2421,7 +2423,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    padding: 0 2px 8px;
+    padding: 6px 2px 8px;
   }
   .quick button {
     min-width: 72px;

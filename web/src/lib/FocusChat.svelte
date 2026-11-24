@@ -23,7 +23,8 @@
   // reached for. What the work makes (a page, a turn's changes, a job's
   // output, a shell) lands on a desk beside it (right of the chat unless
   // `prefs.deskLeft`), kept as quiet tabs for the sitting. Escape only hides: the desk, then the chat; a tab goes by its ×.
-  let { sessionId }: { sessionId: string } = $props();
+  let { sessionId, docked = false }: { sessionId: string; docked?: boolean } =
+    $props();
   const session = $derived(sessions.byId.get(sessionId));
 
   const SHARE_KEY = 'albedo.focus.desk';
@@ -218,9 +219,10 @@
   class="focus"
   class:dragging
   class:right
+  class:docked
   bind:this={root}
-  role="dialog"
-  aria-modal="true"
+  role={docked ? 'region' : 'dialog'}
+  aria-modal={docked ? undefined : 'true'}
   aria-label={session?.name || 'session'}
 >
   <header>
@@ -431,6 +433,12 @@
     background: var(--surface);
     animation: fade-in 220ms cubic-bezier(0.23, 1, 0.32, 1);
   }
+  /* Docked: the chat fills the canvas's pane of an opened foldable, beside
+     the sessions, instead of the whole screen. */
+  .focus.docked {
+    position: absolute;
+    z-index: var(--z-peek);
+  }
   .focus.dragging {
     cursor: col-resize;
     user-select: none;
@@ -453,6 +461,12 @@
     padding: 0 10px 0 8px;
     opacity: 0.5;
     transition: opacity 260ms ease;
+  }
+  /* No pointer rests on a touch screen, so there the header stays lit. */
+  @media (hover: none) {
+    .focus > header {
+      opacity: 1;
+    }
   }
   .focus > header:hover,
   .focus > header:focus-within,
