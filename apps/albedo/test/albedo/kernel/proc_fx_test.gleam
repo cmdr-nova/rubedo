@@ -3,7 +3,9 @@
 
 import albedo/composition/extensions
 import albedo/kernel as python
+import albedo/kernel/driver
 import albedo/kernel/journal as cells
+import albedo/generated/sql/kernel/link_sql
 import albedo/kernel/link
 import albedo/kernel/python_tool
 import albedo/runtime
@@ -13,16 +15,21 @@ import albedo/session/session_fixture
 import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo/support/scratch
+import albedo_clock
 import albedo_model as types
 import albedo_property
+import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/erlang/reference
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleeunit/should
@@ -30,6 +37,18 @@ import qcheck
 
 @external(erlang, "sys", "get_state")
 fn get_runtime_state(pid: Pid) -> runtime_state.State
+
+@external(erlang, "erlang", "suspend_process")
+fn suspend_process(pid: Pid) -> Bool
+
+@external(erlang, "erlang", "resume_process")
+fn resume_process(pid: Pid) -> Bool
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: Atom) -> #(Atom, List(Dynamic))
+
+@external(erlang, "gleam@function", "identity")
+fn coerce(value: a) -> b
 
 fn dead_pid() -> Pid {
   let pid = process.spawn_unlinked(fn() { Nil })
@@ -246,4 +265,194 @@ pub fn python_tool_timeout_errors_coordinate_and_name_offending_values_test() ->
   should.equal(saved2.source, "y = 2")
 
   store.close(ledger)
+}
+
+fn detached_driver() -> Pid {
+  process.spawn_unlinked(fn() {
+    driver.serve(driver.detached(
+      process.self(),
+      link.Link(
+        persist: fn(_, _, _, _) { Ok(Nil) },
+        ack: fn(_) { Nil },
+        number: fn(_) { Ok(Nil) },
+        renumber: fn(_, _) { Ok(Nil) },
+        pending: fn() { [] },
+        call: fn(_) { link.Fresh },
+        reply: fn(_, _, _, _) { Ok(Nil) },
+        record: fn(_) { Nil },
+        forget: fn() { Ok(Nil) },
+        own: fn(_) { Nil },
+        orphan: fn() { Ok(Nil) },
+        lose: fn(_) { Nil },
+      ),
+      fn(_, _) { "{}" },
+      "open-reconcile-test",
+    ))
+  })
+}
+
+fn fake_opener_host() -> runtime.Runtime {
+  let assert Ok(host) =
+    runtime.start_with_options(
+      ":memory:",
+      extensions.Config([], []),
+      runtime.Options(
+        ..runtime.default_options(),
+        spares: 0,
+        open_kernel: fn(owner, id, cached, _spare) {
+          Ok(kernels.session_over(
+            owner,
+            id,
+            cached,
+            detached_driver(),
+            runtime_state.Fresh([], None, False, None),
+          ))
+        },
+      ),
+    )
+  session_fixture.initialise(host)
+  let assert Ok(_) = store.query(runtime.ledger(host), link.apply)
+  host
+}
+
+fn queued_stop_worker(kernel: Pid, deadline: Int) -> Pid {
+  let tag = atom.to_dynamic(atom.create("albedo_kernel"))
+  let found =
+    process_info(kernel, atom.create("messages")).1
+    |> list.find_map(fn(message) {
+      case
+        decode.run(message, {
+          use sent_to <- decode.field(0, decode.dynamic)
+          use request <- decode.field(1, decode.dynamic)
+          decode.success(#(sent_to, request))
+        })
+      {
+        Ok(#(sent_to, request)) if sent_to == tag ->
+          case coerce(request) {
+            driver.Stop(reply:) -> process.subject_owner(reply)
+            _ -> Error(Nil)
+          }
+        _ -> Error(Nil)
+      }
+    })
+  case found, albedo_clock.monotonic_ms() < deadline {
+    Ok(caller), _ -> caller
+    Error(Nil), True -> {
+      process.sleep(5)
+      queued_stop_worker(kernel, deadline)
+    }
+    Error(Nil), False -> panic as "stop never reached kernel"
+  }
+}
+
+fn await_down(pid: Pid) -> Nil {
+  let monitor = process.monitor(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(10_000)
+  Nil
+}
+
+/// A recorded FailedStop whose kernel is still alive refuses Open, and once
+/// the kernel is dead, Open reconciles the FailedStop and boots a fresh one.
+pub fn open_reconciles_dead_failed_stop_and_refuses_live_stop_test() -> Nil {
+  let host = fake_opener_host()
+  let workspace = scratch.directory("proc-fx-open-")
+  let assert Ok(first) = runtime.open_session(host, "reconcile-open", workspace)
+  let _ = runtime.observe_loaded(host, "reconcile-open", 5000)
+  let _ = driver.stale(first.kernel)
+
+  let assert True = suspend_process(first.kernel)
+  let failed = process.new_subject()
+  process.spawn_unlinked(fn() {
+    process.send(failed, runtime.delete_session(host, "reconcile-open"))
+  })
+  let worker =
+    queued_stop_worker(first.kernel, albedo_clock.monotonic_ms() + 15_000)
+  process.kill(worker)
+  let assert Ok(Error(_)) = process.receive(failed, 5000)
+  should.be_true(
+    list.any(runtime.held_kernels(host), fn(held) { held.0 == "reconcile-open" }),
+  )
+
+  // While the kernel is still alive, Open must refuse.
+  let assert Error(python.Unavailable(reason)) =
+    runtime.open_session(host, "reconcile-open", workspace)
+  should.be_true(string.contains(reason, "previous kernel stop is unconfirmed"))
+
+  // Once the kernel exits, Open reconciles the FailedStop and succeeds.
+  let _ = albedo_protect.rescue(fn() { resume_process(first.kernel) })
+  await_down(first.kernel)
+  let assert Ok(second) =
+    runtime.open_session(host, "reconcile-open", workspace)
+  should.be_true(second.kernel != first.kernel && runtime.alive(second))
+  should.equal(
+    runtime_state.stop_failure(
+      get_runtime_state(let_owner(host)),
+      "reconcile-open",
+    ),
+    None,
+  )
+  should.equal(runtime.delete_session(host, "reconcile-open"), Ok(Nil))
+  should.equal(runtime.held_kernels(host), [])
+
+  runtime.stop(host)
+  scratch.cleanup(workspace)
+}
+
+/// When Open reconciles a FailedStop and the recorded stop still fails (e.g.
+/// recorded target still alive/unconfirmed), Open must refuse without looping,
+/// and succeed once the recorded stop can confirm.
+pub fn open_reconcile_refuses_when_recorded_stop_still_fails_then_recovers_test() -> Nil {
+  let host = fake_opener_host()
+  let workspace = scratch.directory("proc-fx-rec-")
+  let assert Ok(first) = runtime.open_session(host, "rec-open", workspace)
+  let _ = runtime.observe_loaded(host, "rec-open", 5000)
+  let _ = driver.stale(first.kernel)
+  let record =
+    link_sql.KernelRow(
+      session: "rec-open",
+      kernel: "dead-rec-k1",
+      token: "tok",
+      run_dir: workspace <> "/run-rec",
+      cwd: workspace,
+      modules: "[]",
+      out_seq: 0,
+      owned: "{}",
+    )
+  let assert Ok(Nil) = link.create(runtime.ledger(host), record)
+
+  let assert True = suspend_process(first.kernel)
+  let failed = process.new_subject()
+  process.spawn_unlinked(fn() {
+    process.send(failed, runtime.delete_session(host, "rec-open"))
+  })
+  let worker =
+    queued_stop_worker(first.kernel, albedo_clock.monotonic_ms() + 15_000)
+  process.kill(worker)
+  let assert Ok(Error(_)) = process.receive(failed, 5000)
+
+  let _ = albedo_protect.rescue(fn() { resume_process(first.kernel) })
+  await_down(first.kernel)
+
+  // Driver is dead, but stop_recorded fails on the unverified record -> Open refuses.
+  let assert Error(python.Unavailable(reason)) =
+    runtime.open_session(host, "rec-open", workspace)
+  should.be_true(string.contains(reason, "previous kernel stop is unconfirmed"))
+  should.be_true(
+    option.is_some(runtime_state.stop_failure(
+      get_runtime_state(let_owner(host)),
+      "rec-open",
+    )),
+  )
+
+  // Once the recorded blocker clears, Open reconciles and succeeds.
+  let assert Ok(Nil) = link.forget(runtime.ledger(host), record)
+  let assert Ok(second) = runtime.open_session(host, "rec-open", workspace)
+  should.be_true(runtime.alive(second))
+  should.equal(runtime.delete_session(host, "rec-open"), Ok(Nil))
+
+  runtime.stop(host)
+  scratch.cleanup(workspace)
 }

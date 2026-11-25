@@ -1131,8 +1131,23 @@ fn handle_request(
     Some(_) -> Some("runtime is shutting down")
     None ->
       case message {
-        runtime_state.Open(id, ..)
-        | runtime_state.Upgrade(id, ..)
+        runtime_state.Open(id, ..) ->
+          case
+            dict.has_key(state.stopping, id) || dict.has_key(state.deferred, id)
+          {
+            True -> None
+            False ->
+              case runtime_state.stop_failure(state, id) {
+                None -> None
+                Some(reason) ->
+                  case live_unstopped_kernel(state, id) {
+                    True ->
+                      Some("previous kernel stop is unconfirmed: " <> reason)
+                    False -> None
+                  }
+              }
+          }
+        runtime_state.Upgrade(id, ..)
         | runtime_state.Reattach(id, ..)
         | runtime_state.Reload(id, ..)
         | runtime_state.ReloadDesired(id, ..) ->
@@ -1149,8 +1164,62 @@ fn handle_request(
         True -> continue(state)
         False -> dispatch(state, message)
       }
-    None -> dispatch(state, message)
+    None ->
+      case message {
+        runtime_state.Open(id, cwd, answer) ->
+          case
+            !dict.has_key(state.stopping, id)
+            && !dict.has_key(state.deferred, id)
+            && option.is_some(runtime_state.stop_failure(state, id))
+          {
+            True ->
+              continue(reconcile_open(state, id, cwd, answer) |> boot.boot_next)
+            False -> dispatch(state, message)
+          }
+        _ -> dispatch(state, message)
+      }
   }
+}
+
+fn live_unstopped_kernel(state: runtime_state.State, id: String) -> Bool {
+  case dict.get(state.sessions, id) {
+    Ok(session) ->
+      python.alive(session.kernel) && !python.stopped(session.kernel)
+    Error(Nil) -> False
+  }
+}
+
+fn reconcile_open(
+  state: runtime_state.State,
+  id: String,
+  cwd: String,
+  answer: fn(Result(runtime_state.Session, python.Error)) -> Nil,
+) -> runtime_state.State {
+  let self = state.self
+  let ticket = state.current
+  kernels.begin_stop(
+    state,
+    id,
+    runtime_state.RestartKernel(fn(outcome) {
+      case outcome {
+        Ok(Nil) ->
+          process.send(self, case ticket {
+            Some(ticket) ->
+              runtime_state.Submitted(
+                ticket,
+                runtime_state.Open(id, cwd, answer),
+              )
+            None -> runtime_state.Open(id, cwd, answer)
+          })
+        Error(reason) ->
+          answer(
+            Error(python.Unavailable(
+              "previous kernel stop is unconfirmed: " <> reason,
+            )),
+          )
+      }
+    }),
+  )
 }
 
 fn refuse(
