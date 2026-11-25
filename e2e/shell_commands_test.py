@@ -33,6 +33,15 @@ def python_command(source):
     return shlex.join([sys.executable, "-c", source])
 
 
+def publish_pid_marker(name: str, value: str) -> str:
+    """Build child Python source that publishes a complete PID marker."""
+    temporary = name + ".tmp"
+    return (
+        f"Path({temporary!r}).write_text({value}); "
+        f"Path({temporary!r}).replace({name!r}); "
+    )
+
+
 def process_running(pid):
     try:
         os.kill(pid, 0)
@@ -163,13 +172,13 @@ class ShellCommandTests(unittest.TestCase):
         source = (
             "import os,subprocess,sys,time; from pathlib import Path; "
             'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(120)"]); '
-            'Path("pids").write_text(f"{os.getpid()} {child.pid}"); '
-            'print("started",flush=True); time.sleep(120)'
+            + publish_pid_marker("pids", 'f"{os.getpid()} {child.pid}"')
+            + 'print("started",flush=True); time.sleep(120)'
         )
         self.put(command_id, python_command(source))
         marker = self.app.workspace / "pids"
         wait_until(marker.exists, 10, "shell process did not start")
-        pids = list(map(int, marker.read_text().split()))
+        parent, child = map(int, marker.read_text().split())
         with self.assertRaises(urllib.error.HTTPError) as failure:
             self.put(operation_id(), "printf should-not-run")
         self.assertEqual(failure.exception.code, 409)
@@ -178,7 +187,7 @@ class ShellCommandTests(unittest.TestCase):
         result = self.done(command_id)
         self.assertEqual(result["status"], "cancelled")
         wait_until(
-            lambda: not any(map(process_running, pids)),
+            lambda: not any(map(process_running, (parent, child))),
             10,
             "shell descendants survived stop",
         )
@@ -262,8 +271,8 @@ class ShellCommandTests(unittest.TestCase):
             command_id,
             python_command(
                 "import os,time; from pathlib import Path; "
-                'Path("pid").write_text(str(os.getpid())); print("retained",flush=True); '
-                "time.sleep(120)"
+                + publish_pid_marker("pid", "str(os.getpid())")
+                + 'print("retained",flush=True); time.sleep(120)'
             ),
         )
         marker = self.app.workspace / "pid"
@@ -331,7 +340,8 @@ class ShellCommandTests(unittest.TestCase):
         command = python_command(
             "import os,time; from pathlib import Path; "
             'Path("effect").open("a").write("x"); '
-            'Path("pid").write_text(str(os.getpid())); time.sleep(120)'
+            + publish_pid_marker("pid", "str(os.getpid())")
+            + "time.sleep(120)"
         )
         self.put(command_id, command)
         marker = self.app.workspace / "pid"
@@ -357,7 +367,8 @@ class ShellCommandTests(unittest.TestCase):
         command = python_command(
             "import os,time; from pathlib import Path; "
             'Path("effect").open("a").write("x"); '
-            'Path("pid").write_text(str(os.getpid())); time.sleep(120)'
+            + publish_pid_marker("pid", "str(os.getpid())")
+            + "time.sleep(120)"
         )
         self.put(command_id, command)
         marker = self.app.workspace / "pid"
