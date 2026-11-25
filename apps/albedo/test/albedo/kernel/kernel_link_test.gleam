@@ -102,10 +102,11 @@ pub fn a_replayed_call_is_answered_not_run_again_test() -> Nil {
   // The kernel never saw our ack and sends the call again: its reply is
   // already on the way through the outbox.
   link.call(ledger, record, "c1") |> should.equal(link.Answered)
-  link.pending(ledger, record) |> should.equal([#(1, "{\"type\":\"reply\"}")])
+  link.pending(ledger, record)
+  |> should.equal(Ok([#(1, "{\"type\":\"reply\"}")]))
   // Once the kernel has the reply, the call and its frame are gone.
   let assert Ok(_) = link.ack(ledger, record, 1)
-  link.pending(ledger, record) |> should.equal([])
+  link.pending(ledger, record) |> should.equal(Ok([]))
   store.close(ledger)
 }
 
@@ -181,7 +182,7 @@ pub fn a_restarted_daemon_resends_and_keeps_counting_test() -> Nil {
     link.persist(ledger, record, 2, "{\"a\":2}", 1, option.None)
   let assert Ok(found) = link.find(ledger, "s") |> option.to_result(Nil)
   found.out_seq |> should.equal(2)
-  link.pending(ledger, found) |> should.equal([#(2, "{\"a\":2}")])
+  link.pending(ledger, found) |> should.equal(Ok([#(2, "{\"a\":2}")]))
   let assert Ok(_) = link.forget(ledger, found)
   link.find(ledger, "s") |> should.equal(option.None)
   store.close(ledger)
@@ -203,7 +204,7 @@ pub fn failed_renumber_restore_preserves_frames_claim_and_counter_test() -> Nil 
     })
   link.renumber(ledger, record, 1, 3) |> should.equal(Error("restore failed"))
   // Inspect durable rows before making any further changes to the ledger.
-  let frames = link.pending(ledger, record)
+  let assert Ok(frames) = link.pending(ledger, record)
   let counter = link.find(ledger, record.session)
   let claims =
     store_fixture.read(
@@ -281,7 +282,7 @@ fn failing_link(
     ack: fn(_) { Nil },
     number: fn(_) { Ok(Nil) },
     renumber: fn(_, _) { Ok(Nil) },
-    pending: fn() { [] },
+    pending: fn() { Ok([]) },
     call: fn(_) { call },
     reply: fn(_, _, _, _) { reply },
     record: fn(_) { Nil },
@@ -432,7 +433,7 @@ pub fn a_restarted_daemon_numbers_past_an_unsaved_reply_test() -> Nil {
     process.receive(driver.ticks(process.self()), 2000)
   let replied = driver.host_reply("c1", answer, handled)
   assert replied.out == 1
-  link.pending(ledger, record) |> should.equal([])
+  link.pending(ledger, record) |> should.equal(Ok([]))
   let assert option.Some(restarted) = link.find(ledger, "s")
   assert restarted.out_seq == 1
   store.close(ledger)
@@ -476,6 +477,116 @@ fn stepped(state: driver.State, message: driver.Message) -> driver.State {
   next
 }
 
+fn connected(state: driver.State) -> Bool {
+  let reply = process.new_subject()
+  let _ = stepped(state, driver.FromCaller(driver.Observe(reply)))
+  let assert Ok(observation) = process.receive(reply, 0)
+  observation.linked
+}
+
+fn greeting(protocol: Int, ack: Int) -> driver.Message {
+  json.object([
+    #(
+      "hello",
+      json.object([
+        #("protocol", json.int(protocol)),
+        #("ack", json.int(ack)),
+        #("ready", json.bool(True)),
+      ]),
+    ),
+  ])
+  |> json.to_string
+  |> bit_array.from_string
+  |> native.Data
+  |> driver.FromKernel
+}
+
+fn clock_with_private_timers() -> driver.Clock {
+  let parked = process.new_subject()
+  driver.Clock(..driver.real_clock(), after: fn(_, tick) {
+    process.send_after(parked, 0, tick)
+  })
+}
+
+pub fn unreadable_outbox_defers_attach_until_pending_frames_replay_test() -> Nil {
+  let #(ledger, record) = recorded()
+  let assert Ok(Nil) =
+    link.persist(ledger, record, 1, "{\"type\":\"acknowledged\"}", 0, None)
+  let assert Ok(Nil) =
+    link.persist(ledger, record, 2, "{\"type\":\"first\"}", 0, None)
+  let assert Ok(Nil) =
+    link.persist(ledger, record, 3, "{\"type\":\"second\"}", 0, None)
+  let conn = Some(driver.Relay(process.self()))
+  let opening =
+    driver.State(
+      ..driver.detached(
+        process.self(),
+        link.bind(ledger, record),
+        fn(_, _) { "{}" },
+        record.kernel,
+      ),
+      conn:,
+      clock: clock_with_private_timers(),
+      out: 3,
+      retries: 3,
+      give_up: Some(123_456),
+    )
+  let assert Ok(Nil) =
+    store.query(ledger, albedo_sqlite.exec(
+      "ALTER TABLE kernel_outbox RENAME TO hidden_outbox",
+      on: _,
+    ))
+  let hello = greeting(driver.protocol, 1)
+  let failed = stepped(opening, hello)
+  assert !connected(failed)
+  assert !failed.greeted
+  assert failed.conn == None
+  assert failed.retries == opening.retries
+  assert failed.give_up == opening.give_up
+  let assert Some(_) = failed.reattach
+  let commands = launch.commands(process.self(), process.self())
+  let assert Ok(launch.Close) = process.receive(commands, 0)
+  assert written() == []
+
+  let assert Ok(Nil) =
+    store.query(ledger, albedo_sqlite.exec(
+      "ALTER TABLE hidden_outbox RENAME TO kernel_outbox",
+      on: _,
+    ))
+  let reopened = driver.State(..failed, conn:, reattach: None)
+  assert !connected(reopened)
+  let recovered = stepped(reopened, hello)
+  assert connected(recovered)
+  assert recovered.retries == 0
+  assert recovered.give_up == None
+  assert written() == [#(2, "first"), #(3, "second")]
+  store.close(ledger)
+}
+
+pub fn stale_protocol_discards_pending_frames_without_replaying_test() -> Nil {
+  let #(ledger, record) = recorded()
+  let assert Ok(Nil) =
+    link.persist(ledger, record, 1, "{\"type\":\"old\"}", 0, None)
+  let bound = link.bind(ledger, record)
+  let opening =
+    driver.State(
+      ..driver.detached(
+        process.self(),
+        link.Link(..bound, pending: fn() { Error("unreadable") }),
+        fn(_, _) { "{}" },
+        record.kernel,
+      ),
+      conn: Some(driver.Relay(process.self())),
+      out: 1,
+    )
+  let stale = stepped(opening, greeting(driver.protocol + 1, 0))
+  assert connected(stale)
+  assert stale.stale == Some(driver.Protocol)
+  assert link.pending(ledger, record) == Ok([])
+  assert written() == []
+  store.close(ledger)
+}
+
 pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() -> Nil {
   // An older daemon's record lags: it never counted its replies to
   // replayable calls, so it says 0 frames went out where the kernel saw 3.
@@ -494,6 +605,7 @@ pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() ->
         "k1",
       ),
       conn: option.Some(driver.Relay(process.self())),
+      clock: clock_with_private_timers(),
     )
   let cell = process.new_subject()
   let state =
@@ -507,22 +619,23 @@ pub fn frames_numbered_before_a_late_hello_go_past_what_the_kernel_saw_test() ->
         None,
       )),
     )
-  let hello =
-    json.object([
-      #(
-        "hello",
-        json.object([
-          #("protocol", json.int(driver.protocol)),
-          #("ack", json.int(3)),
-        ]),
-      ),
-    ])
-    |> json.to_string
-    |> bit_array.from_string
-  let state = stepped(state, driver.FromKernel(native.Data(hello)))
+  let hello = greeting(driver.protocol, 3)
+  let bound = state.link
+  let broken =
+    driver.State(
+      ..state,
+      link: link.Link(..bound, renumber: fn(_, _) { Error("disk full") }),
+    )
+  let failed = stepped(broken, hello)
+  assert !connected(failed)
+  assert written() == []
+  let reopened =
+    driver.State(..failed, conn: state.conn, link: bound, reattach: None)
+  let state = stepped(reopened, hello)
+  assert connected(state)
   let executes = list.filter(written(), fn(frame) { frame.1 == "execute" })
   assert executes == [#(4, "execute")]
-  assert list.map(link.pending(ledger, record), fn(frame) { frame.0 }) == [4]
+  let assert Ok([#(4, _)]) = link.pending(ledger, record)
   assert state.out == 4
   let assert option.Some(restarted) = link.find(ledger, "s")
   assert restarted.out_seq == 4
@@ -554,7 +667,7 @@ pub fn a_replayable_reply_before_the_hello_waits_for_it_test() -> Nil {
   let assert Ok(driver.HostReply("c1", answer)) =
     process.receive(driver.ticks(process.self()), 2000)
   let replied = driver.host_reply("c1", answer, handled)
-  assert list.map(link.pending(ledger, record), fn(frame) { frame.0 }) == [1]
+  let assert Ok([#(1, _)]) = link.pending(ledger, record)
   let hello =
     json.object([
       #(

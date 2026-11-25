@@ -585,6 +585,7 @@ type Trouble {
   Refused
   ExitStatus(Int)
   StartupTimeout
+  OutboxUnavailable(String)
   Stopped
 }
 
@@ -1017,7 +1018,7 @@ fn observation_value(state: State) -> Observation {
   Observation(
     instance_id: state.kernel,
     build: state.kernel_bundle,
-    linked: option.is_some(state.conn) && !state.busy,
+    linked: option.is_some(state.conn) && state.greeted && !state.busy,
     stale: state.stale,
     live_job_count: count,
     job_ids:,
@@ -1127,7 +1128,7 @@ fn notice(before: State, after: State) -> State {
 
 fn facts(state: State) -> Dynamic {
   to_dynamic(#(
-    option.is_some(state.conn),
+    #(option.is_some(state.conn), state.greeted),
     state.kernel_bundle,
     state.stale,
     state.groups,
@@ -1505,15 +1506,22 @@ fn startup_frame(
           }
         _ -> startup(handle_frame(frame, next), mode, reply, deadline)
       }
-    WHello(greeting, next) -> {
-      let next = hello(greeting, next)
-      let ready =
-        decode.run(greeting, decode.at(["ready"], decode.bool)) == Ok(True)
-      case ready && mode == AttachMode {
-        True -> started(next, reply)
-        False -> startup(next, mode, reply, deadline)
+    WHello(greeting, next) ->
+      case hello(greeting, next) {
+        Ok(greeted) -> {
+          let ready =
+            decode.run(greeting, decode.at(["ready"], decode.bool)) == Ok(True)
+          case ready && mode == AttachMode {
+            True -> started(greeted, reply)
+            False -> startup(greeted, mode, reply, deadline)
+          }
+        }
+        Error(#(reason, kept)) ->
+          case mode {
+            AttachMode -> unreachable(kept, reply, OutboxUnavailable(reason))
+            StartMode -> startup_fail(kept, reply, Unavailable(reason))
+          }
       }
-    }
     WRefused(_, next) -> startup_fail(next, reply, Lost)
     WSkip(next) | WPong(_, next) -> startup(next, mode, reply, deadline)
     WInvalid -> bad_handshake(state, mode == AttachMode, reply)
@@ -2013,7 +2021,14 @@ fn kernel_event(event: native.Event, state: State) -> Next {
                 False -> Continue(notice(next, handle_frame(frame, next)))
               }
             WHello(greeting, next) ->
-              Continue(notice(next, hello(greeting, next)))
+              case hello(greeting, next) {
+                Ok(greeted) -> Continue(notice(next, greeted))
+                Error(#(reason, kept)) -> {
+                  native.log(KernelLink(reason))
+                  conn_close(kept.conn)
+                  bridge_lost(kept, False)
+                }
+              }
             WPong(seq, next) -> Continue(probe_answered(seq, next))
             WRefused(reason, next) -> {
               native.log(KernelRefusedAttach(reason))
@@ -2307,9 +2322,28 @@ fn flush_ack(state: State) -> State {
 
 /// A (re)attach answered: drop what the kernel already has, resend the
 /// rest, and take its word for its identity and the jobs it still owns.
-fn hello(greeting: Dynamic, state: State) -> State {
+fn hello(greeting: Dynamic, state: State) -> Result(State, #(String, State)) {
+  let acked = skew(greeting, acknowledged(wire.ack_of(greeting), state))
+  // A record an older daemon wrote did not count replies to replayable
+  // calls, so its last seq can lag what the kernel has seen. Numbering on
+  // from it would make the kernel drop the next frames as repeats, both
+  // those numbered from it before this hello and those after.
+  use numbered <- result.try(
+    renumber_unsent(acked)
+    |> result.map_error(fn(reason) { #(reason, State(..state, greeted: False)) }),
+  )
+  let state =
+    State(
+      ..numbered,
+      out: int.max(numbered.out, numbered.kack),
+      unsent: None,
+      greeted: False,
+    )
+  use _ <- result.try(
+    replay_outbox(state) |> result.map_error(fn(reason) { #(reason, state) }),
+  )
   // A kernel that greets can run Python: a probe it owed is forgiven.
-  let greeted =
+  let state =
     probe_reset(
       State(
         ..state,
@@ -2320,28 +2354,31 @@ fn hello(greeting: Dynamic, state: State) -> State {
         kernel_bundle: field_string(greeting, "bundle"),
       ),
     )
-  let acked = skew(greeting, acknowledged(wire.ack_of(greeting), greeted))
-  // A record an older daemon wrote did not count replies to replayable
-  // calls, so its last seq can lag what the kernel has seen. Numbering on
-  // from it would make the kernel drop the next frames as repeats, both
-  // those numbered from it before this hello and those after.
-  let acked = renumber_unsent(acked)
-  let state = State(..acked, out: int.max(acked.out, acked.kack), unsent: None)
+  Ok(hello_facts(greeting, state))
+}
+
+fn replay_outbox(state: State) -> Result(Nil, String) {
   case state.stale {
     // Frames written for another protocol mean nothing to this kernel: they
     // are dropped, not replayed, and the kernel is swapped out.
     Some(Protocol) -> {
       let _ = link_ack(state, state.out)
-      Nil
+      Ok(Nil)
     }
-    _ ->
-      list.each(link_pending(state), fn(pending) {
-        case pending.0 > state.kack {
-          True -> write_envelope(state, pending.0, pending.1)
+    _ -> {
+      use pending <- result.try(link_result(guarded(state, state.link.pending)))
+      list.each(pending, fn(frame) {
+        case frame.0 > state.kack {
+          True -> write_envelope(state, frame.0, frame.1)
           False -> Nil
         }
       })
+      Ok(Nil)
+    }
   }
+}
+
+fn hello_facts(greeting: Dynamic, state: State) -> State {
   let target = supervision.target_of(greeting)
   let epoch =
     decode.run(greeting, decode.at(["epoch"], decode.int)) |> result.unwrap(0)
@@ -2395,18 +2432,16 @@ fn hello(greeting: Dynamic, state: State) -> State {
 
 /// Frames numbered while the kernel was not greeted were never written. If
 /// a lagging record numbered any at or below what the kernel has seen, move
-/// them all, in order, to just past it. A frame the link cannot renumber
-/// keeps its seq; the kernel will drop it, as it would have before.
-fn renumber_unsent(state: State) -> State {
-  case state.unsent {
-    Some(first) if first <= state.kack -> {
+/// them all, in order, to just past it.
+fn renumber_unsent(state: State) -> Result(State, String) {
+  case state.stale, state.unsent {
+    Some(Protocol), _ -> Ok(state)
+    _, Some(first) if first <= state.kack -> {
       let by = state.kack + 1 - first
-      case persisted(guarded(state, fn() { state.link.renumber(first, by) })) {
-        Ok(Nil) -> State(..state, out: state.out + by)
-        Error(_) -> state
-      }
+      link_result(guarded(state, fn() { state.link.renumber(first, by) }))
+      |> result.map(fn(_) { State(..state, out: state.out + by) })
     }
-    _ -> state
+    _, _ -> Ok(state)
   }
 }
 
@@ -3531,7 +3566,7 @@ fn link_persist(
   frame: String,
   cell: Option(#(String, String)),
 ) -> Result(Nil, String) {
-  persisted(
+  link_result(
     guarded(state, fn() {
       state.link.persist(seq, frame, undropped(state), cell)
     }),
@@ -3539,7 +3574,7 @@ fn link_persist(
 }
 
 fn link_number(state: State, seq: Int) -> Result(Nil, String) {
-  persisted(guarded(state, fn() { state.link.number(seq) }))
+  link_result(guarded(state, fn() { state.link.number(seq) }))
 }
 
 fn link_reply(
@@ -3548,12 +3583,12 @@ fn link_reply(
   seq: Int,
   frame: String,
 ) -> Result(Nil, String) {
-  persisted(
+  link_result(
     guarded(state, fn() { state.link.reply(id, seq, frame, undropped(state)) }),
   )
 }
 
-fn persisted(outcome: Result(Result(Nil, String), Nil)) -> Result(Nil, String) {
+fn link_result(outcome: Result(Result(a, String), Nil)) -> Result(a, String) {
   case outcome {
     Ok(result) -> result
     Error(Nil) -> Error("kernel ledger is unavailable")
@@ -3569,10 +3604,6 @@ fn persistence_error(reason: String) -> String {
 
 fn link_ack(state: State, upto: Int) -> Result(Nil, Nil) {
   guarded(state, fn() { state.link.ack(upto) })
-}
-
-fn link_pending(state: State) -> List(#(Int, String)) {
-  guarded(state, state.link.pending) |> result.unwrap([])
 }
 
 fn link_call(state: State, id: String) -> link.CallState {

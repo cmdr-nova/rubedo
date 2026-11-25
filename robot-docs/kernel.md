@@ -397,10 +397,19 @@ reply to `cells.started` is saved there too. At the hello, if a lagging record
 numbered any of those frames at or below what the kernel has seen, the driver
 renumbers them all, in order, past it with `Link.renumber`, then sends every
 frame the kernel has not seen. The renumber commits the frames, reply claims,
-and last sent sequence together. A failed renumber rolls back those changes.
-Writing such a frame before the hello could have the kernel drop it, or take it
-once under its first number and again under its new one. The shutdown request is
-the exception: nothing follows it, so it goes out at once.
+and last sent sequence together. A failed renumber rolls back those changes and
+leaves the frames available for the next attach. Writing such a frame before the
+hello could have the kernel drop it, or take it once under its first number and
+again under its new one. The shutdown request is the exception: nothing follows
+it, so it goes out at once.
+
+The [driver](../apps/albedo/src/albedo/kernel/driver.gleam) marks a connection
+linked after it reads the outbox and sends the pending frames in order. If
+renumbering or the read fails, the driver closes the connection and retries
+under the existing local attempt limit or remote grace deadline. Once the outbox
+is readable, the next hello replays frames above the kernel's acknowledgment. A
+hello from an incompatible protocol takes the stale-kernel path and discards the
+old frames.
 
 The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it

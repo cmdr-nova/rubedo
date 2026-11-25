@@ -95,7 +95,7 @@ pub type Link {
     /// Moves every frame numbered `from` or later up by `by`, keeping their
     /// order, when the kernel turns out to have seen those numbers already.
     renumber: fn(Int, Int) -> Result(Nil, String),
-    pending: fn() -> List(#(Int, String)),
+    pending: fn() -> Result(List(#(Int, String)), String),
     call: fn(String) -> CallState,
     reply: fn(String, Int, String, Int) -> Result(Nil, String),
     record: fn(Dynamic) -> Nil,
@@ -752,7 +752,10 @@ fn forget_acked(
 }
 
 /// Unacknowledged frames, oldest first.
-pub fn pending(storage: store.Store, record: Record) -> List(#(Int, String)) {
+pub fn pending(
+  storage: store.Store,
+  record: Record,
+) -> Result(List(#(Int, String)), String) {
   store.reading(storage, fn(connection) {
     link_sql.pending(
       db: connection,
@@ -767,7 +770,6 @@ pub fn pending(storage: store.Store, record: Record) -> List(#(Int, String)) {
       }),
     )
   })
-  |> result.unwrap([])
 }
 
 /// Claim a host call id. The first claim runs the call; a later one finds
