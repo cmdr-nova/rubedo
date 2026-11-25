@@ -2,10 +2,10 @@
 //// recovery and split cell-size / timeout_ms validation errors.
 
 import albedo/composition/extensions
+import albedo/generated/sql/kernel/link_sql
 import albedo/kernel as python
 import albedo/kernel/driver
 import albedo/kernel/journal as cells
-import albedo/generated/sql/kernel/link_sql
 import albedo/kernel/link
 import albedo/kernel/python_tool
 import albedo/runtime
@@ -13,8 +13,8 @@ import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
 import albedo/storage/core_store
-import albedo/support/store_fixture
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_clock
 import albedo_model as types
 import albedo_property
@@ -215,8 +215,7 @@ pub fn kernel_execute_splits_size_and_timeout_errors_property_test() -> Nil {
 }
 
 pub fn python_tool_timeout_errors_coordinate_and_name_offending_values_test() -> Nil {
-  let assert Ok(ledger) =
-    store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = cells.initialise(storage.host(ledger))
   let tool = python_tool.tool()
 

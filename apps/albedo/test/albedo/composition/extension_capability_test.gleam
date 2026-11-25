@@ -1105,6 +1105,12 @@ fn function_calls(world: World) -> List(Call) {
     letters("albedo_sdk/mail.owes_reply", [], fn(h, s) {
       outcome(mail.letters().owes_reply(h, own, s))
     }),
+    letters("albedo_sdk/mail.crossed", [], fn(h, s) {
+      outcome(mail.letters().crossed(h, s, own))
+    }),
+    letters("albedo_sdk/mail.crossed", [], fn(h, s) {
+      outcome(mail.letters().crossed(h, own, s))
+    }),
     letters("albedo_sdk/mail.open_json", [], fn(h, s) {
       outcome(mail.letters().open_json(h, s))
     }),

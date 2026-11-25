@@ -45,7 +45,7 @@ fn fire(
       #("tool_response", raw(output)),
       ..tool_fields(call)
     ])
-    hook.Stopping(reply, held) -> #("Stop", "", [
+    hook.Stopping(reply, held, ..) -> #("Stop", "", [
       #("stop_hook_active", json.to_string(json.bool(held > 0))),
       #("last_assistant_message", quote(reply)),
     ])

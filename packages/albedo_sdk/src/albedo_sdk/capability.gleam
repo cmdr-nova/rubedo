@@ -249,6 +249,7 @@ pub const session_functions = [
   #("albedo_sdk/input", "waiting", Correspondence),
   #("albedo_sdk/mail", "owed_requesters", Correspondence),
   #("albedo_sdk/mail", "owes_reply", Correspondence),
+  #("albedo_sdk/mail", "crossed", Correspondence),
   #("albedo_sdk/mail", "open_json", Correspondence),
   // `command.StateOp`s, by constructor, that need a capability on a session
   // other than the bound one, as `command.other_session_needs` decides for

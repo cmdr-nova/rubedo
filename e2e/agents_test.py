@@ -22,12 +22,16 @@ from harness import (
     Provider,
     Reply,
     alive,
+    cell_result,
     exclusive,
+    exclusive_class,
     fresh_prompt,
+    is_note,
     latest_user,
     operation_id,
     python,
     quota_error,
+    release_fifo,
     text,
     wait_until,
 )
@@ -1676,8 +1680,6 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 return python(f"await end_turn('just news')\nprint({quieted!r})")
             if last.get("role") == "user" and alias in user:
                 return python(f"await no_reply('alias')\nprint({quieted!r})")
-            if last.get("role") == "user" and "You owe a reply to" in user:
-                return python("await end_turn('still quiet')")
             return answer(request)
 
         def heard(needle):
@@ -1707,6 +1709,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         finally:
             self.provider.script = answer
         self.assertFalse(self.asked("ended with no reply"))
+        self.assertFalse(self.asked("You owe a reply to"))
         # A quiet turn owing a reply answers with its own words, not old ones.
         self.assertIn("(finished without writing anything)", forwarded)
         self.assertNotIn("answered: old words", forwarded)
@@ -1770,3 +1773,197 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             if line["kind"] == "error"
         ]
         self.assertEqual(errors, [])
+
+    def test_crossed_request_neither_nags_nor_forwards_unreviewed(self):
+        parent = self.app.session()
+        child_entered = self.app.root / f"crossed-entered-{operation_id()}"
+        child_release = self.app.root / f"crossed-release-{operation_id()}"
+        cross_task = "cross task " + operation_id()
+        cross_question = "crossed question " + operation_id()
+        answer = self.provider.script
+
+        def dispatch(request):
+            last = request["messages"][-1]
+            user = latest_user(request)
+            if last.get("role") == "tool" and "crossed-sent" in str(
+                last.get("content")
+            ):
+                return python("await mail.submit('parent', 'done')")
+            if last.get("role") == "user" and cross_task in user:
+                return python(
+                    "import asyncio, pathlib\n"
+                    f"pathlib.Path({str(child_entered)!r}).write_text('1')\n"
+                    f"while not pathlib.Path({str(child_release)!r}).exists():\n"
+                    "    await asyncio.sleep(0.02)\n"
+                    f"await mail.request('parent', {cross_question!r})\n"
+                    "print('crossed-sent')"
+                )
+            if last.get("role") == "user" and cross_question in user:
+                return python("await end_turn('my previous mail already answered')")
+            return answer(request)
+
+        self.provider.script = dispatch
+        try:
+            child = self.spawn(parent, name="crosser", task=cross_task)
+            wait_for(lambda: child_entered.exists())
+            receipt = self.send_mail(parent, child["id"], "already confirmed")
+            self.assertEqual(receipt["status"], "queued", receipt)
+            child_release.write_text("go")
+            self.app.idle(child["id"])
+            self.app.idle(parent)
+        finally:
+            self.provider.script = answer
+
+        self.assertFalse(self.asked("You owe a reply to"))
+        child_history = json.dumps(self.app.history(child["id"]))
+        self.assertNotIn("finished without replying", child_history)
+
+    def test_child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed(self):
+        parent = self.app.session()
+        gate = self.app.root / f"job-gate-{operation_id()}"
+        os.mkfifo(gate)
+        task = "run gated job " + operation_id()
+        answer = self.provider.script
+
+        def dispatch(request):
+            last = request["messages"][-1]
+            user = latest_user(request)
+            if last.get("role") == "tool" and "JOB_STARTED" in str(last.get("content")):
+                return python("await end_turn('waiting on background job')")
+            if "a background job finished" in user:
+                return python("await mail.submit('parent', 'job finished cleanly')")
+            if last.get("role") == "user" and task in user:
+                return python(
+                    f"held = run('python3', '-c', \"open({str(gate)!r}, 'rb').read(1)\")\n"
+                    "await asyncio.sleep(0.05)\n"
+                    "print('JOB_STARTED')"
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        try:
+            child = self.spawn(parent, name="jobber", task=task)
+            self.app.idle(child["id"])
+            self.assertFalse(self.asked(REMINDER))
+            self.assertFalse(self.asked('kind="unreviewed"'))
+            wait_until(lambda: release_fifo(gate), 20, "job never opened fifo")
+            forwarded = wait_for(lambda: self.asked("job finished cleanly") or None)
+            self.assertTrue(forwarded)
+            self.app.idle(child["id"])
+            self.app.idle(parent)
+        finally:
+            self.provider.script = answer
+
+        self.assertFalse(self.asked(REMINDER))
+        self.assertFalse(self.asked('kind="unreviewed"'))
+
+
+@exclusive_class
+class AgentsBackgroundCellTests(unittest.TestCase):
+    def setUp(self):
+        def answer(request):
+            return text("answered: " + latest_user(request).splitlines()[-1])
+
+        def prepare(app):
+            app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "2"
+
+        self.provider = Provider(answer)
+        self.addCleanup(self.provider.close)
+        self.app = Albedo(self.provider, prepare=prepare)
+        self.app.__enter__()
+        self.addCleanup(self.app.__exit__, None, None, None)
+
+    def test_child_waiting_on_backgrounded_cell_suppresses_reminders_and_defers_unreviewed(
+        self,
+    ):
+        parent = self.app.session()
+        gate = self.app.root / f"cell-gate-{operation_id()}"
+        entered = self.app.root / f"cell-entered-{operation_id()}"
+        task = "run long cell " + operation_id()
+        answer = self.provider.script
+
+        def dispatch(request):
+            last = next(m for m in reversed(request["messages"]) if not is_note(m))
+            user = latest_user(request)
+            if last.get("role") == "tool":
+                result = cell_result(last["content"])
+                if result.get("status") == "backgrounded":
+                    return python("await end_turn('waiting on background cell')")
+            if "background python cells finished" in user:
+                return python("await mail.submit('parent', 'cell finished cleanly')")
+            if last.get("role") == "user" and task in user:
+                return python(
+                    "import asyncio, pathlib\n"
+                    f"pathlib.Path({str(entered)!r}).write_text('1')\n"
+                    f"while not pathlib.Path({str(gate)!r}).exists():\n"
+                    "    await asyncio.sleep(0.05)\n"
+                    "print('CELL_DONE')"
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        spawn_prompt = "spawn celler " + operation_id()
+        old_dispatch = dispatch
+
+        def spawn_dispatch(request):
+            last = next(m for m in reversed(request["messages"]) if not is_note(m))
+            user = latest_user(request)
+            if last.get("role") == "tool" and "SPAWNED_CELLER" in str(
+                last.get("content")
+            ):
+                return text("spawned")
+            if (
+                last.get("role") == "user"
+                and spawn_prompt in user
+                and "<mail " not in user
+            ):
+                return python(
+                    "models = await agents.models()\n"
+                    f"child = await agents.self.spawn({task!r}, name='celler', model=models[0])\n"
+                    "print('SPAWNED_CELLER')"
+                )
+            return old_dispatch(request)
+
+        self.provider.script = spawn_dispatch
+        try:
+            self.app.prompt(parent, spawn_prompt).close()
+            self.app.idle(parent)
+            wait_for(lambda: entered.exists())
+            with self.app.api(f"/sessions?scope=all&parent_id={parent}") as response:
+                children = json.load(response)["items"]
+            child_id = children[0]["id"]
+            self.app.idle(child_id)
+            reminders = [
+                r
+                for r in self.provider.requests
+                if REMINDER in latest_user(r["request"])
+            ]
+            self.assertEqual(reminders, [])
+            unreviewed = [
+                r
+                for r in self.provider.requests
+                if 'kind="unreviewed"' in latest_user(r["request"])
+            ]
+            self.assertEqual(unreviewed, [])
+            gate.write_text("go")
+            wait_for(
+                lambda: any(
+                    "cell finished cleanly" in latest_user(r["request"])
+                    for r in self.provider.requests
+                )
+            )
+            self.app.idle(child_id)
+            self.app.idle(parent)
+        finally:
+            self.provider.script = answer
+
+        reminders = [
+            r for r in self.provider.requests if REMINDER in latest_user(r["request"])
+        ]
+        self.assertEqual(reminders, [])
+        unreviewed = [
+            r
+            for r in self.provider.requests
+            if 'kind="unreviewed"' in latest_user(r["request"])
+        ]
+        self.assertEqual(unreviewed, [])

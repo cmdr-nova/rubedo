@@ -100,6 +100,14 @@ pub fn awaits_jobs(observed: Observation) -> Bool {
   observed.awaited_remote_jobs > 0 || awaited_jobs(observed) != []
 }
 
+/// Whether the kernel runs any job or backgrounded cell that will wake its
+/// session when it finishes: any non-service entry in `running_jobs`, or a
+/// counted remote job.
+pub fn awaits_wake(observed: Observation) -> Bool {
+  observed.awaited_remote_jobs > 0
+  || list.any(observed.running_jobs, fn(job) { !job.service })
+}
+
 pub type Error {
   Unavailable(String)
   Busy

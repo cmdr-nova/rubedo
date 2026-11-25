@@ -271,11 +271,13 @@ turn is running".
 
 - The quiet slot belongs to the step that raised it and resets whenever steering
   or a `Stopping` hook continues the turn, and each new turn starts without it.
-- It does not excuse a request. The agents extension still reminds a turn that
-  owes a requester a reply, and a turn that ends owing one sends each requester
-  its last words. Those are read from the rows of the run that ended
-  (`conversation.last_assistant_text`), so a quiet turn sends "(finished without
-  writing anything)" rather than an earlier turn's text.
+- Outside a child's obligation to its parent, `end_turn()` (`quieted`) skips the
+  agents extension's `"You owe a reply to"` block so a deliberate stop is
+  honored, while an unanswered non-crossed `mail.request` still forwards the
+  run's last words (`conversation.last_assistant_text`), sending
+  `"(finished without writing anything)"` rather than an earlier turn's text. A
+  child owing its parent still receives reminders unless a background job or
+  backgrounded cell wake is pending.
 - Job and cell notices end with `albedo_notices.IDLE`, which tells the model it
   can run as many cells as it needs and call `end_turn()` when finished.
 

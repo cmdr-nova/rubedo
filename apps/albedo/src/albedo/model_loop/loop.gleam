@@ -8,6 +8,7 @@ import albedo_sdk/session_info
 import albedo/history/conversation
 import albedo/history/image_fit
 import albedo/history/tool_results
+import albedo/kernel as python
 import albedo/kernel/journal
 import albedo/kernel/result_view as python_view
 import albedo/model_loop/measured
@@ -17,6 +18,7 @@ import albedo/observation/stream_trace
 import albedo/observation/tool_progress
 import albedo/runtime
 import albedo/runtime/clip_cost
+import albedo/runtime/state as runtime_state
 import albedo/session/turn
 import albedo/storage/requests
 import albedo/usage/cache_fade
@@ -722,39 +724,49 @@ fn stop_or_continue(
   batches: List(List(transcript.Entry)),
   steering: List(transcript.Entry),
 ) -> Result(Option(String), Failure) {
-  use held <- result.try(plain(stopping(state, output)))
-  case held, steering {
-    [], [] -> {
-      let answer = case state.external_answer && !state.quieted() {
-        False -> None
-        True ->
-          output
-          |> list.map(types.Replay)
-          |> list.filter_map(fn(item) {
-            case message_content.assistant_phase(item, Some("final")) {
-              Some("final") ->
-                message_content.visible_assistant_text(item)
-                |> option.to_result(Nil)
-              _ -> Error(Nil)
-            }
-          })
-          |> string.join("\n\n")
-          |> fn(text) {
-            case string.trim(text) {
-              "" -> None
-              _ -> Some(text)
-            }
-          }
-      }
-      Ok(answer)
-    }
-    _, _ -> {
+  case steering {
+    [_, ..] -> {
       state.unquiet()
-      let state = case held {
-        [] -> state
-        _ -> Loop(..state, held: state.held + 1)
+      run(state, id, unshift(inputs, batches), step + 1)
+    }
+    [] -> {
+      use held <- result.try(plain(stopping(state, output)))
+      case held {
+        [] -> {
+          let answer = case state.external_answer && !state.quieted() {
+            False -> None
+            True ->
+              output
+              |> list.map(types.Replay)
+              |> list.filter_map(fn(item) {
+                case message_content.assistant_phase(item, Some("final")) {
+                  Some("final") ->
+                    message_content.visible_assistant_text(item)
+                    |> option.to_result(Nil)
+                  _ -> Error(Nil)
+                }
+              })
+              |> string.join("\n\n")
+              |> fn(text) {
+                case string.trim(text) {
+                  "" -> None
+                  _ -> Some(text)
+                }
+              }
+          }
+          Ok(answer)
+        }
+        _ -> {
+          state.unquiet()
+          let state = Loop(..state, held: state.held + 1)
+          run(
+            state,
+            id,
+            unshift(inputs, list.append(batches, [held])),
+            step + 1,
+          )
+        }
       }
-      run(state, id, unshift(inputs, list.append(batches, [held])), step + 1)
     }
   }
 }
@@ -1298,9 +1310,16 @@ fn stopping(
         |> list.map(message_content.output_text)
         |> list.filter(fn(text) { text != "" })
         |> string.join("\n\n")
+      let awaiting = case
+        runtime.observe_loaded(state.host, state.session, waiting: 5000)
+      {
+        Ok(runtime_state.LoadedObservation(kernel: Some(observed), ..)) ->
+          python.awaits_wake(observed)
+        _ -> False
+      }
       use hook.Answer(verdict, by, given) <- result.try(hooked(
         state,
-        hook.Stopping(reply, state.held),
+        hook.Stopping(reply, state.held, state.quieted(), awaiting),
       ))
       let block = option.map(verdict.block, hook.Given(by, _))
       let held =

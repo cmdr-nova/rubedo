@@ -11,8 +11,11 @@ turns and kernel calls.
 a tool call before execution. `Called` carries the call, output, and start and
 finish times. Outer model calls report refusals through `Called`. An inner
 Python call refused before execution raises without that follow-up report.
-`Stopping` carries the reply and the number of times hooks have held the turn
-open. See
+`Stopping` carries the reply, the number of times hooks have held the turn open,
+whether `end_turn()` ended the step (`quieted`), and whether a live non-service
+background job or backgrounded cell has a completion wake pending (`awaiting`).
+`Stopping` hooks run only when no steering input is already continuing the turn.
+See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and
 [Python reporting](../python/albedo_plugins/hook.py).

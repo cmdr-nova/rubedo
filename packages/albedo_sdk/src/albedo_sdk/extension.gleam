@@ -1582,6 +1582,7 @@ fn gated_letters(extension: Extension, letters: mail.Letters) -> mail.Letters {
   mail.Letters(
     owed_requesters: fn(_, _) { Error(refusal()) },
     owes_reply: fn(_, _, _) { Error(refusal()) },
+    crossed: fn(_, _, _) { Error(refusal()) },
     open_json: fn(_, _) { Error(refusal()) },
   )
 }

@@ -280,6 +280,12 @@ pub fn letters() -> sdk_mail.Letters {
       )
       owes_reply(storage.ledger(handle), child, parent)
     },
+    crossed: fn(handle, recipient, sender) {
+      use _ <- result.try(
+        permit(handle, mail_module, "crossed", [recipient, sender]),
+      )
+      crossed(storage.ledger(handle), recipient, sender)
+    },
     open_json: fn(handle, session) {
       use _ <- result.try(permit(handle, mail_module, "open_json", [session]))
       open_json(storage.ledger(handle), session)
@@ -1004,6 +1010,38 @@ pub fn owes_reply(
     case rows {
       [mail_sql.ReplyTimesRow(Some(asked), Some(answered))] -> answered < asked
       [mail_sql.ReplyTimesRow(Some(_), None)] -> True
+      _ -> False
+    }
+  })
+}
+
+/// Whether `recipient` sent a non-dropped letter to `sender` that crossed
+/// `sender`'s latest delivered `request` in flight or went out after `sender`
+/// sent that request.
+pub fn crossed(
+  db: store.Store,
+  recipient: String,
+  sender: String,
+) -> Result(Bool, String) {
+  store.reading(db, mail_sql.crossed(db: _, recipient:, sender:))
+  |> result.map(fn(rows) {
+    case rows {
+      [
+        mail_sql.CrossedRow(
+          Some(req_created),
+          Some(req_delivered),
+          Some(reply_created),
+          reply_delivered,
+        ),
+      ] ->
+        reply_created < req_delivered
+        && {
+          reply_created >= req_created
+          || case reply_delivered {
+            None -> True
+            Some(delivered) -> delivered > req_created
+          }
+        }
       _ -> False
     }
   })

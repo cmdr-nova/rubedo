@@ -93,11 +93,18 @@ idle snapshot as proof of completion.
 
 Use `child.set_verifier(command)` for an observable completion check. The
 [agents hook](../extensions/agents/src/albedo_ext_agents/extension.gleam) checks
-normal parent submissions and stops while a reply is owed. Ask questions with
-`mail.request("parent", ...)`. A child that ends its turn without answering its
-parent is kept going up to three times, and each reminder says that a submission
-means the task is finished. Only after the third does its last message reach the
-parent marked unreviewed. Report a blocker with
+normal parent submissions and stops while a reply is owed, unless a live
+non-service background job or backgrounded cell has a completion wake pending
+(`kernel.awaits_wake`). Ask questions with `mail.request("parent", ...)`. A
+child that ends its turn without answering its parent and with no pending wake
+is kept going up to three times, and each reminder says that a submission means
+the task is finished. Only after the third does its last message reach the
+parent marked unreviewed; while a wake is pending, both reminders and unreviewed
+forwarding are deferred (`session.answer_parent`), though turn failures
+(`Stopped`) still report immediately. Outside a child's reply to its parent,
+`Stopping` honors explicit `end_turn()` without emitting `"You owe a reply to"`,
+and requests crossed in flight by a non-dropped reply (`mail.crossed`) neither
+trigger `"You owe a reply to"` nor forward unreviewed. Report a blocker with
 `mail.submit("parent", ..., blocker=True)` when the verifier cannot pass. Clear
 or replace a verifier whose condition is no longer relevant.
 

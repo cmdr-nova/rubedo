@@ -4875,15 +4875,49 @@ fn failed_queued(state: State, error: String) -> State {
 /// A session that ends still owing replies sends each requester the last words
 /// of the turn that ended, marked unreviewed. Letters already queued here mean
 /// it is not done yet.
+fn session_awaits_wake(state: State) -> Bool {
+  case state.kernel {
+    Some(kernel) ->
+      runtime.kernel_observation(kernel)
+      |> result.map(python.awaits_wake)
+      |> result.unwrap(False)
+    None ->
+      case runtime.observe_loaded(state.host, state.info.id, waiting: 5000) {
+        Ok(runtime_state.LoadedObservation(kernel: Some(observed), ..)) ->
+          python.awaits_wake(observed)
+        _ -> False
+      }
+  }
+}
+
 fn answer_parent(
   state: State,
   run_id: String,
   outcome: Result(Option(String), loop.Failure),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
-  let owed = case queue_starts(state) {
+  let awaits = case outcome {
+    Ok(_) -> session_awaits_wake(state)
+    Error(_) -> False
+  }
+  let owed = case awaits || queue_starts(state) {
     True -> []
     False -> mail.owed_requesters(db, state.info.id) |> result.unwrap([])
+  }
+  let owed = case outcome, owed {
+    Error(_), _ | _, [] -> owed
+    Ok(_), _ -> {
+      let parent =
+        families.get(storage.host(db), state.info.id)
+        |> result.unwrap(None)
+        |> option.map(fn(member) { member.parent })
+      list.filter(owed, fn(requester) {
+        Some(requester) == parent
+        || !{
+          mail.crossed(db, state.info.id, requester) |> result.unwrap(False)
+        }
+      })
+    }
   }
   case owed {
     [] -> #(state, None)

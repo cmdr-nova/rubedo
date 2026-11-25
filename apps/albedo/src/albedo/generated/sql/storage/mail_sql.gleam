@@ -12,6 +12,17 @@ pub type BouncedRow {
 }
 
 /// Shared return type for queries in this directory:
+///   src/albedo/storage/mail/sql/crossed.sql
+pub type CrossedRow {
+  CrossedRow(
+    req_created: Option(Int),
+    req_delivered: Option(Int),
+    reply_created: Option(Int),
+    reply_delivered: Option(Int),
+  )
+}
+
+/// Shared return type for queries in this directory:
 ///   src/albedo/storage/mail/sql/filed_delivered.sql
 ///   src/albedo/storage/mail/sql/filed_pending.sql
 ///   src/albedo/storage/mail/sql/queued_statuses.sql
@@ -57,6 +68,19 @@ fn bounced_row_decoder() -> decode.Decoder(BouncedRow) {
   use kind <- decode.field(2, decode.string)
   use preview <- decode.field(3, decode.string)
   decode.success(BouncedRow(id:, sender:, kind:, preview:))
+}
+
+fn crossed_row_decoder() -> decode.Decoder(CrossedRow) {
+  use req_created <- decode.field(0, decode.optional(decode.int))
+  use req_delivered <- decode.field(1, decode.optional(decode.int))
+  use reply_created <- decode.field(2, decode.optional(decode.int))
+  use reply_delivered <- decode.field(3, decode.optional(decode.int))
+  decode.success(CrossedRow(
+    req_created:,
+    req_delivered:,
+    reply_created:,
+    reply_delivered:,
+  ))
 }
 
 fn status_row_decoder() -> decode.Decoder(StatusRow) {
@@ -293,6 +317,20 @@ pub fn create_remote_mail(db db: sqlight.Connection) -> Result(Nil, String) {
       "CREATE TABLE IF NOT EXISTS mail_remote (\n letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,\n sender TEXT NOT NULL,\n peer TEXT NOT NULL,\n host TEXT NOT NULL\n) WITHOUT ROWID;",
     ),
     on: db,
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/crossed.sql
+pub fn crossed(
+  db db: sqlight.Connection,
+  recipient recipient: String,
+  sender sender: String,
+) -> Result(List(CrossedRow), String) {
+  albedo_sqlite.rows(
+    "SELECT (SELECT created_at FROM mail WHERE recipient = @recipient AND sender = @sender AND kind = 'request' AND delivered_at IS NOT NULL ORDER BY delivered_at DESC, created_at DESC, id DESC LIMIT 1) AS req_created, (SELECT delivered_at FROM mail WHERE recipient = @recipient AND sender = @sender AND kind = 'request' AND delivered_at IS NOT NULL ORDER BY delivered_at DESC, created_at DESC, id DESC LIMIT 1) AS req_delivered, (SELECT created_at FROM mail WHERE recipient = @sender AND sender = @recipient AND kind IN ('task', 'request', 'message', 'result') AND dropped_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS reply_created, (SELECT delivered_at FROM mail WHERE recipient = @sender AND sender = @recipient AND kind IN ('task', 'request', 'message', 'result') AND dropped_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS reply_delivered",
+    on: db,
+    with: [sqlight.text(recipient), sqlight.text(sender)],
+    expecting: crossed_row_decoder(),
   )
 }
 

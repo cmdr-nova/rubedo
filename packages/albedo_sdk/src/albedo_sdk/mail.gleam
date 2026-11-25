@@ -45,6 +45,10 @@ pub type Letters {
     /// parent's (the third) latest delivered task, request, or
     /// parent-to-child message. No delivered request returns false.
     owes_reply: fn(storage.Storage, String, String) -> Result(Bool, String),
+    /// Whether `recipient` (the second argument) sent a non-dropped letter to
+    /// `sender` (the third) that crossed `sender`'s latest delivered `request`
+    /// in flight or went out after `sender` sent it.
+    crossed: fn(storage.Storage, String, String) -> Result(Bool, String),
     /// The session's sent and received open-request summary as JSON. Only
     /// delivered request letters contribute to the displayed request rows.
     open_json: fn(storage.Storage, String) -> Result(json.Json, String),

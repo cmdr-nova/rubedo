@@ -27,9 +27,12 @@ pub type Event {
   Calling(call: Call)
   /// It finished; a refused call's `output` is its refusal.
   Called(call: Call, output: String, started_ms: Int, finished_ms: Int)
-  /// The model ended its turn without calling a tool; hooks already kept
-  /// this turn going `held` times.
-  Stopping(reply: String, held: Int)
+  /// The model ended its turn without calling a tool, or ended the step
+  /// quietly (`end_turn()`); hooks already kept this turn going `held`
+  /// times. `quieted` is true when `end_turn()` ended the step, and
+  /// `awaiting` is true when a live non-service background job or
+  /// backgrounded cell has a completion wake pending.
+  Stopping(reply: String, held: Int, quieted: Bool, awaiting: Bool)
 }
 
 /// A model tool call, or `run`, `files.edit` or `files.write` inside a cell,
