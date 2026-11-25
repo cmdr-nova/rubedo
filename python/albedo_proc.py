@@ -215,31 +215,90 @@ def darwin_start(pid: int) -> str | None:
 
 
 KINFO_PROC_SIZE = 648  # sizeof(struct kinfo_proc) on 64-bit Darwin
+KINFO_P_FLAG = 32  # kp_proc.p_flag
 KINFO_P_STAT = 36  # kp_proc.p_stat
 KINFO_P_PID = 40  # kp_proc.p_pid
+KINFO_E_PPID = 560  # kp_eproc.e_ppid
+KINFO_E_PGID = 564  # kp_eproc.e_pgid
 SZOMB = 5
+P_WEXIT = 0x2000
+
+PROC_PIDLISTFDS = 1
+PROC_PIDFDSOCKETINFO = 3
+PROC_PIDFDPIPEINFO = 6
+PROX_FDTYPE_SOCKET = 2
+PROX_FDTYPE_PIPE = 6
+PROC_FDINFO_SIZE = 8
+SOCKET_FDINFO_SIZE = 792
+PIPE_FDINFO_SIZE = 184
+SOCKINFO_UN = 3
+AF_UNIX = 1
 
 
-def darwin_group(pgid: int) -> list[tuple[int, bool]] | None:
-    """A Darwin group's members as (pid, zombie), from the kernel's own list
-    (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PGRP): one call that no process
-    churn can time out. None where sysctl refuses."""
-    mib = (ctypes.c_int * 4)(1, 14, 2, pgid)
-    for _ in range(3):  # the group can grow between the size and the read
+def _darwin_kinfo_gone(raw: bytes, at: int) -> bool:
+    # Darwin sets P_WEXIT while exit1() tears down memory and fds, before p_stat
+    # becomes SZOMB; killpg already refuses the group with EPERM throughout.
+    flag = struct.unpack_from("=i", raw, at + KINFO_P_FLAG)[0]
+    return raw[at + KINFO_P_STAT] == SZOMB or bool(flag & P_WEXIT)
+
+
+def _darwin_kinfo_start(raw: bytes, at: int) -> str:
+    seconds, micros = struct.unpack_from("=qi", raw, at)
+    return f"{seconds}.{micros:06d}"
+
+
+def _darwin_sysctl_procs(mib: Any) -> bytes | None:
+    for _ in range(3):  # the table can grow between the size and the read
         size = ctypes.c_size_t(0)
         if LIBC.sysctl(mib, 4, None, ctypes.byref(size), None, 0) != 0:
             return None
         buffer = ctypes.create_string_buffer(size.value + 8 * KINFO_PROC_SIZE)
         size = ctypes.c_size_t(len(buffer))
         if LIBC.sysctl(mib, 4, buffer, ctypes.byref(size), None, 0) == 0:
-            return [
-                (
-                    struct.unpack_from("=i", buffer.raw, at + KINFO_P_PID)[0],
-                    buffer.raw[at + KINFO_P_STAT] == SZOMB,
-                )
-                for at in range(0, size.value - KINFO_PROC_SIZE + 1, KINFO_PROC_SIZE)
-            ]
+            return buffer.raw[: size.value]
     return None
+
+
+def darwin_group(pgid: int) -> list[tuple[int, bool]] | None:
+    """A Darwin group's members as (pid, zombie_or_exiting), from the kernel's
+    own list (sysctl CTL_KERN, KERN_PROC, KERN_PROC_PGRP): one call that no
+    process churn can time out. None where sysctl refuses."""
+    raw = _darwin_sysctl_procs((ctypes.c_int * 4)(1, 14, 2, pgid))
+    if raw is None:
+        return None
+    return [
+        (
+            struct.unpack_from("=i", raw, at + KINFO_P_PID)[0],
+            _darwin_kinfo_gone(raw, at),
+        )
+        for at in range(0, len(raw) - KINFO_PROC_SIZE + 1, KINFO_PROC_SIZE)
+    ]
+
+
+def darwin_pid_gone(pid: int) -> bool:
+    """True when a single Darwin pid is absent, zombie, or exiting (P_WEXIT)."""
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)
+    buffer = ctypes.create_string_buffer(KINFO_PROC_SIZE)
+    size = ctypes.c_size_t(len(buffer))
+    if LIBC.sysctl(mib, 4, buffer, ctypes.byref(size), None, 0) != 0:
+        return False
+    if size.value < KINFO_PROC_SIZE:
+        return True
+    return _darwin_kinfo_gone(buffer.raw, 0)
+
+
+def pid_gone(pid: int) -> bool:
+    """True when a single pid is reaped, zombie, or tearing down in exit."""
+    if sys.platform == "darwin":
+        return darwin_pid_gone(pid)
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as stat:
+            fields = stat.read().rsplit(b")", 1)[1].split()
+        return fields[0] == b"Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except (OSError, IndexError):
+        return False
 
 
 def table() -> list[tuple[int, int, int, bool]] | None:
@@ -272,7 +331,12 @@ def table() -> list[tuple[int, int, int, bool]] | None:
             )
             rows = [line.split() for line in result.stdout.splitlines()]
             return [
-                (int(pid), int(ppid), int(pgid), state.startswith("Z"))
+                (
+                    int(pid),
+                    int(ppid),
+                    int(pgid),
+                    state.startswith("Z") or "E" in state,
+                )
                 for pid, ppid, pgid, state in rows
             ]
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -306,15 +370,201 @@ def live_members(pgid: int) -> list[int] | None:
     return [pid for pid, _, group, zombie in processes if group == pgid and not zombie]
 
 
+def _darwin_starts() -> dict[int, str]:
+    raw = _darwin_sysctl_procs((ctypes.c_int * 4)(1, 14, 0, 0))
+    if raw is None:
+        return {}
+    return {
+        struct.unpack_from("=i", raw, at + KINFO_P_PID)[0]: _darwin_kinfo_start(raw, at)
+        for at in range(0, len(raw) - KINFO_PROC_SIZE + 1, KINFO_PROC_SIZE)
+    }
+
+
+def _darwin_peer_endpoints(pid: int) -> tuple[set[int], set[int]]:
+    """Connected AF_UNIX socket and pipe (local, peer) kernel handles for `pid`."""
+    locals_set: set[int] = set()
+    peers_set: set[int] = set()
+    needed = LIBC.proc_pidinfo(pid, PROC_PIDLISTFDS, 0, None, 0)
+    if needed <= 0:
+        return locals_set, peers_set
+    buf = ctypes.create_string_buffer(needed + 64 * PROC_FDINFO_SIZE)
+    got = LIBC.proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buf, len(buf))
+    if got <= 0:
+        return locals_set, peers_set
+    sinfo = ctypes.create_string_buffer(SOCKET_FDINFO_SIZE)
+    pinfo = ctypes.create_string_buffer(PIPE_FDINFO_SIZE)
+    for at in range(0, got - PROC_FDINFO_SIZE + 1, PROC_FDINFO_SIZE):
+        fd, fdtype = struct.unpack_from("=iI", buf.raw, at)
+        if fdtype == PROX_FDTYPE_SOCKET:
+            if (
+                LIBC.proc_pidfdinfo(
+                    pid, fd, PROC_PIDFDSOCKETINFO, sinfo, SOCKET_FDINFO_SIZE
+                )
+                == SOCKET_FDINFO_SIZE
+            ):
+                family = struct.unpack_from("=i", sinfo.raw, 184)[0]
+                kind = struct.unpack_from("=i", sinfo.raw, 256)[0]
+                if family == AF_UNIX and kind == SOCKINFO_UN:
+                    pcb = struct.unpack_from("=Q", sinfo.raw, 168)[0]
+                    conn = struct.unpack_from("=Q", sinfo.raw, 272)[0]
+                    if pcb and conn:
+                        locals_set.add(pcb)
+                        peers_set.add(conn)
+        elif fdtype == PROX_FDTYPE_PIPE:
+            if (
+                LIBC.proc_pidfdinfo(
+                    pid, fd, PROC_PIDFDPIPEINFO, pinfo, PIPE_FDINFO_SIZE
+                )
+                == PIPE_FDINFO_SIZE
+            ):
+                handle, peer = struct.unpack_from("=QQ", pinfo.raw, 160)
+                if handle and peer:
+                    locals_set.add(handle)
+                    peers_set.add(peer)
+    return locals_set, peers_set
+
+
+def _linux_unix_peers() -> dict[int, int]:
+    import socket
+
+    peers: dict[int, int] = {}
+    try:
+        sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4)
+    except OSError:
+        return peers
+    try:
+        sock.settimeout(0.5)
+        req = (
+            struct.pack(
+                "=IHHIIBBHIIII", 40, 20, 0x301, 1, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0x04, 0
+            )
+            + b"\x00\x00\x00\x00"
+        )
+        sock.send(req)
+        while True:
+            data = sock.recv(65536)
+            offset = 0
+            done = False
+            while offset + 16 <= len(data):
+                nl_len, nl_type, _, _, _ = struct.unpack_from("=IHHII", data, offset)
+                if nl_len < 16 or offset + nl_len > len(data):
+                    done = True
+                    break
+                if nl_type == 3:  # NLMSG_DONE
+                    done = True
+                    break
+                if nl_type == 20 and nl_len >= 32:
+                    ino = struct.unpack_from("=I", data, offset + 20)[0]
+                    attr = offset + 32
+                    end_attr = offset + nl_len
+                    while attr + 4 <= end_attr:
+                        alen, atype = struct.unpack_from("=HH", data, attr)
+                        if alen < 4 or attr + alen > end_attr:
+                            break
+                        if atype == 2 and alen >= 8:  # UNIX_DIAG_PEER
+                            peers[ino] = struct.unpack_from("=I", data, attr + 4)[0]
+                        attr += (alen + 3) & ~3
+                offset += (nl_len + 3) & ~3
+            if done:
+                break
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return peers
+
+
+def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
+    sockets: set[int] = set()
+    pipes: dict[int, set[int]] = {}
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return sockets, pipes
+    for name in names:
+        try:
+            target = os.readlink(f"{fd_dir}/{name}")
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            try:
+                sockets.add(int(target[8:-1]))
+            except ValueError:
+                pass
+        elif target.startswith("pipe:[") and target.endswith("]"):
+            try:
+                ino = int(target[6:-1])
+            except ValueError:
+                continue
+            mode = 2
+            try:
+                with open(f"/proc/{pid}/fdinfo/{name}", "r") as info:
+                    for line in info:
+                        if line.startswith("flags:"):
+                            mode = int(line.split()[1], 8) & 3
+                            break
+            except OSError:
+                pass
+            pipes.setdefault(ino, set()).add(mode)
+    return sockets, pipes
+
+
+def _connected_to_movers(unkept: Sequence[int], movers: Sequence[int]) -> set[int]:
+    if not unkept or not movers:
+        return set()
+    if sys.platform == "darwin":
+        mover_locals: set[int] = set()
+        mover_peers: set[int] = set()
+        for pid in movers:
+            locs, rems = _darwin_peer_endpoints(pid)
+            mover_locals |= locs
+            mover_peers |= rems
+        if not mover_locals or not mover_peers:
+            return set()
+        matched: set[int] = set()
+        for pid in unkept:
+            locs, rems = _darwin_peer_endpoints(pid)
+            if (locs & mover_peers) and (rems & mover_locals):
+                matched.add(pid)
+        return matched
+    unix_peers = _linux_unix_peers()
+    mover_socks: set[int] = set()
+    mover_pipes: dict[int, set[int]] = {}
+    for pid in movers:
+        socks, pipes = _linux_fds(pid)
+        mover_socks |= socks
+        for ino, modes in pipes.items():
+            mover_pipes.setdefault(ino, set()).update(modes)
+    matched = set()
+    for pid in unkept:
+        socks, pipes = _linux_fds(pid)
+        if any(unix_peers.get(ino) in mover_socks for ino in socks):
+            matched.add(pid)
+            continue
+        for ino, modes in pipes.items():
+            other = mover_pipes.get(ino)
+            if not other:
+                continue
+            if (
+                (0 in modes and (1 in other or 2 in other))
+                or (0 in other and (1 in modes or 2 in modes))
+                or (2 in modes and 2 in other)
+            ):
+                matched.add(pid)
+                break
+    return matched
+
+
 def adopted(group: Group) -> set[int]:
     """Members of the group that a process which moved out of it still
-    parents, with their descendants in it.
+    parents or holds an IPC peer to, with their descendants in it.
 
     ssh's ControlPersist master forks its ProxyCommand, then daemonizes out of
-    the job's group: the proxy stays behind, and ending it ends the master and
-    every later ssh that would have ridden it. Such a parent started after the
-    group's leader, from inside the job; init or a subreaper that adopted an
-    orphan was running before it, so orphans are never among these.
+    the job's group. When ssh itself led the job, control_persist_detach()
+    forks the [mux] master and exits the original ssh, reparenting the proxy
+    to pid 1 while the new master still holds the other end of its socketpair;
+    plain orphans have no peer among processes that left the job after it began.
     """
     if not group.whole or group.leader is None:
         return set()
@@ -327,14 +577,33 @@ def adopted(group: Group) -> set[int]:
         for pid, ppid, pgid, zombie in processes
         if pgid == group.pgid and not zombie
     }
+    if not members:
+        return set()
     begun = float(group.leader)
+    starts = _darwin_starts() if sys.platform == "darwin" else {}
+
+    def started_at(pid: int) -> str | None:
+        return starts.get(pid) or leader_token(pid)
+
     kept = set()
     for pid, ppid in members.items():
         if groups.get(ppid, group.pgid) == group.pgid:
             continue
-        started = leader_token(ppid)
+        started = started_at(ppid)
         if started is not None and float(started) >= begun:
             kept.add(pid)
+    unkept = [pid for pid in members if pid not in kept]
+    if unkept:
+        movers = [
+            pid
+            for pid, _, pgid, zombie in processes
+            if pid > 1
+            and pgid != group.pgid
+            and not zombie
+            and (started := started_at(pid)) is not None
+            and float(started) >= begun
+        ]
+        kept |= _connected_to_movers(unkept, movers)
     while descendants := {
         pid for pid, ppid in members.items() if ppid in kept and pid not in kept
     }:
@@ -347,6 +616,17 @@ def deliver(group: Group, sig: int) -> None:
     (os.killpg if group.whole else os.kill)(group.pgid, sig)
 
 
+def _darwin_has_exiting(pgid: int) -> bool:
+    raw = _darwin_sysctl_procs((ctypes.c_int * 4)(1, 14, 2, pgid))
+    if raw is None:
+        return False
+    return any(
+        raw[at + KINFO_P_STAT] != SZOMB
+        and bool(struct.unpack_from("=i", raw, at + KINFO_P_FLAG)[0] & P_WEXIT)
+        for at in range(0, len(raw) - KINFO_PROC_SIZE + 1, KINFO_PROC_SIZE)
+    )
+
+
 def alive(group: Group) -> bool:
     """True while the target exists and still looks like the one we created."""
     try:
@@ -354,12 +634,19 @@ def alive(group: Group) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        # Darwin answers EPERM for a group of only zombies, which is not work.
-        # Any other EPERM is a cleanup failure, and an unreadable view is no proof.
+        # Darwin answers EPERM for a group of only zombies/exiting processes,
+        # which is not work. Any other EPERM is a cleanup failure, and an
+        # unreadable view is no proof.
+        if group.leader is not None:
+            token = leader_token(group.pgid)
+            if token is not None and token != group.leader:
+                return False
         zombies_only = (
             group.whole and sys.platform == "darwin" and live_members(group.pgid) == []
         )
         return not zombies_only
+    if not group.whole and pid_gone(group.pgid):
+        return False
     if group.leader is None:
         return True
     token = leader_token(group.pgid)
@@ -387,12 +674,18 @@ def send_signal(group: Group, sig: int) -> str | None:
         return f"{signal.Signals(sig).name} to {group.pgid}: {error.strerror or error}"
 
 
+def _settling(group: Group) -> bool:
+    if alive(group):
+        return True
+    return group.whole and sys.platform == "darwin" and _darwin_has_exiting(group.pgid)
+
+
 async def settled(live: dict[int, Group], window: float) -> dict[int, Group]:
     """The groups still alive after one shared wait, so batches share a deadline."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + window
     while True:
-        remaining = {pgid: group for pgid, group in live.items() if alive(group)}
+        remaining = {pgid: group for pgid, group in live.items() if _settling(group)}
         if not remaining or loop.time() >= deadline:
             return remaining
         await asyncio.sleep(PROBE_INTERVAL)
