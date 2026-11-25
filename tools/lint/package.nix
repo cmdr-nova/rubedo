@@ -5,13 +5,20 @@
     beamPackages,
     gleam,
     ...
-  }: {
+  }: let
+    name = "albedo-lint";
+  in {
     gleamProjects."tools/lint" = mkGleamPackage {
       dir = ./.;
-      name = "albedo-lint";
-      package = pkgs.callPackage ./shipment.nix {
-        inherit beamPackages gleam;
-        src = ./.;
+      inherit name;
+      package = (pkgs.callPackage ../../nix/lib/gleam-tool-shipment.nix {inherit beamPackages gleam;}) {
+        dir = ./.;
+        pname = name;
+        meta = {
+          description = "Gleam linter for development checks (glinter with albedo's own rules, tools/lint)";
+          license = pkgs.lib.licenses.mit;
+          platforms = pkgs.lib.platforms.unix;
+        };
       };
     };
   };

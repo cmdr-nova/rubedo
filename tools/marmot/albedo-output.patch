@@ -1,0 +1,2014 @@
+--- /dev/null
++++ b/src/marmot/internal/albedo_additions.gleam
+@@ -0,0 +1,167 @@
++//// Check batches with SQLite against a populated representative of the old table.
++
++import gleam/dynamic/decode
++import gleam/int
++import gleam/list
++import gleam/result
++import gleam/string
++import marmot/internal/sqlite/parse
++import sqlight
++
++pub fn validate(
++  db: sqlight.Connection,
++  table: String,
++  additions: List(#(String, String)),
++) -> Result(Nil, String) {
++  use layout <- result.try(
++    sqlight.query("PRAGMA main.table_list", on: db, with: [], expecting: {
++      use name <- decode.field(1, decode.string)
++      use kind <- decode.field(2, decode.string)
++      use without_rowid <- decode.field(4, decode.int)
++      use strict <- decode.field(5, decode.int)
++      decode.success(#(name, kind, without_rowid, strict))
++    })
++    |> result.map_error(fn(error) { error.message }),
++  )
++  let folded_table = ascii_fold(table)
++  use #(_, _, without_rowid, strict) <- result.try(
++    list.find(layout, fn(row) {
++      row.1 == "table" && ascii_fold(row.0) == folded_table
++    })
++    |> result.replace_error("no ordinary table in the schema: " <> table),
++  )
++  use columns <- result.try(
++    sqlight.query(
++      "PRAGMA main.table_xinfo(" <> quoted(table) <> ")",
++      on: db,
++      with: [],
++      expecting: {
++        use name <- decode.field(1, decode.string)
++        use declared <- decode.field(2, decode.string)
++        use primary_key <- decode.field(5, decode.int)
++        decode.success(#(name, declared, primary_key))
++      },
++    )
++    |> result.map_error(fn(error) { error.message }),
++  )
++  let names = list.map(additions, fn(addition) { ascii_fold(addition.0) })
++  let retained =
++    list.filter(columns, fn(column) {
++      !list.contains(names, ascii_fold(column.0))
++    })
++  case retained {
++    [] ->
++      Error(
++        "no preexisting columns for "
++        <> table
++        <> "; supply a historical schema overlay",
++      )
++    _ ->
++      validate_on_representative(
++        table,
++        retained,
++        without_rowid != 0,
++        strict != 0,
++        additions,
++      )
++  }
++}
++
++fn validate_on_representative(
++  table: String,
++  columns: List(#(String, String, Int)),
++  without_rowid: Bool,
++  strict: Bool,
++  additions: List(#(String, String)),
++) -> Result(Nil, String) {
++  let definitions =
++    list.map(columns, fn(column) {
++      quoted(column.0)
++      <> case column.1 {
++        "" -> ""
++        declared -> " " <> quoted(declared)
++      }
++    })
++  let primary =
++    columns
++    |> list.filter(fn(column) { column.2 > 0 })
++    |> list.sort(fn(a, b) { int.compare(a.2, b.2) })
++  let keys = list.map(primary, fn(column) { quoted(column.0) })
++  let definitions = case keys {
++    [] -> definitions
++    _ ->
++      list.append(definitions, [
++        "PRIMARY KEY (" <> string.join(keys, ", ") <> ")",
++      ])
++  }
++  let seed = case keys {
++    [] -> " DEFAULT VALUES"
++    _ -> {
++      let values =
++        list.map(primary, fn(column) {
++          case string.uppercase(column.1) {
++            "BLOB" -> "X'00'"
++            _ -> "0"
++          }
++        })
++      " ("
++      <> string.join(keys, ", ")
++      <> ") VALUES ("
++      <> string.join(values, ", ")
++      <> ")"
++    }
++  }
++  let options = case without_rowid, strict {
++    True, True -> " WITHOUT ROWID, STRICT"
++    True, False -> " WITHOUT ROWID"
++    False, True -> " STRICT"
++    False, False -> ""
++  }
++  use scratch <- result.try(
++    sqlight.open(":memory:") |> result.map_error(fn(error) { error.message }),
++  )
++  let outcome = {
++    use _ <- result.try(
++      sqlight.exec(
++        "PRAGMA foreign_keys=ON; PRAGMA ignore_check_constraints=ON; CREATE TABLE "
++          <> quoted(table)
++          <> " ("
++          <> string.join(definitions, ", ")
++          <> ")"
++          <> options
++          <> "; INSERT INTO "
++          <> quoted(table)
++          <> seed,
++        on: scratch,
++      )
++      |> result.map_error(fn(error) { error.message }),
++    )
++    list.try_each(additions, fn(addition) {
++      sqlight.exec(addition.1, on: scratch)
++      |> result.map_error(fn(error) { addition.0 <> ": " <> error.message })
++    })
++  }
++  let _ = sqlight.close(scratch)
++  outcome
++}
++
++fn quoted(name: String) -> String {
++  "\"" <> parse.quote_identifier(name) <> "\""
++}
++
++/// SQLite folds only ASCII letters when it compares identifiers.
++pub fn ascii_fold(name: String) -> String {
++  name
++  |> string.to_utf_codepoints
++  |> list.map(fn(point) {
++    let code = string.utf_codepoint_to_int(point)
++    case code >= 65 && code <= 90 {
++      True -> {
++        let assert Ok(lowercase) = string.utf_codepoint(code + 32)
++        lowercase
++      }
++      False -> point
++    }
++  })
++  |> string.from_utf_codepoints
++}
+--- /dev/null
++++ b/src/marmot/internal/albedo_types.gleam
+@@ -0,0 +1,96 @@
++//// Explicit types for SQLite results and bindings Marmot cannot infer.
++
++import gleam/list
++import gleam/option.{None, Some}
++import gleam/result
++import gleam/string
++import marmot/internal/query.{type ColumnType, Column, Parameter}
++import marmot/internal/sqlite.{type QueryInfo, QueryInfo}
++
++type Field {
++  Field(name: String, column_type: ColumnType, nullable: Bool)
++}
++
++pub fn apply(sql: String, inferred: QueryInfo) -> Result(QueryInfo, String) {
++  let lines =
++    string.split(sql, "\n")
++    |> list.take_while(fn(line) {
++      let line = string.trim(line)
++      line == "" || string.starts_with(line, "--")
++    })
++  use columns <- result.try(fields(lines, "-- albedo: columns "))
++  use binds <- result.try(fields(lines, "-- albedo: binds "))
++  use columns <- result.try(case columns {
++    None -> Ok(inferred.columns)
++    Some(columns) ->
++      case list.length(columns) == list.length(inferred.columns) {
++        True ->
++          Ok(
++            list.map(columns, fn(field) {
++              Column(field.name, field.column_type, field.nullable)
++            }),
++          )
++        False -> Error("result column count differs from SQLite")
++      }
++  })
++  let names = list.map(inferred.parameters, fn(parameter) { parameter.name })
++  let binds = option.unwrap(binds, [])
++  case list.find(binds, fn(field) { !list.contains(names, field.name) }) {
++    Ok(field) -> Error("unknown inferred bind name: " <> field.name)
++    Error(_) -> {
++      let parameters =
++        list.map(inferred.parameters, fn(parameter) {
++          case list.find(binds, fn(field) { field.name == parameter.name }) {
++            Ok(field) ->
++              Parameter(field.name, field.column_type, field.nullable)
++            Error(_) -> parameter
++          }
++        })
++      Ok(QueryInfo(columns:, parameters:))
++    }
++  }
++}
++
++fn fields(
++  lines: List(String),
++  prefix: String,
++) -> Result(option.Option(List(Field)), String) {
++  case list.filter(lines, string.starts_with(_, prefix)) {
++    [] -> Ok(None)
++    [line] -> {
++      use fields <- result.try(
++        string.drop_start(line, string.length(prefix))
++        |> string.split(",")
++        |> list.try_map(field),
++      )
++      let names = list.map(fields, fn(field) { field.name })
++      case names == list.unique(names) {
++        True -> Ok(Some(fields))
++        False -> Error("duplicate field in annotation: " <> prefix)
++      }
++    }
++    _ -> Error("duplicate annotation: " <> prefix)
++  }
++}
++
++fn field(raw: String) -> Result(Field, String) {
++  use #(name, declared) <- result.try(
++    string.split_once(raw, ":")
++    |> result.replace_error("expected name:TYPE in annotation: " <> raw),
++  )
++  let name = string.trim(name)
++  let declared = string.trim(declared)
++  let nullable = string.ends_with(declared, "?")
++  let base = case nullable {
++    True -> string.drop_end(declared, 1)
++    False -> declared
++  }
++  use column_type <- result.try(
++    query.parse_sqlite_type(base)
++    |> result.replace_error("unknown SQLite type in annotation: " <> declared),
++  )
++  case name == "" || name != query.sanitize_identifier(name) {
++    True -> Error("invalid field name in annotation: " <> name)
++    False -> Ok(Field(name:, column_type:, nullable:))
++  }
++}
+--- a/src/marmot/internal/codegen.gleam
++++ b/src/marmot/internal/codegen.gleam
+@@ -27,306 +27,17 @@
+   BoolType, DateType, FloatType, IntType, StringType, TimestampType,
+ }
+
+-/// Parsed `query_function` config, split into parts needed for codegen.
+-///
+-/// `module_path` is the full dotless import path (e.g., "server/db").
+-/// `module_alias` is the last "/"-segment of the module path (e.g., "db").
+-/// Gleam's default import brings a module into scope under that alias.
+-/// `function` is the function name inside the module (e.g., "query").
+-///
+-/// Note on parameter naming: the generated query function has a labelled
+-/// parameter named `db` (the sqlight connection). If `module_alias` is also
+-/// "db" the generated code looks like `db.query(..., on: db, ...)`. Gleam's
+-/// resolver disambiguates this correctly: `db.query` is a module-qualified
+-/// call, while `on: db` references the parameter value. The compile test
+-/// in `codegen_test.gleam` protects this behavior.
+-pub type QueryFunctionConfig {
+-  QueryFunctionConfig(
+-    module_path: String,
+-    module_alias: String,
+-    function: String,
+-  )
+-}
+-
+-/// Parse a `query_function` config string of the form "module/path.function".
+-/// Returns `None` if input is `None` or malformed (no dot, empty parts).
+-pub fn parse_query_function(
+-  raw: Option(String),
+-) -> Option(QueryFunctionConfig) {
+-  use value <- option.then(raw)
+-  use #(module_path, function) <- option.then(split_query_function(value))
+-  use module_parts <- option.then(valid_module_parts(module_path))
+-
+-  case is_valid_gleam_name(function) {
+-    False -> option.None
+-    True -> {
+-      let alias =
+-        list.last(module_parts)
+-        |> result.unwrap(module_path)
+-      option.Some(QueryFunctionConfig(
+-        module_path: module_path,
+-        module_alias: alias,
+-        function: function,
+-      ))
+-    }
+-  }
+-}
+-
+-fn split_query_function(value: String) -> Option(#(String, String)) {
+-  // Split on the LAST "." so "server/db.query" becomes
+-  // #("server/db", "query"). Dots are only allowed as this separator;
+-  // module paths use Gleam's slash syntax.
+-  let parts = string.split(value, ".")
+-  case list.last(parts) {
+-    Error(_) | Ok("") -> option.None
+-    Ok(function) -> {
+-      let module_path =
+-        list.take(parts, list.length(parts) - 1)
+-        |> string.join(".")
+-      case module_path {
+-        "" -> option.None
+-        _ -> option.Some(#(module_path, function))
+-      }
+-    }
+-  }
+-}
+-
+-fn valid_module_parts(module_path: String) -> Option(List(String)) {
+-  let segments = string.split(module_path, "/")
+-
+-  case
+-    list.contains(segments, "..")
+-    || list.any(segments, fn(segment) { string.contains(segment, ".") })
+-    || !list.all(segments, is_valid_gleam_name)
+-  {
+-    True -> option.None
+-    False -> option.Some(segments)
+-  }
+-}
+-
+-/// Check that a name is a valid Gleam module segment or function name:
+-/// non-empty, starts with a lowercase letter or underscore, and contains
+-/// only lowercase letters, digits, and underscores.
+-fn is_valid_gleam_name(name: String) -> Bool {
+-  case string.to_graphemes(name) {
+-    [] -> False
+-    [first, ..rest] ->
+-      query.is_identifier_char(first)
+-      && !query.is_digit(first)
+-      && list.all(rest, query.is_identifier_char)
+-  }
+-}
++import marmot/internal/sqlite/tokenize
+
+ /// Sanitize a database column or parameter name for use in generated Gleam code.
+ fn sanitize_name(name: String) -> String {
+   name |> query.sanitize_identifier |> query.safe_name
+ }
+
+-/// Generate the complete Gleam source for a single query function,
+-/// including its Row type if it has return columns. Uses `sqlight.query`
+-/// directly.
+-pub fn generate_function(q: Query) -> String {
+-  generate_function_with_config(q, option.None)
+-}
+-
+-/// Generate a complete module from a list of queries. Uses `sqlight.query`
+-/// directly.
+ pub fn generate_module(
+   queries: List(Query),
+ ) -> Result(String, error.MarmotError) {
+-  generate_module_with_config(queries, option.None)
+-}
+-
+-pub fn generate_transaction_module() -> String {
+-  "//// Generated by Marmot. Do not edit.
+-
+-import gleam/list
+-import gleam/string
+-import sqlight
+-
+-pub type Error(work_error) {
+-  BeginFailed(sqlight.Error)
+-  WorkFailed(work_error)
+-  RollbackFailed(work_error: work_error, rollback_error: sqlight.Error)
+-  RollbackReleaseFailed(work_error: work_error, release_error: sqlight.Error)
+-  ReleaseFailed(sqlight.Error)
+-}
+-
+-pub fn savepoint(
+-  db db: sqlight.Connection,
+-  name name: String,
+-  run run: fn() -> Result(value, work_error),
+-) -> Result(value, Error(work_error)) {
+-  let savepoint_name = normalized_savepoint_name(name)
+-
+-  use _ <- result_try_sql(
+-    sqlight.exec(\"SAVEPOINT \" <> savepoint_name, on: db),
+-    BeginFailed,
+-  )
+-
+-  case run() {
+-    Ok(value) ->
+-      case sqlight.exec(\"RELEASE \" <> savepoint_name, on: db) {
+-        Ok(Nil) -> Ok(value)
+-        Error(error) -> Error(ReleaseFailed(error))
+-      }
+-
+-    Error(work_error) ->
+-      case sqlight.exec(\"ROLLBACK TO \" <> savepoint_name, on: db) {
+-        Error(rollback_error) ->
+-          Error(RollbackFailed(work_error:, rollback_error:))
+-
+-        Ok(Nil) ->
+-          case sqlight.exec(\"RELEASE \" <> savepoint_name, on: db) {
+-            Ok(Nil) -> Error(WorkFailed(work_error))
+-            Error(release_error) ->
+-              Error(RollbackReleaseFailed(work_error:, release_error:))
+-          }
+-      }
+-  }
+-}
+-
+-pub fn error_to_string(
+-  error error: Error(work_error),
+-  work_error_to_string work_error_to_string: fn(work_error) -> String,
+-) -> String {
+-  case error {
+-    BeginFailed(sql_error) ->
+-      \"Could not start database transaction: \" <> sqlight_error(sql_error)
+-
+-    WorkFailed(work_error) -> work_error_to_string(work_error)
+-
+-    RollbackFailed(work_error:, rollback_error:) ->
+-      \"Database transaction failed and rollback failed. Work error: \"
+-      <> work_error_to_string(work_error)
+-      <> \". Rollback error: \"
+-      <> sqlight_error(rollback_error)
+-
+-    RollbackReleaseFailed(work_error:, release_error:) ->
+-      \"Database transaction rolled back but cleanup failed. Work error: \"
+-      <> work_error_to_string(work_error)
+-      <> \". Cleanup error: \"
+-      <> sqlight_error(release_error)
+-
+-    ReleaseFailed(sql_error) ->
+-      \"Could not commit database transaction: \" <> sqlight_error(sql_error)
+-  }
+-}
+-
+-fn result_try_sql(
+-  result: Result(a, sqlight.Error),
+-  wrap: fn(sqlight.Error) -> Error(e),
+-  next: fn(a) -> Result(b, Error(e)),
+-) -> Result(b, Error(e)) {
+-  case result {
+-    Ok(value) -> next(value)
+-    Error(error) -> Error(wrap(error))
+-  }
+-}
+-
+-fn normalized_savepoint_name(name: String) -> String {
+-  let suffix =
+-    name
+-    |> string.lowercase
+-    |> string.to_graphemes
+-    |> list.map(fn(char) {
+-      case char {
+-        \"a\"
+-        | \"b\"
+-        | \"c\"
+-        | \"d\"
+-        | \"e\"
+-        | \"f\"
+-        | \"g\"
+-        | \"h\"
+-        | \"i\"
+-        | \"j\"
+-        | \"k\"
+-        | \"l\"
+-        | \"m\"
+-        | \"n\"
+-        | \"o\"
+-        | \"p\"
+-        | \"q\"
+-        | \"r\"
+-        | \"s\"
+-        | \"t\"
+-        | \"u\"
+-        | \"v\"
+-        | \"w\"
+-        | \"x\"
+-        | \"y\"
+-        | \"z\"
+-        | \"0\"
+-        | \"1\"
+-        | \"2\"
+-        | \"3\"
+-        | \"4\"
+-        | \"5\"
+-        | \"6\"
+-        | \"7\"
+-        | \"8\"
+-        | \"9\"
+-        | \"_\" -> char
+-        _ -> \"_\"
+-      }
+-    })
+-    |> string.concat
+-
+-  case suffix {
+-    \"\" -> \"tx_savepoint\"
+-    _ -> \"tx_\" <> suffix
+-  }
+-}
+-
+-fn sqlight_error(error: sqlight.Error) -> String {
+-  let sqlight.SqlightError(message:, ..) = error
+-  message
+-}
+-"
+-}
+-
+-/// Generate the complete Gleam source for a single query function.
+-/// When `query_function` is set (e.g., `Some("server/db.query")`) the
+-/// generated code calls through the configured wrapper function instead of
+-/// `sqlight.query`.
+-fn generate_function_with_config(
+-  q: Query,
+-  query_function: Option(String),
+-) -> String {
+-  let config = parse_query_function(query_function)
+-  case query.has_return_columns(q) {
+-    True -> generate_row_type(q) <> "\n\n" <> generate_query_function(q, config)
+-    False -> generate_exec_function(q, config)
+-  }
+-}
+-
+-/// Generate a complete module from a list of queries.
+-///
+-/// Build phases (in order):
+-/// 1. Parse `query_function` config if present.
+-/// 2. Import selection: scan all queries/parameters for needed modules
+-///    (`sqlight`, `decode`, `option`, `timestamp`, `calendar`, custom wrapper).
+-/// 3. Helper emission: conditionally add `timestamp_to_int`, `date_decoder`,
+-///    and `date_to_string` private helpers.
+-/// 4. Shared row groups: group queries by `-- returns:` annotation, validate
+-///    column shape agreement, generate one row type + decoder per group.
+-/// 5. Row type generation: per-query custom types for unannotated SELECTs.
+-/// 6. Function generation: `pub fn name(db db: ..., labelled params...)` for
+-///    each query, with inline or shared decoders.
+-/// 7. Encoder/decoder mapping: `ColumnType` -> `sqlight.*` encoder,
+-///    `decode.*` decoder, with Option wrapping for nullable columns.
+-/// 8. String concatenation: join all parts into the final module source.
+-///
+-/// When `query_function` is set (e.g., `Some("server/db.query")`) the
+-/// generated code calls through the configured wrapper function and adds the
+-/// wrapper's `import` line.
+-pub fn generate_module_with_config(
+-  queries: List(Query),
+-  query_function: Option(String),
+-) -> Result(String, error.MarmotError) {
+-  let config = parse_query_function(query_function)
+-  let imports = generate_imports(queries, config)
++  let imports = generate_imports(queries)
+
+   let needs_date_decoder =
+     list.any(queries, fn(q) {
+@@ -336,12 +47,12 @@
+     list.any(queries, fn(q) {
+       list.any(q.parameters, fn(p) { p.column_type == DateType })
+     })
+-  let needs_timestamp =
++  let needs_timestamp_encoder =
+     list.any(queries, fn(q) {
+       list.any(q.parameters, fn(p) { p.column_type == TimestampType })
+     })
+   let helper_parts = []
+-  let helper_parts = case needs_timestamp {
++  let helper_parts = case needs_timestamp_encoder {
+     True -> [timestamp_helpers(), ..helper_parts]
+     False -> helper_parts
+   }
+@@ -395,15 +106,16 @@
+     queries
+     |> list.map(fn(q) {
+       case query.has_return_columns(q) {
+-        False -> generate_exec_function(q, config)
++        False -> generate_exec_function(q)
+         True -> {
+           case q.custom_type_name {
+             option.Some(type_name) ->
+-              generate_shared_query_function(q, type_name, config)
+-            option.None ->
+-              generate_row_type(q)
+-              <> "\n\n"
+-              <> generate_query_function(q, config)
++              generate_query_function(
++                q,
++                type_name,
++                shared_decoder_name(type_name) <> "()",
++              )
++            option.None -> generate_unannotated_query(q)
+           }
+         }
+       }
+@@ -460,43 +172,37 @@
+       case query.has_return_columns(q) {
+         False -> Error(Nil)
+         True -> {
+-          let type_name = case q.custom_type_name {
+-            option.Some(name) -> name
+-            option.None -> query.row_type_name(q.name)
++          case q.custom_type_name, q.columns {
++            option.None, [_] -> Error(Nil)
++            option.Some(name), _ -> Ok(#(q.path, name, q.custom_type_name))
++            option.None, _ ->
++              Ok(#(q.path, query.row_type_name(q.name), option.None))
+           }
+-          Ok(#(q.path, type_name, q.custom_type_name))
+         }
+       }
+     })
+   let names = list.map(pairs, fn(t) { t.1 })
+-  let dupes = query.find_duplicates(names)
+-
+-  case dupes {
++  let collisions =
++    query.find_duplicates(names)
++    |> list.filter(fn(name) {
++      list.any(pairs, fn(pair) { pair.1 == name && option.is_none(pair.2) })
++    })
++  case collisions {
+     [] -> Ok(Nil)
+-    _ -> {
+-      let conflicts =
+-        pairs
+-        |> list.filter(fn(t) { list.contains(dupes, t.1) })
+-
+-      // If all conflicting queries share the same custom_type_name (Some),
+-      // they are intentionally grouped by the shared type system — skip.
+-      let custom_names = list.map(conflicts, fn(t) { t.2 })
+-      case list.unique(custom_names) {
+-        [option.Some(_)] -> Ok(Nil)
+-        _ ->
+-          Error(error.GeneratedNameCollision(
+-            path: module_path,
+-            names: list.map(conflicts, fn(t) { #(t.0, t.1) }),
+-          ))
+-      }
+-    }
+-  }
+-}
+-
+-fn generate_imports(
+-  queries: List(Query),
+-  query_function: Option(QueryFunctionConfig),
+-) -> String {
++    _ ->
++      Error(error.GeneratedNameCollision(
++        path: module_path,
++        names: list.filter_map(pairs, fn(pair) {
++          case list.contains(collisions, pair.1) {
++            True -> Ok(#(pair.0, pair.1))
++            False -> Error(Nil)
++          }
++        }),
++      ))
++  }
++}
++
++fn generate_imports(queries: List(Query)) -> String {
+   let needs_option =
+     list.any(queries, fn(q) {
+       list.any(q.columns, fn(c) { c.nullable })
+@@ -504,38 +210,53 @@
+     })
+   let needs_timestamp =
+     list.any(queries, fn(q) {
+-      list.any(q.columns, fn(c) { c.column_type == TimestampType })
+-      || list.any(q.parameters, fn(p) { p.column_type == TimestampType })
+-    })
++      list.any(q.parameters, fn(p) { p.column_type == TimestampType })
++      || list.any(q.columns, fn(c) { c.column_type == TimestampType })
++    })
++
+   let needs_date =
+     list.any(queries, fn(q) {
+       list.any(q.columns, fn(c) { c.column_type == DateType })
+       || list.any(q.parameters, fn(p) { p.column_type == DateType })
+     })
+
+-  let wrapper_import = case query_function {
+-    option.Some(cfg) -> [
+-      #(True, "import " <> cfg.module_path),
+-    ]
+-    option.None -> []
+-  }
+-
+-  let imports =
+-    [
+-      #(True, "import sqlight"),
+-      #(True, "import gleam/dynamic/decode"),
+-      // gleam/int and gleam/string are only used by date/timestamp decoders.
+-      // If a future type mapping needs them, add a separate condition here.
+-      #(needs_date, "import gleam/int"),
+-      #(needs_option, "import gleam/option.{type Option}"),
+-      #(needs_date, "import gleam/string"),
+-      #(needs_timestamp, "import gleam/time/timestamp.{type Timestamp}"),
+-      #(
+-        needs_date,
+-        "import gleam/time/calendar.{type Date, Date, January, is_valid_date, month_from_int, month_to_int}",
+-      ),
+-    ]
+-    |> list.append(wrapper_import)
++  let uses_albedo =
++    list.any(queries, fn(q) { !q.fragment && option.is_none(q.additions) })
++  let has_statements = list.any(queries, fn(q) { !q.fragment })
++  let imports = [
++    #(has_statements, "import sqlight"),
++    #(uses_albedo, "import albedo_sqlite"),
++    #(
++      list.any(queries, fn(q) { q.script }),
++      "import albedo_sqlite/marmot_script",
++    ),
++    #(
++      list.any(queries, fn(q) { option.is_some(query.identifier_parts(q.sql)) }),
++      "import albedo_sqlite/identifier",
++    ),
++    #(
++      list.any(queries, fn(q) { string.contains(q.sql, query.predicate_slot) }),
++      "import albedo_sqlite/template",
++    ),
++    #(
++      list.any(queries, fn(q) { option.is_some(q.additions) }),
++      "import albedo_sqlite/schema",
++    ),
++    #(
++      list.any(queries, fn(q) { !list.is_empty(q.columns) }),
++      "import gleam/dynamic/decode",
++    ),
++    // gleam/int and gleam/string are only used by date/timestamp decoders.
++    // If a future type mapping needs them, add a separate condition here.
++    #(needs_date, "import gleam/int"),
++    #(needs_option, "import gleam/option.{type Option}"),
++    #(needs_date, "import gleam/string"),
++    #(needs_timestamp, "import gleam/time/timestamp.{type Timestamp}"),
++    #(
++      needs_date,
++      "import gleam/time/calendar.{type Date, Date, January, is_valid_date, month_from_int, month_to_int}",
++    ),
++  ]
+
+   imports
+   |> list.filter(fn(i) { i.0 })
+@@ -661,56 +382,55 @@
+   <> "))\n"
+ }
+
+-fn generate_shared_query_function(
+-  q: Query,
+-  type_name: String,
+-  query_function: Option(QueryFunctionConfig),
+-) -> String {
+-  let params = generate_param_list(q.parameters)
+-  let with_args = generate_with_args(q.parameters)
+-  let decoder_name = shared_decoder_name(type_name)
+-  "/// Generated from "
+-  <> q.path
+-  <> "\n"
+-  <> "pub fn "
+-  <> q.name
+-  <> "(db db: sqlight.Connection"
+-  <> params
+-  <> ") -> Result(List("
+-  <> type_name
+-  <> "), sqlight.Error) {\n"
+-  <> "  "
+-  <> query_call(query_function)
+-  <> "(\n"
+-  <> "    \""
+-  <> escape_sql(q.sql)
+-  <> "\",\n"
+-  <> "    on: db,\n"
+-  <> "    with: ["
+-  <> with_args
+-  <> "],\n"
+-  <> "    expecting: "
+-  <> decoder_name
+-  <> "(),\n"
+-  <> "  )\n"
+-  <> "}"
+-}
+-
+-fn query_call(query_function: Option(QueryFunctionConfig)) -> String {
+-  case query_function {
+-    option.Some(cfg) -> cfg.module_alias <> "." <> cfg.function
+-    option.None -> "sqlight.query"
++fn query_error(q: Query) -> String {
++  case q.native_errors {
++    True -> "sqlight.Error"
++    False -> "String"
++  }
++}
++
++fn generate_unannotated_query(q: Query) -> String {
++  case q.columns {
++    [column] -> {
++      let value_type = query.gleam_type(column.column_type)
++      let value_type = case column.nullable {
++        True -> "Option(" <> value_type <> ")"
++        False -> value_type
++      }
++      let decoder = column_decoder(column)
++      let decoder = case column.column_type, column.nullable {
++        TimestampType, False ->
++          "decode.map(" <> decoder <> ", timestamp.from_unix_seconds)"
++        TimestampType, True ->
++          "decode.map("
++          <> decoder
++          <> ", fn(value) { option.map(value, timestamp.from_unix_seconds) })"
++        _, _ -> decoder
++      }
++      generate_query_function(
++        q,
++        value_type,
++        "decode.field(0, " <> decoder <> ", decode.success)",
++      )
++    }
++    _ ->
++      generate_row_type(q)
++      <> "\n\n"
++      <> generate_query_function(
++        q,
++        query.row_type_name(q.name),
++        "{\n" <> generate_decoder(q) <> "    }",
++      )
+   }
+ }
+
+ fn generate_query_function(
+   q: Query,
+-  query_function: Option(QueryFunctionConfig),
++  row_type: String,
++  decoder: String,
+ ) -> String {
+-  let params = generate_param_list(q.parameters)
+-  let with_args = generate_with_args(q.parameters)
+-  let decoder = generate_decoder(q)
+-  let row_type = query.row_type_name(q.name)
++  let params = query_parameters(q)
++  let with_args = query_arguments(q)
+   "/// Generated from "
+   <> q.path
+   <> "\n"
+@@ -720,30 +440,184 @@
+   <> params
+   <> ") -> Result(List("
+   <> row_type
+-  <> "), sqlight.Error) {\n"
++  <> "), "
++  <> query_error(q)
++  <> ") {\n"
+   <> "  "
+-  <> query_call(query_function)
++  <> case q.native_errors {
++    True -> "albedo_sqlite.rows_native"
++    False -> "albedo_sqlite.rows"
++  }
+   <> "(\n"
+-  <> "    \""
+-  <> escape_sql(q.sql)
+-  <> "\",\n"
++  <> "    "
++  <> query_sql(q)
++  <> ",\n"
+   <> "    on: db,\n"
+-  <> "    with: ["
++  <> "    with: "
+   <> with_args
+-  <> "],\n"
+-  <> "    expecting: {\n"
++  <> ",\n"
++  <> "    expecting: "
+   <> decoder
+-  <> "    },\n"
++  <> ",\n"
+   <> "  )\n"
+   <> "}"
+ }
+
+-fn generate_exec_function(
+-  q: Query,
+-  query_function: Option(QueryFunctionConfig),
+-) -> String {
++pub fn query_slot_parameters(sql: String) -> List(#(String, String)) {
++  let predicates = case string.contains(sql, query.predicate_slot) {
++    True -> [#("predicates", "List(template.Predicate)")]
++    False -> []
++  }
++  let identifiers = case query.identifier_parts(sql) {
++    option.Some(_) ->
++      case pragma_identifier(sql) {
++        True -> [#("name", "String")]
++        False -> [#("table", "identifier.Identifier")]
++      }
++    option.None -> []
++  }
++  list.append(predicates, identifiers)
++}
++
++fn query_parameters(q: Query) -> String {
++  let slots =
++    query_slot_parameters(q.sql)
++    |> list.map(fn(slot) { ", " <> slot.0 <> " " <> slot.0 <> ": " <> slot.1 })
++    |> string.join("")
++  slots <> generate_param_list(q.parameters)
++}
++
++fn query_arguments(q: Query) -> String {
++  let arguments = "[" <> generate_with_args(q.parameters) <> "]"
++  case string.contains(q.sql, query.predicate_slot) {
++    True -> "template.bindings(predicates, then: " <> arguments <> ")"
++    False -> arguments
++  }
++}
++
++fn pragma_identifier(sql: String) -> Bool {
++  case tokenize.tokenize(sql) {
++    [tokenize.Word(keyword), ..] -> string.uppercase(keyword) == "PRAGMA"
++    _ -> False
++  }
++}
++
++fn query_sql(q: Query) -> String {
++  case query.identifier_parts(q.sql) {
++    option.Some(#(before, _, after)) ->
++      "\""
++      <> escape_sql(before)
++      <> case pragma_identifier(q.sql) {
++        True -> " \" <> identifier.quote(name) <> \" "
++        False -> " \" <> identifier.sql(table) <> \" "
++      }
++      <> escape_sql(after)
++      <> "\""
++    option.None ->
++      case string.split_once(q.sql, query.predicate_slot) {
++        Ok(#(before, after)) ->
++          "template.predicates(\""
++          <> escape_sql(before)
++          <> "\", \" "
++          <> escape_sql(after)
++          <> "\", predicates)"
++        Error(_) -> "\"" <> escape_sql(q.sql) <> "\""
++      }
++  }
++}
++
++fn generate_exec_function(q: Query) -> String {
++  case q.fragment, q.additions {
++    True, _ -> generate_fragment(q)
++    False, option.Some(#(table, additions)) -> {
++      let pairs =
++        list.map(additions, fn(pair) {
++          "#(\""
++          <> escape_script(pair.0)
++          <> "\", \""
++          <> escape_script(pair.1)
++          <> "\")"
++        })
++      "/// Generated from "
++      <> q.path
++      <> "\npub fn "
++      <> q.name
++      <> "(db db: sqlight.Connection) -> Result(List(String), String) {\n"
++      <> "let #(table, additions) = marmot_script.additions(\""
++      <> escape_script(q.path)
++      <> "\", #(\""
++      <> escape_script(table)
++      <> "\", ["
++      <> string.join(pairs, ", ")
++      <> "]))\nschema.add_columns(on: db, table:, additions:)\n}"
++    }
++    False, option.None -> generate_statement(q)
++  }
++}
++
++fn generate_fragment(q: Query) -> String {
++  let declaration = "/// Generated from " <> q.path <> "\n"
++  case q.slots {
++    [] -> declaration <> "pub const " <> q.name <> " = " <> render_slots(q)
++    _ ->
++      declaration
++      <> "pub fn "
++      <> q.name
++      <> "("
++      <> slot_parameters(q.slots)
++      <> ") -> String {\n"
++      <> render_slots(q)
++      <> "\n}"
++  }
++}
++
++fn slot_parameters(slots: List(#(String, String))) -> String {
++  list.map(slots, fn(part) { part.0 })
++  |> list.unique
++  |> list.map(fn(slot) { slot <> " " <> slot <> ": String" })
++  |> string.join(", ")
++}
++
++fn render_slots(q: Query) -> String {
++  let parts =
++    list.map(q.slots, fn(part) {
++      let #(slot, suffix) = part
++      " <> "
++      <> slot
++      <> case suffix {
++        "" -> ""
++        _ -> " <> \"" <> escape_script(suffix) <> "\""
++      }
++    })
++  "\"" <> escape_script(q.sql) <> "\"" <> string.join(parts, "")
++}
++
++fn generate_statement(q: Query) -> String {
+   let params = generate_param_list(q.parameters)
++  let slots = case q.slots {
++    [] -> ""
++    slots -> ", " <> slot_parameters(slots)
++  }
++  let sql = case q.slots, q.script {
++    [], True ->
++      "marmot_script.source(\""
++      <> escape_script(q.path)
++      <> "\", \""
++      <> escape_script(q.sql)
++      <> "\")"
++    [], False -> "\"" <> escape_sql(q.sql) <> "\""
++    _, _ -> render_slots(q)
++  }
+   let with_args = generate_with_args(q.parameters)
++
++  let #(call, arguments) = case q.script {
++    True -> #("albedo_sqlite.exec", "")
++    False -> #("albedo_sqlite.run", "    with: [" <> with_args <> "],\n")
++  }
++  let call = case q.native_errors {
++    True -> call <> "_native"
++    False -> call
++  }
+
+   "/// Generated from "
+   <> q.path
+@@ -752,20 +626,29 @@
+   <> q.name
+   <> "(db db: sqlight.Connection"
+   <> params
+-  <> ") -> Result(List(Nil), sqlight.Error) {\n"
++  <> slots
++  <> ") -> Result(Nil, "
++  <> query_error(q)
++  <> ") {\n"
+   <> "  "
+-  <> query_call(query_function)
++  <> call
+   <> "(\n"
+-  <> "    \""
+-  <> escape_sql(q.sql)
+-  <> "\",\n"
++  <> "    "
++  <> sql
++  <> ",\n"
+   <> "    on: db,\n"
+-  <> "    with: ["
+-  <> with_args
+-  <> "],\n"
+-  <> "    expecting: decode.success(Nil),\n"
++  <> arguments
+   <> "  )\n"
+   <> "}"
++}
++
++fn escape_script(sql: String) -> String {
++  sql
++  |> string.replace("\\", "\\\\")
++  |> string.replace("\"", "\\\"")
++  |> string.replace("\n", "\\n")
++  |> string.replace("\r", "\\r")
++  |> string.replace("\t", "\\t")
+ }
+
+ fn generate_param_list(params: List(Parameter)) -> String {
+--- a/src/marmot/internal/project.gleam
++++ b/src/marmot/internal/project.gleam
+@@ -34,7 +34,7 @@
+     /// Output directory for generated modules (must be under `src/`).
+     output: Option(String),
+     /// Fully-qualified wrapper function replacing `sqlight.query`.
+-    query_function: Option(String),
++    has_query_function: Bool,
+     /// Custom directory for SQL file discovery instead of `src/**/sql/`.
+     sql_dir: Option(String),
+     /// SQL file run on Marmot's introspection connection before generation.
+@@ -79,7 +79,7 @@
+   TomlConfig(
+     database: Option(String),
+     output: Option(String),
+-    query_function: Option(String),
++    has_query_function: Bool,
+     sql_dir: Option(String),
+     init_sql: Option(String),
+     migrations_dir: Option(String),
+@@ -203,7 +203,7 @@
+     database:,
+     database_name:,
+     output:,
+-    query_function: toml_config.query_function,
++    has_query_function: toml_config.has_query_function,
+     sql_dir:,
+     init_sql:,
+     migrations_dir:,
+@@ -268,11 +268,12 @@
+         TomlConfig(
+           database: get_toml_string(parsed, ["tools", "marmot", "database"]),
+           output: get_toml_string(parsed, ["tools", "marmot", "output"]),
+-          query_function: get_toml_string(parsed, [
+-            "tools",
+-            "marmot",
+-            "query_function",
+-          ]),
++          has_query_function: case
++            tom.get(parsed, ["tools", "marmot", "query_function"])
++          {
++            Ok(_) -> True
++            Error(_) -> False
++          },
+           sql_dir: get_toml_string(parsed, ["tools", "marmot", "sql_dir"]),
+           init_sql: get_toml_string(parsed, ["tools", "marmot", "init_sql"]),
+           migrations_dir: get_toml_string(parsed, [
+@@ -320,7 +321,7 @@
+   TomlConfig(
+     database: option.None,
+     output: option.None,
+-    query_function: option.None,
++    has_query_function: False,
+     sql_dir: option.None,
+     init_sql: option.None,
+     migrations_dir: option.None,
+@@ -763,10 +764,6 @@
+       }
+     }
+   }
+-}
+-
+-pub fn transaction_output_path(configured_output: Option(String)) -> String {
+-  output_dir(configured_output) <> "/transaction.gleam"
+ }
+
+ fn output_dir(configured_output: Option(String)) -> String {
+--- a/src/marmot/internal/query.gleam
++++ b/src/marmot/internal/query.gleam
+@@ -14,6 +14,23 @@
+ import gleam/option.{type Option}
+ import gleam/result
+ import gleam/string
++
++pub const identifier_slot = "/* albedo: identifier */"
++
++pub const identifier_end = "/* albedo: end identifier */"
++
++pub fn identifier_parts(sql: String) -> Option(#(String, String, String)) {
++  case string.split(sql, identifier_slot), string.split(sql, identifier_end) {
++    [prefix, rest], [_, _] ->
++      case string.split(rest, identifier_end) {
++        [name, suffix] -> option.Some(#(prefix, name, suffix))
++        _ -> option.None
++      }
++    _, _ -> option.None
++  }
++}
++
++pub const predicate_slot = "/* albedo: predicates */"
+
+ /// Gleam type that a SQLite column or parameter maps to.
+ pub type ColumnType {
+@@ -46,6 +63,11 @@
+     parameters: List(Parameter),
+     columns: List(Column),
+     custom_type_name: Option(String),
++    script: Bool,
++    native_errors: Bool,
++    additions: Option(#(String, List(#(String, String)))),
++    fragment: Bool,
++    slots: List(#(String, String)),
+   )
+ }
+
+--- a/src/marmot/internal/sqlite/schema.gleam
++++ b/src/marmot/internal/sqlite/schema.gleam
+@@ -75,16 +75,16 @@
+     Error(_) -> []
+   }
+
+-  // Build a set of WITHOUT ROWID table names via pragma_table_list.
+-  // Field 0 = name, field 1 = wr (1 if WITHOUT ROWID, 0 otherwise).
++  // Direct PRAGMA avoids resolving an ordinary table named pragma_table_list.
+   let table_list_decoder = {
+-    use name <- decode.field(0, decode.string)
+-    use wr <- decode.field(1, decode.int)
+-    decode.success(#(name, wr))
++    use name <- decode.field(1, decode.string)
++    use kind <- decode.field(2, decode.string)
++    use wr <- decode.field(4, decode.int)
++    decode.success(#(name, kind, wr))
+   }
+   let without_rowid_set = case
+     sqlight.query(
+-      "SELECT name, wr FROM pragma_table_list WHERE type='table'",
++      "PRAGMA table_list",
+       on: db,
+       with: [],
+       expecting: table_list_decoder,
+@@ -93,8 +93,8 @@
+     Ok(rows) ->
+       rows
+       |> list.filter_map(fn(row) {
+-        let #(name, wr) = row
+-        case wr == 1 {
++        let #(name, kind, wr) = row
++        case kind == "table" && wr == 1 {
+           True -> Ok(name)
+           False -> Error(Nil)
+         }
+--- a/src/marmot/internal/sqlite/tokenize.gleam
++++ b/src/marmot/internal/sqlite/tokenize.gleam
+@@ -50,6 +50,7 @@
+   BitOr
+   // Unknown character (produced instead of silent drop)
+   UnknownToken(char: String)
++  Directive(text: String)
+ }
+
+ type CharacterKind {
+@@ -66,6 +67,26 @@
+ /// or list indexing at each position would be O(n^2) over the full scan, which
+ /// matters for long SQL files with many tokens. The grapheme list avoids that.
+ pub fn tokenize(sql: String) -> List(Token) {
++  scan(sql)
++  |> list.filter(fn(token) {
++    case token {
++      Directive(_) -> False
++      _ -> True
++    }
++  })
++}
++
++pub fn directives(sql: String) -> List(String) {
++  scan(sql)
++  |> list.filter_map(fn(token) {
++    case token {
++      Directive(text) -> Ok(text)
++      _ -> Error(Nil)
++    }
++  })
++}
++
++fn scan(sql: String) -> List(Token) {
+   string.to_graphemes(sql)
+   |> do_tokenize([])
+   |> list.reverse
+@@ -81,6 +102,11 @@
+     ["\n", ..rest] -> do_tokenize(rest, acc)
+     ["\r", ..rest] -> do_tokenize(rest, acc)
+     ["\r\n", ..rest] -> do_tokenize(rest, acc)
++
++    ["-", "-", " ", "a", "l", "b", "e", "d", "o", ":", ..rest] ->
++      read_directive(rest, acc, [], False)
++    ["/", "*", " ", "a", "l", "b", "e", "d", "o", ":", ..rest] ->
++      read_directive(rest, acc, [], True)
+
+     // Line comment --
+     ["-", "-", ..rest] -> skip_line_comment(rest, acc)
+@@ -174,6 +200,26 @@
+ }
+
+ // ---- Comment skipping ----
++
++fn read_directive(
++  chars: List(String),
++  tokens: List(Token),
++  text: List(String),
++  block: Bool,
++) -> List(Token) {
++  case chars, block {
++    ["*", "/", ..rest], True ->
++      do_tokenize(rest, [
++        Directive("/* albedo:" <> join_rev(text) <> "*/"),
++        ..tokens
++      ])
++    ["\n", ..rest], False | ["\r\n", ..rest], False ->
++      do_tokenize(rest, [Directive("-- albedo:" <> join_rev(text)), ..tokens])
++    [char, ..rest], _ -> read_directive(rest, tokens, [char, ..text], block)
++    [], True -> [Directive("/* albedo:" <> join_rev(text)), ..tokens]
++    [], False -> [Directive("-- albedo:" <> join_rev(text)), ..tokens]
++  }
++}
+
+ fn skip_line_comment(chars: List(String), acc: List(Token)) -> List(Token) {
+   case chars {
+@@ -520,6 +566,7 @@
+     BitAnd -> "&"
+     BitOr -> "|"
+     UnknownToken(c) -> c
++    Directive(text) -> text
+   }
+ }
+
+--- a/src/marmot.gleam
++++ b/src/marmot.gleam
+@@ -19,6 +19,8 @@
+ import gleam/order
+ import gleam/result
+ import gleam/string
++import marmot/internal/albedo_additions
++import marmot/internal/albedo_types
+ import marmot/internal/codegen
+ import marmot/internal/error
+ import marmot/internal/project
+@@ -35,6 +37,7 @@
+   case args {
+     [] -> run_generate(args)
+     ["help", ..] | ["--help", ..] | ["-h", ..] -> run_help()
++    ["bootstrap-additions", ..paths] -> bootstrap_additions(paths)
+     ["migrate", ..rest] -> run_migrate(rest)
+     ["seed", ..rest] -> run_seed(rest)
+     ["reset", ..rest] -> run_reset(rest)
+@@ -87,6 +90,15 @@
+
+ fn run_generate(args: List(String)) -> Nil {
+   with_database_targets(args, fn(config, targets) {
++    case config.has_query_function {
++      True -> {
++        io.println_error(
++          "error: tools.marmot.query_function is not supported by Albedo generation",
++        )
++        halt(1)
++      }
++      False -> Nil
++    }
+     // Build resolved configs for each target
+     let target_configs =
+       list.map(targets, fn(target) {
+@@ -718,23 +730,6 @@
+ }
+
+ fn generate_all(db: sqlight.Connection, config: project.Config) -> Nil {
+-  // Reject malformed query_function early rather than silently falling back
+-  // to sqlight.query, which would generate code using the wrong call path.
+-  case config.query_function {
+-    option.Some(value) ->
+-      case codegen.parse_query_function(config.query_function) {
+-        option.None -> {
+-          io.println_error(
+-            "error: query_function \""
+-            <> value
+-            <> "\" is malformed, expected \"module/path.function\" format.",
+-          )
+-          halt(1)
+-        }
+-        option.Some(_) -> Nil
+-      }
+-    option.None -> Nil
+-  }
+   let sql_dirs = case
+     project.find_sql_directories_result("src", config.sql_dir)
+   {
+@@ -782,20 +777,8 @@
+         False -> Nil
+       }
+
+-      let transaction_output = project.transaction_output_path(config.output)
+-      let transaction_content =
+-        codegen.generate_transaction_module()
+-        |> format_gleam
+-      case write_module_file(transaction_output, transaction_content) {
+-        True -> Nil
+-        False -> {
+-          io.println_error("error: Transaction helper could not be written")
+-          halt(1)
+-        }
+-      }
+-
+       io.println(
+-        "Generated " <> int.to_string(list.length(dirs) + 1) <> " module(s)",
++        "Generated " <> int.to_string(list.length(dirs)) <> " module(s)",
+       )
+     }
+   }
+@@ -811,22 +794,19 @@
+     option.None -> warn_subdirectories(sql_dir)
+     option.Some(_) -> Nil
+   }
+-  let queries =
+-    list.filter_map(sql_files, fn(file_path) { process_sql_file(db, file_path) })
+-
+-  case queries {
+-    [] ->
+-      // If there were SQL files but none produced queries, that means they all
+-      // had errors. Only return True (success) when the directory was empty.
+-      list.is_empty(sql_files)
+-    _ -> {
++  case
++    list.try_map(sql_files, fn(file_path) { process_sql_file(db, file_path) })
++  {
++    Error(Nil) -> False
++    Ok([]) -> True
++    Ok(queries) -> {
+       let output =
+         project.output_path_from_source_root(
+           sql_dir,
+           config.output,
+           config.sql_dir,
+         )
+-      case codegen.generate_module_with_config(queries, config.query_function) {
++      case codegen.generate_module(queries) {
+         Error(err) -> {
+           io.println_error(error.to_string(err))
+           False
+@@ -943,8 +923,434 @@
+     }
+   })
+
++  use _ <- result.try(validate_directives(content, file_path))
+   let trimmed = string.trim(content)
++  let #(native_errors, trimmed) = case string.split_once(trimmed, "\n") {
++    Ok(#("-- albedo: native errors", sql)) -> #(True, sql)
++    _ -> #(False, trimmed)
++  }
++  use query <- result.map(case string.split_once(trimmed, "\n") {
++    Ok(#(marker, script)) if marker == "-- albedo: script" ->
++      process_script(name, file_path, script)
++    Ok(#("-- albedo: add-columns", sql)) ->
++      process_additions(db, name, file_path, sql)
++    Ok(#("-- albedo: fragment", sql)) -> process_fragment(name, file_path, sql)
++    Ok(#("-- albedo: write-template", sql)) ->
++      process_write_template(db, name, file_path, sql)
++    _ -> process_query(db, name, file_path, trimmed)
++  })
++  query.Query(..query, native_errors:)
++}
++
++fn validate_directives(sql: String, path: String) -> Result(Nil, Nil) {
++  let known = [
++    "-- albedo: script", "-- albedo: native errors", "-- albedo: fragment",
++    "-- albedo: write-template", "-- albedo: add-columns", query.identifier_slot,
++    query.identifier_end, query.predicate_slot,
++  ]
++  let with_value = [
++    "-- albedo: binds ", "-- albedo: columns ", "-- albedo: slots ",
++    "-- albedo: example ", "-- albedo: requires table ",
++  ]
++  case
++    tokenize.directives(sql)
++    |> list.find(fn(raw) {
++      let directive = string.trim(raw)
++      !list.contains(known, directive)
++      && !list.any(with_value, string.starts_with(directive, _))
++    })
++  {
++    Ok(unknown) ->
++      invalid_dynamic_query(path, "unknown SQL directive: " <> unknown)
++    Error(Nil) -> Ok(Nil)
++  }
++}
++
++fn process_fragment(
++  name: String,
++  path: String,
++  sql: String,
++) -> Result(query.Query, Nil) {
++  let annotation = "-- albedo: slots "
++  let #(declared, sql) = case string.split_once(string.trim(sql), "\n") {
++    Ok(#(line, body)) ->
++      case string.starts_with(line, annotation) {
++        True -> {
++          let slots =
++            string.drop_start(line, string.length(annotation))
++            |> string.split(",")
++            |> list.map(string.trim)
++          #(slots, string.trim(body))
++        }
++        False -> #([], string.trim(sql))
++      }
++    _ -> #([], string.trim(sql))
++  }
++  use _ <- result.try(case tokenize.tokenize(sql) {
++    [] -> invalid_dynamic_query(path, "SQL fragment must be nonempty")
++    _ -> Ok(Nil)
++  })
++  let assert [prefix, ..rest] = string.split(sql, "{{")
++  let slots =
++    list.try_map(rest, fn(part) {
++      use #(slot, suffix) <- result.try(string.split_once(part, "}}"))
++      case
++        slot != ""
++        && query.sanitize_identifier(slot) == slot
++        && query.safe_name(slot) == slot
++        && !string.contains(suffix, "}}")
++      {
++        True -> Ok(#(slot, suffix))
++        False -> Error(Nil)
++      }
++    })
++  use slots <- result.try(case slots {
++    Ok(slots) -> {
++      let used = list.unique(list.map(slots, fn(part) { part.0 }))
++      case
++        !string.contains(prefix, "}}")
++        && list.sort(declared, string.compare)
++        == list.sort(used, string.compare)
++      {
++        True -> Ok(slots)
++        False ->
++          invalid_dynamic_query(
++            path,
++            "declared SQL slots differ from placeholders (declared: "
++              <> string.join(declared, ", ")
++              <> "; used: "
++              <> string.join(used, ", ")
++              <> ")",
++          )
++      }
++    }
++    Error(Nil) -> invalid_dynamic_query(path, "malformed SQL slot placeholder")
++  })
++  Ok(query.Query(
++    name:,
++    sql: prefix,
++    path:,
++    parameters: [],
++    columns: [],
++    custom_type_name: option.None,
++    script: False,
++    native_errors: False,
++    additions: option.None,
++    fragment: True,
++    slots:,
++  ))
++}
++
++// Prepare the statement with one example per slot to infer the fixed binds
++// and check the table/column references without executing the write.
++fn process_write_template(
++  db: sqlight.Connection,
++  name: String,
++  path: String,
++  sql: String,
++) -> Result(query.Query, Nil) {
++  let marker = "-- albedo: example "
++  let #(examples, source) =
++    string.split(string.trim(sql), "\n")
++    |> list.split_while(string.starts_with(_, marker))
++  use fragment <- result.try(process_fragment(
++    name,
++    path,
++    string.join(source, "\n"),
++  ))
++  let examples =
++    list.map(examples, fn(line) {
++      string.drop_start(line, string.length(marker))
++    })
++  use examples <- result.try(
++    list.try_map(examples, fn(line) {
++      case string.split_once(line, ": ") {
++        Ok(#(slot, example)) if example != "" -> {
++          let binds =
++            list.any(tokenize.tokenize(example), fn(token) {
++              case token {
++                tokenize.ParamNamed(_) | tokenize.ParamAnon -> True
++                _ -> False
++              }
++            })
++          case binds {
++            False -> Ok(#(slot, example))
++            True ->
++              invalid_dynamic_query(
++                path,
++                "write template examples cannot contain binds",
++              )
++          }
++        }
++        _ -> invalid_dynamic_query(path, "expected a slot name and SQL example")
++      }
++    }),
++  )
++  let slots = list.map(fragment.slots, fn(part) { part.0 }) |> list.unique
++  use _ <- result.try(
++    case
++      slots != []
++      && list.sort(slots, string.compare)
++      == list.sort(
++        list.map(examples, fn(example) { example.0 }),
++        string.compare,
++      )
++    {
++      True -> Ok(Nil)
++      False ->
++        invalid_dynamic_query(
++          path,
++          "write template requires one example for each slot",
++        )
++    },
++  )
++  use parts <- result.try(
++    list.try_map(fragment.slots, fn(part) {
++      let #(slot, suffix) = part
++      use example <- result.map(list.key_find(examples, slot))
++      example <> suffix
++    }),
++  )
++  use statement <- result.try(process_query(
++    db,
++    name,
++    path,
++    fragment.sql <> string.concat(parts),
++  ))
++  use _ <- result.try(case statement.columns {
++    [] ->
++      check_generated_parameter_names(
++        statement.parameters,
++        ["db", ..slots],
++        path,
++      )
++    _ -> invalid_dynamic_query(path, "write template must return no rows")
++  })
++  Ok(query.Query(..statement, sql: fragment.sql, slots: fragment.slots))
++}
++
++fn process_script(
++  name: String,
++  path: String,
++  sql: String,
++) -> Result(query.Query, Nil) {
++  let tokens = tokenize.tokenize(sql)
++  let binds =
++    list.any(tokens, fn(token) {
++      case token {
++        tokenize.ParamNamed(_) | tokenize.ParamAnon -> True
++        _ -> False
++      }
++    })
++  case list.all(tokens, fn(token) { token == tokenize.Semicolon }), binds {
++    True, _ | _, True -> {
++      io.println_error(
++        "error: SQL script must be nonempty and parameterless: " <> path,
++      )
++      Error(Nil)
++    }
++    False, False ->
++      Ok(
++        query.Query(
++          name:,
++          sql:,
++          path:,
++          parameters: [],
++          columns: [],
++          custom_type_name: option.None,
++          script: True,
++          native_errors: False,
++          additions: option.None,
++          fragment: False,
++          slots: [],
++        ),
++      )
++  }
++}
++
++fn process_additions(
++  db: sqlight.Connection,
++  name: String,
++  path: String,
++  sql: String,
++) -> Result(query.Query, Nil) {
++  use #(table, columns) <- result.try(parse_additions(path, sql))
++  use _ <- result.try(
++    albedo_additions.validate(db, table, columns)
++    |> result.map_error(fn(message) {
++      io.println_error("error: " <> path <> ": " <> message)
++    }),
++  )
++  Ok(
++    query.Query(
++      name:,
++      sql:,
++      path:,
++      parameters: [],
++      columns: [],
++      custom_type_name: option.None,
++      script: True,
++      native_errors: False,
++      additions: option.Some(#(table, columns)),
++      fragment: False,
++      slots: [],
++    ),
++  )
++}
++
++fn parse_additions(
++  path: String,
++  sql: String,
++) -> Result(#(String, List(#(String, String))), Nil) {
++  let statements =
++    string.split(sql, "\n")
++    |> list.map(string.trim)
++    |> list.filter(fn(line) { line != "" })
++  let parsed =
++    list.try_map(statements, fn(statement) {
++      case tokenize.tokenize(statement), count_semicolons(statement) {
++        [
++          tokenize.Word(alter),
++          tokenize.Word(table_keyword),
++          tokenize.Word(table),
++          tokenize.Word(add),
++          tokenize.Word(column_keyword),
++          tokenize.Word(column),
++          ..
++        ],
++          1
++        ->
++          case
++            list.map(
++              [alter, table_keyword, add, column_keyword],
++              string.uppercase,
++            ),
++            string.ends_with(statement, ";")
++          {
++            ["ALTER", "TABLE", "ADD", "COLUMN"], True ->
++              Ok(#(table, column, statement))
++            _, _ -> Error(Nil)
++          }
++        _, _ -> Error(Nil)
++      }
++    })
++  case parsed {
++    Ok([#(table, _, _), ..] as additions) if table != "" -> {
++      let names =
++        list.map(additions, fn(value) { albedo_additions.ascii_fold(value.1) })
++      let folded_table = albedo_additions.ascii_fold(table)
++      case
++        list.all(additions, fn(value) {
++          albedo_additions.ascii_fold(value.0) == folded_table
++        })
++        && list.unique(names) == names
++      {
++        True -> {
++          let columns = list.map(additions, fn(value) { #(value.1, value.2) })
++          Ok(#(table, columns))
++        }
++        False -> invalid_additions(path)
++      }
++    }
++    _ -> invalid_additions(path)
++  }
++}
++
++// Supply current batches to the isolated bootstrap VM. Normal generation
++// additionally validates their DDL against a populated representative table.
++fn bootstrap_additions(paths: List(String)) -> Nil {
++  let batches =
++    list.try_map(paths, fn(path) {
++      use source <- result.try(
++        simplifile.read(path)
++        |> result.map_error(fn(error) {
++          io.println_error(
++            "error: " <> path <> ": " <> simplifile.describe_error(error),
++          )
++        }),
++      )
++      use _ <- result.try(validate_directives(source, path))
++      case string.split_once(string.trim(source), "\n") {
++        Ok(#("-- albedo: add-columns", sql)) -> {
++          use #(table, columns) <- result.map(parse_additions(path, sql))
++          list.map(columns, fn(column) {
++            string.join([path, table, column.0, column.1], "\u{0}")
++          })
++        }
++        _ -> invalid_additions(path)
++      }
++    })
++  case batches {
++    Ok(records) -> records |> list.flatten |> list.each(io.println)
++    Error(Nil) -> halt(1)
++  }
++}
++
++fn invalid_additions(path: String) -> Result(value, Nil) {
++  io.println_error(
++    "error: expected one ALTER TABLE ADD COLUMN per line for the same table with distinct columns: "
++    <> path,
++  )
++  Error(Nil)
++}
++
++fn process_query(
++  db: sqlight.Connection,
++  name: String,
++  file_path: String,
++  trimmed: String,
++) -> Result(query.Query, Nil) {
++  use _ <- result.try(case query.identifier_parts(trimmed) {
++    option.Some(#(_, sample, _)) ->
++      case tokenize.tokenize(sample) {
++        [tokenize.Word(_)] | [tokenize.QuotedId(_)] -> Ok(Nil)
++        _ -> invalid_identifier_slot(file_path)
++      }
++    option.None ->
++      case
++        string.contains(trimmed, query.identifier_slot)
++        || string.contains(trimmed, query.identifier_end)
++      {
++        True -> invalid_identifier_slot(file_path)
++        False -> Ok(Nil)
++      }
++  })
+   use sql <- result.try(validate_sql(trimmed, file_path))
++  let dynamic_identifier = string.contains(sql, query.identifier_slot)
++  let dynamic_predicates = string.contains(sql, query.predicate_slot)
++  use _ <- result.try(case dynamic_identifier && dynamic_predicates {
++    True ->
++      invalid_dynamic_query(
++        file_path,
++        "identifier and predicate slots cannot be combined",
++      )
++    False -> Ok(Nil)
++  })
++  use _ <- result.try(case string.split(sql, query.predicate_slot) {
++    [_] -> Ok(Nil)
++    [prefix, suffix] -> {
++      use _ <- result.try(case numbered_bind(tokenize.tokenize(suffix)) {
++        True ->
++          invalid_dynamic_query(
++            file_path,
++            "numbered SQLite binds cannot follow a predicate slot",
++          )
++        False -> Ok(Nil)
++      })
++      case
++        list.any(tokenize.tokenize(prefix), fn(token) {
++          case token {
++            tokenize.ParamNamed(_) | tokenize.ParamAnon -> True
++            _ -> False
++          }
++        })
++      {
++        True -> invalid_predicate_slot(file_path)
++        False -> Ok(Nil)
++      }
++    }
++    _ -> invalid_predicate_slot(file_path)
++  })
+   use custom_type_name <- result.try(
+     sqlite.parse_returns_annotation(sql)
+     |> result.map_error(fn(err) {
+@@ -966,23 +1372,80 @@
+       Nil
+     }),
+   )
++  use query_info <- result.try(
++    albedo_types.apply(sql, query_info)
++    |> result.map_error(fn(message) {
++      io.println_error("error: " <> file_path <> ": " <> message)
++    }),
++  )
++  use _ <- result.try(
++    case
++      { dynamic_identifier || dynamic_predicates } && query_info.columns == []
++    {
++      True ->
++        invalid_dynamic_query(
++          file_path,
++          "a dynamic slot requires a row-producing query",
++        )
++      False -> Ok(Nil)
++    },
++  )
+   use _ <- result.try(check_duplicate_columns(query_info.columns, file_path))
+   use _ <- result.try(check_generated_column_names(
+     query_info.columns,
+     file_path,
+   ))
++  let reserved = [
++    "db",
++    ..list.map(codegen.query_slot_parameters(sql), fn(slot) { slot.0 })
++  ]
+   use _ <- result.try(check_generated_parameter_names(
+     query_info.parameters,
++    reserved,
+     file_path,
+   ))
+-  Ok(query.Query(
+-    name: name,
+-    sql: sqlite.strip_nullability_suffixes(sql),
+-    path: file_path,
+-    parameters: query_info.parameters,
+-    columns: query_info.columns,
+-    custom_type_name: custom_type_name,
+-  ))
++  Ok(
++    query.Query(
++      name: name,
++      sql: sqlite.strip_nullability_suffixes(sql),
++      path: file_path,
++      parameters: query_info.parameters,
++      columns: query_info.columns,
++      custom_type_name: custom_type_name,
++      script: False,
++      native_errors: False,
++      additions: option.None,
++      fragment: False,
++      slots: [],
++    ),
++  )
++}
++
++fn invalid_dynamic_query(path: String, detail: String) -> Result(a, Nil) {
++  io.println_error("error: " <> path <> ": " <> detail)
++  Error(Nil)
++}
++
++fn invalid_identifier_slot(path: String) -> Result(Nil, Nil) {
++  io.println_error(
++    "error: use one example table name between identifier markers: " <> path,
++  )
++  Error(Nil)
++}
++
++fn numbered_bind(tokens: List(tokenize.Token)) -> Bool {
++  case tokens {
++    [tokenize.ParamAnon, tokenize.Number(_), ..] -> True
++    [_, ..rest] -> numbered_bind(rest)
++    [] -> False
++  }
++}
++
++fn invalid_predicate_slot(path: String) -> Result(Nil, Nil) {
++  io.println_error(
++    "error: use one predicate slot before all fixed bind parameters: " <> path,
++  )
++  Error(Nil)
+ }
+
+ pub fn validate_sql(trimmed: String, file_path: String) -> Result(String, Nil) {
+@@ -1039,6 +1502,24 @@
+       |> string.drop_end(1)
+       |> string.trim
+   }
++}
++
++fn strip_final_line_comments(line: String) -> String {
++  // Keep the slot markers when removing comments after the final semicolon.
++  line
++  |> string.split(query.predicate_slot)
++  |> list.map(fn(part) {
++    part
++    |> string.split(query.identifier_slot)
++    |> list.map(fn(part) {
++      part
++      |> string.split(query.identifier_end)
++      |> list.map(query.strip_comments)
++      |> string.join(query.identifier_end)
++    })
++    |> string.join(query.identifier_slot)
++  })
++  |> string.join(query.predicate_slot)
+ }
+
+ fn trim_trailing_comment_lines(sql: String) -> String {
+@@ -1056,7 +1537,7 @@
+   case lines {
+     [] -> ""
+     [line, ..rest] ->
+-      [query.strip_comments(line) |> string.trim, ..rest]
++      [strip_final_line_comments(line) |> string.trim, ..rest]
+       |> list.reverse
+       |> string.join("\n")
+   }
+@@ -1098,12 +1579,14 @@
+
+ pub fn check_generated_parameter_names(
+   parameters: List(query.Parameter),
++  reserved: List(String),
+   file_path: String,
+ ) -> Result(Nil, Nil) {
+   let generated =
+     parameters
+     |> list.map(fn(p) { #(p.name, generated_name(p.name)) })
+-  check_generated_name_pairs(generated, file_path)
++  let reserved = list.map(reserved, fn(name) { #(name, name) })
++  check_generated_name_pairs(list.append(reserved, generated), file_path)
+ }
+
+ fn generated_name(name: String) -> String {

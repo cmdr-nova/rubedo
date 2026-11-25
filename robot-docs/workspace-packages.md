@@ -30,7 +30,9 @@ project root. From the repository root, use
 `nix develop -c sh -c 'cd apps/albedo && gleam test'` for the daemon suite and
 `test/packages.sh check` or `test/packages.sh test` for libraries and
 extensions. `tools/lint/test.sh` runs the lint tool's rule suites from the
-repository root.
+repository root. See
+[typed SQLite queries](migrations.md#generate-typed-queries) for the Marmot
+development tool and generation check.
 
 ## Current packages
 
@@ -123,6 +125,11 @@ package's name, so the module `albedo_process/memo` is the atom
   words a decode failure by its types and field path, never the values.
 - [`albedo_sqlite`](../packages/albedo_sqlite/src/albedo_sqlite/readers.gleam):
   SQLite in WAL mode beside one writer.
+  [`albedo_sqlite.rows` and `run`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
+  execute generated and raw SQL on a supplied connection. They return SQLite
+  error messages as strings. The caller owns the connection, transaction, and
+  snapshot. `albedo_sqlite.exec` runs generated parameterless scripts in order
+  and stops at the first SQLite error.
   [`albedo_sqlite.autocommit`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
   tells whether a connection is outside every transaction, binding the esqlite
   driver under sqlight, which the package declares for it.
@@ -697,7 +704,11 @@ source as path dependencies. Its source includes each package's `gleam.toml` and
 [gleam-deps.nix](../nix/packages/gleam-deps.nix) stages a manifest's Hex
 packages for the offline build and touches each path dependency's fingerprint,
 so gleam does not try to resolve versions over the network. The daemon, the
-packages, and [lint shipment](../tools/lint/shipment.nix) share it.
+packages, and
+[the lint and Marmot shipments](../nix/lib/gleam-tool-shipment.nix) share it.
+Each tool shipment builds from its package manifest, project file, and `src`.
+Marmot also takes its dependency patch as an input and ships with Gleam on its
+runtime path.
 
 A flake sees only files that git tracks. Add a new package's files to git before
 building it with Nix.

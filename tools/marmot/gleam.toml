@@ -1,0 +1,9 @@
+name = "albedo_marmot"
+version = "0.1.0"
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+marmot = "== 1.9.1"
+# Use the same SQLite engine version as the daemon for query introspection.
+esqlite = ">= 0.9.0 and < 1.0.0"
