@@ -2,6 +2,7 @@
 
 import albedo_clock
 import albedo_ext_honcho/config
+import albedo_ext_honcho/forks
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/worker
@@ -24,7 +25,7 @@ import gleam/result
 
 const path = "/extensions/honcho/sessions/{session_id}"
 
-const actions = ["bind", "backfill", "retry", "resend"]
+const actions = ["bind", "backfill", "clone", "cancel-clone", "retry", "resend"]
 
 pub fn commands() -> extension.Plugin {
   extension.CommandPlugin([
@@ -112,12 +113,14 @@ fn change(
       use o <- result.try(ledger.opening(db, session))
       ledger.bind(db, session, o, True)
     }
-    "backfill" | "retry" | "resend" -> {
+    "clone" | "cancel-clone" | "backfill" | "retry" | "resend" -> {
       use d <- result.try(config.load())
       use conn <- storage.writing(db)
       use <- storage.transaction(conn)
       use row <- result.try(ledger.current_in(db, conn, session, d))
       case action {
+        "cancel-clone" -> forks.cancel(conn, session)
+        "clone" -> forks.request(conn, row, ledger.current_in(db, conn, _, d))
         "backfill" -> sql.backfill(conn, session)
         "retry" -> sql.unblock(conn, session)
         _ ->
@@ -136,7 +139,10 @@ fn change(
           }
       }
     }
-    _ -> Error("Expected status, bind, backfill, retry, or resend")
+    _ ->
+      Error(
+        "Expected status, bind, clone, cancel-clone, backfill, retry, or resend",
+      )
   })
   worker.send(manager, worker.Wake(session))
   Ok(Nil)
@@ -145,6 +151,9 @@ fn change(
 fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
   use inspection <- result.try(ledger.inspection(db, session))
   use conn <- storage.reading(db)
+  use fork <- result.try(
+    sql.fork_status(conn, session) |> albedo_sqlite.optional_first,
+  )
   use pending <- result.try(
     sql.count_pending(conn, session) |> albedo_sqlite.first("No pending count"),
   )
@@ -163,6 +172,7 @@ fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
     json.object([
       #("enrolled", json.bool(enrolled)),
       #("pending", json.int(pending)),
+      #("fork_copy", json.nullable(fork, json.string)),
       #(
         "endpoint",
         json.nullable(option.map(row, fn(b) { b.endpoint }), json.string),
@@ -220,6 +230,10 @@ fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
             )
           "backfill" ->
             Some("Send earlier eligible messages in this session to Honcho?")
+          "clone" ->
+            Some(
+              "Copy the enrolled parent conversation through this fork point?",
+            )
           _ -> None
         }
         client.Action(
@@ -257,6 +271,7 @@ fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
         )),
         Some(status_row("remote", "Remote session", b.remote)),
         Some(status_row("peers", "Peers", b.human <> " / " <> b.assistant)),
+        option.map(fork, status_row("fork", "Fork copy", _)),
         timestamp_row("delivered", "Last delivery", b.last_delivery),
         timestamp_row("retry", "Next attempt", b.next_attempt),
       ]

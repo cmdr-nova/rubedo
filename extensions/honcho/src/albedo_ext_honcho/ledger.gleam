@@ -5,6 +5,7 @@ import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_honcho/config.{type Destination}
+import albedo_ext_honcho/forks
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_sdk/conversation_text
 import albedo_sdk/follow
@@ -27,10 +28,15 @@ pub const tables = [
   "honcho_outbox",
   "honcho_boundaries",
   "honcho_receipts",
+  "honcho_forks",
+  "honcho_fork_runs",
 ]
 
 pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
-  storage.writing(db, sql.initialise)
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(sql.initialise(conn))
+  sql.add_copy_columns(conn) |> result.replace(Nil)
 }
 
 pub fn forget(
@@ -38,6 +44,7 @@ pub fn forget(
   session: String,
 ) -> Result(Nil, String) {
   use _ <- result.try(sql.forget(conn, session))
+  use _ <- result.try(sql.forget_fork(conn, session))
   sql.forget_boundary(conn, session)
 }
 
@@ -55,10 +62,19 @@ pub fn follow(
         _ -> Ok(Nil)
       })
       use _ <- result.try(sql.truncate_outbox(conn, session, keep))
+      use _ <- result.try(sql.cut_fork(conn, session, keep))
+      use _ <- result.try(sql.trim_fork(conn, keep, session))
       sql.rewound(conn, session)
     }
-    follow.Forked(_, branch, _, _, copies) ->
-      sql.set_boundary(conn, branch, list.fold(copies, 0, int.max), 0)
+    follow.Forked(parent, branch, _, seqs, copies) -> {
+      use _ <- result.try(sql.set_boundary(
+        conn,
+        branch,
+        list.fold(copies, 0, int.max),
+        0,
+      ))
+      forks.record(conn, parent, branch, seqs, copies)
+    }
     _ -> Ok(Nil)
   }
 }
@@ -164,6 +180,10 @@ fn insert(
     _, Some(b) -> b.floor_seq
     _, None -> 0
   }
+  use _ <- result.try(case old {
+    Some(_) -> sql.forget_fork(conn, session)
+    None -> Ok(Nil)
+  })
   use _ <- result.try(sql.set_boundary(conn, session, floor, 0))
   case old {
     Some(row)
@@ -173,7 +193,7 @@ fn insert(
       && row.assistant == opening.dest.assistant
     -> {
       // This remote session still contains acknowledged messages. Keep their
-      // receipts while releasing all work from the revoked grant.
+      // receipts for forks, while releasing all work from the revoked grant.
       use _ <- result.try(sql.clear_outbox(conn, session))
       sql.regrant(conn, opening.token, opening.upper, session)
     }

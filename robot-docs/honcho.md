@@ -49,12 +49,12 @@ Open the `/honcho` page to choose an action, or specify it directly, for example
 [operator service](../extensions/honcho/src/albedo_ext_honcho/operator.gleam)
 serves `GET /extensions/honcho/sessions/{session_id}` and accepts `POST` on that
 path with an `action` field. The page shows the binding, pending message count,
-last delivery, next retry, and any reason delivery paused. Disabling the
-extension or returning its session choice to inheritance revokes the local
-grant. Requests already sent can still complete. Re-enabling starts from the new
-transcript boundary and drops any old pending deliveries. A destination change
-pauses capture and recall until you run `/honcho bind`. Binding the new
-destination starts a fresh remote session.
+last delivery, next retry, fork copy state, and any reason delivery paused.
+Disabling the extension or returning its session choice to inheritance revokes
+the local grant. Requests already sent can still complete. Re-enabling starts
+from the new transcript boundary and drops any old pending deliveries. A
+destination change pauses capture and recall until you run `/honcho bind`.
+Binding the new destination starts a fresh remote session.
 
 ## Delivery and recovery
 
@@ -81,6 +81,30 @@ transmitted data remains in Honcho. Local deletion removes the binding and its
 queued data. Moving a session leaves its binding with the source daemon, which
 stops sending to it. Run `/honcho bind` on the target to enroll the moved
 session from its current position.
+
+## Copy a fork's remote history
+
+Enroll the child and use `/honcho clone` before sending its first message to
+Honcho. Albedo must have captured the checkpoint map when it created the fork.
+Forks created before this feature lack that map. The parent must have been
+enrolled at the time. Both bindings must still point to the same destination.
+The worker waits for pending parent messages through the checkpoint. It copies
+the acknowledged parts that belong to the fork into the child's own Honcho
+session before sending new child messages. Repeating the command or restarting
+the daemon resumes the same copy. Use `/honcho cancel-clone` to abandon the
+remaining copy and continue normal child delivery. Parts already accepted by
+Honcho remain there.
+
+The [fork mapping](../extensions/honcho/src/albedo_ext_honcho/forks.gleam)
+records contiguous runs of copied transcript positions. Each confirmed part has
+a remote receipt. The worker reads that exact message from Honcho, preserving
+its remote text, peer and timestamp. Entries added independently to the parent
+in Honcho have no Albedo receipt and stay in the parent. Copies request
+`reasoning.enabled = false` to avoid deriving memories a second time. Honcho's
+native clone operation assigns a new session ID on each call. Albedo instead
+uses the child's stable session ID and reconciles lost receipts as it does for
+ordinary delivery. See the
+[Honcho session clone contract](https://honcho.dev/docs/v3/api-reference/endpoint/sessions/clone-session.md).
 
 ## Recall
 

@@ -319,6 +319,42 @@ pub fn find(
   }
 }
 
+/// Read exactly the acknowledged part, including edits the remote retained.
+pub fn copy_part(
+  dest: Destination,
+  remote: String,
+  key: String,
+  id: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(#(String, String, Option(String)), Failure) {
+  let item = {
+    use receipt <- decode.then(receipt())
+    use peer <- decode.field("peer_id", decode.string)
+    use content <- decode.field("content", decode.string)
+    use stamp <- decode.field("created_at", decode.string)
+    decode.success(#(receipt, peer, content, stamp))
+  }
+  use matches <- result.try(post(
+    dest,
+    session(dest, remote) <> "/messages/list?size=2",
+    json.object([
+      #("filters", json.object([#("metadata", source_metadata(key))])),
+    ]),
+    decode.at(["items"], decode.list(item)),
+    Query(check),
+    normal_ms,
+  ))
+  case matches {
+    [#(#(found, source), peer, content, stamp)]
+      if found == id
+      && source == key
+      && { peer == dest.human || peer == dest.assistant }
+    -> Ok(#(peer, content, Some(stamp)))
+    [] -> Error(Retry("Honcho has not returned the fork source receipt yet"))
+    _ -> Error(Refused("Honcho fork source message does not match its receipt"))
+  }
+}
+
 pub fn create(
   dest: Destination,
   remote_session: String,
@@ -326,6 +362,7 @@ pub fn create(
   source_key: String,
   content: String,
   timestamp: Option(String),
+  copied: Bool,
   claim: fn() -> Result(Nil, String),
 ) -> Result(String, Failure) {
   let fields = [
@@ -333,6 +370,18 @@ pub fn create(
     #("content", json.string(content)),
     #("metadata", source_metadata(source_key)),
   ]
+  let fields = case copied {
+    True -> [
+      #(
+        "configuration",
+        json.object([
+          #("reasoning", json.object([#("enabled", json.bool(False))])),
+        ]),
+      ),
+      ..fields
+    ]
+    False -> fields
+  }
   let message =
     json.object(case timestamp {
       None -> fields

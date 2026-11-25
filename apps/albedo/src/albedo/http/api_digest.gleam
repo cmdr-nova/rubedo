@@ -2,4 +2,4 @@
 //// GET /server reports it so a client built from another contract can tell.
 
 pub const digest =
-  "3cc6cf0207c9b92b765aaa7d7401c526330180c43e310b91f6e45c4cc81552be"
+  "842623b9dcf15aa771552a5fed96ec252d0de97e2092e714b70b0e151d82d3b6"

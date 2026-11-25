@@ -3992,6 +3992,7 @@ export interface components {
             status: {
                 enrolled: boolean;
                 pending: components["schemas"]["Counter"];
+                fork_copy: string | null;
                 endpoint: string | null;
                 human_peer: string | null;
                 assistant_peer: string | null;
@@ -11095,7 +11096,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    action: "bind" | "backfill" | "retry" | "resend";
+                    action: "bind" | "backfill" | "clone" | "cancel-clone" | "retry" | "resend";
                 };
             };
         };

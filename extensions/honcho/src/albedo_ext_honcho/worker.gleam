@@ -4,6 +4,7 @@
 import albedo_clock
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
+import albedo_ext_honcho/forks
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_process/actor_call
@@ -114,6 +115,34 @@ fn run_active(
   use <- bool.guard(row.blocked != "" && row.blocked != unconfirmed, Ok(Idle))
   let delay = row.next_attempt - albedo_clock.system_ms()
   use <- bool.guard(delay > 0, Ok(Later(delay)))
+  use <- bool.lazy_guard(row.clone_requested == 0, fn() { run_pending(db, row) })
+  use step <- result.try(
+    storage.writing(db, fn(conn) {
+      use <- storage.transaction(conn)
+      let d = ledger.dest(row)
+      use current <- result.try(ledger.current_in(db, conn, row.session, d))
+      use step <- result.try(
+        forks.prepare(conn, current, ledger.current_in(db, conn, _, d)),
+      )
+      case step {
+        forks.Block(reason) ->
+          sql.block(conn, reason, current.session, current.grant_token)
+          |> result.replace(step)
+        _ -> Ok(step)
+      }
+    }),
+  )
+  case step {
+    forks.Wait -> Ok(Later(2000))
+    forks.Block(_) -> Ok(Idle)
+    forks.Ready -> run_pending(db, row)
+  }
+}
+
+fn run_pending(
+  db: storage.Storage,
+  row: sql.BindingRow,
+) -> Result(Next, String) {
   let session = row.session
   use pending <- result.try(
     storage.reading(db, sql.pending(_, session)) |> albedo_sqlite.optional_first,
@@ -174,7 +203,19 @@ fn settle_failure(
           ))
           Later(delay)
         }
-        client.Refused(reason) -> block_failure(conn, row, reason)
+        client.Refused(reason) -> {
+          use current <- result.try(
+            sql.binding(conn, row.session) |> albedo_sqlite.optional_first,
+          )
+          case current {
+            Some(binding)
+              if binding.clone_requested == 1
+              && head.copy_remote == ""
+              && head.attempted == 0
+            -> Ok(More)
+            _ -> block_failure(conn, row, reason)
+          }
+        }
       }
     _ -> Ok(More)
   }
@@ -219,6 +260,10 @@ fn claim(
       || pending != Some(message),
     Error("The Honcho delivery changed"),
   )
+  use _ <- result.try(case message.copy_remote, current.clone_requested {
+    "", 0 -> Ok(Nil)
+    _, _ -> forks.check(conn, message, ledger.current_in(db, conn, _, d))
+  })
   sql.attempt(conn, attempted, row.session, message.source_key)
 }
 
@@ -236,14 +281,26 @@ fn send_one(
         0 -> client.ensure(d, row.remote, check)
         _ -> Ok(Nil)
       })
+      use #(peer, content, created) <- result.try(case message.copy_remote {
+        "" -> Ok(#(message.peer, message.content, message.created))
+        remote ->
+          client.copy_part(
+            d,
+            remote,
+            message.copy_source,
+            message.copy_receipt,
+            check,
+          )
+      })
       case
         client.create(
           d,
           row.remote,
-          message.peer,
+          peer,
           message.source_key,
-          message.content,
-          message.created,
+          content,
+          created,
+          message.copy_remote != "",
           fn() { claim(db, row, message, 1) },
         )
       {

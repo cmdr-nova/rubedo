@@ -1,8 +1,68 @@
 import albedo_sqlite
 import albedo_sqlite/marmot_script
+import albedo_sqlite/schema
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/add_copy_columns.sql
+pub fn add_copy_columns(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo_ext_honcho/ledger/sql/add_copy_columns.sql",
+      #("honcho_outbox", [
+        #(
+          "copy_remote",
+          "ALTER TABLE honcho_outbox ADD COLUMN copy_remote TEXT NOT NULL DEFAULT '';",
+        ),
+        #(
+          "copy_source",
+          "ALTER TABLE honcho_outbox ADD COLUMN copy_source TEXT NOT NULL DEFAULT '';",
+        ),
+        #(
+          "copy_receipt",
+          "ALTER TABLE honcho_outbox ADD COLUMN copy_receipt TEXT NOT NULL DEFAULT '';",
+        ),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/add_fork.sql
+pub fn add_fork(
+  db db: sqlight.Connection,
+  session session: String,
+  cutoff cutoff: Int,
+  parent parent: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO honcho_forks(session,parent,parent_remote,parent_grant,parent_revision,cutoff) SELECT @session,session,remote,grant_token,revision,@cutoff FROM honcho_bindings WHERE session=@parent",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(cutoff), sqlight.text(parent)],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/add_run.sql
+pub fn add_run(
+  db db: sqlight.Connection,
+  session session: String,
+  first_seq first_seq: Int,
+  last_seq last_seq: Int,
+  delta delta: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO honcho_fork_runs(session,first_seq,last_seq,delta) VALUES(@session,@first_seq,@last_seq,@delta)",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.int(first_seq),
+      sqlight.int(last_seq),
+      sqlight.int(delta),
+    ],
+  )
+}
 
 /// Generated from src/albedo_ext_honcho/ledger/sql/advance.sql
 pub fn advance(
@@ -105,6 +165,7 @@ pub type BindingRow {
     last_delivery: Int,
     next_attempt: Int,
     failures: Int,
+    clone_requested: Int,
   )
 }
 
@@ -114,7 +175,7 @@ pub fn binding(
   session session: String,
 ) -> Result(List(BindingRow), String) {
   albedo_sqlite.rows(
-    "SELECT * FROM honcho_bindings WHERE session=@session",
+    "SELECT b.*, EXISTS(SELECT 1 FROM honcho_forks f WHERE f.session=b.session AND f.state='requested') AS clone_requested FROM honcho_bindings b WHERE b.session=@session",
     on: db,
     with: [sqlight.text(session)],
     expecting: {
@@ -134,6 +195,7 @@ pub fn binding(
       use last_delivery <- decode.field(13, decode.int)
       use next_attempt <- decode.field(14, decode.int)
       use failures <- decode.field(15, decode.int)
+      use clone_requested <- decode.field(16, decode.int)
       decode.success(BindingRow(
         session:,
         grant_token:,
@@ -151,6 +213,7 @@ pub fn binding(
         last_delivery:,
         next_attempt:,
         failures:,
+        clone_requested:,
       ))
     },
   )
@@ -193,6 +256,30 @@ pub fn boundary(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/cancel_copy.sql
+pub fn cancel_copy(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM honcho_outbox WHERE session=@session AND copy_remote<>''",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/cancel_fork.sql
+pub fn cancel_fork(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_forks SET state='cancelled' WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/clear_outbox.sql
 pub fn clear_outbox(
   db db: sqlight.Connection,
@@ -215,6 +302,19 @@ pub fn count_pending(
     on: db,
     with: [sqlight.text(session)],
     expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/cut_fork.sql
+pub fn cut_fork(
+  db db: sqlight.Connection,
+  session session: String,
+  keep keep: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM honcho_fork_runs WHERE session=@session AND first_seq+delta>@keep",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(keep)],
   )
 }
 
@@ -258,6 +358,18 @@ pub fn enqueue(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/finish_clone.sql
+pub fn finish_clone(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_forks SET state='queued' WHERE session=@session AND state='requested'",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/forget.sql
 pub fn forget(
   db db: sqlight.Connection,
@@ -282,14 +394,109 @@ pub fn forget_boundary(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/forget_fork.sql
+pub fn forget_fork(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM honcho_forks WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/fork.sql
+pub type ForkRow {
+  ForkRow(
+    session: String,
+    parent: String,
+    parent_remote: String,
+    parent_grant: String,
+    parent_revision: Int,
+    cutoff: Int,
+    state: String,
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/fork.sql
+pub fn fork(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(ForkRow), String) {
+  albedo_sqlite.rows(
+    "SELECT * FROM honcho_forks WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: {
+      use session <- decode.field(0, decode.string)
+      use parent <- decode.field(1, decode.string)
+      use parent_remote <- decode.field(2, decode.string)
+      use parent_grant <- decode.field(3, decode.string)
+      use parent_revision <- decode.field(4, decode.int)
+      use cutoff <- decode.field(5, decode.int)
+      use state <- decode.field(6, decode.string)
+      decode.success(ForkRow(
+        session:,
+        parent:,
+        parent_remote:,
+        parent_grant:,
+        parent_revision:,
+        cutoff:,
+        state:,
+      ))
+    },
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/fork_status.sql
+pub fn fork_status(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT CASE WHEN state='queued' AND NOT EXISTS(SELECT 1 FROM honcho_outbox WHERE session=@session AND copy_remote<>'') THEN 'complete' ELSE state END AS status FROM honcho_forks WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/has_sent.sql
+pub fn has_sent(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT EXISTS(SELECT 1 FROM honcho_receipts WHERE session=@session UNION ALL SELECT 1 FROM honcho_outbox WHERE session=@session AND attempted=1) AS has_sent",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/initialise.sql
 pub fn initialise(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_honcho/ledger/sql/initialise.sql",
-      "CREATE TABLE IF NOT EXISTS honcho_bindings (\n  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n  grant_token TEXT NOT NULL, endpoint TEXT NOT NULL, workspace TEXT NOT NULL,\n  human TEXT NOT NULL, assistant TEXT NOT NULL, remote TEXT NOT NULL,\n  cursor INTEGER NOT NULL, start_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL, backfill_cursor INTEGER NOT NULL DEFAULT -1,\n  revision INTEGER NOT NULL DEFAULT 0, blocked TEXT NOT NULL DEFAULT '', last_delivery INTEGER NOT NULL DEFAULT 0,\n  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0\n);\nCREATE TABLE IF NOT EXISTS honcho_outbox (\n  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,\n  seq INTEGER NOT NULL, part INTEGER NOT NULL, peer TEXT NOT NULL,\n  source_key TEXT NOT NULL, content TEXT NOT NULL, created TEXT,\n  attempted INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY(session,seq,part)\n);\nCREATE INDEX IF NOT EXISTS honcho_due ON honcho_bindings(next_attempt);\nCREATE TABLE IF NOT EXISTS honcho_boundaries (\n  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n  floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS honcho_receipts (\n  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,\n  seq INTEGER NOT NULL, part INTEGER NOT NULL, source_key TEXT NOT NULL, receipt TEXT NOT NULL,\n  PRIMARY KEY (session,seq,part)\n);",
+      "CREATE TABLE IF NOT EXISTS honcho_bindings (\n  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n  grant_token TEXT NOT NULL, endpoint TEXT NOT NULL, workspace TEXT NOT NULL,\n  human TEXT NOT NULL, assistant TEXT NOT NULL, remote TEXT NOT NULL,\n  cursor INTEGER NOT NULL, start_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL, backfill_cursor INTEGER NOT NULL DEFAULT -1,\n  revision INTEGER NOT NULL DEFAULT 0, blocked TEXT NOT NULL DEFAULT '', last_delivery INTEGER NOT NULL DEFAULT 0,\n  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0\n);\nCREATE TABLE IF NOT EXISTS honcho_outbox (\n  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,\n  seq INTEGER NOT NULL, part INTEGER NOT NULL, peer TEXT NOT NULL,\n  source_key TEXT NOT NULL, content TEXT NOT NULL, created TEXT,\n  attempted INTEGER NOT NULL DEFAULT 0,\n  copy_remote TEXT NOT NULL DEFAULT '', copy_source TEXT NOT NULL DEFAULT '', copy_receipt TEXT NOT NULL DEFAULT '',\n  PRIMARY KEY(session,seq,part)\n);\nCREATE INDEX IF NOT EXISTS honcho_due ON honcho_bindings(next_attempt);\nCREATE TABLE IF NOT EXISTS honcho_boundaries (\n  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n  floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS honcho_receipts (\n  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,\n  seq INTEGER NOT NULL, part INTEGER NOT NULL, source_key TEXT NOT NULL, receipt TEXT NOT NULL,\n  PRIMARY KEY (session,seq,part)\n);\nCREATE TABLE IF NOT EXISTS honcho_forks (\n  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n  parent TEXT NOT NULL, parent_remote TEXT NOT NULL, parent_grant TEXT NOT NULL,\n  parent_revision INTEGER NOT NULL, cutoff INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'available'\n);\nCREATE TABLE IF NOT EXISTS honcho_fork_runs (\n  session TEXT NOT NULL REFERENCES honcho_forks(session) ON DELETE CASCADE,\n  first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL, delta INTEGER NOT NULL,\n  PRIMARY KEY (session,first_seq)\n);",
     ),
     on: db,
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/parent_pending.sql
+pub fn parent_pending(
+  db db: sqlight.Connection,
+  session session: String,
+  cutoff cutoff: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT EXISTS(SELECT 1 FROM honcho_outbox WHERE session=@session AND seq<=@cutoff) AS pending",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(cutoff)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 
@@ -304,6 +511,9 @@ pub type PendingRow {
     content: String,
     created: Option(String),
     attempted: Int,
+    copy_remote: String,
+    copy_source: String,
+    copy_receipt: String,
   )
 }
 
@@ -325,6 +535,9 @@ pub fn pending(
       use content <- decode.field(5, decode.string)
       use created <- decode.field(6, decode.optional(decode.string))
       use attempted <- decode.field(7, decode.int)
+      use copy_remote <- decode.field(8, decode.string)
+      use copy_source <- decode.field(9, decode.string)
+      use copy_receipt <- decode.field(10, decode.string)
       decode.success(PendingRow(
         session:,
         seq:,
@@ -334,8 +547,23 @@ pub fn pending(
         content:,
         created:,
         attempted:,
+        copy_remote:,
+        copy_source:,
+        copy_receipt:,
       ))
     },
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/queue_clone.sql
+pub fn queue_clone(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO honcho_outbox(session,seq,part,peer,source_key,content,copy_remote,copy_source,copy_receipt) SELECT f.session, r.seq+m.delta, r.part,'', b.remote || '-' || (r.seq+m.delta) || '-' || r.part,'',f.parent_remote,r.source_key,r.receipt FROM honcho_forks f JOIN honcho_bindings b ON b.session=f.session JOIN honcho_fork_runs m ON m.session=f.session JOIN honcho_receipts r ON r.session=f.parent AND r.seq BETWEEN m.first_seq AND m.last_seq WHERE f.session=@session AND f.state='requested'",
+    on: db,
+    with: [sqlight.text(session)],
   )
 }
 
@@ -402,6 +630,18 @@ pub fn remove(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/request_clone.sql
+pub fn request_clone(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_forks SET state='requested' WHERE session=@session AND state='available'",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/rewound.sql
 pub fn rewound(
   db db: sqlight.Connection,
@@ -439,6 +679,19 @@ pub fn set_boundary(
       sqlight.int(floor_seq),
       sqlight.int(require_bind),
     ],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/trim_fork.sql
+pub fn trim_fork(
+  db db: sqlight.Connection,
+  keep keep: Int,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_fork_runs SET last_seq=@keep-delta WHERE session=@session AND last_seq+delta>@keep",
+    on: db,
+    with: [sqlight.int(keep), sqlight.text(session)],
   )
 }
 

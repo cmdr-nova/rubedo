@@ -6317,7 +6317,7 @@ paths:
               properties:
                 action:
                   type: string
-                  enum: [bind, backfill, retry, resend]
+                  enum: [bind, backfill, clone, cancel-clone, retry, resend]
               required: [action]
               additionalProperties: false
       responses:
@@ -13029,6 +13029,9 @@ components:
               type: boolean
             pending:
               $ref: '#/components/schemas/Counter'
+            fork_copy:
+              type: [string, 'null']
+              maxLength: 4096
             endpoint:
               type: [string, 'null']
               maxLength: 4096
@@ -13059,6 +13062,7 @@ components:
             [
               enrolled,
               pending,
+              fork_copy,
               endpoint,
               human_peer,
               assistant_peer,

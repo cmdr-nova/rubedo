@@ -10,6 +10,7 @@ from harness import (
     Provider,
     conversation,
     exclusive,
+    operation_id,
     python,
     text,
     wait_until,
@@ -67,6 +68,82 @@ class HonchoTests(unittest.TestCase):
         )
         app.api(f"/sessions/{session}/reload", {"target": "session"}).close()
         return session
+
+    def test_fork_copies_only_confirmed_prefix_even_when_parent_is_offline(self):
+        with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
+            parent = self.enroll(app)
+            app.prompt(parent, "first prompt").close()
+            app.idle(parent)
+            wait_until(lambda: len(self.honcho.messages) == 2, 30, "initial sync")
+
+            # Rotate the grant. The remote session and receipts for previously
+            # accepted parts still belong to this parent.
+            for enabled in (False, True):
+                self.configure_session(
+                    app, parent, {"selection": {"extensions": {"honcho": enabled}}}
+                )
+                app.api(f"/sessions/{parent}/reload", {"target": "session"}).close()
+            self.honcho.offline.set()
+            app.prompt(parent, "checkpoint prompt").close()
+            app.idle(parent)
+
+            def fork_at_checkpoint(source):
+                checkpoint = next(
+                    entry["checkpoint_id"]
+                    for entry in app.history(source)["items"]
+                    if entry["kind"] == "user"
+                    and "checkpoint prompt" in json.dumps(entry)
+                )
+                branch = operation_id()
+                app.api(
+                    f"/sessions/{branch}",
+                    {
+                        "kind": "fork",
+                        "source_session_id": source,
+                        "checkpoint_id": checkpoint,
+                    },
+                    method="PUT",
+                    headers={"If-None-Match": "*"},
+                ).close()
+                self.enroll(app, branch)
+                return f"/extensions/honcho/sessions/{branch}", branch
+
+            command, branch = fork_at_checkpoint(parent)
+            for _ in range(2):
+                app.api(command, {"action": "clone"}).close()
+            nested_command, _ = fork_at_checkpoint(branch)
+            app.api(nested_command, {"action": "clone"}).close()
+
+            app.restart(prepare=lambda _: self.honcho.offline.clear())
+            app.prompt(branch, "new branch text").close()
+            app.idle(branch)
+            wait_until(
+                lambda: len(self.honcho.messages) >= 12,
+                40,
+                "fork copies did not finish",
+            )
+            expected = ["first prompt", "Understood.", "checkpoint prompt"]
+            for endpoint, fresh in [
+                (command, ["new branch text", "Understood."]),
+                (nested_command, []),
+            ]:
+                with app.api(endpoint) as response:
+                    remote = json.load(response)["status"]["remote_session"]
+                parts = [
+                    m
+                    for m in self.honcho.messages
+                    if m["metadata"]["albedo_source"].startswith(remote + "-")
+                ]
+                self.assertEqual([m["content"] for m in parts], expected + fresh)
+                copied = [
+                    m
+                    for m in parts
+                    if m.get("configuration") == {"reasoning": {"enabled": False}}
+                ]
+                self.assertEqual(
+                    [(m["peer_id"], m["created_at"]) for m in copied],
+                    [(m["peer_id"], m["created_at"]) for m in self.honcho.messages[:3]],
+                )
 
     def test_committed_conversation_survives_restart_and_informs_another_session(self):
         self.honcho.offline.set()

@@ -1,0 +1,1 @@
+SELECT CASE WHEN state='queued' AND NOT EXISTS(SELECT 1 FROM honcho_outbox WHERE session=@session AND copy_remote<>'') THEN 'complete' ELSE state END AS status FROM honcho_forks WHERE session=@session

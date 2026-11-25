@@ -161,11 +161,22 @@ CREATE TABLE honcho_boundaries (
   session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL
 );
+CREATE TABLE honcho_fork_runs (
+  session TEXT NOT NULL REFERENCES honcho_forks(session) ON DELETE CASCADE,
+  first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL, delta INTEGER NOT NULL,
+  PRIMARY KEY (session,first_seq)
+);
+CREATE TABLE honcho_forks (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  parent TEXT NOT NULL, parent_remote TEXT NOT NULL, parent_grant TEXT NOT NULL,
+  parent_revision INTEGER NOT NULL, cutoff INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'available'
+);
 CREATE TABLE honcho_outbox (
   session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
   seq INTEGER NOT NULL, part INTEGER NOT NULL, peer TEXT NOT NULL,
   source_key TEXT NOT NULL, content TEXT NOT NULL, created TEXT,
   attempted INTEGER NOT NULL DEFAULT 0,
+  copy_remote TEXT NOT NULL DEFAULT '', copy_source TEXT NOT NULL DEFAULT '', copy_receipt TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(session,seq,part)
 );
 CREATE TABLE honcho_receipts (

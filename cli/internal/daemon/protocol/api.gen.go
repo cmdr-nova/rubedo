@@ -1619,6 +1619,7 @@ type HonchoSession struct {
 		AssistantPeer  *string `json:"assistant_peer" nullable:"true"`
 		Endpoint       *string `json:"endpoint" nullable:"true"`
 		Enrolled       bool    `json:"enrolled"`
+		ForkCopy       *string `json:"fork_copy" nullable:"true"`
 		HumanPeer      *string `json:"human_peer" nullable:"true"`
 		LastDeliveryMs *int64  `json:"last_delivery_ms" nullable:"true"`
 		NextAttemptMs  *int64  `json:"next_attempt_ms" nullable:"true"`

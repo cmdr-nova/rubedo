@@ -11,6 +11,8 @@ pub fn adapter() -> transfer.Adapter {
       transfer.Excluded("honcho_outbox", local),
       transfer.Excluded("honcho_boundaries", local),
       transfer.Excluded("honcho_receipts", local),
+      transfer.Excluded("honcho_forks", local),
+      transfer.Excluded("honcho_fork_runs", local),
     ])
   transfer.Adapter(..declared, activate: fn(context: transfer.Activation, conn) {
     list.try_each(context.sessions, ledger.imported(conn, _))
