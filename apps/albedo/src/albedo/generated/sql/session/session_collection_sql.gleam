@@ -115,4 +115,4 @@ pub const workspace_predicate = "AND s.cwd=?"
 
 /// Generated from src/albedo/session/session_collection/sql/worktree_predicate.sql
 pub const worktree_predicate =
-  "AND EXISTS (\n  SELECT 1 FROM worktrees\n  WHERE workspace = s.cwd OR path = s.cwd OR instr(s.cwd, path || '/') = 1\n) = ?"
+  "AND (\n  (\n    instr(s.cwd, ?) = 1\n    AND instr(trim(substr(s.cwd, length(?) + 1), '/'), '/') > 0\n  )\n  OR EXISTS (\n    SELECT 1 FROM worktrees\n    WHERE workspace = s.cwd OR path = s.cwd OR instr(s.cwd, path || '/') = 1\n  )\n) = ?"

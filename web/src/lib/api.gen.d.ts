@@ -8117,7 +8117,7 @@ export interface operations {
                 needs_reload?: boolean;
                 /** @description true lists only ACP-owned sessions, false only the others. Combine with workspace for an exact canonical workspace match. */
                 acp?: boolean;
-                /** @description true lists only sessions whose workspace is a managed worktree, inside one, or its checkout; false only the others. */
+                /** @description true lists only sessions in managed worktrees, including paths under the daemon's managed checkout directory after removal. false lists only the others. */
                 worktree?: boolean;
                 /** @description true lists only pinned sessions, false only the others. */
                 pinned?: boolean;

@@ -192,7 +192,7 @@ class WorktreesTests(unittest.TestCase):
         )
         self.assertIn("filed in the main checkout", after["after"])
 
-    def test_a_root_session_in_a_worktree_can_be_left_out_of_a_listing(self):
+    def test_removed_worktree_sessions_stay_out_of_the_filtered_listing(self):
         made = self.cell(
             "import json\n"
             "wt = await worktrees.create('listing-tree')\n"
@@ -225,6 +225,17 @@ class WorktreesTests(unittest.TestCase):
         )
         self.assertEqual({inside, self.parent} & listed("pinned=true"), {inside})
         self.assertEqual({inside, self.parent} & listed("pinned=false"), {self.parent})
+
+        removed = self.cell(
+            "import json, os\n"
+            "removed = await worktrees.remove('listing-tree')\n"
+            "print(json.dumps(dict(removed=removed, exists=os.path.isdir(wt.path))))\n"
+        )
+        self.assertEqual(removed, {"removed": True, "exists": False})
+        self.assertEqual({inside, self.parent} & listed("worktree=true"), {inside})
+        self.assertEqual(
+            {inside, self.parent} & listed("worktree=false"), {self.parent}
+        )
 
     def test_spawn_true_makes_a_worktree_and_close_keeps_it(self):
         marker = "worktree child probe " + operation_id()

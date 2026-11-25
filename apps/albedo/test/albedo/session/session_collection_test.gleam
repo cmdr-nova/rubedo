@@ -1,17 +1,14 @@
 //// The worktree filter of `session/session_collection`, against a model of the
 //// rule in docs/openapi.yaml: a session is in a worktree when its workspace is
-//// a checkout's workspace, the checkout, or a directory inside the checkout.
-//// The pinned filter combines with it.
-////
-//// The defects are a prefix match that takes a sibling checkout for a
-//// directory inside one (`/wt/ab` is not inside `/wt/a`), a false filter that
-//// is not the complement of the true one, and a pinned filter that ignores or
-//// replaces the worktree one.
+//// a recorded checkout's workspace or inside its path, or under the managed
+//// `wt/<repo>/<checkout>` layout after the record is gone. The pinned filter
+//// combines with it.
 
 import albedo/session/registry
 import albedo/session/session_collection.{type Filter}
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo/workspace/worktree
 import albedo_property
 import albedo_sdk/store
 import gleam/int
@@ -21,7 +18,7 @@ import gleam/string
 import qcheck.{type Generator}
 import sqlight
 
-fn directory() -> Generator(String) {
+fn directory(root: String) -> Generator(String) {
   qcheck.generic_list(
     qcheck.from_generators(qcheck.return("a"), [
       qcheck.return("ab"),
@@ -29,7 +26,7 @@ fn directory() -> Generator(String) {
     ]),
     qcheck.bounded_int(1, 3),
   )
-  |> qcheck.map(fn(parts) { "/wt/" <> string.join(parts, "/") })
+  |> qcheck.map(fn(parts) { root <> "/" <> string.join(parts, "/") })
 }
 
 fn inside(workspace: String, checkout: #(String, String)) -> Bool {
@@ -62,16 +59,23 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
   use <- albedo_property.within(60)
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = registry.initialise_core(ledger)
+  let base = worktree.base_dir()
+  let workspace =
+    qcheck.from_generators(directory("/wt"), [
+      directory(base),
+      directory(base <> "-other"),
+      directory("host:" <> base),
+    ])
   let result = {
     use #(checkouts, workspaces) <- albedo_property.run(
       100,
       qcheck.tuple2(
         qcheck.generic_list(
-          qcheck.tuple2(directory(), directory()),
+          qcheck.tuple2(directory("/wt"), directory("/wt")),
           qcheck.bounded_int(0, 3),
         ),
         qcheck.generic_list(
-          qcheck.tuple2(directory(), qcheck.bool()),
+          qcheck.tuple2(workspace, qcheck.bool()),
           qcheck.bounded_int(1, 8),
         ),
       ),
@@ -116,7 +120,12 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
     let expected = fn(worktree, pinned) {
       sessions
       |> list.filter(fn(session) {
-        let in_worktree = list.any(checkouts, inside(session.1, _))
+        let managed_path = case string.split_once(session.1, base <> "/") {
+          Ok(#("", path)) -> list.length(string.split(path, "/")) >= 2
+          _ -> False
+        }
+        let in_worktree =
+          managed_path || list.any(checkouts, inside(session.1, _))
         option.map(worktree, fn(wanted) { in_worktree == wanted })
         |> option.unwrap(True)
         && option.map(pinned, fn(wanted) { session.2 == wanted })

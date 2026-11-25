@@ -7,6 +7,7 @@ import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_lookup
+import albedo/workspace/worktree
 import albedo_sdk/session_info
 import albedo_sdk/store
 import albedo_sqlite/template.{type Predicate}
@@ -149,6 +150,17 @@ fn filter_in(
       ids(values),
     ])
   }
+  let worktrees = case filter.worktree {
+    None -> #("", [])
+    Some(wanted) -> {
+      let prefix = sqlight.text(worktree.base_dir() <> "/")
+      #(session_collection_sql.worktree_predicate, [
+        prefix,
+        prefix,
+        sqlight.bool(wanted),
+      ])
+    }
+  }
   let clauses = [
     #(session_collection_sql.visible_stage_predicate, [
       sqlight.text(session_info.stage_name(session_info.Importing)),
@@ -172,11 +184,7 @@ fn filter_in(
       sqlight.bool,
     ),
     value_clause(filter.acp, session_collection_sql.acp_predicate, sqlight.bool),
-    value_clause(
-      filter.worktree,
-      session_collection_sql.worktree_predicate,
-      sqlight.bool,
-    ),
+    worktrees,
     value_clause(
       filter.pinned,
       session_collection_sql.pinned_predicate,

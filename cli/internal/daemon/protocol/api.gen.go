@@ -5171,7 +5171,7 @@ type ListSessionsParams struct {
 	// Acp true lists only ACP-owned sessions, false only the others. Combine with workspace for an exact canonical workspace match.
 	Acp *bool `form:"acp,omitempty" json:"acp,omitempty"`
 
-	// Worktree true lists only sessions whose workspace is a managed worktree, inside one, or its checkout; false only the others.
+	// Worktree true lists only sessions in managed worktrees, including paths under the daemon's managed checkout directory after removal. false lists only the others.
 	Worktree *bool `form:"worktree,omitempty" json:"worktree,omitempty"`
 
 	// Pinned true lists only pinned sessions, false only the others.

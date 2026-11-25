@@ -56,12 +56,13 @@ projections.
 
 `GET /sessions` accepts `scope=roots|all` and optional `parent_id`, `family_id`,
 `workspace`, `search`, `archived`, `acp`, `worktree`, `pinned`, and
-`needs_reload`. The `worktree` filter keeps only sessions in a managed worktree
-when true, and leaves them out when false. The parent and family filters are
-mutually exclusive. `family_id` selects the containing root and all descendants.
-`search` matches display names and ID prefixes. `sort=activity|frequent`
-defaults to activity. Frequent sorts by opens, activity, and ID. Pinned state
-remains available for client grouping.
+`needs_reload`. The `worktree` filter keeps only managed worktree sessions when
+true, and leaves them out when false, including sessions in
+[removed worktrees](../robot-docs/worktrees.md#filter-sessions-by-worktree). The
+parent and family filters are mutually exclusive. `family_id` selects the
+containing root and all descendants. `search` matches display names and ID
+prefixes. `sort=activity|frequent` defaults to activity. Frequent sorts by
+opens, activity, and ID. Pinned state remains available for client grouping.
 
 The CLI's prompt, read, send, and stop workflows resolve a full lowercase UUIDv7
 with `GET /sessions/{id}/configuration`, including child sessions. Only

@@ -93,13 +93,13 @@ and [agents](agent-sessions.md).
 
 ## Filter sessions by worktree
 
-A session is in a worktree when its workspace is a checkout's `workspace`, the
-checkout `path`, or a directory inside it. The
+The
 [`worktree` predicate](../apps/albedo/src/albedo/session/session_collection/sql/worktree_predicate.sql)
-applies that rule to `GET /sessions?worktree=`. `true` lists only those sessions
-and `false` only the others. The filter reads the `worktrees` table, so a
-session whose checkout record is gone lists with the others. Clients choose
-whether to send it; the daemon never applies it to a listing that did not ask.
+matches sessions at a recorded checkout's `workspace`, its `path`, or inside
+that path. It also matches sessions under the daemon's managed checkout layout,
+`$ALBEDO_HOME/wt/<repo>/<checkout>`, even after removal deletes the checkout and
+its record. `GET /sessions?worktree=true` lists these sessions and `false` lists
+the others. A listing that doesn't ask for the filter is unchanged.
 
 ## Managed context
 

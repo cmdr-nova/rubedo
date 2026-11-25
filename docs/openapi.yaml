@@ -1704,8 +1704,9 @@ paths:
           in: query
           required: false
           description:
-            true lists only sessions whose workspace is a managed worktree,
-            inside one, or its checkout; false only the others.
+            true lists only sessions in managed worktrees, including paths under
+            the daemon's managed checkout directory after removal. false lists
+            only the others.
           schema:
             type: boolean
         - name: pinned
