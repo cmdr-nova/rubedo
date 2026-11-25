@@ -3,10 +3,11 @@ DELETE FROM kernel_outbox
 WHERE session=@session AND kernel=@kernel AND seq IN (
   SELECT seq FROM (
     SELECT seq,
-      SUM(octet_length(frame)) OVER (ORDER BY seq DESC) AS total,
-      ROW_NUMBER() OVER (ORDER BY seq DESC) AS position
+      SUM(octet_length(frame)) OVER retained AS total,
+      COUNT(*) OVER retained AS position
     FROM kernel_outbox
     WHERE session=@session AND kernel=@kernel
+    WINDOW retained AS (ORDER BY seq DESC ROWS UNBOUNDED PRECEDING)
   )
   WHERE position > 2048 OR (position > 1 AND total > 67108864)
 );

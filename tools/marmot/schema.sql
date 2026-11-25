@@ -446,6 +446,8 @@ CREATE INDEX continuation_markers_session ON continuation_markers(session,seq);
 CREATE INDEX images_text_data ON images(hash) WHERE typeof(data)='text';
 CREATE INDEX input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL;
 CREATE INDEX input_turns_session ON input_turns(session);
+CREATE INDEX kernel_calls_reply
+      ON kernel_calls (kernel, reply_seq) WHERE reply_seq IS NOT NULL;
 CREATE INDEX lcm_compaction_edge_parent ON lcm_compaction_edge(parent,position);
 CREATE INDEX lcm_compaction_node_session ON lcm_compaction_node(session,first_seq);
 CREATE INDEX lcm_pending_memory_session ON lcm_pending_memory(session,first_seq);

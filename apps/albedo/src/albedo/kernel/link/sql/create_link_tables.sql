@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS kernel_links (
     CREATE TABLE IF NOT EXISTS kernel_calls (
       kernel TEXT NOT NULL, call TEXT NOT NULL, reply_seq INTEGER,
       PRIMARY KEY (kernel, call));
+    CREATE INDEX IF NOT EXISTS kernel_calls_reply
+      ON kernel_calls (kernel, reply_seq) WHERE reply_seq IS NOT NULL;
     CREATE TABLE IF NOT EXISTS kernel_lost (
       session TEXT PRIMARY KEY, jobs TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS kernel_orphans (
