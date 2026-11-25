@@ -67,8 +67,11 @@ already holds.
 
 ## Streams and artifacts
 
-[`stream.ts`](../web/src/lib/stream.ts) manages session event follows. Each
-WebSocket attachment has its own key. On resume, the browser keeps the last
+[`stream.ts`](../web/src/lib/stream.ts) validates batches for session and
+collection follows on both transports. A session reset applies its snapshot
+before any events that follow it in the batch. The client ignores event types it
+does not consume and still advances the session cursor after handling the batch.
+Each WebSocket attachment has its own key. On resume, the browser keeps the last
 consumed cursor and ignores frames for the stopped attachment, including its end
 acknowledgement. Terminal failure batches leave that cursor intact. With SSE
 fallback, hiding the tab cancels foreground follows waiting for a connection

@@ -181,7 +181,11 @@ test('inactive-board children and older roots stay observed without mounted chat
     data: {
       session_id: id,
       status: { phase, blocking_reason: null },
-      activity: { latest_answer: { message_id: answer } },
+      activity: {
+        lines: [],
+        observed_at: '2026-10-02T14:00:00Z',
+        latest_answer: { message_id: answer },
+      },
     },
   });
   emit([
@@ -229,7 +233,7 @@ test('inactive-board children and older roots stay observed without mounted chat
     ...child,
     activity: { latest_answer: { message_id: 'after-drop' } },
   });
-  emit([{ type: 'reset', data: { reason: 'reconnect' } }]);
+  emit([{ type: 'reset', data: { reason: 'initial' } }]);
   const [timerId, timer] = [...timers].find(([, timer]) => timer.delay === 150);
   timers.delete(timerId);
   timer.fn();

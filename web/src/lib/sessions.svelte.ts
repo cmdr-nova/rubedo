@@ -10,7 +10,7 @@ import {
   type Session,
 } from './api';
 import type { HistoryEntry, Usage } from './context';
-import { followSessions, type StreamEvent } from './stream';
+import { followSessions, type CollectionEvent } from './stream';
 import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
 import { chatName } from './settings/chat-name.svelte';
@@ -300,12 +300,12 @@ class Sessions {
     this.#soon = setTimeout(() => this.refresh(), ms);
   }
 
-  #apply(events: StreamEvent[]) {
+  #apply(events: CollectionEvent[]) {
     let patched = this.list;
     let agents = this.agents;
     for (const event of events) {
       if (event.type === 'activity') {
-        const { session_id: id, status, activity } = event.data ?? {};
+        const { session_id: id, status, activity } = event.data;
         const at = patched.findIndex((session) => session.id === id);
         const current = at < 0 ? agents.get(id) : patched[at];
         if (!current) continue;
@@ -328,13 +328,11 @@ class Sessions {
       } else if (event.type === 'mail')
         notifications.mail(event.data, [...patched, ...agents.values()]);
       else if (event.type === 'invalidate') {
-        if (event.data?.urls?.includes('/settings')) void chatName.refresh();
-        const ids: string[] = Array.isArray(event.data?.session_ids)
-          ? event.data.session_ids
-          : [];
+        if (event.data.urls?.includes('/settings')) void chatName.refresh();
+        const ids = event.data.session_ids ?? [];
         const now = Date.now();
         if (
-          !event.data?.scope_dirty &&
+          !event.data.scope_dirty &&
           ids.length > 0 &&
           ids.every((sid) => now - (this.#savedAt.get(sid) ?? 0) < 2000)
         ) {

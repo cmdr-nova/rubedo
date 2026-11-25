@@ -1,32 +1,336 @@
 // A tab multiplexes its live follows over one WebSocket. Older daemons fall
 // back to SSE; each transport resumes after the last fully handled batch.
 
-export interface StreamEvent {
-  type: string;
-  sequence?: number;
-  data: any;
-}
+import type { components } from './api.gen';
 
-export interface Batch {
-  generation: string;
-  cursor: number;
-  events: StreamEvent[];
-  snapshot?: any;
-}
+type Schema = components['schemas'];
+type SessionEvent =
+  | Extract<
+      Schema['SessionEvent'],
+      { type: Exclude<keyof typeof sessionPayloads, 'message'> }
+    >
+  | Pick<Schema['SessionMessageEvent'], 'type' | 'sequence'>;
+export type CollectionEvent = Schema['CollectionBatch']['events'][number];
+
+type Snapshot = Partial<
+  Pick<
+    Schema['ResetBatch']['snapshot'],
+    | 'status'
+    | 'usage'
+    | 'history'
+    | 'active_output'
+    | 'current_progress'
+    | 'shell_commands'
+    | 'side_question'
+  >
+>;
+
+// A reset supplies the starting snapshot for any following events.
+export type SessionBatch = Pick<
+  Schema['SessionBatch'],
+  'generation' | 'cursor'
+> &
+  (
+    | { kind: 'reset'; snapshot: Snapshot; events: SessionEvent[] }
+    | { kind: 'replay'; events: SessionEvent[] }
+  );
 
 const RETRY = { first: 500, most: 5000 };
-type Follow = {
+type FollowState = {
   key?: string;
-  kind: 'session' | 'list';
   background: boolean;
-  sessionId?: string;
-  onBatch: (batch: any) => void;
   onState: (connected: boolean) => void;
-  after: Record<string, string>;
   delay: number;
   retry?: ReturnType<typeof setTimeout>;
   fallback?: () => void;
 };
+
+type Subscription =
+  | {
+      kind: 'session';
+      sessionId: string;
+      onBatch: (batch: SessionBatch) => void;
+      after: Record<string, string>;
+    }
+  | { kind: 'list'; onEvents: (events: CollectionEvent[]) => void };
+type Follow = FollowState & Subscription;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function counter(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function strings(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+  );
+}
+
+function optional(value: unknown, valid: (value: unknown) => boolean) {
+  return value == null || valid(value);
+}
+
+function string(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function number(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function compaction(value: unknown) {
+  return (
+    record(value) &&
+    string(value.strategy) &&
+    string(value.stage) &&
+    counter(value.completed) &&
+    optional(value.total, counter) &&
+    optional(value.active, counter) &&
+    string(value.started_at)
+  );
+}
+
+function status(value: unknown) {
+  return (
+    record(value) &&
+    optional(value.phase, string) &&
+    optional(value.run_id, string) &&
+    optional(value.interrupt_requested, boolean) &&
+    optional(
+      value.blocking_reason,
+      (reason) =>
+        record(reason) && string(reason.code) && string(reason.detail),
+    ) &&
+    optional(value.compaction, compaction)
+  );
+}
+
+function progress(value: unknown) {
+  return (
+    record(value) &&
+    typeof value.call_id === 'string' &&
+    (value.tool_call_id == null || typeof value.tool_call_id === 'string') &&
+    typeof value.name === 'string' &&
+    (value.title == null || typeof value.title === 'string') &&
+    (value.preview == null ||
+      (record(value.preview) && typeof value.preview.text === 'string'))
+  );
+}
+
+function usage(value: unknown) {
+  if (!record(value)) return false;
+  const counters = [
+    value.prompt_tokens,
+    value.cached_prompt_tokens,
+    value.cache_write_tokens,
+    value.completion_tokens,
+    value.total_tokens,
+    value.context_window_tokens,
+    value.cache_ttl_seconds,
+    value.cache_miss_tokens,
+    value.cache_drift_tokens,
+  ];
+  return (
+    counters.every((item) => optional(item, counter)) &&
+    optional(value.model, string) &&
+    optional(value.observed_at, string) &&
+    optional(value.elapsed_ms, number) &&
+    optional(value.tokens_per_second, number) &&
+    optional(
+      value.spent,
+      (cost) => record(cost) && number(cost.usd) && string(cost.basis),
+    ) &&
+    optional(value.size, record) &&
+    Array.isArray(value.cache_fade) &&
+    value.cache_fade.every(
+      (step) =>
+        record(step) &&
+        string(step.at) &&
+        optional(step.cached_tokens, counter),
+    )
+  );
+}
+
+function snapshotOf(value: unknown): Snapshot {
+  // Older SSE peers omitted snapshot sections that had no state to restore.
+  if (value == null) return {};
+  if (
+    !record(value) ||
+    !optional(value.status, status) ||
+    !optional(value.usage, usage) ||
+    !optional(
+      value.history,
+      (history) => record(history) && optional(history.high_water, counter),
+    ) ||
+    !optional(
+      value.active_output,
+      (outputs) =>
+        Array.isArray(outputs) &&
+        outputs.every(
+          (output) =>
+            record(output) &&
+            string(output.kind) &&
+            string(output.message_id) &&
+            optional(output.text, string),
+        ),
+    ) ||
+    !optional(
+      value.current_progress,
+      (items) => Array.isArray(items) && items.every(progress),
+    ) ||
+    !optional(value.shell_commands, Array.isArray)
+  )
+    throw new Error('invalid stream snapshot');
+  return value as Snapshot;
+}
+
+function activity(value: unknown) {
+  return (
+    record(value) &&
+    optional(value.observed_at, string) &&
+    optional(
+      value.lines,
+      (lines) =>
+        Array.isArray(lines) &&
+        lines.every(
+          (line) => record(line) && string(line.kind) && string(line.text),
+        ),
+    ) &&
+    optional(
+      value.latest_answer,
+      (answer) => record(answer) && string(answer.message_id),
+    ) &&
+    optional(
+      value.latest_input,
+      (input) =>
+        record(input) && string(input.input_id) && string(input.source),
+    ) &&
+    optional(
+      value.current_request,
+      (request) =>
+        record(request) && string(request.input_id) && string(request.text),
+    ) &&
+    optional(value.latest_progress, string)
+  );
+}
+
+type Payload = Record<string, unknown>;
+type PayloadCheck = (data: Payload) => boolean;
+
+function boolean(value: unknown) {
+  return typeof value === 'boolean';
+}
+
+function delta(data: Payload) {
+  return string(data.message_id) && string(data.text);
+}
+
+const sessionPayloads = {
+  status,
+  usage,
+  text: delta,
+  thinking: delta,
+  error: (data) => optional(data.run_id, string) && string(data.message),
+  invalidate: (data) => string(data.kind) && string(data.url),
+  // The consumers already validate the receipt and the exchange.
+  shell_command: (data) => 'shell_command' in data,
+  side_question: (data) => 'side_question' in data,
+  tool_progress: (data) => optional(data.progress, progress),
+  tool: (data) => optional(data.progress_call_id, string),
+  committed: (data) =>
+    optional(data.high_water, counter) &&
+    optional(data.replaces_all_live, boolean) &&
+    optional(data.replaces_live_ids, strings),
+  note: (data) =>
+    string(data.entry_id) && string(data.origin) && string(data.text),
+  // The transcript uses a message as a signal to reread durable history.
+  message: (data) => record(data.entry),
+} satisfies Partial<Record<Schema['SessionEvent']['type'], PayloadCheck>>;
+
+const collectionPayloads: Record<CollectionEvent['type'], PayloadCheck> = {
+  ready: () => true,
+  overflow: () => true,
+  reset: (data) => optional(data.reason, string),
+  activity: (data) =>
+    string(data.session_id) &&
+    optional(data.status, status) &&
+    optional(data.activity, activity),
+  mail: (data) =>
+    string(data.mail_id) &&
+    string(data.receiver_session_id) &&
+    optional(data.sender_session_id, string) &&
+    boolean(data.notifies),
+  invalidate: (data) =>
+    optional(data.urls, strings) &&
+    optional(data.session_ids, strings) &&
+    optional(data.scope_dirty, boolean),
+};
+
+// Check what consumers read. A future event type may advance the cursor
+// even when this browser has no consumer for its payload.
+function decodeEvents<Event>(
+  values: unknown[],
+  checks: Record<string, PayloadCheck>,
+  sequenced = false,
+): Event[] {
+  const events: Event[] = [];
+  for (const value of values) {
+    if (!record(value) || !string(value.type))
+      throw new Error('invalid stream event');
+    const { type, data } = value;
+    if (sequenced && (type === 'reset' || type === 'failure'))
+      throw new Error('misplaced session batch event');
+    if (!Object.hasOwn(checks, type)) continue;
+    if (
+      !record(data) ||
+      !checks[type](data) ||
+      (sequenced && !counter(value.sequence))
+    )
+      throw new Error(`invalid stream event: ${type}`);
+    events.push(value as Event);
+  }
+  return events;
+}
+
+function sessionBatchOf(
+  value: Record<string, unknown>,
+  events: unknown[],
+): SessionBatch {
+  const { generation, cursor } = value;
+  if (typeof generation !== 'string' || !generation || !counter(cursor))
+    throw new Error('invalid session batch cursor');
+  const first: unknown = events[0];
+  if (record(first) && first.type === 'reset') {
+    if (
+      !optional(
+        first.data,
+        (data) => record(data) && optional(data.reason, string),
+      )
+    )
+      throw new Error('invalid stream reset');
+    return {
+      kind: 'reset',
+      generation,
+      cursor,
+      snapshot: snapshotOf(value.snapshot),
+      events: decodeEvents<SessionEvent>(
+        events.slice(1),
+        sessionPayloads,
+        true,
+      ),
+    };
+  }
+  if (value.snapshot !== undefined) throw new Error('snapshot without reset');
+  return {
+    kind: 'replay',
+    generation,
+    cursor,
+    events: decodeEvents<SessionEvent>(events, sessionPayloads, true),
+  };
+}
 
 let nextKey = 0;
 let socket: WebSocket | null = null;
@@ -172,20 +476,23 @@ function sendFollow(follow: Follow) {
   attachments.set(key, follow);
 }
 
-function consume(follow: Follow, batch: any) {
-  if (
-    !follows.has(follow) ||
-    !active(follow) ||
-    !Array.isArray(batch.events) ||
-    batch.events[0]?.type === 'failure'
-  )
-    return false;
-  follow.onBatch(batch);
-  if (follow.kind === 'session' && batch.generation) {
+function consume(follow: Follow, value: unknown) {
+  if (!follows.has(follow) || !active(follow)) return false;
+  if (!record(value) || !Array.isArray(value.events))
+    throw new Error('invalid stream batch');
+  const first: unknown = value.events[0];
+  if (record(first) && first.type === 'failure') return false;
+  if (follow.kind === 'session') {
+    const batch = sessionBatchOf(value, value.events);
+    follow.onBatch(batch);
     follow.after = {
       after_generation: batch.generation,
       after_seq: String(batch.cursor),
     };
+  } else {
+    follow.onEvents(
+      decodeEvents<CollectionEvent>(value.events, collectionPayloads),
+    );
   }
   follow.delay = RETRY.first;
   if (follows.has(follow)) follow.onState(true);
@@ -193,16 +500,16 @@ function consume(follow: Follow, batch: any) {
 }
 
 function receive(raw: string) {
-  let value: any;
+  let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
     return;
   }
-  const follow =
-    typeof value?.key === 'string' ? attachments.get(value.key) : undefined;
+  if (!record(value) || typeof value.key !== 'string') return;
+  const follow = attachments.get(value.key);
   if (!follow) return;
-  if (value.batch && typeof value.batch === 'object') {
+  if ('batch' in value) {
     consume(follow, value.batch);
   } else if (value.end || value.failure) {
     disconnected(follow);
@@ -219,19 +526,14 @@ function receive(raw: string) {
 }
 
 function subscribe(
-  kind: Follow['kind'],
-  sessionId: string | undefined,
-  onBatch: (batch: any) => void,
+  subscription: Subscription,
   onState: (connected: boolean) => void,
   background = false,
 ): () => void {
   const follow: Follow = {
-    kind,
+    ...subscription,
     background,
-    sessionId,
-    onBatch,
     onState,
-    after: {},
     delay: RETRY.first,
   };
   follows.add(follow);
@@ -253,24 +555,18 @@ function subscribe(
 
 export function follow(
   sessionId: string,
-  onBatch: (batch: Batch) => void,
+  onBatch: (batch: SessionBatch) => void,
   onState: (connected: boolean) => void,
 ): () => void {
-  return subscribe('session', sessionId, onBatch, onState);
+  return subscribe({ kind: 'session', sessionId, onBatch, after: {} }, onState);
 }
 
 export function followSessions(
-  onEvents: (events: StreamEvent[]) => void,
+  onEvents: (events: CollectionEvent[]) => void,
   onState: (connected: boolean) => void,
   background = false,
 ): () => void {
-  return subscribe(
-    'list',
-    undefined,
-    (batch) => onEvents(batch.events),
-    onState,
-    background,
-  );
+  return subscribe({ kind: 'list', onEvents }, onState, background);
 }
 
 /**
@@ -338,8 +634,10 @@ function sseSubscribe(follow: Follow): () => void {
         acquired = await take(signal);
         if (!acquired || signal.aborted) continue;
         const query = new URLSearchParams(given);
-        for (const [key, value] of Object.entries(follow.after))
-          query.set(key, value);
+        if (follow.kind === 'session') {
+          for (const [key, value] of Object.entries(follow.after))
+            query.set(key, value);
+        }
         const response = await fetch(`/api${base}?${query}`, {
           headers: { accept: 'text/event-stream' },
           signal,

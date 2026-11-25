@@ -20,7 +20,6 @@ import {
   type Phase,
   type QueueCollection,
   type QueueItem,
-  type SideQuestion,
   type SkillLoad,
   type ShellCommand,
 } from './api';
@@ -33,7 +32,8 @@ import {
 } from './chat/attachments';
 import { Draft, draftOf } from './chat/drafts';
 import type { Usage } from './context';
-import { follow, type Batch } from './stream';
+import { follow, type SessionBatch } from './stream';
+import type { components } from './api.gen';
 import { formatGap, outcome, type Mood } from './moods';
 import { isNotWaiting, renewalDelay, waitingSend } from './queueEdit';
 
@@ -352,7 +352,9 @@ export const failedTool = perEntry((entry: HistoryEntry): boolean => {
   }
 });
 
-function progressOf(progress: any): Progress {
+function progressOf(
+  progress: components['schemas']['ToolProgress'] | null,
+): Progress {
   return {
     id: progress?.call_id ?? '',
     call: progress?.tool_call_id ?? '',
@@ -670,7 +672,7 @@ export class Transcript {
     collapse: () => boolean = () => false,
     /** The chat's side-question store, fed from resets and `side_question` events. */
     readonly sideQuestions?: {
-      applyReset(value: SideQuestion | null): void;
+      applyReset(value: unknown): void;
       applyEvent(value: unknown): void;
     },
   ) {
@@ -859,99 +861,102 @@ export class Transcript {
     }
   }
 
-  #apply(batch: Batch) {
-    for (const event of batch.events) {
-      const data = event.data ?? {};
-      switch (event.type) {
-        case 'reset': {
-          const snapshot = batch.snapshot ?? {};
-          this.phase = snapshot.status?.phase ?? null;
-          this.compaction = snapshot.status?.compaction ?? null;
-          // A usage object with no measurement and no spend is not usage. A
-          // spend alone still shows the cost of the session.
-          if (snapshot.usage)
-            this.usage =
-              snapshot.usage.observed_at || snapshot.usage.spent
-                ? snapshot.usage
-                : null;
-          this.#streamPosition = snapshot.history?.high_water ?? null;
-          this.live = (snapshot.active_output ?? []).flatMap((output: any) =>
-            output.kind === 'text' || output.kind === 'thinking'
-              ? [
-                  {
-                    id: output.message_id,
-                    after:
-                      this.#streamPosition ??
-                      this.entries.at(-1)?.position ??
-                      0,
-                    kind: output.kind,
-                    text: output.text ?? '…',
-                  },
-                ]
-              : [],
-          );
-          this.progress = (snapshot.current_progress ?? []).map(progressOf);
-          this.shellCommands = (snapshot.shell_commands ?? []).flatMap(
-            (command: unknown) => {
-              const checked = shellCommandOf(command);
-              return checked ? [checked] : [];
+  #applyReset(snapshot: Extract<SessionBatch, { kind: 'reset' }>['snapshot']) {
+    this.phase = snapshot.status?.phase ?? null;
+    this.compaction = snapshot.status?.compaction ?? null;
+    // A usage object with no measurement and no spend is not usage. A
+    // spend alone still shows the cost of the session.
+    if (snapshot.usage)
+      this.usage =
+        snapshot.usage.observed_at || snapshot.usage.spent
+          ? snapshot.usage
+          : null;
+    this.#streamPosition = snapshot.history?.high_water ?? null;
+    this.live = (snapshot.active_output ?? []).flatMap((output) =>
+      output.kind === 'text' || output.kind === 'thinking'
+        ? [
+            {
+              id: output.message_id,
+              after: this.#streamPosition ?? this.entries.at(-1)?.position ?? 0,
+              kind: output.kind,
+              text: output.text ?? '…',
             },
-          );
-          this.sideQuestions?.applyReset(snapshot.side_question ?? null);
-          void this.#refreshShells();
-          this.#commit(null);
-          void this.refreshQueue();
-          break;
-        }
+          ]
+        : [],
+    );
+    this.progress = (snapshot.current_progress ?? []).map(progressOf);
+    this.shellCommands = (snapshot.shell_commands ?? []).flatMap(
+      (command: unknown) => {
+        const checked = shellCommandOf(command);
+        return checked ? [checked] : [];
+      },
+    );
+    this.sideQuestions?.applyReset(snapshot.side_question ?? null);
+    void this.#refreshShells();
+    this.#commit(null);
+    void this.refreshQueue();
+  }
+
+  #apply(batch: SessionBatch) {
+    if (batch.kind === 'reset') this.#applyReset(batch.snapshot);
+    for (const event of batch.events) {
+      switch (event.type) {
         case 'invalidate':
-          if (data.kind === 'extension' && data.url?.endsWith('/queue'))
+          if (
+            event.data.kind === 'extension' &&
+            event.data.url?.endsWith('/queue')
+          )
             void this.refreshQueue();
           break;
         case 'status':
-          this.phase = data.phase ?? null;
-          this.compaction = data.compaction ?? null;
+          this.phase = event.data.phase ?? null;
+          this.compaction = event.data.compaction ?? null;
           if (this.phase === 'idle') this.#commit(null);
           break;
         case 'usage':
-          this.usage = data;
+          this.usage = event.data;
           break;
         case 'error':
-          if (data.run_id)
+          if (event.data.run_id)
             this.failures = {
               ...this.failures,
-              [data.run_id]: failureOf(data.message ?? ''),
+              [event.data.run_id]: failureOf(event.data.message ?? ''),
             };
           break;
         case 'text':
         case 'thinking': {
-          const at = this.live.findIndex((item) => item.id === data.message_id);
+          const at = this.live.findIndex(
+            (item) => item.id === event.data.message_id,
+          );
           if (at < 0)
             this.live = [
               ...this.live,
               {
-                id: data.message_id,
+                id: event.data.message_id,
                 kind: event.type,
-                text: data.text,
+                text: event.data.text,
                 after:
                   this.#streamPosition ?? this.entries.at(-1)?.position ?? 0,
               },
             ];
           else
             this.live = this.live.map((item, index) =>
-              index === at ? { ...item, text: item.text + data.text } : item,
+              index === at
+                ? { ...item, text: item.text + event.data.text }
+                : item,
             );
           break;
         }
         case 'shell_command': {
-          const shell = shellCommandOf(data.shell_command);
+          const shell = shellCommandOf(event.data.shell_command);
           if (shell) this.trackShell(shell);
           break;
         }
         case 'side_question':
-          this.sideQuestions?.applyEvent(data.side_question);
+          this.sideQuestions?.applyEvent(event.data.side_question);
           break;
         case 'tool_progress': {
-          const next = progressOf(data.progress);
+          const next = progressOf(event.data.progress);
           this.progress = [
             ...this.progress.filter((item) => item.id !== next.id),
             next,
@@ -960,31 +965,34 @@ export class Transcript {
         }
         case 'tool':
           this.progress = this.progress.filter(
-            (item) => item.id !== data.progress_call_id,
+            (item) => item.id !== event.data.progress_call_id,
           );
           this.#commit(null);
           break;
         case 'committed':
-          this.#streamPosition = data.high_water ?? null;
+          this.#streamPosition = event.data.high_water ?? null;
           this.#commit(
-            data.replaces_all_live ? 'all' : (data.replaces_live_ids ?? []),
+            event.data.replaces_all_live
+              ? 'all'
+              : (event.data.replaces_live_ids ?? []),
           );
           break;
         case 'message':
           this.#commit(null);
           break;
         case 'note':
-          this.#pushNote(data);
+          this.#pushNote(event.data);
           this.#commit(null);
           break;
       }
     }
   }
 
-  #pushNote(data: any) {
-    const id = typeof data?.entry_id === 'string' ? data.entry_id : '';
-    const origin = typeof data?.origin === 'string' ? data.origin : '';
-    const text = typeof data?.text === 'string' ? data.text : '';
+  #pushNote({
+    entry_id: id,
+    origin,
+    text,
+  }: components['schemas']['SessionNoteEvent']['data']) {
     if (origin === 'agent' || !text.trim()) return;
     if (id && (this.#ids.has(id) || this.#notes.some((note) => note.id === id)))
       return;

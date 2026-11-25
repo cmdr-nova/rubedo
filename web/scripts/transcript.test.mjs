@@ -543,7 +543,8 @@ test('reset refreshes an older pending history receipt whose ACK was missed offl
   transcript.attach();
   try {
     stream.emit({
-      events: [{ type: 'reset', data: {} }],
+      kind: 'reset',
+      events: [],
       snapshot: { shell_commands: [] },
     });
     await new Promise((resolve) => setImmediate(resolve));
@@ -574,7 +575,8 @@ test('initial hydration finishing after reset still refreshes a pending receipt'
   transcript.attach();
   try {
     stream.emit({
-      events: [{ type: 'reset', data: {} }],
+      kind: 'reset',
+      events: [],
       snapshot: { shell_commands: [] },
     });
     await loading;
@@ -598,7 +600,8 @@ test('reset restores delivery over older canonical metadata and legacy rows stay
   try {
     for (const delivery of ['pending', 'delivered']) {
       stream.emit({
-        events: [{ type: 'reset', data: {} }],
+        kind: 'reset',
+        events: [],
         snapshot: {
           shell_commands: [{ ...receipt.content[0].value, delivery }],
         },
