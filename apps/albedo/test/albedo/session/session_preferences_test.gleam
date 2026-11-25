@@ -20,13 +20,17 @@
 
 import albedo/composition/extensions
 import albedo/runtime
+import albedo/session/session_configuration as config
 import albedo/session/session_fixture
 import albedo/session/session_preferences
+import albedo/support/store_fixture
 import albedo_bytes/ids
 import albedo_env
 import albedo_file
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -87,6 +91,30 @@ fn remaining_capabilities() -> Dynamic {
 
 type Home {
   Home(host: runtime.Runtime, home: String, workspace: String)
+}
+
+pub fn legacy_choices_keep_selection_precedence_and_preference_order_test() -> Nil {
+  use home <- with_home
+  let ledger = runtime.ledger(home.host)
+  let assert Ok(Nil) =
+    store.writing(ledger, config.store_selection_in(
+      _,
+      first,
+      config.Choice("extensions", "duplicate", "z-key", True),
+    ))
+  let assert Ok(Nil) =
+    store.writing(ledger, albedo_sqlite.exec(
+      "INSERT INTO session_extensions(session,name,enabled) VALUES ('legacy-pinned-first','duplicate',0)",
+      on: _,
+    ))
+  let assert Ok(choices) = store.reading(ledger, config.choices_in(_, first))
+  assert choices
+    == [
+      config.Choice("extensions", "duplicate", "duplicate", False),
+      config.Choice("extensions", "duplicate", "z-key", True),
+    ]
+  let assert Ok(configuration) = store.reading(ledger, config.read_in(_, first))
+  assert dict.get(configuration.selection.extensions, "duplicate") == Ok(False)
 }
 
 pub fn legacy_preferences_import_once_and_keep_global_fields_test() -> Nil {
@@ -210,7 +238,7 @@ fn json_value(text: String) -> Dynamic {
 
 fn rows(home: Home) -> List(Row) {
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       runtime.ledger(home.host),
       "SELECT id,pinned,coalesce(pin_order,-1),archived,opens,config_revision FROM sessions ORDER BY id",
       [],
@@ -229,7 +257,7 @@ fn rows(home: Home) -> List(Row) {
 
 fn choices(home: Home) -> List(#(String, String, String, Int)) {
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       runtime.ledger(home.host),
       "SELECT session,kind,preference_key,enabled FROM session_selection ORDER BY session,kind,preference_key",
       [],
@@ -246,7 +274,7 @@ fn choices(home: Home) -> List(#(String, String, String, Int)) {
 
 fn marker(home: Home) -> List(Int) {
   let assert Ok(exists) =
-    store.read(
+    store_fixture.read(
       runtime.ledger(home.host),
       "SELECT name FROM sqlite_master WHERE type='table' AND name='session_preferences_import'",
       [],
@@ -256,7 +284,7 @@ fn marker(home: Home) -> List(Int) {
     [] -> []
     _ -> {
       let assert Ok(versions) =
-        store.read(
+        store_fixture.read(
           runtime.ledger(home.host),
           "SELECT version FROM session_preferences_import",
           [],
@@ -269,7 +297,9 @@ fn marker(home: Home) -> List(Int) {
 
 fn exec(home: Home, sql: String) -> Nil {
   let assert Ok(Nil) =
-    store.query(runtime.ledger(home.host), fn(db) { store.exec(db, sql) })
+    store.query(runtime.ledger(home.host), fn(db) {
+      albedo_sqlite.exec(sql, on: db)
+    })
   Nil
 }
 

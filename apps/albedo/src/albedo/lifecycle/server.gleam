@@ -1,6 +1,7 @@
 import albedo/accounts/quota
 import albedo/acp/acp_attachments
 import albedo/composition/extensions
+import albedo/generated/sql/lifecycle/server_sql
 import albedo/http/api_digest
 import albedo/http/http_acp
 import albedo/http/http_active_output
@@ -1122,7 +1123,7 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
   case
     // The transaction is never committed: holding it open keeps the exclusive
     // lock, and a refused BEGIN leaves no lock behind on its connection.
-    sqlight.exec("BEGIN EXCLUSIVE;", connection)
+    server_sql.claim_home(db: connection)
   {
     Ok(_) -> Ok(lifecycle.hold(connection))
     Error(error) -> {

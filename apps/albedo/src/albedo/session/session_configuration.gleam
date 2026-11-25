@@ -1,7 +1,9 @@
 //// Durable editable session state. Callers validate runtime policy before
 //// committing a candidate on the shared store connection.
 
+import albedo/generated/sql/session/session_configuration_sql
 import albedo_bytes/scalars
+import albedo_sqlite
 import gleam/bit_array
 
 import albedo/refusal.{type Refusal}
@@ -11,7 +13,6 @@ import albedo/usage/usage
 import albedo_model as types
 import albedo_sdk/store
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -188,16 +189,28 @@ pub fn choices_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(Choice), String) {
-  store.rows(
-    db,
-    "SELECT kind,candidate,preference_key,enabled FROM session_selection WHERE session=? UNION ALL SELECT 'extensions',name,name,enabled FROM session_extensions WHERE session=?",
-    [sqlight.text(session), sqlight.text(session)],
-    {
-      use kind <- decode.field(0, decode.string)
-      use candidate <- decode.field(1, decode.string)
-      use key <- decode.field(2, decode.string)
-      use enabled <- decode.field(3, sqlight.decode_bool())
-      decode.success(Choice(kind, candidate, key, enabled))
+  session_configuration_sql.choices_in(db:, session:)
+  |> result.map(
+    list.map(_, fn(row) {
+      Choice(row.kind, row.candidate, row.preference_key, row.enabled != 0)
+    }),
+  )
+}
+
+pub fn store_selection_in(
+  db: sqlight.Connection,
+  session: String,
+  choice: Choice,
+) -> Result(Nil, String) {
+  session_configuration_sql.insert_selection_choice(
+    db: db,
+    session: session,
+    kind: choice.kind,
+    candidate: choice.candidate,
+    preference_key: choice.preference_key,
+    enabled: case choice.enabled {
+      True -> 1
+      False -> 0
     },
   )
 }
@@ -220,14 +233,11 @@ pub fn commit_in(
       False -> Error(refusal.ConfigurationChanged)
       True -> {
         use _ <- result.try({
-          store.run(
-            db,
-            "UPDATE transcript SET provider=? WHERE session=? AND provider IS NULL AND ?<>''",
-            [
-              sqlight.text(current.provider_profile),
-              sqlight.text(candidate.id),
-              sqlight.text(current.provider_profile),
-            ],
+          session_configuration_sql.commit_in(
+            db: db,
+            param: current.provider_profile,
+            session: candidate.id,
+            param_2: current.provider_profile,
           )
           |> refusal.storage
         })
@@ -237,47 +247,36 @@ pub fn commit_in(
           True, True -> Ok(current.preferences.pin_order)
           True, False ->
             {
-              store.one(
-                db,
-                "SELECT COALESCE(MAX(pin_order),-1)+1 FROM sessions",
-                [],
-                decode.field(0, decode.int, decode.success),
-                "pin order unavailable",
-              )
+              session_configuration_sql.next_pin_order(db: db)
+              |> albedo_sqlite.first(missing: "pin order unavailable")
               |> refusal.storage
             }
             |> result.map(Some)
         })
         use _ <- result.try({
-          store.run(
-            db,
-            "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,fast=?,cyber_access=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1 WHERE id=?",
-            [
-              nullable_text(candidate.name),
-              sqlight.text(candidate.provider_profile),
-              sqlight.text(candidate.model),
-              sqlight.text(types.protocol_name(edit.protocol)),
-              nullable_text(candidate.effort),
-              sqlight.int(case candidate.fast {
-                True -> 1
-                False -> 0
-              }),
-              nullable_text(candidate.cyber_access),
-              sqlight.nullable(sqlight.int, candidate.context_window),
-              sqlight.int(case pinned {
-                True -> 1
-                False -> 0
-              }),
-              case pin_order {
-                Some(order) -> sqlight.int(order)
-                None -> sqlight.null()
-              },
-              sqlight.int(case candidate.preferences.archived {
-                True -> 1
-                False -> 0
-              }),
-              sqlight.text(candidate.id),
-            ],
+          session_configuration_sql.save_configuration(
+            db: db,
+            name: candidate.name,
+            provider: Some(candidate.provider_profile),
+            model: candidate.model,
+            protocol: types.protocol_name(edit.protocol),
+            effort: candidate.effort,
+            fast: case candidate.fast {
+              True -> 1
+              False -> 0
+            },
+            cyber_access: candidate.cyber_access,
+            context_window: candidate.context_window,
+            pinned: case pinned {
+              True -> 1
+              False -> 0
+            },
+            pin_order: pin_order,
+            archived: case candidate.preferences.archived {
+              True -> 1
+              False -> 0
+            },
+            session: candidate.id,
           )
           |> refusal.storage
         })
@@ -289,52 +288,36 @@ pub fn commit_in(
           edit.pin_before,
         ))
         use _ <- result.try({
-          store.run(db, "DELETE FROM session_selection WHERE session=?", [
-            sqlight.text(candidate.id),
-          ])
+          session_configuration_sql.clear_selection_choices(
+            db: db,
+            session: candidate.id,
+          )
           |> refusal.storage
         })
         use _ <- result.try({
-          store.run(db, "DELETE FROM session_extensions WHERE session=?", [
-            sqlight.text(candidate.id),
-          ])
+          session_configuration_sql.clear_extension_choices(
+            db: db,
+            session: candidate.id,
+          )
           |> refusal.storage
         })
         use _ <- result.try(
           list.try_each(edit.choices, fn(choice) {
-            let enabled =
-              sqlight.int(case choice.enabled {
-                True -> 1
-                False -> 0
-              })
-            case choice.kind {
-              "extensions" -> {
-                store.run(
-                  db,
-                  "INSERT INTO session_extensions(session,name,enabled) VALUES(?,?,?)",
-                  [
-                    sqlight.text(candidate.id),
-                    sqlight.text(choice.candidate),
-                    enabled,
-                  ],
-                )
-                |> refusal.storage
-              }
-              _ -> {
-                store.run(
-                  db,
-                  "INSERT INTO session_selection(session,kind,candidate,preference_key,enabled) VALUES(?,?,?,?,?)",
-                  [
-                    sqlight.text(candidate.id),
-                    sqlight.text(choice.kind),
-                    sqlight.text(choice.candidate),
-                    sqlight.text(choice.preference_key),
-                    enabled,
-                  ],
-                )
-                |> refusal.storage
-              }
+            let enabled = case choice.enabled {
+              True -> 1
+              False -> 0
             }
+            case choice.kind {
+              "extensions" ->
+                session_configuration_sql.insert_extension_choice(
+                  db: db,
+                  session: candidate.id,
+                  name: choice.candidate,
+                  enabled: enabled,
+                )
+              _ -> store_selection_in(db, candidate.id, choice)
+            }
+            |> refusal.storage
           }),
         )
         { read_in(db, candidate.id) |> refusal.storage }
@@ -361,15 +344,13 @@ fn move_pin(
     Some(_), False -> Error(refusal.PinMoveUnpinned)
     Some(target), True -> {
       use pins <- result.try({
-        store.rows(
-          db,
-          "SELECT id,COALESCE(pin_order,-1) FROM sessions WHERE pinned=1 ORDER BY pin_order,id",
-          [],
-          {
-            use pin <- decode.field(0, decode.string)
-            use order <- decode.field(1, decode.int)
-            decode.success(#(pin, order))
-          },
+        session_configuration_sql.move_pin(db: db)
+        |> result.map(
+          list.map(_, fn(row) {
+            let pin = row.pin
+            let order = row.row_order
+            #(pin, order)
+          }),
         )
         |> refusal.storage
       })
@@ -390,10 +371,11 @@ fn move_pin(
       use _ <- result.try(
         list.try_each(changed, fn(entry) {
           {
-            store.run(db, "UPDATE sessions SET pin_order=? WHERE id=?", [
-              sqlight.int(entry.1),
-              sqlight.text(entry.0),
-            ])
+            session_configuration_sql.set_pin_order(
+              db: db,
+              pin_order: Some(entry.1),
+              id: entry.0,
+            )
             |> refusal.storage
           }
         }),
@@ -473,61 +455,60 @@ fn shift_down(
   }
 }
 
-fn nullable_text(value: Option(String)) -> sqlight.Value {
-  case value {
-    Some(text) -> sqlight.text(text)
-    None -> sqlight.null()
-  }
-}
-
 pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.add_columns(db, "sessions", [
-      #("pinned", "INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))"),
-      #("pin_order", "INTEGER"),
-      #("archived", "INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))"),
-      #("opens", "INTEGER NOT NULL DEFAULT 0 CHECK(opens >= 0)"),
-      #(
-        "cyber_access",
-        "TEXT CHECK(cyber_access IS NULL OR cyber_access = 'daybreak_blue')",
-      ),
-    ]),
-  )
-  store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS session_visits(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,opens INTEGER NOT NULL,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_visits_expiry ON session_visits(created_at); CREATE TABLE IF NOT EXISTS session_selection(session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,kind TEXT NOT NULL,candidate TEXT NOT NULL,preference_key TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),PRIMARY KEY(session,kind,candidate)); CREATE UNIQUE INDEX IF NOT EXISTS session_selection_preference ON session_selection(session,kind,preference_key);",
-  )
+  use _ <- result.try(session_configuration_sql.upgrade_sessions(db:))
+  session_configuration_sql.create_configuration_tables(db: db)
 }
 
-pub fn selection_in(
+fn selection_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Selection, String) {
-  use rows <- result.try(
-    store.rows(
-      db,
-      "SELECT kind,candidate,enabled FROM session_selection WHERE session=? UNION ALL SELECT 'extensions',name,enabled FROM session_extensions WHERE session=?",
-      [sqlight.text(id), sqlight.text(id)],
-      {
-        use kind <- decode.field(0, decode.string)
-        use name <- decode.field(1, decode.string)
-        use enabled <- decode.field(2, sqlight.decode_bool())
-        decode.success(#(kind, name, enabled))
+  use rows <- result.try(session_configuration_sql.selection_in(
+    db:,
+    session: id,
+  ))
+  // UNION ALL emits the legacy rows last, so they still win on a shared key.
+  Ok(
+    list.fold(
+      rows,
+      Selection(dict.new(), dict.new(), dict.new(), dict.new()),
+      fn(selection, row) {
+        let enabled = row.enabled != 0
+        case row.kind {
+          "extensions" ->
+            Selection(
+              ..selection,
+              extensions: dict.insert(
+                selection.extensions,
+                row.candidate,
+                enabled,
+              ),
+            )
+          "skills" ->
+            Selection(
+              ..selection,
+              skills: dict.insert(selection.skills, row.candidate, enabled),
+            )
+          "instructions" ->
+            Selection(
+              ..selection,
+              instructions: dict.insert(
+                selection.instructions,
+                row.candidate,
+                enabled,
+              ),
+            )
+          "mcp" ->
+            Selection(
+              ..selection,
+              mcp: dict.insert(selection.mcp, row.candidate, enabled),
+            )
+          _ -> selection
+        }
       },
     ),
   )
-  let choices = fn(kind) {
-    rows
-    |> list.filter(fn(row) { row.0 == kind })
-    |> list.map(fn(row) { #(row.1, row.2) })
-    |> dict.from_list
-  }
-  Ok(Selection(
-    choices("extensions"),
-    choices("skills"),
-    choices("instructions"),
-    choices("mcp"),
-  ))
 }
 
 pub fn read_in(
@@ -536,26 +517,24 @@ pub fn read_in(
 ) -> Result(Configuration, String) {
   use family <- result.try(family.capture_in(db, id))
   use selection <- result.try(selection_in(db, id))
-  store.one(
-    db,
-    "SELECT name,title,COALESCE(desired_workspace,cwd),COALESCE(provider,''),model,effort,config_revision,pinned,pin_order,archived,opens,context_window,fast,cyber_access FROM sessions WHERE id=?",
-    [sqlight.text(id)],
-    {
-      use name <- decode.field(0, decode.optional(decode.string))
-      use automatic_name <- decode.field(1, decode.string)
-      use workspace <- decode.field(2, decode.string)
-      use provider <- decode.field(3, decode.string)
-      use model <- decode.field(4, decode.string)
-      use effort <- decode.field(5, decode.optional(decode.string))
-      use revision <- decode.field(6, decode.int)
-      use pinned <- decode.field(7, sqlight.decode_bool())
-      use pin_order <- decode.field(8, decode.optional(decode.int))
-      use archived <- decode.field(9, sqlight.decode_bool())
-      use opens <- decode.field(10, decode.int)
-      use context_window <- decode.field(11, decode.optional(decode.int))
-      use fast <- decode.field(12, sqlight.decode_bool())
-      use cyber_access <- decode.field(13, decode.optional(decode.string))
-      decode.success(Configuration(
+  session_configuration_sql.read_in(db: db, id: id)
+  |> result.map(
+    list.map(_, fn(row) {
+      let name = row.name
+      let automatic_name = row.automatic_name
+      let workspace = row.workspace
+      let provider = row.provider
+      let model = row.model
+      let effort = row.effort
+      let revision = row.revision
+      let pinned = row.pinned != 0
+      let pin_order = row.pin_order
+      let archived = row.archived != 0
+      let opens = row.opens
+      let context_window = row.context_window
+      let fast = row.fast != 0
+      let cyber_access = row.cyber_access
+      Configuration(
         id,
         option.then(name, clean_name),
         clean_name(automatic_name) |> option.unwrap(""),
@@ -570,10 +549,10 @@ pub fn read_in(
         family,
         Preferences(pinned, pin_order, archived, opens),
         selection,
-      ))
-    },
-    "session not found",
+      )
+    }),
   )
+  |> albedo_sqlite.first(missing: "session not found")
 }
 
 /// Records the window a new session compacts against.
@@ -585,10 +564,11 @@ pub fn save_context_window_in(
   case window {
     None -> Ok(Nil)
     Some(tokens) ->
-      store.run(db, "UPDATE sessions SET context_window=? WHERE id=?", [
-        sqlight.int(tokens),
-        sqlight.text(id),
-      ])
+      session_configuration_sql.save_context_window_in(
+        db: db,
+        context_window: Some(tokens),
+        id: id,
+      )
   }
 }
 
@@ -597,12 +577,9 @@ pub fn context_window(
   ledger: store.Store,
   id: String,
 ) -> Result(Option(Int), String) {
-  store.read(
-    ledger,
-    "SELECT context_window FROM sessions WHERE id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.optional(decode.int), decode.success),
-  )
+  store.reading(ledger, fn(connection) {
+    session_configuration_sql.context_window(db: connection, id: id)
+  })
   |> result.map(fn(rows) {
     list.first(rows) |> option.from_result |> option.flatten
   })
@@ -619,15 +596,13 @@ pub fn visit(
   store.query(ledger, fn(db) {
     store.transaction_with(db, refusal.Unavailable, fn() {
       use known <- result.try({
-        store.rows(
-          db,
-          "SELECT session_id,opens FROM session_visits WHERE id=?",
-          [sqlight.text(visit_id)],
-          {
-            use session <- decode.field(0, decode.string)
-            use opens <- decode.field(1, decode.int)
-            decode.success(Visit(visit_id, session, opens))
-          },
+        session_configuration_sql.visit(db: db, id: visit_id)
+        |> result.map(
+          list.map(_, fn(row) {
+            let session = row.session_id
+            let opens = row.opens
+            Visit(visit_id, session, opens)
+          }),
         )
         |> refusal.storage
       })
@@ -641,11 +616,9 @@ pub fn visit(
           let now = usage.now()
           use _ <- result.try(operations.validate_id(visit_id, now))
           use counts <- result.try({
-            store.rows(
-              db,
-              "UPDATE sessions SET opens=opens+1 WHERE id=? RETURNING opens",
-              [sqlight.text(session_id)],
-              decode.field(0, decode.int, decode.success),
+            session_configuration_sql.increment_open_count(
+              db: db,
+              id: session_id,
             )
             |> refusal.storage
           })
@@ -655,23 +628,19 @@ pub fn visit(
             [] -> Error(refusal.SessionNotFound)
           })
           use _ <- result.try({
-            store.run(
-              db,
-              "INSERT INTO session_visits(id,session_id,opens,created_at) VALUES(?,?,?,?)",
-              [
-                sqlight.text(visit_id),
-                sqlight.text(session_id),
-                sqlight.int(count),
-                sqlight.int(now),
-              ],
+            session_configuration_sql.record_visit_receipt(
+              db: db,
+              id: Some(visit_id),
+              session_id: session_id,
+              opens: count,
+              created_at: now,
             )
             |> refusal.storage
           })
           use _ <- result.try({
-            store.run(
-              db,
-              "DELETE FROM session_visits WHERE id IN (SELECT id FROM session_visits WHERE created_at<? ORDER BY created_at LIMIT 128)",
-              [sqlight.int(now - operations.retention_ms)],
+            session_configuration_sql.prune_visit_receipts(
+              db: db,
+              created_at: now - operations.retention_ms,
             )
             |> refusal.storage
           })

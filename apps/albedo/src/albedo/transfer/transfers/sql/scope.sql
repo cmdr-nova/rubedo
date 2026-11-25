@@ -1,0 +1,1 @@
+WITH RECURSIVE d(id) AS (SELECT id FROM sessions WHERE id=?1 UNION SELECT f.session FROM session_family f JOIN d ON f.parent=d.id JOIN sessions s ON s.id=f.session WHERE s.cwd=(SELECT cwd FROM sessions WHERE id=?1)) SELECT s.id AS id!, s.cwd AS cwd!, s.stage AS stage! FROM d JOIN sessions s ON s.id=d.id ORDER BY s.id=?1 DESC,s.id

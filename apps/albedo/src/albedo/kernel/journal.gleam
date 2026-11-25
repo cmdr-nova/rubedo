@@ -1,17 +1,17 @@
 //// Cell source and terminal results survive kernel loss. Never replay automatically.
 
+import albedo/generated/sql/kernel/journal_sql
 import albedo/kernel as python
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_status
-import albedo/kernel/cell_title
 import albedo_bytes/ids
 import albedo_model as types
 import albedo_sdk/images
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -33,19 +33,9 @@ pub type Cell {
 /// started is committed before evaluation. An unfinished started cell has unknown effects.
 pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
   storage.query(ledger, fn(db) {
-    use _ <- result.try(store.exec(
-      db,
-      "CREATE TABLE IF NOT EXISTS cells (
-      id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('saved','finished')),
-      started INTEGER NOT NULL DEFAULT 0 CHECK(started IN (0,1)),
-      parent TEXT REFERENCES cells(id),
-      payload BLOB,
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-      CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))
-    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE INDEX IF NOT EXISTS cells_parent ON cells(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
-    ))
-    store.add_columns(db, "cells", [#("start_call", "TEXT")])
+    use _ <- result.try(journal_sql.create_journal_tables(db: db))
+    journal_sql.add_cells_start_call(db: db)
+    |> result.replace(Nil)
   })
 }
 
@@ -76,12 +66,9 @@ pub fn name_call(
 /// Whether a cell with this id already exists in storage.
 fn exists(ledger: storage.Storage, id: String) -> Bool {
   case
-    storage.read(
-      ledger,
-      "SELECT 1 FROM cells WHERE id=?",
-      [sqlight.text(id)],
-      decode.field(0, decode.int, decode.success),
-    )
+    storage.reading(ledger, fn(connection) {
+      journal_sql.exists(db: connection, id: id)
+    })
   {
     Ok([_]) -> True
     _ -> False
@@ -95,31 +82,13 @@ fn begin_named(
   code: String,
 ) -> Result(String, String) {
   use _ <- result.try(within_limit(code))
-  storage.write(
-    ledger,
-    "INSERT INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
-    [sqlight.text(id), sqlight.text(session), sqlight.text(code)],
-  )
+  storage.writing(ledger, journal_sql.begin_named(
+    db: _,
+    id: Some(id),
+    session: session,
+    source: code,
+  ))
   |> result.map(fn(_) { id })
-}
-
-/// One update that must claim exactly one still-saved cell; `lost` names
-/// what the claim found instead.
-fn claim(
-  ledger: storage.Storage,
-  update: String,
-  values: List(sqlight.Value),
-  lost: String,
-) -> Result(Nil, String) {
-  use rows <- result.try(
-    storage.query(ledger, fn(db) {
-      store.rows(db, update, values, decode.dynamic)
-    }),
-  )
-  case rows {
-    [_] -> Ok(Nil)
-    _ -> Error(lost)
-  }
 }
 
 pub fn finish(
@@ -146,11 +115,10 @@ fn finish_in(
       })
     Error(_) -> Ok(outcome)
   })
-  use rows <- result.try(store.rows(
-    db,
-    "UPDATE cells SET status='finished',payload=? WHERE id=? AND status='saved' RETURNING id",
-    [sqlight.blob(cell_codec.pack(saved)), sqlight.text(id)],
-    decode.dynamic,
+  use rows <- result.try(journal_sql.finish_in(
+    db: db,
+    payload: Some(cell_codec.pack(saved)),
+    id: id,
   ))
   case rows {
     [_] -> Ok(Nil)
@@ -183,10 +151,11 @@ pub fn settle(
     store.transaction(db, fn() {
       use _ <- result.try(case unsaved {
         Some(#(session, source)) ->
-          store.run(
-            db,
-            "INSERT OR IGNORE INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
-            [sqlight.text(id), sqlight.text(session), sqlight.text(source)],
+          journal_sql.settle(
+            db: db,
+            id: Some(id),
+            session: session,
+            source: source,
           )
         None -> Ok(Nil)
       })
@@ -199,69 +168,45 @@ pub fn settle(
   })
 }
 
-/// Image references a session's cells hold; collect before deleting their rows.
-/// Only core calls this: it reads through a raw connection, which no
-/// capability check covers, so the `albedo_extension_raw_store` lint
-/// refuses it in extension code.
-pub fn session_hashes(
-  db: sqlight.Connection,
-  session: String,
-) -> Result(List(String), String) {
-  store.rows(
-    db,
-    "SELECT payload FROM cells WHERE session=? AND payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
-    [sqlight.text(session)],
-    decode.field(0, decode.bit_array, decode.success),
-  )
-  |> result.map(fn(rows) {
-    list.flat_map(rows, cell_codec.hashes) |> list.unique
-  })
-}
-
 /// Finds the newest cell for a tool call: exact base id, or the newest
 /// suffixed cell when a provider reuses tool call ids across turns.
 pub fn find_call(
   ledger: storage.Storage,
   base_id: String,
 ) -> Result(Cell, String) {
-  use rows <- result.try(storage.read(
-    ledger,
-    // A range, not LIKE, so the primary key finds the suffixed cells.
-    "SELECT id FROM cells WHERE id=? OR (id>=? AND id<?) ORDER BY rowid DESC LIMIT 1",
-    [
-      sqlight.text(base_id),
-      sqlight.text(base_id <> "-"),
-      sqlight.text(base_id <> "."),
-    ],
-    decode.field(0, decode.string, decode.success),
-  ))
-  use id <- result.try(
-    list.first(rows) |> result.replace_error("cell not found"),
+  use row <- result.try(
+    storage.reading(ledger, fn(db) {
+      // A range lets the primary key find the suffixed cells.
+      journal_sql.newest_call_cell(
+        db:,
+        base: base_id,
+        lower: base_id <> "-",
+        upper: base_id <> ".",
+      )
+    })
+    |> albedo_sqlite.first(missing: "cell not found"),
   )
-  get(ledger, id)
+  cell_from_row(ledger, row)
 }
 
 /// The cell `id`. Its session's journal is that session's history, so a
 /// handle bound to another session needs the capability
 /// (`capability.session_functions`).
 pub fn get(ledger: storage.Storage, id: String) -> Result(Cell, String) {
-  let decoder = {
-    use session <- decode.field(0, decode.string)
-    use source <- decode.field(1, decode.string)
-    use payload <- decode.field(2, decode.optional(decode.bit_array))
-    use started <- decode.field(3, sqlight.decode_bool())
-    use parent <- decode.field(4, decode.optional(decode.string))
-    decode.success(#(session, source, payload, started, parent))
-  }
-  use rows <- result.try(storage.read(
-    ledger,
-    "SELECT session,source,payload,started,parent FROM cells WHERE id=?",
-    [sqlight.text(id)],
-    decoder,
-  ))
-  use #(session, source, payload, started, parent) <- result.try(
-    list.first(rows) |> result.replace_error("cell not found"),
+  use row <- result.try(
+    storage.reading(ledger, journal_sql.get(db: _, id:))
+    |> albedo_sqlite.first(missing: "cell not found"),
   )
+  cell_from_row(ledger, row)
+}
+
+fn cell_from_row(
+  ledger: storage.Storage,
+  row: journal_sql.CellRow,
+) -> Result(Cell, String) {
+  let journal_sql.CellRow(id:, session:, source:, payload:, started:, parent:) =
+    row
+  let started = started != 0
   use _ <- result.try(permitted(ledger, "get", session))
   case payload {
     None -> Ok(Cell(id, session, source, started, parent, None))
@@ -281,17 +226,10 @@ pub fn unfinished(
   session: String,
 ) -> Result(List(#(String, String)), String) {
   use _ <- result.try(permitted(ledger, "unfinished", session))
-  let decoder = {
-    use id <- decode.field(0, decode.string)
-    use source <- decode.field(1, decode.string)
-    decode.success(#(id, source))
-  }
-  storage.read(
-    ledger,
-    "SELECT id,source FROM cells WHERE session=? AND status='saved' AND started=1 ORDER BY rowid DESC",
-    [sqlight.text(session)],
-    decoder,
-  )
+  storage.reading(ledger, fn(db) {
+    journal_sql.unfinished(db:, session:)
+    |> result.map(list.map(_, fn(row) { #(row.id, row.source) }))
+  })
 }
 
 /// This session's cells, newest first, at most `limit` of them.
@@ -301,18 +239,10 @@ pub fn recent(
   limit: Int,
 ) -> Result(List(Cell), String) {
   use _ <- result.try(permitted(ledger, "recent", session))
-  use ids <- result.try(storage.read(
-    ledger,
-    "SELECT id FROM cells WHERE session=? ORDER BY rowid DESC LIMIT ?",
-    [sqlight.text(session), sqlight.int(limit)],
-    decode.field(0, decode.string, decode.success),
-  ))
-  list.try_map(ids, get(ledger, _))
-}
-
-/// The cell's title comment or first nonempty code line, cut to 120 graphemes.
-pub fn first_line(source: String) -> String {
-  cell_title.first_line(source)
+  use rows <- result.try(
+    storage.reading(ledger, journal_sql.recent(db: _, session:, limit:)),
+  )
+  list.try_map(rows, cell_from_row(ledger, _))
 }
 
 /// Marks a saved cell started for the kernel's host call `call`. The same
@@ -324,12 +254,13 @@ pub fn mark_started(
   id: String,
   call: Option(String),
 ) -> Result(Nil, String) {
-  claim(
-    ledger,
-    "UPDATE cells SET started=1,start_call=?2 WHERE id=?1 AND status='saved' AND (started=0 OR (?2 IS NOT NULL AND start_call=?2)) RETURNING id",
-    [sqlight.text(id), sqlight.nullable(sqlight.text, call)],
-    "cell already started or unavailable",
+  use rows <- result.try(
+    storage.query(ledger, journal_sql.mark_started(db: _, id:, call:)),
   )
+  case rows {
+    [_] -> Ok(Nil)
+    _ -> Error("cell already started or unavailable")
+  }
 }
 
 /// Cell source never exceeds 1 MiB, saved or rewritten.
@@ -412,16 +343,13 @@ pub fn prepare(
   use source <- result.try(rewritten(original, replacements))
   let new_id = ids.random_hex(16)
   use _ <- result.try(
-    storage.write(
-      ledger,
-      "INSERT INTO cells(id,session,source,status,parent) VALUES(?,?,?,'saved',?)",
-      [
-        sqlight.text(new_id),
-        sqlight.text(original.session),
-        sqlight.text(source),
-        sqlight.text(id),
-      ],
-    ),
+    storage.writing(ledger, journal_sql.prepare(
+      db: _,
+      id: Some(new_id),
+      session: original.session,
+      source: source,
+      parent: Some(id),
+    )),
   )
   Ok(Cell(new_id, original.session, source, False, Some(id), None))
 }
@@ -431,10 +359,11 @@ fn save_trace_in(
   id: String,
   value: Dynamic,
 ) -> Result(Nil, String) {
-  store.run(db, "INSERT OR REPLACE INTO cell_traces(id,payload) VALUES(?,?)", [
-    sqlight.text(id),
-    sqlight.blob(cell_codec.pack_trace(value)),
-  ])
+  journal_sql.save_trace_in(
+    db: db,
+    id: Some(id),
+    payload: cell_codec.pack_trace(value),
+  )
 }
 
 pub fn trace(ledger: storage.Storage, id: String) -> Option(Json) {
@@ -444,16 +373,16 @@ pub fn trace(ledger: storage.Storage, id: String) -> Option(Json) {
 /// The trace saved for cell `id`, as the kernel sent it. `None` as well
 /// when the handle may not read the cell's session.
 pub fn saved_trace(ledger: storage.Storage, id: String) -> Option(Dynamic) {
-  storage.read(
-    ledger,
-    "SELECT t.payload,c.session FROM cell_traces t JOIN cells c ON c.id=t.id WHERE t.id=?",
-    [sqlight.text(id)],
-    {
-      use payload <- decode.field(0, decode.bit_array)
-      use session <- decode.field(1, decode.string)
-      decode.success(#(payload, session))
-    },
-  )
+  storage.reading(ledger, fn(connection) {
+    journal_sql.saved_trace(db: connection, id: id)
+    |> result.map(
+      list.map(_, fn(row) {
+        let payload = row.payload
+        let session = row.session
+        #(payload, session)
+      }),
+    )
+  })
   |> result.replace_error(Nil)
   |> result.try(list.first)
   |> result.try(fn(row) {
@@ -477,33 +406,17 @@ pub fn traces_in(
   case ids {
     [] -> Ok([])
     _ -> {
-      use tables <- result.try(store.rows(
-        db,
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='cell_traces'",
-        [],
-        decode.field(0, decode.string, decode.success),
-      ))
+      use tables <- result.try(journal_sql.traces_in(db: db))
       case tables {
         [] -> Ok([])
         _ -> {
-          let placeholders = list.map(ids, fn(_) { "?" }) |> string.join(",")
-          use rows <- result.try(
-            store.rows(
-              db,
-              "SELECT id,payload FROM cell_traces WHERE id IN ("
-                <> placeholders
-                <> ")",
-              list.map(ids, sqlight.text),
-              {
-                use id <- decode.field(0, decode.string)
-                use payload <- decode.field(1, decode.bit_array)
-                decode.success(#(id, payload))
-              },
-            ),
-          )
+          use rows <- result.try(journal_sql.selected_traces(
+            db:,
+            ids: json.to_string(json.array(ids, json.string)),
+          ))
           list.try_map(rows, fn(row) {
-            cell_codec.unpack_trace(row.1)
-            |> result.map(fn(value) { #(row.0, types.encode_value(value)) })
+            cell_codec.unpack_trace(row.payload)
+            |> result.map(fn(value) { #(row.id, types.encode_value(value)) })
             |> result.replace_error("invalid saved cell trace")
           })
         }

@@ -5,6 +5,7 @@ import albedo/composition/selection
 import albedo/storage/core_store
 import albedo/support/fresh_vm
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_env
 import albedo_ext_rolling/extension as rolling_extension
 import albedo_ext_snapcompact/extension as snapcompact
@@ -148,7 +149,7 @@ pub fn verify() -> Nil {
 
 // HTTP settings writes have a different owner and never construct SetGlobal.
 fn verify_global_choices() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   write("{\"enabled\":{\"other\":true},\"unrelated\":{\"keep\":true}}")
   selection.record(ledger, "unused", selection.SetGlobal("skills", True))
   |> should.equal(Ok(Nil))

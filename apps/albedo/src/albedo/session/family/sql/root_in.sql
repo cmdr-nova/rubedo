@@ -1,0 +1,1 @@
+WITH RECURSIVE lineage(id) AS (SELECT ? UNION SELECT f.parent FROM session_family f JOIN lineage l ON f.session=l.id) SELECT id AS id! FROM lineage WHERE NOT EXISTS (SELECT 1 FROM session_family f WHERE f.session=lineage.id) LIMIT 1

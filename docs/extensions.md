@@ -46,7 +46,7 @@ passes every lint rule without an exception. Its files are:
 | File                                                                                   | Owns                                                     |
 | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | [`extension.gleam`](../extensions/checklist/src/albedo_ext_checklist/extension.gleam)  | The declaration, the route, the command, and the hook    |
-| [`ledger.gleam`](../extensions/checklist/src/albedo_ext_checklist/ledger.gleam)        | The table, its schema, and every query                   |
+| [`ledger.gleam`](../extensions/checklist/src/albedo_ext_checklist/ledger.gleam)        | Checklist operations and row conversion                  |
 | [`transfer.gleam`](../extensions/checklist/src/albedo_ext_checklist/transfer.gleam)    | The transfer adapter                                     |
 | [`gleam.toml`](../extensions/checklist/gleam.toml)                                     | The package and the packages it imports                  |
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
@@ -70,6 +70,8 @@ to that one directory. Its constructor returns an
 [`extension.Extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam):
 
 ```gleam
+import albedo_ext_checklist/generated/sql/ledger_sql
+
 pub fn extension() -> extension.Extension {
   extension.Extension(
     name: "checklist",
@@ -84,15 +86,15 @@ pub fn extension() -> extension.Extension {
       extension.CommandPlugin([add_command()]),
       extension.HookPlugin(remind),
       extension.TransferPlugin(transfer.adapter()),
-      extension.CleanPlugin(ledger.forget),
+      extension.CleanPlugin(ledger_sql.delete_session),
     ],
-    initialise: extension.storage_initialise(ledger.initialise),
+    initialise: extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,
     uses: uses,
   )
 }
 
-pub const uses = [capability.Inbox]
+pub const uses = [capability.Inbox, capability.SessionState]
 ```
 
 Keep the constructor free of I/O and of anything read from the environment. A
@@ -111,35 +113,43 @@ through a typed SDK operation that takes your storage handle. See
 The initializer is a `fn(extension.Setup) -> Result(Nil, String)`. It runs
 inside the installation transaction, before any startup callback, every time the
 daemon starts. Make it idempotent, with `CREATE TABLE IF NOT EXISTS` and
-`CREATE INDEX IF NOT EXISTS`. Use `extension.storage_initialise(initialise)` for
-an initializer that needs only the handle, and `extension.no_initialise` when
-there are no tables. An extension whose tables refer to the inbox's calls
-`setup.inbox.initialise(setup.storage)` first, and declares `Inbox`.
+`CREATE INDEX IF NOT EXISTS`. Pass a generated schema function to
+`extension.schema_initialise` when setup only installs the schema. Use
+`extension.no_initialise` when there are no tables. An extension whose tables
+refer to the inbox calls `setup.inbox.initialise(setup.storage)` first and
+declares `Inbox`.
 
 The checklist's
-[`ledger.initialise`](../extensions/checklist/src/albedo_ext_checklist/ledger.gleam)
+[schema SQL](../extensions/checklist/src/albedo_ext_checklist/ledger/sql/initialise_schema.sql)
 creates `checklist_items` and an index on `(session, done, id)`. Index every
 column a delete or a per-session read filters on. Session deletion runs the
 cleaner on the shared writer, where a full table scan holds up every other
 write. See
 [foreign-key indexes](../robot-docs/migrations.md#foreign-key-indexes).
 
-Run SQL through
+Run generated queries through
 [`sdk/storage`](../packages/albedo_sdk/src/albedo_sdk/storage.gleam), never
-`sdk/store`. Use `storage.read` for a read on a reader, `storage.query` for work
-on the writer, and `storage.transaction` inside a `query` for several statements
-that commit together. `transaction` takes a body whose error is a `String`.
-`storage.transaction_with(db, failed, body)` takes a body that fails with your
-own error type, and `failed` turns a failure to begin or commit into it. Any
-error of the body rolls the transaction back. `ledger.add` uses it to answer
-`Full` for a full checklist. In outline:
+`sdk/store`. Use `storage.reading` for a read on a reader, `storage.query` for
+work on the writer, and `storage.transaction` inside a `query` for several
+statements that commit together. `transaction` takes a body whose error is a
+`String`. `storage.transaction_with(db, failed, body)` takes a body that fails
+with your own error type, and `failed` turns a failure to begin or commit into
+it. Any error of the body rolls the transaction back. `ledger.add` uses it to
+answer `Full` for a full checklist. In outline:
 
 ```gleam
 storage.query(store, fn(db) {
   use <- storage.transaction_with(db, Storage)
-  use open <- result.try(count_open(db, session) |> result.map_error(Storage))
+  use open <- result.try(
+    ledger_sql.count_open_items(db:, session:)
+    |> albedo_sqlite.first(missing: "count answered no row")
+    |> result.map_error(Storage),
+  )
   use <- bool.guard(open >= max_open, Error(Full))
-  insert(db, session, text) |> result.map_error(Storage)
+  ledger_sql.insert_item(db:, session:, text:)
+  |> albedo_sqlite.first(missing: "insert answered no row")
+  |> result.map(item_from_row)
+  |> result.map_error(Storage)
 })
 ```
 
@@ -153,14 +163,14 @@ measured with
 The `albedo_text_scalars` lint refuses the grapheme functions of `gleam/string`,
 such as `length`, under `src/`.
 
-To add a column later, call `storage.add_columns(db, "table", [#(name, type)])`
-from the initializer, or add a `MigrationPlugin`. A transfer carries every
-column, and a daemon refuses a segment with a column its own table lacks, so a
-new column on a carried table also stops moves to older daemons. Bump the
-table's transfer version when the rows change meaning. A `MigrationPlugin` names
-itself and declares `migration.Additive` or `migration.Breaking`. An older
-daemon that lacks a breaking one refuses the home. See
-[migrations](../robot-docs/migrations.md#downgrades).
+To add a column later, use an owner-local generated `ALTER` in a
+`MigrationPlugin`, as the checklist does for `completion_order`. A transfer
+carries every column, and a daemon refuses a segment with a column its own table
+lacks, so a new column on a carried table also stops moves to older daemons.
+Bump the table's transfer version when the rows change meaning. A
+`MigrationPlugin` names itself and declares `migration.Additive` or
+`migration.Breaking`. An older daemon that lacks a breaking one refuses the
+home. See [migrations](../robot-docs/migrations.md#downgrades).
 
 ## Add a Python binding
 
@@ -305,7 +315,7 @@ and set the fields you need with a record update:
 transfer.Adapter(
   ..transfer.declare(
     "checklist",
-    [Table("checklist_items", 1, "session IN (SELECT id FROM transfer_scope)")],
+    [Table("checklist_items", 1, transfer.session_scope)],
     [],
   ),
   shifts: [Shift("checklist_items", "id", RowId("checklist_items"))],
@@ -315,10 +325,11 @@ transfer.Adapter(
 
 - A `Table`'s filter is a SQL condition over the table's rows. It may read the
   `transfer_scope(id)` view of the moving sessions, `transfer_workspace(path)`,
-  and `transfer_images(hash)`. The version is checked on import. A target
-  refuses a segment whose version it does not know. The target imports owners
-  and each owner's tables in the order they are declared, so list a table after
-  the tables its rows refer to.
+  and `transfer_images(hash)`. Use `transfer.session_scope` for rows selected by
+  their `session` column. Keep other filters in the owning extension's SQL. The
+  version is checked on import. A target refuses a segment whose version it does
+  not know. The target imports owners and each owner's tables in the order they
+  are declared, so list a table after the tables its rows refer to.
 - An `INTEGER PRIMARY KEY` collides with the target's own rows. Declare a
   `Shift` with `RowId(table)` for it, and for every column that holds one of
   those numbers, so the target renumbers them after its own. Without it, the
@@ -346,17 +357,11 @@ session moves. See
 
 A `CleanPlugin` deletes the extension's rows for a session inside the session
 delete's transaction. Every installed extension's cleaner runs, enabled for the
-session or not. The checklist's is:
+session or not.
 
-```gleam
-pub fn forget(db: sqlight.Connection, session: String) -> Result(Nil, String) {
-  storage.forget_session(db, ["checklist_items"], session)
-}
-```
-
-`storage.forget_session` deletes the rows whose `session` column names the
-session. Name the tables as string literals so the lint can check them. An error
-rolls back the deletion.
+The checklist registers `extension.CleanPlugin(ledger_sql.delete_session)` with
+its generated delete function. An error rolls back the session deletion.
+[Checklist cleanup SQL](../extensions/checklist/src/albedo_ext_checklist/ledger/sql/delete_session.sql)
 
 ## Register the extension
 

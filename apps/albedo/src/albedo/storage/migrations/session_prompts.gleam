@@ -2,19 +2,37 @@
 //// `session_prompts`, so the small updates every turn makes to a session row
 //// no longer rewrite the prompt blobs stored beside them.
 
+import albedo/generated/sql/storage/migrations/session_prompts/legacy_sql
+import albedo/generated/sql/storage/migrations/session_prompts_sql
 import albedo_sdk/store
+import albedo_sqlite/schema
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import sqlight
 
-const legacy = [
-  "known_instructions", "known_context", "known_tools", "pinned_instructions",
-  "pinned_context", "pinned_head",
-]
+type PageStatement =
+  fn(sqlight.Connection, String, String) -> Result(Nil, String)
+
+type LegacyColumn {
+  LegacyColumn(
+    name: String,
+    drop: fn(sqlight.Connection) -> Result(Nil, String),
+  )
+}
+
+fn legacy_columns() -> List(LegacyColumn) {
+  [
+    LegacyColumn("known_instructions", legacy_sql.drop_known_instructions),
+    LegacyColumn("known_context", legacy_sql.drop_known_context),
+    LegacyColumn("known_tools", legacy_sql.drop_known_tools),
+    LegacyColumn("pinned_instructions", legacy_sql.drop_pinned_instructions),
+    LegacyColumn("pinned_context", legacy_sql.drop_pinned_context),
+    LegacyColumn("pinned_head", legacy_sql.drop_pinned_head),
+  ]
+}
 
 /// Copies the legacy columns 16 sessions per transaction, clearing each copied
 /// row in the same commit, then drops the columns. An interrupted run starts
@@ -23,90 +41,66 @@ const legacy = [
 /// there.
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
   use present <- result.try(
-    store.query(ledger, fn(db) {
-      store.rows(
-        db,
-        "SELECT name FROM pragma_table_info('sessions')",
-        [],
-        decode.field(0, decode.string, decode.success),
-      )
-    }),
+    store.query(ledger, schema.column_names(db: _, table_name: "sessions")),
   )
-  let present = list.filter(legacy, list.contains(present, _))
-  use <- bool.guard(present == [], Ok(Nil))
-  use _ <- result.try(pages(ledger, statements(present), ""))
+  let legacy =
+    legacy_columns()
+    |> list.filter(fn(column) { list.contains(present, column.name) })
+  use <- bool.guard(legacy == [], Ok(Nil))
+  let names = list.map(legacy, fn(column) { column.name })
+  let assignments =
+    list.map(names, legacy_sql.clear_column(column: _)) |> string.join(", ")
+  let columns = string.join(names, ", ")
+  let clear_page = fn(db, after, through) {
+    legacy_sql.clear_page(db:, after:, through:, assignments:, columns:)
+  }
+  use _ <- result.try(pages(
+    ledger,
+    list.append(copies(present), [clear_page]),
+    "",
+  ))
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      list.try_each(present, fn(column) {
-        store.exec(db, "ALTER TABLE sessions DROP COLUMN " <> column)
-      })
+      list.try_each(legacy, fn(column) { column.drop(db) })
     })
   })
 }
 
-/// The copies for the column groups present, then the statement clearing them;
-/// each binds the page's exclusive lower and inclusive upper id.
-fn statements(present: List(String)) -> List(String) {
+/// Select the statements whose historical columns exist on this home.
+fn copies(present: List(String)) -> List(PageStatement) {
   let has = list.contains(present, _)
-  let range = " WHERE id>?1 AND id<=?2 AND "
   let known = case
     has("known_instructions") && has("known_context") && has("known_tools")
   {
-    True ->
-      Some(
-        "INSERT INTO session_prompts(session,kind,instructions,context,tools) SELECT id,'known',known_instructions,known_context,known_tools FROM sessions"
-        <> range
-        <> "known_instructions IS NOT NULL AND known_context IS NOT NULL AND known_tools IS NOT NULL ON CONFLICT(session,kind) DO UPDATE SET instructions=excluded.instructions,context=excluded.context,tools=excluded.tools",
-      )
+    True -> Some(legacy_sql.copy_known)
     False -> None
   }
-  let head = case has("pinned_head") {
-    True -> "COALESCE(pinned_head,0)"
-    False -> "0"
+  let pinned = case
+    has("pinned_instructions") && has("pinned_context"),
+    has("pinned_head")
+  {
+    True, True -> Some(legacy_sql.copy_pinned)
+    True, False -> Some(legacy_sql.copy_pinned_without_head)
+    False, _ -> None
   }
-  let pinned = case has("pinned_instructions") && has("pinned_context") {
-    True ->
-      Some(
-        "INSERT INTO session_prompts(session,kind,instructions,context,head) SELECT id,'pinned',pinned_instructions,pinned_context,"
-        <> head
-        <> " FROM sessions"
-        <> range
-        <> "pinned_instructions IS NOT NULL AND pinned_context IS NOT NULL ON CONFLICT(session,kind) DO UPDATE SET instructions=excluded.instructions,context=excluded.context,head=excluded.head",
-      )
-    False -> None
-  }
-  let set = list.map(present, fn(column) { column <> "=NULL" })
-  let held = list.map(present, fn(column) { column <> " IS NOT NULL" })
-  let clear =
-    "UPDATE sessions SET "
-    <> string.join(set, ",")
-    <> range
-    <> "("
-    <> string.join(held, " OR ")
-    <> ")"
-  option.values([known, pinned, Some(clear)])
+  option.values([known, pinned])
 }
 
 fn pages(
   ledger: store.Store,
-  statements: List(String),
+  statements: List(PageStatement),
   after: String,
 ) -> Result(Nil, String) {
   use page <- result.try(
     store.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use last <- result.try(store.one(
-          db,
-          "SELECT MAX(id) FROM (SELECT id FROM sessions WHERE id>? ORDER BY id LIMIT 16)",
-          [sqlight.text(after)],
-          decode.field(0, decode.optional(decode.string), decode.success),
-          "sessions unreadable",
-        ))
-        case last {
-          None -> Ok(None)
-          Some(last) -> {
-            let bounds = [sqlight.text(after), sqlight.text(last)]
-            list.try_each(statements, fn(sql) { store.run(db, sql, bounds) })
+        use ends <- result.try(session_prompts_sql.page_end(db:, after:))
+        case ends {
+          [] -> Ok(None)
+          [last, ..] -> {
+            list.try_each(statements, fn(statement) {
+              statement(db, after, last)
+            })
             |> result.replace(Some(last))
           }
         }

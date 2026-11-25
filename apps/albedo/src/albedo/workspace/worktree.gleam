@@ -9,6 +9,7 @@
 //// origins through `origins`. Session discovery stays here, with the
 //// `observation/bus` edge that says which sessions are running.
 
+import albedo/generated/sql/workspace/worktree_sql
 import albedo/observation/bus
 import albedo/workspace/local_run
 import albedo_bytes/digest
@@ -23,9 +24,9 @@ import albedo_sdk/worktree.{
   type Provider, type Repo, type VcsEntry, type Worktree, CreateSpec, Repo,
   Worktree,
 } as contract
+import albedo_sqlite
 import gleam/bit_array
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -97,58 +98,19 @@ pub fn origins() -> contract.Origins {
 }
 
 fn origin_in(db: sqlight.Connection, workspace: String) -> String {
-  store.rows(
-    db,
-    "SELECT origin FROM worktrees WHERE workspace=?1 OR path=?1 OR instr(?1, path || '/') = 1 LIMIT 1",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.string, decode.success),
-  )
+  worktree_sql.origin_in(db: db, workspace: workspace)
   |> result.unwrap([])
   |> list.first
   |> result.unwrap(workspace)
 }
 
 fn made_from_in(db: sqlight.Connection, origin: String) -> List(String) {
-  store.rows(
-    db,
-    "SELECT workspace FROM worktrees WHERE origin=?1 ORDER BY created_at, id",
-    [sqlight.text(origin)],
-    decode.field(0, decode.string, decode.success),
-  )
+  worktree_sql.made_from_in(db: db, origin: origin)
   |> result.unwrap([])
 }
 
-const schema =
-  "CREATE TABLE IF NOT EXISTS worktrees (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    path TEXT NOT NULL,
-    workspace TEXT NOT NULL,
-    repo TEXT NOT NULL,
-    origin TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    revision TEXT,
-    branch TEXT,
-    session TEXT,
-    created_by TEXT,
-    created_at INTEGER NOT NULL
-  ) WITHOUT ROWID;"
-
-pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
-  store.exec(db, schema)
-}
-
 pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
-  storage.query(ledger, apply)
-}
-
-pub fn forget_session(
-  db: sqlight.Connection,
-  session: String,
-) -> Result(Nil, String) {
-  store.run(db, "UPDATE worktrees SET session=NULL WHERE session=?", [
-    sqlight.text(session),
-  ])
+  storage.query(ledger, worktree_sql.create_worktrees)
 }
 
 const allowed_chars =
@@ -350,10 +312,11 @@ pub fn attach_session(
   id: String,
   session: String,
 ) -> Result(Nil, String) {
-  storage.write(ledger, "UPDATE worktrees SET session=? WHERE id=?", [
-    sqlight.text(session),
-    sqlight.text(id),
-  ])
+  storage.writing(ledger, worktree_sql.attach_session(
+    db: _,
+    session: Some(session),
+    id: id,
+  ))
 }
 
 /// This module's path, as `capability.functions` names it. A `Worktree`
@@ -409,17 +372,7 @@ pub fn for_session(
 ) -> Option(Worktree) {
   use <- denied_none(ledger, "for_session")
   let at = normalise(cwd)
-  first_row(
-    ledger,
-    "WHERE session=? OR workspace=? OR path=? OR instr(?, path || '/') = 1 ORDER BY session=? DESC",
-    [
-      sqlight.text(session),
-      sqlight.text(at),
-      sqlight.text(at),
-      sqlight.text(at),
-      sqlight.text(session),
-    ],
-  )
+  first_row(ledger, worktree_sql.for_session(db: _, session:, path: at))
   |> result.unwrap(None)
 }
 
@@ -438,11 +391,7 @@ fn in_workspace(
   workspace: String,
 ) -> Option(Worktree) {
   let at = normalise(workspace)
-  first_row(ledger, "WHERE workspace=? OR path=? OR instr(?, path || '/') = 1", [
-    sqlight.text(at),
-    sqlight.text(at),
-    sqlight.text(at),
-  ])
+  first_row(ledger, worktree_sql.for_workspace(db: _, path: at))
   |> result.unwrap(None)
 }
 
@@ -524,11 +473,7 @@ pub fn remove(
   use _ <- result.try(
     storage.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use _ <- result.try(
-          store.run(db, "DELETE FROM worktrees WHERE id=?", [
-            sqlight.text(wt.id),
-          ]),
-        )
+        use _ <- result.try(worktree_sql.remove(db: db, id: wt.id))
         follow.apply(
           followers,
           db,
@@ -575,26 +520,24 @@ fn sessions_in(
   ledger: storage.Storage,
   wt: Worktree,
 ) -> Result(List(String), String) {
-  use ids <- result.map(storage.read(
-    ledger,
-    "SELECT id FROM sessions WHERE cwd=? OR cwd=? OR instr(cwd, ?) = 1 OR desired_workspace=? OR desired_workspace=? OR instr(desired_workspace, ?) = 1",
-    [
-      sqlight.text(wt.workspace),
-      sqlight.text(wt.path),
-      sqlight.text(wt.path <> "/"),
-      sqlight.text(wt.workspace),
-      sqlight.text(wt.path),
-      sqlight.text(wt.path <> "/"),
-    ],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use ids <- result.map(
+    storage.reading(ledger, fn(connection) {
+      worktree_sql.sessions_in(
+        db: connection,
+        cwd: wt.workspace,
+        cwd_2: wt.path,
+        param: wt.path <> "/",
+        desired_workspace: Some(wt.workspace),
+        desired_workspace_2: Some(wt.path),
+        param_2: wt.path <> "/",
+      )
+    }),
+  )
   case wt.session {
     Some(id) -> [id, ..ids]
     None -> ids
   }
 }
-
-const columns = "id,name,path,workspace,repo,origin,kind,revision,branch,session"
 
 fn normalise(path: String) -> String {
   case path {
@@ -605,50 +548,38 @@ fn normalise(path: String) -> String {
 
 fn query_rows(
   ledger: storage.Storage,
-  clause: String,
-  params: List(sqlight.Value),
+  query: fn(sqlight.Connection) ->
+    Result(List(worktree_sql.WorktreeRow), String),
 ) -> Result(List(Worktree), String) {
-  storage.read(
-    ledger,
-    "SELECT " <> columns <> " FROM worktrees " <> clause,
-    params,
-    row_decoder(),
-  )
+  storage.reading(ledger, fn(db) {
+    query(db)
+    |> result.map(list.map(_, from_row))
+  })
 }
 
 fn first_row(
   ledger: storage.Storage,
-  clause: String,
-  params: List(sqlight.Value),
+  query: fn(sqlight.Connection) ->
+    Result(List(worktree_sql.WorktreeRow), String),
 ) -> Result(Option(Worktree), String) {
-  query_rows(ledger, clause <> " LIMIT 1", params)
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  query_rows(ledger, query)
+  |> albedo_sqlite.optional_first
 }
 
-fn row_decoder() -> decode.Decoder(Worktree) {
-  use id <- decode.field(0, decode.string)
-  use name <- decode.field(1, decode.string)
-  use path <- decode.field(2, decode.string)
-  use workspace <- decode.field(3, decode.string)
-  use repo <- decode.field(4, decode.string)
-  use origin <- decode.field(5, decode.string)
-  use kind <- decode.field(6, decode.string)
-  use revision <- decode.field(7, decode.optional(decode.string))
-  use branch <- decode.field(8, decode.optional(decode.string))
-  use session <- decode.field(9, decode.optional(decode.string))
-  decode.success(Worktree(
-    id: id,
-    name: name,
-    path: path,
-    workspace: workspace,
-    repo: repo,
-    origin: origin,
-    kind: kind,
-    revision: revision,
-    branch: branch,
-    session: session,
-    exists: contract.is_dir(path),
-  ))
+fn from_row(row: worktree_sql.WorktreeRow) -> Worktree {
+  Worktree(
+    id: row.id,
+    name: row.name,
+    path: row.path,
+    workspace: row.workspace,
+    repo: row.repo,
+    origin: row.origin,
+    kind: row.kind,
+    revision: row.revision,
+    branch: row.branch,
+    session: row.session,
+    exists: contract.is_dir(row.path),
+  )
 }
 
 fn record(
@@ -659,35 +590,21 @@ fn record(
 ) -> Result(Nil, String) {
   storage.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,revision,branch,session,created_by,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET
-       path=excluded.path,
-       workspace=excluded.workspace,
-       origin=excluded.origin,
-       kind=excluded.kind,
-       revision=COALESCE(excluded.revision,worktrees.revision),
-       branch=COALESCE(excluded.branch,worktrees.branch),
-       session=COALESCE(excluded.session,worktrees.session)",
-          [
-            sqlight.text(wt.id),
-            sqlight.text(wt.name),
-            sqlight.text(wt.path),
-            sqlight.text(wt.workspace),
-            sqlight.text(wt.repo),
-            sqlight.text(wt.origin),
-            sqlight.text(wt.kind),
-            sqlight.nullable(sqlight.text, wt.revision),
-            sqlight.nullable(sqlight.text, wt.branch),
-            sqlight.nullable(sqlight.text, wt.session),
-            sqlight.nullable(sqlight.text, created_by),
-            sqlight.int(albedo_clock.system_seconds()),
-          ],
-        ),
-      )
+      use _ <- result.try(worktree_sql.record(
+        db: db,
+        id: wt.id,
+        name: wt.name,
+        path: wt.path,
+        workspace: wt.workspace,
+        repo: wt.repo,
+        origin: wt.origin,
+        kind: wt.kind,
+        revision: wt.revision,
+        branch: wt.branch,
+        session: wt.session,
+        created_by: created_by,
+        created_at: albedo_clock.system_seconds(),
+      ))
       follow.apply(followers, db, follow.WorktreeCreated)
     })
   })
@@ -715,10 +632,11 @@ fn choose_name(
         exists,
       )
       case
-        first_row(ledger, "WHERE repo=? AND name=?", [
-          sqlight.text(repo_root),
-          sqlight.text(validated),
-        ])
+        first_row(ledger, worktree_sql.by_repo_and_name(
+          db: _,
+          repo: repo_root,
+          name: validated,
+        ))
       {
         Ok(None) -> Ok(validated)
         _ -> exists
@@ -744,21 +662,17 @@ fn find_recorded(
   repo_root: Option(String),
 ) -> Result(Option(Worktree), String) {
   let at = normalise(key)
-  let repo = sqlight.nullable(sqlight.text, repo_root)
-  first_row(
-    ledger,
-    "WHERE id=? OR path=? OR workspace=? OR (name=? AND (? IS NULL OR repo=?)) ORDER BY id=? DESC, repo=? DESC",
-    [
-      sqlight.text(key),
-      sqlight.text(at),
-      sqlight.text(at),
-      sqlight.text(key),
-      repo,
-      repo,
-      sqlight.text(key),
-      repo,
-    ],
-  )
+  case repo_root {
+    Some(repo) ->
+      first_row(ledger, worktree_sql.find_with_repo(
+        db: _,
+        key:,
+        path: at,
+        repo:,
+      ))
+    None ->
+      first_row(ledger, worktree_sql.find_without_repo(db: _, key:, path: at))
+  }
 }
 
 fn list_for_repo(
@@ -768,9 +682,7 @@ fn list_for_repo(
 ) -> Result(List(Worktree), String) {
   use #(provider, repo) <- result.try(detect(providers, cwd))
   use recorded <- result.try(
-    query_rows(ledger, "WHERE repo=? ORDER BY created_at DESC, name ASC", [
-      sqlight.text(repo.root),
-    ]),
+    query_rows(ledger, worktree_sql.for_repo(db: _, repo: repo.root)),
   )
   let entries = provider.list(local_run.run, repo) |> result.unwrap([])
   let merged = list.map(recorded, merge_vcs(_, entries))
@@ -806,9 +718,7 @@ fn list_all_recorded(
   ledger: storage.Storage,
   providers: List(Provider),
 ) -> Result(List(Worktree), String) {
-  use rows <- result.map(
-    query_rows(ledger, "ORDER BY created_at DESC, name ASC", []),
-  )
+  use rows <- result.map(query_rows(ledger, worktree_sql.all_recorded))
   list.map(rows, refresh_one(providers, _))
 }
 

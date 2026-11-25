@@ -14,6 +14,7 @@
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/port
@@ -44,7 +45,7 @@ fn opener(launches: Subject(Launch)) -> port.Opener {
 }
 
 fn start() -> #(store.Store, manager.Manager, Subject(Launch)) {
-  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) =
     conversation.create(
@@ -86,7 +87,7 @@ fn start() -> #(store.Store, manager.Manager, Subject(Launch)) {
 }
 
 fn write(db: store.Store, sql: String) -> Nil {
-  let assert Ok(_) = store.write(db, sql, [])
+  let assert Ok(_) = store_fixture.write(db, sql, [])
   Nil
 }
 

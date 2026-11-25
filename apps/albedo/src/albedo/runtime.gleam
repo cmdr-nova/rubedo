@@ -3,6 +3,8 @@
 import albedo/composition/composition
 import albedo/composition/extensions
 import albedo/composition/selection
+import albedo/generated/sql/runtime_sql
+import albedo/generated/sql/workspace/worktree_sql
 import albedo/kernel as python
 import albedo/kernel/base
 import albedo/kernel/journal
@@ -25,7 +27,6 @@ import albedo/session/inbox
 import albedo/session/session_configuration
 import albedo/settings/core_settings
 import albedo/storage/core_store
-import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
 import albedo_model as types
@@ -292,11 +293,7 @@ pub fn start_with_options(
     albedo_process.label("albedo_runtime", database)
     use ledger <- result.try(
       startup.measure("open connections", fn() {
-        store.start(
-          database,
-          "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
-          core_store.tables(),
-        )
+        store.start(database, runtime_sql.configure_store, core_store.tables())
       })
       |> result.map_error(fn(error) {
         "could not open storage: " <> string.inspect(error)
@@ -455,7 +452,7 @@ pub fn migrate(
 pub fn cleaners(runtime: Runtime) -> List(extension.Cleaner) {
   [
     link.forget_session,
-    worktree.forget_session,
+    worktree_sql.forget_session,
     ..extension.cleaners(installed(runtime))
   ]
 }

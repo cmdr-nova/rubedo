@@ -1,6 +1,7 @@
 //// Read-only capture and one metered inference attempt, outside the parent run.
 
 import albedo/commands/shell_commands
+import albedo/generated/sql/session/session_side_question_sql
 import albedo/history/conversation
 import albedo/model_loop/loop
 import albedo/runtime
@@ -18,22 +19,18 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
-import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 /// Whether `session` has a persisted side question row.
 pub fn has(ledger: store.Store, session: String) -> Result(Bool, String) {
-  store.read(
-    ledger,
-    "SELECT 1 FROM session_side_questions WHERE session=?",
-    [sqlight.text(session)],
-    decode.dynamic,
-  )
+  store.reading(ledger, fn(connection) {
+    session_side_question_sql.has(db: connection, session: session)
+    |> result.map(list.map(_, fn(_) { Nil }))
+  })
   |> result.map(fn(rows) { rows != [] })
 }
 
@@ -65,26 +62,25 @@ pub fn save(
       #("answered", Some(text), Some(cp), None, Some(cs), cid)
     }
   }
-  store.write(
-    ledger,
-    "INSERT INTO session_side_questions(session,id,question,asked_at,dismissed,status,answer,checkpoint,failure,continuation_status,continuation_session) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET id=excluded.id,question=excluded.question,asked_at=excluded.asked_at,dismissed=excluded.dismissed,status=excluded.status,answer=excluded.answer,checkpoint=excluded.checkpoint,failure=excluded.failure,continuation_status=excluded.continuation_status,continuation_session=excluded.continuation_session",
-    [
-      sqlight.text(session),
-      sqlight.text(exchange.id),
-      sqlight.text(exchange.question),
-      sqlight.int(exchange.asked_at),
-      sqlight.int(case exchange.dismissed {
+  store.writing(ledger, fn(connection) {
+    session_side_question_sql.save(
+      db: connection,
+      session: Some(session),
+      id: exchange.id,
+      question: exchange.question,
+      asked_at: exchange.asked_at,
+      dismissed: case exchange.dismissed {
         True -> 1
         False -> 0
-      }),
-      sqlight.text(status),
-      sqlight.nullable(sqlight.text, answer),
-      sqlight.nullable(sqlight.int, checkpoint),
-      sqlight.nullable(sqlight.text, failure),
-      sqlight.nullable(sqlight.text, cont_status),
-      sqlight.nullable(sqlight.text, cont_session),
-    ],
-  )
+      },
+      status: status,
+      answer: answer,
+      checkpoint: checkpoint,
+      failure: failure,
+      continuation_status: cont_status,
+      continuation_session: cont_session,
+    )
+  })
 }
 
 /// Loads the latest side question for `session`; marks an interrupted `running`
@@ -94,37 +90,37 @@ pub fn load(
   session: String,
 ) -> Result(Option(side_question.Exchange), String) {
   use rows <- result.try(
-    store.read(
-      ledger,
-      "SELECT q.id,q.question,q.asked_at,q.dismissed,q.status,q.answer,q.checkpoint,q.failure,q.continuation_status,q.continuation_session,EXISTS(SELECT 1 FROM sessions s WHERE s.id=q.continuation_session) FROM session_side_questions q WHERE q.session=?",
-      [sqlight.text(session)],
-      {
-        use id <- decode.field(0, decode.string)
-        use question <- decode.field(1, decode.string)
-        use asked_at <- decode.field(2, decode.int)
-        use dismissed <- decode.field(3, sqlight.decode_bool())
-        use status <- decode.field(4, decode.string)
-        use answer <- decode.field(5, decode.optional(decode.string))
-        use checkpoint <- decode.field(6, decode.optional(decode.int))
-        use failure <- decode.field(7, decode.optional(decode.string))
-        use cont_status <- decode.field(8, decode.optional(decode.string))
-        use cont_session <- decode.field(9, decode.optional(decode.string))
-        use cont_exists <- decode.field(10, sqlight.decode_bool())
-        decode.success(#(
-          id,
-          question,
-          asked_at,
-          dismissed,
-          status,
-          answer,
-          checkpoint,
-          failure,
-          cont_status,
-          cont_session,
-          cont_exists,
-        ))
-      },
-    ),
+    store.reading(ledger, fn(connection) {
+      session_side_question_sql.load(db: connection, session: session)
+      |> result.map(
+        list.map(_, fn(row) {
+          let id = row.id
+          let question = row.question
+          let asked_at = row.asked_at
+          let dismissed = row.dismissed != 0
+          let status = row.status
+          let answer = row.answer
+          let checkpoint = row.checkpoint
+          let failure = row.failure
+          let cont_status = row.continuation_status
+          let cont_session = row.continuation_session
+          let cont_exists = row.exists != 0
+          #(
+            id,
+            question,
+            asked_at,
+            dismissed,
+            status,
+            answer,
+            checkpoint,
+            failure,
+            cont_status,
+            cont_session,
+            cont_exists,
+          )
+        }),
+      )
+    }),
   )
   case list.first(rows) {
     Error(Nil) -> Ok(None)
@@ -274,7 +270,7 @@ fn generate(
     types.Request(
       ..request,
       input: list.append(request.input, [
-        transcript.stamp(types.User(prompt), option.Some(usage.now())),
+        transcript.stamp(types.User(prompt), Some(usage.now())),
       ]),
       options: types.Options(..request.options, patient: False),
     )

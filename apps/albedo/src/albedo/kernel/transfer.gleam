@@ -6,12 +6,8 @@
 //// python extension declared them, because both are on the wire: a peer of any
 //// version stages and checks these segments under that owner.
 
+import albedo/generated/sql/kernel/transfer_sql
 import albedo_sdk/transfer.{Excluded, Table}
-
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
-const scoped_kernels =
-  "kernel IN (SELECT kernel FROM kernel_links WHERE session IN (SELECT id FROM transfer_scope) UNION SELECT kernel FROM kernel_stages WHERE session IN (SELECT id FROM transfer_scope) UNION SELECT kernel FROM kernel_outbox WHERE session IN (SELECT id FROM transfer_scope) UNION SELECT kernel FROM kernel_orphans WHERE session IN (SELECT id FROM transfer_scope))"
 
 /// The images the cells' outcomes name move with the export's own image
 /// collection, which core runs, since the kernel journal is core's.
@@ -23,15 +19,11 @@ pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "python",
     [
-      Table("cells", 1, scope),
-      Table(
-        "cell_traces",
-        1,
-        "id IN (SELECT id FROM cells WHERE session IN (SELECT id FROM transfer_scope))",
-      ),
-      Table("kernel_outbox", 1, scope),
-      Table("kernel_calls", 1, scoped_kernels),
-      Table("kernel_lost", 1, scope),
+      Table("cells", 1, transfer.session_scope),
+      Table("cell_traces", 1, transfer_sql.cell_scope),
+      Table("kernel_outbox", 1, transfer.session_scope),
+      Table("kernel_calls", 1, transfer_sql.scoped_kernels_scope),
+      Table("kernel_lost", 1, transfer.session_scope),
     ],
     [
       Excluded("kernel_links", "live kernel pid, token and run directory"),

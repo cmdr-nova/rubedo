@@ -1,14 +1,17 @@
 //// Read-only storage accounting. SQL stays on the store owner; filesystem
 //// inspection runs in the HTTP request process after the projection returns.
 
-import albedo/kernel/cell_storage
+import albedo/generated/sql/storage/session_bytes_sql
+import albedo/generated/sql/storage/storage_report_sql
+import albedo/storage/session_bytes
 import albedo/workspace/disk
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/store
+import albedo_sqlite
+import albedo_sqlite/generated/sql/schema_sql
 import gleam/bool
 import gleam/dict
-import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -305,12 +308,7 @@ pub fn observe(db: store.Store, home: String) -> Result(Observation, String) {
 
 /// The database half of the report, read on `db` in one snapshot.
 pub fn projection(db: sqlight.Connection) -> Result(Database, String) {
-  use tables <- result.try(
-    store.rows(db, "SELECT name FROM sqlite_master WHERE type='table'", [], {
-      use value <- decode.field(0, decode.string)
-      decode.success(value)
-    }),
-  )
+  use tables <- result.try(schema_sql.table_names(db:))
   use _ <- result.try(
     case
       list.contains(tables, "sessions") && list.contains(tables, "transcript")
@@ -320,77 +318,67 @@ pub fn projection(db: sqlight.Connection) -> Result(Database, String) {
         Error("storage report requires the sessions and transcript tables")
     },
   )
-  let transcript =
-    "COALESCE((SELECT SUM(octet_length(payload)) FROM transcript WHERE session=s.id),0)"
-  let cells = case list.contains(tables, "cells") {
-    False -> "0"
-    True ->
-      cell_storage.bytes_of_session(
-        traces: list.contains(tables, "cell_traces"),
-        session: "s.id",
+  use totals <- result.try(session_bytes.totals(
+    db,
+    tables,
+    session_bytes.Current,
+  ))
+  use rows <- result.try(session_bytes_sql.visible_sessions(db:))
+  let sessions =
+    list.map(rows, fn(row) {
+      SessionBytes(
+        row.id,
+        dict.get(totals, row.id) |> result.unwrap(0),
+        row.title,
+        row.workspace,
+        row.created_at,
+        row.activity_at,
       )
-  }
-  let fork_traces = case list.contains(tables, "transcript_traces") {
-    True ->
-      "COALESCE((SELECT SUM(octet_length(payload)) FROM transcript_traces WHERE session=s.id),0)"
-    False -> "0"
-  }
-  let prompts =
-    "COALESCE((SELECT SUM(octet_length(context)) FROM session_prompts WHERE session=s.id AND kind='pinned'),0)"
-  use sessions <- result.try(
-    store.rows(
-      db,
-      "SELECT s.id,"
-        <> prompts
-        <> "+"
-        <> transcript
-        <> "+"
-        <> cells
-        <> "+"
-        <> fork_traces
-        <> ",COALESCE(NULLIF(s.name,''),s.title),s.cwd,s.created_at,s.activity_at FROM sessions s ORDER BY s.id",
-      [],
-      {
-        use id <- decode.field(0, decode.string)
-        use bytes <- decode.field(1, decode.int)
-        use title <- decode.field(2, decode.string)
-        use workspace <- decode.field(3, decode.string)
-        use created_at <- decode.field(4, decode.optional(decode.int))
-        use activity_at <- decode.field(5, decode.optional(decode.int))
-        decode.success(SessionBytes(
-          id,
-          bytes,
-          title,
-          workspace,
-          created_at,
-          activity_at,
-        ))
-      },
-    ),
-  )
-  use images <- result.try(case list.contains(tables, "images") {
-    True -> scalar(db, "SELECT COALESCE(SUM(octet_length(data)),0) FROM images")
-    False -> Ok(0)
-  })
-  use free_pages <- result.try(scalar(db, "PRAGMA freelist_count"))
-  use page_size <- result.try(scalar(db, "PRAGMA page_size"))
-  use page_count <- result.try(scalar(db, "PRAGMA page_count"))
-  use image_count <- result.try(case list.contains(tables, "images") {
-    True -> scalar(db, "SELECT COUNT(*) FROM images")
-    False -> Ok(0)
-  })
-  Ok(Database(sessions, images, free_pages, page_size, page_count, image_count))
+    })
+  use #(images, pages) <- result.try(database_totals(
+    db,
+    list.contains(tables, "images"),
+  ))
+  Ok(Database(
+    sessions:,
+    images: images.bytes,
+    free_pages: pages.free_pages,
+    page_size: pages.page_size,
+    page_count: pages.page_count,
+    image_count: images.image_count,
+  ))
 }
 
-fn scalar(db: sqlight.Connection, sql: String) -> Result(Int, String) {
-  store.one(
-    db,
-    sql,
-    [],
-    {
-      use value <- decode.field(0, decode.int)
-      decode.success(value)
-    },
-    "missing storage accounting value",
+/// Physical page and image accounting on the report's snapshot connection.
+pub fn database_totals(
+  db: sqlight.Connection,
+  has_images: Bool,
+) -> Result(#(storage_report_sql.ImageTotalsRow, PageTotals), String) {
+  use images <- result.try(case has_images {
+    False -> Ok(storage_report_sql.ImageTotalsRow(bytes: 0, image_count: 0))
+    True ->
+      storage_report_sql.image_totals(db:)
+      |> albedo_sqlite.first(missing: "missing storage accounting value")
+  })
+  use pages <- result.map(page_totals(db))
+  #(images, pages)
+}
+
+pub type PageTotals {
+  PageTotals(free_pages: Int, page_size: Int, page_count: Int)
+}
+
+/// Physical page accounting on the caller's report snapshot.
+fn page_totals(db: sqlight.Connection) -> Result(PageTotals, String) {
+  let missing = "missing storage accounting value"
+  use free_pages <- result.try(
+    storage_report_sql.freelist_count(db:) |> albedo_sqlite.first(missing:),
   )
+  use page_size <- result.try(
+    storage_report_sql.page_size(db:) |> albedo_sqlite.first(missing:),
+  )
+  use page_count <- result.map(
+    storage_report_sql.page_count(db:) |> albedo_sqlite.first(missing:),
+  )
+  PageTotals(free_pages:, page_size:, page_count:)
 }

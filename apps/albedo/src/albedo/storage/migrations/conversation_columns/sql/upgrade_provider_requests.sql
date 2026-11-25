@@ -1,0 +1,14 @@
+-- albedo: add-columns
+ALTER TABLE provider_requests ADD COLUMN run_id TEXT;
+ALTER TABLE provider_requests ADD COLUMN input_chain TEXT;
+ALTER TABLE provider_requests ADD COLUMN first_event_ms INTEGER;
+ALTER TABLE provider_requests ADD COLUMN streamed_events INTEGER;
+ALTER TABLE provider_requests ADD COLUMN streamed_thinking_bytes INTEGER;
+ALTER TABLE provider_requests ADD COLUMN streamed_output_bytes INTEGER;
+ALTER TABLE provider_requests ADD COLUMN first_byte_ms INTEGER;
+ALTER TABLE provider_requests ADD COLUMN total_tokens INTEGER;
+ALTER TABLE provider_requests ADD COLUMN response_id TEXT;
+ALTER TABLE provider_requests ADD COLUMN model_version TEXT;
+ALTER TABLE provider_requests ADD COLUMN trace_id TEXT;
+ALTER TABLE provider_requests ADD COLUMN effort TEXT;
+ALTER TABLE provider_requests ADD COLUMN cost TEXT;

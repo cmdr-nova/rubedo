@@ -13,6 +13,7 @@
 //// above its numbers.
 
 import albedo/history/conversation
+import albedo/support/store_fixture
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers.{
   type Status, Active, Cancelled, Importing, Ready, Refusal,
@@ -20,6 +21,7 @@ import albedo/transfer/transfers.{
 import albedo_model as types
 import albedo_property
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -61,8 +63,7 @@ pub fn activation_cancel_and_resume_follow_the_model_test_() -> albedo_property.
   let source = transfer_pair.start()
   let target = transfer_pair.start()
   let assert Ok(_) =
-    store.query(target.ledger, store.exec(
-      _,
+    store.query(target.ledger, albedo_sqlite.exec(
       "CREATE TABLE injected(n INTEGER, armed INTEGER); INSERT INTO injected VALUES(0, 0);
        CREATE TRIGGER injected_failure BEFORE INSERT ON transcript
        WHEN (SELECT armed FROM injected) = 1
@@ -70,6 +71,7 @@ pub fn activation_cancel_and_resume_follow_the_model_test_() -> albedo_property.
          UPDATE injected SET n = n - 1;
          SELECT RAISE(ABORT, 'injected failure') WHERE (SELECT n FROM injected) < 0;
        END",
+      on: _,
     ))
   activation_cases(source, target)
   transfer_pair.stop(source)
@@ -239,11 +241,11 @@ fn check(
 fn stage(daemon: Daemon, session: String) -> List(String) {
   let assert Ok(found) =
     store.query(daemon.ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT stage FROM sessions WHERE id=?",
-        [sqlight.text(session)],
-        decode.field(0, decode.string, decode.success),
+        on: db,
+        with: [sqlight.text(session)],
+        expecting: decode.field(0, decode.string, decode.success),
       )
     })
   found
@@ -305,7 +307,7 @@ fn arm(target: Daemon, fail_at: option.Option(Int)) -> Nil {
     None -> disarm(target)
     Some(k) -> {
       let assert Ok(_) =
-        store.write(
+        store_fixture.write(
           target.ledger,
           "UPDATE injected SET n=" <> int.to_string(k) <> ", armed=1",
           [],
@@ -317,7 +319,7 @@ fn arm(target: Daemon, fail_at: option.Option(Int)) -> Nil {
 
 fn disarm(target: Daemon) -> Nil {
   let assert Ok(_) =
-    store.write(target.ledger, "UPDATE injected SET armed=0", [])
+    store_fixture.write(target.ledger, "UPDATE injected SET armed=0", [])
   Nil
 }
 
@@ -334,11 +336,11 @@ fn texts(daemon: Daemon, session: String) -> List(String) {
 fn rows(daemon: Daemon, session: String) -> Int {
   let assert Ok([n]) =
     store.query(daemon.ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT count(*) FROM transcript WHERE session=?",
-        [sqlight_text(session)],
-        int_decoder(),
+        on: db,
+        with: [sqlight_text(session)],
+        expecting: int_decoder(),
       )
     })
   n

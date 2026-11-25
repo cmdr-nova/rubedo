@@ -2,13 +2,14 @@
 //// stored as names and bodies. The old rows hold rendered inputs, so this
 //// reads the `<extension-context>` frame once and keeps the name and body.
 
+import albedo/generated/sql/storage/migrations/session_context_blocks_sql
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/context_block.{type ContextBlock, ContextBlock}
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
-import gleam/dynamic/decode
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import sqlight
@@ -16,39 +17,54 @@ import sqlight
 /// Converts each saved prompt whose context is not yet JSON. A context that
 /// cannot be read stays as it is: readers ignore it, as they always have.
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
-  store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use rows <- result.try(
-        store.rows(
-          db,
-          "SELECT session,kind,context FROM session_prompts WHERE substr(context,1,1)!=x'5b'",
-          [],
-          {
-            use session <- decode.field(0, decode.string)
-            use kind <- decode.field(1, decode.string)
-            use context <- decode.field(2, decode.bit_array)
-            decode.success(#(session, kind, context))
-          },
-        ),
-      )
-      list.try_each(rows, fn(row) {
-        let #(session, kind, context) = row
-        case transcript_codec.unpack_list(context, fn(_) { Error(Nil) }) {
-          Error(Nil) -> Ok(Nil)
-          Ok(inputs) ->
-            store.run(
-              db,
-              "UPDATE session_prompts SET context=? WHERE session=? AND kind=?",
-              [
-                sqlight.blob(context_block.pack(blocks(inputs))),
-                sqlight.text(session),
-                sqlight.text(kind),
-              ],
-            )
-        }
+  pages(ledger, "", "")
+}
+
+const page_rows = 16
+
+fn pages(
+  ledger: store.Store,
+  after_session: String,
+  after_kind: String,
+) -> Result(Nil, String) {
+  use next <- result.try(
+    store.query(ledger, fn(db) {
+      store.transaction(db, fn() {
+        use rows <- result.try(session_context_blocks_sql.old_contexts(
+          db:,
+          after_session:,
+          after_kind:,
+          limit: page_rows,
+        ))
+        use _ <- result.try(list.try_each(rows, rewrite(db, _)))
+        Ok(case list.last(rows) {
+          Ok(row) -> Some(#(row.session, row.kind))
+          Error(_) -> None
+        })
       })
-    })
-  })
+    }),
+  )
+  // The cursor follows every visited row, including contexts that cannot decode.
+  case next {
+    None -> Ok(Nil)
+    Some(#(session, kind)) -> pages(ledger, session, kind)
+  }
+}
+
+fn rewrite(
+  db: sqlight.Connection,
+  row: session_context_blocks_sql.OldContextsRow,
+) -> Result(Nil, String) {
+  case transcript_codec.unpack_list(row.context, fn(_) { Error(Nil) }) {
+    Error(Nil) -> Ok(Nil)
+    Ok(inputs) ->
+      session_context_blocks_sql.rewrite_context(
+        db:,
+        context: context_block.pack(blocks(inputs)),
+        session: row.session,
+        kind: row.kind,
+      )
+  }
 }
 
 fn blocks(inputs: List(types.Input)) -> List(ContextBlock) {

@@ -17,6 +17,7 @@ import albedo/storage/core_store
 import albedo/storage/migrations/usage_hours as usage_hours_migration
 import albedo/storage/requests
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo/usage/usage_hours
 import albedo_file
 import albedo_model as types
@@ -24,6 +25,7 @@ import albedo_sdk/request_history
 import albedo_sdk/session_info
 import albedo_sdk/store
 import albedo_sdk/transcript
+import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -40,15 +42,16 @@ fn reference_store(older: String) -> #(store.Store, String) {
   let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
-  let assert Ok(ledger) = store.start(path, "", core_store.tables())
-  let assert Ok(Nil) = store.query(ledger, fn(db) { store.exec(db, older) })
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) { albedo_sqlite.exec(older, on: db) })
   #(ledger, path)
 }
 
 fn turn_total(ledger: store.Store) -> usage_hours.Total {
   let assert Ok(last) =
     store.query(ledger, fn(db) {
-      store.one(
+      store_fixture.one(
         db,
         "SELECT MAX(finished_ms) FROM provider_requests",
         [],
@@ -84,7 +87,7 @@ pub fn a_store_from_before_the_totals_is_backfilled_and_counts_on_test() -> Nil 
 
   // As the fixture's own calls went, just after them.
   let assert Ok([#(provider, last)]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT provider,MAX(finished_ms) FROM provider_requests",
       [],

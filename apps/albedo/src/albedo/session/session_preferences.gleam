@@ -2,6 +2,8 @@
 //// the database. The file owner removes imported fields after the SQL commit.
 
 import albedo/composition/capability_catalog
+import albedo/generated/sql/session/session_preferences_sql
+import albedo/generated/sql/storage/session_rows_sql
 import albedo/runtime/catalog as session_catalog
 import albedo/session/session_configuration
 import albedo_sdk/settings_store
@@ -13,7 +15,6 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 pub type PreferencesImport {
   PreferencesImport(
@@ -125,16 +126,8 @@ pub fn migrate(
     let ledger = inventory.ledger
     use imported <- result.try(
       store.query(ledger, fn(db) {
-        use _ <- result.try(store.exec(
-          db,
-          "CREATE TABLE IF NOT EXISTS session_preferences_import(version INTEGER PRIMARY KEY CHECK(version=1))",
-        ))
-        store.rows(
-          db,
-          "SELECT version FROM session_preferences_import",
-          [],
-          decode.field(0, decode.int, decode.success),
-        )
+        use _ <- result.try(session_preferences_sql.create_import_marker(db: db))
+        session_preferences_sql.import_version(db: db)
       }),
     )
     case imported {
@@ -148,12 +141,12 @@ pub fn migrate(
         use choices <- result.try(
           list.try_fold(dict.to_list(grouped), [], fn(choices, entry) {
             let #(session, entries) = entry
-            use exists <- result.try(store.read(
-              ledger,
-              "SELECT id FROM sessions WHERE id=?",
-              [sqlight.text(session)],
-              decode.field(0, decode.string, decode.success),
-            ))
+            use exists <- result.try(
+              store.reading(ledger, session_rows_sql.exists(
+                db: _,
+                session: session,
+              )),
+            )
             case exists {
               [] -> Ok(choices)
               _ -> {
@@ -202,56 +195,37 @@ pub fn migrate(
               list.try_each(
                 list.index_map(saved.pinned, fn(id, order) { #(id, order) }),
                 fn(pin) {
-                  store.run(
-                    db,
-                    "UPDATE sessions SET pinned=1,pin_order=? WHERE id=?",
-                    [sqlight.int(pin.1), sqlight.text(pin.0)],
+                  session_preferences_sql.import_pin(
+                    db: db,
+                    pin_order: Some(pin.1),
+                    session: pin.0,
                   )
                 },
               ),
             )
             use _ <- result.try(
               list.try_each(saved.archived, fn(id) {
-                store.run(db, "UPDATE sessions SET archived=1 WHERE id=?", [
-                  sqlight.text(id),
-                ])
+                session_preferences_sql.import_archive(db: db, session: id)
               }),
             )
             use _ <- result.try(
               list.try_each(saved.opens, fn(entry) {
-                store.run(db, "UPDATE sessions SET opens=? WHERE id=?", [
-                  sqlight.int(entry.1),
-                  sqlight.text(entry.0),
-                ])
+                session_preferences_sql.import_open_count(
+                  db: db,
+                  opens: entry.1,
+                  session: entry.0,
+                )
               }),
             )
             use _ <- result.try(
               list.try_each(choices, fn(entry) {
-                let choice = entry.1
-                store.run(
-                  db,
-                  "INSERT INTO session_selection(session,kind,candidate,preference_key,enabled) VALUES(?,?,?,?,?)",
-                  [
-                    sqlight.text(entry.0),
-                    sqlight.text(choice.kind),
-                    sqlight.text(choice.candidate),
-                    sqlight.text(choice.preference_key),
-                    sqlight.int(case choice.enabled {
-                      True -> 1
-                      False -> 0
-                    }),
-                  ],
-                )
+                session_configuration.store_selection_in(db, entry.0, entry.1)
               }),
             )
-            use _ <- result.try(store.exec(
-              db,
-              "UPDATE sessions SET config_revision=config_revision+1 WHERE pinned=1 OR archived=1 OR EXISTS(SELECT 1 FROM session_selection WHERE session=sessions.id)",
+            use _ <- result.try(session_preferences_sql.bump_imported_revisions(
+              db: db,
             ))
-            store.exec(
-              db,
-              "INSERT INTO session_preferences_import(version) VALUES(1)",
-            )
+            session_preferences_sql.mark_imported(db: db)
           })
         })
       }

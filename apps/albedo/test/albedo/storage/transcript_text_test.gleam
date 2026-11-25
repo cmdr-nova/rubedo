@@ -8,6 +8,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/storage/transcript_text
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_property
 import albedo_sdk/search
@@ -15,6 +16,7 @@ import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -43,7 +45,7 @@ pub fn the_index_never_loses_a_match_model_test() -> Nil {
     80,
     qcheck.generic_list(op(), qcheck.bounded_int(1, 30)),
   )
-  let assert Ok(_) = store.write(ledger, "DELETE FROM transcript", [])
+  let assert Ok(_) = store_fixture.write(ledger, "DELETE FROM transcript", [])
   let rows =
     list.fold(ops, dict.new(), fn(rows, op) {
       let rows = apply(ledger, rows, op)
@@ -78,10 +80,14 @@ fn apply(
         Error(Nil) -> rows
         Ok(seq) -> {
           let assert Ok(_) =
-            store.write(ledger, "UPDATE transcript SET payload=? WHERE seq=?", [
-              sqlight.blob(transcript_codec.pack(types.User(text))),
-              sqlight.int(seq),
-            ])
+            store_fixture.write(
+              ledger,
+              "UPDATE transcript SET payload=? WHERE seq=?",
+              [
+                sqlight.blob(transcript_codec.pack(types.User(text))),
+                sqlight.int(seq),
+              ],
+            )
           let assert Ok(#(session, _)) = dict.get(rows, seq)
           dict.insert(rows, seq, #(session, text))
         }
@@ -91,7 +97,7 @@ fn apply(
         Error(Nil) -> rows
         Ok(seq) -> {
           let assert Ok(_) =
-            store.write(ledger, "DELETE FROM transcript WHERE seq=?", [
+            store_fixture.write(ledger, "DELETE FROM transcript WHERE seq=?", [
               sqlight.int(seq),
             ])
           dict.delete(rows, seq)
@@ -222,14 +228,14 @@ pub fn the_index_narrows_a_search_without_losing_a_match_test() -> Nil {
   candidates(ledger, "ünï") |> should.equal(Some(["b", "c"]))
   candidates(ledger, "git.klbr.net") |> should.equal(Some(["a", "b"]))
   let assert Ok(_) =
-    store.write(ledger, "DELETE FROM transcript WHERE seq=3", [])
+    store_fixture.write(ledger, "DELETE FROM transcript WHERE seq=3", [])
   transcript_text.drain(ledger, fn() { True })
   candidates(ledger, "café ünï") |> should.equal(Some(["c"]))
 
   // A rewritten row is read again, under any build: the trigger, not the
   // writer, sends it back.
   let assert Ok(_) =
-    store.write(ledger, "UPDATE transcript SET payload=? WHERE seq=2", [
+    store_fixture.write(ledger, "UPDATE transcript SET payload=? WHERE seq=2", [
       sqlight.blob(transcript_codec.pack(types.User("now git.klbr.net too"))),
     ])
   candidates(ledger, "git.klbr.net") |> should.equal(Some(["a", "b"]))
@@ -240,15 +246,15 @@ pub fn the_index_narrows_a_search_without_losing_a_match_test() -> Nil {
   // A removed row leaves the index, and so does one still waiting for it.
   insert(ledger, "a", 4, "git.klbr.net again")
   let assert Ok(_) =
-    store.write(ledger, "DELETE FROM transcript WHERE seq IN (1,4)", [])
+    store_fixture.write(ledger, "DELETE FROM transcript WHERE seq IN (1,4)", [])
   candidates(ledger, "git.klbr.net") |> should.equal(Some(["b"]))
   let assert Ok(left) =
     store.query(ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT rowid FROM transcript_text WHERE transcript_text MATCH '\"klb\"' UNION ALL SELECT seq FROM transcript_text_pending",
-        [],
-        decode.field(0, decode.int, decode.success),
+        on: db,
+        with: [],
+        expecting: decode.field(0, decode.int, decode.success),
       )
     })
   left |> should.equal([2])
@@ -283,7 +289,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
 
 fn insert(ledger: store.Store, session: String, seq: Int, text: String) -> Nil {
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO transcript(seq,session,payload,row_class) VALUES(?,?,?,'user')",
       [

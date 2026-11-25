@@ -25,6 +25,7 @@ import albedo_property
 import albedo_sdk/history as sdk_history
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -538,15 +539,15 @@ pub fn a_capture_storage_failure_stops_the_command_test() -> Nil {
   let ledger = runtime.ledger(harness.host)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.run(
-        db,
+      albedo_sqlite.run(
         "CREATE TRIGGER capture_failure BEFORE UPDATE OF output_bytes ON shell_commands BEGIN SELECT RAISE(ABORT, 'simulated capture failure'); END",
-        [],
+        on: db,
+        with: [],
       )
     })
   let pid_file = harness.workspace <> "/pid"
   let id = h.uuid_v7()
-  let line = "echo $$ > " <> pid_file <> "; echo capture; exec sleep 120"
+  let line = "sh -c 'echo $$ > pid; echo capture; exec sleep 120'"
   let assert Ok(_) = session.start_shell_command(harness.session, id, line)
   let found = await_status(harness, id, 20_000)
   assert found.status == shell_commands.Failed

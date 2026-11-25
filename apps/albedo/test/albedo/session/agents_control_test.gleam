@@ -25,6 +25,7 @@ import albedo/session/inbox
 import albedo/session/session_fixture
 import albedo/storage/mail
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo/workspace/worktree
 import albedo_ext_agents/extension as agents_extension
 import albedo_model as types
@@ -35,7 +36,6 @@ import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/session_control as control
 import albedo_sdk/session_info
 import albedo_sdk/storage
-import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -62,7 +62,7 @@ pub fn cancelling_a_peer_answers_and_stops_beneath_it_test() -> Nil {
   let assert Ok(_) = conversation.create(ledger, info("starter", home))
   let assert Ok(_) = conversation.create(ledger, info("peer", home))
   let assert Ok(_) =
-    store.write(ledger, "UPDATE sessions SET started_by=? WHERE id=?", [
+    store_fixture.write(ledger, "UPDATE sessions SET started_by=? WHERE id=?", [
       sqlight.text("starter"),
       sqlight.text("peer"),
     ])
@@ -379,10 +379,14 @@ fn build(host: runtime.Runtime, home: String, nodes: List(Node)) -> Family {
         PeerOf(starter) -> {
           let assert Ok(starter) = list.drop(ids, starter) |> list.first
           let assert Ok(_) =
-            store.write(ledger, "UPDATE sessions SET started_by=? WHERE id=?", [
-              sqlight.text(starter),
-              sqlight.text(id),
-            ])
+            store_fixture.write(
+              ledger,
+              "UPDATE sessions SET started_by=? WHERE id=?",
+              [
+                sqlight.text(starter),
+                sqlight.text(id),
+              ],
+            )
           Nil
         }
         _ -> Nil

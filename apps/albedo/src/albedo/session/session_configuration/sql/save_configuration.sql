@@ -1,0 +1,1 @@
+UPDATE sessions SET name=@name,provider=@provider,model=@model,protocol=@protocol,effort=@effort,fast=@fast,cyber_access=@cyber_access,context_window=@context_window,pinned=@pinned,pin_order=@pin_order,archived=@archived,config_revision=config_revision+1 WHERE id=@session

@@ -11,7 +11,7 @@ pub fn start(
   path: String,
   tables: core_tables.Tables,
 ) -> Result(Store, actor.StartError) {
-  store.start(path, "", tables)
+  store.start(path, fn(_) { Ok(Nil) }, tables)
 }
 
 pub fn start_with_schema(
@@ -19,7 +19,7 @@ pub fn start_with_schema(
   sql: String,
   tables: core_tables.Tables,
 ) -> Result(Store, actor.StartError) {
-  store.start(path, sql, tables)
+  store.start(path, albedo_sqlite.exec(sql, on: _), tables)
 }
 
 pub fn read(

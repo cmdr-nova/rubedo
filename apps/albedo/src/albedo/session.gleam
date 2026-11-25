@@ -19,6 +19,7 @@ import albedo/acp/acp_attachments
 import albedo/acp/acp_session
 import albedo/commands/shell_commands
 import albedo/composition/selection
+import albedo/generated/sql/commands/shell_commands_sql
 import albedo/history/conversation
 import albedo/history/history
 import albedo/http/http_history
@@ -610,7 +611,10 @@ pub fn start(
           family.open_in(db, info.id) |> result.map_error(refusal.explain),
         )
         live_register(info.id, self)
-        use _ <- result.try(shell_commands.interrupt_orphans_in(db, info.id))
+        use _ <- result.try(shell_commands_sql.interrupt_orphans_in(
+          db:,
+          session: info.id,
+        ))
         use _ <- result.try(operations.interrupt_compactions_in(db, info.id))
         Ok(active)
       }),

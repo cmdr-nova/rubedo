@@ -4,6 +4,7 @@
 import albedo/settings/capability_preferences
 import albedo/storage/core_store
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_sdk/capabilities
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -14,7 +15,7 @@ import sqlight
 pub fn selection_snapshot_survives_replacement_test() -> Nil {
   let #(root, _, home) = scratch.fixture()
   let assert Ok(ledger) =
-    store.start(
+    store_fixture.start_with_schema(
       root <> "/preferences.db",
       "CREATE TABLE session_selection(session TEXT,kind TEXT,preference_key TEXT,enabled INTEGER)",
       core_store.tables(),
@@ -42,12 +43,16 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
   capabilities.enabled(updated, capabilities.Skills, "demo")
   |> should.equal(Ok(True))
   let assert Ok(_) =
-    store.write(ledger, "INSERT INTO session_selection VALUES(?,?,?,?)", [
-      sqlight.text("session"),
-      sqlight.text(capabilities.kind_name(capabilities.Skills)),
-      sqlight.text("demo"),
-      sqlight.int(0),
-    ])
+    store_fixture.write(
+      ledger,
+      "INSERT INTO session_selection VALUES(?,?,?,?)",
+      [
+        sqlight.text("session"),
+        sqlight.text(capabilities.kind_name(capabilities.Skills)),
+        sqlight.text("demo"),
+        sqlight.int(0),
+      ],
+    )
   capabilities.enabled(updated, capabilities.Skills, "demo")
   |> should.equal(Ok(True))
   let assert Ok(overridden) =

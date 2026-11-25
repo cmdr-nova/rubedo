@@ -1,0 +1,1 @@
+UPDATE sessions SET auto_title_attempted=CASE WHEN CAST(@idle AS INTEGER)=1 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id) THEN 2 ELSE 1 END WHERE id=@session AND auto_title_attempted=0 RETURNING CAST(auto_title_attempted=2 AS INTEGER) AS pending!

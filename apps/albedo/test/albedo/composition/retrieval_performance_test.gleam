@@ -3,10 +3,12 @@
 
 import albedo/session/family as core_family
 import albedo_sdk/session_info
+import albedo_sqlite
 
 import albedo/history/conversation
 import albedo/runtime
 import albedo/storage/transcript_text
+import albedo/support/store_fixture
 import albedo_ext_agents/sessions
 import albedo_lcm/graph
 import albedo_model as types
@@ -61,7 +63,7 @@ fn measure_locked(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
       3,
     ),
   ]
-  let rows = #(atom.create("albedo_sdk@store"), atom.create("rows"), 4)
+  let rows = #(atom.create("sqlight"), atom.create("query"), 4)
   list.each([rows, ..patterns], fn(pattern) {
     let #(loaded, _) = ensure_loaded(pattern.0)
     assert loaded == atom.create("module")
@@ -90,7 +92,7 @@ fn measure_locked(owner: process.Pid, run: fn() -> a) -> #(a, Counts) {
   #(value, process.receive_forever(reply))
 }
 
-/// The counts so far, and for each process inside `store.rows` whether its
+/// The counts so far, and for each process inside `sqlight.query` whether its
 /// query reads graph nodes.
 type Tally {
   Tally(counts: Counts, queries: dict.Dict(Dynamic, Bool))
@@ -196,14 +198,18 @@ fn called(message: Dynamic) -> Traced {
       Page(page_size(accumulated))
     Ok(#(_, "albedo_sdk@history", "read_input", _)) -> Read
     Ok(#(_, "albedo_sdk@transcript_codec", "sourced_entry", _)) -> Sourced
-    Ok(#(pid, "albedo_sdk@store", "rows", [_, sql, _, _])) ->
+    Ok(#(pid, "sqlight", "query", [sql, _, _, _])) ->
       case decode.run(sql, decode.string) {
-        Ok(sql) ->
-          Rows(
-            pid,
-            string.starts_with(sql, "SELECT id,depth")
-              || string.starts_with(sql, "SELECT n.id,n.depth"),
-          )
+        Ok(sql) -> {
+          let sql = string.lowercase(sql)
+          let reads_summary = case string.split_once(sql, " from ") {
+            Ok(#(projection, _)) ->
+              string.contains(projection, "summary")
+              && string.contains(sql, "from lcm_compaction_node")
+            Error(_) -> False
+          }
+          Rows(pid, reads_summary)
+        }
         Error(_) -> Rows(pid, False)
       }
     _ -> Ignored
@@ -227,7 +233,7 @@ fn page_size(accumulated: Dynamic) -> Int {
   }
 }
 
-/// A `{trace, Pid, return_from, {albedo_sdk@store, rows, 4}, Result}`
+/// A `{trace, Pid, return_from, {sqlight, query, 4}, Result}`
 /// event: the rows an `{ok, Rows}` result holds.
 fn returned(message: Dynamic) -> Traced {
   let return = {
@@ -237,7 +243,7 @@ fn returned(message: Dynamic) -> Traced {
     use result <- decode.field(4, decode.dynamic)
     decode.success(#(pid, atom.to_string(kind), function, result))
   }
-  let rows = #(atom.create("albedo_sdk@store"), atom.create("rows"), 4)
+  let rows = #(atom.create("sqlight"), atom.create("query"), 4)
   case decode.run(message, return) {
     Ok(#(pid, "return_from", function, result)) ->
       case function == tuple_dynamic(rows) {
@@ -360,7 +366,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
 
 fn insert(ledger: store.Store, session: String, seq: Int, text: String) -> Nil {
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO transcript(seq,session,payload,row_class) VALUES(?,?,?,'user')",
       [
@@ -439,11 +445,11 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
   let #(all, control) =
     measure(store.owner(ledger), fn() {
       store.query(ledger, fn(db) {
-        store.rows(
-          db,
+        albedo_sqlite.rows(
           "SELECT id,depth,first_seq,last_seq,summary FROM lcm_compaction_node WHERE session=? ORDER BY id",
-          [sqlight.text("wanted")],
-          decode.field(0, decode.int, decode.success),
+          on: db,
+          with: [sqlight.text("wanted")],
+          expecting: decode.field(0, decode.int, decode.success),
         )
       })
     })
@@ -478,10 +484,14 @@ pub fn session_search_stops_once_the_page_is_full_test() -> Nil {
   let _ =
     list.each([#("wanted", 2), #("other", 1)], fn(pair) {
       let assert Ok(_) =
-        store.write(ledger, "UPDATE sessions SET activity_seq=? WHERE id=?", [
-          sqlight.int(pair.1),
-          sqlight.text(pair.0),
-        ])
+        store_fixture.write(
+          ledger,
+          "UPDATE sessions SET activity_seq=? WHERE id=?",
+          [
+            sqlight.int(pair.1),
+            sqlight.text(pair.0),
+          ],
+        )
     })
   let _ =
     list.each(

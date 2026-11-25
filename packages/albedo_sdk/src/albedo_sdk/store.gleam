@@ -9,11 +9,12 @@ import albedo_process
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/core_tables
+import albedo_sdk/generated/sql/store_sql
 import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers
+import albedo_sqlite/schema
 import gleam/dynamic
-import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -70,14 +71,14 @@ type State {
   )
 }
 
-/// What `read` and `write` answer once the store has closed or stopped.
+/// The error returned by fallible operations on a stopped store.
 const closed = "the store stopped"
 
-/// Opens the store at `path`, runs `schema` on it, and keeps `tables`, the
-/// operations over core's tables its handles reach through `tables`.
+/// Opens the writer and configures it before starting readers and the
+/// checkpointer. If configuration fails, closes the writer before returning.
 pub fn start(
   path: String,
-  schema: String,
+  configure: fn(sqlight.Connection) -> Result(Nil, String),
   tables: core_tables.Tables,
 ) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
@@ -85,7 +86,7 @@ pub fn start(
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     hold_connection(db)
     let prepared = {
-      use _ <- result.try(exec(db, schema))
+      use _ <- result.try(albedo_protect.guarded(fn() { configure(db) }))
       open_connections(db)
     }
     case prepared {
@@ -211,25 +212,25 @@ fn group(
     }
     #(rest, leftover) -> {
       let batch = [first, ..rest]
-      let delivered = case exec(db, "BEGIN IMMEDIATE") {
+      let delivered = case store_sql.begin_write(db:) {
         Error(_) -> list.map(batch, run_one(db, _))
         Ok(_) -> {
           let results =
             list.map(batch, fn(run) {
-              let assert Ok(_) = exec(db, "SAVEPOINT albedo_group")
+              let assert Ok(_) = store_sql.begin_group(db:)
               let result = run_one(db, run)
-              let assert Ok(_) = exec(db, "RELEASE albedo_group")
+              let assert Ok(_) = store_sql.release_group(db:)
               result
             })
           let committing = albedo_clock.monotonic_ms()
-          let committed = exec(db, "COMMIT")
+          let committed = store_sql.commit_write(db:)
           log_commit(list.length(batch), committing)
           case committed {
             Ok(_) -> results
             // Nothing was acknowledged: each run again on its own, so each
             // caller hears its own outcome.
             Error(_) -> {
-              let _ = exec(db, "ROLLBACK")
+              let _ = store_sql.rollback(db:)
               list.map(batch, run_one(db, _))
             }
           }
@@ -285,31 +286,16 @@ fn deliver(deliveries: List(fn() -> Nil)) -> Nil {
 fn open_connections(
   db: sqlight.Connection,
 ) -> Result(Option(FileConnections), String) {
-  use path <- result.try(one(
-    db,
-    "SELECT file FROM pragma_database_list WHERE name='main'",
-    [],
-    decode.field(0, decode.string, decode.success),
-    "main database is unavailable",
-  ))
+  use path <- result.try(schema.main_database_path(db))
   case path {
     "" -> Ok(None)
     _ -> {
-      use mode <- result.try(one(
-        db,
-        "PRAGMA journal_mode=WAL",
-        [],
-        decode.field(0, decode.string, decode.success),
-        "database journal mode is unavailable",
-      ))
-      case mode {
-        "wal" -> {
+      use modes <- result.try(store_sql.enable_wal(db:))
+      case list.first(modes) {
+        Ok(Some("wal")) -> {
           // The checkpoint worker backfills; a WAL a pinned reader let grow
           // is cut back to this size when the writer next restarts it.
-          use _ <- result.try(exec(
-            db,
-            "PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=8388608",
-          ))
+          use _ <- result.try(store_sql.configure_writer(db:))
           let uri = "file:" <> uri.percent_encode(path)
           let read_only = uri <> "?mode=ro&cache=private"
           use pool <- result.try(
@@ -334,7 +320,8 @@ fn open_connections(
               }
           }
         }
-        _ -> Error("file-backed storage requires WAL")
+        Error(_) | Ok(None) -> Error("database journal mode is unavailable")
+        Ok(Some(_)) -> Error("file-backed storage requires WAL")
       }
     }
   }
@@ -541,9 +528,9 @@ pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
 
 /// `run` in one read-only transaction on a private in-memory store's writer.
 fn read_only(db: sqlight.Connection, run: fn(sqlight.Connection) -> a) -> a {
-  let assert Ok(_) = exec(db, "PRAGMA query_only=ON; BEGIN")
+  let assert Ok(_) = store_sql.begin_memory_snapshot(db:)
   let value = run(db)
-  let assert Ok(_) = exec(db, "ROLLBACK; PRAGMA query_only=OFF")
+  let assert Ok(_) = store_sql.end_memory_snapshot(db:)
   value
 }
 
@@ -552,9 +539,9 @@ fn read_only(db: sqlight.Connection, run: fn(sqlight.Connection) -> a) -> a {
 fn in_snapshot(pool: readers.Pool, run: fn(sqlight.Connection) -> a) -> a {
   let assert Ok(value) =
     readers.run(pool, fn(db) {
-      let assert Ok(_) = exec(db, "BEGIN")
+      let assert Ok(_) = store_sql.begin_read(db:)
       let value = run(db)
-      let assert Ok(_) = exec(db, "ROLLBACK")
+      let assert Ok(_) = store_sql.rollback(db:)
       value
     })
     as closed
@@ -578,18 +565,9 @@ fn call_subject(
   answer
 }
 
-/// Runs one statement in the store for its effect; an error once the store
-/// has closed.
-pub fn write(
-  store: Store,
-  sql: String,
-  arguments: List(sqlight.Value),
-) -> Result(Nil, String) {
-  writing(store, run(_, sql, arguments))
-}
-
-/// `write` for a typed operation that takes the connection: `run` on the
-/// writer, and an error once the store has closed.
+/// Runs a fallible operation on the writer, or returns an error if it closed.
+/// Pass a generated write with `db: _` to run one statement. For a group of
+/// statements that must succeed together, call `transaction` in the callback.
 pub fn writing(
   store: Store,
   run: fn(sqlight.Connection) -> Result(a, String),
@@ -599,25 +577,9 @@ pub fn writing(
   |> result.flatten
 }
 
-/// Whether a store error says a table does not exist. sqlight reports it under
-/// SQLite's generic error code, so the message is the only place it shows.
-pub fn missing_table(reason: String) -> Bool {
-  string.contains(reason, "no such table")
-}
-
-/// Reads rows in the store; an error once the store has closed.
-pub fn read(
-  store: Store,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(List(a), String) {
-  reading(store, rows(_, sql, arguments, decoder))
-}
-
-/// `read` for reads that run more than one statement, or a typed operation
-/// that takes the connection: `run` on a reader, outside a snapshot, and an
-/// error once the store has closed.
+/// Runs a fallible operation on a reader, or returns an error if it closed.
+/// Pass a generated read with `db: _` to run one statement. Use `snapshot`
+/// when multiple reads must see the same committed state.
 pub fn reading(
   store: Store,
   run: fn(sqlight.Connection) -> Result(a, String),
@@ -628,55 +590,6 @@ pub fn reading(
   }
   |> result.replace_error(closed)
   |> result.flatten
-}
-
-/// Runs one or more statements that return nothing, such as a schema.
-pub fn exec(db: sqlight.Connection, sql: String) -> Result(Nil, String) {
-  sqlight.exec(sql, db) |> result.map_error(message)
-}
-
-/// Runs one statement for its effect, discarding any rows it returns.
-pub fn run(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-) -> Result(Nil, String) {
-  rows(db, sql, arguments, decode.dynamic) |> result.replace(Nil)
-}
-
-/// Deletes the rows `tables` keep for `session`: the cleanup an extension
-/// that owns session-keyed tables registers with a `CleanPlugin`.
-pub fn forget_session(
-  db: sqlight.Connection,
-  tables: List(String),
-  session: String,
-) -> Result(Nil, String) {
-  list.try_each(tables, fn(table) {
-    run(db, "DELETE FROM " <> table <> " WHERE session=?", [
-      sqlight.text(session),
-    ])
-  })
-}
-
-pub fn rows(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(List(a), String) {
-  sqlight.query(sql, db, arguments, decoder) |> result.map_error(message)
-}
-
-/// The first row, or `missing` when there is none.
-pub fn one(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-  missing: String,
-) -> Result(a, String) {
-  use found <- result.try(rows(db, sql, arguments, decoder))
-  list.first(found) |> result.replace_error(missing)
 }
 
 /// Runs `callback` on the writer once the write `db` belongs to commits, right
@@ -704,28 +617,28 @@ pub fn transaction_with(
   body: fn() -> Result(a, e),
 ) -> Result(a, e) {
   let #(begin, commit, rollback) = case albedo_sqlite.autocommit(db) {
-    True -> #("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
+    True -> #(store_sql.begin_write, store_sql.commit_write, store_sql.rollback)
     False -> #(
-      "SAVEPOINT albedo_transaction",
-      "RELEASE albedo_transaction",
-      "ROLLBACK TO albedo_transaction; RELEASE albedo_transaction",
+      store_sql.begin_nested,
+      store_sql.commit_nested,
+      store_sql.rollback_nested,
     )
   }
-  use _ <- result.try(exec(db, begin) |> result.map_error(failed))
+  use _ <- result.try(begin(db) |> result.map_error(failed))
   // A rolled-back body committed nothing, so nobody hears of it.
   let registered = committed_mark()
   case body() {
     Ok(value) ->
-      case exec(db, commit) {
+      case commit(db) {
         Ok(_) -> Ok(value)
         Error(error) -> {
-          let _ = sqlight.exec(rollback, db)
+          let _ = rollback(db)
           committed_restore(registered)
           Error(failed(error))
         }
       }
     Error(error) -> {
-      let _ = sqlight.exec(rollback, db)
+      let _ = rollback(db)
       committed_restore(registered)
       Error(error)
     }
@@ -738,56 +651,21 @@ pub fn initialise(
   store: Store,
   body: fn() -> Result(a, String),
 ) -> Result(a, String) {
-  use _ <- result.try(query_alone(store, exec(_, "SAVEPOINT albedo_schema")))
+  use _ <- result.try(query_alone(store, store_sql.begin_schema))
   case albedo_protect.guarded(body) {
     Ok(value) ->
-      case query_alone(store, exec(_, "RELEASE albedo_schema")) {
+      case query_alone(store, store_sql.commit_schema) {
         Ok(_) -> Ok(value)
         Error(error) -> {
-          let _ =
-            query_alone(store, exec(
-              _,
-              "ROLLBACK TO albedo_schema; RELEASE albedo_schema",
-            ))
+          let _ = query_alone(store, store_sql.rollback_schema)
           Error(error)
         }
       }
     Error(error) -> {
-      let _ =
-        query_alone(store, exec(
-          _,
-          "ROLLBACK TO albedo_schema; RELEASE albedo_schema",
-        ))
+      let _ = query_alone(store, store_sql.rollback_schema)
       Error(error)
     }
   }
-}
-
-/// Adds each `#(name, type)` column the table lacks: the only migration
-/// these tables need.
-pub fn add_columns(
-  db: sqlight.Connection,
-  table: String,
-  columns: List(#(String, String)),
-) -> Result(Nil, String) {
-  use present <- result.try(rows(
-    db,
-    "PRAGMA table_info(" <> table <> ")",
-    [],
-    decode.field(1, decode.string, decode.success),
-  ))
-  columns
-  |> list.filter(fn(column) { !list.contains(present, column.0) })
-  |> list.try_each(fn(column) {
-    exec(
-      db,
-      "ALTER TABLE " <> table <> " ADD COLUMN " <> column.0 <> " " <> column.1,
-    )
-  })
-}
-
-fn message(error: sqlight.Error) -> String {
-  error.message
 }
 
 /// The owner process's dictionary keys: the writer connection it keeps for

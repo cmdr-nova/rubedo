@@ -14,6 +14,7 @@ import albedo_ext_links/legacy
 import albedo_property
 import albedo_sdk/storage
 import albedo_sdk/worktree
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -42,16 +43,16 @@ pub fn reconcile_keeps_every_peer_relationship_test() -> Nil {
   let #(before, after, recorded, again, rows_again, recorded_again) =
     storage.query(handle, fn(db) {
       let assert Ok(_) =
-        storage.exec(
-          db,
+        albedo_sqlite.exec(
           "DELETE FROM workspace_links; DELETE FROM link_migration_conflicts",
+          on: db,
         )
       list.each(home.rows, fn(row) {
         let assert Ok(_) =
-          storage.run(
-            db,
+          albedo_sqlite.run(
             "INSERT INTO workspace_links(workspace,grp,linked_at) VALUES(?,?,?)",
-            [sqlight.text(row.0), sqlight.int(row.1), sqlight.text(row.2)],
+            on: db,
+            with: [sqlight.text(row.0), sqlight.int(row.1), sqlight.text(row.2)],
           )
       })
       let before = rows(db)
@@ -101,10 +102,10 @@ pub fn singleton_origins_merge_and_rival_groups_conflict_test() -> Nil {
     storage.query(handle, fn(db) {
       let insert = fn(workspace, group) {
         let assert Ok(_) =
-          storage.run(
-            db,
+          albedo_sqlite.run(
             "INSERT INTO workspace_links(workspace,grp,linked_at) VALUES(?,?,'t')",
-            [sqlight.text(workspace), sqlight.int(group)],
+            on: db,
+            with: [sqlight.text(workspace), sqlight.int(group)],
           )
         Nil
       }
@@ -126,11 +127,11 @@ pub fn singleton_origins_merge_and_rival_groups_conflict_test() -> Nil {
 
 fn rows(db: sqlight.Connection) -> List(#(String, Int, String)) {
   let assert Ok(rows) =
-    storage.rows(
-      db,
+    albedo_sqlite.rows(
       "SELECT workspace,grp,linked_at FROM workspace_links ORDER BY workspace",
-      [],
-      {
+      on: db,
+      with: [],
+      expecting: {
         use workspace <- decode.field(0, decode.string)
         use group <- decode.field(1, decode.int)
         use linked_at <- decode.field(2, decode.string)
@@ -142,11 +143,11 @@ fn rows(db: sqlight.Connection) -> List(#(String, Int, String)) {
 
 fn conflicts(db: sqlight.Connection) -> Dict(String, String) {
   let assert Ok(rows) =
-    storage.rows(
-      db,
+    albedo_sqlite.rows(
       "SELECT workspace,origin FROM link_migration_conflicts",
-      [],
-      {
+      on: db,
+      with: [],
+      expecting: {
         use workspace <- decode.field(0, decode.string)
         use origin <- decode.field(1, decode.string)
         decode.success(#(workspace, origin))

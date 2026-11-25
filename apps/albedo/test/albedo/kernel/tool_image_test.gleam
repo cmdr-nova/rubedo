@@ -1,6 +1,7 @@
 //// Kernel image wire decoding and old journal records must survive format
 //// changes; synthetic corrupted and legacy records cannot arise in E2E.
 
+import albedo/generated/sql/storage/images_sql
 import albedo/kernel as python
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_status
@@ -8,8 +9,8 @@ import albedo/kernel/journal as cells
 import albedo/kernel/migrations/cell_images
 import albedo/kernel/python_tool
 import albedo/storage/core_store
-import albedo/storage/images
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -137,11 +138,12 @@ fn journaled_png(width: Int) -> BitArray {
 /// Legacy cell records are not producible by the current daemon wire format.
 pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
   let path = scratch.database()
-  let assert Ok(ledger) = store.start(path, images.schema, core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) = store.query(ledger, images_sql.create_schema)
   cell_images.run(ledger, path <> ".missing-backup") |> should.equal(Ok(0))
   let assert Ok(_) = cells.initialise(storage.host(ledger))
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO cells(id,session,source,status,payload) VALUES('cell','s','show_image(...)','finished',?)",
       [sqlight.blob(journaled_png(2))],
@@ -155,7 +157,7 @@ pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
   let assert types.StoredData(read: read, ..) = types.image_data(stored)
   read() |> should.equal(Ok(png))
   let assert Ok([kind]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT typeof(data) FROM images",
       [],

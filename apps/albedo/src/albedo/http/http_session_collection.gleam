@@ -107,7 +107,7 @@ fn collection_key() -> decode.Decoder(session_collection.Key) {
   use opens <- decode.field("opens", decode.int)
   use activity <- decode.field("activity", decode.int)
   use id <- decode.field("id", decode.string)
-  decode.success(session_collection.Key(opens, activity, id))
+  decode.success(session_collection.key(id:, opens:, activity:))
 }
 
 pub fn read(

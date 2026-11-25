@@ -5,6 +5,7 @@ import albedo/kernel as python
 import albedo/kernel/cell_status
 import albedo/kernel/kernel_fixture
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_sdk/store
 import gleam/int
 import gleeunit/should
@@ -30,7 +31,7 @@ const leaves_a_sleeper =
   "program = 'import subprocess; child = subprocess.Popen([\"sleep\", \"30\"]); print(child.pid, flush=True)'\n"
 
 pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(outcome) =
     python.execute(
@@ -53,7 +54,7 @@ pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
 }
 
 pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(outcome) =
     python.execute(
@@ -74,7 +75,7 @@ pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
 }
 
 pub fn stop_ends_a_running_job_group_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(started) =
     python.execute(

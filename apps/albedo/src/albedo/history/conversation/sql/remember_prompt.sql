@@ -1,0 +1,1 @@
+INSERT INTO session_prompts(session,kind,instructions,context,tools) SELECT ?,'known',?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE id=?1) ON CONFLICT(session,kind) DO UPDATE SET instructions=excluded.instructions,context=excluded.context,tools=excluded.tools WHERE instructions IS NOT excluded.instructions OR context IS NOT excluded.context OR tools IS NOT excluded.tools

@@ -9,6 +9,7 @@
 //// summary_replay e2e scenario checked one path of them through a daemon.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_model/size
 import albedo_property
@@ -244,7 +245,7 @@ fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
 }
 
 pub fn prepare_follows_its_contract_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   use scenario <- albedo_property.run(200, scenario_generator())
   let #(result, calls) = run(scenario, ledger)
   let #(want, want_calls) = expected(scenario)

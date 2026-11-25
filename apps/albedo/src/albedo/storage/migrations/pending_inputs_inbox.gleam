@@ -3,10 +3,10 @@
 //// had its letter there, so that row gains the submission instead. Waiting
 //// rows from before the queue had an order are numbered by arrival.
 
+import albedo/generated/sql/storage/migrations/pending_inputs_inbox_sql
 import albedo/session/turn
 import albedo_sdk/letter
 import albedo_sdk/store
-import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -34,107 +34,61 @@ fn move_in(
   scope: Option(List(String)),
   unpositioned_mail: Bool,
 ) -> Result(Nil, String) {
-  let sessions = case scope {
-    None -> sqlight.null()
-    Some(sessions) ->
-      json.array(sessions, json.string)
-      |> json.to_string
-      |> sqlight.text
+  // An empty string selects every session. "[]" selects none.
+  let scope = case scope {
+    None -> ""
+    Some(sessions) -> json.array(sessions, json.string) |> json.to_string
   }
-  use waiting <- result.try(
-    store.rows(
-      db,
-      "SELECT p.operation_id,p.session,p.payload,p.accepted_at,EXISTS(SELECT 1 FROM mail m WHERE m.id=p.operation_id) FROM pending_inputs p WHERE (?1 IS NULL OR p.session IN (SELECT value FROM json_each(?1))) ORDER BY p.seq",
-      [sessions],
-      {
-        use id <- decode.field(0, decode.string)
-        use session <- decode.field(1, decode.string)
-        use payload <- decode.field(2, decode.bit_array)
-        use accepted_at <- decode.field(3, decode.int)
-        use stored <- decode.field(4, sqlight.decode_bool())
-        decode.success(#(id, session, payload, accepted_at, stored))
-      },
-    ),
-  )
+  use waiting <- result.try(pending_inputs_inbox_sql.waiting_inputs(db:, scope:))
   use _ <- result.try(
     list.try_each(waiting, fn(row) {
-      let #(id, session, payload, accepted_at, stored) = row
+      let pending_inputs_inbox_sql.WaitingInputsRow(
+        id,
+        session,
+        payload,
+        accepted_at,
+        stored,
+      ) = row
       let #(display, kind) = submission_row(payload)
       case stored {
-        True ->
-          store.run(
-            db,
-            "UPDATE mail SET display=?,payload=?,delivery_owner='mail' WHERE id=?",
-            [
-              sqlight.text(display),
-              sqlight.blob(payload),
-              sqlight.text(id),
-            ],
+        1 ->
+          pending_inputs_inbox_sql.move_existing_letter(
+            db:,
+            display: Some(display),
+            payload: Some(payload),
+            id:,
           )
-        False ->
-          store.run(
-            db,
-            "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,display,payload,deliver) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,CASE ?4 WHEN 'acp' THEN 'alone' ELSE 'steer' END)",
-            [
-              sqlight.text(id),
-              sqlight.text(session),
-              sqlight.text("you"),
-              sqlight.text(kind),
-              sqlight.text(display),
-              sqlight.int(accepted_at),
-              sqlight.text(display),
-              sqlight.blob(payload),
-            ],
+        _ ->
+          pending_inputs_inbox_sql.create_letter(
+            db:,
+            id: Some(id),
+            session:,
+            kind:,
+            body: display,
+            accepted_at:,
+            display: Some(display),
+            payload: Some(payload),
+            delivery: case kind {
+              "acp" -> "alone"
+              _ -> "steer"
+            },
           )
       }
     }),
   )
+  use _ <- result.try(pending_inputs_inbox_sql.claim_delivery(db:, scope:))
   use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE mail SET delivery_owner='mail' WHERE delivery_owner='input' AND (?1 IS NULL OR recipient IN (SELECT value FROM json_each(?1)))",
-      [sessions],
+    pending_inputs_inbox_sql.queue_positions(
+      db:,
+      scope:,
+      include_unpositioned: case unpositioned_mail {
+        True -> "yes"
+        False -> "no"
+      },
     ),
   )
-  use _ <- result.try(
-    store.run(db, queue_positions, [sessions, sqlight.bool(unpositioned_mail)]),
-  )
-  store.run(
-    db,
-    "DELETE FROM pending_inputs WHERE (?1 IS NULL OR session IN (SELECT value FROM json_each(?1)))",
-    [sessions],
-  )
+  pending_inputs_inbox_sql.clear_waiting_inputs(db:, scope:)
 }
-
-// A clock can go backwards between submissions. Use the most recent
-// timestamp seen in the legacy queue as each pending row's sort key. This
-// lets ordinary mail keep its chronological order and pending inputs keep
-// their saved order, even when timestamps tie or go backwards.
-const queue_positions =
-  "WITH arrivals AS (
-    SELECT m.id, m.recipient, p.seq,
-      CASE WHEN p.seq IS NULL THEN m.created_at
-        ELSE MAX(m.created_at) OVER (
-          PARTITION BY m.recipient, p.seq IS NULL ORDER BY p.seq
-          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-        )
-      END AS arrival
-    FROM mail m
-    LEFT JOIN pending_inputs p ON p.operation_id=m.id AND p.session=m.recipient
-    WHERE m.delivered_at IS NULL AND m.dropped_at IS NULL
-      AND (?1 IS NULL OR m.recipient IN (SELECT value FROM json_each(?1)))
-      AND (m.recipient IN (SELECT session FROM pending_inputs)
-        OR (?2 AND m.recipient IN (
-          SELECT recipient FROM mail
-          WHERE delivered_at IS NULL AND dropped_at IS NULL AND position=0
-        )))
-  ), positions AS (
-    SELECT id, ROW_NUMBER() OVER (
-      PARTITION BY recipient ORDER BY arrival, seq IS NOT NULL, seq, id
-    ) AS position
-    FROM arrivals
-  )
-  UPDATE mail SET position=positions.position FROM positions WHERE mail.id=positions.id"
 
 /// The saved submission's display text and the inbox kind it is stored as.
 fn submission_row(payload: BitArray) -> #(String, String) {

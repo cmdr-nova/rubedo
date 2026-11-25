@@ -3,32 +3,22 @@
 //// saved efforts are renamed with the other profile upgrades in
 //// `account_migration`.
 
+import albedo/generated/sql/storage/migrations/effort_names_sql
 import albedo_clock
 import albedo_sdk/store
-import gleam/dynamic/decode
 import gleam/result
-import sqlight
 
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use applied <- result.try(store.rows(
-        db,
-        "SELECT 1 FROM migrations WHERE name='effort_names'",
-        [],
-        decode.dynamic,
-      ))
+      use applied <- result.try(effort_names_sql.applied(db:))
       case applied {
         [_, ..] -> Ok(Nil)
         [] -> {
-          use _ <- result.try(store.exec(
-            db,
-            "UPDATE sessions SET effort='minimal' WHERE effort='extra-low';",
-          ))
-          store.run(
-            db,
-            "INSERT OR IGNORE INTO migrations(name, applied_at) VALUES('effort_names', ?)",
-            [sqlight.int(albedo_clock.system_seconds())],
+          use _ <- result.try(effort_names_sql.rename_effort(db:))
+          effort_names_sql.mark_applied(
+            db:,
+            applied_at: albedo_clock.system_seconds(),
           )
         }
       }

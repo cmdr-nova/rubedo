@@ -96,7 +96,8 @@ The modules in that directory divide the work as follows:
 - [`kernel/journal`](../apps/albedo/src/albedo/kernel/journal.gleam) is the cell
   journal: saved sources, outcomes, and traces.
 - [`kernel/cell_storage`](../apps/albedo/src/albedo/kernel/cell_storage.gleam)
-  holds the SQL that daemon accounting and deletion run on the journal.
+  owns the journal reads for storage accounting, deletion, and transfer image
+  references. Transfer checks for the cell table once per export.
 - [`kernel/result_view`](../apps/albedo/src/albedo/kernel/result_view.gleam)
   renders a stored cell result for a model request.
 - [`kernel/tool`](../apps/albedo/src/albedo/kernel/tool.gleam) names the cell
@@ -389,10 +390,11 @@ while an attach could not reach a remote kernel, waits in the outbox, and the
 reply to `cells.started` is saved there too. At the hello, if a lagging record
 numbered any of those frames at or below what the kernel has seen, the driver
 renumbers them all, in order, past it with `Link.renumber`, then sends every
-frame the kernel has not seen. Writing such a frame before the hello could have
-the kernel drop it, or take it once under its first number and again under its
-new one. The shutdown request is the exception: nothing follows it, so it goes
-out at once.
+frame the kernel has not seen. The renumber commits the frames, reply claims,
+and last sent sequence together. A failed renumber rolls back those changes.
+Writing such a frame before the hello could have the kernel drop it, or take it
+once under its first number and again under its new one. The shutdown request is
+the exception: nothing follows it, so it goes out at once.
 
 The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
 and the escape of a lone surrogate, and it abandons a kernel whose frame it
@@ -492,14 +494,17 @@ which E2E cannot reach because it only ever sends valid frames.
 
 ## Opening and replacing kernels
 
-[`open_inner`](../apps/albedo/src/albedo/kernel.gleam) reconciles staged records
-and tries to reattach before starting a fresh kernel. For a recorded remote
-kernel, [the SSH helper](../python/albedo_ssh.py) reads the bundle and
-interpreter that [the starting bridge](../python/albedo_bridge.py) saved in the
-run directory. For older records without those paths, it looks for an already
-uploaded helper and an existing prepared interpreter or the host's Python 3.11
-or newer. Remote turn admission lets the recorded kernel reconnect even if a
-probe cannot prepare a new environment.
+[`open_inner`](../apps/albedo/src/albedo/kernel.gleam) reconciles the session's
+staged record and tries to reattach before starting a fresh kernel. The
+[kernel link](../apps/albedo/src/albedo/kernel/link.gleam) creates fresh
+identities and looks up staged records by session. Boot can open a store before
+its staging table exists. Daemon startup recovery reads all staged records. For
+a recorded remote kernel, [the SSH helper](../python/albedo_ssh.py) reads the
+bundle and interpreter that [the starting bridge](../python/albedo_bridge.py)
+saved in the run directory. For older records without those paths, it looks for
+an already uploaded helper and an existing prepared interpreter or the host's
+Python 3.11 or newer. Remote turn admission lets the recorded kernel reconnect
+even if a probe cannot prepare a new environment.
 
 The driver compares the reattached kernel's build with the daemon's Python tree.
 Replacing an older build prepares the new remote environment before starting the

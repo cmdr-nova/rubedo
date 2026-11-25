@@ -696,20 +696,41 @@ tables. The host replaces it before an extension's callback runs:
   `extension.unscoped`.
 - `extension.install` builds each extension's `Setup` and `Startup`.
 
-Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
-operations match the `sdk/store` functions of the same names. Typed core and SDK
-operations take the handle itself, such as `sdk/history`, `sdk/family`,
-`sdk/search`, `sdk/links`, `worktree`, `kernel/journal`, an `input.Inbox`
-callback, or a `mail.Letters` read. Pass them the handle from your context. Core
-owns the tables those operations touch
+Keep each extension's SQL, generated query bindings, schema, and migrations in
+its own package under its namespace. Only shared execution belongs in the SDK
+and tooling. Keep query files under the owning module's `sql/` directory and the
+generated modules under the extension's `generated/sql/` directory. Pass a
+generated schema script to `extension.schema_initialise` when installation only
+needs that script.
+
+Use [`sdk/storage`](../packages/albedo_sdk/src/albedo_sdk/storage.gleam) to
+schedule generated queries on the extension's handle. Pass a query with `db: _`
+to `storage.reading` or `storage.writing` for a single operation. Generated
+reads and statements with `RETURNING` return a list. A query that selects one
+column returns that column's values unless it names a row type. Generated writes
+without `RETURNING` return `Nil`. Both return the SQLite error message on
+failure. On a connection already supplied by a callback, call the generated
+query directly. Use one `storage.snapshot` for related reads that must see the
+same state, and one `storage.transaction` on the writer for changes that must
+commit together. Follow the
+[database access rule](contributing.md#use-marmot-for-database-access) when
+migrating existing raw SQL callers.
+
+Typed core and SDK operations take the handle itself, such as `sdk/history`,
+`sdk/family`, `sdk/search`, `sdk/links`, `worktree`, `kernel/journal`, an
+`input.Inbox` callback, or a `mail.Letters` read. Pass them the handle from your
+context. Core owns the tables those operations touch
 ([core table operations](#core-table-operations)), and the ones
 `capability.functions` lists check the handle's declared capabilities
 ([extension capabilities](#extension-capabilities)). No extension code holds the
 raw store. Core code that holds the store passes `storage.host(store)`, a handle
 with no extension, no tables, and every capability. Do not call `storage.new`,
 `storage.host`, `storage.bind`, `storage.ledger`, or `storage.core` from an
-extension. Name the tables given to `storage.forget_session` and
-`storage.add_columns` as string literals so the lint can read them.
+extension. Register a generated query or a callback that calls owner-local
+generated queries in `CleanPlugin`. The host runs it on the session deletion
+transaction's connection. Register owner-local generated migration scripts with
+`SchemaMigration`. Keep any required ordering and backfill in the owning
+migration callback.
 
 Nothing checks the table scope at run time. The connection a callback receives
 is the shared writer's or a reader's. Two lint rules enforce the contract in
@@ -772,20 +793,18 @@ gathers them:
   answers the recorded detail, and `sdk/transfer` builds the `Occurrence`.
 
 The operations reach SDK code through the storage handle, so there is one path.
-The host starts the store with the record (`store.start(path, schema, tables)`),
-and every handle on that store reaches it with `storage.core`. Only the host and
-the SDK call `storage.core`. An extension calls the SDK functions, which check
-its capabilities first, and the `albedo_extension_raw_store` lint rule refuses
-`storage.core` in extension code.
+The host starts the store with the record
+(`store.start(path, configure, tables)`), and every handle on that store reaches
+it with `storage.core`. Only the host and the SDK call `storage.core`. An
+extension calls the SDK functions, which check its capabilities first, and the
+`albedo_extension_raw_store` lint rule refuses `storage.core` in extension code.
 
 Every operation takes the connection it runs on. An SDK function that ran
 several statements in one read snapshot or transaction still opens it once and
 passes the same connection to each operation, and an `_in` function passes the
 caller's connection on. A function that read or wrote outside a snapshot runs
-its operation with `storage.reading` or `storage.writing`, which answer the same
-`the store stopped` error as `storage.read` and `storage.write` once the store
-has closed. An operation answers the store's error message, so callers keep
-their results and errors.
+its operation with `storage.reading` or `storage.writing`, which return
+`the store stopped` once the store has closed.
 
 To read or change a core table from the SDK, add an operation to the area's
 record and implement it next to the table's schema. Do not add SQL on a core
@@ -805,6 +824,10 @@ take a `name` and a
 
 - `SchemaMigration(name, compatibility, apply)` runs on a connection right after
   the extension's initialiser, at every startup. Make `apply` idempotent.
+  Register a generated column batch with
+  `extension.column_migration(name, compatibility, apply)` when the migration
+  only adds the columns. If added columns require a backfill, use their returned
+  names in the schema migration callback on the same connection.
 - `DataMigration(name, compatibility, run)` runs after core data migrations,
   with the extension's handle and the pre-upgrade backup path. It returns the
   rows it rewrote.

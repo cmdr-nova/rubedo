@@ -1,4 +1,16 @@
 import albedo/commands/shell_commands
+import albedo/generated/sql/commands/shell_commands_sql
+import albedo/generated/sql/history/conversation/continuations_sql
+import albedo/generated/sql/history/conversation/move_map_sql
+import albedo/generated/sql/history/conversation/range_entries_sql
+import albedo/generated/sql/history/conversation/range_sizes_sql
+import albedo/generated/sql/history/conversation_sql
+import albedo/generated/sql/session/family_sql
+import albedo/generated/sql/session/session_configuration_sql
+import albedo/generated/sql/storage/images_sql
+import albedo/generated/sql/storage/operations_sql
+import albedo/generated/sql/storage/requests_sql
+import albedo/generated/sql/usage/usage_hours_sql
 import albedo/history/tool_results
 import albedo/kernel/cell_storage
 import albedo/kernel/journal
@@ -16,10 +28,8 @@ import albedo/storage/session_rows
 import albedo/storage/transcript_rows
 import albedo/usage/cache_fade
 import albedo/usage/usage
-import albedo/usage/usage_hours
 import albedo_bytes/scalars
 import albedo_model as types
-import albedo_model/cost
 import albedo_sdk/context_block
 import albedo_sdk/history
 import albedo_sdk/image_fit
@@ -32,7 +42,10 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo_sdk/transcript_codec.{type SourceRow} as codec
+import albedo_sqlite
+import albedo_sqlite/generated/sql/schema_sql
 import gleam/bool
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io
@@ -94,21 +107,19 @@ pub fn capture_in(
 ) -> Result(CapturedInfo, Refusal) {
   use info <- result.try(session_lookup.info_in(db, id))
   use metadata <- result.try(
-    store.one(
-      db,
-      "SELECT input_order,COALESCE((SELECT MAX(seq) FROM transcript WHERE session=sessions.id),0),created_at,activity_at,config_revision,COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=sessions.id),0),preview_text,COALESCE(transcript_count,0),preview_truncated FROM sessions WHERE id=?",
-      [sqlight.text(id)],
-      {
-        use order <- decode.field(0, decode.int)
-        use high_water <- decode.field(1, decode.int)
-        use created <- decode.field(2, decode.optional(decode.int))
-        use activity <- decode.field(3, decode.optional(decode.int))
-        use revision <- decode.field(4, decode.int)
-        use continuation_high_water <- decode.field(5, decode.int)
-        use preview_text <- decode.field(6, decode.string)
-        use transcript_count <- decode.field(7, decode.int)
-        use preview_truncated <- decode.field(8, sqlight.decode_bool())
-        decode.success(#(
+    conversation_sql.capture_in(db: db, id: id)
+    |> result.map(
+      list.map(_, fn(row) {
+        let order = row.row_order
+        let high_water = row.high_water
+        let created = row.created
+        let activity = row.activity
+        let revision = row.revision
+        let continuation_high_water = row.continuation_high_water
+        let preview_text = row.preview_text
+        let transcript_count = row.transcript_count
+        let preview_truncated = row.preview_truncated != 0
+        #(
           order,
           high_water,
           created,
@@ -116,10 +127,10 @@ pub fn capture_in(
           revision,
           continuation_high_water,
           Preview(preview_text, transcript_count, preview_truncated),
-        ))
-      },
-      "session not found",
+        )
+      }),
     )
+    |> albedo_sqlite.first(missing: "session not found")
     |> refusal.storage,
   )
   use pending <- result.try(operations.pending_in(db, id) |> refusal.storage)
@@ -170,14 +181,8 @@ pub type Creation {
   )
 }
 
-pub type CreationRecord {
-  CreationRecord(
-    submitted: Option(String),
-    resolved: Option(String),
-    decided_at: Option(Int),
-    deleted_at: Option(Int),
-  )
-}
+pub type CreationRecord =
+  conversation_sql.CreationReceiptRow
 
 pub type ChildCreation {
   ChildCreation(
@@ -191,15 +196,11 @@ pub type ChildCreation {
   )
 }
 
-const creation_schema =
-  "CREATE TABLE IF NOT EXISTS session_creation(session_id TEXT PRIMARY KEY,submitted TEXT,resolved TEXT,decided_at INTEGER,deleted_at INTEGER); CREATE INDEX IF NOT EXISTS session_creation_deleted ON session_creation(deleted_at) WHERE deleted_at IS NOT NULL;"
-
 pub fn creation(
   ledger: store.Store,
   id: String,
 ) -> Result(Option(CreationRecord), String) {
-  store.read(ledger, creation_query, [sqlight.text(id)], creation_decoder())
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  store.reading(ledger, creation_in(_, id))
 }
 
 /// `creation` inside a query or snapshot the caller already holds.
@@ -207,27 +208,19 @@ pub fn creation_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Option(CreationRecord), String) {
-  store.rows(db, creation_query, [sqlight.text(id)], creation_decoder())
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  use rows <- result.map(conversation_sql.creation_receipt(db:, id:))
+  list.first(rows) |> option.from_result
 }
 
-const creation_query =
-  "SELECT submitted,resolved,decided_at,deleted_at FROM session_creation WHERE session_id=?"
-
-fn creation_decoder() -> decode.Decoder(CreationRecord) {
-  use submitted <- decode.field(0, decode.optional(decode.string))
-  use resolved <- decode.field(1, decode.optional(decode.string))
-  use decided_at <- decode.field(2, decode.optional(decode.int))
-  use deleted_at <- decode.field(3, decode.optional(decode.int))
-  decode.success(CreationRecord(submitted, resolved, decided_at, deleted_at))
-}
+const creation_prune_batch = 128
 
 pub fn prune_creation(ledger: store.Store) -> Result(Nil, String) {
-  store.write(
-    ledger,
-    "DELETE FROM session_creation WHERE session_id IN (SELECT session_id FROM session_creation WHERE deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 128)",
-    [sqlight.int(usage.now() - operations.retention_ms)],
-  )
+  let deleted_before = usage.now() - operations.retention_ms
+  store.writing(ledger, conversation_sql.prune_creation(
+    db: _,
+    limit: creation_prune_batch,
+    deleted_at: deleted_before,
+  ))
 }
 
 pub fn record_creation_in(
@@ -235,28 +228,17 @@ pub fn record_creation_in(
   id: String,
   creation: Creation,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO session_creation(session_id,submitted,resolved,decided_at) VALUES(?,?,?,?)",
-      [
-        sqlight.text(id),
-        sqlight.text(creation.submitted),
-        sqlight.text(creation.resolved),
-        sqlight.int(usage.now()),
-      ],
-    ),
-  )
-  store.run(
-    db,
-    "UPDATE sessions SET name=?,config_revision=config_revision+1 WHERE id=?",
-    [
-      sqlight.nullable(
-        sqlight.text,
-        option.then(creation.name, session_configuration.clean_name),
-      ),
-      sqlight.text(id),
-    ],
+  use _ <- result.try(conversation_sql.record_creation_in(
+    db: db,
+    session_id: Some(id),
+    submitted: Some(creation.submitted),
+    resolved: Some(creation.resolved),
+    decided_at: Some(usage.now()),
+  ))
+  conversation_sql.set_created_session_name(
+    db: db,
+    name: option.then(creation.name, session_configuration.clean_name),
+    id: id,
   )
 }
 
@@ -311,13 +293,11 @@ pub fn create_acp_identified(
         fn(db) {
           use _ <- result.try(refusal.storage(create_in(db, info)))
           use _ <- result.try(
-            refusal.storage(
-              store.run(
-                db,
-                "UPDATE sessions SET acp=1, acp_overlay_identities=? WHERE id=?",
-                [sqlight.text(identities), sqlight.text(info.id)],
-              ),
-            ),
+            refusal.storage(conversation_sql.create_acp_identified(
+              db: db,
+              acp_overlay_identities: identities,
+              id: info.id,
+            )),
           )
           refusal.storage(record_creation_in(db, info.id, creation))
         },
@@ -332,13 +312,11 @@ pub fn set_acp_identities(
   id: String,
   identities: String,
 ) -> Result(Nil, String) {
-  store.query(ledger, fn(db) {
-    store.run(
-      db,
-      "UPDATE sessions SET acp_overlay_identities=? WHERE id=? AND acp=1",
-      [sqlight.text(identities), sqlight.text(id)],
-    )
-  })
+  store.query(ledger, conversation_sql.set_acp_identities(
+    db: _,
+    acp_overlay_identities: identities,
+    id: id,
+  ))
 }
 
 pub fn create_child_identified(
@@ -429,17 +407,15 @@ pub fn creation_available_in(
   id: String,
 ) -> Result(Nil, Refusal) {
   use #(exists, deleted) <- result.try(
-    store.one(
-      db,
-      "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?),EXISTS(SELECT 1 FROM session_creation WHERE session_id=? AND deleted_at IS NOT NULL)",
-      [sqlight.text(id), sqlight.text(id)],
-      {
-        use exists <- decode.field(0, decode.int)
-        use deleted <- decode.field(1, decode.int)
-        decode.success(#(exists == 1, deleted == 1))
-      },
-      "creation lookup failed",
+    conversation_sql.creation_available_in(db: db, id: id, session_id: id)
+    |> result.map(
+      list.map(_, fn(row) {
+        let exists = row.already_exists
+        let deleted = row.deleted
+        #(exists == 1, deleted == 1)
+      }),
     )
+    |> albedo_sqlite.first(missing: "creation lookup failed")
     |> refusal.storage,
   )
   case exists, deleted {
@@ -466,14 +442,11 @@ pub fn finish_turn(
         now,
       ))
       use _ <- result.try(record_answer(db))
-      store.run(
-        db,
-        "UPDATE sessions SET stage=?,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions) WHERE id=?",
-        [
-          sqlight.text(session_info.stage_name(completion.stage)),
-          sqlight.int(now),
-          sqlight.text(completion.session_id),
-        ],
+      conversation_sql.finish_turn(
+        db: db,
+        stage: session_info.stage_name(completion.stage),
+        activity_at: Some(now),
+        id: completion.session_id,
       )
       |> result.replace(now)
     })
@@ -496,96 +469,40 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
   use _ <- result.try(
     store.query(store, fn(db) {
       store.transaction(db, fn() {
-        use _ <- result.try(store.exec(
-          db,
-          "CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT 'new session',cwd TEXT NOT NULL,model TEXT NOT NULL,protocol TEXT NOT NULL,stage TEXT NOT NULL DEFAULT 'idle',provider TEXT,fast INTEGER NOT NULL DEFAULT 0 CHECK(fast IN (0,1)),activity_seq INTEGER,last_assistant_at INTEGER,usage_model TEXT,usage_recorded_at INTEGER,usage_prompt_tokens INTEGER,usage_completion_tokens INTEGER,usage_cached_prompt_tokens INTEGER,usage_cache_creation_tokens INTEGER,effort TEXT); CREATE TABLE IF NOT EXISTS transcript(seq INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,timestamp INTEGER,provider TEXT,thought_ms INTEGER,row_class TEXT CHECK(row_class IN ('user','image_fit','other'))); CREATE INDEX IF NOT EXISTS transcript_session ON transcript(session,seq); CREATE INDEX IF NOT EXISTS transcript_images ON transcript(session,seq) WHERE instr(payload,CAST('stored_data' AS BLOB))>0;"
-            <> images.schema
-            <> requests.schema
-            <> usage_hours.schema
-            <> operations.schema
-            <> "CREATE TABLE IF NOT EXISTS transcript_calls(session TEXT NOT NULL REFERENCES sessions(id),call_id TEXT NOT NULL,seq INTEGER NOT NULL REFERENCES transcript(seq),name TEXT NOT NULL,call_index INTEGER NOT NULL,arguments_bytes INTEGER NOT NULL,PRIMARY KEY(session,call_id,seq)); CREATE INDEX IF NOT EXISTS transcript_calls_position ON transcript_calls(session,seq); CREATE INDEX IF NOT EXISTS transcript_calls_seq ON transcript_calls(seq);"
-            <> "CREATE TABLE IF NOT EXISTS transcript_traces(session TEXT NOT NULL REFERENCES sessions(id),cell_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,cell_id));"
-            <> "CREATE TABLE IF NOT EXISTS transcript_quarantine(seq INTEGER PRIMARY KEY,session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,healed_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS transcript_quarantine_session ON transcript_quarantine(session);"
-            <> "CREATE TABLE IF NOT EXISTS session_profile_renames(session TEXT NOT NULL REFERENCES sessions(id),from_name TEXT NOT NULL,to_name TEXT NOT NULL,through_seq INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS session_profile_renames_session ON session_profile_renames(session);"
-            <> "CREATE TABLE IF NOT EXISTS session_prompts(session TEXT NOT NULL REFERENCES sessions(id),kind TEXT NOT NULL CHECK(kind IN ('known','pinned')),instructions TEXT NOT NULL,context BLOB NOT NULL,tools TEXT,head INTEGER,PRIMARY KEY(session,kind));"
-            <> "CREATE TABLE IF NOT EXISTS session_profiles(session TEXT NOT NULL REFERENCES sessions(id),provider TEXT NOT NULL,PRIMARY KEY(session,provider)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS session_profiles_provider ON session_profiles(provider);"
-            <> "CREATE TABLE IF NOT EXISTS session_side_questions(session TEXT PRIMARY KEY REFERENCES sessions(id),id TEXT NOT NULL,question TEXT NOT NULL,asked_at INTEGER NOT NULL,dismissed INTEGER NOT NULL DEFAULT 0 CHECK(dismissed IN (0,1)),status TEXT NOT NULL CHECK(status IN ('running','answered','failed','cancelled')),answer TEXT,checkpoint INTEGER,failure TEXT,continuation_status TEXT CHECK(continuation_status IN ('none','continuing','continued')),continuation_session TEXT);"
-            <> creation_schema,
-        ))
+        use _ <- result.try(conversation_sql.create_sessions_and_transcript(db:))
+        use _ <- result.try(images_sql.create_schema(db:))
+        use _ <- result.try(requests_sql.create_schema(db:))
+        use _ <- result.try(usage_hours_sql.create_usage_hours(db:))
+        use _ <- result.try(operations_sql.create_schema(db:))
+        use _ <- result.try(conversation_sql.create_history_metadata(db:))
         use _ <- result.try(operations.recover_compactions_in(db))
         use _ <- result.try(conversation_columns.apply(db))
-        use _ <- result.try(store.exec(
-          db,
-          "CREATE INDEX IF NOT EXISTS transcript_uploads ON transcript(session,seq) WHERE row_class='user' AND instr(payload,CAST('user_image' AS BLOB))>0;",
-        ))
+        use _ <- result.try(conversation_sql.index_transcript_uploads(db:))
         use _ <- result.try(session_configuration.initialise_in(db))
         use _ <- result.try(session_workspace.initialise_in(db))
-        use _ <- result.try(
-          store.add_columns(db, "sessions", [
-            #("preview_text", "TEXT NOT NULL DEFAULT ''"),
-            #("preview_truncated", "INTEGER NOT NULL DEFAULT 0"),
-            #("preview_position", "INTEGER NOT NULL DEFAULT 0"),
-            #("transcript_count", "INTEGER"),
-            #("title_by_model", "INTEGER NOT NULL DEFAULT 0"),
-            #("auto_title_attempted", "INTEGER NOT NULL DEFAULT 0"),
-            #("acp", "INTEGER NOT NULL DEFAULT 0"),
-            #("acp_overlay_identities", "TEXT NOT NULL DEFAULT '[]'"),
-          ]),
-        )
-        use _ <- result.try(
-          store.add_columns(db, "transcript", [
-            #("summary_indexed", "INTEGER NOT NULL DEFAULT 0"),
-            #("progress_call_id", "TEXT"),
-            #("tool_title", "TEXT"),
-            #("tool_failed", "INTEGER"),
-            #("produced_by", "INTEGER"),
-            #("first_sent_by", "INTEGER"),
-          ]),
-        )
+        use _ <- result.try(conversation_sql.upgrade_session_preview_columns(
+          db: db,
+        ))
+        use _ <- result.try(conversation_sql.upgrade_transcript_link_columns(
+          db: db,
+        ))
         // Rows written before calls were linked stay unlinked: `since` is
         // the last of them, and no call claims to have first sent them.
-        use _ <- result.try(store.exec(
-          db,
-          "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL); INSERT INTO transcript_links(since) SELECT (SELECT COALESCE(MAX(seq),0) FROM transcript) WHERE NOT EXISTS (SELECT 1 FROM transcript_links); CREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL",
-        ))
-        use _ <- result.try(store.exec(
-          db,
-          "UPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE transcript_count IS NULL; CREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END",
-        ))
-        use _ <- result.try(store.exec(
-          db,
-          "DROP INDEX IF EXISTS transcript_calls_pending; DROP INDEX IF EXISTS transcript_summary_pending; CREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0",
-        ))
+        use _ <- result.try(conversation_sql.install_transcript_tracking(db:))
         use _ <- result.try(shell_commands.initialise_in(db))
         use _ <- result.try(operations.initialise(db))
         use _ <- result.try(operations.abandon_unfinished(db))
         // An editor's interrupted turn is not continued after a restart: the
         // editor sends a new prompt once it resumes.
-        use _ <- result.try(
-          store.run(
-            db,
-            "UPDATE sessions SET stage="
-              <> session_info.stage_sql(Interrupted)
-              <> " WHERE acp=1 AND stage IN ("
-              <> session_info.stage_sql(Model)
-              <> ","
-              <> session_info.stage_sql(Tool)
-              <> ")",
-            [],
-          ),
-        )
-        use _ <- result.try(
-          store.run(
-            db,
-            "UPDATE sessions SET deletion_id=NULL WHERE deletion_id IS NOT NULL",
-            [],
-          ),
-        )
+        use _ <- result.try(conversation_sql.interrupt_acp_turns(
+          db:,
+          interrupted: session_info.stage_name(Interrupted),
+          model: session_info.stage_name(Model),
+          tool: session_info.stage_name(Tool),
+        ))
+        use _ <- result.try(conversation_sql.initialise(db: db))
         use _ <- result.try(recover_sessions(db))
-        store.exec(
-          db,
-          "CREATE INDEX IF NOT EXISTS sessions_activity ON sessions(activity_seq DESC)",
-        )
+        conversation_sql.index_session_activity(db:)
       })
     }),
   )
@@ -607,19 +524,16 @@ pub fn index_entry_in(
     |> list.index_map(fn(call, index) { #(call, index) })
     |> list.try_each(fn(indexed) {
       let #(call, index) = indexed
-      store.run(
-        db,
-        "INSERT OR IGNORE INTO transcript_calls(session,call_id,seq,name,call_index,arguments_bytes) VALUES(?,?,?,?,?,?)",
-        [
-          sqlight.text(session),
-          sqlight.text(call.id),
-          sqlight.int(position),
-          sqlight.text(call.name),
-          sqlight.int(index),
-          sqlight.int(string.byte_size(
-            transcript.argument_json(call.arguments) |> json.to_string,
-          )),
-        ],
+      conversation_sql.index_entry_in(
+        db: db,
+        session: session,
+        call_id: call.id,
+        seq: position,
+        name: call.name,
+        call_index: index,
+        arguments_bytes: string.byte_size(
+          transcript.argument_json(call.arguments) |> json.to_string,
+        ),
       )
     }),
   )
@@ -637,27 +551,19 @@ fn index_preview_in(
     None -> Ok(Nil)
     Some(text) -> {
       let prefix = scalars.take(text, 256)
-      store.run(
-        db,
-        "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=? AND preview_position<?",
-        [
-          sqlight.text(prefix),
-          sqlight.int(case prefix == text {
-            True -> 0
-            False -> 1
-          }),
-          sqlight.int(position),
-          sqlight.text(session),
-          sqlight.int(position),
-        ],
+      conversation_sql.index_preview_in(
+        db: db,
+        preview_text: prefix,
+        preview_truncated: case prefix == text {
+          True -> 0
+          False -> 1
+        },
+        position:,
+        session:,
       )
     }
   })
-  store.run(
-    db,
-    "UPDATE transcript SET calls_indexed=1,summary_indexed=1 WHERE seq=? AND session=?",
-    [sqlight.int(position), sqlight.text(session)],
-  )
+  conversation_sql.mark_entry_indexed(db: db, seq: position, session: session)
 }
 
 /// Point the preview at `latest`, the newest user text among the rows that
@@ -671,21 +577,18 @@ pub fn reset_preview_in(
 ) -> Result(Nil, String) {
   let text = option.unwrap(latest, "")
   let prefix = scalars.take(text, 256)
-  store.run(
-    db,
-    "UPDATE sessions SET preview_text=?,preview_truncated=?,preview_position=? WHERE id=?",
-    [
-      sqlight.text(prefix),
-      sqlight.int(case prefix == text {
-        True -> 0
-        False -> 1
-      }),
-      sqlight.int(case latest {
-        Some(_) -> position
-        None -> 0
-      }),
-      sqlight.text(session),
-    ],
+  conversation_sql.reset_preview_in(
+    db: db,
+    preview_text: prefix,
+    preview_truncated: case prefix == text {
+      True -> 0
+      False -> 1
+    },
+    preview_position: case latest {
+      Some(_) -> position
+      None -> 0
+    },
+    id: session,
   )
 }
 
@@ -703,25 +606,19 @@ pub fn heal_in(
     <> ")."
   let note = types.User("<system-note>" <> body <> "</system-note>")
   let healed_kind = transcript.Note("note", body)
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT OR IGNORE INTO transcript_quarantine(seq,session,payload,healed_at) VALUES(?,?,?,unixepoch())",
-      [sqlight.int(position), sqlight.text(session), sqlight.blob(payload)],
-    ),
-  )
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE transcript SET payload=?,row_class=?,row_kind=? WHERE seq=?",
-      [
-        sqlight.blob(codec.pack(note)),
-        sqlight.text(transcript.row_class(note)),
-        sqlight.text(transcript.kind_json(healed_kind)),
-        sqlight.int(position),
-      ],
-    ),
-  )
+  use _ <- result.try(conversation_sql.heal_in(
+    db: db,
+    seq: Some(position),
+    session: session,
+    payload: payload,
+  ))
+  use _ <- result.try(conversation_sql.replace_quarantined_entry(
+    db: db,
+    payload: codec.pack(note),
+    row_class: Some(transcript.row_class(note)),
+    row_kind: Some(transcript.kind_json(healed_kind)),
+    seq: position,
+  ))
   io.println_error(
     "transcript row "
     <> int.to_string(position)
@@ -740,123 +637,56 @@ fn move_rows_in(
   moves: List(#(Int, Int)),
 ) -> Result(Nil, String) {
   use <- bool.guard(moves == [], Ok(Nil))
-  let from = list.map(moves, fn(move) { move.0 })
-  let marks = marks(from)
-  let keyed = [sqlight.text(session), ..list.map(from, sqlight.int)]
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase,stamped,row_kind FROM transcript WHERE session=? AND seq IN ("
-      <> marks
-      <> ")",
-    keyed,
-    moved_row_decoder(),
-  ))
+  // The caller's transaction drops the worktable on rollback. A successful
+  // move drops it before returning, so a later move can use this connection.
+  use _ <- result.try(move_map_sql.create(db:))
+  use _ <- result.try(move_map_sql.stage(db:, moves: encode_moves(moves)))
+  use rows <- result.try(move_map_sql.rows_to_move(db:, session:))
+  let by_seq =
+    list.fold(rows, dict.new(), fn(by_seq, row) {
+      dict.insert(by_seq, row.seq, row)
+    })
   use _ <- result.try(
     list.try_each(moves, fn(move) {
-      case list.find(rows, fn(row) { row.0 == move.0 }) {
-        Error(_) -> Error("transcript row to move is missing")
-        Ok(#(_, values)) ->
-          store.run(
-            db,
-            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=?,stamped=?,row_kind=? WHERE session=? AND seq=?",
-            list.append(values, [sqlight.text(session), sqlight.int(move.1)]),
-          )
-      }
+      use row <- result.try(
+        dict.get(by_seq, move.0)
+        |> result.replace_error("transcript row to move is missing"),
+      )
+      conversation_sql.replace_moved_row(
+        db:,
+        session:,
+        seq: move.1,
+        payload: row.payload,
+        timestamp: row.timestamp,
+        provider: row.provider,
+        thought_ms: row.thought_ms,
+        row_class: row.row_class,
+        turn_id: row.turn_id,
+        calls_indexed: row.calls_indexed,
+        summary_indexed: row.summary_indexed,
+        phase: row.phase,
+        stamped: row.stamped,
+        row_kind: row.row_kind,
+      )
     }),
   )
-  let remap = fn(column) {
-    column
-    <> "=CASE "
-    <> column
-    <> string.repeat(" WHEN ? THEN ?", list.length(moves))
-    <> " END"
-  }
-  let pairs =
-    list.flat_map(moves, fn(move) { [sqlight.int(move.0), sqlight.int(move.1)] })
-  use _ <- result.try(
-    list.try_each(
-      [
-        "transcript_calls", "submission_events", "continuation_markers",
-        "provider_requests",
-      ],
-      fn(table) {
-        store.run(
-          db,
-          "UPDATE "
-            <> table
-            <> " SET "
-            <> remap("seq")
-            <> " WHERE session=? AND seq IN ("
-            <> marks
-            <> ")",
-          list.append(pairs, keyed),
-        )
-      },
-    ),
-  )
-  use _ <- result.try(store.run(
-    db,
-    "UPDATE operations SET "
-      <> remap("committed_seq")
-      <> " WHERE committed_seq IN ("
-      <> marks
-      <> ")",
-    list.append(pairs, list.map(from, sqlight.int)),
-  ))
+  let reindex = [
+    move_map_sql.remap_call_positions,
+    move_map_sql.remap_submission_positions,
+    move_map_sql.remap_continuation_positions,
+    move_map_sql.remap_request_positions,
+  ]
+  use _ <- result.try(list.try_each(reindex, fn(query) { query(db, session) }))
+  use _ <- result.try(move_map_sql.remap_operation_positions(db:))
   // A quarantined row is keyed by its seq, so moved ones step aside first.
-  use _ <- result.try(store.run(
-    db,
-    "UPDATE transcript_quarantine SET seq=-seq WHERE session=? AND seq IN ("
-      <> marks
-      <> ")",
-    keyed,
-  ))
-  store.run(
-    db,
-    "UPDATE transcript_quarantine SET "
-      <> remap("seq")
-      <> " WHERE session=? AND seq<0",
-    list.append(
-      list.flat_map(moves, fn(move) {
-        [sqlight.int(-move.0), sqlight.int(move.1)]
-      }),
-      [sqlight.text(session)],
-    ),
-  )
+  use _ <- result.try(move_map_sql.park_quarantine_positions(db:, session:))
+  use _ <- result.try(move_map_sql.restore_quarantine_positions(db:, session:))
+  move_map_sql.drop(db:)
 }
 
-/// One `?` per value, for an `IN (...)` list.
-fn marks(values: List(a)) -> String {
-  string.join(list.map(values, fn(_) { "?" }), ",")
-}
-
-fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
-  use seq <- decode.field(0, decode.int)
-  use payload <- decode.field(1, decode.bit_array)
-  use timestamp <- decode.field(2, decode.optional(decode.int))
-  use provider <- decode.field(3, decode.optional(decode.string))
-  use thought_ms <- decode.field(4, decode.optional(decode.int))
-  use row_class <- decode.field(5, decode.optional(decode.string))
-  use turn_id <- decode.field(6, decode.optional(decode.string))
-  use calls_indexed <- decode.field(7, decode.int)
-  use summary_indexed <- decode.field(8, decode.int)
-  use phase <- decode.field(9, decode.optional(decode.string))
-  use stamped <- decode.field(10, decode.int)
-  use row_kind <- decode.field(11, decode.optional(decode.string))
-  decode.success(
-    #(seq, [
-      sqlight.blob(payload),
-      sqlight.nullable(sqlight.int, timestamp),
-      sqlight.nullable(sqlight.text, provider),
-      sqlight.nullable(sqlight.int, thought_ms),
-      sqlight.nullable(sqlight.text, row_class),
-      sqlight.nullable(sqlight.text, turn_id),
-      sqlight.int(calls_indexed),
-      sqlight.int(summary_indexed),
-      sqlight.nullable(sqlight.text, phase),
-      sqlight.int(stamped),
-      sqlight.nullable(sqlight.text, row_kind),
-    ]),
+fn encode_moves(moves: List(#(Int, Int))) -> String {
+  json.to_string(
+    json.array(moves, fn(move) { json.array([move.0, move.1], json.int) }),
   )
 }
 
@@ -882,15 +712,12 @@ fn settle_results_in(
 ) -> Result(Nil, String) {
   let answered = tool_results.answered(inputs)
   use <- bool.guard(answered == [], Ok(Nil))
-  use start <- result.try(store.one(
-    db,
-    "SELECT MIN(seq) FROM (SELECT MAX(seq) AS seq FROM transcript_calls WHERE session=? AND call_id IN ("
-      <> marks(answered)
-      <> ") GROUP BY call_id)",
-    [sqlight.text(session), ..list.map(answered, sqlight.text)],
-    decode.field(0, decode.optional(decode.int), decode.success),
-    "tool call position",
-  ))
+  let call_ids = json.to_string(json.array(answered, json.string))
+  use row <- result.try(
+    conversation_sql.earliest_answered_call(db:, session:, call_ids:)
+    |> albedo_sqlite.first(missing: "tool call position"),
+  )
+  let start = row
   case start {
     None -> Ok(Nil)
     Some(start) -> settle_since_in(db, session, start)
@@ -903,16 +730,14 @@ fn settle_since_in(
   start: Int,
 ) -> Result(Nil, String) {
   use rows <- result.try(
-    store.rows(
-      db,
-      "SELECT seq,payload,row_class FROM transcript WHERE session=? AND seq>=? ORDER BY seq",
-      [sqlight.text(session), sqlight.int(start)],
-      {
-        use seq <- decode.field(0, decode.int)
-        use payload <- decode.field(1, decode.bit_array)
-        use row_class <- decode.field(2, decode.optional(decode.string))
-        decode.success(#(seq, payload, row_class))
-      },
+    conversation_sql.settle_since_in(db: db, session: session, seq: start)
+    |> result.map(
+      list.map(_, fn(row) {
+        let seq = row.seq
+        let payload = row.payload
+        let row_class = row.row_class
+        #(seq, payload, row_class)
+      }),
     ),
   )
   let entries =
@@ -942,36 +767,28 @@ fn settle_since_in(
   }
 }
 
+const index_page_rows = 128
+
 /// Index saved rows in bounded store turns. Indexed rows are skipped, so
 /// an interrupted startup resumes its scan instead of loading the whole ledger.
 fn index_saved_entries(ledger: store.Store) -> Result(Nil, String) {
   use count <- result.try(
     store.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use rows <- result.try(
-          store.rows(
-            db,
-            "SELECT seq,session,payload,calls_indexed,row_kind FROM transcript WHERE calls_indexed=0 OR summary_indexed=0 ORDER BY seq LIMIT 128",
-            [],
-            {
-              use position <- decode.field(0, decode.int)
-              use session <- decode.field(1, decode.string)
-              use payload <- decode.field(2, decode.bit_array)
-              use calls_indexed <- decode.field(3, sqlight.decode_bool())
-              use kind <- decode.field(4, saved_kind())
-              decode.success(#(position, session, payload, calls_indexed, kind))
-            },
-          ),
-        )
+        use rows <- result.try(conversation_sql.pending_entry_index(
+          db:,
+          limit: index_page_rows,
+        ))
         use _ <- result.try(
           list.try_each(rows, fn(row) {
-            use input <- result.try(case codec.unpack(row.2, unread) {
+            use input <- result.try(case codec.unpack(row.payload, unread) {
               Ok(input) -> Ok(input)
-              Error(Nil) -> heal_in(db, row.1, row.0, row.2)
+              Error(Nil) -> heal_in(db, row.session, row.seq, row.payload)
             })
-            case row.3 {
-              True -> index_preview_in(db, row.1, row.0, input, row.4)
-              False -> index_entry_in(db, row.1, row.0, input, row.4)
+            let kind = parse_saved_kind(row.row_kind)
+            case row.calls_indexed != 0 {
+              True -> index_preview_in(db, row.session, row.seq, input, kind)
+              False -> index_entry_in(db, row.session, row.seq, input, kind)
             }
           }),
         )
@@ -979,35 +796,21 @@ fn index_saved_entries(ledger: store.Store) -> Result(Nil, String) {
       })
     }),
   )
-  case count == 128 {
+  case count == index_page_rows {
     True -> index_saved_entries(ledger)
     False -> Ok(Nil)
   }
 }
 
-fn recovery_decoder() -> decode.Decoder(#(String, String, Int)) {
-  use id <- decode.field(0, decode.string)
-  use title <- decode.field(1, decode.string)
-  use activity_seq <- decode.field(2, decode.int)
-  decode.success(#(id, title, activity_seq))
-}
-
 fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
-  use sessions <- result.try(store.rows(
-    db,
-    "SELECT id,COALESCE(title,''),COALESCE(activity_seq,-1) FROM sessions WHERE activity_seq IS NULL OR title IS NULL OR title=''",
-    [],
-    recovery_decoder(),
-  ))
+  use sessions <- result.try(conversation_sql.sessions_to_recover(db:))
   list.try_each(sessions, fn(session) {
-    let #(id, saved_title, activity_seq) = session
-    use last_seq <- result.try(store.one(
-      db,
-      "SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?",
-      [sqlight.text(id)],
-      decode.field(0, decode.int, decode.success),
-      "could not recover session activity",
-    ))
+    let conversation_sql.SessionsToRecoverRow(id, saved_title, activity_seq) =
+      session
+    use last_seq <- result.try(
+      conversation_sql.transcript_head(db: db, session: id)
+      |> albedo_sqlite.first(missing: "could not recover session activity"),
+    )
     use recovered_title <- result.try(
       case
         saved_title == ""
@@ -1015,35 +818,25 @@ fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
       {
         False -> Ok(saved_title)
         True ->
-          store.rows(
-            db,
-            "SELECT payload,row_kind FROM transcript WHERE session=? ORDER BY seq",
-            [sqlight.text(id)],
-            {
-              use payload <- decode.field(0, decode.bit_array)
-              use kind <- decode.field(1, saved_kind())
-              decode.success(#(payload, kind))
-            },
-          )
+          conversation_sql.recovery_title_entries(db:, session: id)
           |> result.map(fn(rows) {
             rows
             |> list.filter_map(fn(row) {
-              codec.unpack(row.0, unread)
-              |> result.map(fn(input) { #(input, row.1) })
+              codec.unpack(row.payload, unread)
+              |> result.map(fn(input) {
+                #(input, parse_saved_kind(row.row_kind))
+              })
             })
             |> latest_user
             |> title_or_default
           })
       },
     )
-    store.run(
-      db,
-      "UPDATE sessions SET title=?,activity_seq=CASE WHEN activity_seq IS NULL THEN ? ELSE activity_seq END WHERE id=?",
-      [
-        sqlight.text(recovered_title),
-        sqlight.int(last_seq),
-        sqlight.text(id),
-      ],
+    conversation_sql.recover_title_and_activity(
+      db:,
+      id:,
+      title: recovered_title,
+      last_seq: Some(last_seq),
     )
   })
 }
@@ -1052,11 +845,10 @@ pub fn assign_provider(
   store: store.Store,
   provider: String,
 ) -> Result(Nil, String) {
-  store.write(
-    store,
-    "UPDATE sessions SET provider=? WHERE provider IS NULL OR provider=''",
-    [sqlight.text(provider)],
-  )
+  store.writing(store, conversation_sql.assign_provider(
+    db: _,
+    provider: Some(provider),
+  ))
 }
 
 /// A session's note that its rows up to `through` tagged `from` were written
@@ -1086,24 +878,21 @@ pub fn rename_provider(
     store.transaction(db, fn() {
       use _ <- result.try(retire_in(db, to))
       // Notes already naming `from` now name `to`, so one note is one step.
-      use _ <- result.try(
-        store.run(
-          db,
-          "UPDATE session_profile_renames SET to_name=? WHERE to_name=?",
-          [sqlight.text(to), sqlight.text(from)],
-        ),
-      )
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT INTO session_profile_renames(session,from_name,to_name,through_seq) SELECT session,?,?,(SELECT COALESCE(MAX(seq),0) FROM transcript) FROM session_profiles WHERE provider=?",
-          [sqlight.text(from), sqlight.text(to), sqlight.text(from)],
-        ),
-      )
-      store.run(
-        db,
-        "UPDATE sessions SET provider=?,config_revision=config_revision+1 WHERE provider=?",
-        [sqlight.text(to), sqlight.text(from)],
+      use _ <- result.try(conversation_sql.redirect_profile_renames(
+        db: db,
+        to_name: to,
+        to_name_2: from,
+      ))
+      use _ <- result.try(conversation_sql.record_profile_rename(
+        db: db,
+        from_name: from,
+        to_name: to,
+        provider: from,
+      ))
+      conversation_sql.rename_session_provider(
+        db: db,
+        provider: Some(to),
+        provider_2: from,
       )
     })
   })
@@ -1123,17 +912,16 @@ pub fn retire_provider(
 /// Notes that rows tagged `name`, and rows a rename gave to `name`, belong to
 /// no profile (`retired`).
 fn retire_in(db: sqlight.Connection, name: String) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE session_profile_renames SET to_name=? WHERE to_name=?",
-      [sqlight.text(retired), sqlight.text(name)],
-    ),
-  )
-  store.run(
-    db,
-    "INSERT INTO session_profile_renames(session,from_name,to_name,through_seq) SELECT session,?,?,(SELECT COALESCE(MAX(seq),0) FROM transcript) FROM session_profiles WHERE provider=?",
-    [sqlight.text(name), sqlight.text(retired), sqlight.text(name)],
+  use _ <- result.try(conversation_sql.redirect_profile_renames(
+    db: db,
+    to_name: retired,
+    to_name_2: name,
+  ))
+  conversation_sql.record_profile_rename(
+    db: db,
+    from_name: name,
+    to_name: retired,
+    provider: name,
   )
 }
 
@@ -1146,17 +934,17 @@ pub fn profile_renames(
   store: store.Store,
   session: String,
 ) -> Result(List(ProfileRename), String) {
-  store.read(
-    store,
-    "SELECT from_name,to_name,through_seq FROM session_profile_renames WHERE session=? ORDER BY through_seq",
-    [sqlight.text(session)],
-    {
-      use from <- decode.field(0, decode.string)
-      use to <- decode.field(1, decode.string)
-      use through <- decode.field(2, decode.int)
-      decode.success(ProfileRename(from, to, through))
-    },
-  )
+  store.reading(store, fn(connection) {
+    conversation_sql.profile_renames(db: connection, session: session)
+    |> result.map(
+      list.map(_, fn(row) {
+        let from = row.from_name
+        let to = row.to_name
+        let through = row.through_seq
+        ProfileRename(from, to, through)
+      }),
+    )
+  })
 }
 
 /// The profile a row tagged `provider` at `seq` belongs to now: the earliest
@@ -1179,39 +967,26 @@ pub fn assign_session_provider(
   id: String,
   provider: String,
 ) -> Result(Nil, String) {
-  store.write(
-    store,
-    "UPDATE sessions SET provider=? WHERE id=? AND (provider IS NULL OR provider='')",
-    [sqlight.text(provider), sqlight.text(id)],
-  )
+  store.writing(store, conversation_sql.assign_session_provider(
+    db: _,
+    provider: Some(provider),
+    id: id,
+  ))
 }
 
 pub fn list(store: store.Store) -> Result(List(Info), String) {
-  store.read(
-    store,
-    "SELECT "
-      <> session_rows.info_columns
-      <> " FROM sessions WHERE stage!="
-      <> session_info.stage_sql(Importing)
-      <> " ORDER BY activity_seq DESC,rowid DESC",
-    [],
-    session_rows.info_decoder(),
-  )
+  store.reading(store, session_rows.list_visible)
 }
 
 /// When each session last committed a turn, or was created, in milliseconds.
 pub fn activity(store: store.Store) -> Result(List(#(String, Int)), String) {
-  store.read(
-    store,
-    "SELECT id,COALESCE(activity_at,created_at,0) FROM sessions WHERE stage!="
-      <> session_info.stage_sql(Importing),
-    [],
-    {
-      use id <- decode.field(0, decode.string)
-      use at <- decode.field(1, decode.int)
-      decode.success(#(id, at))
-    },
-  )
+  store.reading(store, fn(db) {
+    conversation_sql.session_activity(
+      db:,
+      importing: session_info.stage_name(Importing),
+    )
+    |> result.map(list.map(_, fn(row) { #(row.id, row.activity) }))
+  })
 }
 
 /// Remove a stopped, claimed member and its dependent records atomically.
@@ -1223,24 +998,18 @@ pub fn delete_claimed(
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use token <- result.try(store.one(
-        db,
-        "SELECT deletion_id FROM sessions WHERE id=?",
-        [sqlight.text(id)],
-        decode.field(0, decode.optional(decode.string), decode.success),
-        "session not found",
-      ))
+      use token <- result.try(
+        conversation_sql.delete_claimed(db: db, id: id)
+        |> albedo_sqlite.first(missing: "session not found"),
+      )
       use _ <- result.try(case token == Some(claim.token) {
         True -> Ok(Nil)
         False -> Error("deletion claim changed")
       })
-      use children <- result.try(store.one(
-        db,
-        "SELECT COUNT(*) FROM session_family WHERE parent=?",
-        [sqlight.text(id)],
-        decode.field(0, decode.int, decode.success),
-        "family unavailable",
-      ))
+      use children <- result.try(
+        family_sql.count_children(db: db, parent: id)
+        |> albedo_sqlite.first(missing: "family unavailable"),
+      )
       use _ <- result.try(case children {
         0 -> Ok(Nil)
         _ -> Error("a captured child could not be removed")
@@ -1257,58 +1026,62 @@ fn delete_in(
 ) -> Result(Nil, String) {
   use _ <- result.try(operations.cancel_in(db, id))
   use _ <- result.try(operations.finish_deleted_session_in(db, id))
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO session_creation(session_id,deleted_at) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET deleted_at=excluded.deleted_at",
-      [sqlight.text(id), sqlight.int(usage.now())],
-    ),
-  )
-  use hashes <- result.try(images.session_hashes(db, id))
-  use tables <- result.try(store.rows(
-    db,
-    "SELECT name FROM sqlite_master WHERE type='table'",
-    [],
-    decode.field(0, decode.string, decode.success),
+  use _ <- result.try(conversation_sql.delete_in(
+    db: db,
+    session_id: Some(id),
+    deleted_at: Some(usage.now()),
   ))
+  use hashes <- result.try(images.session_hashes(db, id))
+  use tables <- result.try(schema_sql.table_names(db: db))
   use _ <- result.try(case list.contains(tables, "session_family") {
     True -> family.changed_in(db, id)
     False -> Ok(Nil)
   })
   use cell_hashes <- result.try(case list.contains(tables, "cells") {
-    True -> journal.session_hashes(db, id)
+    True -> cell_storage.session_hashes(db, id)
     False -> Ok([])
   })
-  use _ <- result.try(
-    list.try_each(
-      [
-        "shell_command_output",
-        "shell_commands",
-        "transcript_calls",
-        "transcript_traces",
-        "transcript_quarantine",
-        "transcript",
-        "submission_events",
-        "continuation_markers",
-        "provider_requests",
-        "session_extensions",
-        "session_selection",
-        "session_family",
-        "session_profile_renames",
-        "session_profiles",
-        "session_prompts",
-        "session_side_questions",
-      ],
-      fn(table) {
-        case list.contains(tables, table) {
-          False -> Ok(Nil)
-          True ->
-            store.run(db, "DELETE FROM " <> table <> " WHERE session=?", [
-              sqlight.text(id),
-            ])
-        }
-      },
+  let cleanups = [
+    #(
+      "shell_command_output",
+      shell_commands_sql.delete_session_shell_command_output,
     ),
+    #("shell_commands", shell_commands_sql.delete_session_shell_commands),
+    #("transcript_calls", conversation_sql.delete_session_transcript_calls),
+    #("transcript_traces", conversation_sql.delete_session_transcript_traces),
+    #(
+      "transcript_quarantine",
+      conversation_sql.delete_session_transcript_quarantine,
+    ),
+    #("transcript", conversation_sql.delete_session_transcript),
+    #("submission_events", operations_sql.delete_session_submission_events),
+    #(
+      "continuation_markers",
+      conversation_sql.delete_session_continuation_markers,
+    ),
+    #("provider_requests", requests_sql.delete_session_provider_requests),
+    #("session_extensions", session_configuration_sql.clear_extension_choices),
+    #("session_selection", session_configuration_sql.clear_selection_choices),
+    #("session_family", family_sql.delete_session_session_family),
+    #(
+      "session_profile_renames",
+      conversation_sql.delete_session_session_profile_renames,
+    ),
+    #("session_profiles", conversation_sql.delete_session_session_profiles),
+    #("session_prompts", conversation_sql.delete_session_session_prompts),
+    #(
+      "session_side_questions",
+      conversation_sql.delete_session_session_side_questions,
+    ),
+  ]
+  use _ <- result.try(
+    list.try_each(cleanups, fn(cleanup) {
+      let #(table, delete) = cleanup
+      case list.contains(tables, table) {
+        False -> Ok(Nil)
+        True -> delete(db, id)
+      }
+    }),
   )
   // Cell rows stay until here: deleting them feeds the image reference count
   // released below, in this transaction.
@@ -1317,9 +1090,7 @@ fn delete_in(
     False -> Ok(Nil)
   })
   use _ <- result.try(list.try_each(cleaners, fn(clean) { clean(db, id) }))
-  use _ <- result.try(
-    store.run(db, "DELETE FROM sessions WHERE id=?", [sqlight.text(id)]),
-  )
+  use _ <- result.try(conversation_sql.delete_session_record(db: db, id: id))
   images.release(db, list.append(hashes, cell_hashes) |> list.unique)
 }
 
@@ -1349,11 +1120,7 @@ pub fn create_child(
         case string.trim(verifier) {
           "" -> Ok(Nil)
           command ->
-            store.run(
-              db,
-              "UPDATE session_family SET verifier=? WHERE session=?",
-              [sqlight.text(command), sqlight.text(info.id)],
-            )
+            family_sql.set_verifier(db: db, verifier: command, session: info.id)
         }
         |> refusal.storage,
       )
@@ -1366,27 +1133,44 @@ pub fn create(store: store.Store, info: Info) -> Result(Nil, String) {
   store.query(store, create_in(_, info))
 }
 
+/// Make the peer and its origin visible together before its task is posted.
+pub fn create_peer(
+  ledger: store.Store,
+  info: Info,
+  caller: String,
+  role: String,
+) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(create_in(db, info))
+      conversation_sql.record_peer_origin(
+        db:,
+        role:,
+        caller: Some(caller),
+        session: info.id,
+      )
+    })
+  })
+}
+
 fn create_in(db: sqlight.Connection, info: Info) -> Result(Nil, String) {
-  store.run(
-    db,
-    "INSERT INTO sessions(id,title,cwd,provider,model,protocol,fast,cyber_access,activity_seq,last_assistant_at,effort,created_at,activity_at) SELECT ?,?,?,?,?,?,?,?,COALESCE(MAX(activity_seq),0)+1,?,?,?,? FROM sessions",
-    [
-      sqlight.text(info.id),
-      sqlight.text(info.title),
-      sqlight.text(info.cwd),
-      sqlight.text(info.provider),
-      sqlight.text(info.model),
-      sqlight.text(protocol(info.protocol)),
-      sqlight.int(case info.fast {
-        True -> 1
-        False -> 0
-      }),
-      sqlight.nullable(sqlight.text, info.cyber_access),
-      sqlight.nullable(sqlight.int, info.last_assistant_at),
-      sqlight.nullable(sqlight.text, info.effort),
-      sqlight.int(usage.now()),
-      sqlight.int(usage.now()),
-    ],
+  conversation_sql.create_session(
+    db:,
+    id: Some(info.id),
+    title: info.title,
+    cwd: info.cwd,
+    provider: Some(info.provider),
+    model: info.model,
+    protocol: protocol(info.protocol),
+    fast: case info.fast {
+      True -> 1
+      False -> 0
+    },
+    cyber_access: info.cyber_access,
+    last_assistant_at: info.last_assistant_at,
+    effort: info.effort,
+    created_at: Some(usage.now()),
+    activity_at: Some(usage.now()),
   )
 }
 
@@ -1400,25 +1184,10 @@ pub fn title_by_model_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Bool, String) {
-  store.one(
-    db,
-    "SELECT title_by_model FROM sessions WHERE id=?",
-    [sqlight.text(id)],
-    decode.field(0, sqlight.decode_bool(), decode.success),
-    "session not found",
-  )
-}
-
-/// Makes `name` the session's title, as the model's own choice.
-pub fn set_model_title_in(
-  db: sqlight.Connection,
-  id: String,
-  name: String,
-) -> Result(Nil, String) {
-  store.run(db, "UPDATE sessions SET title=?,title_by_model=1 WHERE id=?", [
-    sqlight.text(name),
-    sqlight.text(id),
-  ])
+  use rows <- result.try(conversation_sql.title_by_model_in(db:, id:))
+  list.first(rows)
+  |> result.replace_error("session not found")
+  |> result.map(fn(value) { value != 0 })
 }
 
 pub fn title(text: String) -> String {
@@ -1477,12 +1246,9 @@ pub fn latest_user(
 
 /// A stored row kind; a row with none, or one this daemon did not write, has
 /// none.
-pub fn saved_kind() -> decode.Decoder(Option(transcript.Kind)) {
-  decode.optional(decode.string)
-  |> decode.map(fn(text) {
-    option.then(text, fn(text) {
-      transcript.parse_kind(text) |> option.from_result
-    })
+pub fn parse_saved_kind(text: Option(String)) -> Option(transcript.Kind) {
+  option.then(text, fn(text) {
+    transcript.parse_kind(text) |> option.from_result
   })
 }
 
@@ -1575,41 +1341,30 @@ fn open_back(
   open: Open,
 ) -> Result(List(types.ToolCall), String) {
   use rows <- result.try(
-    store.snapshot(ledger, fn(db) {
-      store.rows(
-        db,
-        "SELECT seq,payload,turn_id FROM transcript WHERE session=? AND seq<? AND (row_class IS NULL OR row_class='other') ORDER BY seq DESC LIMIT ?",
-        [
-          sqlight.text(session),
-          sqlight.int(before),
-          sqlight.int(scan_page_rows),
-        ],
-        {
-          use seq <- decode.field(0, decode.int)
-          use payload <- decode.field(1, decode.bit_array)
-          use turn <- decode.field(2, decode.optional(decode.string))
-          decode.success(#(seq, payload, turn))
-        },
-      )
-    }),
+    store.snapshot(ledger, conversation_sql.scan_before(
+      db: _,
+      session:,
+      boundary: before,
+      page_size: scan_page_rows,
+    )),
   )
   let full = list.length(rows) == scan_page_rows
   case open_rows(rows, open), list.last(rows) {
-    Continue(open), Ok(#(seq, _, _)) if full ->
-      open_back(ledger, session, seq, open)
+    Continue(open), Ok(row) if full -> open_back(ledger, session, row.seq, open)
     Continue(open), _ | Stop(open), _ -> Ok(open.calls)
   }
 }
 
 fn open_rows(
-  rows: List(#(Int, BitArray, Option(String))),
+  rows: List(conversation_sql.ScanRow),
   open: Open,
 ) -> FoldStep(Open) {
   case rows {
     [] -> Continue(open)
-    [#(_, _, Some(turn)), ..] if open.turn != None && open.turn != Some(turn) ->
-      Stop(open)
-    [#(_, payload, turn), ..rest] -> {
+    [conversation_sql.ScanRow(turn_id: Some(turn), ..), ..]
+      if open.turn != None && open.turn != Some(turn)
+    -> Stop(open)
+    [conversation_sql.ScanRow(payload:, turn_id: turn, ..), ..rest] -> {
       let open = case open.turn {
         None -> Open(..open, turn: turn)
         Some(_) -> open
@@ -1709,33 +1464,13 @@ fn scan_pages(
   acc: a,
   step: fn(a, types.Input) -> FoldStep(a),
 ) -> Result(a, String) {
-  let #(bound, order) = case newest_first {
-    True -> #("seq<?", "DESC")
-    False -> #("seq>?", "")
+  let query = case newest_first {
+    True -> conversation_sql.scan_before
+    False -> conversation_sql.scan_after
   }
   let page =
     store.snapshot(ledger, fn(db) {
-      use rows <- result.map(
-        store.rows(
-          db,
-          "SELECT seq,payload,turn_id FROM transcript WHERE session=? AND "
-            <> bound
-            <> " AND (row_class IS NULL OR row_class='other') ORDER BY seq "
-            <> order
-            <> " LIMIT ?",
-          [
-            sqlight.text(session),
-            sqlight.int(position),
-            sqlight.int(scan_page_rows),
-          ],
-          {
-            use seq <- decode.field(0, decode.int)
-            use payload <- decode.field(1, decode.bit_array)
-            use row_turn <- decode.field(2, decode.optional(decode.string))
-            decode.success(#(seq, payload, row_turn))
-          },
-        ),
-      )
+      use rows <- result.map(query(db, session, position, scan_page_rows))
       #(
         scan_rows(rows, turn, acc, step),
         list.last(rows),
@@ -1745,23 +1480,24 @@ fn scan_pages(
   case page {
     Error(error) -> Error(error)
     Ok(#(Stop(acc), _, _)) -> Ok(acc)
-    Ok(#(Continue(acc), Ok(#(last, _, _)), True)) ->
-      scan_pages(ledger, session, newest_first, turn, last, acc, step)
+    Ok(#(Continue(acc), Ok(last), True)) ->
+      scan_pages(ledger, session, newest_first, turn, last.seq, acc, step)
     Ok(#(Continue(acc), _, _)) -> Ok(acc)
   }
 }
 
 fn scan_rows(
-  rows: List(#(Int, BitArray, Option(String))),
+  rows: List(conversation_sql.ScanRow),
   turn: Option(String),
   acc: a,
   step: fn(a, types.Input) -> FoldStep(a),
 ) -> FoldStep(a) {
   case rows {
     [] -> Continue(acc)
-    [#(_, _, Some(row_turn)), ..] if turn != None && turn != Some(row_turn) ->
-      Stop(acc)
-    [#(_, payload, _), ..rest] ->
+    [conversation_sql.ScanRow(turn_id: Some(row_turn), ..), ..]
+      if turn != None && turn != Some(row_turn)
+    -> Stop(acc)
+    [conversation_sql.ScanRow(payload:, ..), ..rest] ->
       case codec.unpack(payload, unread) {
         Error(_) -> scan_rows(rest, turn, acc, step)
         Ok(input) ->
@@ -1793,12 +1529,7 @@ pub fn load_sources(
 ) -> Result(List(transcript.SourcedEntry), String) {
   use upper <- result.try(
     store.snapshot(store, fn(db) {
-      store.rows(
-        db,
-        "SELECT COALESCE(MAX(seq),-1) FROM transcript WHERE session=?",
-        [sqlight.text(id)],
-        decode.field(0, decode.int, decode.success),
-      )
+      conversation_sql.load_sources(db: db, session: id)
       |> result.map(fn(rows) { list.first(rows) |> result.unwrap(-1) })
     }),
   )
@@ -1832,22 +1563,16 @@ fn source_pages(
   upper: Int,
   pages: List(List(SourceRow)),
 ) -> Result(List(List(SourceRow)), String) {
-  let page =
-    store.snapshot(store, fn(db) {
-      store.rows(
-        db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
-        [
-          sqlight.text(id),
-          sqlight.int(after),
-          sqlight.int(upper),
-          sqlight.int(load_page_rows),
-        ],
-        codec.source_row(),
-      )
-    })
   // New rows may land between pages; the captured upper bound keeps one view.
-  use rows <- result.try(page)
+  use rows <- result.try(
+    store.snapshot(store, transcript_rows.sources(
+      _,
+      id,
+      after,
+      upper,
+      load_page_rows,
+    )),
+  )
   case list.last(rows) {
     Error(_) -> Ok(pages)
     Ok(row) ->
@@ -1883,6 +1608,8 @@ fn fitted(rows: List(LoadedRow)) -> List(transcript.SourcedEntry) {
   entries
 }
 
+const unanswered_call_rows = 200
+
 /// The calls run `run_id` made that none of its rows answers, oldest first.
 /// Results follow their calls, so the run's newest 200 rows hold every call
 /// still open. Read on the writer: a salvage reads it in its own write, after
@@ -1893,11 +1620,11 @@ pub fn unanswered_calls(
   run_id: String,
 ) -> Result(List(types.ToolCall), String) {
   store.query(ledger, fn(db) {
-    use rows <- result.try(store.rows(
-      db,
-      "SELECT payload FROM transcript WHERE session=? AND turn_id=? ORDER BY seq DESC LIMIT 200",
-      [sqlight.text(session), sqlight.text(run_id)],
-      decode.field(0, decode.bit_array, decode.success),
+    use rows <- result.try(conversation_sql.unanswered_calls(
+      db: db,
+      session: session,
+      turn_id: run_id,
+      limit: unanswered_call_rows,
     ))
     rows
     |> list.filter_map(codec.unpack(_, unread))
@@ -1944,36 +1671,33 @@ pub type Continuation {
   )
 }
 
-fn continuation_decoder() -> decode.Decoder(Continuation) {
-  use input_id <- decode.field(0, decode.string)
-  use position <- decode.field(1, decode.int)
-  use payload <- decode.field(2, decode.bit_array)
-  use timestamp <- decode.field(3, decode.optional(decode.int))
-  use turn_id <- decode.field(4, decode.optional(decode.string))
-  use order <- decode.field(5, decode.int)
-  decode.success(Continuation(
-    input_id,
-    position,
-    operations.decode_display(payload),
-    timestamp,
-    turn_id,
-    order,
-  ))
-}
-
 /// A committed continuation remains readable after its input receipt expires.
 pub fn continuation(
   ledger: store.Store,
   session: String,
   input_id: String,
 ) -> Result(Option(Continuation), String) {
-  store.read(
-    ledger,
-    "SELECT operation_id,seq,payload,timestamp,turn_id,rowid FROM continuation_markers WHERE session=? AND operation_id=?",
-    [sqlight.text(session), sqlight.text(input_id)],
-    continuation_decoder(),
+  store.reading(ledger, fn(db) {
+    use rows <- result.map(continuations_sql.continuation_by_operation(
+      db:,
+      session:,
+      operation: input_id,
+    ))
+    list.first(rows)
+    |> option.from_result
+    |> option.map(decode_continuation)
+  })
+}
+
+fn decode_continuation(row: continuations_sql.ContinuationRow) -> Continuation {
+  Continuation(
+    row.operation_id,
+    row.seq,
+    operations.decode_display(row.payload),
+    row.timestamp,
+    row.turn_id,
+    row.marker_order,
   )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
 }
 
 pub type SourcePage {
@@ -2023,46 +1747,20 @@ fn tool_associations_in(
   case wanted {
     [] -> Ok([])
     _ -> {
-      let values = list.map(wanted, fn(_) { "(?,?)" }) |> string.join(",")
-      let arguments =
-        list.flat_map(wanted, fn(pair) {
-          [sqlight.int(pair.0), sqlight.text(pair.1)]
-        })
-      use rows <- result.try(
-        store.rows(
-          db,
-          "WITH wanted(position,call_id) AS (VALUES "
-            <> values
-            <> ") SELECT wanted.position,c.call_id,c.name,c.seq,c.arguments_bytes,c.call_index,CASE WHEN length(t.payload)<=8192 THEN t.payload ELSE NULL END,r.progress_call_id,r.tool_title,COALESCE(r.tool_failed,0) FROM wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=? AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq ORDER BY wanted.position",
-          list.append(arguments, [sqlight.text(session)]),
-          {
-            use result_position <- decode.field(0, decode.int)
-            use call_id <- decode.field(1, decode.string)
-            use name <- decode.field(2, decode.string)
-            use call_position <- decode.field(3, decode.int)
-            use bytes <- decode.field(4, decode.int)
-            use index <- decode.field(5, decode.int)
-            use payload <- decode.field(6, decode.optional(decode.bit_array))
-            use progress <- decode.field(7, decode.optional(decode.string))
-            use title <- decode.field(8, decode.optional(decode.string))
-            use failed <- decode.field(9, decode.int)
-            decode.success(#(
-              result_position,
-              call_id,
-              name,
-              call_position,
-              bytes,
-              index,
-              payload,
-              progress,
-              title,
-              failed != 0,
-            ))
-          },
-        ),
-      )
+      let wanted =
+        json.to_string(
+          json.array(wanted, fn(pair) {
+            json.preprocessed_array([json.int(pair.0), json.string(pair.1)])
+          }),
+        )
+      use rows <- result.try(conversation_sql.tool_result_associations(
+        db:,
+        max_inline_bytes: 8192,
+        wanted:,
+        session:,
+      ))
       list.try_map(rows, fn(row) {
-        use arguments <- result.try(case row.6 {
+        use arguments <- result.try(case row.payload {
           None -> Ok(None)
           Some(payload) -> {
             use input <- result.try(
@@ -2071,23 +1769,23 @@ fn tool_associations_in(
             )
             use call <- result.try(
               events.calls(input)
-              |> list.find(fn(call) { call.id == row.1 })
+              |> list.find(fn(call) { call.id == row.call_id })
               |> result.replace_error("saved tool call association is invalid"),
             )
             Ok(Some(call.arguments))
           }
         })
         Ok(ToolAssociation(
-          row.0,
-          row.1,
-          row.2,
-          row.3,
+          row.result_position,
+          row.call_id,
+          row.name,
+          row.call_position,
           arguments,
-          row.4,
-          row.5,
-          row.7,
-          row.8,
-          row.9,
+          row.arguments_bytes,
+          row.call_index,
+          row.progress_call_id,
+          row.tool_title,
+          row.failed != 0,
         ))
       })
     }
@@ -2098,15 +1796,82 @@ fn tool_associations_in(
 /// pagination, even when one durable entry alone exceeds the page budget.
 const history_payload_bytes = 1_048_576
 
-fn history_prefix(rows: List(#(Int, Int)), used: Int, count: Int) -> Int {
+const history_page_rows = 200
+
+fn history_prefix(
+  rows: List(row),
+  size: fn(row) -> Int,
+  used: Int,
+  count: Int,
+) -> Int {
   case rows {
     [] -> count
-    [#(_, bytes), ..rest] ->
+    [row, ..rest] -> {
+      let bytes = size(row)
       case count == 0 || used + bytes <= history_payload_bytes {
-        True -> history_prefix(rest, used + bytes, count + 1)
+        True -> history_prefix(rest, size, used + bytes, count + 1)
         False -> count
       }
+    }
   }
+}
+
+fn range_sizes(
+  db: sqlight.Connection,
+  range: Range,
+  page_size: Int,
+) -> Result(List(range_sizes_sql.RangeSizeRow), String) {
+  let session = range.snapshot.session
+  let upper = range.snapshot.upper
+  case range.direction {
+    Before(boundary) ->
+      range_sizes_sql.before(db:, session:, upper:, boundary:, page_size:)
+    After(boundary) ->
+      range_sizes_sql.after(db:, session:, upper:, boundary:, page_size:)
+  }
+}
+
+fn range_entries(
+  db: sqlight.Connection,
+  range: Range,
+  page_size: Int,
+  read: fn(String) -> Result(String, Nil),
+) -> Result(List(#(SourceRow, TranscriptOwnership)), String) {
+  let session = range.snapshot.session
+  let upper = range.snapshot.upper
+  let rows = case range.direction {
+    Before(boundary) ->
+      range_entries_sql.before(db:, session:, upper:, boundary:, page_size:)
+    After(boundary) ->
+      range_entries_sql.after(db:, session:, upper:, boundary:, page_size:)
+  }
+  result.map(
+    rows,
+    list.map(_, fn(row) {
+      let source =
+        codec.stored_source(
+          seq: row.seq,
+          payload: row.payload,
+          timestamp: row.timestamp,
+          provider: row.provider,
+          thought_ms: row.thought_ms,
+          phase: row.phase,
+          stamped: row.stamped,
+        )
+      #(
+        source,
+        TranscriptOwnership(
+          row.seq,
+          row.turn_id,
+          row.input_id,
+          option.map(row.display, operations.decode_display),
+          codec.unpack_fit(row.payload, read) |> option.from_result,
+          None,
+          parse_saved_kind(row.row_kind),
+        ),
+      )
+    }),
+  )
 }
 
 /// Read a bounded chronological page through a captured append boundary.
@@ -2115,74 +1880,17 @@ pub fn read_range(
   ledger: store.Store,
   range: Range,
 ) -> Result(SourcePage, String) {
-  let limit = int.min(200, int.max(1, range.limit))
-  let #(predicate, ordering, position) = case range.direction {
-    Before(position) -> #("seq<?", "DESC", position)
-    After(position) -> #("seq>?", "ASC", position)
-  }
+  let limit = int.min(history_page_rows, int.max(1, range.limit))
   let handle = storage.host(ledger)
   store.snapshot(ledger, fn(db) {
     let read = fn(hash) { image_store.read_in(handle, db, hash) }
     // Only integer metadata crosses the first query; large packed arguments,
     // results, and durable display bodies cannot multiply by the row limit.
-    use sizes <- result.try(
-      store.rows(
-        db,
-        "SELECT seq,length(payload)+COALESCE((SELECT length(payload) FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),0) FROM transcript WHERE session=? AND seq<=? AND "
-          <> predicate
-          <> " ORDER BY seq "
-          <> ordering
-          <> " LIMIT ?",
-        [
-          sqlight.text(range.snapshot.session),
-          sqlight.int(range.snapshot.upper),
-          sqlight.int(position),
-          sqlight.int(limit + 1),
-        ],
-        {
-          use seq <- decode.field(0, decode.int)
-          use bytes <- decode.field(1, decode.int)
-          decode.success(#(seq, bytes))
-        },
-      ),
-    )
-    let admitted = history_prefix(list.take(sizes, limit), 0, 0)
+    use sizes <- result.try(range_sizes(db, range, limit + 1))
+    let admitted =
+      history_prefix(list.take(sizes, limit), fn(row) { row.bytes }, 0, 0)
     let more_entries = list.length(sizes) > admitted
-    use rows <- result.try(
-      store.rows(
-        db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),row_kind FROM transcript WHERE session=? AND seq<=? AND "
-          <> predicate
-          <> " ORDER BY seq "
-          <> ordering
-          <> " LIMIT ?",
-        [
-          sqlight.text(range.snapshot.session),
-          sqlight.int(range.snapshot.upper),
-          sqlight.int(position),
-          sqlight.int(admitted),
-        ],
-        {
-          use row <- decode.then(codec.source_row())
-          use turn_id <- decode.field(7, decode.optional(decode.string))
-          use input_id <- decode.field(8, decode.optional(decode.string))
-          use display <- decode.field(9, decode.optional(decode.bit_array))
-          use kind <- decode.field(10, saved_kind())
-          decode.success(#(
-            row,
-            TranscriptOwnership(
-              row.0,
-              turn_id,
-              input_id,
-              option.map(display, operations.decode_display),
-              codec.unpack_fit(row.1, read) |> option.from_result,
-              None,
-              kind,
-            ),
-          ))
-        },
-      ),
-    )
+    use rows <- result.try(range_entries(db, range, admitted, read))
     use letters <- result.try(mail.history_in(
       db,
       range.snapshot.session,
@@ -2248,61 +1956,56 @@ pub fn read_range(
           After(_) -> range.snapshot.upper
         }
     }
-    use continuation_sizes <- result.try(
-      store.rows(
-        db,
-        "SELECT rowid,length(payload) FROM continuation_markers WHERE session=? AND seq>=? AND seq<=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT 201",
-        [
-          sqlight.text(range.snapshot.session),
-          sqlight.int(lower),
-          sqlight.int(upper),
-          sqlight.int(range.continuation_after),
-          sqlight.int(range.snapshot.continuation_upper),
-        ],
-        {
-          use order <- decode.field(0, decode.int)
-          use bytes <- decode.field(1, decode.int)
-          decode.success(#(order, bytes))
-        },
-      ),
-    )
-    let admitted_continuations =
-      history_prefix(list.take(continuation_sizes, 200), 0, 0)
-    use continuations <- result.try(store.rows(
-      db,
-      "SELECT operation_id,seq,payload,timestamp,turn_id,rowid FROM continuation_markers WHERE session=? AND seq>=? AND seq<=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?",
-      [
-        sqlight.text(range.snapshot.session),
-        sqlight.int(lower),
-        sqlight.int(upper),
-        sqlight.int(range.continuation_after),
-        sqlight.int(range.snapshot.continuation_upper),
-        sqlight.int(admitted_continuations),
-      ],
-      continuation_decoder(),
+    let session = range.snapshot.session
+    let marker_after = range.continuation_after
+    let marker_upper = range.snapshot.continuation_upper
+    use continuation_sizes <- result.try(conversation_sql.continuation_sizes(
+      db:,
+      session:,
+      lower:,
+      upper:,
+      marker_after:,
+      marker_upper:,
+      limit: history_page_rows + 1,
     ))
+    let admitted_continuations =
+      history_prefix(
+        list.take(continuation_sizes, history_page_rows),
+        fn(row) { row.bytes },
+        0,
+        0,
+      )
+    use continuations <- result.try(
+      continuations_sql.continuation_page(
+        db:,
+        session:,
+        lower:,
+        upper:,
+        marker_after:,
+        marker_upper:,
+        page_size: admitted_continuations,
+      )
+      |> result.map(list.map(_, decode_continuation)),
+    )
     use directions <- result.try(case selected {
       [] -> Ok(#(False, False))
       [first, ..] -> {
         let assert Ok(last) = list.last(selected)
-        store.one(
-          db,
-          "SELECT EXISTS(SELECT 1 FROM transcript WHERE session=? AND seq<? AND seq<=?),EXISTS(SELECT 1 FROM transcript WHERE session=? AND seq>? AND seq<=?)",
-          [
-            sqlight.text(range.snapshot.session),
-            sqlight.int(first.0.0),
-            sqlight.int(range.snapshot.upper),
-            sqlight.text(range.snapshot.session),
-            sqlight.int(last.0.0),
-            sqlight.int(range.snapshot.upper),
-          ],
-          {
-            use older <- decode.field(0, sqlight.decode_bool())
-            use newer <- decode.field(1, sqlight.decode_bool())
-            decode.success(#(older, newer))
-          },
-          "history navigation unavailable",
+        conversation_sql.history_page_directions(
+          db: db,
+          session: range.snapshot.session,
+          first_seq: first.0.0,
+          snapshot_upper: range.snapshot.upper,
+          last_seq: last.0.0,
         )
+        |> result.map(
+          list.map(_, fn(row) {
+            let older = row.older != 0
+            let newer = row.newer != 0
+            #(older, newer)
+          }),
+        )
+        |> albedo_sqlite.first(missing: "history navigation unavailable")
       }
     })
     use shell_records <- result.try(shell_commands.history_in(
@@ -2322,7 +2025,7 @@ pub fn read_range(
       more_entries,
       directions.0,
       directions.1,
-      list.take(continuations, 200),
+      list.take(continuations, history_page_rows),
       list.length(continuation_sizes) > admitted_continuations,
       traces,
       tools,
@@ -2357,30 +2060,25 @@ pub fn append_capability_update(
   let timestamp = usage.now()
   store.query(store, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT OR IGNORE INTO session_prompts(session,kind,instructions,context,head) VALUES(?,'pinned',?,?,?)",
-          [
-            sqlight.text(id),
-            sqlight.text(pinned.instructions),
-            sqlight.blob(context_block.pack(pinned.context)),
-            sqlight.int(head),
-          ],
+      use _ <- result.try(conversation_sql.append_capability_update(
+        db: db,
+        session: id,
+        instructions: pinned.instructions,
+        context: context_block.pack(pinned.context),
+        head: Some(head),
+      ))
+      use position <- result.try(
+        conversation_sql.insert_capability_update_entry(
+          db: db,
+          session: id,
+          payload: codec.pack(update.0),
+          timestamp: Some(timestamp),
+          row_kind: Some(transcript.kind_json(update.1)),
+        )
+        |> albedo_sqlite.first(
+          missing: "pinned prompt update was not committed",
         ),
       )
-      use position <- result.try(store.one(
-        db,
-        "INSERT INTO transcript(session,payload,timestamp,row_class,row_kind,stamped) VALUES(?,?,?,'user',?,1) RETURNING seq",
-        [
-          sqlight.text(id),
-          sqlight.blob(codec.pack(update.0)),
-          sqlight.int(timestamp),
-          sqlight.text(transcript.kind_json(update.1)),
-        ],
-        decode.field(0, decode.int, decode.success),
-        "pinned prompt update was not committed",
-      ))
       index_entry_in(db, id, position, update.0, Some(update.1))
       |> result.replace(timestamp)
     })
@@ -2395,16 +2093,14 @@ pub fn prompt_pin(
 ) -> Result(Option(#(PinnedPrompt, Int)), String) {
   store.snapshot(store, fn(db) {
     use rows <- result.try(
-      store.rows(
-        db,
-        "SELECT p.instructions, p.context, COALESCE(p.head, 0) FROM sessions s LEFT JOIN session_prompts p ON p.session=s.id AND p.kind='pinned' WHERE s.id=?",
-        [sqlight.text(id)],
-        {
-          use instructions <- decode.field(0, decode.optional(decode.string))
-          use context <- decode.field(1, decode.optional(decode.bit_array))
-          use head <- decode.field(2, decode.int)
-          decode.success(#(instructions, context, head))
-        },
+      conversation_sql.prompt_pin(db: db, id: id)
+      |> result.map(
+        list.map(_, fn(row) {
+          let instructions = row.instructions
+          let context = row.context
+          let head = row.head
+          #(instructions, context, head)
+        }),
       ),
     )
     case rows {
@@ -2423,11 +2119,7 @@ pub fn prompt_pin(
 }
 
 pub fn clear_prompt_pin(store: store.Store, id: String) -> Result(Nil, String) {
-  store.write(
-    store,
-    "DELETE FROM session_prompts WHERE session=? AND kind='pinned'",
-    [sqlight.text(id)],
-  )
+  store.writing(store, conversation_sql.clear_prompt_pin(db: _, session: id))
 }
 
 /// The prompt the model last knew the session by, sent or announced in a
@@ -2438,17 +2130,17 @@ pub fn known_prompt(
   id: String,
 ) -> Result(Option(#(PinnedPrompt, String)), String) {
   use rows <- result.try(
-    store.read(
-      store,
-      "SELECT instructions, context, tools FROM session_prompts WHERE session=? AND kind='known'",
-      [sqlight.text(id)],
-      {
-        use instructions <- decode.field(0, decode.string)
-        use context <- decode.field(1, decode.bit_array)
-        use tools <- decode.field(2, decode.string)
-        decode.success(#(instructions, context, tools))
-      },
-    ),
+    store.reading(store, fn(connection) {
+      conversation_sql.known_prompt(db: connection, session: id)
+      |> result.map(
+        list.map(_, fn(row) {
+          let instructions = row.instructions
+          let context = row.context
+          let tools = row.tools
+          #(instructions, context, tools)
+        }),
+      )
+    }),
   )
   case rows {
     [#(instructions, context, tools)] ->
@@ -2470,16 +2162,14 @@ pub fn remember_prompt(
   prompt: PinnedPrompt,
   tools: String,
 ) -> Result(Nil, String) {
-  store.write(
-    store,
-    "INSERT INTO session_prompts(session,kind,instructions,context,tools) SELECT ?,'known',?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE id=?1) ON CONFLICT(session,kind) DO UPDATE SET instructions=excluded.instructions,context=excluded.context,tools=excluded.tools WHERE instructions IS NOT excluded.instructions OR context IS NOT excluded.context OR tools IS NOT excluded.tools",
-    [
-      sqlight.text(id),
-      sqlight.text(prompt.instructions),
-      sqlight.blob(context_block.pack(prompt.context)),
-      sqlight.text(tools),
-    ],
-  )
+  let context = context_block.pack(prompt.context)
+  store.writing(store, conversation_sql.remember_prompt(
+    db: _,
+    id: Some(id),
+    instructions: prompt.instructions,
+    context: context,
+    tools: Some(tools),
+  ))
 }
 
 /// How many original inputs the session's last prepared request had
@@ -2488,13 +2178,10 @@ pub fn prepared_head(
   store: store.Store,
   id: String,
 ) -> Result(Option(Int), String) {
-  store.read(
-    store,
-    "SELECT prepared_head FROM sessions WHERE id=? AND prepared_head IS NOT NULL",
-    [sqlight.text(id)],
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  store.reading(store, fn(connection) {
+    conversation_sql.prepared_head(db: connection, id: id)
+  })
+  |> albedo_sqlite.optional_first
 }
 
 pub fn save_prepared_head(
@@ -2502,10 +2189,11 @@ pub fn save_prepared_head(
   id: String,
   head: Int,
 ) -> Result(Nil, String) {
-  store.write(store, "UPDATE sessions SET prepared_head=? WHERE id=?", [
-    sqlight.int(head),
-    sqlight.text(id),
-  ])
+  store.writing(store, conversation_sql.save_prepared_head(
+    db: _,
+    prepared_head: Some(head),
+    id: id,
+  ))
 }
 
 /// Returns the queued parent model switch for `id`, if one is stored.
@@ -2513,18 +2201,18 @@ pub fn pending_switch(
   store: store.Store,
   id: String,
 ) -> Result(Option(#(String, String, String)), String) {
-  store.read(
-    store,
-    "SELECT pending_switch_caller,pending_switch_provider,pending_switch_model FROM sessions WHERE id=? AND pending_switch_caller IS NOT NULL AND pending_switch_provider IS NOT NULL AND pending_switch_model IS NOT NULL",
-    [sqlight.text(id)],
-    {
-      use caller <- decode.field(0, decode.string)
-      use provider <- decode.field(1, decode.string)
-      use model <- decode.field(2, decode.string)
-      decode.success(#(caller, provider, model))
-    },
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  store.reading(store, fn(connection) {
+    conversation_sql.pending_switch(db: connection, id: id)
+    |> result.map(
+      list.map(_, fn(row) {
+        let caller = row.caller
+        let provider = row.provider
+        let model = row.model
+        #(caller, provider, model)
+      }),
+    )
+  })
+  |> albedo_sqlite.optional_first
 }
 
 /// Stores a deferred parent model switch on `id`.
@@ -2535,16 +2223,13 @@ pub fn save_pending_switch(
   provider: String,
   model: String,
 ) -> Result(Nil, String) {
-  store.write(
-    store,
-    "UPDATE sessions SET pending_switch_caller=?,pending_switch_provider=?,pending_switch_model=? WHERE id=?",
-    [
-      sqlight.text(caller),
-      sqlight.text(provider),
-      sqlight.text(model),
-      sqlight.text(id),
-    ],
-  )
+  store.writing(store, conversation_sql.save_pending_switch(
+    db: _,
+    pending_switch_caller: Some(caller),
+    pending_switch_provider: Some(provider),
+    pending_switch_model: Some(model),
+    id: id,
+  ))
 }
 
 /// Clears any stored deferred parent model switch on `id`.
@@ -2552,11 +2237,7 @@ pub fn clear_pending_switch(
   store: store.Store,
   id: String,
 ) -> Result(Nil, String) {
-  store.write(
-    store,
-    "UPDATE sessions SET pending_switch_caller=NULL,pending_switch_provider=NULL,pending_switch_model=NULL WHERE id=?",
-    [sqlight.text(id)],
-  )
+  store.writing(store, conversation_sql.clear_pending_switch(db: _, id: id))
 }
 
 /// The entries inputs committed together become. A response's thinking time
@@ -2618,15 +2299,12 @@ pub fn commit_fits(
           image_store.store_images(handle, db, [fit.image]),
         )
         let assert [image] = stored
-        store.run(
-          db,
-          "INSERT INTO transcript(session,payload,timestamp,provider,row_class,stamped) VALUES(?,?,?,?,'image_fit',1)",
-          [
-            sqlight.text(id),
-            sqlight.blob(codec.pack_fit(fit.note, fit.source, image)),
-            sqlight.int(timestamp),
-            sqlight.text(provider),
-          ],
+        conversation_sql.commit_fits(
+          db: db,
+          session: id,
+          payload: codec.pack_fit(fit.note, fit.source, image),
+          timestamp: Some(timestamp),
+          provider: Some(provider),
         )
       })
       |> result.replace(timestamp)
@@ -2634,7 +2312,7 @@ pub fn commit_fits(
   })
 }
 
-/// Append a user row of `kind` in the caller's configuration transaction.
+/// Append and index a user row in the caller's transaction, returning its sequence.
 pub fn append_note_in(
   db: sqlight.Connection,
   id: String,
@@ -2642,28 +2320,20 @@ pub fn append_note_in(
   kind: transcript.Kind,
   timestamp: Int,
   provider: String,
-) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO transcript(session,payload,timestamp,provider,row_class,row_kind,stamped) VALUES(?,?,?,?,'user',?,1)",
-      [
-        sqlight.text(id),
-        sqlight.blob(codec.pack(input)),
-        sqlight.int(timestamp),
-        sqlight.text(provider),
-        sqlight.text(transcript.kind_json(kind)),
-      ],
-    ),
+) -> Result(Int, String) {
+  use position <- result.try(
+    conversation_sql.append_note_in(
+      db:,
+      session: id,
+      payload: codec.pack(input),
+      timestamp: Some(timestamp),
+      provider: Some(provider),
+      row_kind: Some(transcript.kind_json(kind)),
+    )
+    |> albedo_sqlite.first(missing: "note sequence"),
   )
-  use position <- result.try(store.one(
-    db,
-    "SELECT last_insert_rowid()",
-    [],
-    decode.field(0, decode.int, decode.success),
-    "note sequence",
-  ))
   index_entry_in(db, id, position, input, Some(kind))
+  |> result.replace(position)
 }
 
 /// A response started for this exact request. Only attached pending shell rows
@@ -2681,15 +2351,13 @@ pub fn acknowledge_shells(
       store.query(ledger, fn(db) {
         store.transaction(db, fn() {
           use pending <- result.try(
-            store.rows(
-              db,
-              "SELECT c.id,t.payload FROM shell_commands c JOIN transcript t ON t.seq=c.history_seq AND t.session=c.session WHERE c.session=? AND c.delivery='pending' AND c.history_seq>0 AND c.status!='running'",
-              [sqlight.text(session)],
-              {
-                use id <- decode.field(0, decode.string)
-                use payload <- decode.field(1, decode.bit_array)
-                decode.success(#(id, payload))
-              },
+            conversation_sql.acknowledge_shells(db: db, session: session)
+            |> result.map(
+              list.map(_, fn(row) {
+                let id = row.id
+                let payload = row.payload
+                #(id, payload)
+              }),
             ),
           )
           pending
@@ -2719,17 +2387,17 @@ pub fn pending_shell_receipts(
   session: String,
 ) -> Result(List(#(String, String)), String) {
   use rows <- result.map(
-    store.read(
-      ledger,
-      "SELECT t.payload,t.timestamp,t.stamped FROM shell_commands c JOIN transcript t ON t.seq=c.history_seq AND t.session=c.session WHERE c.session=? AND c.delivery='pending' AND c.history_seq>0 AND c.status!='running'",
-      [sqlight.text(session)],
-      {
-        use payload <- decode.field(0, decode.bit_array)
-        use timestamp <- decode.field(1, decode.optional(decode.int))
-        use stamped <- decode.field(2, sqlight.decode_bool())
-        decode.success(#(payload, timestamp, stamped))
-      },
-    ),
+    store.reading(ledger, fn(connection) {
+      conversation_sql.pending_shell_receipts(db: connection, session: session)
+      |> result.map(
+        list.map(_, fn(row) {
+          let payload = row.payload
+          let timestamp = row.timestamp
+          let stamped = row.stamped != 0
+          #(payload, timestamp, stamped)
+        }),
+      )
+    }),
   )
   list.filter_map(rows, fn(row) {
     case codec.unpack(row.0, unread) {
@@ -2786,7 +2454,7 @@ pub fn commit_shell(
         Some(_), _ -> Ok(current)
         _, shell_commands.Running -> Error("shell command is still running")
         None, _ -> {
-          use _ <- result.try(append_note_in(
+          use seq <- result.try(append_note_in(
             db,
             session,
             types.User(shell_commands.model_text(session, current)),
@@ -2794,24 +2462,12 @@ pub fn commit_shell(
             usage.now(),
             provider,
           ))
-          use seq <- result.try(store.one(
-            db,
-            "SELECT last_insert_rowid()",
-            [],
-            decode.field(0, decode.int, decode.success),
-            "shell transcript sequence",
+          use _ <- result.try(shell_commands_sql.attach_in(
+            db: db,
+            history_seq: Some(seq),
+            session: session,
+            id: current.id,
           ))
-          use _ <- result.try(
-            store.run(
-              db,
-              "UPDATE shell_commands SET history_seq=? WHERE session=? AND id=?",
-              [
-                sqlight.int(seq),
-                sqlight.text(session),
-                sqlight.text(current.id),
-              ],
-            ),
-          )
           shell_commands.read_in(db, session, current.id)
         }
       }
@@ -3013,13 +2669,10 @@ fn commit_with_letters(
           operations.begin_turn_in(db, id, run, timestamp, workspace)
       })
       use _ <- result.try(mail.receive(db, id, letters))
-      use previous_seq <- result.try(store.one(
-        db,
-        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='transcript'),0)",
-        [],
-        decode.field(0, decode.int, decode.success),
-        "transcript boundary",
-      ))
+      use previous_seq <- result.try(
+        conversation_sql.commit_with_letters(db: db)
+        |> albedo_sqlite.first(missing: "transcript boundary"),
+      )
       let advances_assistant = case has_visible_assistant(inputs) {
         True -> 1
         False -> 0
@@ -3039,59 +2692,38 @@ fn commit_with_letters(
           let #(entry, offset) = indexed
           let kind = row_kind(entry.input, follow.kinds, offset)
           use input <- result.try(images.externalize(db, entry.input, read))
-          use _ <- result.try(
-            store.run(
-              db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,produced_by,row_kind,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
-              [
-                sqlight.text(id),
-                sqlight.blob(codec.pack(input)),
-                sqlight.int(timestamp),
-                sqlight.nullable(sqlight.text, provider),
-                sqlight.nullable(sqlight.int, entry.thought_ms),
-                sqlight.text(transcript.row_class(input)),
-                sqlight.nullable(sqlight.text, turn_id),
-                sqlight.nullable(
-                  sqlight.text,
-                  option.map(tool, fn(value) { value.progress_id }),
-                ),
-                sqlight.nullable(
-                  sqlight.text,
-                  option.then(tool, fn(value) { value.title }),
-                ),
-                sqlight.nullable(
-                  fn(failed) {
-                    sqlight.int(case failed {
-                      True -> 1
-                      False -> 0
-                    })
-                  },
-                  case input {
-                    types.ToolOutput(call_id, _, _) ->
-                      option.map(tool, fn(value) { value.failed })
-                      |> option.or(
-                        list.key_find(tool_outcomes, call_id)
-                        |> option.from_result,
-                      )
-                    _ -> None
-                  },
-                ),
-                sqlight.nullable(sqlight.text, entry.phase),
-                sqlight.nullable(sqlight.int, follow.request),
-                sqlight.nullable(
-                  sqlight.text,
-                  option.map(kind, transcript.kind_json),
-                ),
-              ],
-            ),
+          let tool_failed = case input {
+            types.ToolOutput(call_id, _, _) ->
+              option.map(tool, fn(value) { value.failed })
+              |> option.or(
+                list.key_find(tool_outcomes, call_id) |> option.from_result,
+              )
+            _ -> None
+          }
+          use position <- result.try(
+            conversation_sql.commit_entry(
+              db:,
+              session: id,
+              payload: codec.pack(input),
+              timestamp: Some(timestamp),
+              provider:,
+              thought_ms: entry.thought_ms,
+              row_class: Some(transcript.row_class(input)),
+              turn_id:,
+              progress_call_id: option.map(tool, fn(value) { value.progress_id }),
+              tool_title: option.then(tool, fn(value) { value.title }),
+              tool_failed: option.map(tool_failed, fn(failed) {
+                case failed {
+                  True -> 1
+                  False -> 0
+                }
+              }),
+              phase: entry.phase,
+              produced_by: follow.request,
+              row_kind: option.map(kind, transcript.kind_json),
+            )
+            |> albedo_sqlite.first(missing: "committed row sequence"),
           )
-          use position <- result.try(store.one(
-            db,
-            "SELECT last_insert_rowid()",
-            [],
-            decode.field(0, decode.int, decode.success),
-            "committed row sequence",
-          ))
           use _ <- result.try(index_entry_in(db, id, position, input, kind))
           case linked, is_assistant_row(input) || tool != None {
             None, True -> Ok(Some(position))
@@ -3099,13 +2731,10 @@ fn commit_with_letters(
           }
         }),
       )
-      use seq <- result.try(store.one(
-        db,
-        "SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?",
-        [sqlight.text(id)],
-        decode.field(0, decode.int, decode.success),
-        "committed input sequence",
-      ))
+      use seq <- result.try(
+        conversation_sql.transcript_head(db: db, session: id)
+        |> albedo_sqlite.first(missing: "committed input sequence"),
+      )
       use _ <- result.try(operations.committed(
         db,
         id,
@@ -3122,22 +2751,17 @@ fn commit_with_letters(
       use _ <- result.try(settle_results_in(db, id, inputs))
       // COALESCE keeps the old title when no new user message suggests one,
       // and a title the model chose is kept whatever the person says next.
-      use _ <- result.try(
-        store.run(
-          db,
-          "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
-          [
-            sqlight.text(session_info.stage_name(stage)),
-            sqlight.nullable(
-              sqlight.text,
-              option.map(latest_user(titled_inputs), title),
-            ),
-            sqlight.int(timestamp),
-            sqlight.int(advances_assistant),
-            sqlight.text(id),
-          ],
-        ),
-      )
+      let stage = session_info.stage_name(stage)
+      let activity_at = Some(timestamp)
+      let advance = Some(advances_assistant)
+      use _ <- result.try(conversation_sql.update_turn_activity(
+        db:,
+        id:,
+        stage:,
+        title: option.map(latest_user(titled_inputs), title),
+        activity_at:,
+        advance:,
+      ))
       use _ <- result.try(case follow.request, linked {
         Some(row), Some(seq) -> requests.attach_in(db, id, row, seq)
         _, _ -> Ok(Nil)
@@ -3166,15 +2790,13 @@ fn first_sent_in(
   seqs: List(Int),
   turn_id: Option(String),
 ) -> Result(Nil, String) {
-  store.run(
-    db,
-    "UPDATE transcript SET first_sent_by=?1 WHERE session=?2 AND seq>(SELECT since FROM transcript_links) AND first_sent_by IS NULL AND produced_by IS NOT ?1 AND (seq IN (SELECT value FROM json_each(?3)) OR turn_id=?4)",
-    [
-      sqlight.int(request),
-      sqlight.text(session),
-      sqlight.text(json.to_string(json.array(seqs, json.int))),
-      sqlight.nullable(sqlight.text, turn_id),
-    ],
+  let positions = json.to_string(json.array(seqs, json.int))
+  conversation_sql.link_first_request(
+    db:,
+    session:,
+    request:,
+    positions:,
+    turn: turn_id,
   )
 }
 
@@ -3194,19 +2816,23 @@ fn row_kind(
   }
 }
 
-fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
-  use model <- decode.field(0, decode.optional(decode.string))
-  use recorded_at <- decode.field(1, decode.optional(decode.int))
-  use prompt <- decode.field(2, decode.optional(decode.int))
-  use completion <- decode.field(3, decode.optional(decode.int))
-  use cached <- decode.field(4, decode.optional(decode.int))
-  use creation <- decode.field(5, decode.optional(decode.int))
-  use write_5m <- decode.field(6, decode.optional(decode.int))
-  use write_1h <- decode.field(7, decode.optional(decode.int))
-  use reasoning <- decode.field(8, decode.optional(decode.int))
-  use cache <- decode.field(9, decode.optional(decode.string))
-  use missed <- decode.field(10, decode.optional(decode.int))
-  use drifted <- decode.field(11, decode.optional(decode.int))
+fn saved_usage(
+  row: conversation_sql.SessionUsageRow,
+) -> Result(Option(usage.Metadata), String) {
+  let conversation_sql.SessionUsageRow(
+    model,
+    recorded_at,
+    prompt,
+    completion,
+    cached,
+    creation,
+    write_5m,
+    write_1h,
+    reasoning,
+    cache,
+    missed,
+    drifted,
+  ) = row
   let cache_loss = usage.loss_from(missed, drifted)
   // A fading that no longer parses only loses the footer's countdown.
   let cache =
@@ -3214,9 +2840,9 @@ fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
       json.parse(stored, cache_fade.decoder()) |> option.from_result
     })
   case model, recorded_at, prompt, completion {
-    None, None, None, None -> decode.success(None)
+    None, None, None, None -> Ok(None)
     Some(model), Some(recorded_at), None, None ->
-      decode.success(
+      Ok(
         Some(usage.Metadata(
           model,
           recorded_at,
@@ -3228,7 +2854,7 @@ fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
         )),
       )
     Some(model), Some(recorded_at), Some(prompt), Some(completion) ->
-      decode.success(
+      Ok(
         Some(usage.Metadata(
           model,
           recorded_at,
@@ -3247,7 +2873,7 @@ fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {
           None,
         )),
       )
-    _, _, _, _ -> decode.failure(None, "consistent saved usage metadata")
+    _, _, _, _ -> Error("inconsistent saved usage metadata")
   }
 }
 
@@ -3256,13 +2882,11 @@ pub fn load_usage(
   id: String,
 ) -> Result(Option(usage.Metadata), String) {
   store.snapshot(store, fn(db) {
-    store.one(
-      db,
-      "SELECT usage_model,usage_recorded_at,usage_prompt_tokens,usage_completion_tokens,usage_cached_prompt_tokens,usage_cache_creation_tokens,usage_cache_write_5m_tokens,usage_cache_write_1h_tokens,usage_reasoning_tokens,usage_cache,usage_cache_miss_tokens,usage_cache_drift_tokens FROM sessions WHERE id=?",
-      [sqlight.text(id)],
-      usage_decoder(),
-      "session not found",
+    use row <- result.try(
+      conversation_sql.session_usage(db:, id:)
+      |> albedo_sqlite.first(missing: "session not found"),
     )
+    saved_usage(row)
   })
 }
 
@@ -3273,29 +2897,11 @@ pub fn load_spend(
   store: store.Store,
   id: String,
 ) -> Result(Option(types.Cost), String) {
-  store.snapshot(store, fn(db) {
-    store.one(
-      db,
-      "SELECT usage_spent FROM sessions WHERE id=?",
-      [sqlight.text(id)],
-      decode.field(
-        0,
-        decode.then(decode.optional(decode.string), fn(stored) {
-          decode.success(option.then(stored, cost.from_json))
-        }),
-        decode.success,
-      ),
-      "session not found",
-    )
-  })
+  store.snapshot(store, requests.read_spend(_, id, "session not found"))
 }
 
 pub fn clear_usage(store: store.Store, id: String) -> Result(Nil, String) {
-  store.write(
-    store,
-    "UPDATE sessions SET usage_model=NULL,usage_recorded_at=NULL,usage_prompt_tokens=NULL,usage_completion_tokens=NULL,usage_cached_prompt_tokens=NULL,usage_cache_creation_tokens=NULL,usage_cache_write_5m_tokens=NULL,usage_cache_write_1h_tokens=NULL,usage_reasoning_tokens=NULL,usage_cache=NULL,usage_cache_miss_tokens=NULL,usage_cache_drift_tokens=NULL WHERE id=?",
-    [sqlight.text(id)],
-  )
+  store.writing(store, conversation_sql.clear_usage(db: _, id: id))
 }
 
 pub fn record_usage(
@@ -3338,24 +2944,21 @@ fn record_usage_in(
   }
   let cache =
     option.map(cache, fn(fade) { json.to_string(cache_fade.to_json(fade)) })
-  store.run(
-    db,
-    "UPDATE sessions SET usage_model=?,usage_recorded_at=?,usage_prompt_tokens=?,usage_completion_tokens=?,usage_cached_prompt_tokens=?,usage_cache_creation_tokens=?,usage_cache_write_5m_tokens=?,usage_cache_write_1h_tokens=?,usage_reasoning_tokens=?,usage_cache=?,usage_cache_miss_tokens=?,usage_cache_drift_tokens=? WHERE id=?",
-    [
-      sqlight.text(model),
-      sqlight.int(recorded_at),
-      sqlight.nullable(sqlight.int, prompt),
-      sqlight.nullable(sqlight.int, completion),
-      sqlight.nullable(sqlight.int, cached),
-      sqlight.nullable(sqlight.int, creation),
-      sqlight.nullable(sqlight.int, write_5m),
-      sqlight.nullable(sqlight.int, write_1h),
-      sqlight.nullable(sqlight.int, reasoning),
-      sqlight.nullable(sqlight.text, cache),
-      sqlight.nullable(sqlight.int, missed),
-      sqlight.nullable(sqlight.int, drifted),
-      sqlight.text(id),
-    ],
+  conversation_sql.record_usage_in(
+    db: db,
+    usage_model: Some(model),
+    usage_recorded_at: Some(recorded_at),
+    usage_prompt_tokens: prompt,
+    usage_completion_tokens: completion,
+    usage_cached_prompt_tokens: cached,
+    usage_cache_creation_tokens: creation,
+    usage_cache_write_5m_tokens: write_5m,
+    usage_cache_write_1h_tokens: write_1h,
+    usage_reasoning_tokens: reasoning,
+    usage_cache: cache,
+    usage_cache_miss_tokens: missed,
+    usage_cache_drift_tokens: drifted,
+    id: id,
   )
 }
 
@@ -3374,25 +2977,16 @@ pub fn traces_in(
   case ids {
     [] -> Ok([])
     _ -> {
-      let placeholders = list.map(ids, fn(_) { "?" }) |> string.join(",")
-      use snapshots <- result.try(
-        store.rows(
-          db,
-          "SELECT cell_id,payload FROM transcript_traces WHERE session=? AND cell_id IN ("
-            <> placeholders
-            <> ")",
-          [sqlight.text(session), ..list.map(ids, sqlight.text)],
-          {
-            use id <- decode.field(0, decode.string)
-            use payload <- decode.field(1, decode.string)
-            decode.success(#(id, payload))
-          },
-        ),
-      )
+      let cell_ids = json.to_string(json.array(ids, json.string))
+      use snapshots <- result.try(conversation_sql.captured_traces(
+        db:,
+        session:,
+        cell_ids:,
+      ))
       use captured <- result.try(
         list.try_map(snapshots, fn(row) {
-          json.parse(row.1, decode.dynamic)
-          |> result.map(fn(value) { #(row.0, types.encode_value(value)) })
+          json.parse(row.payload, decode.dynamic)
+          |> result.map(fn(value) { #(row.cell_id, types.encode_value(value)) })
           |> result.replace_error("invalid saved transcript trace")
         }),
       )

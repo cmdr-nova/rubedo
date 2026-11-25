@@ -5,13 +5,14 @@
 //// their schema and migrations; `sdk/history` and `sdk/search` check a
 //// caller's capabilities before they call these.
 
+import albedo/generated/sql/storage/transcript_rows/window_sql
+import albedo/generated/sql/storage/transcript_rows_sql
 import albedo_sdk/core_tables.{type Hits, type Window, Hits}
-import albedo_sdk/store
 import albedo_sdk/transcript.{
   type Snapshot, type SourceStats, Snapshot, SourceStats,
 }
-import albedo_sdk/transcript_codec.{type SourceRow}
-import gleam/dynamic/decode
+import albedo_sdk/transcript_codec.{type SourceRow} as codec
+import albedo_sqlite
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -26,7 +27,7 @@ pub fn operations() -> core_tables.Transcript {
     source_stats:,
     latest_user_seq:,
     rows_before:,
-    seqs:,
+    seqs: transcript_rows_sql.seqs,
     span:,
     image_fits:,
     sources:,
@@ -39,26 +40,17 @@ pub fn operations() -> core_tables.Transcript {
   )
 }
 
-const snapshot_sql =
-  "SELECT COALESCE((SELECT MAX(seq) FROM transcript WHERE session=?),0),COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=?),0)"
-
 /// The session's transcript and continuation append boundaries, on the
 /// caller's connection.
 pub fn snapshot(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Snapshot, String) {
-  store.one(
-    db,
-    snapshot_sql,
-    [sqlight.text(session), sqlight.text(session)],
-    {
-      use upper <- decode.field(0, decode.int)
-      use continuation_upper <- decode.field(1, decode.int)
-      decode.success(Snapshot(session, upper, continuation_upper))
-    },
-    "could not capture history boundary",
+  use row <- result.map(
+    transcript_rows_sql.snapshot(db:, session:)
+    |> albedo_sqlite.first(missing: "could not capture history boundary"),
   )
+  Snapshot(session, row.upper, row.continuation_upper)
 }
 
 fn source_stats(
@@ -66,38 +58,32 @@ fn source_stats(
   snapshot: Snapshot,
   covered: Int,
 ) -> Result(SourceStats, String) {
-  use latest <- result.try(store.one(
-    db,
-    "SELECT MAX(seq) FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit')",
-    [
-      sqlight.text(snapshot.session),
-      sqlight.int(int.min(covered, snapshot.upper)),
-    ],
-    decode.field(0, decode.optional(decode.int), decode.success),
-    "transcript user boundary",
-  ))
-  use count <- result.try(store.one(
-    db,
-    "SELECT COUNT(*) FROM transcript WHERE session=? AND seq>? AND seq<=? AND row_class IN ('user','image_fit')",
-    [
-      sqlight.text(snapshot.session),
-      sqlight.int(covered),
-      sqlight.int(snapshot.upper),
-    ],
-    decode.field(0, decode.int, decode.success),
-    "transcript user count",
-  ))
-  use uncovered <- result.try(store.one(
-    db,
-    "SELECT EXISTS(SELECT 1 FROM transcript WHERE session=? AND seq>? AND seq<=?)",
-    [
-      sqlight.text(snapshot.session),
-      sqlight.int(covered),
-      sqlight.int(snapshot.upper),
-    ],
-    decode.field(0, decode.int, decode.success),
-    "transcript uncovered rows",
-  ))
+  use latest <- result.try(
+    transcript_rows_sql.latest_covered(
+      db:,
+      session: snapshot.session,
+      upper: int.min(covered, snapshot.upper),
+    )
+    |> albedo_sqlite.first(missing: "transcript user boundary"),
+  )
+  use count <- result.try(
+    transcript_rows_sql.covered_users(
+      db:,
+      session: snapshot.session,
+      after: covered,
+      upper: snapshot.upper,
+    )
+    |> albedo_sqlite.first(missing: "transcript user count"),
+  )
+  use uncovered <- result.try(
+    transcript_rows_sql.has_uncovered(
+      db:,
+      session: snapshot.session,
+      after: covered,
+      upper: snapshot.upper,
+    )
+    |> albedo_sqlite.first(missing: "transcript uncovered rows"),
+  )
   Ok(SourceStats(latest, uncovered == 1, count))
 }
 
@@ -107,13 +93,8 @@ fn latest_user_seq(
   upper: Int,
   nth: Int,
 ) -> Result(Option(Int), String) {
-  store.rows(
-    db,
-    "SELECT seq FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit') ORDER BY seq DESC LIMIT 1 OFFSET ?",
-    [sqlight.text(session), sqlight.int(upper), sqlight.int(nth - 1)],
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  transcript_rows_sql.latest_user(db:, session:, upper:, offset: nth - 1)
+  |> albedo_sqlite.optional_first
 }
 
 fn rows_before(
@@ -121,36 +102,18 @@ fn rows_before(
   session: String,
   seq: Int,
 ) -> Result(Option(#(Int, Int)), String) {
-  store.rows(
-    db,
-    "SELECT MIN(seq),MAX(seq) FROM transcript WHERE session=? AND seq<?",
-    [sqlight.text(session), sqlight.int(seq)],
-    {
-      use first <- decode.field(0, decode.optional(decode.int))
-      use last <- decode.field(1, decode.optional(decode.int))
-      decode.success(case first, last {
+  transcript_rows_sql.range_before(db:, session:, before: seq)
+  |> result.map(
+    list.map(_, fn(row) {
+      case row.first, row.last {
         Some(first), Some(last) -> Some(#(first, last))
         _, _ -> None
-      })
-    },
+      }
+    }),
   )
   |> result.map(fn(rows) {
     list.first(rows) |> option.from_result |> option.flatten
   })
-}
-
-fn seqs(
-  db: sqlight.Connection,
-  session: String,
-  after: Int,
-  limit: Int,
-) -> Result(List(Int), String) {
-  store.rows(
-    db,
-    "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT ?",
-    [sqlight.text(session), sqlight.int(after), sqlight.int(limit)],
-    decode.field(0, decode.int, decode.success),
-  )
 }
 
 fn span(
@@ -158,28 +121,18 @@ fn span(
   session: String,
   range: #(Int, Int),
 ) -> Result(Option(#(Int, Int)), String) {
-  store.rows(
-    db,
-    "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
-    [sqlight.text(session), sqlight.int(range.0), sqlight.int(range.1)],
-    {
-      use first <- decode.field(0, decode.optional(decode.int))
-      use last <- decode.field(1, decode.optional(decode.int))
-      decode.success(#(first, last))
-    },
-  )
+  transcript_rows_sql.span(db:, session:, low: range.0, high: range.1)
   |> result.map(fn(rows) {
     case rows {
-      [#(Some(first), Some(last))] -> Some(#(first, last))
+      [transcript_rows_sql.SpanRow(Some(first), Some(last))] ->
+        Some(#(first, last))
       _ -> None
     }
   })
 }
 
-fn seq_payload() -> decode.Decoder(#(Int, BitArray)) {
-  use seq <- decode.field(0, decode.int)
-  use payload <- decode.field(1, decode.bit_array)
-  decode.success(#(seq, payload))
+fn payload_pair(row: transcript_rows_sql.PayloadRow) -> #(Int, BitArray) {
+  #(row.seq, row.payload)
 }
 
 fn image_fits(
@@ -188,31 +141,31 @@ fn image_fits(
   first: Int,
   upper: Int,
 ) -> Result(List(#(Int, BitArray)), String) {
-  store.rows(
-    db,
-    "SELECT seq,payload FROM transcript WHERE session=? AND seq>=? AND seq<=? AND row_class='image_fit' ORDER BY seq DESC",
-    [sqlight.text(session), sqlight.int(first), sqlight.int(upper)],
-    seq_payload(),
-  )
+  transcript_rows_sql.image_fits(db:, session:, first:, upper:)
+  |> result.map(list.map(_, payload_pair))
 }
 
-fn sources(
+/// Reads a bounded page of stored transcript sources on the caller's connection.
+pub fn sources(
   db: sqlight.Connection,
   session: String,
   after: Int,
   upper: Int,
   limit: Int,
 ) -> Result(List(SourceRow), String) {
-  store.rows(
-    db,
-    "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
-    [
-      sqlight.text(session),
-      sqlight.int(after),
-      sqlight.int(upper),
-      sqlight.int(limit),
-    ],
-    transcript_codec.source_row(),
+  transcript_rows_sql.sources(db:, session:, after:, upper:, limit:)
+  |> result.map(
+    list.map(_, fn(row) {
+      codec.stored_source(
+        seq: row.seq,
+        payload: row.payload,
+        timestamp: row.timestamp,
+        provider: row.provider,
+        thought_ms: row.thought_ms,
+        phase: row.phase,
+        stamped: row.stamped,
+      )
+    }),
   )
 }
 
@@ -221,13 +174,8 @@ fn user_payload(
   session: String,
   seq: Int,
 ) -> Result(Option(BitArray), String) {
-  store.rows(
-    db,
-    "SELECT payload FROM transcript WHERE session=? AND seq=? AND row_class='user'",
-    [sqlight.text(session), sqlight.int(seq)],
-    decode.field(0, decode.bit_array, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  transcript_rows_sql.user_payload(db:, session:, seq:)
+  |> albedo_sqlite.optional_first
 }
 
 fn uploads(
@@ -236,18 +184,10 @@ fn uploads(
   before: Int,
   limit: Int,
 ) -> Result(List(Int), String) {
-  let #(bound, arguments) = case before {
-    0 -> #("", [sqlight.text(session)])
-    _ -> #(" AND seq<?", [sqlight.text(session), sqlight.int(before)])
+  case before {
+    0 -> transcript_rows_sql.uploads(db:, session:, limit:)
+    _ -> transcript_rows_sql.uploads_before(db:, session:, before:, limit:)
   }
-  store.rows(
-    db,
-    "SELECT seq FROM transcript WHERE session=? AND row_class='user' AND instr(payload,CAST('user_image' AS BLOB))>0"
-      <> bound
-      <> " ORDER BY seq DESC LIMIT ?",
-    list.append(arguments, [sqlight.int(limit)]),
-    decode.field(0, decode.int, decode.success),
-  )
 }
 
 fn newest(
@@ -255,32 +195,17 @@ fn newest(
   session: String,
   limit: Int,
 ) -> Result(List(#(Int, BitArray)), String) {
-  store.rows(
-    db,
-    "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq DESC LIMIT ?",
-    [sqlight.text(session), sqlight.int(limit)],
-    seq_payload(),
-  )
+  transcript_rows_sql.newest(db:, session:, limit:)
+  |> result.map(list.map(_, payload_pair))
 }
 
 fn bounds(
   db: sqlight.Connection,
   session: String,
 ) -> Result(#(Int, Int), String) {
-  use rows <- result.try(
-    store.rows(
-      db,
-      "SELECT (SELECT COALESCE(MIN(seq),1) FROM transcript WHERE session=?),(SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?)",
-      [sqlight.text(session), sqlight.text(session)],
-      {
-        use low <- decode.field(0, decode.int)
-        use high <- decode.field(1, decode.int)
-        decode.success(#(low, high))
-      },
-    ),
-  )
+  use rows <- result.try(transcript_rows_sql.bounds(db:, session:))
   case rows {
-    [bounds] -> Ok(bounds)
+    [row] -> Ok(#(row.low, row.high))
     _ -> Error("could not read transcript bounds")
   }
 }
@@ -289,56 +214,40 @@ fn bounds(
 /// whose payload holds the probe, so a rare probe cannot make one call
 /// scan the whole transcript.
 fn window(db: sqlight.Connection, window: Window) -> Result(Hits, String) {
-  let #(comparison, order, boundary) = case window.ascending {
-    True -> #(">", "ASC", "MAX")
-    False -> #("<", "DESC", "MIN")
+  let read_page = case window.ascending {
+    True -> window_sql.window_ascending
+    False -> window_sql.window_descending
   }
-  use rows <- result.try(
-    store.rows(
-      db,
-      "WITH page AS MATERIALIZED (SELECT seq FROM transcript WHERE session=? AND seq>=? AND seq<=? AND seq"
-        <> comparison
-        <> "? ORDER BY seq "
-        <> order
-        <> " LIMIT ?), hits AS (SELECT seq,payload FROM transcript WHERE seq IN page AND instr(lower(payload),?)>0) SELECT (SELECT COALESCE("
-        <> boundary
-        <> "(seq),-1) FROM page),hits.seq,hits.payload FROM (SELECT 1) LEFT JOIN hits ON 1 ORDER BY hits.seq "
-        <> order,
-      [
-        sqlight.text(window.session),
-        sqlight.int(window.low),
-        sqlight.int(window.high),
-        sqlight.int(window.cursor),
-        sqlight.int(window.rows),
-        sqlight.text(window.probe),
-      ],
-      {
-        use cursor <- decode.field(0, decode.int)
-        use seq <- decode.field(1, decode.optional(decode.int))
-        use payload <- decode.field(2, decode.optional(decode.bit_array))
-        decode.success(
-          #(cursor, case seq, payload {
-            Some(seq), Some(payload) -> Some(#(seq, payload))
-            _, _ -> None
-          }),
-        )
-      },
-    ),
-  )
+  use rows <- result.try(read_page(
+    db,
+    window.session,
+    window.low,
+    window.high,
+    window.cursor,
+    window.rows,
+    window.probe,
+  ))
   case rows {
-    [#(last, _), ..] -> Ok(Hits(last, list.filter_map(rows, candidate)))
+    [first, ..] ->
+      case first.hit_seq {
+        None -> Ok(Hits(first.last, []))
+        Some(_) -> {
+          use hits <- result.map(list.try_map(rows, window_hit))
+          Hits(first.last, hits)
+        }
+      }
     [] -> Error("could not read transcript search page")
   }
 }
 
-fn candidate(
-  row: #(Int, Option(#(Int, BitArray))),
-) -> Result(#(Int, BitArray), Nil) {
-  option.to_result(row.1, Nil)
+fn window_hit(
+  row: window_sql.SearchWindowRow,
+) -> Result(#(Int, BitArray), String) {
+  case row.hit_seq, row.hit_payload {
+    Some(seq), Some(payload) -> Ok(#(seq, payload))
+    _, _ -> Error("invalid transcript search payload")
+  }
 }
-
-const candidate_rows_sql =
-  "SELECT rowid FROM transcript_text WHERE transcript_text MATCH ? UNION ALL SELECT seq FROM transcript_text_pending"
 
 /// Each trigram is quoted for the index's query syntax, and the session
 /// index is smaller than the rows it would otherwise look up one by one.
@@ -352,22 +261,14 @@ fn candidates(
       "\"" <> string.replace(trigram, "\"", "\"\"") <> "\""
     })
     |> string.join(" AND ")
-  use count <- result.try(store.rows(
-    db,
-    "SELECT COUNT(*) FROM (" <> candidate_rows_sql <> " LIMIT ?)",
-    [sqlight.text(query), sqlight.int(limit + 1)],
-    decode.field(0, decode.int, decode.success),
+  use count <- result.try(transcript_rows_sql.candidate_count(
+    db:,
+    query:,
+    candidate_limit: limit + 1,
   ))
   case count {
     [count] if count <= limit ->
-      store.rows(
-        db,
-        "SELECT DISTINCT session FROM transcript INDEXED BY transcript_session WHERE seq IN ("
-          <> candidate_rows_sql
-          <> ")",
-        [sqlight.text(query)],
-        decode.field(0, decode.string, decode.success),
-      )
+      transcript_rows_sql.candidate_sessions(db:, query:)
       |> result.map(Some)
     _ -> Ok(None)
   }

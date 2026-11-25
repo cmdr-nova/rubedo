@@ -9,6 +9,7 @@ import albedo/kernel/jobs
 import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo/workspace/locations
 import albedo/workspace/worktree
 import albedo_ext_run/service
@@ -158,7 +159,7 @@ fn pages(daemon: extension.Daemon, offset: Int, shown: String) -> String {
 pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
   let home = scratch.directory("runtime-workspace-")
   saved_book(home)
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let daemon = daemon(home, ledger)
   let size = string.byte_size(output)
   // Four-byte pages cut through characters and lose none of them.

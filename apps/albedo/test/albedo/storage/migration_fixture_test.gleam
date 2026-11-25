@@ -15,12 +15,16 @@ import albedo/storage/core_store
 import albedo/storage/mail
 import albedo/storage/migrations
 import albedo/storage/migrations/effort_names
+import albedo/storage/migrations/session_context_blocks
+import albedo/storage/migrations/session_prompts
 import albedo/storage/migrations/transcript_kinds
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_file
 import albedo_sdk/account_migration
 import albedo_sdk/context_block
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -49,7 +53,7 @@ pub fn saved_extra_low_efforts_become_minimal_once_test() -> Nil {
   assert effort(ledger) == "minimal"
   // Recorded: a later run leaves an effort written since alone.
   let assert Ok(_) =
-    store.write(ledger, "UPDATE sessions SET effort='extra-low'", [])
+    store_fixture.write(ledger, "UPDATE sessions SET effort='extra-low'", [])
   let assert Ok(Nil) = effort_names.run(ledger)
   assert effort(ledger) == "extra-low"
   store.close(ledger)
@@ -107,7 +111,7 @@ pub fn user_rows_written_before_kinds_record_theirs_once_test() -> Nil {
     let payload =
       term_to_binary(#(1, #(atom.create("user"), bit_array.from_string(body))))
     let assert Ok(_) =
-      store.write(
+      store_fixture.write(
         ledger,
         "INSERT INTO transcript(session,payload,timestamp,row_class,stamped) VALUES(?,?,1,'user',1)",
         [sqlight.text(session), sqlight.blob(payload)],
@@ -137,7 +141,7 @@ pub fn user_rows_written_before_kinds_record_theirs_once_test() -> Nil {
 
 fn kinds(ledger: store.Store) -> List(String) {
   let assert Ok(found) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT row_kind FROM transcript WHERE row_class='user' ORDER BY seq",
       [],
@@ -158,7 +162,7 @@ fn normalise(text: String) -> String {
 
 fn effort(ledger: store.Store) -> String {
   let assert Ok([found]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT effort FROM sessions WHERE id=?",
       [sqlight.text(session)],
@@ -192,8 +196,9 @@ fn reference_store(older: String) -> #(store.Store, String) {
   let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
-  let assert Ok(ledger) = store.start(path, "", core_store.tables())
-  let assert Ok(Nil) = store.query(ledger, fn(db) { store.exec(db, older) })
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) { albedo_sqlite.exec(older, on: db) })
   #(ledger, path)
 }
 
@@ -212,7 +217,7 @@ pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
   let assert Ok(Nil) = mail.initialise(ledger)
   let letter = fn(id, created, position) {
     let assert Ok(_) =
-      store.write(
+      store_fixture.write(
         ledger,
         "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,position,deliver) VALUES(?,?,'test','note',?,?,?,'attach')",
         [
@@ -233,9 +238,9 @@ pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
   // An older release's inbox had no positions.
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "DROP INDEX mail_waiting; ALTER TABLE mail DROP COLUMN position;",
+        on: db,
       )
     })
   let assert Ok(Nil) = mail.initialise(ledger)
@@ -246,7 +251,7 @@ pub fn waiting_mail_is_numbered_only_when_positions_are_added_test() -> Nil {
 
 fn queue(ledger: store.Store) -> List(String) {
   let assert Ok(found) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT id FROM mail WHERE recipient=? AND delivered_at IS NULL AND dropped_at IS NULL AND id IN ('earlier','prepended') ORDER BY position,created_at,id",
       [sqlight.text(session)],
@@ -288,10 +293,11 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
   let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
-  let assert Ok(ledger) = store.start(path, "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
   let recorded = letters(ledger, letter_columns)
   assert list.length(recorded) == 3
-  let assert Ok(Nil) = store.query(ledger, fn(db) { store.exec(db, rewind) })
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) { albedo_sqlite.exec(rewind, on: db) })
   assert letters(ledger, letter_columns) == []
 
   let assert Ok(Nil) = startup(ledger)
@@ -306,7 +312,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
       ],
     ]
   let assert Ok([0]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT COUNT(*) FROM pending_inputs",
       [],
@@ -314,7 +320,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
     )
   // What the inbox delivers: each submission as it was sent, image included.
   let assert Ok(payloads) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT payload FROM mail WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id DESC",
       [sqlight.text(json.to_string(json.array(waiting_inputs, json.string)))],
@@ -339,7 +345,7 @@ pub fn waiting_inputs_move_from_their_old_table_into_the_inbox_once_test() -> Ni
 /// The waiting inputs' rows, in admission order, as the named columns.
 fn letters(ledger: store.Store, columns: String) -> List(List(Dynamic)) {
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT "
         <> columns
@@ -377,13 +383,14 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
   let path = scratch.database()
   let assert Ok(bytes) = albedo_file.read(fixture)
   let assert Ok(Nil) = albedo_file.write_private(path, bytes)
-  let assert Ok(ledger) = store.start(path, "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
   let recorded = prompts(ledger)
   assert list.map(recorded, fn(row) { #(row.0, row.1) })
     == [#(session, "known"), #(session, "pinned"), #(waiting, "known")]
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(db, "ALTER TABLE sessions ADD COLUMN known_instructions TEXT;
+      albedo_sqlite.exec(
+        "ALTER TABLE sessions ADD COLUMN known_instructions TEXT;
         ALTER TABLE sessions ADD COLUMN known_context BLOB;
         ALTER TABLE sessions ADD COLUMN known_tools TEXT;
         ALTER TABLE sessions ADD COLUMN pinned_instructions TEXT;
@@ -392,7 +399,9 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
         UPDATE sessions SET (known_instructions,known_context,known_tools)=(SELECT instructions,context,tools FROM session_prompts WHERE session=sessions.id AND kind='known'),
           (pinned_instructions,pinned_context,pinned_head)=(SELECT instructions,context,head FROM session_prompts WHERE session=sessions.id AND kind='pinned')
           WHERE id='" <> session <> "';
-        DELETE FROM session_prompts WHERE session='" <> session <> "';")
+        DELETE FROM session_prompts WHERE session='" <> session <> "';",
+        on: db,
+      )
     })
 
   let assert Ok(Nil) = startup(ledger)
@@ -408,7 +417,7 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
   })
   assert list.length(upgraded) == list.length(recorded)
   let assert Ok(columns) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT name FROM pragma_table_info('sessions') WHERE name LIKE 'known_%' OR name LIKE 'pinned_%'",
       [],
@@ -426,6 +435,278 @@ pub fn session_prompts_leave_the_session_row_with_their_contexts_test() -> Nil {
   scratch.remove_database(path)
 }
 
+/// The full legacy layout clears each affected session once. Already-cleared
+/// rows are skipped, and copies in a failed page roll back with its clears.
+pub fn full_legacy_prompt_clears_update_each_row_once_across_restart_test() -> Nil {
+  let #(ledger, path) = reference_store("
+    ALTER TABLE sessions ADD COLUMN known_instructions TEXT;
+    ALTER TABLE sessions ADD COLUMN known_context BLOB;
+    ALTER TABLE sessions ADD COLUMN known_tools TEXT;
+    ALTER TABLE sessions ADD COLUMN pinned_instructions TEXT;
+    ALTER TABLE sessions ADD COLUMN pinned_context BLOB;
+    ALTER TABLE sessions ADD COLUMN pinned_head INTEGER;
+    WITH RECURSIVE numbers(number) AS (
+      VALUES(1) UNION ALL SELECT number + 1 FROM numbers WHERE number < 20
+    )
+    INSERT INTO sessions(id, cwd, model, protocol,
+      known_instructions, known_context, known_tools, pinned_head)
+    SELECT printf('!prompt-%04d', number), cwd, model, protocol,
+      CASE WHEN number NOT IN (5, 7) THEN 'historical prompt' END,
+      CASE WHEN number NOT IN (5, 7) THEN X'01' END,
+      CASE WHEN number NOT IN (5, 7) THEN '[]' END,
+      CASE WHEN number != 5 THEN number END
+    FROM sessions CROSS JOIN numbers WHERE id = '" <> session <> "';
+    CREATE TABLE prompt_clear_updates(id TEXT NOT NULL);
+    CREATE TRIGGER count_prompt_clear AFTER UPDATE ON sessions
+    BEGIN INSERT INTO prompt_clear_updates VALUES (NEW.id); END;
+    CREATE TRIGGER fail_prompt_clear BEFORE UPDATE ON sessions
+    WHEN OLD.id = '!prompt-0018'
+    BEGIN SELECT RAISE(ABORT, 'stop prompt clear'); END;
+  ")
+  assert session_prompts.run(ledger) == Error("stop prompt clear")
+  let first_page = prompt_clear_updates(ledger)
+  assert first_page == prompt_clear_ids(16)
+  let assert Ok([14]) =
+    store_fixture.read(
+      ledger,
+      "SELECT count(*) FROM session_prompts WHERE session LIKE '!prompt-%'",
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "DROP TRIGGER fail_prompt_clear", [])
+  store.close(ledger)
+
+  let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) = session_prompts.run(reopened)
+  let completed = prompt_clear_updates(reopened)
+  assert completed == prompt_clear_ids(20)
+  let assert Ok([18]) =
+    store_fixture.read(
+      reopened,
+      "SELECT count(*) FROM session_prompts WHERE session LIKE '!prompt-%'",
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
+  let assert Ok(Nil) = session_prompts.run(reopened)
+  assert prompt_clear_updates(reopened) == completed
+  store.close(reopened)
+  scratch.remove_database(path)
+}
+
+fn prompt_clear_ids(through: Int) -> List(String) {
+  int.range(1, through + 1, [], fn(rows, number) {
+    case number {
+      5 -> rows
+      _ -> [
+        "!prompt-" <> string.pad_start(int.to_string(number), 4, "0"),
+        ..rows
+      ]
+    }
+  })
+  |> list.reverse
+}
+
+/// All historical layouts must update each populated row once. A blocked
+/// drop forces the next startup to revisit the cleared pages.
+pub fn legacy_prompt_column_subsets_clear_once_across_restart_test() -> Nil {
+  let columns = [
+    #("known_instructions", "TEXT", "'known'"),
+    #("known_context", "BLOB", "X'01'"),
+    #("known_tools", "TEXT", "'[]'"),
+    #("pinned_instructions", "TEXT", "'pinned'"),
+    #("pinned_context", "BLOB", "X'02'"),
+    #("pinned_head", "INTEGER", "0"),
+  ]
+  let subsets =
+    list.fold(columns, [[]], fn(subsets, column) {
+      list.append(subsets, list.map(subsets, fn(subset) { [column, ..subset] }))
+    })
+    |> list.drop(1)
+  assert list.length(subsets) == 63
+  list.each(subsets, check_prompt_clear_subset)
+}
+
+fn check_prompt_clear_subset(columns: List(#(String, String, String))) -> Nil {
+  let assert Ok(#(only, _, _)) = list.last(columns)
+  let names = list.map(columns, fn(column) { column.0 })
+  let schema =
+    list.map(columns, fn(column) {
+      "ALTER TABLE sessions ADD COLUMN " <> column.0 <> " " <> column.1 <> ";"
+    })
+    |> string.concat
+  let values =
+    list.map(columns, fn(column) {
+      let condition = case column.0 == only {
+        True -> "number != 5"
+        False -> "number NOT IN (5, 7)"
+      }
+      "CASE WHEN " <> condition <> " THEN " <> column.2 <> " END"
+    })
+    |> string.join(", ")
+  let #(ledger, path) = reference_store(schema <> "
+    WITH RECURSIVE numbers(number) AS (
+      VALUES(1) UNION ALL SELECT number + 1 FROM numbers WHERE number < 20
+    )
+    INSERT INTO sessions(id, cwd, model, protocol, " <> string.join(names, ", ") <> ")
+    SELECT printf('!prompt-%04d', number), cwd, model, protocol, " <> values <> "
+    FROM sessions CROSS JOIN numbers WHERE id = '" <> session <> "';
+    CREATE INDEX legacy_prompt_drop_blocker ON sessions (" <> only <> ");
+    CREATE TABLE prompt_clear_updates(id TEXT NOT NULL);
+    CREATE TRIGGER count_prompt_clear AFTER UPDATE ON sessions
+    BEGIN INSERT INTO prompt_clear_updates VALUES (NEW.id); END;
+  ")
+  let assert Error(_) = session_prompts.run(ledger)
+  let expected = prompt_clear_ids(20)
+  assert prompt_clear_updates(ledger) == expected
+  let copied = prompts(ledger)
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "DROP INDEX legacy_prompt_drop_blocker", [])
+  store.close(ledger)
+
+  let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) = session_prompts.run(reopened)
+  assert prompt_clear_updates(reopened) == expected
+  assert prompts(reopened) == copied
+  let assert Ok(installed) =
+    store_fixture.read(
+      reopened,
+      "SELECT name FROM pragma_table_info('sessions')",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  assert !list.any(names, list.contains(installed, _))
+  store.close(reopened)
+  scratch.remove_database(path)
+}
+
+fn prompt_clear_updates(ledger: store.Store) -> List(String) {
+  let assert Ok(rows) =
+    store_fixture.read(
+      ledger,
+      "SELECT id FROM prompt_clear_updates ORDER BY id",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  rows
+}
+
+/// A failed final DROP leaves the page's copies and clears committed. A home
+/// with only some legacy columns must also use the default pinned head.
+pub fn partial_legacy_prompt_columns_resume_after_drop_failure_test() -> Nil {
+  let #(ledger, path) = reference_store("
+    ALTER TABLE sessions ADD COLUMN known_tools TEXT;
+    ALTER TABLE sessions ADD COLUMN pinned_instructions TEXT;
+    ALTER TABLE sessions ADD COLUMN pinned_context BLOB;
+    UPDATE sessions
+    SET known_tools = 'partial', pinned_instructions = 'historical pin',
+      pinned_context = (SELECT context FROM session_prompts
+        WHERE session = sessions.id AND kind = 'pinned')
+    WHERE id = '" <> session <> "';
+    CREATE INDEX legacy_prompt_drop_blocker ON sessions (known_tools);
+    CREATE TABLE prompt_clear_updates(id TEXT NOT NULL);
+    CREATE TRIGGER count_prompt_clear AFTER UPDATE ON sessions
+    BEGIN INSERT INTO prompt_clear_updates VALUES (NEW.id); END;
+  ")
+  let assert Error(_) = session_prompts.run(ledger)
+  let assert [pin] =
+    list.filter(prompts(ledger), fn(row) {
+      row.0 == session && row.1 == "pinned"
+    })
+  assert pin.2 == "historical pin"
+  assert pin.5 == Some(0)
+  let assert Ok([1]) =
+    store_fixture.read(
+      ledger,
+      "SELECT count(*) FROM sessions WHERE id=? AND known_tools IS NULL
+       AND pinned_instructions IS NULL AND pinned_context IS NULL",
+      [sqlight.text(session)],
+      decode.field(0, decode.int, decode.success),
+    )
+  // New data at the destination must survive a restarted migration.
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec("DROP INDEX legacy_prompt_drop_blocker;
+      UPDATE session_prompts SET instructions = 'new pin'
+      WHERE session = '" <> session <> "' AND kind = 'pinned';", on: db)
+    })
+  let cleared = prompt_clear_updates(ledger)
+  assert cleared == [session]
+  let expected = prompts(ledger)
+  store.close(ledger)
+  let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) = session_prompts.run(reopened)
+  assert prompt_clear_updates(reopened) == cleared
+  assert prompts(reopened) == expected
+  let assert Ok([]) =
+    store_fixture.read(
+      reopened,
+      "SELECT name FROM pragma_table_info('sessions')
+      WHERE name IN ('known_tools', 'pinned_instructions', 'pinned_context')",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  store.close(reopened)
+  scratch.remove_database(path)
+}
+
+/// An entire unreadable page must not stop the scan. A later failed page
+/// rolls back while an earlier converted page stays committed after restart.
+pub fn context_pages_cross_bad_rows_and_resume_after_a_failed_page_test() -> Nil {
+  let #(ledger, path) = reference_store("
+    INSERT INTO sessions(id, cwd, model, protocol)
+    SELECT printf('page-%04d', number), cwd, model, protocol
+    FROM sessions, (
+      WITH RECURSIVE numbers(number) AS (
+        VALUES(0) UNION ALL SELECT number + 1 FROM numbers WHERE number < 24
+      ) SELECT number FROM numbers
+    ) WHERE id = '" <> session <> "';
+    INSERT INTO session_prompts(session, kind, instructions, context)
+    SELECT s.id, p.kind, p.instructions,
+      CASE WHEN s.id < 'page-0008'
+        OR (s.id = 'page-0008' AND p.kind = 'known') THEN X'FF'
+      ELSE p.context END
+    FROM sessions s CROSS JOIN session_prompts p
+    WHERE s.id LIKE 'page-%' AND p.session = '" <> session <> "'
+      AND (s.id != 'page-0000' OR p.kind = 'pinned');
+    DELETE FROM session_prompts WHERE session NOT LIKE 'page-%';
+    CREATE TRIGGER stop_context_page BEFORE UPDATE OF context ON session_prompts
+    WHEN OLD.session = 'page-0024' AND OLD.kind = 'known'
+    BEGIN SELECT RAISE(ABORT, 'stop context migration'); END;
+  ")
+  assert session_context_blocks.run(ledger) == Error("stop context migration")
+  assert context_formats(ledger) == #(16, 16)
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec("DROP TRIGGER stop_context_page", on: db)
+    })
+  store.close(ledger)
+  let assert Ok(reopened) = store_fixture.start(path, core_store.tables())
+  let assert Ok(Nil) = session_context_blocks.run(reopened)
+  assert context_formats(reopened) == #(33, 16)
+  let upgraded = prompts(reopened)
+  let assert Ok(Nil) = session_context_blocks.run(reopened)
+  assert prompts(reopened) == upgraded
+  store.close(reopened)
+  scratch.remove_database(path)
+}
+
+fn context_formats(ledger: store.Store) -> #(Int, Int) {
+  let assert Ok([counts]) =
+    store_fixture.read(
+      ledger,
+      "SELECT count(*) FILTER (WHERE substr(context, 1, 1) = X'5B'),
+      count(*) FILTER (WHERE context = X'FF') FROM session_prompts",
+      [],
+      {
+        use json <- decode.field(0, decode.int)
+        use unreadable <- decode.field(1, decode.int)
+        decode.success(#(json, unreadable))
+      },
+    )
+  counts
+}
+
 const waiting = "01a1fbbf-ded1-7a20-9bb8-baee355a78d9"
 
 type Prompt =
@@ -433,7 +714,7 @@ type Prompt =
 
 fn prompts(ledger: store.Store) -> List(Prompt) {
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT session,kind,instructions,context,tools,head FROM session_prompts ORDER BY session,kind",
       [],

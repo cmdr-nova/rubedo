@@ -3,7 +3,6 @@
 import albedo/commands/shell_commands
 import albedo/history/conversation
 import albedo/observation/tool_progress as progress
-import albedo/storage/mail
 import albedo/storage/operations
 import albedo_bytes/scalars
 import albedo_clock
@@ -644,7 +643,7 @@ fn mail_metadata(letter: mail_value.Letter) -> json.Json {
     #("mail_id", json.string(letter.id)),
     #("sender_session_id", json.nullable(letter.sender, json.string)),
     #("sender_label", json.string(letter.sender_name)),
-    #("kind", json.string(mail.kind_name(letter.kind))),
+    #("kind", json.string(mail_value.kind_name(letter.kind))),
     #("external", json.bool(mail_value.is_external(letter.kind))),
     #("answer", json.bool(mail_value.is_answer(letter.kind))),
   ])

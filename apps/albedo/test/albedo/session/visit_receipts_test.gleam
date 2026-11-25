@@ -21,6 +21,7 @@ import albedo/refusal
 import albedo/session/family
 import albedo/session/session_configuration as config
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/support/uuid
 import albedo_bytes/digest
 import albedo_clock
@@ -215,7 +216,7 @@ fn open(path: String) -> store.Store {
   // The extensions table belongs to the extension runtime, which a
   // configuration read joins.
   let assert Ok(ledger) =
-    store.start(
+    store_fixture.start_with_schema(
       path,
       "CREATE TABLE IF NOT EXISTS session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(session,name));",
       core_store.tables(),
@@ -268,7 +269,7 @@ fn delete(ledger: store.Store, id: String) -> Nil {
 
 fn opens_of(ledger: store.Store, id: String) -> Int {
   let assert Ok([opens]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT opens FROM sessions WHERE id=?",
       [sqlight.text(id)],

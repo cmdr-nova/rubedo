@@ -1,15 +1,15 @@
 //// Existing transcript reference and image BLOB migrations, in that order.
 
+import albedo/generated/sql/storage/images_sql
+import albedo/generated/sql/storage/migrations/image_store_sql
 import albedo/storage/migrations/backup as snapshot
 import albedo_sdk/image_codec
 import albedo_sdk/images
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
-import gleam/dynamic/decode
 import gleam/list
 import gleam/result
-import sqlight
 
 /// Moves inline images in existing transcript rows into `images`, once per
 /// database. The database is first copied to `backup` with VACUUM INTO. Rows
@@ -24,23 +24,17 @@ pub fn run(ledger: store.Store, backup: String) -> Result(Int, String) {
 fn migrate_legacy(ledger: store.Store, backup: String) -> Result(Int, String) {
   let read = images.reader(storage.host(ledger))
   use applied <- result.try(
-    store.read(
-      ledger,
-      "SELECT 1 FROM migrations WHERE name='image_store'",
-      [],
-      decode.dynamic,
-    )
-    |> result.map(fn(rows) { rows != [] }),
+    store.reading(ledger, fn(db) {
+      image_store_sql.applied(db:)
+      |> result.map(fn(rows) { rows != [] })
+    }),
   )
   case applied {
     True -> Ok(0)
     False -> {
-      use pending <- result.try(store.read(
-        ledger,
-        "SELECT count(*) FROM transcript WHERE instr(payload,CAST('user_image' AS BLOB))>0 OR instr(payload,CAST('tool_output' AS BLOB))>0",
-        [],
-        decode.field(0, decode.int, decode.success),
-      ))
+      use pending <- result.try(
+        store.reading(ledger, image_store_sql.pending_transcript(db: _)),
+      )
       use _ <- result.try(case pending {
         [0] -> Ok(Nil)
         _ -> {
@@ -49,11 +43,7 @@ fn migrate_legacy(ledger: store.Store, backup: String) -> Result(Int, String) {
       })
       use moved <- result.try(migrate_pages(ledger, read, -1, 0))
       use _ <- result.try(
-        store.write(
-          ledger,
-          "INSERT OR IGNORE INTO migrations(name,applied_at) VALUES('image_store',unixepoch())",
-          [],
-        ),
+        store.writing(ledger, image_store_sql.mark_applied(db: _)),
       )
       Ok(moved)
     }
@@ -64,12 +54,9 @@ fn migrate_legacy(ledger: store.Store, backup: String) -> Result(Int, String) {
 /// transactions after taking a copy of the database. SQLite's BLOB affinity
 /// does not convert an existing TEXT value on its own.
 fn migrate_blobs(ledger: store.Store, backup: String) -> Result(Nil, String) {
-  use pending <- result.try(store.read(
-    ledger,
-    "SELECT count(*) FROM images WHERE typeof(data)='text'",
-    [],
-    decode.field(0, decode.int, decode.success),
-  ))
+  use pending <- result.try(
+    store.reading(ledger, image_store_sql.pending_blobs(db: _)),
+  )
   case pending {
     [0] -> Ok(Nil)
     _ -> {
@@ -82,29 +69,21 @@ fn migrate_blobs(ledger: store.Store, backup: String) -> Result(Nil, String) {
 fn migrate_blob_pages(ledger: store.Store) -> Result(Nil, String) {
   let page =
     store.query(ledger, fn(db) {
-      use rows <- result.try(
-        store.rows(
-          db,
-          "SELECT hash,data FROM images WHERE typeof(data)='text' LIMIT ?",
-          [sqlight.int(migrate_page_rows)],
-          {
-            use hash <- decode.field(0, decode.string)
-            use data <- decode.field(1, decode.string)
-            decode.success(#(hash, data))
-          },
-        ),
-      )
+      use rows <- result.try(image_store_sql.legacy_blobs(
+        db:,
+        limit: migrate_page_rows,
+      ))
       use _ <- result.try(
         store.transaction(db, fn() {
           list.try_each(rows, fn(row) {
-            case image_codec.decode_legacy_base64(row.1) {
+            case image_codec.decode_legacy_base64(row.data) {
               Ok(bytes) ->
-                store.run(
-                  db,
-                  "UPDATE images SET data=? WHERE hash=? AND typeof(data)='text'",
-                  [sqlight.blob(bytes), sqlight.text(row.0)],
+                image_store_sql.rewrite_image_data(
+                  db:,
+                  data: bytes,
+                  hash: row.hash,
                 )
-              Error(_) -> Error("invalid base64 image at hash " <> row.0)
+              Error(_) -> Error("invalid base64 image at hash " <> row.hash)
             }
           })
         }),
@@ -129,22 +108,15 @@ fn migrate_pages(
 ) -> Result(Int, String) {
   let page =
     store.query(ledger, fn(db) {
-      use rows <- result.try(
-        store.rows(
-          db,
-          "SELECT seq,payload FROM transcript WHERE seq>? AND (instr(payload,CAST('user_image' AS BLOB))>0 OR instr(payload,CAST('tool_output' AS BLOB))>0) ORDER BY seq LIMIT ?",
-          [sqlight.int(after), sqlight.int(migrate_page_rows)],
-          {
-            use seq <- decode.field(0, decode.int)
-            use payload <- decode.field(1, decode.bit_array)
-            decode.success(#(seq, payload))
-          },
-        ),
-      )
+      use rows <- result.try(image_store_sql.legacy_transcript(
+        db:,
+        after:,
+        limit: migrate_page_rows,
+      ))
       use count <- result.try(
         store.transaction(db, fn() {
           list.try_fold(rows, 0, fn(count, row) {
-            case migrate_row(row.1, read) {
+            case migrate_row(row.payload, read) {
               Keep -> Ok(count)
               Rewrite(payload, blobs) -> {
                 use _ <- result.try(images.insert(
@@ -152,17 +124,14 @@ fn migrate_pages(
                   db,
                   blobs,
                 ))
-                store.run(db, "UPDATE transcript SET payload=? WHERE seq=?", [
-                  sqlight.blob(payload),
-                  sqlight.int(row.0),
-                ])
+                images_sql.write_transcript_payload(db:, payload:, seq: row.seq)
                 |> result.replace(count + 1)
               }
             }
           })
         }),
       )
-      Ok(#(count, list.last(rows) |> result.map(fn(row) { row.0 })))
+      Ok(#(count, list.last(rows) |> result.map(fn(row) { row.seq })))
     })
   case page {
     Error(e) -> Error("image store migration failed: " <> e)

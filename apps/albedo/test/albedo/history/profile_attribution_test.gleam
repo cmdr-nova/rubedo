@@ -10,6 +10,7 @@ import albedo/session/registry
 import albedo/session/session_history
 import albedo/storage/migrations/session_profiles
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
@@ -84,7 +85,7 @@ fn write(ledger: store.Store, session: String, profile: String) -> Nil {
 fn owners(ledger: store.Store, session: String) -> List(String) {
   let assert Ok(renames) = conversation.profile_renames(ledger, session)
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT seq,provider FROM transcript WHERE session=? ORDER BY seq",
       [sqlight.text(session)],
@@ -104,7 +105,7 @@ fn forked(
   branch: String,
 ) -> List(String) {
   let assert Ok([last]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT MAX(seq) FROM transcript WHERE session=?",
       [sqlight.text(session)],
@@ -331,7 +332,7 @@ fn apply(ledger: store.Store, model: Model, op: Op) -> Model {
         Ok(#(id, identity, rows)) if rows != [] -> {
           let branch = id <> "-" <> int.to_string(list.length(model.sessions))
           let assert Ok([last]) =
-            store.read(
+            store_fixture.read(
               ledger,
               "SELECT MAX(seq) FROM transcript WHERE session=?",
               [sqlight.text(id)],

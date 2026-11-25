@@ -8,21 +8,84 @@
 //// stuck. The target is an in-process daemon with a live import; the
 //// connector either reaches it or fails as ssh does.
 
+import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/relays
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers
+import albedo_ext_discord/generated/sql/ledger_sql as discord_sql
+import albedo_ext_discord/manager as discord_manager
+import albedo_ext_discord/transfer as discord_transfer
+import albedo_ext_webhooks/generated/sql/ledger_sql as webhook_sql
+import albedo_ext_webhooks/transfer as webhook_transfer
 import albedo_property
 import albedo_sdk/store
 import albedo_sdk/transfer
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import qcheck.{type Generator}
 import sqlight
+
+pub fn missing_optional_schema_is_skipped_but_an_incomplete_schema_refuses_test() -> Nil {
+  let source = transfer_pair.start()
+  let adapter = discord_transfer.adapter(discord_manager.new())
+  let finish = fn(session, adapter) {
+    let id = transfer_pair.transfer_id()
+    let assert Ok(Nil) =
+      store_fixture.write(
+        source.ledger,
+        "INSERT INTO moves(id,session,target,state,created_at,updated_at,sessions,since) VALUES(?,?,'vassago:/w','checklist',1,1,?,?)",
+        [
+          sqlight.text(id),
+          sqlight.text(session),
+          sqlight.text(json.to_string(json.array([session], json.string))),
+          sqlight.int(1),
+        ],
+      )
+    moves.finish_with(source.ledger, [adapter], id, connector(source, False))
+  }
+  transfer_pair.session(source, "never-installed", "/source", [])
+  let assert Ok(move) = finish("never-installed", adapter)
+  assert move.state == moves.Active
+
+  transfer_pair.session(source, "broken", "/source", [])
+  let assert Ok(Nil) =
+    store.writing(source.ledger, discord_sql.initialise_schema)
+  let assert Ok(Nil) =
+    store.query(source.ledger, fn(db) {
+      albedo_sqlite.exec(
+        "INSERT INTO discord_bots(id,session,name,token,owner_id) VALUES('bot','broken','bot','token','owner'); DROP TABLE discord_channels",
+        on: db,
+      )
+    })
+  let assert Ok(move) = finish("broken", adapter)
+  assert move.state == moves.Checklist
+  let assert Some(error) = move.error
+  assert error.code == "storage"
+  assert string.contains(error.detail, "discord_channels")
+  assert moves.moved(source.ledger, "broken") == Ok(None)
+
+  transfer_pair.session(source, "broken-occurrences", "/source", [])
+  let assert Ok(Nil) =
+    store.writing(source.ledger, webhook_sql.initialise_schema)
+  let assert Ok(_) = store.writing(source.ledger, webhook_sql.add_hook_columns)
+  let assert Ok(Nil) =
+    store.writing(source.ledger, albedo_sqlite.exec(
+      "DROP TABLE webhook_deliveries",
+      on: _,
+    ))
+  let assert Ok(move) = finish("broken-occurrences", webhook_transfer.adapter())
+  assert move.state == moves.Checklist
+  let assert Some(error) = move.error
+  assert error.code == "storage"
+  assert string.contains(error.detail, "webhook_deliveries")
+  transfer_pair.stop(source)
+}
 
 type Op {
   /// A webhook event reaches the session here after its export.
@@ -53,7 +116,7 @@ fn finish_cases(source: Daemon, target: Daemon) -> Nil {
   let since = 1000
   let id = transfer_pair.transfer_id()
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       source.ledger,
       "INSERT INTO moves(id,session,target,state,created_at,updated_at,sessions,since) VALUES(?,?,'vassago:/w','checklist',1,1,?,?)",
       [
@@ -66,7 +129,7 @@ fn finish_cases(source: Daemon, target: Daemon) -> Nil {
   // The target's import of the session under the same transfer id.
   let imported = transfer_pair.activated(source, target, session)
   let assert Ok(_) =
-    store.write(source.ledger, "UPDATE moves SET id=? WHERE id=?", [
+    store_fixture.write(source.ledger, "UPDATE moves SET id=? WHERE id=?", [
       sqlight.text(imported),
       sqlight.text(id),
     ])
@@ -124,7 +187,7 @@ fn finish_cases(source: Daemon, target: Daemon) -> Nil {
 fn deliver(source: Daemon, session: String, at: Int) -> String {
   let letter = "event-" <> transfer_pair.transfer_id()
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       source.ledger,
       "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,delivered_at) VALUES(?,?,'webhook','event','{}',?,?)",
       [
@@ -139,7 +202,7 @@ fn deliver(source: Daemon, session: String, at: Int) -> String {
 
 fn reported(target: Daemon, id: String) -> List(String) {
   let assert Ok(keys) =
-    store.read(
+    store_fixture.read(
       target.ledger,
       "SELECT key FROM transfer_occurrences WHERE transfer=? AND kind=?",
       [sqlight.text(id), sqlight.text(transfer.kind_name(transfer.letter))],

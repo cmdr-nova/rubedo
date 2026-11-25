@@ -7,6 +7,7 @@
 import albedo/runtime
 import albedo/session/registry
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/list
@@ -21,11 +22,11 @@ pub fn every_foreign_key_leads_an_index_test() -> Nil {
   let assert Ok(missing) = store.query(ledger, unindexed_keys)
   let assert Ok(tables) =
     store.query(ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT count(*) FROM sqlite_master WHERE type='table'",
-        [],
-        decode.field(0, decode.int, decode.success),
+        on: db,
+        with: [],
+        expecting: decode.field(0, decode.int, decode.success),
       )
     })
   // The default extensions' tables are part of the schema read.
@@ -39,42 +40,42 @@ pub fn every_foreign_key_leads_an_index_test() -> Nil {
 /// with. An INTEGER PRIMARY KEY is the rowid, which needs none.
 fn unindexed_keys(db: sqlight.Connection) -> Result(List(String), String) {
   let names = decode.field(0, decode.string, decode.success)
-  use tables <- try(store.rows(
-    db,
+  use tables <- try(albedo_sqlite.rows(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-    [],
-    names,
+    on: db,
+    with: [],
+    expecting: names,
   ))
   list.try_fold(tables, [], fn(missing, table) {
-    use index_names <- try(store.rows(
-      db,
+    use index_names <- try(albedo_sqlite.rows(
       "SELECT name FROM pragma_index_list(?)",
-      [sqlight.text(table)],
-      names,
+      on: db,
+      with: [sqlight.text(table)],
+      expecting: names,
     ))
     use indexes <- try(
       list.try_map(index_names, fn(index) {
-        store.rows(
-          db,
+        albedo_sqlite.rows(
           "SELECT name FROM pragma_index_info(?) ORDER BY seqno",
-          [sqlight.text(index)],
-          names,
+          on: db,
+          with: [sqlight.text(index)],
+          expecting: names,
         )
       }),
     )
-    use rowid <- try(store.rows(
-      db,
+    use rowid <- try(albedo_sqlite.rows(
       "SELECT name FROM pragma_table_info(?) WHERE pk=1 AND upper(type)='INTEGER'",
-      [sqlight.text(table)],
-      names,
+      on: db,
+      with: [sqlight.text(table)],
+      expecting: names,
     ))
     let indexes = list.append(indexes, list.map(rowid, fn(column) { [column] }))
     use keys <- try(
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT id, \"from\" FROM pragma_foreign_key_list(?)",
-        [sqlight.text(table)],
-        {
+        on: db,
+        with: [sqlight.text(table)],
+        expecting: {
           use id <- decode.field(0, decode.int)
           use column <- decode.field(1, decode.string)
           decode.success(#(id, column))

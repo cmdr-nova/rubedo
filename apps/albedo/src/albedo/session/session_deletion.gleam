@@ -1,7 +1,9 @@
 //// Delete an observed family with bounded results and actual stop outcomes.
 
+import albedo/generated/sql/session/session_deletion_sql
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sqlite
 
 import albedo/acp/acp_attachments
 import albedo/attachments/media_uploads
@@ -16,11 +18,9 @@ import albedo/storage/mail
 import albedo_sdk/accounts as account_pools
 import albedo_sdk/store
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import sqlight
 
 pub type Report {
   Report(
@@ -212,13 +212,8 @@ fn report(
 ) -> Result(Report, String) {
   use remaining_count <- result.try(
     store.query(ledger, fn(db) {
-      store.one(
-        db,
-        "SELECT COUNT(*) FROM sessions WHERE deletion_id=?",
-        [sqlight.text(claim.token)],
-        decode.field(0, decode.int, decode.success),
-        "deletion report unavailable",
-      )
+      session_deletion_sql.report(db: db, deletion_id: claim.token)
+      |> albedo_sqlite.first(missing: "deletion report unavailable")
     }),
   )
   use remaining <- result.try(family.deletion_members(ledger, claim, None))

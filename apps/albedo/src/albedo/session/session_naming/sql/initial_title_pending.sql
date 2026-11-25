@@ -1,0 +1,1 @@
+SELECT CAST((auto_title_attempted=2 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id)) AS INTEGER) AS pending! FROM sessions WHERE id=@session

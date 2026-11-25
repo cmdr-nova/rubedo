@@ -23,11 +23,13 @@ import albedo/session/registry
 import albedo/session/turn
 import albedo/storage/core_store
 import albedo/storage/operations
+import albedo/support/store_fixture
 import albedo_clock
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -131,7 +133,7 @@ fn request(
 }
 
 fn ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = registry.initialise_core(ledger)
   list.each([0, 1], fn(target) {
     let assert Ok(_) =
@@ -213,9 +215,9 @@ fn step(ledger: store.Store, base: Int, model: Model, operation: Op) -> Model {
         True -> {
           let assert Ok(Nil) =
             store.query(ledger, fn(db) {
-              store.exec(
-                db,
+              albedo_sqlite.exec(
                 "CREATE TRIGGER refuse BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'store refused'); END",
+                on: db,
               )
             })
           Nil
@@ -227,7 +229,9 @@ fn step(ledger: store.Store, base: Int, model: Model, operation: Op) -> Model {
       case refused {
         True -> {
           let assert Ok(Nil) =
-            store.query(ledger, fn(db) { store.exec(db, "DROP TRIGGER refuse") })
+            store.query(ledger, fn(db) {
+              albedo_sqlite.exec("DROP TRIGGER refuse", on: db)
+            })
           // A refused cancellation leaves every input waiting, unless there
           // was nothing to cancel.
           case waiting {
@@ -295,11 +299,11 @@ fn admit(
   option.map(trigger, fn(table) {
     let assert Ok(Nil) =
       store.query(ledger, fn(db) {
-        store.exec(
-          db,
+        albedo_sqlite.exec(
           "CREATE TRIGGER refuse BEFORE INSERT ON "
             <> table
             <> " BEGIN SELECT RAISE(ABORT,'store refused'); END",
+          on: db,
         )
       })
   })
@@ -337,7 +341,9 @@ fn admit(
     })
   option.map(trigger, fn(_) {
     let assert Ok(Nil) =
-      store.query(ledger, fn(db) { store.exec(db, "DROP TRIGGER refuse") })
+      store.query(ledger, fn(db) {
+        albedo_sqlite.exec("DROP TRIGGER refuse", on: db)
+      })
   })
   case dict.get(model.receipts, id) {
     Ok(receipt) -> {
@@ -427,11 +433,11 @@ fn cancel(model: Model, target: Int, ids: List(Int)) -> Model {
 fn stored(ledger: store.Store, base: Int) -> Dict(Int, Receipt) {
   let assert Ok(rows) =
     store.query(ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT id,fingerprint,target,status,delivery,acceptance_order FROM operations",
-        [],
-        {
+        on: db,
+        with: [],
+        expecting: {
           use id <- decode.field(0, decode.string)
           use fingerprint <- decode.field(1, decode.string)
           use target <- decode.field(2, decode.string)

@@ -3,6 +3,7 @@
 
 import albedo/kernel as python
 import albedo/kernel/cell_status
+import albedo/kernel/cell_title
 import albedo/kernel/journal
 import albedo_sdk/command
 import albedo_sdk/input
@@ -102,7 +103,7 @@ fn summary_json(cell: journal.Cell) -> json.Json {
     #("parent", json.nullable(cell.parent, json.string)),
     #("finished", json.bool(cell.outcome != None)),
     #("duration", json.nullable(duration(cell), json.float)),
-    #("first_line", json.string(journal.first_line(cell.source))),
+    #("first_line", json.string(cell_title.first_line(cell.source))),
   ])
 }
 

@@ -16,6 +16,7 @@ import albedo/session/inbox
 import albedo/session/turn.{type Queued, Queued}
 import albedo/storage/core_store
 import albedo/storage/mail
+import albedo/support/store_fixture
 import albedo_property
 import albedo_sdk/letter as mail_value
 import albedo_sdk/store
@@ -359,7 +360,7 @@ fn apply(
 /// Its store writes can outlast eunit's default limit on a loaded CI disk.
 pub fn the_stored_queue_matches_a_list_test_() -> albedo_property.Timed {
   use <- albedo_property.within(30)
-  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(Nil) = conversation.initialise(db)
   let assert Ok(Nil) = family.initialise(db)
   let generator = qcheck.generic_list(op(), qcheck.bounded_int(0, 40))

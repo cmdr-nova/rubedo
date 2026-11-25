@@ -1,0 +1,1 @@
+SELECT q.id,q.question,q.asked_at,q.dismissed,q.status,q.answer,q.checkpoint,q.failure,q.continuation_status,q.continuation_session,EXISTS(SELECT 1 FROM sessions s WHERE s.id=q.continuation_session) FROM session_side_questions q WHERE q.session=?

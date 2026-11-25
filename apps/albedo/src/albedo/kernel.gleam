@@ -11,7 +11,6 @@ import albedo/kernel/supervision.{type Remote, Remote}
 import albedo/kernel/wire
 import albedo/workspace/ssh
 import albedo_bytes/ids
-import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/hosts
@@ -432,12 +431,8 @@ pub fn stop_recorded(
   session: String,
 ) -> Result(Nil, String) {
   use published <- result.try(link.lookup(store, session))
-  use stages <- result.try(link.stages(store))
-  let records =
-    list.append(
-      option.values([published]),
-      list.filter(stages, fn(record) { record.session == session }),
-    )
+  use staged <- result.try(link.staged(store, session))
+  let records = option.values([published, staged])
   list.try_each(records, stop_recorded_instance(store, _))
 }
 
@@ -844,18 +839,7 @@ fn boot_fresh(
   boot: fn(link.Record) -> Result(Kernel, Error),
   staged: Bool,
 ) -> Result(#(Kernel, link.Record), Error) {
-  let kernel = scalars.take(ids.random_hex(16), 16)
-  let record =
-    link.Record(
-      session: session,
-      kernel: kernel,
-      token: ids.random_hex(16),
-      run_dir: runs <> "/" <> kernel,
-      cwd: cwd,
-      modules: modules,
-      out_seq: 0,
-      owned: "{}",
-    )
+  let record = link.fresh(session, cwd, modules, runs)
   use _ <- result.try(
     case staged {
       False -> link.create(store, record)
@@ -867,10 +851,11 @@ fn boot_fresh(
     Ok(kernel) -> Ok(#(kernel, record))
     Error(error) -> {
       let cleanup = {
-        use records <- result.try(link.stages(store))
-        case list.find(records, fn(item) { item.kernel == record.kernel }) {
-          Ok(saved) -> stop_recorded_instance(store, saved)
-          Error(_) -> Ok(Nil)
+        use staged <- result.try(link.staged(store, record.session))
+        case staged {
+          Some(saved) if saved.kernel == record.kernel ->
+            stop_recorded_instance(store, saved)
+          _ -> Ok(Nil)
         }
       }
       case cleanup {
@@ -1239,19 +1224,11 @@ fn reconcile_stages(
   storage: store.Store,
   session: String,
 ) -> Result(Nil, String) {
-  use tables <- result.try(store.read(
-    storage,
-    "SELECT name FROM sqlite_master WHERE type='table' AND name='kernel_stages'",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
-  use stages <- result.try(case tables {
-    [] -> Ok([])
-    _ -> link.stages(storage)
-  })
-  stages
-  |> list.filter(fn(record) { record.session == session })
-  |> list.try_each(stop_recorded_instance(storage, _))
+  use staged <- result.try(link.staged_if_available(storage, session))
+  case staged {
+    Some(record) -> stop_recorded_instance(storage, record)
+    None -> Ok(Nil)
+  }
 }
 
 /// Reap unpublished candidates left by a daemon that stopped during staging.

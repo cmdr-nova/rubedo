@@ -306,14 +306,14 @@ fn check(world: World, model: Model) -> Nil {
     }
     let want =
       members
-      |> list.map(fn(id) { family.DeletionMember(id, depth(id)) })
+      |> list.map(fn(id) { #(id, depth(id)) })
       |> list.sort(fn(a, b) {
-        case int.compare(b.depth, a.depth) {
-          order.Eq -> string.compare(a.id, b.id)
+        case int.compare(b.1, a.1) {
+          order.Eq -> string.compare(a.0, b.0)
           other -> other
         }
       })
-    assert found == want
+    assert list.map(found, fn(member) { #(member.id, member.depth) }) == want
   })
   let taken = claimed(model)
   list.each(model.nodes, fn(node) {

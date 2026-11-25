@@ -1,0 +1,1 @@
+INSERT INTO mail_peers(peer,host,unreachable_since,last_error) VALUES(?,?,?,?) ON CONFLICT(peer) DO UPDATE SET unreachable_since=COALESCE(mail_peers.unreachable_since,excluded.unreachable_since),last_error=excluded.last_error

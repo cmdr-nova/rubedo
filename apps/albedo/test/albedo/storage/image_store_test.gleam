@@ -5,6 +5,7 @@ import albedo/session/family
 import albedo/storage/images as stored_images
 import albedo/storage/migrations/image_store
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_clock
 import albedo_file
 import albedo_model as types
@@ -189,7 +190,7 @@ pub fn migration_converts_text_images_without_changing_references_test() -> Nil 
   let assert [types.UserImage(_, [image])] = loaded(ledger, "s")
   let assert types.StoredData(hash, _, _) = types.image_data(image)
   let assert Ok(_) =
-    store.write(ledger, "UPDATE images SET data=? WHERE hash=?", [
+    store_fixture.write(ledger, "UPDATE images SET data=? WHERE hash=?", [
       sqlight.text(png),
       sqlight.text(hash),
     ])
@@ -223,7 +224,7 @@ pub fn failed_backup_keeps_text_images_untouched_test() -> Nil {
       session_info.Idle,
     )
   let assert Ok(_) =
-    store.write(ledger, "UPDATE images SET data=?", [sqlight.text(png)])
+    store_fixture.write(ledger, "UPDATE images SET data=?", [sqlight.text(png)])
   let assert Error(_) = image_store.run(ledger, path <> "/backup.sqlite")
   count(ledger, "SELECT count(*) FROM images WHERE typeof(data)='text'")
   |> should.equal(1)

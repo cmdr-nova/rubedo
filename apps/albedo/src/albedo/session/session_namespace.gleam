@@ -3,6 +3,7 @@
 import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/cell_status
+import albedo/kernel/cell_title
 import albedo/kernel/journal
 import albedo/kernel/state_file
 import albedo/observation/events as view
@@ -752,7 +753,9 @@ fn still_running(
   let cells =
     journal.unfinished(storage.host(runtime.ledger(state.host)), state.info.id)
     |> result.map(fn(cells) {
-      list.map(cells, fn(cell) { #(cell.0, short(journal.first_line(cell.1))) })
+      list.map(cells, fn(cell) {
+        #(cell.0, short(cell_title.first_line(cell.1)))
+      })
     })
     |> result.unwrap([])
   Running(jobs, cells)
@@ -858,7 +861,7 @@ fn end_unfinished(
             ),
           )
       }
-      #(state, [#(id, journal.first_line(source)), ..ended])
+      #(state, [#(id, cell_title.first_line(source)), ..ended])
     })
   #(state, list.reverse(ended))
 }

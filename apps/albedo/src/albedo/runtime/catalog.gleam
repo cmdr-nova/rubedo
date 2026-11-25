@@ -2,8 +2,10 @@
 
 import albedo/composition/capability_catalog
 import albedo/composition/selection
+import albedo/generated/sql/runtime/catalog_sql
 import albedo/history/conversation
 import albedo/refusal
+import albedo/session/session_configuration
 import albedo/settings/capability_preferences
 import albedo/settings/composition
 import albedo/workspace/instruction_files
@@ -21,15 +23,14 @@ import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/files as skill_files
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 pub type Candidate {
   Candidate(
@@ -184,39 +185,21 @@ fn saved_choices(
   id: String,
 ) -> Result(#(String, Int, List(#(String, String, String, Bool))), Failure) {
   store.snapshot(inventory.ledger, fn(db) {
-    use found <- result.try(
-      store.rows(
-        db,
-        "SELECT cwd,config_revision FROM sessions WHERE id=?",
-        [sqlight.text(id)],
-        {
-          use workspace <- decode.field(0, decode.string)
-          use revision <- decode.field(1, decode.int)
-          decode.success(#(workspace, revision))
-        },
-      )
-      |> failed,
+    use config <- result.try(
+      catalog_sql.session_config_revision(db:, id:)
+      |> failed
+      |> albedo_sqlite.first(missing: SessionMissing),
     )
-    use #(workspace, revision) <- result.try(case found {
-      [row, ..] -> Ok(row)
-      [] -> Error(SessionMissing)
-    })
-    use choices <- result.try(
-      store.rows(
-        db,
-        "SELECT kind,candidate,preference_key,enabled FROM session_selection WHERE session=? UNION ALL SELECT 'extensions',name,name,enabled FROM session_extensions WHERE session=? ORDER BY 1,2,3",
-        [sqlight.text(id), sqlight.text(id)],
-        {
-          use kind <- decode.field(0, decode.string)
-          use candidate <- decode.field(1, decode.string)
-          use key <- decode.field(2, decode.string)
-          use enabled <- decode.field(3, sqlight.decode_bool())
-          decode.success(#(kind, candidate, key, enabled))
-        },
-      )
-      |> failed,
+    use choices <- result.map(
+      session_configuration.choices_in(db, id) |> failed,
     )
-    Ok(#(workspace, revision, choices))
+    #(
+      config.cwd,
+      config.config_revision,
+      list.map(choices, fn(choice) {
+        #(choice.kind, choice.candidate, choice.preference_key, choice.enabled)
+      }),
+    )
   })
 }
 

@@ -1,0 +1,1 @@
+SELECT version FROM session_preferences_import

@@ -5,10 +5,11 @@
 //// rows, or to one account of it, while the scopes it saw are read before that
 //// narrowing: a client that narrows still knows what it could choose.
 
+import albedo/generated/sql/usage/usage_hours/daily_sql
+import albedo/generated/sql/usage/usage_hours/model_sql
+import albedo/generated/sql/usage/usage_hours_sql
 import albedo_sdk/store
 import gleam/dict
-import gleam/dynamic/decode
-import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -75,12 +76,6 @@ pub type Summary {
   )
 }
 
-/// A row is one hour (UTC) of one profile, account and model. The account is
-/// empty, not null, for a provider without an account pool, because a null in a
-/// primary key never conflicts. Unreported counts are zero here.
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS usage_hours(hour_ms INTEGER NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT NOT NULL,model TEXT NOT NULL,kind TEXT NOT NULL,calls INTEGER NOT NULL,errors INTEGER NOT NULL,input_tokens INTEGER NOT NULL,cached_input_tokens INTEGER NOT NULL,cache_creation_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,reasoning_tokens INTEGER NOT NULL,PRIMARY KEY(hour_ms,profile,provider,account,model,kind)) WITHOUT ROWID;"
-
 const day_ms = 86_400_000
 
 /// The lines kept, most used first.
@@ -89,15 +84,6 @@ pub const most_lines = 100
 /// The scopes kept: enough for a selector to list every provider and account a
 /// client is ever likely to have.
 const most_scopes = 200
-
-const sums =
-  "SUM(calls),SUM(errors),SUM(input_tokens),SUM(cached_input_tokens),SUM(cache_creation_tokens),SUM(output_tokens),SUM(reasoning_tokens)"
-
-/// The rows of one window, which every read starts from. The window ends where
-/// the client's today does: an hour stamped later (a clock set back since) is
-/// left out of every list alike, rather than counted in lines and scopes that
-/// the days cannot show.
-const from_window = " FROM usage_hours WHERE hour_ms>=? AND hour_ms<?"
 
 pub const empty = Total(0, 0, 0, 0, 0, 0, 0)
 
@@ -124,58 +110,11 @@ pub fn summary(
     let first = today - days + 1
     let since = first * day_ms - offset_ms
     let until = { today + 1 } * day_ms - offset_ms
-    let window = [sqlight.int(since), sqlight.int(until)]
-    let #(narrowing, bound) = narrow(filter)
-    use daily <- result.try(
-      store.rows(
-        db,
-        "SELECT (hour_ms+?)/86400000,"
-          <> sums
-          <> from_window
-          <> narrowing
-          <> " GROUP BY 1",
-        [sqlight.int(offset_ms), ..list.append(window, bound)],
-        {
-          use day <- decode.field(0, decode.int)
-          use total <- decode.then(total_decoder(1))
-          decode.success(#(day, total))
-        },
-      ),
-    )
-    use lines <- result.try(
-      store.rows(
-        db,
-        "SELECT profile,provider,account,model,"
-          <> sums
-          <> from_window
-          <> narrowing
-          <> " GROUP BY 1,2,3,4 ORDER BY SUM(input_tokens+output_tokens) DESC,1,2,3,4 LIMIT "
-          <> int.to_string(most_lines + 1),
-        list.append(window, bound),
-        {
-          use profile <- decode.field(0, decode.string)
-          use provider <- decode.field(1, decode.string)
-          use account <- decode.field(2, decode.string)
-          use model <- decode.field(3, decode.string)
-          use total <- decode.then(total_decoder(4))
-          decode.success(Line(profile, provider, account, model, total))
-        },
-      ),
-    )
+    use daily <- result.try(daily_totals(db, since, until, offset_ms, filter))
+    use lines <- result.try(model_totals(db, since, until, filter))
     use scopes <- result.try(
-      store.rows(
-        db,
-        "SELECT DISTINCT provider,account"
-          <> from_window
-          <> " ORDER BY 1,2 LIMIT "
-          <> int.to_string(most_scopes + 1),
-        window,
-        {
-          use provider <- decode.field(0, decode.string)
-          use account <- decode.field(1, decode.string)
-          decode.success(Scope(provider, account))
-        },
-      ),
+      usage_hours_sql.scopes(db:, since:, until:, page_size: most_scopes + 1)
+      |> result.map(list.map(_, fn(row) { Scope(row.provider, row.account) })),
     )
     let used = dict.from_list(daily)
     Ok(Summary(
@@ -195,38 +134,85 @@ pub fn summary(
   })
 }
 
-/// The condition a filter adds to the window, and the values it binds. An empty
-/// account is a row without one, which is how an account-less provider's rows
-/// are spelled.
-fn narrow(filter: Filter) -> #(String, List(sqlight.Value)) {
-  case filter {
-    AllScopes -> #("", [])
-    OfProvider(provider, account) ->
-      case account {
-        None -> #(" AND provider=?", [sqlight.text(provider)])
-        Some(account) -> #(" AND provider=? AND account=?", [
-          sqlight.text(provider),
-          sqlight.text(account),
-        ])
-      }
+fn daily_totals(
+  db: sqlight.Connection,
+  since: Int,
+  until: Int,
+  offset_ms: Int,
+  filter: Filter,
+) -> Result(List(#(Int, Total)), String) {
+  let rows = case filter {
+    AllScopes -> daily_sql.window(db:, since:, until:, offset_ms:)
+    OfProvider(provider, None) ->
+      daily_sql.provider_window(db:, since:, until:, offset_ms:, provider:)
+    OfProvider(provider, Some(account)) ->
+      daily_sql.account_window(
+        db:,
+        since:,
+        until:,
+        offset_ms:,
+        provider:,
+        account:,
+      )
   }
+  rows
+  |> result.map(
+    list.map(_, fn(row) {
+      #(
+        row.day,
+        Total(
+          row.calls,
+          row.errors,
+          row.input_tokens,
+          row.cached_input_tokens,
+          row.cache_creation_tokens,
+          row.output_tokens,
+          row.reasoning_tokens,
+        ),
+      )
+    }),
+  )
 }
 
-fn total_decoder(at: Int) -> decode.Decoder(Total) {
-  use calls <- decode.field(at, decode.int)
-  use errors <- decode.field(at + 1, decode.int)
-  use input_tokens <- decode.field(at + 2, decode.int)
-  use cached_input_tokens <- decode.field(at + 3, decode.int)
-  use cache_creation_tokens <- decode.field(at + 4, decode.int)
-  use output_tokens <- decode.field(at + 5, decode.int)
-  use reasoning_tokens <- decode.field(at + 6, decode.int)
-  decode.success(Total(
-    calls,
-    errors,
-    input_tokens,
-    cached_input_tokens,
-    cache_creation_tokens,
-    output_tokens,
-    reasoning_tokens,
-  ))
+fn model_totals(
+  db: sqlight.Connection,
+  since: Int,
+  until: Int,
+  filter: Filter,
+) -> Result(List(Line), String) {
+  let page_size = most_lines + 1
+  let rows = case filter {
+    AllScopes -> model_sql.window(db:, since:, until:, page_size:)
+    OfProvider(provider, None) ->
+      model_sql.provider_window(db:, since:, until:, provider:, page_size:)
+    OfProvider(provider, Some(account)) ->
+      model_sql.account_window(
+        db:,
+        since:,
+        until:,
+        provider:,
+        account:,
+        page_size:,
+      )
+  }
+  rows
+  |> result.map(
+    list.map(_, fn(row) {
+      Line(
+        row.profile,
+        row.provider,
+        row.account,
+        row.model,
+        Total(
+          row.calls,
+          row.errors,
+          row.input_tokens,
+          row.cached_input_tokens,
+          row.cache_creation_tokens,
+          row.output_tokens,
+          row.reasoning_tokens,
+        ),
+      )
+    }),
+  )
 }

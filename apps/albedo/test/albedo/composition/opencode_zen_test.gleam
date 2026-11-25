@@ -12,6 +12,7 @@
 import albedo/storage/core_store
 import albedo/support/http_request
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo/support/tcp
 import albedo_ext_opencode_zen/client
 import albedo_ext_opencode_zen/extension
@@ -120,7 +121,7 @@ pub fn zen_reused_upstream_selects_the_lane_for_each_sent_model_test() -> Nil {
       tcp.Ip(tcp.loopback),
     ])
   let url = "http://127.0.0.1:" <> int.to_string(tcp.port(listener)) <> "/v1"
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let requests = process.new_subject()
   let server = process.spawn_unlinked(fn() { serve(listener, requests) })
   use <- albedo_protect.finally(after: fn() {

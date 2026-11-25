@@ -1,8 +1,7 @@
 //// The storage reports count stored bytes. The daemon's report
 //// (`storage_report`) and the offline one (`storage_cli`) read the same
-//// columns through different SQL, so a defect in either shows up as a
-//// session or the image store reported smaller or larger than it is. Both
-//// projections run on a plain SQLite connection, so no daemon is needed.
+//// byte sources. Both projections run on a plain SQLite connection, so
+//// no daemon is needed.
 
 import albedo/history/conversation
 import albedo/runtime
@@ -10,10 +9,12 @@ import albedo/session/registry
 import albedo/storage/storage_cli
 import albedo/storage/storage_report
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -185,6 +186,19 @@ pub fn text_values_count_their_utf8_bytes_test() -> Nil {
   assert session.bytes == 8
   assert online.images == 6
   assert offline(db) == #([#("s", 8)], 6)
+
+  // Offline reports must still include a legacy prompt saved on the session.
+  let assert Ok(_) =
+    sqlight.exec(
+      "ALTER TABLE sessions ADD COLUMN pinned_context BLOB;
+     UPDATE sessions SET pinned_context='猫' WHERE id='s';",
+      db,
+    )
+  assert offline(db) == #([#("s", 11)], 6)
+
+  let assert Ok(_) =
+    sqlight.exec("DROP TABLE session_prompts; DROP TABLE images;", db)
+  assert offline(db) == #([#("s", 9)], 0)
 }
 
 /// The offline report's sessions and image bytes.
@@ -234,13 +248,13 @@ pub fn a_report_reads_one_snapshot_while_the_store_changes_test() -> Nil {
       ),
     )
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO transcript(session,payload,row_class) VALUES('s',zeroblob(2048),'user')",
       [],
     )
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO session_prompts(session,kind,instructions,context) VALUES('s','pinned','',zeroblob(1024))",
       [],
@@ -285,15 +299,15 @@ fn move_bytes(
         store.query(ledger, fn(db) {
           store.transaction(db, fn() {
             let assert Ok(_) =
-              store.run(
-                db,
+              albedo_sqlite.run(
                 "UPDATE session_prompts SET context=zeroblob(?) WHERE session='s' AND kind='pinned'",
-                [sqlight.int(size)],
+                on: db,
+                with: [sqlight.int(size)],
               )
-            store.run(
-              db,
+            albedo_sqlite.run(
               "UPDATE transcript SET payload=zeroblob(?) WHERE session='s'",
-              [sqlight.int(3072 - size)],
+              on: db,
+              with: [sqlight.int(3072 - size)],
             )
           })
         })

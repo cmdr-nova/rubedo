@@ -17,12 +17,12 @@ import albedo/runtime
 import albedo/session
 import albedo/session/session_configuration as config
 import albedo/session/turn
+import albedo/support/store_fixture
 import albedo/support/turn_harness as h
 import albedo_model as types
 import albedo_property
 import albedo_sdk/history
 import albedo_sdk/storage
-import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -428,7 +428,7 @@ fn observe(harness: h.Harness) -> #(String, String, Int, Int) {
   }
   let assert Ok(#(name, source)) = json.parse(json.to_string(named), decoder)
   let assert Ok([#(attempted, titles)]) =
-    store.read(
+    store_fixture.read(
       runtime.ledger(harness.host),
       "SELECT auto_title_attempted,(SELECT COUNT(*) FROM provider_requests WHERE session=?1 AND kind='title') FROM sessions WHERE id=?1",
       [sqlight.text(harness.id)],

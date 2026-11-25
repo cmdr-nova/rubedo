@@ -1,5 +1,7 @@
 //// Who named a session, the model's own choice, and bounded title inference.
 
+import albedo/generated/sql/history/conversation_sql
+import albedo/generated/sql/session/session_naming_sql
 import albedo_bytes/ids
 import albedo_sdk/session_info
 
@@ -27,7 +29,6 @@ import albedo_sdk/message_content
 import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store
-import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -35,7 +36,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 const longest = 80
 
@@ -143,7 +143,11 @@ pub fn suggest(
         case by_model && current.automatic_name == name {
           True -> Ok(#(current, False))
           False ->
-            conversation.set_model_title_in(db, state.info.id, name)
+            conversation_sql.set_model_title_in(
+              db:,
+              id: state.info.id,
+              title: name,
+            )
             |> result.replace(#(
               config.Configuration(..current, automatic_name: name),
               True,
@@ -332,31 +336,41 @@ pub fn finish(
 /// title job running. Otherwise the attempt is settled (1) at once, so a
 /// reload never resumes a title nobody started.
 fn claim(state: State(m), idle: Bool) -> Result(Bool, String) {
-  store.query(runtime.ledger(state.host), store.rows(
-    _,
-    "UPDATE sessions SET auto_title_attempted=CASE WHEN ?2 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id) THEN 2 ELSE 1 END WHERE id=?1 AND auto_title_attempted=0 RETURNING auto_title_attempted=2",
-    [sqlight.text(state.info.id), sqlight.bool(idle)],
-    decode.field(0, sqlight.decode_bool(), decode.success),
-  ))
-  |> result.map(fn(rows) { rows == [True] })
+  store.query(runtime.ledger(state.host), fn(db) {
+    session_naming_sql.claim_initial_title(
+      db: db,
+      session: state.info.id,
+      idle: case idle {
+        True -> 1
+        False -> 0
+      },
+    )
+    |> result.map(fn(rows) {
+      case rows {
+        [pending] -> pending != 0
+        _ -> False
+      }
+    })
+  })
 }
 
 fn resumable(state: State(m)) -> Result(Bool, String) {
-  store.read(
-    runtime.ledger(state.host),
-    "SELECT auto_title_attempted=2 AND COALESCE(name,'')='' AND title_by_model=0 AND started_by IS NULL AND NOT EXISTS(SELECT 1 FROM session_family WHERE session=sessions.id) FROM sessions WHERE id=?",
-    [sqlight.text(state.info.id)],
-    decode.field(0, sqlight.decode_bool(), decode.success),
-  )
-  |> result.map(fn(rows) { rows == [True] })
+  store.reading(runtime.ledger(state.host), fn(db) {
+    session_naming_sql.initial_title_pending(db: db, session: state.info.id)
+    |> result.map(fn(rows) {
+      case rows {
+        [pending] -> pending != 0
+        _ -> False
+      }
+    })
+  })
 }
 
 fn mark_attempted(state: State(m)) -> Nil {
   let _ =
-    store.write(
+    store.writing(
       runtime.ledger(state.host),
-      "UPDATE sessions SET auto_title_attempted=1 WHERE id=? AND auto_title_attempted!=1",
-      [sqlight.text(state.info.id)],
+      session_naming_sql.settle_initial_title(db: _, session: state.info.id),
     )
   Nil
 }
@@ -482,14 +496,11 @@ fn generate(
 }
 
 fn context(ledger: store.Store, session: String) -> Result(String, String) {
-  let blob = decode.field(0, decode.bit_array, decode.success)
   use #(messages, rows) <- result.map(
     store.snapshot(ledger, fn(db) {
-      use subs <- result.try(store.rows(
-        db,
-        "SELECT payload FROM submission_events WHERE session=? AND length(payload)<=65536 ORDER BY seq DESC LIMIT 8",
-        [sqlight.text(session)],
-        blob,
+      use subs <- result.try(session_naming_sql.context(
+        db: db,
+        session: session,
       ))
       let msgs =
         list.filter_map(list.reverse(subs), fn(payload) {
@@ -509,11 +520,9 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
         [] -> Error("there is no human text to name yet")
         _ -> Ok(Nil)
       })
-      use tr <- result.map(store.rows(
-        db,
-        "SELECT payload FROM transcript WHERE session=? AND length(payload)<=32768 ORDER BY seq DESC LIMIT 16",
-        [sqlight.text(session)],
-        blob,
+      use tr <- result.map(session_naming_sql.recent_transcript_payloads(
+        db: db,
+        session: session,
       ))
       #(msgs, tr)
     }),

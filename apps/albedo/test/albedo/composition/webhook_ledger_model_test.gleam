@@ -14,6 +14,7 @@
 
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/transfer/transfers
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_property
@@ -114,7 +115,7 @@ fn ops() -> List(#(Int, Generator(Op))) {
 
 fn database() -> storage.Storage {
   let assert Ok(db) =
-    store.start(
+    store_fixture.start_with_schema(
       ":memory:",
       "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
       core_store.tables(),

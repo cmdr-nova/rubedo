@@ -4,9 +4,9 @@
 //// The sweep takes the time, so the day passes here without a daemon
 //// restarted at a scaled clock.
 
+import albedo/support/store_fixture
 import albedo/transfer/forwarding
 import albedo/transfer/transfer_pair.{type Daemon}
-import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/string
@@ -21,9 +21,13 @@ pub fn an_undelivered_letter_bounces_once_after_a_day_test() -> Nil {
   transfer_pair.session(here, "parent", "/w", [])
   transfer_pair.session(here, "child", "/w", [])
   let assert Ok(_) =
-    store.write(here.ledger, "UPDATE sessions SET moved=? WHERE id='child'", [
-      sqlight.text("{\"host\":\"vassago\",\"workspace\":\"vassago:/w\"}"),
-    ])
+    store_fixture.write(
+      here.ledger,
+      "UPDATE sessions SET moved=? WHERE id='child'",
+      [
+        sqlight.text("{\"host\":\"vassago\",\"workspace\":\"vassago:/w\"}"),
+      ],
+    )
   outbox(here, "pushed", "push", "vassago:/w", "")
   outbox(here, "collected", "pull", "peer-identity", "")
   outbox(here, "delivered", "push", "vassago:/w", ", delivered_at=1")
@@ -54,7 +58,7 @@ fn outbox(
   extra: String,
 ) -> Nil {
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       here.ledger,
       "INSERT INTO mail_outbox(id,recipient,sender,sender_name,kind,body,created_at,peer,host,direction) VALUES(?,'child','parent','parent','message','anyone there?',?,?,'vassago',?)",
       [
@@ -68,7 +72,7 @@ fn outbox(
     "" -> Nil
     _ -> {
       let assert Ok(_) =
-        store.write(
+        store_fixture.write(
           here.ledger,
           "UPDATE mail_outbox SET delivered_at=1 WHERE id=?",
           [sqlight.text(id)],
@@ -81,7 +85,7 @@ fn outbox(
 /// Letters written back to the sender, from the recipient.
 fn bounces(here: Daemon) -> List(String) {
   let assert Ok(found) =
-    store.read(
+    store_fixture.read(
       here.ledger,
       "SELECT body FROM mail WHERE recipient='parent' AND sender='child' ORDER BY body",
       [],
@@ -92,7 +96,7 @@ fn bounces(here: Daemon) -> List(String) {
 
 fn bounced(here: Daemon) -> List(String) {
   let assert Ok(found) =
-    store.read(
+    store_fixture.read(
       here.ledger,
       "SELECT id FROM mail_outbox WHERE bounced_at IS NOT NULL ORDER BY id",
       [],

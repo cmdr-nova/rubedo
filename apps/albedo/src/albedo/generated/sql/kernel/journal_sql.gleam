@@ -1,0 +1,284 @@
+import albedo_sqlite
+import albedo_sqlite/marmot_script
+import albedo_sqlite/schema
+import gleam/dynamic/decode
+import gleam/option.{type Option}
+import sqlight
+
+/// Shared return type for queries in this directory:
+///   src/albedo/kernel/journal/sql/get.sql
+///   src/albedo/kernel/journal/sql/newest_call_cell.sql
+///   src/albedo/kernel/journal/sql/recent.sql
+pub type CellRow {
+  CellRow(
+    id: String,
+    session: String,
+    source: String,
+    payload: Option(BitArray),
+    started: Int,
+    parent: Option(String),
+  )
+}
+
+fn cell_row_decoder() -> decode.Decoder(CellRow) {
+  use id <- decode.field(0, decode.string)
+  use session <- decode.field(1, decode.string)
+  use source <- decode.field(2, decode.string)
+  use payload <- decode.field(3, decode.optional(decode.bit_array))
+  use started <- decode.field(4, decode.int)
+  use parent <- decode.field(5, decode.optional(decode.string))
+  decode.success(CellRow(id:, session:, source:, payload:, started:, parent:))
+}
+
+/// Generated from src/albedo/kernel/journal/sql/add_cells_start_call.sql
+pub fn add_cells_start_call(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo/kernel/journal/sql/add_cells_start_call.sql",
+      #("cells", [
+        #("start_call", "ALTER TABLE cells ADD COLUMN start_call TEXT;"),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
+/// Generated from src/albedo/kernel/journal/sql/begin_named.sql
+pub fn begin_named(
+  db db: sqlight.Connection,
+  id id: Option(String),
+  session session: String,
+  source source: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, id),
+      sqlight.text(session),
+      sqlight.text(source),
+    ],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/create_journal_tables.sql
+pub fn create_journal_tables(db db: sqlight.Connection) -> Result(Nil, String) {
+  albedo_sqlite.exec(
+    marmot_script.source(
+      "src/albedo/kernel/journal/sql/create_journal_tables.sql",
+      "CREATE TABLE IF NOT EXISTS cells (\n      id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,\n      status TEXT NOT NULL CHECK(status IN ('saved','finished')),\n      started INTEGER NOT NULL DEFAULT 0 CHECK(started IN (0,1)),\n      parent TEXT REFERENCES cells(id),\n      payload BLOB,\n      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n      CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))\n    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE INDEX IF NOT EXISTS cells_parent ON cells(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
+    ),
+    on: db,
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/exists.sql
+pub fn exists(
+  db db: sqlight.Connection,
+  id id: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT 1 AS present FROM cells WHERE id=?",
+    on: db,
+    with: [sqlight.text(id)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/finish_in.sql
+pub fn finish_in(
+  db db: sqlight.Connection,
+  payload payload: Option(BitArray),
+  id id: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE cells SET status='finished',payload=? WHERE id=? AND status='saved' RETURNING id AS id",
+    on: db,
+    with: [sqlight.nullable(sqlight.blob, payload), sqlight.text(id)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/get.sql
+pub fn get(
+  db db: sqlight.Connection,
+  id id: String,
+) -> Result(List(CellRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, session AS session, source, payload, started, parent FROM cells WHERE id = @id",
+    on: db,
+    with: [sqlight.text(id)],
+    expecting: cell_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/mark_started.sql
+pub fn mark_started(
+  db db: sqlight.Connection,
+  call call: Option(String),
+  id id: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE cells SET started = 1, start_call = @call WHERE id = @id AND status = 'saved' AND (started = 0 OR start_call = @call) RETURNING id AS id",
+    on: db,
+    with: [sqlight.nullable(sqlight.text, call), sqlight.text(id)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/newest_call_cell.sql
+pub fn newest_call_cell(
+  db db: sqlight.Connection,
+  base base: String,
+  lower lower: String,
+  upper upper: String,
+) -> Result(List(CellRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, session AS session, source, payload, started, parent FROM cells WHERE id = (SELECT id FROM cells WHERE id = @base OR (id >= @lower AND id < @upper) ORDER BY rowid DESC LIMIT 1)",
+    on: db,
+    with: [sqlight.text(base), sqlight.text(lower), sqlight.text(upper)],
+    expecting: cell_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/prepare.sql
+pub fn prepare(
+  db db: sqlight.Connection,
+  id id: Option(String),
+  session session: String,
+  source source: String,
+  parent parent: Option(String),
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO cells(id,session,source,status,parent) VALUES(?,?,?,'saved',?)",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, id),
+      sqlight.text(session),
+      sqlight.text(source),
+      sqlight.nullable(sqlight.text, parent),
+    ],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/recent.sql
+pub fn recent(
+  db db: sqlight.Connection,
+  session session: String,
+  limit limit: Int,
+) -> Result(List(CellRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, session AS session, source, payload, started, parent FROM cells WHERE session = @session ORDER BY rowid DESC LIMIT @limit",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(limit)],
+    expecting: cell_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/save_trace_in.sql
+pub fn save_trace_in(
+  db db: sqlight.Connection,
+  id id: Option(String),
+  payload payload: BitArray,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT OR REPLACE INTO cell_traces(id,payload) VALUES(?,?)",
+    on: db,
+    with: [sqlight.nullable(sqlight.text, id), sqlight.blob(payload)],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/saved_trace.sql
+pub type SavedTraceRow {
+  SavedTraceRow(payload: BitArray, session: String)
+}
+
+/// Generated from src/albedo/kernel/journal/sql/saved_trace.sql
+pub fn saved_trace(
+  db db: sqlight.Connection,
+  id id: String,
+) -> Result(List(SavedTraceRow), String) {
+  albedo_sqlite.rows(
+    "SELECT t.payload,c.session FROM cell_traces t JOIN cells c ON c.id=t.id WHERE t.id=?",
+    on: db,
+    with: [sqlight.text(id)],
+    expecting: {
+      use payload <- decode.field(0, decode.bit_array)
+      use session <- decode.field(1, decode.string)
+      decode.success(SavedTraceRow(payload:, session:))
+    },
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/selected_traces.sql
+pub type SelectedTracesRow {
+  SelectedTracesRow(id: String, payload: BitArray)
+}
+
+/// Generated from src/albedo/kernel/journal/sql/selected_traces.sql
+pub fn selected_traces(
+  db db: sqlight.Connection,
+  ids ids: String,
+) -> Result(List(SelectedTracesRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, payload FROM cell_traces WHERE id IN (SELECT CAST(value AS TEXT) FROM json_each(@ids))",
+    on: db,
+    with: [sqlight.text(ids)],
+    expecting: {
+      use id <- decode.field(0, decode.string)
+      use payload <- decode.field(1, decode.bit_array)
+      decode.success(SelectedTracesRow(id:, payload:))
+    },
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/settle.sql
+pub fn settle(
+  db db: sqlight.Connection,
+  id id: Option(String),
+  session session: String,
+  source source: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT OR IGNORE INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, id),
+      sqlight.text(session),
+      sqlight.text(source),
+    ],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/traces_in.sql
+pub fn traces_in(db db: sqlight.Connection) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT name AS name FROM sqlite_master WHERE type='table' AND name='cell_traces'",
+    on: db,
+    with: [],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/unfinished.sql
+pub type UnfinishedRow {
+  UnfinishedRow(id: String, source: String)
+}
+
+/// Generated from src/albedo/kernel/journal/sql/unfinished.sql
+pub fn unfinished(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(UnfinishedRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, source FROM cells WHERE session = @session AND status = 'saved' AND started = 1 ORDER BY rowid DESC",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: {
+      use id <- decode.field(0, decode.string)
+      use source <- decode.field(1, decode.string)
+      decode.success(UnfinishedRow(id:, source:))
+    },
+  )
+}

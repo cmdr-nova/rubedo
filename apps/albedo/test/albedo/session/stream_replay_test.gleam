@@ -17,6 +17,7 @@ import albedo/session
 import albedo/support/turn_harness as h
 import albedo_model as types
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -107,7 +108,10 @@ pub fn a_reset_that_cannot_read_history_hands_out_no_cursor_test() -> Nil {
   let ledger = runtime.ledger(harness.host)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(db, "ALTER TABLE transcript RENAME TO unavailable_transcript")
+      albedo_sqlite.exec(
+        "ALTER TABLE transcript RENAME TO unavailable_transcript",
+        on: db,
+      )
     })
   let stale = session.Cursor("AAAAAAAAAAAAAAAAAAAAAA", 1)
   let assert Error(failure) =
@@ -121,7 +125,10 @@ pub fn a_reset_that_cannot_read_history_hands_out_no_cursor_test() -> Nil {
   assert failure.status == 503
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(db, "ALTER TABLE unavailable_transcript RENAME TO transcript")
+      albedo_sqlite.exec(
+        "ALTER TABLE unavailable_transcript RENAME TO transcript",
+        on: db,
+      )
     })
   h.stop(harness)
 }

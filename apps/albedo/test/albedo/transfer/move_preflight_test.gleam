@@ -8,12 +8,14 @@
 //// store; the profile answer is scripted, since it reads the target's own
 //// provider configuration.
 
+import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/relays
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers
 import albedo_sdk/store
 import albedo_sdk/transfer
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -25,7 +27,7 @@ pub fn a_compatible_target_is_offered_and_nothing_is_written_test() -> Nil {
   // An import the target staged long ago, which its staging would expire:
   // preflight must leave it.
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       target.ledger,
       "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at,workspace) VALUES('0195f3a2-0000-7000-8000-00000000beef','import','old','staging','{}',21,0,0,'/old')",
       [],
@@ -52,9 +54,9 @@ pub fn a_compatible_target_is_offered_and_nothing_is_written_test() -> Nil {
 pub fn a_column_the_target_lacks_refuses_the_move_test() -> Nil {
   use source, target, session <- pair
   let assert Ok(_) =
-    store.query(source.ledger, store.exec(
-      _,
+    store.query(source.ledger, albedo_sqlite.exec(
       "ALTER TABLE sessions ADD COLUMN check_probe TEXT",
+      on: _,
     ))
   let assert Ok(found) =
     moves.preflight_with(
@@ -133,7 +135,7 @@ fn pair(run: fn(Daemon, Daemon, String) -> Nil) -> Nil {
 /// Transfer receipts and moves a daemon holds.
 fn written(daemon: Daemon) -> Int {
   let assert Ok([n]) =
-    store.read(
+    store_fixture.read(
       daemon.ledger,
       "SELECT (SELECT count(*) FROM transfers)+(SELECT count(*) FROM moves)",
       [],

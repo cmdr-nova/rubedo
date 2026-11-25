@@ -1,0 +1,2 @@
+-- albedo: script
+CREATE TABLE IF NOT EXISTS input_turns(id TEXT PRIMARY KEY,session TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted','failed','abandoned')),started_at INTEGER NOT NULL,ended_at INTEGER); CREATE INDEX IF NOT EXISTS input_turns_session ON input_turns(session); CREATE INDEX IF NOT EXISTS input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;

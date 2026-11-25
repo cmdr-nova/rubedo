@@ -75,6 +75,19 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
   due.due |> should.be_true
   let assert Some(high_observation) = due.observation
   high_observation.size |> should.equal(Some(size.Total(16_000, True, 0, None)))
+  // No rolling extension is installed. Snapcompact's text route must still
+  // reach the fallback table that snapcompact-memory set up.
+  let text_only =
+    compaction.Context(
+      ..context,
+      images: types.ImageLimits(..context.images, max_images: Some(0)),
+      storage: extension.session_storage_of(
+        snap,
+        runtime.ledger(host),
+        context.session,
+      ),
+    )
+  let assert Ok(_) = strategy.project(text_only, small)
   runtime.stop(host)
 }
 

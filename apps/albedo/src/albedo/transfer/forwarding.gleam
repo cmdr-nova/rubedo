@@ -16,10 +16,12 @@
 //// move target where this daemon pushes, or the identity of the daemon that
 //// collects from here. A letter that waits a day bounces to its sender.
 
+import albedo/generated/sql/transfer/forwarding_sql
+import albedo/generated/sql/transfer/moves_sql
 import albedo/session/family as daemon_family
 import albedo/storage/mail
 import albedo/transfer/relays
-import albedo/transfer/transfers
+import albedo/transfer/transfer_files
 import albedo/workspace/ssh
 import albedo_clock
 import albedo_process/registry.{type Registry}
@@ -42,7 +44,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 /// How long a letter waits for its daemon before it bounces: a day of wall
 /// clock, compared with the wall-clock time it was queued. It is not a timer,
@@ -121,7 +122,7 @@ pub fn send(
           address.session,
           from,
           family.name_of(storage.host(db), from),
-          mail.kind_name(kind),
+          mail_value.kind_name(kind),
           body,
         )
       use _ <- result.try(queue(db, letter, peer, host))
@@ -178,7 +179,7 @@ fn wire(letter: mail_value.Letter, sender: String) -> Wire {
     letter.recipient,
     sender,
     letter.sender_name,
-    mail.kind_name(letter.kind),
+    mail_value.kind_name(letter.kind),
     letter.body,
   )
 }
@@ -190,12 +191,9 @@ fn moved_to(db: store.Store, session: String) -> Option(#(String, String)) {
     use workspace <- decode.field("workspace", decode.string)
     decode.success(#(workspace, host))
   }
-  store.read(
-    db,
-    "SELECT moved FROM sessions WHERE id=? AND moved IS NOT NULL",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
+  store.reading(db, fn(connection) {
+    moves_sql.moved(db: connection, id: session)
+  })
   |> result.unwrap([])
   |> list.first
   |> result.try(fn(text) {
@@ -207,11 +205,12 @@ fn moved_to(db: store.Store, session: String) -> Option(#(String, String)) {
 /// Marks a stored letter settled here so the dispatcher leaves it; it counts
 /// as delivered from now, so a request waits for an answer from now on.
 fn settle(db: store.Store, id: String) -> Result(Nil, String) {
-  store.write(
-    db,
-    "UPDATE mail SET delivered_at=? WHERE id=? AND delivered_at IS NULL",
-    [sqlight.int(albedo_clock.system_ms()), sqlight.text(id)],
-  )
+  let delivered_at = albedo_clock.system_ms()
+  store.writing(db, forwarding_sql.settle(
+    db: _,
+    delivered_at: Some(delivered_at),
+    id: id,
+  ))
 }
 
 fn queue(
@@ -220,22 +219,20 @@ fn queue(
   peer: String,
   host: String,
 ) -> Result(Nil, String) {
-  store.write(
-    db,
-    "INSERT OR IGNORE INTO mail_outbox(id,recipient,sender,sender_name,kind,body,created_at,peer,host,direction) VALUES(?,?,?,?,?,?,?,?,?,?)",
-    [
-      sqlight.text(letter.id),
-      sqlight.text(letter.recipient),
-      sqlight.text(letter.sender),
-      sqlight.text(letter.sender_name),
-      sqlight.text(letter.kind),
-      sqlight.text(letter.body),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(peer),
-      sqlight.text(host),
-      sqlight.text(direction(peer)),
-    ],
-  )
+  let created_at = albedo_clock.system_ms()
+  store.writing(db, forwarding_sql.queue(
+    db: _,
+    id: letter.id,
+    recipient: letter.recipient,
+    sender: letter.sender,
+    sender_name: letter.sender_name,
+    kind: letter.kind,
+    body: letter.body,
+    created_at: created_at,
+    peer: peer,
+    host: host,
+    direction: direction(peer),
+  ))
 }
 
 /// Pushed to a `host:/abs` target, collected by a daemon's identity.
@@ -290,7 +287,12 @@ fn pusher(
           "/mail/forwarded",
           json.to_string(
             json.object([
-              #("origin", json.string(identity())),
+              #(
+                "origin",
+                json.string(
+                  transfer_files.identity(settings.home()) |> result.unwrap(""),
+                ),
+              ),
               #("host", json.string(hostname())),
               #("letters", json.array(letters, wire_json)),
             ]),
@@ -336,17 +338,15 @@ fn settle_acks(
   list.each(acks, fn(ack) {
     case ack.error, ack.retry {
       None, _ ->
-        log(
-          store.write(
-            db,
-            "UPDATE mail_outbox SET delivered_at=?,last_error=NULL WHERE id=? AND peer=? AND delivered_at IS NULL",
-            [
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.text(ack.id),
-              sqlight.text(peer),
-            ],
-          ),
-        )
+        log({
+          let delivered_at = albedo_clock.system_ms()
+          store.writing(db, forwarding_sql.settle_acks(
+            db: _,
+            delivered_at: Some(delivered_at),
+            id: ack.id,
+            peer: peer,
+          ))
+        })
       Some(_), True -> Nil
       Some(reason), False ->
         case list.find(letters, fn(letter) { letter.id == ack.id }) {
@@ -363,20 +363,25 @@ fn waiting(
   direction: String,
   peer: String,
 ) -> Result(List(Wire), String) {
-  store.read(
-    db,
-    "SELECT id,recipient,sender,sender_name,kind,body FROM mail_outbox WHERE direction=? AND peer=? AND delivered_at IS NULL AND bounced_at IS NULL ORDER BY created_at,id LIMIT ?",
-    [sqlight.text(direction), sqlight.text(peer), sqlight.int(batch)],
-    {
-      use id <- decode.field(0, decode.string)
-      use recipient <- decode.field(1, decode.string)
-      use sender <- decode.field(2, decode.string)
-      use sender_name <- decode.field(3, decode.string)
-      use kind <- decode.field(4, decode.string)
-      use body <- decode.field(5, decode.string)
-      decode.success(Wire(id, recipient, sender, sender_name, kind, body))
-    },
-  )
+  store.reading(db, fn(connection) {
+    forwarding_sql.waiting(
+      db: connection,
+      direction: direction,
+      param: peer,
+      param_2: batch,
+    )
+    |> result.map(
+      list.map(_, fn(row) {
+        let id = row.id
+        let recipient = row.recipient
+        let sender = row.sender
+        let sender_name = row.sender_name
+        let kind = row.kind
+        let body = row.body
+        Wire(id, recipient, sender, sender_name, kind, body)
+      }),
+    )
+  })
 }
 
 fn unreachable(
@@ -384,24 +389,19 @@ fn unreachable(
   peer: String,
   why: String,
 ) -> Result(Nil, String) {
-  store.write(
-    db,
-    "INSERT INTO mail_peers(peer,host,unreachable_since,last_error) VALUES(?,?,?,?) ON CONFLICT(peer) DO UPDATE SET unreachable_since=COALESCE(mail_peers.unreachable_since,excluded.unreachable_since),last_error=excluded.last_error",
-    [
-      sqlight.text(peer),
-      sqlight.text(relays.target_host(peer)),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(why),
-    ],
-  )
+  let host = relays.target_host(peer)
+  let unreachable_since = albedo_clock.system_ms()
+  store.writing(db, forwarding_sql.unreachable(
+    db: _,
+    peer: peer,
+    host: host,
+    unreachable_since: Some(unreachable_since),
+    last_error: Some(why),
+  ))
 }
 
 fn reachable(db: store.Store, peer: String) -> Result(Nil, String) {
-  store.write(
-    db,
-    "UPDATE mail_peers SET unreachable_since=NULL,last_error=NULL WHERE peer=? AND unreachable_since IS NOT NULL",
-    [sqlight.text(peer)],
-  )
+  store.writing(db, forwarding_sql.reachable(db: _, peer: peer))
 }
 
 // ---- bouncing ---------------------------------------------------------------
@@ -411,12 +411,7 @@ fn reachable(db: store.Store, peer: String) -> Result(Nil, String) {
 /// as one was queued). The dispatcher calls it on its tick.
 pub fn sweep(db: store.Store) -> Nil {
   bounce_expired(db, albedo_clock.system_ms())
-  store.read(
-    db,
-    "SELECT DISTINCT peer FROM mail_outbox WHERE direction='push' AND delivered_at IS NULL AND bounced_at IS NULL",
-    [],
-    decode.field(0, decode.string, decode.success),
-  )
+  store.reading(db, fn(connection) { forwarding_sql.sweep(db: connection) })
   |> result.unwrap([])
   |> list.each(push(db, _))
 }
@@ -427,31 +422,25 @@ pub fn sweep(db: store.Store) -> Nil {
 pub fn bounce_expired(db: store.Store, now: Int) -> Nil {
   let cutoff = now - bounce_after_ms
   let expired =
-    store.read(
-      db,
-      "SELECT id,recipient,sender,sender_name,kind,body,peer,host,direction FROM mail_outbox WHERE delivered_at IS NULL AND bounced_at IS NULL AND created_at<? ORDER BY created_at LIMIT ?",
-      [sqlight.int(cutoff), sqlight.int(batch)],
-      {
-        use id <- decode.field(0, decode.string)
-        use recipient <- decode.field(1, decode.string)
-        use sender <- decode.field(2, decode.string)
-        use sender_name <- decode.field(3, decode.string)
-        use kind <- decode.field(4, decode.string)
-        use body <- decode.field(5, decode.string)
-        use peer <- decode.field(6, decode.string)
-        use host <- decode.field(7, decode.string)
-        use direction <- decode.field(8, decode.string)
-        decode.success(#(
-          Wire(id, recipient, sender, sender_name, kind, body),
-          peer,
-          host,
-          direction,
-        ))
-      },
-    )
+    store.reading(db, forwarding_sql.expired_letters(
+      db: _,
+      cutoff:,
+      page_size: batch,
+    ))
     |> result.unwrap([])
-  list.each(expired, fn(found) {
-    let #(letter, peer, host, direction) = found
+  list.each(expired, fn(row) {
+    let letter =
+      Wire(
+        row.id,
+        row.recipient,
+        row.sender,
+        row.sender_name,
+        row.kind,
+        row.body,
+      )
+    let peer = row.peer
+    let host = row.host
+    let direction = row.direction
     let reason = case direction {
       "push" -> host <> " was out of reach for a day"
       _ -> host <> " did not collect it for a day"
@@ -466,15 +455,11 @@ pub fn bounce_expired(db: store.Store, now: Int) -> Nil {
 fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
   let marked =
     store.query(db, fn(connection) {
-      store.rows(
-        connection,
-        "UPDATE mail_outbox SET bounced_at=?,last_error=? WHERE id=? AND bounced_at IS NULL AND delivered_at IS NULL RETURNING host",
-        [
-          sqlight.int(albedo_clock.system_ms()),
-          sqlight.text(reason),
-          sqlight.text(letter.id),
-        ],
-        decode.field(0, decode.string, decode.success),
+      forwarding_sql.bounce(
+        db: connection,
+        bounced_at: Some(albedo_clock.system_ms()),
+        last_error: Some(reason),
+        id: letter.id,
       )
     })
   case marked {
@@ -495,7 +480,7 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
           letter.sender,
           letter.recipient,
           name,
-          mail.kind_name(mail_value.Message),
+          mail_value.kind_name(mail_value.Message),
           body,
         )
       case admit_here(db, peer, host, back) {
@@ -558,30 +543,31 @@ fn admit_here(
   letter: Wire,
 ) -> Result(Nil, Admission) {
   use kind <- result.try(
-    mail.parse_kind(letter.kind)
+    mail_value.parse_kind(letter.kind)
     |> result.replace_error(Refused("unknown letter kind " <> letter.kind)),
   )
   let found =
-    store.read(
-      db,
-      "SELECT (SELECT count(*) FROM mail WHERE id=?1),(SELECT stage FROM sessions WHERE id=?2),(SELECT moved IS NOT NULL FROM sessions WHERE id=?2),(SELECT count(*) FROM sessions WHERE id=?3)",
-      [
-        sqlight.text(letter.id),
-        sqlight.text(letter.recipient),
-        sqlight.text(letter.sender),
-      ],
-      {
-        use known <- decode.field(0, decode.int)
-        use stage <- decode.field(1, decode.optional(decode.string))
-        let stage =
-          option.then(stage, fn(name) {
-            session_info.parse_stage(name) |> option.from_result
-          })
-        use moved <- decode.field(2, decode.optional(decode.int))
-        use local <- decode.field(3, decode.int)
-        decode.success(#(known > 0, stage, moved == Some(1), local > 0))
-      },
-    )
+    store.reading(db, fn(connection) {
+      forwarding_sql.admit_here(
+        db: connection,
+        letter_id: letter.id,
+        recipient: letter.recipient,
+        sender: letter.sender,
+      )
+      |> result.map(
+        list.map(_, fn(row) {
+          let known = row.known
+          let stage = row.stage
+          let stage =
+            option.then(stage, fn(name) {
+              session_info.parse_stage(name) |> option.from_result
+            })
+          let moved = row.moved
+          let local = row.local
+          #(known > 0, stage, moved == Some(1), local > 0)
+        }),
+      )
+    })
   case found {
     Error(reason) -> Error(Refused(reason))
     Ok([#(True, _, _, _)]) -> Ok(Nil)
@@ -608,15 +594,12 @@ fn admit_here(
             use inserted <- result.try(mail.insert(connection, stored))
             case inserted, local {
               True, False ->
-                store.run(
-                  connection,
-                  "INSERT OR IGNORE INTO mail_remote(letter,sender,peer,host) VALUES(?,?,?,?)",
-                  [
-                    sqlight.text(letter.id),
-                    sqlight.text(letter.sender),
-                    sqlight.text(peer),
-                    sqlight.text(host),
-                  ],
+                forwarding_sql.record_remote_sender(
+                  db: connection,
+                  letter: letter.id,
+                  sender: letter.sender,
+                  peer: peer,
+                  host: host,
                 )
                 |> result.replace(True)
               _, _ -> Ok(inserted)
@@ -649,17 +632,15 @@ pub fn collect(
 ) -> Result(List(Wire), String) {
   use sent <- result.try(waiting(db, "pull", peer))
   settle_acks(db, peer, sent, acks)
-  use _ <- result.try(
-    store.write(
-      db,
-      "INSERT INTO mail_peers(peer,host,collected_at) VALUES(?,?,?) ON CONFLICT(peer) DO UPDATE SET host=excluded.host,collected_at=excluded.collected_at",
-      [
-        sqlight.text(peer),
-        sqlight.text(host),
-        sqlight.int(albedo_clock.system_ms()),
-      ],
-    ),
-  )
+  use _ <- result.try({
+    let collected_at = albedo_clock.system_ms()
+    store.writing(db, forwarding_sql.collect(
+      db: _,
+      peer: peer,
+      host: host,
+      collected_at: Some(collected_at),
+    ))
+  })
   use found <- result.try(waiting(db, "pull", peer))
   case found {
     [] -> {
@@ -711,7 +692,12 @@ fn collector(
       "/mail/forwarded/collect",
       json.to_string(
         json.object([
-          #("origin", json.string(identity())),
+          #(
+            "origin",
+            json.string(
+              transfer_files.identity(settings.home()) |> result.unwrap(""),
+            ),
+          ),
           #("host", json.string(hostname())),
           #("acks", json.array(acks, ack_json)),
           #("wait_ms", json.int(wait)),
@@ -792,10 +778,6 @@ pub fn wires_json(letters: List(Wire)) -> json.Json {
 }
 
 // ---- this daemon ------------------------------------------------------------
-
-fn identity() -> String {
-  transfers.identity(settings.home()) |> result.unwrap("")
-}
 
 fn log(outcome: Result(Nil, String)) -> Nil {
   case outcome {

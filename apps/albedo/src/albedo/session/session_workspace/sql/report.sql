@@ -1,0 +1,1 @@
+SELECT CAST(COUNT(*) AS INTEGER) AS matched!, CAST(COALESCE(SUM(desired_workspace IS NULL AND cwd=?),0) AS INTEGER) AS applied!, CAST(COALESCE(SUM(desired_workspace IS NOT NULL),0) AS INTEGER) AS deferred! FROM sessions WHERE workspace_move_id=?

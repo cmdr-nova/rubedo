@@ -1,0 +1,3 @@
+SELECT id AS last!
+FROM (SELECT id FROM sessions WHERE id > @after ORDER BY id LIMIT 16)
+ORDER BY id DESC LIMIT 1;

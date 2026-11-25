@@ -13,7 +13,6 @@ import gleam/erlang/atom
 import gleam/list
 import gleam/option.{type Option, Some}
 import gleam/result
-import sqlight
 
 /// A transcript row as source reads select it: seq, payload, timestamp,
 /// provider, thought_ms, phase, stamped.
@@ -28,24 +27,17 @@ pub type SourceRow =
     Bool,
   )
 
-/// Decodes the columns `seq,payload,timestamp,provider,thought_ms,phase,stamped`.
-pub fn source_row() -> decode.Decoder(SourceRow) {
-  use seq <- decode.field(0, decode.int)
-  use payload <- decode.field(1, decode.bit_array)
-  use timestamp <- decode.field(2, decode.optional(decode.int))
-  use provider <- decode.field(3, decode.optional(decode.string))
-  use thought_ms <- decode.field(4, decode.optional(decode.int))
-  use phase <- decode.field(5, decode.optional(decode.string))
-  use stamped <- decode.field(6, sqlight.decode_bool())
-  decode.success(#(
-    seq,
-    payload,
-    timestamp,
-    provider,
-    thought_ms,
-    phase,
-    stamped,
-  ))
+/// Construct a source row from the generated SQLite projection.
+pub fn stored_source(
+  seq seq: Int,
+  payload payload: BitArray,
+  timestamp timestamp: Option(Int),
+  provider provider: Option(String),
+  thought_ms thought_ms: Option(Int),
+  phase phase: Option(String),
+  stamped stamped: Int,
+) -> SourceRow {
+  #(seq, payload, timestamp, provider, thought_ms, phase, stamped != 0)
 }
 
 /// One selected transcript row as its entry, keeping the row's source

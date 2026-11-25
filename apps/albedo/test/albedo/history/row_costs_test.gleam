@@ -8,6 +8,7 @@ import albedo/runtime
 import albedo/session/session_fixture
 import albedo/storage/requests
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict
 import gleam/dynamic/decode
 import sqlight
@@ -19,11 +20,11 @@ fn call(
   output: Int,
 ) -> Int {
   let assert Ok([id]) =
-    store.rows(
-      db,
+    albedo_sqlite.rows(
       "INSERT INTO provider_requests(session,kind,profile,provider,model,started_ms,finished_ms,outcome,head_hash,inputs,projection_hash,strategy,input_tokens,output_tokens) VALUES('costs','turn','p','responses:x','model',0,1,'ok','head',1,?,'rolling',?,?) RETURNING id",
-      [sqlight.text(projection), sqlight.int(input), sqlight.int(output)],
-      decode.field(0, decode.int, decode.success),
+      on: db,
+      with: [sqlight.text(projection), sqlight.int(input), sqlight.int(output)],
+      expecting: decode.field(0, decode.int, decode.success),
     )
   id
 }
@@ -34,11 +35,11 @@ fn row(
   sent: sqlight.Value,
 ) -> Int {
   let assert Ok([seq]) =
-    store.rows(
-      db,
+    albedo_sqlite.rows(
       "INSERT INTO transcript(session,payload,produced_by,first_sent_by) VALUES('costs',X'00',?,?) RETURNING seq",
-      [produced, sent],
-      decode.field(0, decode.int, decode.success),
+      on: db,
+      with: [produced, sent],
+      expecting: decode.field(0, decode.int, decode.success),
     )
   seq
 }

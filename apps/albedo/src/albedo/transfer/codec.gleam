@@ -14,8 +14,12 @@
 //// connection, below `sqlight`, which has no streaming API. Every statement is
 //// reset and every file closed whether the work returns or crashes.
 
+import albedo/generated/sql/transfer/codec_sql
 import albedo_protect
 import albedo_sdk/transfer.{type Segment, type Table, Segment}
+import albedo_sqlite/generated/sql/schema_sql
+import albedo_sqlite/identifier.{type Identifier} as sqlite_identifier
+import albedo_sqlite/statement.{type Statement}
 import gleam/bit_array
 import gleam/crypto.{type Hasher}
 import gleam/dynamic.{type Dynamic}
@@ -29,8 +33,6 @@ import gleam/order
 import gleam/result
 import gleam/string
 import sqlight
-
-const row_bytes = 33_554_432
 
 const chunk_bytes = 524_288
 
@@ -76,8 +78,6 @@ type Probe {
   Probe(statement: Statement, indexes: List(Int))
 }
 
-type Statement
-
 type File
 
 type Row {
@@ -110,21 +110,21 @@ pub fn export(
     False -> Error("invalid transfer byte limit")
     True -> {
       use <- guard
-      use Nil <- result.try(identifier(table.name))
+      use table_id <- result.try(sqlite_identifier.parse(table.name))
       use columns <- result.try(columns(db, table.name))
+      let target = sqlite_identifier.sql(table_id)
+      let column_sql = list.map(columns, sqlite_identifier.sql)
       let #(scope, arguments) = scope(sessions, workspace, images)
-      let from =
-        " FROM " <> quoted(table.name) <> " WHERE (" <> table.filter_sql <> ")"
-      let sizes = columns |> list.map(cell_size) |> string.join(" + ")
+      let sizes =
+        column_sql |> list.map(codec_sql.cell_bytes) |> string.join(" + ")
       let check =
-        scope
-        <> "SELECT 1"
-        <> from
-        <> " AND ("
-        <> sizes
-        <> ") > "
-        <> int.to_string(row_bytes)
-        <> " LIMIT 1"
+        codec_sql.oversized_row(
+          scope:,
+          table: target,
+          filter: table.filter_sql,
+          sizes:,
+          limit: int.to_string(transfer.row_bytes),
+        )
       use Nil <- result.try(
         with_statement(db, check, arguments, fn(statement) {
           case step(statement) {
@@ -135,14 +135,17 @@ pub fn export(
         }),
       )
       let select =
-        columns
-        |> list.map(fn(column) {
-          "typeof(" <> quoted(column) <> ")," <> quoted(column)
-        })
+        column_sql
+        |> list.map(codec_sql.typed_cell)
         |> string.join(",")
       with_statement(
         db,
-        scope <> "SELECT " <> select <> from,
+        codec_sql.export_rows(
+          scope:,
+          projection: select,
+          table: target,
+          filter: table.filter_sql,
+        ),
         arguments,
         fn(statement) {
           use #(rows, bytes, digest) <- result.map(export_file(
@@ -154,7 +157,7 @@ pub fn export(
             owner,
             table.name,
             table.version,
-            columns,
+            list.map(columns, sqlite_identifier.name),
             rows,
             bytes,
             digest,
@@ -173,9 +176,17 @@ pub fn shape(
   db: sqlight.Connection,
 ) -> Result(Segment, String) {
   use <- guard
-  use Nil <- result.try(identifier(table.name))
-  use columns <- result.map(columns(db, table.name))
-  Segment(owner, table.name, table.version, columns, 0, 0, "")
+  use table_id <- result.try(sqlite_identifier.parse(table.name))
+  use columns <- result.map(columns(db, sqlite_identifier.name(table_id)))
+  Segment(
+    owner,
+    table.name,
+    table.version,
+    list.map(columns, sqlite_identifier.name),
+    0,
+    0,
+    "",
+  )
 }
 
 /// Writes every row to a new file. A failed or crashed export leaves no file.
@@ -224,7 +235,7 @@ fn export_rows(
       use cells <- result.try(encode_cells(values, <<>>))
       let size = bit_array.byte_size(cells)
       use Nil <- result.try(require(
-        size <= row_bytes,
+        size <= transfer.row_bytes,
         "transfer row exceeds 32 MiB",
       ))
       use Nil <- result.try(require(
@@ -320,35 +331,13 @@ fn write_chunks(
 fn columns(
   db: sqlight.Connection,
   name: String,
-) -> Result(List(String), String) {
-  use rows <- result.try(all_rows(
-    db,
-    "PRAGMA table_info(" <> quoted(name) <> ")",
-  ))
+) -> Result(List(Identifier), String) {
+  use rows <- result.try(schema_sql.table_columns(db:, name:))
   use names <- result.try(
-    list.try_map(rows, fn(row) {
-      case row {
-        [_, name, ..] ->
-          case decode.run(name, decode.string) {
-            Ok(name) -> identifier(name) |> result.replace(name)
-            Error(_) -> Error("invalid transfer SQL identifier")
-          }
-        _ -> Error("invalid SQLite column metadata")
-      }
-    }),
+    list.try_map(rows, fn(row) { sqlite_identifier.parse(row.name) }),
   )
   use Nil <- result.map(require(names != [], "transfer table has no columns"))
   names
-}
-
-fn cell_size(column: String) -> String {
-  let column = quoted(column)
-  "CASE typeof("
-  <> column
-  <> ") WHEN 'null' THEN 1 "
-  <> "WHEN 'integer' THEN 9 WHEN 'real' THEN 9 ELSE 5 + length(CAST("
-  <> column
-  <> " AS BLOB)) END"
 }
 
 fn scope(
@@ -357,45 +346,20 @@ fn scope(
   images: List(String),
 ) -> #(String, List(String)) {
   let values = case sessions {
-    [] -> "SELECT NULL WHERE 0"
-    _ -> "VALUES " <> string.join(list.map(sessions, fn(_) { "(?)" }), ",")
+    [] -> codec_sql.empty_scope
+    _ ->
+      codec_sql.session_scope(bindings: string.join(
+        list.map(sessions, fn(_) { "(?)" }),
+        ",",
+      ))
   }
   #(
-    "WITH transfer_scope(id) AS ("
-      <> values
-      <> "), transfer_workspace(path) AS (VALUES (?)), "
-      <> "transfer_images(hash) AS (SELECT value FROM json_each(?)) ",
+    codec_sql.copy_scope(sessions: values),
     list.append(sessions, [
       workspace,
       json.to_string(json.array(images, json.string)),
     ]),
   )
-}
-
-/// `^[A-Za-z_][A-Za-z0-9_]*$`, in ASCII.
-fn identifier(name: String) -> Result(Nil, String) {
-  let valid = case bit_array.from_string(name) {
-    <<first, rest:bytes>> -> leading(first) && trailing(rest)
-    _ -> False
-  }
-  require(valid, "invalid transfer SQL identifier")
-}
-
-fn leading(byte: Int) -> Bool {
-  { byte >= 65 && byte <= 90 } || { byte >= 97 && byte <= 122 } || byte == 95
-}
-
-fn trailing(bytes: BitArray) -> Bool {
-  case bytes {
-    <<>> -> True
-    <<byte, rest:bytes>> ->
-      { leading(byte) || { byte >= 48 && byte <= 57 } } && trailing(rest)
-    _ -> False
-  }
-}
-
-fn quoted(name: String) -> String {
-  "\"" <> name <> "\""
 }
 
 /// Runs `run` on a statement prepared and bound for it, and resets the
@@ -406,20 +370,24 @@ fn with_statement(
   arguments: List(String),
   run: fn(Statement) -> Result(a, String),
 ) -> Result(a, String) {
-  use statement <- result.try(
-    prepare(db, sql) |> result.replace_error("cannot prepare transfer query"),
-  )
-  let outcome =
-    attempt(fn() {
-      use Nil <- result.try(checked(bind(statement, arguments)))
-      run(statement)
-    })
-  reset(statement)
+  use statement <- result.try(prepared(db, sql))
+  use <- reset_after(statement)
+  use Nil <- result.try(checked(statement.bind(statement, arguments)))
+  run(statement)
+}
+
+/// Reset each statement after use, including when binding or stepping fails.
+fn reset_after(
+  statement: Statement,
+  run: fn() -> Result(a, String),
+) -> Result(a, String) {
+  let outcome = attempt(run)
+  statement.reset(statement)
   outcome
 }
 
 fn step(statement: Statement) -> Result(Row, String) {
-  let row = esqlite_step(statement)
+  let row = statement.esqlite_step(statement)
   case decode.run(row, decode.list(decode.dynamic)) {
     Ok(values) -> Ok(Values(values))
     Error(_) ->
@@ -442,7 +410,11 @@ pub fn verify(path: String, segment: Segment) -> Result(Nil, String) {
     columns != [],
     "transfer manifest has no columns",
   ))
-  use _ <- result.try(list.try_map(columns, identifier))
+  use Nil <- result.try(
+    list.try_each(columns, fn(column) {
+      sqlite_identifier.parse(column) |> result.replace(Nil)
+    }),
+  )
   use file <- with_file(path, [Read, Binary, Raw, ReadAhead(chunk_bytes)])
   use hasher <- result.try(verify_rows(
     file,
@@ -473,7 +445,7 @@ fn verify_rows(
       use #(header, hasher) <- result.try(read_hashed(file, 4, hasher, <<>>))
       let assert <<size:32>> = header
       use Nil <- result.try(require(
-        size <= row_bytes && size <= bytes - 4,
+        size <= transfer.row_bytes && size <= bytes - 4,
         "invalid transfer row length",
       ))
       use #(row, hasher) <- result.try(read_hashed(file, size, hasher, <<>>))
@@ -631,7 +603,7 @@ pub fn survey(
 ) -> Result(#(List(#(String, Int)), Bool), String) {
   use <- guard
   let Segment(name:, columns:, rows:, ..) = segment
-  use Nil <- result.try(identifier(name))
+  use table <- result.try(sqlite_identifier.parse(name))
   let shifted =
     changes.shifts
     |> list.map(fn(shift) { shift.0 })
@@ -641,13 +613,14 @@ pub fn survey(
   use probes <- result.try(case check {
     False -> Ok([])
     True -> {
+      let target = sqlite_identifier.sql(table)
       use keys <- result.try(unique_keys(db, name))
       keys
       |> list.filter(fn(key) {
         list.all(key.1, list.contains(columns, _))
         && !list.any(key.1, list.contains(skipped, _))
       })
-      |> list.try_map(fn(key) { probe(db, name, key.1, columns) })
+      |> list.try_map(fn(key) { probe(db, target, key.1, columns) })
     }
   })
   use plan <- result.try(plan(
@@ -711,20 +684,18 @@ pub fn insert(
 ) -> Result(Cursor, String) {
   use <- guard
   let Segment(name:, columns:, rows:, ..) = segment
-  use Nil <- result.try(identifier(name))
+  use table <- result.try(sqlite_identifier.parse(name))
   use plan <- result.try(plan(db, name, columns, changes))
-  let verb = case keep {
-    True -> "INSERT OR IGNORE INTO "
-    False -> "INSERT INTO "
+  let template = case keep {
+    True -> codec_sql.insert_missing_row
+    False -> codec_sql.insert_row
   }
   let sql =
-    verb
-    <> quoted(name)
-    <> "("
-    <> string.join(list.map(columns, quoted), ",")
-    <> ") VALUES("
-    <> string.join(list.map(columns, fn(_) { "?" }), ",")
-    <> ")"
+    template(
+      sqlite_identifier.sql(table),
+      string.join(list.map(columns, sqlite_identifier.quote), ","),
+      string.join(list.map(columns, fn(_) { "?" }), ","),
+    )
   use statement <- result.try(prepared(db, sql))
   use #(cursor, Nil) <- result.map(
     rows_from(path, from, rows, max_rows, max_bytes, Nil, fn(cells, _) {
@@ -748,7 +719,8 @@ pub fn discard(
 ) -> Result(Cursor, String) {
   use <- guard
   let Segment(name:, columns:, rows:, ..) = segment
-  use Nil <- result.try(identifier(name))
+  use table <- result.try(sqlite_identifier.parse(name))
+  let target = sqlite_identifier.sql(table)
   use plan <- result.try(plan(db, name, columns, changes))
   use keys <- result.try(unique_keys(db, name))
   let #(key, condition) = case
@@ -759,16 +731,12 @@ pub fn discard(
     // before is not this row.
     [] -> #(
       columns,
-      "rowid=(SELECT rowid FROM "
-        <> quoted(name)
-        <> " WHERE "
-        <> matching(columns)
-        <> " LIMIT 1)",
+      codec_sql.row_match(table: target, condition: matching(columns)),
     )
   }
   use statement <- result.try(prepared(
     db,
-    "DELETE FROM " <> quoted(name) <> " WHERE " <> condition,
+    codec_sql.delete_row(table: target, condition:),
   ))
   use indexes <- result.try(list.try_map(key, index_of(_, columns)))
   use #(cursor, Nil) <- result.map(
@@ -782,7 +750,9 @@ pub fn discard(
 
 fn matching(columns: List(String)) -> String {
   columns
-  |> list.map(fn(column) { quoted(column) <> " IS ?" })
+  |> list.map(fn(column) {
+    codec_sql.same_cell(column: sqlite_identifier.quote(column))
+  })
   |> string.join(" AND ")
 }
 
@@ -817,7 +787,7 @@ fn next_row(
     False -> {
       let truncated = "truncated or unreadable transfer segment"
       use size <- result.try(case read(file, 4) {
-        Ok(Some(<<size:32>>)) if size <= row_bytes -> Ok(size)
+        Ok(Some(<<size:32>>)) if size <= transfer.row_bytes -> Ok(size)
         _ -> Error(truncated)
       })
       use row <- result.try(case read(file, size) {
@@ -991,17 +961,13 @@ fn write_row(
   name: String,
   cells: List(Cell),
 ) -> Result(Nil, String) {
-  let outcome =
-    attempt(fn() {
-      use Nil <- result.try(bind_cells(statement, 1, cells))
-      let answer = esqlite_step(statement)
-      case answer == atom.to_dynamic(atom.create("$done")) {
-        True -> Ok(Nil)
-        False -> Error(name <> ": " <> error_message(db))
-      }
-    })
-  reset(statement)
-  outcome
+  use <- reset_after(statement)
+  use Nil <- result.try(bind_cells(statement, 1, cells))
+  let answer = statement.esqlite_step(statement)
+  case answer == atom.to_dynamic(atom.create("$done")) {
+    True -> Ok(Nil)
+    False -> Error(name <> ": " <> error_message(db))
+  }
 }
 
 fn bind_cells(
@@ -1013,11 +979,11 @@ fn bind_cells(
     [] -> Ok(Nil)
     [cell, ..rest] -> {
       let answer = case cell {
-        Null -> bind_null(statement, index)
-        Integer(value) -> bind_int64(statement, index, value)
-        Real(value) -> bind_double(statement, index, value)
-        Text(value) -> bind_text(statement, index, value)
-        Blob(value) -> bind_blob(statement, index, value)
+        Null -> statement.bind_null(statement, index)
+        Integer(value) -> statement.bind_int64(statement, index, value)
+        Real(value) -> statement.bind_double(statement, index, value)
+        Text(value) -> statement.bind_text(statement, index, value)
+        Blob(value) -> statement.bind_blob(statement, index, value)
       }
       use Nil <- result.try(checked(answer))
       bind_cells(statement, index + 1, rest)
@@ -1027,19 +993,16 @@ fn bind_cells(
 
 fn probe(
   db: sqlight.Connection,
-  name: String,
+  quoted_table: String,
   key: List(String),
   columns: List(String),
 ) -> Result(Probe, String) {
-  let sql =
-    "SELECT 1 FROM "
-    <> quoted(name)
-    <> " WHERE "
-    <> string.join(
-      list.map(key, fn(column) { quoted(column) <> "=?" }),
-      " AND ",
-    )
-    <> " LIMIT 1"
+  let condition =
+    list.map(key, fn(column) {
+      codec_sql.equal_cell(column: sqlite_identifier.quote(column))
+    })
+    |> string.join(" AND ")
+  let sql = codec_sql.probe_row(table: quoted_table, condition:)
   use statement <- result.try(prepared(db, sql))
   use indexes <- result.map(list.try_map(key, index_of(_, columns)))
   Probe(statement, indexes)
@@ -1051,17 +1014,13 @@ fn exists(probe: Probe, cells: List(Cell)) -> Result(Bool, String) {
   case list.contains(key, Null) {
     True -> Ok(False)
     False -> {
-      let outcome =
-        attempt(fn() {
-          use Nil <- result.try(bind_cells(probe.statement, 1, key))
-          case step(probe.statement) {
-            Ok(Done) -> Ok(False)
-            Ok(Values([_])) -> Ok(True)
-            _ -> Error("cannot read transfer query")
-          }
-        })
-      reset(probe.statement)
-      outcome
+      use <- reset_after(probe.statement)
+      use Nil <- result.try(bind_cells(probe.statement, 1, key))
+      case step(probe.statement) {
+        Ok(Done) -> Ok(False)
+        Ok(Values([_])) -> Ok(True)
+        _ -> Error("cannot read transfer query")
+      }
     }
   }
 }
@@ -1071,59 +1030,24 @@ fn unique_keys(
   db: sqlight.Connection,
   name: String,
 ) -> Result(List(#(String, List(String))), String) {
-  use info <- result.try(all_rows(
-    db,
-    "PRAGMA table_info(" <> quoted(name) <> ")",
-  ))
-  let primary =
-    list.filter_map(info, fn(row) {
-      case row {
-        [_, column, kind, _, _, pk] ->
-          case
-            decode.run(column, decode.string),
-            decode.run(kind, decode.string),
-            decode.run(pk, decode.int)
-          {
-            Ok(column), Ok(kind), Ok(pk) if pk > 0 -> Ok(#(column, kind))
-            _, _, _ -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
-    })
+  use info <- result.try(schema_sql.table_columns(db:, name:))
+  let primary = list.filter(info, fn(row) { row.primary_position > 0 })
   let row_id = case primary {
-    [#(column, kind)] ->
-      case string.uppercase(kind) {
-        "INTEGER" -> [#("pk", [column])]
+    [column] ->
+      case string.uppercase(column.declared_type) {
+        "INTEGER" -> [#("pk", [column.name])]
         _ -> []
       }
     _ -> []
   }
-  use listed <- result.try(all_rows(
-    db,
-    "PRAGMA index_list(" <> quoted(name) <> ")",
-  ))
+  use listed <- result.try(schema_sql.indexes(db:, name:))
+  let unique =
+    list.filter(listed, fn(index) { index.is_unique == 1 && index.partial == 0 })
   use indexes <- result.map(
-    list.try_map(
-      list.filter_map(listed, fn(row) {
-        case row {
-          [_, index, unique, origin, partial] ->
-            case
-              decode.run(index, decode.string),
-              decode.run(unique, decode.int),
-              decode.run(origin, decode.string),
-              decode.run(partial, decode.int)
-            {
-              Ok(index), Ok(1), Ok(origin), Ok(0) -> Ok(#(origin, index))
-              _, _, _, _ -> Error(Nil)
-            }
-          _ -> Error(Nil)
-        }
-      }),
-      fn(entry) {
-        index_columns(db, entry.1)
-        |> result.map(fn(columns) { #(entry.0, columns) })
-      },
-    ),
+    list.try_map(unique, fn(index) {
+      index_columns(db, index.name)
+      |> result.map(fn(columns) { #(index.origin, columns) })
+    }),
   )
   let keys =
     list.append(
@@ -1149,21 +1073,10 @@ fn index_columns(
   db: sqlight.Connection,
   index: String,
 ) -> Result(Option(List(String)), String) {
-  use rows <- result.map(all_rows(
-    db,
-    "PRAGMA index_info(" <> quoted(index) <> ")",
-  ))
-  let names =
-    list.filter_map(rows, fn(row) {
-      case row {
-        [_, _, name] -> Ok(decode.run(name, decode.string))
-        _ -> Error(Nil)
-      }
-    })
-  case list.any(names, result.is_error) {
-    True -> None
-    False -> Some(result.values(names))
-  }
+  use rows <- result.map(schema_sql.index_columns(db:, name: index))
+  rows
+  |> list.try_map(fn(row) { option.to_result(row.name, Nil) })
+  |> option.from_result
 }
 
 /// Single-column references declared ON DELETE SET NULL, by column.
@@ -1171,71 +1084,37 @@ fn set_null_references(
   db: sqlight.Connection,
   name: String,
 ) -> Result(List(#(String, Probe)), String) {
-  use references <- result.try(all_rows(
-    db,
-    "PRAGMA foreign_key_list(" <> quoted(name) <> ")",
-  ))
-  let ids =
-    list.filter_map(references, fn(row) {
-      case row {
-        [id, ..] -> decode.run(id, decode.int) |> result.replace_error(Nil)
-        _ -> Error(Nil)
-      }
-    })
-  list.filter_map(references, fn(row) {
-    case row {
-      [id, sequence, parent, from, to, _, on_delete, _] ->
-        case
-          decode.run(id, decode.int),
-          decode.run(sequence, decode.int),
-          decode.run(parent, decode.string),
-          decode.run(from, decode.string),
-          decode.run(to, decode.string),
-          decode.run(on_delete, decode.string)
-        {
-          Ok(id), Ok(0), Ok(parent), Ok(from), Ok(to), Ok("SET NULL") ->
-            case list.count(ids, fn(other) { other == id }) {
-              1 -> Ok(#(from, parent, to))
-              _ -> Error(Nil)
-            }
-          _, _, _, _, _, _ -> Error(Nil)
+  use references <- result.try(schema_sql.foreign_keys(db:, name:))
+  references
+  |> list.filter_map(fn(row) {
+    case row.part, row.on_delete, row.target {
+      0, "SET NULL", Some(target) ->
+        case list.count(references, fn(other) { other.id == row.id }) {
+          1 -> Ok(#(row.source, row.parent, target))
+          _ -> Error(Nil)
         }
-      _ -> Error(Nil)
+      _, _, _ -> Error(Nil)
     }
   })
   |> list.try_map(fn(reference) {
     let #(from, parent, to) = reference
-    probe(db, parent, [to], [to]) |> result.map(fn(probe) { #(from, probe) })
+    probe(db, sqlite_identifier.quote(parent), [to], [to])
+    |> result.map(fn(probe) { #(from, probe) })
   })
 }
 
-fn all_rows(
-  db: sqlight.Connection,
-  sql: String,
-) -> Result(List(List(Dynamic)), String) {
-  with_statement(db, sql, [], collect_rows(_, []))
-}
-
-fn collect_rows(
-  statement: Statement,
-  rows: List(List(Dynamic)),
-) -> Result(List(List(Dynamic)), String) {
-  use row <- result.try(step(statement))
-  case row {
-    Done -> Ok(list.reverse(rows))
-    Values(values) -> collect_rows(statement, [values, ..rows])
-  }
-}
-
 fn prepared(db: sqlight.Connection, sql: String) -> Result(Statement, String) {
-  prepare(db, sql)
-  |> result.replace_error(
-    "cannot prepare transfer statement: " <> error_message(db),
-  )
+  statement.prepare(db, sql)
+  |> result.map_error(fn(_) {
+    "cannot prepare transfer statement: " <> error_message(db)
+  })
 }
 
 fn error_message(db: sqlight.Connection) -> String {
-  decode.run(error_info(db), decode.at([atom.create("errmsg")], decode.string))
+  decode.run(
+    statement.error_info(db),
+    decode.at([atom.create("errmsg")], decode.string),
+  )
   |> result.unwrap("")
 }
 
@@ -1266,38 +1145,6 @@ fn integer_at(index: Int, cells: List(Cell)) -> Int {
     _ -> 0
   }
 }
-
-// The SQLite driver below `sqlight`, which has no streaming statements.
-
-@external(erlang, "esqlite3", "prepare")
-fn prepare(db: sqlight.Connection, sql: String) -> Result(Statement, Dynamic)
-
-@external(erlang, "esqlite3", "bind")
-fn bind(statement: Statement, arguments: List(String)) -> Dynamic
-
-@external(erlang, "esqlite3", "step")
-fn esqlite_step(statement: Statement) -> Dynamic
-
-@external(erlang, "esqlite3", "reset")
-fn reset(statement: Statement) -> Dynamic
-
-@external(erlang, "esqlite3", "bind_null")
-fn bind_null(statement: Statement, index: Int) -> Dynamic
-
-@external(erlang, "esqlite3", "bind_int64")
-fn bind_int64(statement: Statement, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "esqlite3", "bind_double")
-fn bind_double(statement: Statement, index: Int, value: Float) -> Dynamic
-
-@external(erlang, "esqlite3", "bind_text")
-fn bind_text(statement: Statement, index: Int, value: BitArray) -> Dynamic
-
-@external(erlang, "esqlite3", "bind_blob")
-fn bind_blob(statement: Statement, index: Int, value: BitArray) -> Dynamic
-
-@external(erlang, "esqlite3", "error_info")
-fn error_info(db: sqlight.Connection) -> Dynamic
 
 @external(erlang, "file", "open")
 fn file_open(path: String, modes: List(FileMode)) -> Result(File, Dynamic)

@@ -1,0 +1,2 @@
+-- albedo: fragment
+EXISTS (SELECT 1 FROM transcript t WHERE t.session IN (SELECT id FROM transfer_scope) AND instr(t.payload,CAST('stored_data' AS BLOB))>0 AND instr(t.payload,CAST(images.hash AS BLOB))>0) OR EXISTS (SELECT 1 FROM session_prompts p WHERE p.session IN (SELECT id FROM transfer_scope) AND p.kind='pinned' AND instr(p.context,CAST(images.hash AS BLOB))>0) OR hash IN (SELECT hash FROM transfer_images)

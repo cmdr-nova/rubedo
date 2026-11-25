@@ -5,6 +5,7 @@ import albedo/session/family as core_family
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 
 import albedo/composition/extensions
 import albedo/history/conversation
@@ -21,6 +22,8 @@ import albedo_model/size
 import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import gleam/dict
+import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -251,32 +254,46 @@ pub fn lcm_fork_keeps_pending_memories_inside_the_checkpoint_test() -> Nil {
   runtime.stop(host)
 }
 
-/// A ledger from before `cut_off` gains it, and the backfill marks only the
-/// summaries that end with the cut-off mark, once.
-pub fn the_cut_off_flag_is_backfilled_once_from_the_mark_test() -> Nil {
+/// A legacy graph retries the column batches and cutoff backfill together.
+pub fn legacy_graph_upgrade_rolls_back_and_backfills_cutoffs_once_test() -> Nil {
   let #(host, _) = host(2000)
   let ledger = runtime.ledger(host)
   let cut = "half a summary\n\n" <> compaction.cut_off_mark
   let quoted = "[part 1 of 2]\n" <> cut <> "\n\n[part 2 of 2]\nthe rest"
   let assert Ok(_) =
     store.query(ledger, fn(db) {
-      use _ <- result.try(store.exec(
-        db,
-        "ALTER TABLE lcm_compaction_node DROP COLUMN cut_off; ALTER TABLE lcm_pending_memory DROP COLUMN cut_off",
+      use _ <- result.try(albedo_sqlite.exec(
+        "ALTER TABLE lcm_compaction_node DROP COLUMN voice; ALTER TABLE lcm_compaction_node DROP COLUMN cut_off; ALTER TABLE lcm_compaction_node DROP COLUMN written_by; ALTER TABLE lcm_pending_memory DROP COLUMN cut_off; ALTER TABLE lcm_pending_memory DROP COLUMN written_by; CREATE TRIGGER reject_pending_backfill BEFORE UPDATE ON lcm_pending_memory BEGIN SELECT RAISE(ABORT, 'pending backfill fixture failure'); END;",
+        on: db,
       ))
       use _ <- result.try(
-        store.run(
-          db,
+        albedo_sqlite.run(
           "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,1,1,?1),('lcm-test',0,2,2,?2),('lcm-test',0,3,3,'complete')",
-          [sqlight.text(cut), sqlight.text(quoted)],
+          on: db,
+          with: [sqlight.text(cut), sqlight.text(quoted)],
         ),
       )
-      store.run(
-        db,
+      albedo_sqlite.run(
         "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',4,4,?1)",
-        [sqlight.text(cut)],
+        on: db,
+        with: [sqlight.text(cut)],
       )
     })
+  graph.initialise(lcm_storage(ledger)) |> should.be_error
+  let assert Ok([]) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.rows(
+        "SELECT name FROM pragma_table_info('lcm_compaction_node') WHERE name IN ('voice','cut_off','written_by') UNION ALL SELECT name FROM pragma_table_info('lcm_pending_memory') WHERE name IN ('cut_off','written_by')",
+        on: db,
+        with: [],
+        expecting: decode.field(0, decode.string, decode.success),
+      )
+    })
+  let assert Ok(Nil) =
+    store.query(ledger, albedo_sqlite.exec(
+      "DROP TRIGGER reject_pending_backfill",
+      on: _,
+    ))
   let assert Ok(_) = graph.initialise(lcm_storage(ledger))
   let cut_offs = fn() {
     let assert Ok(frontier) = graph.frontier(lcm_storage(ledger), "lcm-test")
@@ -285,6 +302,12 @@ pub fn the_cut_off_flag_is_backfilled_once_from_the_mark_test() -> Nil {
   cut_offs() |> should.equal([True, False, False])
   let assert Ok([pending]) = graph.pending(lcm_storage(ledger), "lcm-test")
   pending.cut_off |> should.be_true
+  pending.written_by |> should.equal(None)
+  let assert Ok(frontier) = graph.frontier(lcm_storage(ledger), "lcm-test")
+  list.map(frontier, fn(node) { node.written_by })
+  |> should.equal([None, None, None])
+  let assert Ok(voices) = graph.frontier_voices(lcm_storage(ledger), "lcm-test")
+  dict.values(voices) |> should.equal(["spec", "spec", "spec"])
   // Once the column exists, the text decides nothing.
   let assert Ok(_) =
     graph.save_leaves(lcm_storage(ledger), "lcm-test", [

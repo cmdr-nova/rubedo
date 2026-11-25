@@ -3,13 +3,19 @@
 //// replay that reaches this ledger needs a daemon restart between a call and
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
+import albedo/generated/sql/kernel/link_sql
+import albedo/kernel as python
 import albedo/kernel/driver
 import albedo/kernel/frame as kernel_frame
+import albedo/kernel/journal
 import albedo/kernel/launch
 import albedo/kernel/link
 import albedo/kernel/native
 import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
@@ -18,16 +24,16 @@ import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
 import sqlight
 
 fn recorded() -> #(store.Store, link.Record) {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let record =
-    link.Record(
+    link_sql.KernelRow(
       session: "s",
       kernel: "k1",
       token: "t",
@@ -39,6 +45,53 @@ fn recorded() -> #(store.Store, link.Record) {
     )
   let assert Ok(_) = link.create(ledger, record)
   #(ledger, record)
+}
+
+pub fn staged_lookup_does_not_decode_another_sessions_record_test() -> Nil {
+  let #(ledger, record) = recorded()
+  let staged = link.fresh(record.session, record.cwd, record.modules, "/runs")
+  let unrelated = link.fresh("other", record.cwd, record.modules, "/runs")
+  assert staged.run_dir == "/runs/" <> staged.kernel
+  assert staged.out_seq == 0
+  let assert Ok(Nil) = link.stage(ledger, staged)
+  let assert Ok(Nil) = link.stage(ledger, unrelated)
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec(
+        "UPDATE kernel_stages SET groups='malformed' WHERE session='other'",
+        on: db,
+      )
+    })
+  let assert Ok(Some(found)) = link.staged(ledger, record.session)
+  assert found.kernel == staged.kernel
+  assert link.staged(ledger, "absent") == Ok(None)
+  assert link.staged_if_available(ledger, record.session) == Ok(Some(found))
+  link.staged_if_available(ledger, "other") |> should.be_error
+  link.stages(ledger) |> should.be_error
+  let assert Ok(Nil) =
+    store.query(ledger, albedo_sqlite.exec("DROP TABLE kernel_stages", on: _))
+  assert link.staged_if_available(ledger, record.session) == Ok(None)
+  link.staged(ledger, record.session) |> should.be_error
+  store.close(ledger)
+}
+
+pub fn only_the_same_named_call_can_replay_a_cell_start_test() -> Nil {
+  let #(ledger, record) = recorded()
+  let scope = storage.host(ledger)
+  let assert Ok(Nil) = journal.initialise(scope)
+  let assert Ok(named) = journal.begin(scope, record.session, "pass")
+  let assert Ok(anonymous) = journal.begin(scope, record.session, "pass")
+  let assert Ok(Nil) = journal.mark_started(scope, named, Some("first"))
+  let assert Ok(Nil) = journal.mark_started(scope, named, Some("first"))
+  journal.mark_started(scope, named, Some("second")) |> should.be_error
+  journal.mark_started(scope, named, None) |> should.be_error
+  let assert Ok(Nil) = journal.mark_started(scope, anonymous, None)
+  journal.mark_started(scope, anonymous, None) |> should.be_error
+  journal.mark_started(scope, anonymous, Some("first")) |> should.be_error
+  let assert Ok(Nil) = journal.finish(scope, named, Error(python.Lost))
+  journal.mark_started(scope, named, Some("first")) |> should.be_error
+  journal.mark_started(scope, "absent", None) |> should.be_error
+  store.close(ledger)
 }
 
 pub fn a_replayed_call_is_answered_not_run_again_test() -> Nil {
@@ -60,7 +113,7 @@ pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
   let #(ledger, record) = recorded()
   // Fill the outbox to 1024 bytes below its limit with eight frames.
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "WITH RECURSIVE frames(seq) AS (
          VALUES(1) UNION ALL SELECT seq + 1 FROM frames WHERE seq < 8
@@ -72,7 +125,7 @@ pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
   let frame = json.string(string.repeat("🙂", 300)) |> json.to_string
   let assert Ok(_) = link.persist(ledger, record, 9, frame, 0, None)
   let assert Ok([2]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT min(seq) FROM kernel_outbox",
       [],
@@ -98,7 +151,7 @@ pub fn a_replayed_call_whose_reply_the_outbox_dropped_is_not_answered_test() -> 
       None,
     )
   let assert Ok([2]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT seq FROM kernel_outbox",
       [],
@@ -134,6 +187,38 @@ pub fn a_restarted_daemon_resends_and_keeps_counting_test() -> Nil {
   store.close(ledger)
 }
 
+pub fn failed_renumber_restore_preserves_frames_claim_and_counter_test() -> Nil {
+  let #(ledger, record) = recorded()
+  link.call(ledger, record, "c") |> should.equal(link.Fresh)
+  let assert Ok(Nil) = link.reply(ledger, record, "c", 1, "reply", 0)
+  let assert Ok(Nil) = link.persist(ledger, record, 2, "output", 0, None)
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec(
+        "CREATE TRIGGER fail_restore BEFORE UPDATE OF seq ON kernel_outbox
+         WHEN OLD.seq < 0 AND NEW.seq > 0
+         BEGIN SELECT RAISE(ABORT, 'restore failed'); END",
+        on: db,
+      )
+    })
+  link.renumber(ledger, record, 1, 3) |> should.equal(Error("restore failed"))
+  // Inspect durable rows before making any further changes to the ledger.
+  let frames = link.pending(ledger, record)
+  let counter = link.find(ledger, record.session)
+  let claims =
+    store_fixture.read(
+      ledger,
+      "SELECT reply_seq FROM kernel_calls WHERE kernel=? AND call='c'",
+      [sqlight.text(record.kernel)],
+      decode.field(0, decode.int, decode.success),
+    )
+  store.close(ledger)
+  frames |> should.equal([#(1, "reply"), #(2, "output")])
+  claims |> should.equal(Ok([1]))
+  let assert option.Some(found) = counter
+  found.out_seq |> should.equal(2)
+}
+
 pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test() -> Nil {
   let #(ledger, record) = recorded()
   // Two awaited jobs (one with no command) and a service, as the port owner
@@ -144,19 +229,19 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
     <> "\"s\":{\"command\":\"serve\",\"service\":true}}}"
   link.lose_with_reason(
     ledger,
-    link.Record(..record, owned: owned),
+    link_sql.KernelRow(..record, owned: owned),
     option.Some("received SIGTERM"),
   )
-  link.lost(ledger, "s") |> should.equal([#("a", ""), #("b", "sleep 5")])
   link.lost_with_reason(ledger, "s")
   |> should.equal(#(
     [#("a", ""), #("b", "sleep 5")],
     option.Some("received SIGTERM"),
   ))
-  link.lost(ledger, "other") |> should.equal([])
+  link.lost_with_reason(ledger, "other").0 |> should.equal([])
   // A kernel that booted has taken the report with its own record.
-  let assert Ok(_) = link.create(ledger, link.Record(..record, kernel: "k2"))
-  link.lost(ledger, "s") |> should.equal([])
+  let assert Ok(_) =
+    link.create(ledger, link_sql.KernelRow(..record, kernel: "k2"))
+  link.lost_with_reason(ledger, "s").0 |> should.equal([])
   store.close(ledger)
 }
 
@@ -166,13 +251,13 @@ pub fn failed_claim_and_persistence_return_unavailable_or_error_test() -> Nil {
   let assert Ok(_) =
     store.query(ledger, fn(db) {
       let _ =
-        store.exec(
-          db,
+        albedo_sqlite.exec(
           "CREATE TRIGGER fail_calls BEFORE INSERT ON kernel_calls BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+          on: db,
         )
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "CREATE TRIGGER fail_outbox BEFORE INSERT ON kernel_outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        on: db,
       )
     })
   link.call(ledger, record, "c1") |> should.equal(link.Unavailable)

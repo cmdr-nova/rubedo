@@ -1,21 +1,21 @@
 //// Durable workspace intent. A family move records destinations before any
 //// kernel cleanup; each session acknowledges only the revision it applied.
 
+import albedo/generated/sql/session/session_workspace_sql
 import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_configuration
 import albedo_sdk/location
 import albedo_sdk/store
-import gleam/dynamic/decode
+import albedo_sqlite
 import gleam/int
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
 
-pub type Pending {
-  Pending(active: String, desired: String, revision: Int)
-}
+pub type Pending =
+  session_workspace_sql.PendingInRow
 
 pub type Request {
   Request(
@@ -53,35 +53,16 @@ pub type Report {
 }
 
 pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
-  store.add_columns(db, "sessions", [
-    #("desired_workspace", "TEXT"),
-    #("workspace_revision", "INTEGER NOT NULL DEFAULT 0"),
-    #("workspace_move_id", "TEXT"),
-  ])
+  session_workspace_sql.upgrade_sessions(db:) |> result.replace(Nil)
 }
 
 pub fn pending_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Option(Pending), String) {
-  use rows <- result.try(
-    store.rows(
-      db,
-      "SELECT cwd,desired_workspace,workspace_revision FROM sessions WHERE id=? AND desired_workspace IS NOT NULL",
-      [sqlight.text(session)],
-      {
-        use active <- decode.field(0, decode.string)
-        use desired <- decode.field(1, decode.string)
-        use revision <- decode.field(2, decode.int)
-        decode.success(Pending(active, desired, revision))
-      },
-    ),
-  )
-  Ok(list.first(rows) |> option.from_result)
+  use rows <- result.map(session_workspace_sql.pending_in(db:, id: session))
+  list.first(rows) |> option.from_result
 }
-
-const descendants =
-  "WITH RECURSIVE descendants(id) AS (SELECT ? UNION SELECT f.session FROM session_family f JOIN descendants d ON f.parent=d.id) "
 
 pub fn record(
   ledger: store.Store,
@@ -103,53 +84,37 @@ pub fn record(
           False -> Error(refusal.ConfigurationChanged)
         },
       )
-      let arguments = [
-        sqlight.text(request.session),
-        sqlight.text(current.workspace),
-        sqlight.text(request.session),
-      ]
       let move_id =
         request.session
         <> ":"
         <> int.to_string(current.revision)
         <> ":"
         <> int.to_string(current.family.revision)
-      let matching =
-        "FROM sessions WHERE id IN (SELECT id FROM descendants) AND (COALESCE(desired_workspace,cwd)=? OR id=?)"
-      use count <- result.try({
-        store.one(
-          db,
-          descendants <> "SELECT COUNT(*) " <> matching,
-          arguments,
-          decode.field(0, decode.int, decode.success),
-          "workspace family not found",
+      let root = request.session
+      let workspace = current.workspace
+      use counts <- result.try(
+        session_workspace_sql.count_matching(db:, root:, workspace:)
+        |> refusal.storage,
+      )
+      use count <- result.try(
+        list.first(counts)
+        |> result.replace_error("workspace family not found")
+        |> refusal.storage,
+      )
+      use ids <- result.try(
+        session_workspace_sql.list_matching(db:, root:, workspace:)
+        |> refusal.storage,
+      )
+      use _ <- result.try(
+        session_workspace_sql.record_matching(
+          db:,
+          root:,
+          workspace:,
+          destination: Some(request.destination),
+          move_id: Some(move_id),
         )
-        |> refusal.storage
-      })
-      use ids <- result.try({
-        store.rows(
-          db,
-          descendants <> "SELECT id " <> matching <> " ORDER BY id LIMIT 200",
-          arguments,
-          decode.field(0, decode.string, decode.success),
-        )
-        |> refusal.storage
-      })
-      use _ <- result.try({
-        store.run(
-          db,
-          descendants
-            <> "UPDATE sessions SET desired_workspace=?,workspace_move_id=?,workspace_revision=workspace_revision+1,config_revision=config_revision+1 WHERE id IN (SELECT id FROM descendants) AND (COALESCE(desired_workspace,cwd)=? OR id=?)",
-          [
-            sqlight.text(request.session),
-            sqlight.text(request.destination),
-            sqlight.text(move_id),
-            sqlight.text(current.workspace),
-            sqlight.text(request.session),
-          ],
-        )
-        |> refusal.storage
-      })
+        |> refusal.storage,
+      )
       use _ <- result.try({
         family.changed_in(db, request.session) |> refusal.storage
       })
@@ -172,29 +137,30 @@ pub fn report(
   recorded: Recorded,
 ) -> Result(Report, String) {
   store.snapshot(ledger, fn(db) {
-    use counts <- result.try(store.one(
-      db,
-      "SELECT COUNT(*),COALESCE(SUM(desired_workspace IS NULL AND cwd=?),0),COALESCE(SUM(desired_workspace IS NOT NULL),0) FROM sessions WHERE workspace_move_id=?",
-      [sqlight.text(recorded.destination), sqlight.text(recorded.move_id)],
-      {
-        use matched <- decode.field(0, decode.int)
-        use applied <- decode.field(1, decode.int)
-        use deferred <- decode.field(2, decode.int)
-        decode.success(#(matched, applied, deferred))
-      },
-      "workspace report unavailable",
+    use counts <- result.try(
+      session_workspace_sql.report(
+        db: db,
+        cwd: recorded.destination,
+        workspace_move_id: recorded.move_id,
+      )
+      |> result.map(
+        list.map(_, fn(row) {
+          let matched = row.matched
+          let applied = row.applied
+          let deferred = row.deferred
+          #(matched, applied, deferred)
+        }),
+      )
+      |> albedo_sqlite.first(missing: "workspace report unavailable"),
+    )
+    use applied_ids <- result.try(session_workspace_sql.applied_member_ids(
+      db: db,
+      workspace_move_id: recorded.move_id,
+      cwd: recorded.destination,
     ))
-    use applied_ids <- result.try(store.rows(
-      db,
-      "SELECT id FROM sessions WHERE workspace_move_id=? AND desired_workspace IS NULL AND cwd=? ORDER BY id LIMIT 200",
-      [sqlight.text(recorded.move_id), sqlight.text(recorded.destination)],
-      decode.field(0, decode.string, decode.success),
-    ))
-    use deferred_ids <- result.try(store.rows(
-      db,
-      "SELECT id FROM sessions WHERE workspace_move_id=? AND desired_workspace IS NOT NULL ORDER BY id LIMIT 200",
-      [sqlight.text(recorded.move_id)],
-      decode.field(0, decode.string, decode.success),
+    use deferred_ids <- result.try(session_workspace_sql.deferred_member_ids(
+      db: db,
+      workspace_move_id: recorded.move_id,
     ))
     Ok(Report(
       counts.1,
@@ -219,17 +185,20 @@ pub fn pending_members(
   case limit >= 1 && limit <= 200 {
     False -> Error("workspace member page limit must be between 1 and 200")
     True ->
-      store.read(
-        ledger,
-        "SELECT id FROM sessions WHERE workspace_move_id=? AND desired_workspace IS NOT NULL AND (? IS NULL OR id>?) ORDER BY id LIMIT ?",
-        [
-          sqlight.text(move_id),
-          sqlight.nullable(sqlight.text, after_id),
-          sqlight.nullable(sqlight.text, after_id),
-          sqlight.int(limit),
-        ],
-        decode.field(0, decode.string, decode.success),
-      )
+      store.reading(ledger, fn(db) {
+        case after_id {
+          Some(after_id) ->
+            session_workspace_sql.pending_after(
+              db:,
+              move_id:,
+              after_id:,
+              page_size: limit,
+            )
+          None ->
+            session_workspace_sql.pending_first(db:, move_id:, page_size: limit)
+        }
+        |> result.map(list.map(_, fn(row) { row.id }))
+      })
   }
 }
 
@@ -241,15 +210,11 @@ pub fn applied(
   pending: Pending,
 ) -> Result(Bool, String) {
   store.query(ledger, fn(db) {
-    use rows <- result.try(store.rows(
-      db,
-      "UPDATE sessions SET cwd=desired_workspace,desired_workspace=NULL WHERE id=? AND workspace_revision=? AND desired_workspace=? RETURNING id",
-      [
-        sqlight.text(session),
-        sqlight.int(pending.revision),
-        sqlight.text(pending.desired),
-      ],
-      decode.field(0, decode.string, decode.success),
+    use rows <- result.try(session_workspace_sql.applied(
+      db: db,
+      id: session,
+      workspace_revision: pending.revision,
+      desired_workspace: pending.desired,
     ))
     Ok(rows != [])
   })

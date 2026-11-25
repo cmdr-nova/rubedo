@@ -3,54 +3,20 @@
 //// release. The kernel's transfer declaration (`kernel/transfer`) and the storage report
 //// also name these tables, so keep their SQL in step with this module.
 
-import albedo_sdk/store
-import gleam/dynamic/decode
+import albedo/generated/sql/kernel/cell_storage_sql
+import albedo/kernel/cell_codec
 import gleam/list
+import gleam/option
 import gleam/result
 import sqlight
-
-/// `SELECT session, bytes` over every cell, one row per session.
-/// `traces` is whether the `cell_traces` table exists.
-pub fn bytes_by_session_query(traces traces: Bool) -> String {
-  "SELECT c.session," <> bytes(traces) <> " GROUP BY c.session"
-}
-
-/// An SQL expression for the bytes one session's cells hold, where `session`
-/// is the SQL for that session's id.
-pub fn bytes_of_session(
-  traces traces: Bool,
-  session session: String,
-) -> String {
-  "(SELECT " <> bytes(traces) <> " WHERE c.session=" <> session <> ")"
-}
-
-fn bytes(traces: Bool) -> String {
-  let #(join, trace) = case traces {
-    True -> #(
-      "LEFT JOIN cell_traces t ON t.id=c.id",
-      "COALESCE(LENGTH(t.payload),0)",
-    )
-    False -> #("", "0")
-  }
-  "COALESCE(SUM(octet_length(c.source)+COALESCE(LENGTH(c.payload),0)+"
-  <> trace
-  <> "),0) FROM cells c "
-  <> join
-}
 
 /// Removes a session's cells and their traces.
 pub fn delete_session(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "DELETE FROM cell_traces WHERE id IN (SELECT id FROM cells WHERE session=?)",
-      [sqlight.text(session)],
-    ),
-  )
-  store.run(db, "DELETE FROM cells WHERE session=?", [sqlight.text(session)])
+  use _ <- result.try(cell_storage_sql.delete_session(db: db, session: session))
+  cell_storage_sql.delete_session_cells(db: db, session: session)
 }
 
 /// Every cell payload that names a stored image, through `cells_images`; none
@@ -59,28 +25,36 @@ pub fn image_payloads(
   db: sqlight.Connection,
 ) -> Result(List(BitArray), String) {
   use <- when_cells(db)
-  store.rows(
-    db,
-    "SELECT payload FROM cells WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
-    [],
-    decode.field(0, decode.bit_array, decode.success),
-  )
+  cell_storage_sql.image_payloads(db: db)
 }
 
 fn when_cells(
   db: sqlight.Connection,
   read: fn() -> Result(List(a), String),
 ) -> Result(List(a), String) {
-  use tables <- result.try(store.rows(
-    db,
-    "SELECT name FROM sqlite_master WHERE type='table' AND name='cells'",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use tables <- result.try(cell_storage_sql.when_cells(db: db))
   case list.is_empty(tables) {
     True -> Ok([])
     False -> read()
   }
+}
+
+/// Image hashes a session's cells hold, read before deletion when the table exists.
+pub fn session_hashes(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(List(String), String) {
+  use payloads <- result.map(cell_storage_sql.session_hashes(db:, session:))
+  list.flat_map(payloads, cell_codec.hashes) |> list.unique
+}
+
+/// Checks for the optional cell table once, then reads the requested sessions.
+pub fn export_image_hashes(
+  db: sqlight.Connection,
+  sessions: List(String),
+) -> Result(List(String), String) {
+  use <- when_cells(db)
+  list.try_map(sessions, session_hashes(db, _)) |> result.map(list.flatten)
 }
 
 pub fn image_payloads_of(
@@ -88,15 +62,13 @@ pub fn image_payloads_of(
   session: String,
 ) -> Result(List(#(String, BitArray)), String) {
   use <- when_cells(db)
-  store.rows(
-    db,
-    "SELECT id, payload FROM cells WHERE session=? AND payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
-    [sqlight.text(session)],
-    {
-      use cell_id <- decode.field(0, decode.string)
-      use payload <- decode.field(1, decode.bit_array)
-      decode.success(#(cell_id, payload))
-    },
+  cell_storage_sql.image_payloads_of(db: db, session: session)
+  |> result.map(
+    list.map(_, fn(row) {
+      let cell_id = row.cell_id
+      let payload = row.payload
+      #(cell_id, payload)
+    }),
   )
 }
 
@@ -106,17 +78,14 @@ pub fn payloads_of_call(
   db: sqlight.Connection,
   id: String,
 ) -> Result(List(#(String, BitArray)), String) {
-  store.rows(
-    db,
-    // A range, not LIKE, so the primary key finds the nested cells.
-    "SELECT id, payload FROM cells WHERE (id=? OR (id>=? AND id<?)) AND payload IS NOT NULL",
-    [sqlight.text(id), sqlight.text(id <> "-"), sqlight.text(id <> ".")],
-    {
-      use cell_id <- decode.field(0, decode.string)
-      use payload <- decode.field(1, decode.bit_array)
-      decode.success(#(cell_id, payload))
-    },
+  // The primary key bounds the nested cells by their common id prefix.
+  cell_storage_sql.payloads_of_call(
+    db:,
+    id:,
+    nested_start: id <> "-",
+    nested_end: id <> ".",
   )
+  |> result.map(list.map(_, fn(row) { #(row.id, row.payload) }))
 }
 
 pub fn write_payload(
@@ -124,8 +93,5 @@ pub fn write_payload(
   id: String,
   payload: BitArray,
 ) -> Result(Nil, String) {
-  store.run(db, "UPDATE cells SET payload=? WHERE id=?", [
-    sqlight.blob(payload),
-    sqlight.text(id),
-  ])
+  cell_storage_sql.write_payload(db: db, payload: option.Some(payload), id: id)
 }

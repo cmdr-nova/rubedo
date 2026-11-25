@@ -49,7 +49,7 @@ gate(Kind, Path, Parent) ->
     Ref = make_ref(),
     Ledger = ledger(),
     Callback = fun(Db) ->
-        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"SELECT COUNT(*) FROM sessions">>),
+        {ok, nil} = albedo_sqlite:exec(<<"SELECT COUNT(*) FROM sessions">>, Db),
         Gate ! {entered, self()},
         receive
             {release, Ref} -> nil
@@ -96,8 +96,9 @@ run(writer, Ledger, Callback) ->
         %% A queued run may already share a batch transaction. The Gleam owner
         %% chooses a nested savepoint and rolls back only this gate's update.
         {error, Released} = 'albedo_sdk@store':transaction(Db, fun() ->
-            {ok, nil} = 'albedo_sdk@store':exec(
-                Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>
+            {ok, nil} = albedo_sqlite:exec(
+                <<"UPDATE sessions SET title='uncommitted storage gate'">>,
+                Db
             ),
             Callback(Db),
             {error, Released}
@@ -108,9 +109,9 @@ run(writer, Ledger, Callback) ->
 reader_cache_growth() ->
     Ledger = ledger(),
     {ok, nil} = 'albedo_sdk@store':query(Ledger, fun(Db) ->
-        'albedo_sdk@store':exec(
-            Db,
-            <<"CREATE TABLE storage_cache_fixture(payload BLOB); WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000) INSERT INTO storage_cache_fixture SELECT zeroblob(128) FROM ids;">>
+        albedo_sqlite:exec(
+            <<"CREATE TABLE storage_cache_fixture(payload BLOB); WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000) INSERT INTO storage_cache_fixture SELECT zeroblob(128) FROM ids;">>,
+            Db
         )
     end),
     [
@@ -224,12 +225,12 @@ await_queued(Writer, Pattern, Count, Deadline) ->
 fill_wal() ->
     'albedo_sdk@store':query(ledger(), fun(Db) ->
         {ok, [{Automatic}]} = sqlight_ffi:query(<<"PRAGMA wal_autocheckpoint">>, Db, []),
-        {ok, nil} = 'albedo_sdk@store':exec(
-            Db,
-            <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>
+        {ok, nil} = albedo_sqlite:exec(
+            <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>,
+            Db
         ),
-        {ok, nil} = 'albedo_sdk@store':exec(
-            Db, iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)])
+        {ok, nil} = albedo_sqlite:exec(
+            iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)]), Db
         ),
         <<"filled">>
     end).
@@ -243,17 +244,13 @@ wal_path() ->
     end).
 
 grow_wal() ->
-    {ok, nil} = 'albedo_sdk@store':write(
-        ledger(),
-        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>,
-        []
-    ),
+    {ok, nil} = 'albedo_sdk@store':writing(ledger(), fun(Db) ->
+        albedo_sqlite:run(<<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>, Db, [])
+    end),
     <<"grew">>.
 
 pulse() ->
-    {ok, nil} = 'albedo_sdk@store':write(
-        ledger(),
-        <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
-        []
-    ),
+    {ok, nil} = 'albedo_sdk@store':writing(ledger(), fun(Db) ->
+        albedo_sqlite:run(<<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>, Db, [])
+    end),
     <<"committed">>.

@@ -13,6 +13,7 @@ import albedo_ext_links/ledger.{AlreadyLinked, Changed, MemberNotLinked}
 import albedo_property
 import albedo_sdk/storage
 import albedo_sdk/worktree
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/list
@@ -56,9 +57,9 @@ pub fn merges_and_unlinks_follow_the_partition_model_test_() -> albedo_property.
   )
   let _ =
     storage.query(handle, fn(db) {
-      storage.exec(
-        db,
+      albedo_sqlite.exec(
         "DELETE FROM workspace_links; DELETE FROM link_revisions",
+        on: db,
       )
     })
   let empty =
@@ -171,11 +172,16 @@ fn validator(
 fn stored_groups(handle: storage.Storage) -> Dict(String, Set(String)) {
   let assert Ok(rows) =
     storage.query(handle, fn(db) {
-      storage.rows(db, "SELECT workspace,grp FROM workspace_links", [], {
-        use workspace <- decode.field(0, decode.string)
-        use group <- decode.field(1, decode.int)
-        decode.success(#(workspace, group))
-      })
+      albedo_sqlite.rows(
+        "SELECT workspace,grp FROM workspace_links",
+        on: db,
+        with: [],
+        expecting: {
+          use workspace <- decode.field(0, decode.string)
+          use group <- decode.field(1, decode.int)
+          decode.success(#(workspace, group))
+        },
+      )
     })
   // A group of one is an unlinked workspace, which has no row.
   assert list.all(rows, fn(row) {

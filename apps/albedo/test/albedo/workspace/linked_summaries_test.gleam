@@ -14,6 +14,7 @@ import albedo/workspace/linked_summaries
 import albedo_clock
 import albedo_sdk/context_block
 import albedo_sdk/extension
+import albedo_sdk/generated/sql/links_sql
 import albedo_sdk/links
 import albedo_sdk/store
 import gleam/dict
@@ -47,7 +48,8 @@ fn start(installed: List(extension.Extension)) -> runtime.Runtime {
       ),
     )
   session_fixture.initialise(host)
-  let assert Ok(_) = store.query(runtime.ledger(host), links.apply)
+  let assert Ok(_) =
+    store.query(runtime.ledger(host), links_sql.create_workspace_links)
   host
 }
 

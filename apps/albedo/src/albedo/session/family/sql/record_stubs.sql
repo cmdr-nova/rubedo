@@ -1,0 +1,1 @@
+INSERT INTO family_remote(session,member,relation,name,peer,host) VALUES(?,?,?,?,?,?) ON CONFLICT(session,member) DO UPDATE SET relation=excluded.relation,name=excluded.name,peer=excluded.peer,host=excluded.host

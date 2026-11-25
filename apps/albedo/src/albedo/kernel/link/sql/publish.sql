@@ -1,0 +1,1 @@
+INSERT INTO kernel_links(session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home) SELECT session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home FROM kernel_stages WHERE session=? AND kernel=? AND ready=1

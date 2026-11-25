@@ -19,6 +19,7 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -506,9 +507,9 @@ pub fn failed_publication_never_restores_a_dead_kernel_test() -> Nil {
   let ledger = runtime.ledger(host)
   let assert Ok(_) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "CREATE TRIGGER refuse_publication BEFORE INSERT ON kernel_links BEGIN SELECT RAISE(FAIL, 'publication refused'); END;",
+        on: db,
       )
     })
   let assert runtime_state.ApplyFailed(retained, reason) =
@@ -532,7 +533,7 @@ pub fn failed_publication_never_restores_a_dead_kernel_test() -> Nil {
   stages |> should.equal([])
   let assert Ok(_) =
     store.query(ledger, fn(db) {
-      store.exec(db, "DROP TRIGGER refuse_publication")
+      albedo_sqlite.exec("DROP TRIGGER refuse_publication", on: db)
     })
   let assert Ok(fresh) = runtime.open_session(host, "publication", workspace)
   runtime.alive(fresh) |> should.be_true

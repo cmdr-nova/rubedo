@@ -2,19 +2,19 @@
 //// family validator are read in one snapshot; live fields are
 //// supplied separately by already running actors.
 
+import albedo/generated/sql/session/session_collection_sql
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/session/session_lookup
 import albedo_sdk/session_info
 import albedo_sdk/store
-import gleam/dynamic/decode
+import albedo_sqlite/template.{type Predicate}
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import sqlight
 
 pub type Filter {
@@ -32,8 +32,12 @@ pub type Filter {
   )
 }
 
-pub type Key {
-  Key(opens: Int, activity: Int, id: String)
+pub type Key =
+  session_collection_sql.CollectionPageRow
+
+/// Reconstruct a key from a collection cursor's wire fields.
+pub fn key(id id: String, opens opens: Int, activity activity: Int) -> Key {
+  session_collection_sql.CollectionPageRow(id:, opens:, activity:)
 }
 
 pub type Page {
@@ -48,10 +52,10 @@ fn value_clause(
   value: Option(a),
   predicate: String,
   encode: fn(a) -> sqlight.Value,
-) -> #(String, List(sqlight.Value)) {
+) -> Predicate {
   case value {
     None -> #("", [])
-    Some(value) -> #(" AND " <> predicate, [encode(value)])
+    Some(value) -> #(predicate, [encode(value)])
   }
 }
 
@@ -88,23 +92,18 @@ pub fn ids(
 ) -> Result(List(String), Refusal) {
   store.snapshot(ledger, fn(db) {
     use selection <- result.try(filter_in(db, filter))
-    let #(where, arguments, _) = selection
-    store.rows(
-      db,
-      "SELECT s.id FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.stage!="
-        <> session_info.stage_sql(session_info.Importing)
-        <> where,
-      arguments,
-      decode.field(0, decode.string, decode.success),
-    )
+    let #(predicates, _) = selection
+    session_collection_sql.filtered_ids(db:, predicates:)
     |> refusal.storage
   })
 }
 
+// Optional predicates are composed here so an indexed parent or ID filter
+// can drive the query directly. Parameter-guarded ORs force a session scan.
 fn filter_in(
   db: sqlight.Connection,
   filter: Filter,
-) -> Result(#(String, List(sqlight.Value), Option(family.Facts)), Refusal) {
+) -> Result(#(List(Predicate), Option(family.Facts)), Refusal) {
   use group <- result.try(case filter.family {
     None -> Ok(None)
     Some(id) -> {
@@ -118,21 +117,20 @@ fn filter_in(
   })
   let group_clause = case group {
     None -> #("", [])
-    Some(group) -> #(
-      " AND s.id IN (WITH RECURSIVE members(id) AS (SELECT ? UNION SELECT f.session FROM session_family f JOIN members m ON f.parent=m.id) SELECT id FROM members)",
-      [sqlight.text(group.root_id)],
-    )
+    Some(group) -> #(session_collection_sql.family_predicate, [
+      sqlight.text(group.root_id),
+    ])
   }
   let roots_clause = case filter.roots {
-    True -> #(" AND f.session IS NULL", [])
+    True -> #(session_collection_sql.roots_predicate, [])
     False -> #("", [])
   }
   let search = case filter.search {
     None -> #("", [])
-    Some(text) -> #(
-      " AND (instr(lower(COALESCE(s.name,f.name,s.title)),lower(?))>0 OR instr(lower(s.id),lower(?))=1)",
-      [sqlight.text(text), sqlight.text(text)],
-    )
+    Some(text) -> #(session_collection_sql.search_predicate, [
+      sqlight.text(text),
+      sqlight.text(text),
+    ])
   }
   let ids = fn(values) {
     sqlight.text(json.to_string(json.array(values, json.string)))
@@ -140,28 +138,43 @@ fn filter_in(
   let include =
     value_clause(
       filter.include_ids,
-      "s.id IN (SELECT value FROM json_each(?))",
+      session_collection_sql.include_predicate,
       ids,
     )
   let exclude = case filter.exclude_ids {
     [] -> #("", [])
-    values -> #(" AND s.id NOT IN (SELECT value FROM json_each(?))", [
+    values -> #(session_collection_sql.exclude_predicate, [
       ids(values),
     ])
   }
   let clauses = [
+    #(session_collection_sql.visible_stage_predicate, [
+      sqlight.text(session_info.stage_name(session_info.Importing)),
+    ]),
     roots_clause,
     group_clause,
-    value_clause(filter.parent, "f.parent=?", sqlight.text),
-    value_clause(filter.workspace, "s.cwd=?", sqlight.text),
+    value_clause(
+      filter.parent,
+      session_collection_sql.parent_predicate,
+      sqlight.text,
+    ),
+    value_clause(
+      filter.workspace,
+      session_collection_sql.workspace_predicate,
+      sqlight.text,
+    ),
     search,
-    value_clause(filter.archived, "s.archived=?", fn(value) {
-      sqlight.int(case value {
-        True -> 1
-        False -> 0
-      })
-    }),
-    value_clause(filter.acp, "s.acp=?", fn(value) {
+    value_clause(
+      filter.archived,
+      session_collection_sql.archived_predicate,
+      fn(value) {
+        sqlight.int(case value {
+          True -> 1
+          False -> 0
+        })
+      },
+    ),
+    value_clause(filter.acp, session_collection_sql.acp_predicate, fn(value) {
       sqlight.int(case value {
         True -> 1
         False -> 0
@@ -170,9 +183,7 @@ fn filter_in(
     include,
     exclude,
   ]
-  let where = string.join(list.map(clauses, fn(clause) { clause.0 }), "")
-  let arguments = list.flat_map(clauses, fn(clause) { clause.1 })
-  Ok(#(where, arguments, group))
+  Ok(#(list.filter(clauses, fn(clause) { clause.0 != "" }), group))
 }
 
 fn select_in(
@@ -181,67 +192,34 @@ fn select_in(
   after: Option(Key),
   limit: Int,
 ) -> Result(#(List(Key), Option(family.Facts)), Refusal) {
+  let limit = int.clamp(limit, 1, 200) + 1
   use selection <- result.try(filter_in(db, filter))
-  let #(where, arguments, group) = selection
-  let activity = "COALESCE(s.activity_at,0)"
-  let cursor = case after {
-    None -> #("", [])
-    Some(key) ->
-      case filter.frequent {
-        False -> #(
-          " AND (" <> activity <> "<? OR (" <> activity <> "=? AND s.id>?))",
-          [
-            sqlight.int(key.activity),
-            sqlight.int(key.activity),
-            sqlight.text(key.id),
-          ],
-        )
-        True -> #(
-          " AND (s.opens<? OR (s.opens=? AND ("
-            <> activity
-            <> "<? OR ("
-            <> activity
-            <> "=? AND s.id>?))))",
-          [
-            sqlight.int(key.opens),
-            sqlight.int(key.opens),
-            sqlight.int(key.activity),
-            sqlight.int(key.activity),
-            sqlight.text(key.id),
-          ],
-        )
-      }
-  }
-  let order =
-    case filter.frequent {
-      True -> "s.opens DESC,"
-      False -> ""
-    }
-    <> activity
-    <> " DESC,s.id ASC"
-  use rows <- result.try(
-    store.rows(
-      db,
-      "SELECT s.id,s.opens,"
-        <> activity
-        <> " FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.stage!="
-        <> session_info.stage_sql(session_info.Importing)
-        <> where
-        <> cursor.0
-        <> " ORDER BY "
-        <> order
-        <> " LIMIT ?",
-      list.append(list.append(arguments, cursor.1), [
-        sqlight.int(int.clamp(limit, 1, 200) + 1),
+  let #(predicates, group) = selection
+  let cursor = case after, filter.frequent {
+    None, _ -> []
+    Some(key), False -> [
+      #(session_collection_sql.recent_cursor, [
+        sqlight.int(key.activity),
+        sqlight.int(key.activity),
+        sqlight.text(key.id),
       ]),
-      {
-        use id <- decode.field(0, decode.string)
-        use opens <- decode.field(1, decode.int)
-        use activity <- decode.field(2, decode.int)
-        decode.success(Key(opens, activity, id))
-      },
-    )
-    |> refusal.storage,
-  )
-  Ok(#(rows, group))
+    ]
+    Some(key), True -> [
+      #(session_collection_sql.frequent_cursor, [
+        sqlight.int(key.opens),
+        sqlight.int(key.opens),
+        sqlight.int(key.activity),
+        sqlight.int(key.activity),
+        sqlight.text(key.id),
+      ]),
+    ]
+  }
+  let predicates = list.append(predicates, cursor)
+  let select = case filter.frequent {
+    True -> session_collection_sql.filtered_frequent
+    False -> session_collection_sql.filtered_recent
+  }
+  select(db, predicates, limit)
+  |> refusal.storage
+  |> result.map(fn(rows) { #(rows, group) })
 }

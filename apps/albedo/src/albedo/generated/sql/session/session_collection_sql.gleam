@@ -1,0 +1,111 @@
+import albedo_sqlite
+import albedo_sqlite/template
+import gleam/dynamic/decode
+import sqlight
+
+/// Shared return type for queries in this directory:
+///   src/albedo/session/session_collection/sql/filtered_frequent.sql
+///   src/albedo/session/session_collection/sql/filtered_recent.sql
+pub type CollectionPageRow {
+  CollectionPageRow(id: String, opens: Int, activity: Int)
+}
+
+fn collection_page_row_decoder() -> decode.Decoder(CollectionPageRow) {
+  use id <- decode.field(0, decode.string)
+  use opens <- decode.field(1, decode.int)
+  use activity <- decode.field(2, decode.int)
+  decode.success(CollectionPageRow(id:, opens:, activity:))
+}
+
+/// Generated from src/albedo/session/session_collection/sql/acp_predicate.sql
+pub const acp_predicate = "AND s.acp=?"
+
+/// Generated from src/albedo/session/session_collection/sql/archived_predicate.sql
+pub const archived_predicate = "AND s.archived=?"
+
+/// Generated from src/albedo/session/session_collection/sql/exclude_predicate.sql
+pub const exclude_predicate = "AND s.id NOT IN (SELECT value FROM json_each(?))"
+
+/// Generated from src/albedo/session/session_collection/sql/family_predicate.sql
+pub const family_predicate =
+  "AND s.id IN (WITH RECURSIVE members(id) AS (SELECT ? UNION SELECT f.session FROM session_family f JOIN members m ON f.parent=m.id) SELECT id FROM members)"
+
+/// Generated from src/albedo/session/session_collection/sql/filtered_frequent.sql
+pub fn filtered_frequent(
+  db db: sqlight.Connection,
+  predicates predicates: List(template.Predicate),
+  limit limit: Int,
+) -> Result(List(CollectionPageRow), String) {
+  albedo_sqlite.rows(
+    template.predicates(
+      "SELECT s.id AS id, s.opens, COALESCE(s.activity_at,0) AS activity FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE 1",
+      " ORDER BY s.opens DESC,activity DESC,s.id ASC LIMIT @limit",
+      predicates,
+    ),
+    on: db,
+    with: template.bindings(predicates, then: [sqlight.int(limit)]),
+    expecting: collection_page_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/session/session_collection/sql/filtered_ids.sql
+pub fn filtered_ids(
+  db db: sqlight.Connection,
+  predicates predicates: List(template.Predicate),
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    template.predicates(
+      "SELECT s.id AS id FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE 1",
+      " ",
+      predicates,
+    ),
+    on: db,
+    with: template.bindings(predicates, then: []),
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo/session/session_collection/sql/filtered_recent.sql
+pub fn filtered_recent(
+  db db: sqlight.Connection,
+  predicates predicates: List(template.Predicate),
+  limit limit: Int,
+) -> Result(List(CollectionPageRow), String) {
+  albedo_sqlite.rows(
+    template.predicates(
+      "SELECT s.id AS id, s.opens, COALESCE(s.activity_at,0) AS activity FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE 1",
+      " ORDER BY activity DESC,s.id ASC LIMIT @limit",
+      predicates,
+    ),
+    on: db,
+    with: template.bindings(predicates, then: [sqlight.int(limit)]),
+    expecting: collection_page_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/session/session_collection/sql/frequent_cursor.sql
+pub const frequent_cursor =
+  "AND (s.opens<? OR (s.opens=? AND (COALESCE(s.activity_at,0)<? OR (COALESCE(s.activity_at,0)=? AND s.id>?))))"
+
+/// Generated from src/albedo/session/session_collection/sql/include_predicate.sql
+pub const include_predicate = "AND s.id IN (SELECT value FROM json_each(?))"
+
+/// Generated from src/albedo/session/session_collection/sql/parent_predicate.sql
+pub const parent_predicate = "AND f.parent=?"
+
+/// Generated from src/albedo/session/session_collection/sql/recent_cursor.sql
+pub const recent_cursor =
+  "AND (COALESCE(s.activity_at,0)<? OR (COALESCE(s.activity_at,0)=? AND s.id>?))"
+
+/// Generated from src/albedo/session/session_collection/sql/roots_predicate.sql
+pub const roots_predicate = "AND f.session IS NULL"
+
+/// Generated from src/albedo/session/session_collection/sql/search_predicate.sql
+pub const search_predicate =
+  "AND (instr(lower(COALESCE(s.name,f.name,s.title)),lower(?))>0 OR instr(lower(s.id),lower(?))=1)"
+
+/// Generated from src/albedo/session/session_collection/sql/visible_stage_predicate.sql
+pub const visible_stage_predicate = "AND s.stage!=?"
+
+/// Generated from src/albedo/session/session_collection/sql/workspace_predicate.sql
+pub const workspace_predicate = "AND s.cwd=?"

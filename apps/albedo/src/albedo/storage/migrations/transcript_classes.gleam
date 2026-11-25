@@ -1,22 +1,18 @@
 //// Resumable classification of old payloads before session processes start.
 
+import albedo/generated/sql/storage/migrations/transcript_classes_sql
 import albedo/history/conversation
 import albedo_sdk/store
 import albedo_sdk/transcript_codec
-import gleam/dynamic/decode
 import gleam/list
+import gleam/option.{Some}
 import gleam/result
-import sqlight
 
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.query(ledger, fn(db) {
-      store.exec(
-        db,
-        "CREATE INDEX IF NOT EXISTS transcript_pending_class ON transcript(seq) WHERE row_class IS NULL; CREATE INDEX IF NOT EXISTS transcript_users ON transcript(session,seq) WHERE row_class IN ('user','image_fit'); CREATE INDEX IF NOT EXISTS transcript_fits ON transcript(session,seq) WHERE row_class='image_fit'",
-      )
-    }),
-  )
+  use _ <- result.try(store.query(
+    ledger,
+    transcript_classes_sql.index_transcript_classes,
+  ))
   pages(ledger)
 }
 
@@ -24,30 +20,19 @@ fn pages(ledger: store.Store) -> Result(Nil, String) {
   use count <- result.try(
     store.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use rows <- result.try(
-          store.rows(
-            db,
-            "SELECT seq,payload,session FROM transcript WHERE row_class IS NULL ORDER BY seq LIMIT 128",
-            [],
-            {
-              use seq <- decode.field(0, decode.int)
-              use payload <- decode.field(1, decode.bit_array)
-              use session <- decode.field(2, decode.string)
-              decode.success(#(seq, payload, session))
-            },
-          ),
-        )
+        use rows <- result.try(transcript_classes_sql.unclassified(db:))
         use _ <- result.try(
           list.try_each(rows, fn(row) {
-            case transcript_codec.classify(row.1) {
+            case transcript_codec.classify(row.payload) {
               Ok(class) ->
-                store.run(db, "UPDATE transcript SET row_class=? WHERE seq=?", [
-                  sqlight.text(class),
-                  sqlight.int(row.0),
-                ])
+                transcript_classes_sql.set_class(
+                  db:,
+                  row_class: Some(class),
+                  seq: row.seq,
+                )
               // Healing writes the note's class with it.
               Error(Nil) ->
-                conversation.heal_in(db, row.2, row.0, row.1)
+                conversation.heal_in(db, row.session, row.seq, row.payload)
                 |> result.replace(Nil)
             }
           }),

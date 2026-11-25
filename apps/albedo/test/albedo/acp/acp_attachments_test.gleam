@@ -22,12 +22,14 @@ import albedo/http/http_api
 import albedo/refusal
 import albedo/session/family
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_property
 import albedo_sdk/editor_mcp
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic
@@ -121,7 +123,7 @@ pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
 /// holder's token and is attachment_lost otherwise; elsewhere it is open.
 pub fn input_and_cancellation_follow_the_ownership_table_test() -> Nil {
   let assert Ok(ledger) =
-    store.start(
+    store_fixture.start_with_schema(
       ":memory:",
       "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, acp_overlay_identities TEXT NOT NULL DEFAULT '[]', input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions(id,deletion_id,acp,input_order,created_at) VALUES('editor',NULL,1,0,0),('plain',NULL,0,0,0);",
       core_store.tables(),
@@ -206,11 +208,12 @@ pub fn creation_attaches_and_a_failed_attach_leaves_no_writer_test() -> Nil {
 
 fn session_store() -> store.Store {
   let assert Ok(ledger) =
-    store.start(
+    store_fixture.start_with_schema(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, acp_overlay_identities TEXT NOT NULL DEFAULT '[]', input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions(id,deletion_id,acp,input_order,created_at) VALUES('session',NULL,1,0,0),('a',NULL,1,0,0),('b',NULL,1,0,0);",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, acp_overlay_identities TEXT NOT NULL DEFAULT '[]', input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); INSERT INTO sessions(id,deletion_id,acp,input_order,created_at) VALUES('session',NULL,1,0,0),('a',NULL,1,0,0),('b',NULL,1,0,0);",
       core_store.tables(),
     )
+  let assert Ok(Nil) = family.initialise(ledger)
   ledger
 }
 
@@ -422,9 +425,9 @@ fn check_model(cases: Int, generator: Generator(List(Op))) -> Nil {
   set_clock(clock, 1_000_000)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "DROP TRIGGER IF EXISTS fail_identities; UPDATE sessions SET deletion_id=NULL, acp_overlay_identities='[]'",
+        on: db,
       )
     })
   let assert Ok(started) =
@@ -681,9 +684,13 @@ fn step(
     }
     ReleaseClaim(session) -> {
       let assert Ok(Nil) =
-        store.write(ledger, "UPDATE sessions SET deletion_id=NULL WHERE id=?", [
-          sqlight.text(session),
-        ])
+        store_fixture.write(
+          ledger,
+          "UPDATE sessions SET deletion_id=NULL WHERE id=?",
+          [
+            sqlight.text(session),
+          ],
+        )
       #(Model(..model, claimed: set.delete(model.claimed, session)), pid)
     }
     Restart -> {
@@ -708,11 +715,14 @@ fn step(
     RecordFailure(on) -> {
       let assert Ok(Nil) =
         store.query(ledger, fn(db) {
-          store.exec(db, case on {
-            True ->
-              "DROP TRIGGER IF EXISTS fail_identities; CREATE TRIGGER fail_identities BEFORE UPDATE OF acp_overlay_identities ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END"
-            False -> "DROP TRIGGER IF EXISTS fail_identities"
-          })
+          albedo_sqlite.exec(
+            case on {
+              True ->
+                "DROP TRIGGER IF EXISTS fail_identities; CREATE TRIGGER fail_identities BEFORE UPDATE OF acp_overlay_identities ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END"
+              False -> "DROP TRIGGER IF EXISTS fail_identities"
+            },
+            on: db,
+          )
         })
       #(Model(..model, failing: on), pid)
     }

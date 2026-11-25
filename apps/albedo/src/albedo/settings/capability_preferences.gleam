@@ -4,15 +4,16 @@
 //// them. Core reads them for discovery and selection, and composition hands
 //// a preparing extension its session's as `extension.Preparation.preferences`.
 
+import albedo/generated/sql/settings/capability_preferences_sql
 import albedo_sdk/capabilities.{type Preferences}
 import albedo_sdk/settings_store
 import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import sqlight
 
 /// Load one immutable snapshot for a selection operation: unscoped, with
 /// every choice enabled, for `None`, and otherwise `home`'s
@@ -31,17 +32,17 @@ pub fn load(
         |> result.replace_error("invalid capabilities.json"),
       )
       use choices <- result.try(
-        storage.read(
-          ledger,
-          "SELECT kind,preference_key,enabled FROM session_selection WHERE session=?",
-          [sqlight.text(session)],
-          {
-            use kind <- decode.field(0, decode.string)
-            use key <- decode.field(1, decode.string)
-            use enabled <- decode.field(2, sqlight.decode_bool())
-            decode.success(#(#(kind, key), enabled))
-          },
-        ),
+        storage.reading(ledger, fn(connection) {
+          capability_preferences_sql.load(db: connection, session: session)
+          |> result.map(
+            list.map(_, fn(row) {
+              let kind = row.kind
+              let key = row.preference_key
+              let enabled = row.enabled != 0
+              #(#(kind, key), enabled)
+            }),
+          )
+        }),
       )
       Ok(capabilities.scoped(config, dict.from_list(choices)))
     }

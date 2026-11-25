@@ -5,10 +5,10 @@ import albedo/workspace/disk
 import albedo_file
 import albedo_sdk/migration
 import albedo_sdk/store
+import albedo_sqlite/generated/sql/backup_sql
 import gleam/list
 import gleam/result
 import gleam/string
-import sqlight
 
 /// Deletes all but the newest `count` copies in `directory` named
 /// `<prefix><ms>.sqlite`, and any unfinished `<prefix>*.partial` a crash left.
@@ -37,9 +37,7 @@ pub fn image_store(ledger: store.Store, backup: String) -> Result(Nil, String) {
     True -> Ok(Nil)
     False -> {
       albedo_file.ensure_parent(backup)
-      store.query(ledger, fn(db) {
-        store.run(db, "VACUUM INTO ?", [sqlight.text(backup)])
-      })
+      store.query(ledger, backup_sql.vacuum_into(db: _, path: backup))
       |> result.map_error(fn(e) { "image store backup failed: " <> e })
     }
   }

@@ -97,6 +97,20 @@ pub fn scope_test() -> Nil {
   assert !contains(bin, <<"--">>)
 }
 
+pub fn wire_names_must_use_the_transfer_identifier_grammar_test() -> Nil {
+  use db, dir <- fixture
+  exec(
+    db,
+    "CREATE TABLE \"wire name\" (id INTEGER); CREATE TABLE t (\"quoted id\" INTEGER)",
+  )
+  let path = albedo_file.join(dir, "invalid")
+  let invalid = Error("invalid transfer SQL identifier")
+  assert codec.shape(Table("wire name", 1, "1"), "owner", db) == invalid
+  assert export(db, "1", path, "t") == invalid
+  assert codec.verify(path, Segment("owner", "t", 1, ["quoted id"], 0, 0, ""))
+    == Error("invalid transfer SQL identifier")
+}
+
 pub fn chunked_test() -> Nil {
   use db, dir <- fixture
   exec(db, "CREATE TABLE t (session_id TEXT, b BLOB)")
@@ -198,10 +212,10 @@ pub fn insert_test() -> Nil {
   use db, dir <- fixture
   exec(
     db,
-    "CREATE TABLE parent (id TEXT PRIMARY KEY);"
+    "CREATE TABLE \"parent \"\" table\" (\"foreign \"\" key\" TEXT PRIMARY KEY);"
       <> "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER, ws TEXT, body TEXT,"
-      <> " sender TEXT REFERENCES parent(id) ON DELETE SET NULL);"
-      <> "PRAGMA foreign_keys=ON; INSERT INTO parent VALUES ('kept'), ('gone')",
+      <> " sender TEXT REFERENCES \"parent \"\" table\"(\"foreign \"\" key\") ON DELETE SET NULL);"
+      <> "PRAGMA foreign_keys=ON; INSERT INTO \"parent \"\" table\" VALUES ('kept'), ('gone')",
   )
   exec(
     db,
@@ -211,7 +225,10 @@ pub fn insert_test() -> Nil {
   )
   let path = albedo_file.join(dir, "seg")
   let assert Ok(segment) = export(db, "1", path, "t")
-  exec(db, "DELETE FROM t; DELETE FROM parent WHERE id='gone'")
+  exec(
+    db,
+    "DELETE FROM t; DELETE FROM \"parent \"\" table\" WHERE \"foreign \"\" key\"='gone'",
+  )
   let rewrite = fn(body: BitArray) {
     case body {
       <<"at ":utf8, n:bytes>> -> {
@@ -272,7 +289,7 @@ pub fn survey_test() -> Nil {
   use db, dir <- fixture
   exec(
     db,
-    "CREATE TABLE t (id INTEGER PRIMARY KEY, op TEXT UNIQUE, seq INTEGER)",
+    "CREATE TABLE t (id INTEGER PRIMARY KEY, op TEXT, seq INTEGER); CREATE UNIQUE INDEX \"index \"\" op\" ON t(op)",
   )
   exec(db, "INSERT INTO t VALUES (1, 'a', 4), (2, 'b', 9)")
   let path = albedo_file.join(dir, "seg")

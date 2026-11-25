@@ -6,6 +6,7 @@
 
 import albedo/storage/core_store
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_anthropic/stream as messages_stream
 import albedo_env
 import albedo_ext_bedrock/aws_profile
@@ -498,7 +499,7 @@ fn reused_upstream_refreshes(
         _ -> Error(Nil)
       }
     })
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Some(Ok(upstream)) =
     provider.resolve(harness_extension.ModelContext(
       home,

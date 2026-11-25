@@ -77,8 +77,3 @@ pub fn parse_stage(name: String) -> Result(Stage, Nil) {
     _ -> Error(Nil)
   }
 }
-
-/// `stage` as an SQL literal.
-pub fn stage_sql(stage: Stage) -> String {
-  "'" <> stage_name(stage) <> "'"
-}

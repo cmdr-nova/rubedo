@@ -5,6 +5,7 @@
 import albedo/kernel as python
 import albedo/kernel/kernel_fixture
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_bytes/ids
 import albedo_clock
 import albedo_file
@@ -22,7 +23,7 @@ const library_spawn =
   "library = {}\nexec(compile('import subprocess\\ndef spawn(*args, **kwargs):\\n    return subprocess.Popen(*args, **kwargs)', 'fixture_library.py', 'exec'), library)\nspawn = library['spawn']\n"
 
 pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(started) =
     python.execute(
@@ -57,7 +58,7 @@ pub fn owner_death_still_ends_reported_job_groups_test() -> Nil {
 }
 
 pub fn kernel_death_ends_unregistered_children_in_its_own_group_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(started) =
     python.execute(kernel, "start", library_spawn <> "import subprocess
@@ -86,7 +87,7 @@ state", 30_000)
 }
 
 pub fn shutdown_keeps_ownership_of_late_job_registrations_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let assert Ok(path) =
     python.execute(
@@ -124,7 +125,7 @@ state", 30_000)
 }
 
 pub fn owner_loss_terminates_a_kernel_held_in_native_code_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   // Leaving this block closes the owning store, the owner loss under test,
   // once the cell is inside native code. A failed step still closes it.
   let #(pid, reply) = {
@@ -153,7 +154,7 @@ native_sleep(30)", 60_000))
     #(pid, reply)
   }
   process.receive(reply, 30_000) |> should.equal(Ok(Error(python.Lost)))
-  let assert Ok(other) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(other) = store_fixture.start(":memory:", core_store.tables())
   use <- with_cleanup(fn() { store.close(other) })
   let assert Ok(probe) = kernel_fixture.local(other, "/tmp")
   let assert Ok(checked) = python.execute(probe, "check", "import os
@@ -171,7 +172,7 @@ state", 30_000)
 /// The owner's loss still asks an idle kernel to shut down, so its cleanup
 /// callbacks run instead of a signal ending it after the shutdown grace.
 pub fn owner_loss_runs_the_kernels_cleanup_callbacks_test() -> Nil {
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   use marker <- with_marker
   {
     use <- with_cleanup(fn() { store.close(store) })

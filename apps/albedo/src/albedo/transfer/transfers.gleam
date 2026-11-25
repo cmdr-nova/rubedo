@@ -6,9 +6,15 @@
 //// one `transfers` row per role. Each owner declares its tables and files
 //// (`sdk/transfer`); this module never names an extension's table.
 
+import albedo/generated/sql/history/conversation_sql
+import albedo/generated/sql/storage/session_rows_sql
+import albedo/generated/sql/transfer/transfers_sql
 import albedo_sdk/session_info
+import albedo_sqlite
+import albedo_sqlite/identifier
+import albedo_sqlite/schema
 
-import albedo/kernel/journal
+import albedo/kernel/cell_storage
 import albedo/session/inbox
 import albedo/storage/migrations/pending_inputs_inbox
 import albedo/transfer/codec
@@ -97,18 +103,6 @@ fn parse_role(name: String) -> Result(TransferRole, Nil) {
   }
 }
 
-fn role_decoder(name: String) -> decode.Decoder(TransferRole) {
-  case parse_role(name) {
-    Ok(role) -> decode.success(role)
-    Error(Nil) -> decode.failure(Import, "transfer role")
-  }
-}
-
-/// `role` as an SQL literal.
-fn quoted_role(role: TransferRole) -> String {
-  "'" <> role_name(role) <> "'"
-}
-
 /// Where a transfer is. An export only ever is `Exported`; an import goes
 /// from staging to ready, then through importing and installing to active,
 /// or through cancelling to cancelled.
@@ -151,16 +145,6 @@ pub fn parse_state(name: String) -> Result(TransferState, Nil) {
   }
 }
 
-/// `state` as an SQL literal.
-fn quoted(state: TransferState) -> String {
-  "'" <> state_name(state) <> "'"
-}
-
-/// `states` as the inside of an SQL `IN (...)`.
-fn quoted_list(states: List(TransferState)) -> String {
-  list.map(states, quoted) |> string.join(",")
-}
-
 /// Inactive staging older than this is removed.
 const expiry_ms = 604_800_000
 
@@ -169,14 +153,8 @@ const staging_quota = 4_294_967_296
 
 const free_margin = 1_073_741_824
 
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS transfers(id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('export','import')),intent TEXT NOT NULL,state TEXT NOT NULL,manifest TEXT NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(id,role));"
-
 /// What a source delivered after its export, recorded on the target so the
 /// schedule due scan, webhook intake and discord delivery skip it there.
-const occurrences_schema =
-  "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key)) WITHOUT ROWID;"
-
 /// The reads `core_store.tables` gathers for `sdk/transfer`.
 pub fn operations() -> core_tables.Transfers {
   core_tables.Transfers(occurrence:)
@@ -188,29 +166,16 @@ fn occurrence(
   origin: String,
   key: String,
 ) -> Result(Option(Option(String)), String) {
-  store.rows(
-    connection,
-    "SELECT detail FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
-    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
-    decode.field(0, decode.optional(decode.string), decode.success),
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  transfers_sql.occurrence(db: connection, kind: kind, origin: origin, key: key)
+  |> albedo_sqlite.optional_first
 }
 
 /// The transfers ledger, created with the core schema; `expire` runs after it.
 pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
-    use _ <- result.try(store.exec(db, schema <> occurrences_schema))
-    store.add_columns(db, "transfers", [
-      #("workspace", "TEXT"),
-      #("activation", "TEXT"),
-    ])
+    use _ <- result.try(transfers_sql.create_transfers(db:))
+    transfers_sql.upgrade_transfers(db:) |> result.replace(Nil)
   })
-}
-
-/// This home's identity, which a manifest names as its origin.
-pub fn identity(home: String) -> Result(String, String) {
-  transfer_files.identity(home)
 }
 
 fn directory(home: String, id: String, role: TransferRole) -> String {
@@ -274,22 +239,17 @@ pub fn export(
         Ok(manifest) -> {
           let now = albedo_clock.system_ms()
           use _ <- result.try(
-            store.write(
-              ledger,
-              "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at) VALUES(?,"
-                <> quoted_role(Export)
-                <> ",?,"
-                <> quoted(Exported)
-                <> ",?,?,?,?)",
-              [
-                sqlight.text(id),
-                sqlight.text(session),
-                sqlight.text(encode_manifest(manifest)),
-                sqlight.int(total_bytes(manifest)),
-                sqlight.int(now),
-                sqlight.int(now),
-              ],
-            )
+            store.writing(ledger, transfers_sql.export(
+              db: _,
+              id: id,
+              role: role_name(Export),
+              intent: session,
+              state: state_name(Exported),
+              manifest: encode_manifest(manifest),
+              bytes: total_bytes(manifest),
+              created_at: now,
+              updated_at: now,
+            ))
             |> native,
           )
           Ok(manifest)
@@ -453,12 +413,7 @@ pub fn admits(
 
 fn columns(ledger: store.Store) -> fn(String) -> Result(List(String), Refusal) {
   fn(table) {
-    store.read(
-      ledger,
-      "SELECT name FROM pragma_table_info(?)",
-      [sqlight.text(table)],
-      decode.field(0, decode.string, decode.success),
-    )
+    store.reading(ledger, schema.column_names(db: _, table_name: table))
     |> native
   }
 }
@@ -494,16 +449,14 @@ pub fn scope(
   session: String,
 ) -> Result(#(String, String, List(String)), Refusal) {
   use rows <- result.try(
-    store.rows(
-      db,
-      "WITH RECURSIVE d(id) AS (SELECT id FROM sessions WHERE id=?1 UNION SELECT f.session FROM session_family f JOIN d ON f.parent=d.id JOIN sessions s ON s.id=f.session WHERE s.cwd=(SELECT cwd FROM sessions WHERE id=?1)) SELECT s.id,s.cwd,s.stage FROM d JOIN sessions s ON s.id=d.id ORDER BY s.id=?1 DESC,s.id",
-      [sqlight.text(session)],
-      {
-        use id <- decode.field(0, decode.string)
-        use cwd <- decode.field(1, decode.string)
-        use stage <- decode.field(2, decode.string)
-        decode.success(#(id, cwd, stage))
-      },
+    transfers_sql.scope(db: db, id: session)
+    |> result.map(
+      list.map(_, fn(row) {
+        let id = row.id
+        let cwd = row.cwd
+        let stage = row.stage
+        #(id, cwd, stage)
+      }),
     )
     |> native,
   )
@@ -526,13 +479,8 @@ fn watermark(
   sessions: List(String),
 ) -> Result(Int, Refusal) {
   list.try_fold(sessions, 0, fn(highest, session) {
-    store.one(
-      db,
-      "SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?",
-      [sqlight.text(session)],
-      decode.field(0, decode.int, decode.success),
-      "transcript unavailable",
-    )
+    conversation_sql.transcript_head(db: db, session: session)
+    |> albedo_sqlite.first(missing: "transcript unavailable")
     |> result.map(int.max(highest, _))
   })
   |> native
@@ -556,32 +504,12 @@ fn images(
     }),
   )
   use cells <- result.try(
-    cell_images(db, scope.sessions)
+    cell_storage.export_image_hashes(db, scope.sessions)
     |> result.map_error(fn(reason) {
       Refusal("export_failed", "kernel cell images: " <> reason)
     }),
   )
   Ok(list.unique(list.flatten([cells, ..owned])))
-}
-
-/// The image hashes the kernel cells of `sessions` name, or none before the
-/// journal's table exists.
-pub fn cell_images(
-  db: sqlight.Connection,
-  sessions: List(String),
-) -> Result(List(String), String) {
-  use tables <- result.try(store.rows(
-    db,
-    "SELECT name FROM sqlite_master WHERE type='table' AND name='cells'",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
-  case tables {
-    [] -> Ok([])
-    _ ->
-      list.try_map(sessions, journal.session_hashes(db, _))
-      |> result.map(list.flatten)
-  }
 }
 
 /// Every owner's tables, owners in order and each owner's tables as declared.
@@ -715,23 +643,18 @@ pub fn stage(
       use _ <- result.try(native(transfer_files.ensure_dir(dir)))
       let now = albedo_clock.system_ms()
       use _ <- result.try(
-        store.write(
-          ledger,
-          "INSERT INTO transfers(id,role,intent,state,manifest,bytes,created_at,updated_at,workspace) VALUES(?,"
-            <> quoted_role(Import)
-            <> ",?,"
-            <> quoted(Staging)
-            <> ",?,?,?,?,?)",
-          [
-            sqlight.text(id),
-            sqlight.text(intent),
-            sqlight.text(text),
-            sqlight.int(bytes),
-            sqlight.int(now),
-            sqlight.int(now),
-            sqlight.text(workspace),
-          ],
-        )
+        store.writing(ledger, transfers_sql.stage(
+          db: _,
+          id: id,
+          role: role_name(Import),
+          intent: intent,
+          state: state_name(Staging),
+          manifest: text,
+          bytes: bytes,
+          created_at: now,
+          updated_at: now,
+          workspace: Some(workspace),
+        ))
         |> native,
       )
       status(ledger, home, id)
@@ -816,12 +739,9 @@ fn known(
 fn absent(ledger: store.Store, sessions: List(String)) -> Result(Nil, Refusal) {
   list.try_each(sessions, fn(session) {
     case
-      store.read(
-        ledger,
-        "SELECT 1 FROM sessions WHERE id=?",
-        [sqlight.text(session)],
-        decode.field(0, decode.int, decode.success),
-      )
+      store.reading(ledger, fn(connection) {
+        session_rows_sql.exists(db: connection, session:)
+      })
     {
       Ok([]) -> Ok(Nil)
       Ok(_) ->
@@ -838,16 +758,14 @@ fn absent(ledger: store.Store, sessions: List(String)) -> Result(Nil, Refusal) {
 /// when other inactive transfers are already staged.
 fn room(ledger: store.Store, home: String, bytes: Int) -> Result(Nil, Refusal) {
   use staged <- result.try(
-    store.read(
-      ledger,
-      "SELECT bytes FROM transfers WHERE role="
-        <> quoted_role(Import)
-        <> " AND state IN ("
-        <> quoted_list([Staging, Ready])
-        <> ")",
-      [],
-      decode.field(0, decode.int, decode.success),
-    )
+    store.reading(ledger, fn(connection) {
+      transfers_sql.room(
+        db: connection,
+        role: role_name(Import),
+        staging: state_name(Staging),
+        ready: state_name(Ready),
+      )
+    })
     |> native,
   )
   let others = int.sum(staged)
@@ -923,16 +841,14 @@ pub fn ready(
         |> list.try_each(fn(indexed) { settle(home, id, indexed.0, indexed.1) }),
       )
       use _ <- result.try(
-        store.write(
-          ledger,
-          "UPDATE transfers SET state="
-            <> quoted(Ready)
-            <> ",updated_at=? WHERE id=? AND role="
-            <> quoted_role(Import)
-            <> " AND state="
-            <> quoted(Staging),
-          [sqlight.int(albedo_clock.system_ms()), sqlight.text(id)],
-        )
+        store.writing(ledger, transfers_sql.change_stage(
+          db: _,
+          next_state: state_name(Ready),
+          updated_at: albedo_clock.system_ms(),
+          id: id,
+          role: role_name(Import),
+          expected_state: state_name(Staging),
+        ))
         |> native,
       )
       status(ledger, home, id)
@@ -1088,17 +1004,13 @@ pub fn record_occurrences(
   store.query(ledger, fn(db) {
     use <- store.transaction(db)
     list.try_fold(occurrences, 0, fn(count, occurrence) {
-      store.rows(
-        db,
-        "INSERT INTO transfer_occurrences(kind,origin,key,transfer,detail) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING 1",
-        [
-          sqlight.text(transfer.kind_name(occurrence.kind)),
-          sqlight.text(occurrence.origin),
-          sqlight.text(occurrence.key),
-          sqlight.text(id),
-          sqlight.nullable(sqlight.text, occurrence.detail),
-        ],
-        decode.field(0, decode.int, decode.success),
+      transfers_sql.record_occurrences(
+        db: db,
+        kind: transfer.kind_name(occurrence.kind),
+        origin: occurrence.origin,
+        key: occurrence.key,
+        transfer: id,
+        detail: occurrence.detail,
       )
       |> result.map(fn(rows) { count + list.length(rows) })
     })
@@ -1113,13 +1025,10 @@ pub fn occurred(
   origin: String,
   key: String,
 ) -> Bool {
-  store.read(
-    ledger,
-    "SELECT 1 FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
-    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
-    decode.field(0, decode.int, decode.success),
-  )
-  == Ok([1])
+  case store.reading(ledger, occurrence(_, kind, origin, key)) {
+    Ok(Some(_)) -> True
+    _ -> False
+  }
 }
 
 // ---- activation ------------------------------------------------------------
@@ -1188,20 +1097,17 @@ pub fn activate(
         "the transfer is " <> state_name(found.state),
       ))
     Ready ->
-      store.write(
-        ledger,
-        "UPDATE transfers SET state="
-          <> quoted(Importing)
-          <> ",activation=?,updated_at=? WHERE id=? AND role="
-          <> quoted_role(Import)
-          <> " AND state="
-          <> quoted(Ready),
-        [
-          sqlight.text(encode_activation(Activation(..fresh(), profiles:))),
-          sqlight.int(albedo_clock.system_ms()),
-          sqlight.text(id),
-        ],
-      )
+      store.writing(ledger, fn(connection) {
+        transfers_sql.change_activation(
+          db: connection,
+          next_state: state_name(Importing),
+          activation: Some(encode_activation(Activation(..fresh(), profiles:))),
+          updated_at: albedo_clock.system_ms(),
+          id: id,
+          role: role_name(Import),
+          expected_state: state_name(Ready),
+        )
+      })
       |> native
     _ -> Ok(Nil)
   })
@@ -1222,31 +1128,21 @@ pub fn cancel(
   let now = albedo_clock.system_ms()
   use _ <- result.try(case found.state, found.activation.offsets {
     Staging, _ | Ready, _ | Importing, None ->
-      store.write(
-        ledger,
-        "UPDATE transfers SET state="
-          <> quoted(Cancelled)
-          <> ",updated_at=? WHERE id=? AND role="
-          <> quoted_role(Import)
-          <> " AND state=?",
-        [
-          sqlight.int(now),
-          sqlight.text(id),
-          sqlight.text(state_name(found.state)),
-        ],
-      )
+      store.writing(ledger, transfers_sql.change_stage(
+        db: _,
+        next_state: state_name(Cancelled),
+        updated_at: now,
+        id: id,
+        role: role_name(Import),
+        expected_state: state_name(found.state),
+      ))
       |> native
     Importing, Some(_) ->
-      store.write(
-        ledger,
-        "UPDATE transfers SET state="
-          <> quoted(Cancelling)
-          <> ",activation=?,updated_at=? WHERE id=? AND role="
-          <> quoted_role(Import)
-          <> " AND state="
-          <> quoted(Importing),
-        [
-          sqlight.text(encode_activation(
+      store.writing(ledger, fn(connection) {
+        transfers_sql.change_activation(
+          db: connection,
+          next_state: state_name(Cancelling),
+          activation: Some(encode_activation(
             Activation(
               ..found.activation,
               segment: list.length(found.manifest.entries) - 1,
@@ -1254,10 +1150,12 @@ pub fn cancel(
               error: None,
             ),
           )),
-          sqlight.int(now),
-          sqlight.text(id),
-        ],
-      )
+          updated_at: now,
+          id: id,
+          role: role_name(Import),
+          expected_state: state_name(Importing),
+        )
+      })
       |> native
     Cancelling, _ | Cancelled, _ -> Ok(Nil)
     state, _ ->
@@ -1281,20 +1179,24 @@ pub fn resume(
   adopt: fn(String) -> Nil,
 ) -> Result(Nil, String) {
   use rows <- result.try(
-    store.read(
-      ledger,
-      "SELECT id,state FROM transfers WHERE role="
-        <> quoted_role(Import)
-        <> " AND state IN ("
-        <> quoted_list([Importing, Installing, Cancelling, Active, Cancelled])
-        <> ")",
-      [],
-      {
-        use id <- decode.field(0, decode.string)
-        use state <- decode.field(1, decode.string)
-        decode.success(#(id, parse_state(state)))
-      },
-    ),
+    store.reading(ledger, fn(connection) {
+      transfers_sql.resume(
+        db: connection,
+        role: role_name(Import),
+        importing: state_name(Importing),
+        installing: state_name(Installing),
+        cancelling: state_name(Cancelling),
+        active: state_name(Active),
+        cancelled: state_name(Cancelled),
+      )
+      |> result.map(
+        list.map(_, fn(row) {
+          let id = row.id
+          let state = row.state
+          #(id, parse_state(state))
+        }),
+      )
+    }),
   )
   list.try_each(rows, fn(row) {
     case row.1 {
@@ -1403,12 +1305,7 @@ fn prepare(
       )
       use tables <- result.try(
         list.try_map(sequences, fn(sequence) {
-          store.rows(
-            db,
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-            [sqlight.text(sequence_table(sequence))],
-            decode.field(0, decode.string, decode.success),
-          )
+          transfers_sql.prepare(db: db, name: sequence_table(sequence))
           |> result.map(fn(sql) { #(sequence, sql) })
           |> native
         }),
@@ -1523,30 +1420,28 @@ fn reserve(
   sequence: transfer.Sequence,
   top: Int,
 ) -> Result(#(String, Int), String) {
-  let table = sequence_table(sequence)
-  use offset <- result.try(store.one(
-    db,
-    "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name=?),0),COALESCE((SELECT MAX(rowid) FROM \""
-      <> table
-      <> "\"),0))",
-    [sqlight.text(table)],
-    decode.field(0, decode.int, decode.success),
-    "sequence unavailable",
-  ))
+  let table_name = sequence_table(sequence)
+  use table <- result.try(identifier.parse(table_name))
+  use offset <- result.try(
+    transfers_sql.sequence_offset(db:, table:, table_name:)
+    |> albedo_sqlite.first(missing: "sequence unavailable"),
+  )
   let through = offset + top
-  use _ <- result.try(
-    store.run(db, "UPDATE sqlite_sequence SET seq=?2 WHERE name=?1 AND seq<?2", [
-      sqlight.text(table),
-      sqlight.int(through),
-    ]),
+  // Check the signed range before either statement can change the counter.
+  use <- bool.guard(
+    through < -unbounded - 1 || through > unbounded,
+    Error("transfer sequence exceeds SQLite's signed integer range"),
   )
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO sqlite_sequence(name,seq) SELECT ?1,?2 WHERE ?2>0 AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?1)",
-      [sqlight.text(table), sqlight.int(through)],
-    ),
-  )
+  use _ <- result.try(transfers_sql.raise_sequence(
+    db:,
+    table_name:,
+    seq: through,
+  ))
+  use _ <- result.try(transfers_sql.create_sequence(
+    db:,
+    table_name:,
+    seq: through,
+  ))
   Ok(#(sequence_key(sequence), offset))
 }
 
@@ -1586,13 +1481,10 @@ fn insert_step(
       )
       use _ <- result.try(case segment.owner, segment.name {
         "core", "sessions" ->
-          store.run(
-            db,
-            "UPDATE sessions SET stage=? WHERE id IN (SELECT value FROM json_each(?))",
-            [
-              sqlight.text(session_info.stage_name(session_info.Importing)),
-              sqlight.text(sessions_json(found)),
-            ],
+          transfers_sql.insert_step(
+            db: db,
+            importing: session_info.stage_name(session_info.Importing),
+            sessions_json: sessions_json(found),
           )
         _, _ -> Ok(Nil)
       })
@@ -1701,24 +1593,22 @@ fn install(
       current.manifest.sessions,
       unpositioned_mail,
     ))
-    use _ <- result.try(store.run(
-      db,
-      // The transcript insert trigger counted every imported row on top of
-      // the count the sessions row arrived with.
-      "UPDATE sessions SET stage=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE id IN (SELECT value FROM json_each(?)) AND stage=?",
-      [
-        sqlight.text(session_info.stage_name(session_info.Idle)),
-        sqlight.text(sessions_json(current)),
-        sqlight.text(session_info.stage_name(session_info.Importing)),
-      ],
+    // The transcript insert trigger counted every imported row on top of
+    // the count the sessions row arrived with.
+    use _ <- result.try(transfers_sql.activate_sessions(
+      db:,
+      idle_stage: session_info.stage_name(session_info.Idle),
+      sessions_json: sessions_json(current),
+      importing_stage: session_info.stage_name(session_info.Importing),
     ))
     use _ <- result.try(
       list.try_each(current.activation.profiles, fn(profile) {
         let #(session, name, protocol) = profile
-        store.run(
-          db,
-          "UPDATE sessions SET provider=?,protocol=?,config_revision=config_revision+1 WHERE id=?",
-          [sqlight.text(name), sqlight.text(protocol), sqlight.text(session)],
+        transfers_sql.install(
+          db: db,
+          provider: Some(name),
+          protocol: protocol,
+          id: session,
         )
       }),
     )
@@ -1763,16 +1653,13 @@ fn transact(
       case found {
         Some(found) if found.state == state -> {
           use #(next, activation) <- result.try(step(db, found))
-          store.run(
-            db,
-            "UPDATE transfers SET state=?,activation=?,updated_at=? WHERE id=? AND role="
-              <> quoted_role(Import),
-            [
-              sqlight.text(state_name(next)),
-              sqlight.text(encode_activation(activation)),
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.text(id),
-            ],
+          transfers_sql.transact(
+            db: db,
+            state: state_name(next),
+            activation: Some(encode_activation(activation)),
+            updated_at: albedo_clock.system_ms(),
+            id: id,
+            role: role_name(Import),
           )
         }
         _ -> Ok(Nil)
@@ -1794,17 +1681,14 @@ fn failed(
       use found <- result.try(imported_in(db, id))
       case found {
         Some(found) ->
-          store.run(
-            db,
-            "UPDATE transfers SET activation=?,updated_at=? WHERE id=? AND role="
-              <> quoted_role(Import),
-            [
-              sqlight.text(encode_activation(
-                Activation(..found.activation, error: Some(refusal)),
-              )),
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.text(id),
-            ],
+          transfers_sql.failed(
+            db: db,
+            activation: Some(encode_activation(
+              Activation(..found.activation, error: Some(refusal)),
+            )),
+            updated_at: albedo_clock.system_ms(),
+            id: id,
+            role: role_name(Import),
           )
         None -> Ok(Nil)
       }
@@ -1819,22 +1703,19 @@ fn unready(
   id: String,
   refusal: Refusal,
 ) -> Result(Nil, Refusal) {
-  store.write(
-    ledger,
-    "UPDATE transfers SET state="
-      <> quoted(Ready)
-      <> ",activation=?,updated_at=? WHERE id=? AND role="
-      <> quoted_role(Import)
-      <> " AND state="
-      <> quoted(Importing),
-    [
-      sqlight.text(encode_activation(
+  store.writing(ledger, fn(connection) {
+    transfers_sql.change_activation(
+      db: connection,
+      next_state: state_name(Ready),
+      activation: Some(encode_activation(
         Activation(..fresh(), error: Some(refusal)),
       )),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(id),
-    ],
-  )
+      updated_at: albedo_clock.system_ms(),
+      id: id,
+      role: role_name(Import),
+      expected_state: state_name(Importing),
+    )
+  })
   |> native
 }
 
@@ -1967,7 +1848,11 @@ fn sessions_json(found: Imported) -> String {
 }
 
 fn imported(ledger: store.Store, id: String) -> Result(Imported, Refusal) {
-  store.read(ledger, imported_sql(), [sqlight.text(id)], imported_row())
+  store.reading(ledger, transfers_sql.imported(
+    db: _,
+    id:,
+    role: role_name(Import),
+  ))
   |> native
   |> result.try(fn(rows) {
     case rows {
@@ -1982,11 +1867,10 @@ fn imported_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Option(Imported), String) {
-  use rows <- result.try(store.rows(
-    db,
-    imported_sql(),
-    [sqlight.text(id)],
-    imported_row(),
+  use rows <- result.try(transfers_sql.imported(
+    db:,
+    id:,
+    role: role_name(Import),
   ))
   case rows {
     [] -> Ok(None)
@@ -1994,25 +1878,8 @@ fn imported_in(
   }
 }
 
-fn imported_sql() -> String {
-  "SELECT state,manifest,workspace,activation FROM transfers WHERE id=? AND role="
-  <> quoted_role(Import)
-}
-
-fn imported_row() -> decode.Decoder(
-  #(String, String, Option(String), Option(String)),
-) {
-  use state <- decode.field(0, decode.string)
-  use manifest <- decode.field(1, decode.string)
-  use workspace <- decode.field(2, decode.optional(decode.string))
-  use activation <- decode.field(3, decode.optional(decode.string))
-  decode.success(#(state, manifest, workspace, activation))
-}
-
-fn decode_imported(
-  row: #(String, String, Option(String), Option(String)),
-) -> Result(Imported, String) {
-  let #(state, text, workspace, activation) = row
+fn decode_imported(row: transfers_sql.ImportedRow) -> Result(Imported, String) {
+  let transfers_sql.ImportedRow(state, text, workspace, activation) = row
   use state <- result.try(
     parse_state(state)
     |> result.replace_error("the transfer's state is not one this daemon knows"),
@@ -2116,28 +1983,35 @@ fn activation_decoder() -> decode.Decoder(Activation) {
 pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
   let cutoff = albedo_clock.system_ms() - expiry_ms
   use stale <- result.try(
-    store.read(
-      ledger,
-      "SELECT id,role FROM transfers WHERE state IN ("
-        <> quoted_list([Staging, Ready, Exported])
-        <> ") AND updated_at<?",
-      [sqlight.int(cutoff)],
-      {
-        use id <- decode.field(0, decode.string)
-        use role <- decode.field(1, decode.then(decode.string, role_decoder))
-        decode.success(#(id, role))
-      },
-    ),
+    store.reading(ledger, fn(db) {
+      transfers_sql.expired_transfers(
+        db:,
+        staging_state: state_name(Staging),
+        ready_state: state_name(Ready),
+        exported_state: state_name(Exported),
+        cutoff:,
+      )
+      |> result.try(
+        list.try_map(_, fn(row) {
+          parse_role(row.role)
+          |> result.replace_error(
+            "Decoder failed, expected transfer role, got String in 1",
+          )
+          |> result.map(fn(role) { #(row.id, role) })
+        }),
+      )
+    }),
   )
   list.try_each(stale, fn(row) {
     use _ <- result.try(
       transfer_files.remove_tree(directory(home, row.0, row.1)),
     )
-    store.write(
-      ledger,
-      "DELETE FROM transfers WHERE id=? AND role=? AND updated_at<?",
-      [sqlight.text(row.0), sqlight.text(role_name(row.1)), sqlight.int(cutoff)],
-    )
+    store.writing(ledger, transfers_sql.expire(
+      db: _,
+      id: row.0,
+      role: role_name(row.1),
+      updated_at: cutoff,
+    ))
   })
 }
 
@@ -2148,19 +2022,19 @@ fn receipt(
   id: String,
   role: TransferRole,
 ) -> Result(Option(#(String, String, String)), Refusal) {
-  store.read(
-    ledger,
-    "SELECT intent,state,manifest FROM transfers WHERE id=? AND role=?",
-    [sqlight.text(id), sqlight.text(role_name(role))],
-    {
-      use intent <- decode.field(0, decode.string)
-      use state <- decode.field(1, decode.string)
-      use manifest <- decode.field(2, decode.string)
-      decode.success(#(intent, state, manifest))
-    },
-  )
+  store.reading(ledger, fn(connection) {
+    transfers_sql.receipt(db: connection, id: id, role: role_name(role))
+    |> result.map(
+      list.map(_, fn(row) {
+        let intent = row.intent
+        let state = row.state
+        let manifest = row.manifest
+        #(intent, state, manifest)
+      }),
+    )
+  })
   |> native
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  |> albedo_sqlite.optional_first
 }
 
 fn entry_at(manifest: Manifest, index: Int) -> Result(Entry, Refusal) {

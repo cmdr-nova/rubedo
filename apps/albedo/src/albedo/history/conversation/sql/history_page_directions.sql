@@ -1,0 +1,1 @@
+SELECT CAST(EXISTS(SELECT 1 FROM transcript WHERE session=@session AND seq<@first_seq AND seq<=@snapshot_upper) AS INTEGER) AS older!, CAST(EXISTS(SELECT 1 FROM transcript WHERE session=@session AND seq>@last_seq AND seq<=@snapshot_upper) AS INTEGER) AS newer!

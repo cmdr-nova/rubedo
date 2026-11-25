@@ -143,8 +143,8 @@ pub type Transcript {
     /// the fourth, newest first, as `#(seq, payload)`.
     image_fits: fn(Connection, String, Int, Int) ->
       Result(List(#(Int, BitArray)), String),
-    /// Up to the fifth argument's rows after the third through the fourth,
-    /// in order, as `transcript_codec.source_row` reads them.
+    /// A bounded page of stored source rows in ascending sequence order.
+    /// The lower bound is exclusive and the upper bound is inclusive.
     sources: fn(Connection, String, Int, Int, Int) ->
       Result(List(SourceRow), String),
     /// The payload of the user row at the sequence, if there is one.

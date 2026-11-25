@@ -11,6 +11,7 @@ import albedo_ext_work/generated/sql/ledger_sql as work_sql
 import albedo_sdk/session_info
 
 import albedo/history/conversation
+import albedo/kernel/cell_storage
 import albedo/kernel/journal as cells
 import albedo/runtime
 import albedo/support/store_fixture
@@ -571,8 +572,14 @@ pub fn the_export_names_only_the_moved_sessions_cell_images_test() -> Nil {
       )
     },
   )
-  store.query(source, transfers.cell_images(_, ["moved"]))
+  store.query(source, cell_storage.export_image_hashes(_, ["moved"]))
   |> should.equal(Ok(["moved-hash"]))
+  exec(source, "DROP TABLE cells", [])
+  store.query(source, cell_storage.export_image_hashes(_, ["moved"]))
+  |> should.equal(Ok([]))
+  exec(source, "CREATE TABLE cells(session TEXT)", [])
+  store.query(source, cell_storage.export_image_hashes(_, ["moved"]))
+  |> should.be_error
   runtime.stop(host)
 }
 

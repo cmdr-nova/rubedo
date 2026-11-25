@@ -10,6 +10,7 @@
 import albedo/history/conversation
 import albedo/http/http_transcript.{type Cursor, Cursor}
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_model/replay
 import albedo_property
@@ -194,7 +195,7 @@ fn info(id: String) -> conversation.Info {
 /// Its store writes can outlast eunit's default limit on a loaded CI disk.
 pub fn pages_cover_the_history_once_in_either_direction_test_() -> albedo_property.Timed {
   use <- albedo_property.within(30)
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let cases =
     qcheck.tuple2(
@@ -232,7 +233,7 @@ pub fn pages_cover_the_history_once_in_either_direction_test_() -> albedo_proper
 /// reply) is shown over several backwards pages, and the older page still
 /// reaches its earliest entries.
 pub fn a_row_longer_than_a_page_pages_back_whole_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let id = "long-row"
   let assert Ok(_) = conversation.create(ledger, info(id))

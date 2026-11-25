@@ -1,5 +1,6 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
+import albedo/generated/sql/session/registry_sql
 import albedo/lifecycle/lifecycle
 import albedo/storage/session_rows
 import albedo/workspace/locations
@@ -13,6 +14,7 @@ import albedo_sdk/oauth_flows
 import albedo_sdk/session_control as agents
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info
+import albedo_sqlite
 
 import albedo_clock
 import albedo_process/actor_call
@@ -67,7 +69,6 @@ import albedo_sdk/store
 import albedo_sdk/transfer
 import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -78,7 +79,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
-import sqlight
 
 pub type Config {
   Config(
@@ -657,7 +657,6 @@ pub fn initialise_core(ledger: store.Store) -> Result(Nil, String) {
     }),
   )
   use _ <- result.try(quota.initialise(ledger))
-  use _ <- result.try(mail.initialise(ledger))
   use _ <- result.try(family.initialise(ledger))
   use _ <- result.try(worktree.initialise(storage.host(ledger)))
   use _ <- result.try(transfers.initialise(ledger))
@@ -672,13 +671,8 @@ pub fn prepare_storage(
   let ledger = runtime.ledger(host)
   use existing <- result.try(
     store.query(ledger, fn(db) {
-      store.one(
-        db,
-        "SELECT COUNT(*) FROM sqlite_master WHERE name='sessions'",
-        [],
-        decode.field(0, decode.int, decode.success),
-        "schema unavailable",
-      )
+      registry_sql.session_schema_exists(db: db)
+      |> albedo_sqlite.first(missing: "schema unavailable")
     }),
   )
   let initialise = fn() { initialise_core(ledger) }
@@ -1340,14 +1334,8 @@ fn create_peer(
   let role = string.trim(role)
   Ok(CreateAgent(
     commit: fn() {
-      use _ <- result.try(conversation.create(db, info) |> refusal.storage)
       use _ <- result.try(
-        store.write(db, "UPDATE sessions SET role=?,started_by=? WHERE id=?", [
-          sqlight.text(role),
-          sqlight.text(caller),
-          sqlight.text(info.id),
-        ])
-        |> refusal.storage,
+        conversation.create_peer(db, info, caller, role) |> refusal.storage,
       )
       Ok(#(info, None))
     },

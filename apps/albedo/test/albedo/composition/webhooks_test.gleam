@@ -2,6 +2,7 @@
 
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_ext_webhooks/transfer as webhooks_transfer
 import albedo_sdk/storage
@@ -15,7 +16,7 @@ import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
@@ -32,7 +33,7 @@ fn headers(signature: String) -> List(#(String, String)) {
 
 fn database() -> storage.Storage {
   let assert Ok(db) =
-    store.start(
+    store_fixture.start_with_schema(
       ":memory:",
       "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
       core_store.tables(),
@@ -97,9 +98,8 @@ fn counted(db: storage.Storage, run: fn() -> a) -> #(Int, a) {
       decode.run(message, decode.at([2], decode.dynamic)) == Ok(ref)
     })
   await_delivered(delivered)
-  // Trace patterns are VM-wide: while a module running alongside this one
-  // traces another function, such as `albedo_sdk/store.rows`, the owner's
-  // calls of it arrive here too. Only its `sqlight:query/4` calls count.
+  // Trace patterns are VM-wide. Other tests can trace additional functions
+  // on this process, so count only its calls to sqlight:query/4.
   let calls =
     process.new_selector()
     |> process.select_record(atom.create("trace"), 3, fn(message) {
@@ -304,6 +304,50 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
       webhooks.receipts(db, busy.id, "delivered", "a-09999", 50)
     }).1
   ids(last) |> should.equal(["a-10000", "z-00001", "z-00002", "z-00003"])
+  store.close(storage.ledger(db))
+}
+
+/// Overview reads share one queue lookup across every hook.
+pub fn management_overviews_batch_queue_reads_test() -> Nil {
+  let db = database()
+  let assert Ok(webhooks.Provisioned(busy, _)) =
+    webhooks.create(db, webhooks.Human, "infra", "busy", None)
+  let assert Ok(webhooks.Provisioned(quiet, _)) =
+    webhooks.create(db, webhooks.Human, "infra", "quiet", None)
+  let assert Ok(webhooks.Provisioned(other, _)) =
+    webhooks.create(db, webhooks.Human, "other", "another-session", None)
+  deliveries(db, busy.id, "b", 2)
+  letters(db, "b", Waiting, True)
+  exec(
+    db,
+    "UPDATE mail SET last_error=CASE id WHEN 'b-00001' THEN 'older' ELSE 'newest' END WHERE id LIKE 'b-%'",
+  )
+  let busy_overview = webhooks.Overview(busy, 2, Some("newest"))
+
+  let #(statements, overview) =
+    counted(db, fn() { webhooks.management_overview(db, "infra") })
+  assert statements == 4
+  overview
+  |> should.equal(
+    Ok(#(
+      [
+        busy_overview,
+        webhooks.Overview(quiet, 0, None),
+        webhooks.Overview(other, 0, None),
+      ],
+      False,
+    )),
+  )
+
+  let #(statements, overview) =
+    counted(db, fn() {
+      storage.snapshot(db, fn(connection) {
+        use hook <- result.try(webhooks.find_in(connection, busy.id))
+        webhooks.overview_in(db, connection, hook)
+      })
+    })
+  assert statements == 3
+  overview |> should.equal(Ok(busy_overview))
   store.close(storage.ledger(db))
 }
 

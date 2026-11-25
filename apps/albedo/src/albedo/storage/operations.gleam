@@ -2,10 +2,14 @@
 //// also its receipt's; the two share a transaction. Receipts deliberately
 //// have no session foreign key and survive deletion.
 
+import albedo/generated/sql/storage/operations_sql
+import albedo/generated/sql/storage/session_rows_sql
 import albedo/refusal.{type Refusal}
 import albedo/usage/usage
 import albedo_sdk/http_api
 import albedo_sdk/store
+import albedo_sqlite
+import albedo_sqlite/generated/sql/schema_sql
 import albedo_web/etag
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -47,9 +51,6 @@ pub fn message_intent(
 
 pub const retention_ms = 604_800_000
 
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('accepted','rejected')),http_status INTEGER NOT NULL,response TEXT NOT NULL,created_at INTEGER NOT NULL,terminal_at INTEGER,delivery TEXT CHECK(delivery IN ('pending','committed','cancelled')),blocking_reason TEXT,committed_seq INTEGER); CREATE INDEX IF NOT EXISTS operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_compactions_active ON operations(target) WHERE kind='compaction' AND terminal_at IS NULL; CREATE TABLE IF NOT EXISTS pending_inputs(seq INTEGER PRIMARY KEY AUTOINCREMENT,operation_id TEXT NOT NULL UNIQUE REFERENCES operations(id),session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,accepted_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pending_inputs_session ON pending_inputs(session,seq); CREATE TABLE IF NOT EXISTS submission_events(session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,operation_id TEXT NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS submission_events_session ON submission_events(session,seq); CREATE TABLE IF NOT EXISTS continuation_markers(operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS continuation_markers_session ON continuation_markers(session,seq);"
-
 /// What an operation asks of its target.
 pub type Kind {
   Create
@@ -75,8 +76,7 @@ pub fn kind_name(kind: Kind) -> String {
   }
 }
 
-fn kind_decoder() -> decode.Decoder(Kind) {
-  use name <- decode.map(decode.string)
+fn parse_kind(name: String) -> Kind {
   case name {
     "create" -> Create
     // Messages were recorded as "user" before inputs had kinds of their own.
@@ -102,12 +102,11 @@ pub fn status_name(status: Status) -> String {
   }
 }
 
-fn status_decoder() -> decode.Decoder(Status) {
-  use name <- decode.then(decode.string)
+fn parse_status(name: String) -> Result(Status, String) {
   case name {
-    "accepted" -> decode.success(Accepted)
-    "rejected" -> decode.success(Rejected)
-    _ -> decode.failure(Rejected, "operation status")
+    "accepted" -> Ok(Accepted)
+    "rejected" -> Ok(Rejected)
+    _ -> Error("invalid stored operation status")
   }
 }
 
@@ -127,13 +126,12 @@ pub fn delivery_name(delivery: Delivery) -> String {
   }
 }
 
-fn delivery_decoder() -> decode.Decoder(Delivery) {
-  use name <- decode.then(decode.string)
+fn parse_delivery(name: String) -> Result(Delivery, String) {
   case name {
-    "pending" -> decode.success(Awaiting)
-    "committed" -> decode.success(Committed)
-    "cancelled" -> decode.success(Cancelled)
-    _ -> decode.failure(Awaiting, "operation delivery")
+    "pending" -> Ok(Awaiting)
+    "committed" -> Ok(Committed)
+    "cancelled" -> Ok(Cancelled)
+    _ -> Error("invalid stored operation delivery")
   }
 }
 
@@ -156,15 +154,14 @@ pub fn turn_state_name(state: TurnState) -> String {
   }
 }
 
-fn turn_state_decoder() -> decode.Decoder(TurnState) {
-  use name <- decode.then(decode.string)
+fn parse_turn_state(name: String) -> Result(TurnState, String) {
   case name {
-    "running" -> decode.success(Running)
-    "completed" -> decode.success(Completed)
-    "interrupted" -> decode.success(Interrupted)
-    "failed" -> decode.success(Failed)
-    "abandoned" -> decode.success(Abandoned)
-    _ -> decode.failure(Failed, "turn state")
+    "running" -> Ok(Running)
+    "completed" -> Ok(Completed)
+    "interrupted" -> Ok(Interrupted)
+    "failed" -> Ok(Failed)
+    "abandoned" -> Ok(Abandoned)
+    _ -> Error("invalid stored turn state")
   }
 }
 
@@ -229,32 +226,13 @@ pub type InputOutcome {
 /// These facts share the transcript connection and remain independent of
 /// session rows, so deleting a session does not erase retained input decisions.
 pub fn initialise(db: sqlight.Connection) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.add_columns(db, "operations", [
-      #("acceptance_order", "INTEGER"),
-      #("turn_id", "TEXT"),
-      #("client_id", "TEXT"),
-      #("rejection_code", "TEXT"),
-      #("rejection_detail", "TEXT"),
-    ]),
-  )
-  use _ <- result.try(
-    store.add_columns(db, "continuation_markers", [
-      #("timestamp", "INTEGER"),
-      #("turn_id", "TEXT"),
-    ]),
-  )
+  use _ <- result.try(operations_sql.upgrade_operations(db: db))
+  use _ <- result.try(operations_sql.upgrade_continuation_markers(db: db))
   use _ <- result.try(scope_display_metadata(db))
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS input_turns(id TEXT PRIMARY KEY,session TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted','failed','abandoned')),started_at INTEGER NOT NULL,ended_at INTEGER); CREATE INDEX IF NOT EXISTS input_turns_session ON input_turns(session); CREATE INDEX IF NOT EXISTS input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;",
-  ))
+  use _ <- result.try(operations_sql.create_input_turns(db:))
   // Pending rows retained their original admission ordering before protocol 3.
-  use _ <- result.try(store.exec(
-    db,
-    "UPDATE operations SET acceptance_order=(SELECT seq FROM pending_inputs WHERE operation_id=operations.id) WHERE acceptance_order IS NULL AND id IN (SELECT operation_id FROM pending_inputs); UPDATE sessions SET input_order=latest.acceptance_order FROM (SELECT target,MAX(acceptance_order) AS acceptance_order FROM operations GROUP BY target) AS latest WHERE latest.target=sessions.id AND sessions.input_order<latest.acceptance_order;",
-  ))
-  Ok(Nil)
+  use _ <- result.try(operations_sql.backfill_acceptance_order(db:))
+  operations_sql.backfill_session_input_order(db:)
 }
 
 // Forks retain the original immutable input identity in their own historical
@@ -263,54 +241,32 @@ fn scope_display_metadata(db: sqlight.Connection) -> Result(Nil, String) {
   store.transaction(db, fn() {
     list.try_each(
       [
-        #(
-          "submission_events",
-          "session,seq,operation_id,payload",
-          "session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,operation_id TEXT NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)",
-        ),
-        #(
-          "continuation_markers",
-          "operation_id,session,seq,payload,timestamp,turn_id",
-          "operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL,timestamp INTEGER,turn_id TEXT,UNIQUE(session,operation_id)",
-        ),
+        #("submission_events", operations_sql.scope_submission_events),
+        #("continuation_markers", operations_sql.scope_continuation_markers),
       ],
       fn(metadata) {
-        use global <- result.try(store.one(
-          db,
-          "SELECT EXISTS(SELECT 1 FROM pragma_index_list(?) i JOIN pragma_index_info(i.name) p WHERE i.[unique]=1 GROUP BY i.name HAVING COUNT(*)=1 AND MIN(p.name)='operation_id')",
-          [sqlight.text(metadata.0)],
-          decode.field(0, decode.int, decode.success),
-          "input metadata schema unavailable",
-        ))
+        let #(table_name, rebuild) = metadata
+        use indexes <- result.try(schema_sql.indexes(db:, name: table_name))
+        use global <- result.try(
+          list.try_fold(indexes, False, fn(found, index) {
+            case found || index.is_unique != 1 {
+              True -> Ok(found)
+              False -> {
+                use columns <- result.map(schema_sql.index_columns(
+                  db:,
+                  name: index.name,
+                ))
+                case columns {
+                  [column] -> column.name == Some("operation_id")
+                  _ -> False
+                }
+              }
+            }
+          }),
+        )
         case global {
-          0 -> Ok(Nil)
-          _ ->
-            store.exec(
-              db,
-              "CREATE TABLE "
-                <> metadata.0
-                <> "_scoped("
-                <> metadata.2
-                <> "); INSERT INTO "
-                <> metadata.0
-                <> "_scoped(rowid,"
-                <> metadata.1
-                <> ") SELECT rowid,"
-                <> metadata.1
-                <> " FROM "
-                <> metadata.0
-                <> "; DROP TABLE "
-                <> metadata.0
-                <> "; ALTER TABLE "
-                <> metadata.0
-                <> "_scoped RENAME TO "
-                <> metadata.0
-                <> "; CREATE INDEX "
-                <> metadata.0
-                <> "_session ON "
-                <> metadata.0
-                <> "(session,seq);",
-            )
+          False -> Ok(Nil)
+          True -> rebuild(db)
         }
       },
     )
@@ -326,26 +282,16 @@ pub fn input_outcome(
     case receipt {
       None -> Ok(None)
       Some(receipt) -> {
-        use order <- result.try(store.one(
-          db,
-          "SELECT COALESCE(acceptance_order,0) FROM operations WHERE id=?",
-          [sqlight.text(id)],
-          decode.field(0, decode.int, decode.success),
-          "input decision disappeared",
-        ))
+        use order <- result.try(
+          operations_sql.acceptance_order(db:, id:)
+          |> albedo_sqlite.first(missing: "input decision disappeared"),
+        )
+        use rows <- result.try(operations_sql.turn_outcome(db:, id:))
         use turns <- result.try(
-          store.rows(
-            db,
-            "SELECT t.id,t.state,t.started_at,t.ended_at FROM input_turns t JOIN operations o ON o.turn_id=t.id WHERE o.id=?",
-            [sqlight.text(id)],
-            {
-              use id <- decode.field(0, decode.string)
-              use state <- decode.field(1, turn_state_decoder())
-              use started <- decode.field(2, decode.int)
-              use ended <- decode.field(3, decode.optional(decode.int))
-              decode.success(TurnOutcome(id, state, started, ended))
-            },
-          ),
+          list.try_map(rows, fn(row) {
+            use state <- result.map(parse_turn_state(row.state))
+            TurnOutcome(row.id, state, row.started_at, row.ended_at)
+          }),
         )
         Ok(
           Some(InputOutcome(
@@ -539,36 +485,31 @@ type DecodeOption {
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
 
-fn receipt_decoder() -> decode.Decoder(Receipt) {
-  use id <- decode.field(0, decode.string)
-  use fingerprint <- decode.field(1, decode.string)
-  use kind <- decode.field(2, kind_decoder())
-  use target <- decode.field(3, decode.string)
-  use status <- decode.field(4, status_decoder())
-  use http_status <- decode.field(5, decode.int)
-  use response <- decode.field(6, decode.string)
-  use created_at <- decode.field(7, decode.int)
-  use delivery <- decode.field(8, decode.optional(delivery_decoder()))
-  use blocking <- decode.field(9, decode.optional(decode.string))
-  use committed_seq <- decode.field(10, decode.optional(decode.int))
-  use client_id <- decode.field(11, decode.optional(decode.string))
-  use rejection_code <- decode.field(12, decode.optional(decode.string))
-  use rejection_detail <- decode.field(13, decode.optional(decode.string))
-  decode.success(
-    Receipt(
-      Request(id, fingerprint, kind, target, client_id),
-      status,
-      http_status,
-      response,
-      created_at,
-      delivery,
-      blocking,
-      committed_seq,
-      case rejection_code, rejection_detail {
-        Some(code), Some(detail) -> Some(Rejection(http_status, code, detail))
-        _, _ -> None
-      },
+fn receipt(row: operations_sql.LookupReceiptRow) -> Result(Receipt, String) {
+  use status <- result.try(parse_status(row.status))
+  use delivery <- result.map(case row.delivery {
+    None -> Ok(None)
+    Some(name) -> parse_delivery(name) |> result.map(Some)
+  })
+  Receipt(
+    Request(
+      row.id,
+      row.fingerprint,
+      parse_kind(row.kind),
+      row.target,
+      row.client_id,
     ),
+    status,
+    row.http_status,
+    row.response,
+    row.created_at,
+    delivery,
+    row.blocking_reason,
+    row.committed_seq,
+    case row.rejection_code, row.rejection_detail {
+      Some(code), Some(detail) -> Some(Rejection(row.http_status, code, detail))
+      _, _ -> None
+    },
   )
 }
 
@@ -583,13 +524,9 @@ pub fn lookup_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Option(Receipt), String) {
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT id,fingerprint,kind,target,status,http_status,response,created_at,delivery,blocking_reason,committed_seq,client_id,rejection_code,rejection_detail FROM operations WHERE id=?",
-    [sqlight.text(id)],
-    receipt_decoder(),
-  ))
-  Ok(list.first(rows) |> option.from_result)
+  use rows <- result.try(operations_sql.lookup_receipt(db:, id:))
+  use receipts <- result.map(list.try_map(rows, receipt))
+  list.first(receipts) |> option.from_result
 }
 
 /// Existing receipts win over all mutable validation and UUID age checks.
@@ -689,30 +626,28 @@ pub fn admit_pending_in(
 ) -> Result(Receipt, Refusal) {
   admit_in(db, request, http_status, response, Some(Awaiting), fn(db) {
     use available <- result.try(
-      store.one(
-        db,
-        "SELECT deletion_id IS NULL FROM sessions WHERE id=?",
-        [sqlight.text(request.target)],
-        decode.field(0, decode.int, decode.success),
-        "session not found",
-      )
+      session_rows_sql.availability(db:, session: request.target)
+      |> albedo_sqlite.first(missing: "session not found")
       |> refusal.storage,
     )
     use _ <- result.try(case available {
       1 -> Ok(Nil)
       _ -> Error(refusal.DeletionInProgress)
     })
-    use _ <- result.try(
-      store.run(db, "UPDATE sessions SET input_order=input_order+1 WHERE id=?", [
-        sqlight.text(request.target),
-      ])
+    use rows <- result.try(
+      operations_sql.advance_input_order(db:, session: request.target)
+      |> refusal.storage,
+    )
+    use order <- result.try(
+      list.first(rows)
+      |> result.replace_error("session not found")
       |> refusal.storage,
     )
     use _ <- result.try(
-      store.run(
-        db,
-        "UPDATE operations SET acceptance_order=(SELECT input_order FROM sessions WHERE id=?) WHERE id=?",
-        [sqlight.text(request.target), sqlight.text(request.id)],
+      operations_sql.save_acceptance_order(
+        db:,
+        acceptance_order: Some(order),
+        id: request.id,
       )
       |> refusal.storage,
     )
@@ -755,14 +690,11 @@ fn reject_in(
           |> refusal.storage,
         )
         use _ <- result.try(
-          store.run(
-            db,
-            "UPDATE operations SET rejection_code=?,rejection_detail=? WHERE id=?",
-            [
-              sqlight.text(rejection.code),
-              sqlight.text(rejection.detail),
-              sqlight.text(request.id),
-            ],
+          operations_sql.save_rejection(
+            db:,
+            rejection_code: Some(rejection.code),
+            rejection_detail: Some(rejection.detail),
+            id: request.id,
           )
           |> refusal.storage,
         )
@@ -791,25 +723,22 @@ fn insert(
   now: Int,
   delivery: Option(Delivery),
 ) -> Result(Nil, String) {
-  store.run(
-    db,
-    "INSERT INTO operations(id,fingerprint,kind,target,status,http_status,response,created_at,terminal_at,delivery,client_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-    [
-      sqlight.text(request.id),
-      sqlight.text(request.fingerprint),
-      sqlight.text(kind_name(request.kind)),
-      sqlight.text(request.target),
-      sqlight.text(status_name(status)),
-      sqlight.int(http_status),
-      sqlight.text(response),
-      sqlight.int(now),
-      sqlight.nullable(sqlight.int, case delivery {
-        Some(Awaiting) -> None
-        _ -> Some(now)
-      }),
-      sqlight.nullable(sqlight.text, option.map(delivery, delivery_name)),
-      sqlight.nullable(sqlight.text, request.client_id),
-    ],
+  operations_sql.insert_operation(
+    db:,
+    id: Some(request.id),
+    fingerprint: request.fingerprint,
+    kind: kind_name(request.kind),
+    target: request.target,
+    status: status_name(status),
+    http_status:,
+    response:,
+    created_at: now,
+    terminal_at: case delivery {
+      Some(Awaiting) -> None
+      _ -> Some(now)
+    },
+    delivery: option.map(delivery, delivery_name),
+    client_id: request.client_id,
   )
 }
 
@@ -824,32 +753,20 @@ pub fn pending_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(Pending), String) {
-  store.rows(
-    db,
-    "SELECT m.id,m.recipient,m.payload,m.created_at,o.acceptance_order,o.kind,o.blocking_reason,o.client_id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND "
-      <> waiting
-      <> " AND m.payload IS NOT NULL AND o.delivery='pending' ORDER BY m.position,m.created_at",
-    [sqlight.text(session)],
-    {
-      use id <- decode.field(0, decode.string)
-      use session <- decode.field(1, decode.string)
-      use payload <- decode.field(2, decode.bit_array)
-      use accepted_at <- decode.field(3, decode.int)
-      use order <- decode.field(4, decode.int)
-      use kind <- decode.field(5, kind_decoder())
-      use blocking <- decode.field(6, decode.optional(decode.string))
-      use client_id <- decode.field(7, decode.optional(decode.string))
-      decode.success(Pending(
-        id,
-        session,
-        payload,
-        accepted_at,
-        order,
-        kind,
-        blocking,
-        client_id,
-      ))
-    },
+  operations_sql.pending(db:, session:)
+  |> result.map(
+    list.map(_, fn(row) {
+      Pending(
+        row.id,
+        row.session,
+        row.payload,
+        row.accepted_at,
+        row.acceptance_order,
+        parse_kind(row.kind),
+        row.blocking_reason,
+        row.client_id,
+      )
+    }),
   )
 }
 
@@ -860,11 +777,7 @@ pub fn block(
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     list.try_each(ids, fn(id) {
-      store.run(
-        db,
-        "UPDATE operations SET blocking_reason=? WHERE id=? AND delivery='pending'",
-        [sqlight.text(reason), sqlight.text(id)],
-      )
+      operations_sql.block_operation(db:, blocking_reason: Some(reason), id:)
     })
   })
 }
@@ -877,12 +790,7 @@ pub fn shake_display(
   dropped: List(ImageMetadata),
   markers: String,
 ) -> Result(Nil, String) {
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT payload FROM submission_events WHERE session=? AND seq=?",
-    [sqlight.text(session), sqlight.int(seq)],
-    decode.field(0, decode.bit_array, decode.success),
-  ))
+  use rows <- result.try(operations_sql.submission_payloads(db:, session:, seq:))
   list.try_each(rows, fn(payload) {
     let display = decode_display(payload)
     let images =
@@ -891,16 +799,13 @@ pub fn shake_display(
           list.split_while(images, fn(image) { image != gone })
         list.append(before, list.drop(after, 1))
       })
-    store.run(
-      db,
-      "UPDATE submission_events SET payload=? WHERE session=? AND seq=?",
-      [
-        sqlight.blob(encode_display(
-          Display(..display, text: display.text <> markers, images:),
-        )),
-        sqlight.text(session),
-        sqlight.int(seq),
-      ],
+    operations_sql.rewrite_submission(
+      db:,
+      payload: encode_display(
+        Display(..display, text: display.text <> markers, images:),
+      ),
+      session:,
+      seq:,
     )
   })
 }
@@ -918,15 +823,12 @@ pub fn committed(
     let Commit(id, offset, display) = submission
     case display.operation_id, offset {
       None, Some(offset) ->
-        store.run(
-          db,
-          "INSERT INTO submission_events(session,seq,operation_id,payload) VALUES(?,?,?,?)",
-          [
-            sqlight.text(session),
-            sqlight.int(first_seq + offset),
-            sqlight.text(id),
-            sqlight.blob(encode_display(display)),
-          ],
+        operations_sql.insert_submission(
+          db:,
+          session:,
+          seq: first_seq + offset,
+          operation_id: id,
+          payload: encode_display(display),
         )
       _, _ ->
         commit_operation(
@@ -953,52 +855,35 @@ fn commit_operation(
   last_seq: Int,
   turn_id: Option(String),
 ) -> Result(Nil, String) {
-  use accepted_at <- result.try(store.one(
-    db,
-    "SELECT created_at FROM mail WHERE id=? AND recipient=?",
-    [sqlight.text(id), sqlight.text(session)],
-    decode.field(0, decode.int, decode.success),
-    "pending operation missing",
-  ))
+  use accepted_at <- result.try(
+    operations_sql.mail_accepted_at(db:, id:, recipient: session)
+    |> albedo_sqlite.first(missing: "pending operation missing"),
+  )
   let seq = case offset {
     Some(offset) -> first_seq + offset
     None -> last_seq
   }
   use _ <- result.try(case offset {
     Some(_) ->
-      store.run(
-        db,
-        "INSERT INTO submission_events(session,seq,operation_id,payload) VALUES(?,?,?,?)",
-        [
-          sqlight.text(session),
-          sqlight.int(seq),
-          sqlight.text(id),
-          sqlight.blob(encode_display(display)),
-        ],
+      operations_sql.insert_submission(
+        db:,
+        session:,
+        seq:,
+        operation_id: id,
+        payload: encode_display(display),
       )
     None ->
-      store.run(
-        db,
-        "INSERT INTO continuation_markers(operation_id,session,seq,payload,timestamp,turn_id) VALUES(?,?,?,?,?,?)",
-        [
-          sqlight.text(id),
-          sqlight.text(session),
-          sqlight.int(seq),
-          sqlight.blob(encode_display(display)),
-          sqlight.int(accepted_at),
-          sqlight.nullable(sqlight.text, turn_id),
-        ],
+      operations_sql.insert_continuation(
+        db:,
+        operation_id: id,
+        session:,
+        seq:,
+        payload: encode_display(display),
+        timestamp: Some(accepted_at),
+        turn_id:,
       )
   })
-  store.run(
-    db,
-    "UPDATE operations SET delivery='committed',terminal_at=NULL,committed_seq=?,turn_id=?,blocking_reason=NULL WHERE id=? AND delivery='pending'",
-    [
-      sqlight.int(seq),
-      sqlight.nullable(sqlight.text, turn_id),
-      sqlight.text(id),
-    ],
-  )
+  operations_sql.commit_operation(db:, committed_seq: Some(seq), turn_id:, id:)
 }
 
 pub fn begin_turn_in(
@@ -1010,29 +895,19 @@ pub fn begin_turn_in(
 ) -> Result(Nil, String) {
   // An existing run may finish or consume steering in its original workspace.
   // A new run must use the applied destination, checked in the input transaction.
-  use allowed <- result.try(store.one(
-    db,
-    "SELECT EXISTS(SELECT 1 FROM input_turns WHERE id=? AND session=? AND state='running') OR (? IS NOT NULL AND NOT EXISTS(SELECT 1 FROM input_turns WHERE id=?) AND EXISTS(SELECT 1 FROM sessions WHERE id=? AND deletion_id IS NULL AND desired_workspace IS NULL AND cwd=?))",
-    [
-      sqlight.text(id),
-      sqlight.text(session),
-      sqlight.nullable(sqlight.text, workspace),
-      sqlight.text(id),
-      sqlight.text(session),
-      sqlight.nullable(sqlight.text, workspace),
-    ],
-    decode.field(0, decode.int, decode.success),
-    "turn admission unavailable",
-  ))
+  let allowed = case workspace {
+    None -> operations_sql.can_resume_turn(db:, id:, session:)
+    Some(workspace) ->
+      operations_sql.can_start_turn(db:, id:, session:, workspace:)
+  }
+  use allowed <- result.try(
+    allowed |> albedo_sqlite.first(missing: "turn admission unavailable"),
+  )
   use _ <- result.try(case allowed {
     1 -> Ok(Nil)
     _ -> Error("workspace change must be applied before starting a turn")
   })
-  store.run(
-    db,
-    "INSERT INTO input_turns(id,session,state,started_at) VALUES(?,?,'running',?) ON CONFLICT(id) DO NOTHING",
-    [sqlight.text(id), sqlight.text(session), sqlight.int(now)],
-  )
+  operations_sql.start_turn(db:, id: Some(id), session:, started_at: now)
 }
 
 pub fn finish_turn_in(
@@ -1045,33 +920,19 @@ pub fn finish_turn_in(
     Running -> Error("invalid terminal turn state")
     _ -> Ok(Nil)
   })
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE input_turns SET state=?,ended_at=? WHERE id=? AND state='running'",
-      [
-        sqlight.text(turn_state_name(state)),
-        sqlight.int(now),
-        sqlight.text(id),
-      ],
-    ),
-  )
-  store.run(
-    db,
-    "UPDATE operations SET terminal_at=(SELECT ended_at FROM input_turns WHERE id=?) WHERE turn_id=? AND delivery='committed' AND terminal_at IS NULL AND EXISTS(SELECT 1 FROM input_turns WHERE id=? AND ended_at IS NOT NULL)",
-    [sqlight.text(id), sqlight.text(id), sqlight.text(id)],
-  )
+  use _ <- result.try(operations_sql.finish_turn(
+    db:,
+    state: turn_state_name(state),
+    ended_at: Some(now),
+    id:,
+  ))
+  operations_sql.finish_turn_operations(db:, turn_id: Some(id))
 }
 
 /// Startup records the lost run's outcome before another run can resume work.
 pub fn abandon_unfinished(db: sqlight.Connection) -> Result(Nil, String) {
   let now = usage.now()
-  use runs <- result.try(store.rows(
-    db,
-    "SELECT id FROM input_turns WHERE state='running'",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use runs <- result.try(operations_sql.running_turns(db:))
   store.transaction(db, fn() {
     list.try_each(runs, finish_turn_in(db, _, Abandoned, now))
   })
@@ -1083,33 +944,16 @@ pub fn turn_inputs(
   turn_id: String,
 ) -> Result(List(#(String, Kind)), String) {
   store.query(ledger, fn(db) {
-    store.rows(
-      db,
-      "SELECT id, kind FROM operations WHERE turn_id=? ORDER BY acceptance_order",
-      [sqlight.text(turn_id)],
-      {
-        use id <- decode.field(0, decode.string)
-        use kind <- decode.field(1, kind_decoder())
-        decode.success(#(id, kind))
-      },
-    )
+    operations_sql.turn_operations(db:, turn_id:)
+    |> result.map(list.map(_, fn(row) { #(row.id, parse_kind(row.kind)) }))
   })
 }
-
-/// An inbox row still waiting for its session (`mail.waiting`).
-const waiting = "m.delivered_at IS NULL AND m.dropped_at IS NULL"
 
 /// At startup, before anything consumes input: an editor prompt that never
 /// started is cancelled rather than run with nobody watching. This is the one
 /// exception to waiting inputs surviving a restart.
 pub fn cancel_acp_pending_in(db: sqlight.Connection) -> Result(Nil, String) {
-  use ids <- result.try(store.rows(
-    db,
-    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE o.kind='acp_prompt' AND "
-      <> waiting,
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use ids <- result.try(operations_sql.cancel_acp(db:))
   cancel_rows_in(db, ids)
 }
 
@@ -1149,13 +993,10 @@ pub fn cancel_through(
 ) -> Result(List(String), String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use ids <- result.try(store.rows(
-        db,
-        "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND "
-          <> waiting
-          <> " AND o.delivery='pending' AND o.acceptance_order<=? ORDER BY o.acceptance_order",
-        [sqlight.text(session), sqlight.int(through_order)],
-        decode.field(0, decode.string, decode.success),
+      use ids <- result.try(operations_sql.cancel_through(
+        db:,
+        session:,
+        through_order:,
       ))
       cancel_rows_in(db, ids) |> result.replace(ids)
     })
@@ -1168,12 +1009,7 @@ pub fn finish_deleted_session_in(
   session: String,
 ) -> Result(Nil, String) {
   use _ <- result.try(interrupt_compactions_in(db, session))
-  use runs <- result.try(store.rows(
-    db,
-    "SELECT id FROM input_turns WHERE session=? AND state='running'",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use runs <- result.try(operations_sql.session_turns(db:, session:))
   list.try_each(runs, finish_turn_in(db, _, Interrupted, usage.now()))
 }
 
@@ -1182,13 +1018,7 @@ pub fn cancel_deletion_in(
   db: sqlight.Connection,
   claim: String,
 ) -> Result(Nil, String) {
-  use ids <- result.try(store.rows(
-    db,
-    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id JOIN sessions s ON s.id=m.recipient WHERE s.deletion_id=? AND o.delivery='pending' AND "
-      <> waiting,
-    [sqlight.text(claim)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use ids <- result.try(operations_sql.cancel_deletion(db:, claim:))
   cancel_rows_in(db, ids)
 }
 
@@ -1207,13 +1037,7 @@ fn identified_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(String), String) {
-  store.rows(
-    db,
-    "SELECT m.id FROM mail m JOIN operations o ON o.id=m.id WHERE m.recipient=? AND o.delivery='pending' AND "
-      <> waiting,
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
+  operations_sql.pending_ids(db:, session:)
 }
 
 /// A cancelled input leaves the inbox the way `mail.drop_in` drops a row.
@@ -1223,18 +1047,12 @@ fn cancel_rows_in(
 ) -> Result(Nil, String) {
   let now = usage.now()
   list.try_each(ids, fn(id) {
-    use _ <- result.try(
-      store.run(
-        db,
-        "UPDATE operations SET delivery='cancelled',terminal_at=?,blocking_reason=NULL WHERE id=? AND delivery='pending'",
-        [sqlight.int(now), sqlight.text(id)],
-      ),
-    )
-    store.run(
-      db,
-      "UPDATE mail SET dropped_at=?,payload=NULL WHERE id=? AND delivered_at IS NULL AND dropped_at IS NULL",
-      [sqlight.int(now), sqlight.text(id)],
-    )
+    use _ <- result.try(operations_sql.cancel_operation(
+      db:,
+      terminal_at: Some(now),
+      id:,
+    ))
+    operations_sql.drop_cancelled_mail(db:, dropped_at: Some(now), id:)
   })
 }
 
@@ -1247,18 +1065,11 @@ pub fn prune(ledger: store.Store) -> Result(Nil, String) {
 /// retention without waiting a week.
 pub fn prune_at(ledger: store.Store, now: Int) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
-    use _ <- result.try(
-      store.run(
-        db,
-        "DELETE FROM operations WHERE id IN (SELECT id FROM operations WHERE terminal_at IS NOT NULL AND terminal_at<? ORDER BY terminal_at LIMIT 128)",
-        [sqlight.int(now - retention_ms)],
-      ),
-    )
-    store.run(
-      db,
-      "DELETE FROM input_turns WHERE id IN (SELECT t.id FROM input_turns t WHERE t.ended_at<? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=t.session) AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.turn_id=t.id) LIMIT 128)",
-      [sqlight.int(now - retention_ms)],
-    )
+    use _ <- result.try(operations_sql.prune_operations(
+      db:,
+      before: now - retention_ms,
+    ))
+    operations_sql.prune_turns(db:, before: now - retention_ms)
   })
 }
 
@@ -1288,12 +1099,7 @@ pub fn admit_compaction_in(
       None -> {
         use _ <- result.try(available(db))
         use active <- result.try(
-          store.rows(
-            db,
-            "SELECT target FROM operations WHERE kind='compaction' AND terminal_at IS NULL LIMIT 64",
-            [],
-            decode.field(0, decode.string, decode.success),
-          )
+          operations_sql.compacting_sessions(db:)
           |> refusal.storage,
         )
         use _ <- result.try(
@@ -1306,9 +1112,7 @@ pub fn admit_compaction_in(
         )
         use receipt <- result.try(
           admit_in(db, request, 202, response, None, fn(db) {
-            store.run(db, "UPDATE operations SET terminal_at=NULL WHERE id=?", [
-              sqlight.text(request.id),
-            ])
+            operations_sql.reopen_operation(db:, id: request.id)
             |> refusal.storage
           }),
         )
@@ -1323,10 +1127,11 @@ pub fn finish_compaction_in(
   id: String,
   response: String,
 ) -> Result(Nil, String) {
-  store.run(
-    db,
-    "UPDATE operations SET response=?,http_status=200,terminal_at=? WHERE id=? AND kind='compaction' AND terminal_at IS NULL",
-    [sqlight.text(response), sqlight.int(usage.now()), sqlight.text(id)],
+  operations_sql.finish_compaction(
+    db:,
+    response:,
+    terminal_at: Some(usage.now()),
+    id:,
   )
 }
 
@@ -1336,18 +1141,12 @@ pub fn interrupt_compactions_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE sessions SET stage='interrupted' WHERE id=? AND EXISTS(SELECT 1 FROM operations WHERE target=? AND kind='compaction' AND terminal_at IS NULL)",
-      [sqlight.text(session), sqlight.text(session)],
-    ),
-  )
+  use _ <- result.try(operations_sql.interrupt_session(db:, session:))
 
-  store.run(
-    db,
-    "UPDATE operations SET response=json_set(response,'$.state','interrupted'),http_status=200,terminal_at=? WHERE target=? AND kind='compaction' AND terminal_at IS NULL",
-    [sqlight.int(usage.now()), sqlight.text(session)],
+  operations_sql.interrupt_compactions(
+    db:,
+    terminal_at: Some(usage.now()),
+    session:,
   )
 }
 
@@ -1355,21 +1154,11 @@ pub fn active_compaction_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Bool, String) {
-  store.rows(
-    db,
-    "SELECT id FROM operations WHERE target=? AND kind='compaction' AND terminal_at IS NULL LIMIT 1",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
+  operations_sql.active_compaction(db:, session:)
   |> result.map(fn(rows) { !list.is_empty(rows) })
 }
 
 pub fn recover_compactions_in(db: sqlight.Connection) -> Result(Nil, String) {
-  use sessions <- result.try(store.rows(
-    db,
-    "SELECT DISTINCT target FROM operations WHERE kind='compaction' AND terminal_at IS NULL",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use sessions <- result.try(operations_sql.distinct_compacting_sessions(db:))
   list.try_each(sessions, interrupt_compactions_in(db, _))
 }

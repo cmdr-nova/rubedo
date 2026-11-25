@@ -18,6 +18,7 @@
 import albedo/history/conversation
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/transfer/transfers
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
@@ -147,7 +148,7 @@ fn message_id(channel: Int, id: Int) -> String {
 }
 
 fn start() -> #(store.Store, storage.Storage) {
-  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(db)
   let assert Ok(_) = transfers.initialise(db)
   let assert Ok(_) =
@@ -170,7 +171,7 @@ fn start() -> #(store.Store, storage.Storage) {
   let scope = storage.new(db, "discord", ledger.tables)
   let assert Ok(Nil) = ledger.initialise(scope, inbox.extension_inbox())
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       db,
       "INSERT INTO discord_bots(id,session,name,token,owner_id,created_at,user_id) VALUES(?,?,'bot','token',?,0,?)",
       [
@@ -336,7 +337,7 @@ fn post(model: Model, id: String, delivery: Option(String)) -> Model {
 
 fn letters(db: store.Store) -> Dict(String, String) {
   let assert Ok(rows) =
-    store.read(
+    store_fixture.read(
       db,
       "SELECT id,deliver FROM mail WHERE recipient=?",
       [sqlight.text(session)],

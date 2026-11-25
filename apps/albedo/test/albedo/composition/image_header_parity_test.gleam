@@ -7,6 +7,7 @@
 import albedo/kernel as python
 import albedo/kernel/kernel_fixture
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_image
 import albedo_model as types
 import albedo_sdk/store
@@ -102,7 +103,7 @@ pub fn the_kernel_reads_image_headers_the_way_the_daemon_does_test() -> Nil {
   })
   |> should.equal(expected)
 
-  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(store) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let encoded = json.array(fixtures, fn(fixture) { json.string(fixture.1) })
   let assert Ok(read) =

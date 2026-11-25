@@ -4,6 +4,7 @@
 //// once and keeps the result in `transcript.row_kind`. Nothing else decides
 //// by the frames; a reader asks the row.
 
+import albedo/generated/sql/storage/migrations/transcript_kinds_sql
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/skills/catalog as skills
@@ -16,19 +17,14 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 /// Classifies every user row that has no kind, a page at a time, so an
 /// interrupted run resumes where it stopped.
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.query(ledger, fn(db) {
-      store.exec(
-        db,
-        "CREATE INDEX IF NOT EXISTS transcript_pending_kind ON transcript(seq) WHERE row_class='user' AND row_kind IS NULL",
-      )
-    }),
-  )
+  use _ <- result.try(store.query(
+    ledger,
+    transcript_kinds_sql.index_transcript_kinds,
+  ))
   pages(ledger)
 }
 
@@ -36,24 +32,14 @@ fn pages(ledger: store.Store) -> Result(Nil, String) {
   use count <- result.try(
     store.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use rows <- result.try(
-          store.rows(
-            db,
-            "SELECT seq,payload FROM transcript WHERE row_class='user' AND row_kind IS NULL ORDER BY seq LIMIT 128",
-            [],
-            {
-              use seq <- decode.field(0, decode.int)
-              use payload <- decode.field(1, decode.bit_array)
-              decode.success(#(seq, payload))
-            },
-          ),
-        )
+        use rows <- result.try(transcript_kinds_sql.unclassified_users(db:))
         use _ <- result.try(
           list.try_each(rows, fn(row) {
-            store.run(db, "UPDATE transcript SET row_kind=? WHERE seq=?", [
-              sqlight.text(transcript.kind_json(kind_of(row.1))),
-              sqlight.int(row.0),
-            ])
+            transcript_kinds_sql.set_kind(
+              db:,
+              row_kind: Some(transcript.kind_json(kind_of(row.payload))),
+              seq: row.seq,
+            )
           }),
         )
         Ok(list.length(rows))

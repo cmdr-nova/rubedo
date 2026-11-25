@@ -15,6 +15,7 @@ import albedo/history/conversation
 import albedo/observation/events
 import albedo/session/session_run
 import albedo/session/turn
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_property
 import albedo_sdk/extension
@@ -76,7 +77,7 @@ fn messages() -> session_run.Messages(Owner) {
 }
 
 fn ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   ledger
 }
 

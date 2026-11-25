@@ -34,7 +34,6 @@
 import albedo_sdk/capability.{type Capability}
 import albedo_sdk/core_tables
 import albedo_sdk/store
-import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -262,39 +261,14 @@ pub fn query(storage: Storage, run: fn(sqlight.Connection) -> a) -> a {
   store.query(storage.store, run)
 }
 
-/// `store.query_then`: queue `run` on the writer and deliver its result
-/// after it commits.
-pub fn query_then(
-  storage: Storage,
-  run: fn(sqlight.Connection) -> a,
-  delivered: fn(a) -> Nil,
-) -> Nil {
-  store.query_then(storage.store, run, delivered)
-}
-
 /// `store.snapshot`: `run` in one read snapshot.
 pub fn snapshot(storage: Storage, run: fn(sqlight.Connection) -> a) -> a {
   store.snapshot(storage.store, run)
 }
 
-/// `store.capture_snapshot`: `run` on the separate capture lane.
-pub fn capture_snapshot(
-  storage: Storage,
-  run: fn(Option(sqlight.Connection)) -> a,
-) -> a {
-  store.capture_snapshot(storage.store, run)
-}
-
-/// `store.write`: one statement for its effect.
-pub fn write(
-  storage: Storage,
-  sql: String,
-  arguments: List(sqlight.Value),
-) -> Result(Nil, String) {
-  store.write(storage.store, sql, arguments)
-}
-
-/// `store.writing`: `run` on the writer, an error once the store closed.
+/// Runs a fallible callback on the writer, or returns `the store stopped`.
+/// Pass a generated query with `db: _`. Use `transaction` in the callback
+/// when several changes must commit together.
 pub fn writing(
   storage: Storage,
   run: fn(sqlight.Connection) -> Result(a, String),
@@ -302,30 +276,14 @@ pub fn writing(
   store.writing(storage.store, run)
 }
 
-/// `store.reading`: `run` on a reader, an error once the store closed.
+/// Runs a fallible callback on a reader, or returns `the store stopped`.
+/// Pass a generated query with `db: _`. Use `snapshot` for related reads
+/// that must see the same committed state.
 pub fn reading(
   storage: Storage,
   run: fn(sqlight.Connection) -> Result(a, String),
 ) -> Result(a, String) {
   store.reading(storage.store, run)
-}
-
-/// `store.read`: rows from a reader.
-pub fn read(
-  storage: Storage,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(List(a), String) {
-  store.read(storage.store, sql, arguments, decoder)
-}
-
-/// `store.initialise`: batch schema work before normal writers start.
-pub fn initialise(
-  storage: Storage,
-  body: fn() -> Result(a, String),
-) -> Result(a, String) {
-  store.initialise(storage.store, body)
 }
 
 /// `store.owner`: the writer's process.
@@ -341,41 +299,6 @@ pub fn stop_before_close(
   store.stop_before_close(storage.store, stop)
 }
 
-/// `store.exec`: statements that return nothing, such as a schema.
-pub fn exec(db: sqlight.Connection, sql: String) -> Result(Nil, String) {
-  store.exec(db, sql)
-}
-
-/// `store.run`: one statement for its effect.
-pub fn run(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-) -> Result(Nil, String) {
-  store.run(db, sql, arguments)
-}
-
-/// `store.rows`: every row the statement returns.
-pub fn rows(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(List(a), String) {
-  store.rows(db, sql, arguments, decoder)
-}
-
-/// `store.one`: the first row, or `missing` when there is none.
-pub fn one(
-  db: sqlight.Connection,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-  missing: String,
-) -> Result(a, String) {
-  store.one(db, sql, arguments, decoder, missing)
-}
-
 /// `store.transaction`: commit `body` on success, roll it back on failure.
 pub fn transaction(
   db: sqlight.Connection,
@@ -387,38 +310,11 @@ pub fn transaction(
 /// `store.transaction_with`: `transaction` for a body that fails with the
 /// caller's own error type. Any error of `body` rolls it back and is
 /// answered as it is; `failed` turns a failure to begin or commit into that
-/// type, as a body turns the `String` errors of `rows`, `one`, and `run`.
+/// type. The callback maps its generated query errors to that type.
 pub fn transaction_with(
   db: sqlight.Connection,
   failed: fn(String) -> e,
   body: fn() -> Result(a, e),
 ) -> Result(a, e) {
   store.transaction_with(db, failed, body)
-}
-
-/// `store.after_commit`: run `callback` once the write `db` belongs to
-/// commits.
-pub fn after_commit(db: sqlight.Connection, callback: fn() -> Nil) -> Nil {
-  store.after_commit(db, callback)
-}
-
-/// `store.forget_session`: delete the rows `tables` keep for `session`. Name
-/// the tables as string literals, so the lint can check that they are
-/// declared.
-pub fn forget_session(
-  db: sqlight.Connection,
-  tables: List(String),
-  session: String,
-) -> Result(Nil, String) {
-  store.forget_session(db, tables, session)
-}
-
-/// `store.add_columns`: add each `#(name, type)` column `table` lacks. Name
-/// the table as a string literal, so the lint can check that it is declared.
-pub fn add_columns(
-  db: sqlight.Connection,
-  table: String,
-  columns: List(#(String, String)),
-) -> Result(Nil, String) {
-  store.add_columns(db, table, columns)
 }

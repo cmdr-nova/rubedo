@@ -1,0 +1,1 @@
+UPDATE sessions SET auto_title_attempted=1 WHERE auto_title_attempted=0 AND (EXISTS(SELECT 1 FROM transcript WHERE session=sessions.id) OR EXISTS(SELECT 1 FROM submission_events WHERE session=sessions.id) OR EXISTS(SELECT 1 FROM pending_inputs WHERE session=sessions.id));

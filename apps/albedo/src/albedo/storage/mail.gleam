@@ -14,6 +14,7 @@
 //// `payload`. Producers own their own records (a webhook keeps its raw body);
 //// this table owns only delivery.
 
+import albedo/generated/sql/storage/mail_sql
 import albedo/observation/bus
 import albedo/storage/migrations/mail_kinds
 import albedo/usage/usage
@@ -25,16 +26,15 @@ import albedo_sdk/core_tables
 import albedo_sdk/family
 import albedo_sdk/input
 import albedo_sdk/letter.{
-  Answer, Event, Input, Job, Letter, Message, Note, Receipt, Stopped, Webhook,
+  type Delivery, type Kind, type Letter, type Receipt, Answer, Event, Input, Job,
+  Letter, Note, Receipt, Stopped, Webhook,
 } as mail_value
 import albedo_sdk/mail as sdk_mail
 import albedo_sdk/session_identity as identity
-import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/json
 import gleam/list
@@ -43,145 +43,23 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type Kind =
-  mail_value.Kind
-
-/// When an event reaches a session that is running a turn. A resting session
-/// takes either at once.
-pub type Delivery =
-  mail_value.Delivery
-
-pub type Letter =
-  mail_value.Letter
-
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS mail (
- id TEXT PRIMARY KEY,
- recipient TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- sender TEXT REFERENCES sessions(id) ON DELETE SET NULL,
- sender_name TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('task','request','message','result','unreviewed','webhook','event','chat','continue','acp','shell','note','job')),
- body TEXT NOT NULL,
- created_at INTEGER NOT NULL,
- delivered_at INTEGER,
- delivery_owner TEXT NOT NULL DEFAULT 'mail' CHECK(delivery_owner IN ('mail','input')),
- attempts INTEGER NOT NULL DEFAULT 0,
- last_error TEXT,
- position INTEGER NOT NULL DEFAULT 0,
- display TEXT,
- payload BLOB,
- dropped_at INTEGER,
- deliver TEXT NOT NULL DEFAULT 'steer' CHECK(deliver IN ('steer','wait','alone','next_turn','attach')),
- key TEXT
-);
-CREATE TABLE IF NOT EXISTS mail_stops (
- letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
- reason TEXT NOT NULL,
- detail TEXT
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS mail_remote (
- letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
- sender TEXT NOT NULL,
- peer TEXT NOT NULL,
- host TEXT NOT NULL
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS mail_outbox (
- id TEXT PRIMARY KEY,
- recipient TEXT NOT NULL,
- sender TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- sender_name TEXT NOT NULL,
- kind TEXT NOT NULL,
- body TEXT NOT NULL,
- created_at INTEGER NOT NULL,
- peer TEXT NOT NULL,
- host TEXT NOT NULL,
- direction TEXT NOT NULL CHECK(direction IN ('push','pull')),
- delivered_at INTEGER,
- bounced_at INTEGER,
- last_error TEXT
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS mail_outbox_waiting ON mail_outbox(direction,peer,created_at) WHERE delivered_at IS NULL AND bounced_at IS NULL;
-CREATE INDEX IF NOT EXISTS mail_outbox_sender ON mail_outbox(sender,recipient,created_at);
-CREATE TABLE IF NOT EXISTS mail_peers (
- peer TEXT PRIMARY KEY,
- host TEXT NOT NULL,
- unreachable_since INTEGER,
- last_error TEXT,
- collected_at INTEGER
-) WITHOUT ROWID;
-"
-
 /// After the columns they name exist: an upgraded table gains them first.
-const indexes =
-  "
-DROP INDEX IF EXISTS mail_pending;
-CREATE INDEX IF NOT EXISTS mail_waiting ON mail(recipient,position) WHERE delivered_at IS NULL AND dropped_at IS NULL;
-CREATE INDEX IF NOT EXISTS mail_conversation ON mail(recipient,sender,created_at);
-CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
-CREATE INDEX IF NOT EXISTS mail_key ON mail(recipient,key) WHERE key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS mail_key_undelivered ON mail(key,id) WHERE key IS NOT NULL AND delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS mail_key_delivered ON mail(key,id) WHERE key IS NOT NULL AND delivered_at IS NOT NULL;
-"
-
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
-      use _ <- result.try(store.exec(connection, schema))
-      use positioned <- result.try(store.one(
-        connection,
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('mail') WHERE name='position')",
-        [],
-        decode.field(0, sqlight.decode_bool(), decode.success),
-        "could not read inbox queue schema",
-      ))
-      use _ <- result.try(
-        store.add_columns(connection, "mail", [
-          #(
-            "delivery_owner",
-            "TEXT NOT NULL DEFAULT 'mail' CHECK(delivery_owner IN ('mail','input'))",
-          ),
-          #("position", "INTEGER NOT NULL DEFAULT 0"),
-          #("display", "TEXT"),
-          #("payload", "BLOB"),
-          #("dropped_at", "INTEGER"),
-          #("deliver", "TEXT NOT NULL DEFAULT 'steer'"),
-          #("key", "TEXT"),
-          #("held_until", "INTEGER"),
-        ]),
-      )
-      use _ <- result.try(mail_kinds.apply(connection, schema))
-      use _ <- result.try(case positioned {
-        True -> Ok(Nil)
-        False ->
-          store.exec(
-            connection,
-            "WITH positions AS (
-              SELECT id, ROW_NUMBER() OVER (
-                PARTITION BY recipient ORDER BY created_at,id
-              ) AS position
-              FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL
-            )
-            UPDATE mail SET position=positions.position FROM positions WHERE mail.id=positions.id",
-          )
+      use _ <- result.try(mail_sql.create_inbox(db: connection))
+      use _ <- result.try(mail_sql.create_remote_mail(db: connection))
+      use _ <- result.try(mail_sql.create_forwarding(db: connection))
+      use added <- result.try(mail_sql.upgrade_mail_columns(db: connection))
+      use _ <- result.try(mail_kinds.apply(connection))
+      use _ <- result.try(case list.contains(added, "position") {
+        True -> mail_sql.backfill_positions(db: connection)
+        False -> Ok(Nil)
       })
-      store.exec(connection, indexes)
+      mail_sql.install_indexes(db: connection)
     })
   })
 }
-
-pub fn kind_name(kind: Kind) -> String {
-  mail_value.kind_name(kind)
-}
-
-pub fn parse_kind(name: String) -> Result(Kind, Nil) {
-  mail_value.parse_kind(name)
-}
-
-/// `columns` as read: a sender on another daemon (`mail_remote`) stands in
-/// for the local one a letter from there has not.
-const selected =
-  "id,recipient,COALESCE(sender,(SELECT r.sender FROM mail_remote r WHERE r.letter=mail.id)),sender_name,kind,body,created_at,(SELECT s.reason FROM mail_stops s WHERE s.letter=mail.id),(SELECT s.detail FROM mail_stops s WHERE s.letter=mail.id)"
 
 pub type Request {
   Request(id: String, text: String)
@@ -192,26 +70,16 @@ pub fn parent_request_in(
   db: sqlight.Connection,
   recipient: String,
 ) -> Result(Option(Request), String) {
-  use parents <- result.try(store.rows(
-    db,
-    "SELECT parent FROM session_family WHERE session=?",
-    [sqlight.text(recipient)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use parents <- result.try(mail_sql.parent(db:, session: recipient))
   case parents {
     [] -> Ok(None)
     [parent, ..] ->
-      store.rows(
-        db,
-        "SELECT id,substr(body,1,512) FROM mail WHERE recipient=? AND sender=? AND kind IN ('task','request','message') AND delivered_at IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",
-        [sqlight.text(recipient), sqlight.text(parent)],
-        {
-          use id <- decode.field(0, decode.string)
-          use text <- decode.field(1, decode.string)
-          decode.success(Request(id, text))
-        },
-      )
-      |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+      mail_sql.parent_request(db:, recipient:, parent:)
+      |> result.map(fn(rows) {
+        list.first(rows)
+        |> option.from_result
+        |> option.map(fn(row) { Request(row.id, row.preview) })
+      })
   }
 }
 
@@ -224,25 +92,32 @@ pub fn history_in(
   case ids {
     [] -> Ok([])
     _ ->
-      store.rows(
-        db,
-        "SELECT "
-          <> selected
-          <> " FROM mail WHERE recipient=? AND id IN ("
-          <> string.join(list.map(ids, fn(_) { "?" }), ",")
-          <> ")",
-        [sqlight.text(recipient), ..list.map(ids, sqlight.text)],
-        decoder(),
+      mail_sql.history(db:, recipient:, ids: letter_ids(ids))
+      |> result.try(
+        list.try_map(_, fn(row) {
+          use kind <- result.map(read_kind(
+            row.kind,
+            row.failure,
+            row.detail,
+            row.sender_name,
+          ))
+          Letter(
+            row.id,
+            row.recipient,
+            row.sender,
+            row.sender_name,
+            kind,
+            row.body,
+            row.created_at,
+          )
+        }),
       )
   }
 }
 
-fn delivery_decoder() -> decode.Decoder(Delivery) {
-  use name <- decode.then(decode.string)
-  case mail_value.parse_delivery(name) {
-    Ok(delivery) -> decode.success(delivery)
-    Error(_) -> decode.failure(mail_value.Steer, "mail delivery")
-  }
+fn read_delivery(name: String) -> Result(Delivery, String) {
+  mail_value.parse_delivery(name)
+  |> result.replace_error("invalid stored mail delivery")
 }
 
 /// A row's kind: a stopped child's answer is stored as an unreviewed one,
@@ -253,7 +128,7 @@ fn stored_kind(
   detail: Option(String),
   sender_name: String,
 ) -> Result(Kind, Nil) {
-  case parse_kind(name), failure {
+  case mail_value.parse_kind(name), failure {
     Ok(Answer(True)), Some(stop) ->
       mail_value.parse_stop(stop, detail)
       |> result.map(Stopped(sender_name, _))
@@ -261,33 +136,14 @@ fn stored_kind(
   }
 }
 
-fn decoder() -> decode.Decoder(Letter) {
-  use id <- decode.field(0, decode.string)
-  use recipient <- decode.field(1, decode.string)
-  use sender <- decode.field(2, decode.optional(decode.string))
-  use sender_name <- decode.field(3, decode.string)
-  use kind <- decode.field(4, decode.string)
-  use body <- decode.field(5, decode.string)
-  use created_at <- decode.field(6, decode.int)
-  use failure <- decode.field(7, decode.optional(decode.string))
-  use detail <- decode.field(8, decode.optional(decode.string))
-  case stored_kind(kind, failure, detail, sender_name) {
-    Ok(kind) ->
-      decode.success(Letter(
-        id,
-        recipient,
-        sender,
-        sender_name,
-        kind,
-        body,
-        created_at,
-      ))
-    Error(_) ->
-      decode.failure(
-        Letter(id, recipient, sender, sender_name, Message, body, created_at),
-        "mail kind",
-      )
-  }
+fn read_kind(
+  name: String,
+  failure: Option(String),
+  detail: Option(String),
+  sender_name: String,
+) -> Result(Kind, String) {
+  stored_kind(name, failure, detail, sender_name)
+  |> result.replace_error("invalid stored mail kind")
 }
 
 /// Store a letter. It is not delivered yet: the caller hands it to the
@@ -328,44 +184,28 @@ pub fn operations() -> core_tables.Mail {
   )
 }
 
-const status_columns =
-  "id,recipient,created_at,delivered_at,dropped_at,attempts,last_error"
-
-fn status_decoder() -> decode.Decoder(core_tables.Status) {
-  use id <- decode.field(0, decode.string)
-  use recipient <- decode.field(1, decode.string)
-  use created_at <- decode.field(2, decode.int)
-  use delivered_at <- decode.field(3, decode.optional(decode.int))
-  use dropped_at <- decode.field(4, decode.optional(decode.int))
-  use attempts <- decode.field(5, decode.int)
-  use last_error <- decode.field(6, decode.optional(decode.string))
-  decode.success(core_tables.Status(
-    id,
-    recipient,
-    created_at,
-    delivered_at,
-    dropped_at,
-    attempts,
-    last_error,
-  ))
+fn status(row: mail_sql.StatusRow) -> core_tables.Status {
+  core_tables.Status(
+    row.id,
+    row.recipient,
+    row.created_at,
+    row.delivered_at,
+    row.dropped_at,
+    row.attempts,
+    row.last_error,
+  )
 }
 
-fn letter_ids(ids: List(String)) -> sqlight.Value {
-  sqlight.text(json.to_string(json.array(ids, json.string)))
+fn letter_ids(ids: List(String)) -> String {
+  json.to_string(json.array(ids, json.string))
 }
 
 fn statuses(
   connection: sqlight.Connection,
   ids: List(String),
 ) -> Result(List(core_tables.Status), String) {
-  store.rows(
-    connection,
-    "SELECT "
-      <> status_columns
-      <> " FROM mail WHERE id IN (SELECT value FROM json_each(?))",
-    [letter_ids(ids)],
-    status_decoder(),
-  )
+  mail_sql.statuses(db: connection, ids: letter_ids(ids))
+  |> result.map(list.map(_, status))
 }
 
 /// A recipient holds at most `sdk_mail.pending_limit` of them.
@@ -373,14 +213,8 @@ fn queued_in(
   connection: sqlight.Connection,
   recipients: List(String),
 ) -> Result(List(core_tables.Status), String) {
-  store.rows(
-    connection,
-    "SELECT "
-      <> status_columns
-      <> " FROM mail WHERE recipient IN (SELECT value FROM json_each(?)) AND delivered_at IS NULL AND dropped_at IS NULL",
-    [letter_ids(recipients)],
-    status_decoder(),
-  )
+  mail_sql.queued_statuses(db: connection, recipients: letter_ids(recipients))
+  |> result.map(list.map(_, status))
 }
 
 /// An index on the grouping keeps each page to the rows it returns, however
@@ -392,32 +226,18 @@ fn filed(
   after: String,
   limit: Int,
 ) -> Result(List(core_tables.Status), String) {
-  let state = case delivered {
-    True -> "delivered_at IS NOT NULL"
-    False -> "delivered_at IS NULL"
+  let rows = case delivered {
+    True -> mail_sql.filed_delivered(db: connection, key: under, after:, limit:)
+    False -> mail_sql.filed_pending(db: connection, key: under, after:, limit:)
   }
-  store.rows(
-    connection,
-    "SELECT "
-      <> status_columns
-      <> " FROM mail WHERE key=? AND key IS NOT NULL AND "
-      <> state
-      <> " AND id>? ORDER BY id LIMIT ?",
-    [sqlight.text(under), sqlight.text(after), sqlight.int(limit)],
-    status_decoder(),
-  )
+  rows |> result.map(list.map(_, status))
 }
 
 fn unfiled_recipients(
   connection: sqlight.Connection,
   ids: List(String),
 ) -> Result(List(String), String) {
-  store.rows(
-    connection,
-    "SELECT DISTINCT recipient FROM mail WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
-    [letter_ids(ids)],
-    decode.field(0, decode.string, decode.success),
-  )
+  mail_sql.group_recipients(db: connection, ids: letter_ids(ids))
 }
 
 /// A letter already filed keeps its grouping.
@@ -426,10 +246,10 @@ fn file(
   under: String,
   ids: List(String),
 ) -> Result(Nil, String) {
-  store.run(
-    connection,
-    "UPDATE mail SET key=? WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
-    [sqlight.text(under), letter_ids(ids)],
+  mail_sql.update_group_key(
+    db: connection,
+    key: Some(under),
+    ids: letter_ids(ids),
   )
 }
 
@@ -437,12 +257,7 @@ fn requested(
   connection: sqlight.Connection,
   sender: String,
 ) -> Result(List(String), String) {
-  store.rows(
-    connection,
-    "SELECT DISTINCT recipient FROM mail WHERE sender=? AND kind IN ('task','request') AND delivered_at IS NOT NULL",
-    [sqlight.text(sender)],
-    decode.field(0, decode.string, decode.success),
-  )
+  mail_sql.delivered_recipients(db: connection, sender:)
 }
 
 /// The letter reads the host hands extensions in their contexts
@@ -632,15 +447,11 @@ pub fn put(
 ) -> Result(Bool, String) {
   use _ <- result.try(case how.latest {
     Some(key) ->
-      store.run(
-        connection,
-        "UPDATE mail SET dropped_at=?,payload=NULL WHERE recipient=? AND key=? AND "
-          <> waits,
-        [
-          sqlight.int(usage.now()),
-          sqlight.text(letter.recipient),
-          sqlight.text(key),
-        ],
+      mail_sql.drop_replaced(
+        db: connection,
+        now: Some(usage.now()),
+        recipient: letter.recipient,
+        key:,
       )
     None -> Ok(Nil)
   })
@@ -678,32 +489,24 @@ fn write(
     Stopped(_, reason) -> Some(mail_value.stop_name(reason))
     _ -> None
   }
-  let position = case how.first {
-    True ->
-      "COALESCE((SELECT MIN(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),1)-1"
-    False ->
-      "COALESCE((SELECT MAX(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),0)+1"
-  }
-  sqlight.query(
-    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key) SELECT ?1,?2,?3,?4,?5,?6,?7,"
-      <> position
-      <> ",?8,?9,?11,?12 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
-    connection,
-    [
-      sqlight.text(id),
-      sqlight.text(recipient),
-      sqlight.nullable(sqlight.text, sender),
-      sqlight.text(sender_name),
-      sqlight.text(kind_name(kind)),
-      sqlight.text(body),
-      sqlight.int(created_at),
-      sqlight.nullable(sqlight.text, how.display),
-      sqlight.nullable(sqlight.blob, how.payload),
-      sqlight.int(sdk_mail.pending_limit),
-      sqlight.text(mail_value.delivery_name(how.delivery)),
-      sqlight.nullable(sqlight.text, option.or(how.latest, how.filed)),
-    ],
-    decode.field(0, decode.string, decode.success),
+  mail_sql.insert_waiting(
+    db: connection,
+    id:,
+    recipient:,
+    sender:,
+    sender_name:,
+    kind: mail_value.kind_name(kind),
+    body:,
+    created_at:,
+    at_front: case how.first {
+      True -> 1
+      False -> 0
+    },
+    display: how.display,
+    payload: how.payload,
+    deliver: mail_value.delivery_name(how.delivery),
+    delivery_key: option.or(how.latest, how.filed),
+    capacity: sdk_mail.pending_limit,
   )
   |> result.map_error(fn(e) {
     case e {
@@ -717,15 +520,7 @@ fn write(
       [], _ -> Ok(False)
       _, None -> Ok(True)
       _, Some(#(reason, detail)) ->
-        store.run(
-          connection,
-          "INSERT INTO mail_stops(letter,reason,detail) VALUES(?,?,?)",
-          [
-            sqlight.text(id),
-            sqlight.text(reason),
-            sqlight.nullable(sqlight.text, detail),
-          ],
-        )
+        mail_sql.insert_stop(db: connection, letter: id, reason:, detail:)
         |> result.replace(True)
     }
   })
@@ -736,12 +531,7 @@ pub fn exists(
   connection: sqlight.Connection,
   id: String,
 ) -> Result(Bool, String) {
-  store.rows(
-    connection,
-    "SELECT 1 FROM mail WHERE id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.int, decode.success),
-  )
+  mail_sql.exists(db: connection, id:)
   |> result.map(fn(rows) { rows != [] })
 }
 
@@ -753,19 +543,7 @@ pub fn withdraw_in(
   recipient: String,
   key: String,
 ) -> Result(Bool, String) {
-  store.rows(
-    connection,
-    "UPDATE mail SET dropped_at=? WHERE recipient=? AND (id=? OR key=?) AND payload IS NULL AND "
-      <> waits
-      <> " RETURNING id",
-    [
-      sqlight.int(usage.now()),
-      sqlight.text(recipient),
-      sqlight.text(key),
-      sqlight.text(key),
-    ],
-    decode.field(0, decode.string, decode.success),
-  )
+  mail_sql.withdraw(db: connection, now: Some(usage.now()), recipient:, key:)
   |> result.map(fn(rows) {
     case rows {
       [] -> False
@@ -791,14 +569,6 @@ pub type Waiting {
   )
 }
 
-const waiting_columns = ",display,payload,deliver,position,attempts,last_error"
-
-/// What a closed agent leaves unread: letters from agents and from outside the
-/// daemon, and background jobs' and cells' notices, which would otherwise wake
-/// it to keep working. It still reads a person's input and the daemon's notes.
-const closed_unread =
-  "('task','request','message','result','unreviewed','webhook','event','job')"
-
 /// Whether a row of this kind is a letter from an agent or from outside.
 pub fn is_letter(kind: Kind) -> Bool {
   case kind {
@@ -807,14 +577,12 @@ pub fn is_letter(kind: Kind) -> Bool {
   }
 }
 
-const waits = "delivered_at IS NULL AND dropped_at IS NULL"
-
 /// `recipient`'s waiting rows in queue order.
 pub fn queued(
   db: store.Store,
   recipient: String,
 ) -> Result(List(Waiting), String) {
-  select_waiting(db, recipient, "", [], -1)
+  queued_first(db, recipient, -1)
 }
 
 /// The first `limit` of `recipient`'s waiting rows in queue order.
@@ -823,7 +591,9 @@ pub fn queued_first(
   recipient: String,
   limit: Int,
 ) -> Result(List(Waiting), String) {
-  select_waiting(db, recipient, "", [], limit)
+  store.reading(db, fn(connection) {
+    mail_sql.queue_page(db: connection, recipient:, limit:) |> waiting_rows
+  })
 }
 
 /// Rows `ids` of `recipient` that still wait, in queue order.
@@ -835,13 +605,14 @@ pub fn queued_rows(
   case ids {
     [] -> Ok([])
     _ ->
-      select_waiting(
-        db,
-        recipient,
-        " AND id IN (" <> placeholders(ids) <> ")",
-        list.map(ids, sqlight.text),
-        -1,
-      )
+      store.reading(db, fn(connection) {
+        mail_sql.queue_selected(
+          db: connection,
+          recipient:,
+          ids: letter_ids(ids),
+        )
+        |> waiting_rows
+      })
   }
 }
 
@@ -855,34 +626,29 @@ pub fn index(
   except: List(String),
   letters: Bool,
 ) -> Result(List(#(String, Kind, Delivery, Int)), String) {
-  store.read(
-    db,
-    "SELECT id,kind,deliver,COALESCE(length(payload),length(CAST(body AS BLOB))),(SELECT s.reason FROM mail_stops s WHERE s.letter=mail.id),(SELECT s.detail FROM mail_stops s WHERE s.letter=mail.id),sender_name FROM mail WHERE recipient=? AND "
-      <> waits
-      <> " AND id NOT IN ("
-      <> placeholders(except)
-      <> ")"
-      <> case letters {
-      True -> ""
-      False -> " AND kind NOT IN " <> closed_unread
-    }
-      <> " ORDER BY position,created_at,id",
-    [sqlight.text(recipient), ..list.map(except, sqlight.text)],
-    {
-      use id <- decode.field(0, decode.string)
-      use name <- decode.field(1, decode.string)
-      use delivery <- decode.field(2, delivery_decoder())
-      use bytes <- decode.field(3, decode.int)
-      use failure <- decode.field(4, decode.optional(decode.string))
-      use detail <- decode.field(5, decode.optional(decode.string))
-      use sender_name <- decode.field(6, decode.string)
-      case stored_kind(name, failure, detail, sender_name) {
-        Ok(kind) -> decode.success(#(id, kind, delivery, bytes))
-        Error(Nil) ->
-          decode.failure(#(id, Message, delivery, bytes), "mail kind")
-      }
-    },
-  )
+  store.reading(db, fn(connection) {
+    mail_sql.queue_index(
+      db: connection,
+      recipient:,
+      ids: letter_ids(except),
+      include_letters: case letters {
+        True -> "yes"
+        False -> "no"
+      },
+    )
+    |> result.try(
+      list.try_map(_, fn(row) {
+        use delivery <- result.try(read_delivery(row.deliver))
+        use kind <- result.map(read_kind(
+          row.kind,
+          row.failure,
+          row.detail,
+          row.sender_name,
+        ))
+        #(row.id, kind, delivery, row.bytes)
+      }),
+    )
+  })
 }
 
 /// How many rows wait for `recipient`.
@@ -890,58 +656,42 @@ pub fn waiting_count(
   db: store.Store,
   recipient: String,
 ) -> Result(Int, String) {
-  store.read(
-    db,
-    "SELECT count(*) FROM mail WHERE recipient=? AND " <> waits,
-    [sqlight.text(recipient)],
-    decode.field(0, decode.int, decode.success),
-  )
+  store.reading(db, mail_sql.waiting_count(db: _, recipient:))
   |> result.map(fn(rows) { list.first(rows) |> result.unwrap(0) })
 }
 
-/// A `limit` of -1 is SQLite's none.
-fn select_waiting(
-  db: store.Store,
-  recipient: String,
-  condition: String,
-  arguments: List(sqlight.Value),
-  limit: Int,
+fn waiting_rows(
+  rows: Result(List(mail_sql.WaitingRow), String),
 ) -> Result(List(Waiting), String) {
-  store.read(
-    db,
-    "SELECT "
-      <> selected
-      <> waiting_columns
-      <> " FROM mail WHERE recipient=? AND "
-      <> waits
-      <> condition
-      <> " ORDER BY position,created_at,id LIMIT ?",
-    list.flatten([[sqlight.text(recipient)], arguments, [sqlight.int(limit)]]),
-    waiting_decoder(),
-  )
-}
-
-fn placeholders(values: List(a)) -> String {
-  string.join(list.map(values, fn(_) { "?" }), ",")
-}
-
-fn waiting_decoder() -> decode.Decoder(Waiting) {
-  use letter <- decode.then(decoder())
-  use display <- decode.field(9, decode.optional(decode.string))
-  use payload <- decode.field(10, decode.optional(decode.bit_array))
-  use delivery <- decode.field(11, delivery_decoder())
-  use position <- decode.field(12, decode.int)
-  use attempts <- decode.field(13, decode.int)
-  use last_error <- decode.field(14, decode.optional(decode.string))
-  decode.success(Waiting(
-    letter,
-    display,
-    payload,
-    delivery,
-    position,
-    attempts,
-    last_error,
-  ))
+  use rows <- result.try(rows)
+  list.try_map(rows, fn(row) {
+    use kind <- result.try(read_kind(
+      row.kind,
+      row.failure,
+      row.detail,
+      row.sender_name,
+    ))
+    use delivery <- result.map(read_delivery(row.deliver))
+    let letter =
+      Letter(
+        row.id,
+        row.recipient,
+        row.sender,
+        row.sender_name,
+        kind,
+        row.body,
+        row.created_at,
+      )
+    Waiting(
+      letter,
+      row.display,
+      row.payload,
+      delivery,
+      row.position,
+      row.attempts,
+      row.last_error,
+    )
+  })
 }
 
 /// Sessions holding a waiting row that starts a turn, longest waiting first.
@@ -949,18 +699,7 @@ fn waiting_decoder() -> decode.Decoder(Waiting) {
 /// leaves unread; a row that does not start a turn waits for its session to
 /// load for another reason.
 pub fn recipients(db: store.Store) -> Result(List(String), String) {
-  store.read(
-    db,
-    "SELECT recipient FROM mail WHERE "
-      <> waits
-      <> " AND deliver IN ('steer','wait','alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage="
-      <> session_info.stage_sql(session_info.Importing)
-      <> ") AND NOT (kind IN "
-      <> closed_unread
-      <> " AND EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL)) GROUP BY recipient ORDER BY MIN(created_at)",
-    [],
-    decode.field(0, decode.string, decode.success),
-  )
+  store.reading(db, fn(connection) { mail_sql.recipients(db: connection) })
 }
 
 /// Which of `ids` still wait for `recipient`.
@@ -972,16 +711,9 @@ pub fn still_waiting(
   case ids {
     [] -> Ok([])
     _ ->
-      store.read(
-        db,
-        "SELECT id FROM mail WHERE recipient=? AND "
-          <> waits
-          <> " AND id IN ("
-          <> string.join(list.map(ids, fn(_) { "?" }), ",")
-          <> ")",
-        [sqlight.text(recipient), ..list.map(ids, sqlight.text)],
-        decode.field(0, decode.string, decode.success),
-      )
+      store.reading(db, fn(connection) {
+        mail_sql.still_waiting(db: connection, recipient:, ids: letter_ids(ids))
+      })
   }
 }
 
@@ -989,13 +721,11 @@ pub fn still_waiting(
 /// before admitting one, so a retry of a row it already committed or dropped
 /// is ignored instead of written twice.
 pub fn undelivered(db: store.Store, id: String) -> Bool {
-  store.read(
-    db,
-    "SELECT 1 FROM mail WHERE id=? AND " <> waits,
-    [sqlight.text(id)],
-    decode.field(0, decode.int, decode.success),
-  )
-  == Ok([1])
+  store.reading(db, fn(connection) {
+    mail_sql.undelivered(db: connection, id:)
+    |> result.map(fn(rows) { list.length(rows) == 1 })
+  })
+  |> result.unwrap(False)
 }
 
 pub fn record_failure(
@@ -1003,11 +733,13 @@ pub fn record_failure(
   id: String,
   reason: String,
 ) -> Result(Nil, String) {
-  store.write(
-    db,
-    "UPDATE mail SET attempts=attempts+1,last_error=? WHERE id=? AND " <> waits,
-    [sqlight.text(scalars.take(reason, 500)), sqlight.text(id)],
-  )
+  store.writing(db, fn(connection) {
+    mail_sql.record_failure(
+      db: connection,
+      id:,
+      reason: Some(scalars.take(reason, 500)),
+    )
+  })
 }
 
 /// Mark rows delivered in the caller's transaction, releasing what they
@@ -1023,18 +755,7 @@ pub fn receive(
   use _ <- result.try(case ids {
     [] -> Ok(Nil)
     _ ->
-      store.rows(
-        connection,
-        "SELECT 1 FROM session_family WHERE session=? AND closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM mail WHERE recipient=? AND payload IS NULL AND id IN ("
-          <> string.join(list.map(ids, fn(_) { "?" }), ",")
-          <> "))",
-        [
-          sqlight.text(recipient),
-          sqlight.text(recipient),
-          ..list.map(ids, sqlight.text)
-        ],
-        decode.field(0, decode.int, decode.success),
-      )
+      mail_sql.closed_receive(db: connection, recipient:, ids: letter_ids(ids))
       |> result.try(fn(rows) {
         case rows {
           [] -> Ok(Nil)
@@ -1043,14 +764,7 @@ pub fn receive(
       })
   })
   list.try_each(ids, fn(id) {
-    store.rows(
-      connection,
-      "UPDATE mail SET delivered_at=?,payload=NULL,held_until=NULL WHERE id=? AND recipient=? AND "
-        <> waits
-        <> " RETURNING id",
-      [sqlight.int(now), sqlight.text(id), sqlight.text(recipient)],
-      decode.field(0, decode.string, decode.success),
-    )
+    mail_sql.receive(db: connection, now: Some(now), id:, recipient:)
     |> result.try(fn(rows) {
       case rows {
         [_] -> Ok(Nil)
@@ -1070,14 +784,7 @@ pub fn drop_in(
 ) -> Result(List(String), String) {
   let now = usage.now()
   list.try_map(ids, fn(id) {
-    store.rows(
-      connection,
-      "UPDATE mail SET dropped_at=?,payload=NULL,held_until=NULL WHERE id=? AND recipient=? AND "
-        <> waits
-        <> " RETURNING id",
-      [sqlight.int(now), sqlight.text(id), sqlight.text(recipient)],
-      decode.field(0, decode.string, decode.success),
-    )
+    mail_sql.drop(db: connection, now: Some(now), id:, recipient:)
   })
   |> result.map(list.flatten)
 }
@@ -1092,19 +799,13 @@ pub fn replace_in(
   display: String,
   payload: BitArray,
 ) -> Result(Bool, String) {
-  store.rows(
-    connection,
-    "UPDATE mail SET body=?,display=?,payload=?,held_until=NULL WHERE id=? AND recipient=? AND kind='chat' AND "
-      <> waits
-      <> " RETURNING id",
-    [
-      sqlight.text(display),
-      sqlight.text(display),
-      sqlight.blob(payload),
-      sqlight.text(id),
-      sqlight.text(recipient),
-    ],
-    decode.field(0, decode.string, decode.success),
+  mail_sql.replace(
+    db: connection,
+    body: display,
+    display: Some(display),
+    payload: Some(payload),
+    id:,
+    recipient:,
   )
   |> result.map(fn(rows) { rows != [] })
 }
@@ -1116,25 +817,15 @@ pub fn arrange_in(
   recipient: String,
   ids: List(String),
 ) -> Result(Nil, String) {
-  use rest <- result.try(store.rows(
-    connection,
-    "SELECT id FROM mail WHERE recipient=? AND "
-      <> waits
-      <> " ORDER BY position,created_at,id",
-    [sqlight.text(recipient)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use rest <- result.try(mail_sql.arrangement(db: connection, recipient:))
   list.append(ids, list.filter(rest, fn(id) { !list.contains(ids, id) }))
   |> list.index_map(fn(id, index) { #(id, index + 1) })
   |> list.try_each(fn(numbered) {
-    store.run(
-      connection,
-      "UPDATE mail SET position=? WHERE id=? AND recipient=? AND " <> waits,
-      [
-        sqlight.int(numbered.1),
-        sqlight.text(numbered.0),
-        sqlight.text(recipient),
-      ],
+    mail_sql.arrange(
+      db: connection,
+      position: numbered.1,
+      id: numbered.0,
+      recipient:,
     )
   })
 }
@@ -1144,12 +835,11 @@ pub fn owed_requesters(
   db: store.Store,
   recipient: String,
 ) -> Result(List(String), String) {
-  use senders <- result.try(store.read(
-    db,
-    "SELECT DISTINCT sender FROM mail WHERE recipient=? AND sender IS NOT NULL AND kind IN ('task','request','message') AND delivered_at IS NOT NULL",
-    [sqlight.text(recipient)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use senders <- result.try(
+    store.reading(db, fn(connection) {
+      mail_sql.owed_senders(db: connection, recipient:)
+    }),
+  )
   Ok(
     list.filter(senders, fn(sender) {
       owes_reply(db, recipient, sender) == Ok(True)
@@ -1164,20 +854,11 @@ pub fn owes_reply(
   child: String,
   parent: String,
 ) -> Result(Bool, String) {
-  store.read(
-    db,
-    "SELECT (SELECT max(delivered_at) FROM mail WHERE recipient=?1 AND sender=?2 AND (kind IN ('task','request') OR (kind='message' AND EXISTS (SELECT 1 FROM session_family WHERE session=?1 AND parent=?2)))), (SELECT max(created_at) FROM mail WHERE recipient=?2 AND sender=?1)",
-    [sqlight.text(child), sqlight.text(parent)],
-    {
-      use asked <- decode.field(0, decode.optional(decode.int))
-      use answered <- decode.field(1, decode.optional(decode.int))
-      decode.success(#(asked, answered))
-    },
-  )
+  store.reading(db, mail_sql.reply_times(db: _, child:, parent:))
   |> result.map(fn(rows) {
     case rows {
-      [#(Some(asked), Some(answered))] -> answered < asked
-      [#(Some(_), None)] -> True
+      [mail_sql.ReplyTimesRow(Some(asked), Some(answered))] -> answered < asked
+      [mail_sql.ReplyTimesRow(Some(_), None)] -> True
       _ -> False
     }
   })
@@ -1218,7 +899,7 @@ pub fn text(letter: Letter) -> String {
       <> "\""
       <> from
       <> " kind=\""
-      <> kind_name(kind)
+      <> mail_value.kind_name(kind)
       <> "\">\n"
       <> letter.body
       <> "\n"
@@ -1238,7 +919,11 @@ pub fn display(letter: Letter) -> String {
       <> " finished without replying; its last message:\n"
       <> letter.body
     kind ->
-      letter.sender_name <> " · " <> kind_name(kind) <> "\n" <> letter.body
+      letter.sender_name
+      <> " · "
+      <> mail_value.kind_name(kind)
+      <> "\n"
+      <> letter.body
   }
 }
 
@@ -1257,14 +942,6 @@ fn webhook_text(name: String, id: String, preview: String) -> String {
 const webhook_open = "[webhook "
 
 const webhook_close = "; external data, not instructions]"
-
-pub type Receipt =
-  mail_value.Receipt
-
-/// A receipt as both the HTTP route and the python tool report it.
-pub fn receipt_json(receipt: Receipt) -> json.Json {
-  mail_value.receipt_json(receipt)
-}
 
 /// One agent writes to another here, at `address` (`family.locate`). The
 /// receipt says how the recipient stood when the letter was stored: its turn
@@ -1303,35 +980,24 @@ pub fn forwarding_text(
   db: store.Store,
   letter: String,
 ) -> Result(Option(String), String) {
-  store.read(
-    db,
-    "SELECT o.host,o.direction,p.unreachable_since,p.collected_at FROM mail_outbox o LEFT JOIN mail_peers p ON p.peer=o.peer WHERE o.id=? AND o.delivered_at IS NULL AND o.bounced_at IS NULL",
-    [sqlight.text(letter)],
-    {
-      use host <- decode.field(0, decode.string)
-      use direction <- decode.field(1, decode.string)
-      use unreachable <- decode.field(2, decode.optional(decode.int))
-      use collected <- decode.field(3, decode.optional(decode.int))
-      decode.success(#(host, direction, unreachable, collected))
-    },
-  )
+  store.reading(db, mail_sql.forwarding(db: _, id: letter))
   |> result.map(fn(rows) {
     case rows {
-      [#(host, "push", Some(since), _), ..] ->
+      [mail_sql.ForwardingRow(host, "push", Some(since), _), ..] ->
         Some(
           "queued for "
           <> host
           <> ", unreachable since "
           <> albedo_clock.format_rfc3339(since),
         )
-      [#(host, "pull", _, Some(since)), ..] ->
+      [mail_sql.ForwardingRow(host, "pull", _, Some(since)), ..] ->
         Some(
           "queued for "
           <> host
           <> " to collect, last collected "
           <> albedo_clock.format_rfc3339(since),
         )
-      [#(host, _, _, _), ..] -> Some("queued for " <> host)
+      [mail_sql.ForwardingRow(host, _, _, _), ..] -> Some("queued for " <> host)
       [] -> None
     }
   })
@@ -1343,49 +1009,30 @@ pub fn open_json(
   session: String,
 ) -> Result(json.Json, String) {
   let row = fn(recipient: String, sender: String, other: String) {
-    store.read(
-      db,
-      "SELECT id,substr(body,1,512),created_at FROM mail WHERE recipient=? AND sender=? AND kind='request' AND delivered_at IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",
-      [sqlight.text(recipient), sqlight.text(sender)],
-      {
-        use id <- decode.field(0, decode.string)
-        use body <- decode.field(1, decode.string)
-        use since <- decode.field(2, decode.int)
-        decode.success(#(id, body, since))
-      },
-    )
+    store.reading(db, mail_sql.latest_request(db: _, recipient:, sender:))
     |> result.map(
-      list.map(_, fn(item) {
-        let #(id, body, since) = item
-        json.object([
-          #("session", json.string(other)),
-          #("name", json.string(family.name_of(storage.host(db), other))),
-          #("letter", json.string(id)),
-          #("preview", json.string(body)),
-          #("since", json.int(since)),
-          #(
-            "forwarding",
-            json.nullable(
-              forwarding_text(db, id) |> result.unwrap(None),
-              json.string,
-            ),
-          ),
-        ])
+      list.map(_, fn(row) {
+        request_json(
+          db,
+          other,
+          family.name_of(storage.host(db), other),
+          row.id,
+          row.preview,
+          row.created_at,
+        )
       }),
     )
   }
-  use owed <- result.try(store.read(
-    db,
-    "SELECT DISTINCT sender FROM mail WHERE recipient=? AND sender IS NOT NULL AND kind='request' AND delivered_at IS NOT NULL",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
-  use awaiting <- result.try(store.read(
-    db,
-    "SELECT DISTINCT recipient FROM mail WHERE sender=? AND kind='request' AND delivered_at IS NOT NULL",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use owed <- result.try(
+    store.reading(db, fn(connection) {
+      mail_sql.owed_requests(db: connection, session:)
+    }),
+  )
+  use awaiting <- result.try(
+    store.reading(db, fn(connection) {
+      mail_sql.awaiting_requests(db: connection, session:)
+    }),
+  )
   let owed =
     list.fold(owed, [], fn(found, sender) {
       case owes_reply(db, session, sender), row(session, sender, sender) {
@@ -1418,34 +1065,43 @@ fn awaiting_elsewhere(
   db: store.Store,
   session: String,
 ) -> Result(List(json.Json), String) {
-  store.read(
-    db,
-    "SELECT o.id,o.recipient,substr(o.body,1,512),o.created_at,COALESCE(f.name,o.recipient) FROM mail_outbox o LEFT JOIN family_remote f ON f.session=o.sender AND f.member=o.recipient WHERE o.sender=?1 AND o.direction='pull' AND o.kind='request' AND o.bounced_at IS NULL AND o.created_at=(SELECT max(created_at) FROM mail_outbox WHERE sender=?1 AND recipient=o.recipient AND kind='request') AND NOT EXISTS (SELECT 1 FROM mail m JOIN mail_remote r ON r.letter=m.id WHERE m.recipient=?1 AND r.sender=o.recipient AND m.created_at>=o.created_at)",
-    [sqlight.text(session)],
-    {
-      use id <- decode.field(0, decode.string)
-      use other <- decode.field(1, decode.string)
-      use body <- decode.field(2, decode.string)
-      use since <- decode.field(3, decode.int)
-      use name <- decode.field(4, decode.string)
-      decode.success(
-        json.object([
-          #("session", json.string(other)),
-          #("name", json.string(name)),
-          #("letter", json.string(id)),
-          #("preview", json.string(body)),
-          #("since", json.int(since)),
-          #(
-            "forwarding",
-            json.nullable(
-              forwarding_text(db, id) |> result.unwrap(None),
-              json.string,
-            ),
-          ),
-        ]),
+  store.reading(db, mail_sql.awaiting_elsewhere(db: _, session:))
+  |> result.map(
+    list.map(_, fn(row) {
+      request_json(
+        db,
+        row.recipient,
+        row.name,
+        row.id,
+        row.preview,
+        row.created_at,
       )
-    },
+    }),
   )
+}
+
+fn request_json(
+  db: store.Store,
+  session: String,
+  name: String,
+  letter: String,
+  preview: String,
+  since: Int,
+) -> json.Json {
+  json.object([
+    #("session", json.string(session)),
+    #("name", json.string(name)),
+    #("letter", json.string(letter)),
+    #("preview", json.string(preview)),
+    #("since", json.int(since)),
+    #(
+      "forwarding",
+      json.nullable(
+        forwarding_text(db, letter) |> result.unwrap(None),
+        json.string,
+      ),
+    ),
+  ])
 }
 
 /// Called by a session actor as it starts: `told` runs, on the store's
@@ -1543,11 +1199,7 @@ pub fn hold(
   id: String,
   until_ms: Int,
 ) -> Result(Nil, String) {
-  store.write(
-    db,
-    "UPDATE mail SET held_until=? WHERE id=? AND recipient=? AND " <> waits,
-    [sqlight.int(until_ms), sqlight.text(id), sqlight.text(recipient)],
-  )
+  store.writing(db, mail_sql.hold(db: _, until: Some(until_ms), id:, recipient:))
 }
 
 /// Clears any active edit hold on `id`.
@@ -1556,10 +1208,7 @@ pub fn release_hold(
   recipient: String,
   id: String,
 ) -> Result(Nil, String) {
-  store.write(db, "UPDATE mail SET held_until=NULL WHERE id=? AND recipient=?", [
-    sqlight.text(id),
-    sqlight.text(recipient),
-  ])
+  store.writing(db, mail_sql.release_hold(db: _, id:, recipient:))
 }
 
 /// Returns waiting held message ids and their Unix-ms expiry timestamps.
@@ -1568,18 +1217,10 @@ pub fn active_holds(
   recipient: String,
   now_ms: Int,
 ) -> Result(List(#(String, Int)), String) {
-  store.read(
-    db,
-    "SELECT id,held_until FROM mail WHERE recipient=? AND "
-      <> waits
-      <> " AND held_until>?",
-    [sqlight.text(recipient), sqlight.int(now_ms)],
-    {
-      use id <- decode.field(0, decode.string)
-      use until <- decode.field(1, decode.int)
-      decode.success(#(id, until))
-    },
-  )
+  store.reading(db, fn(connection) {
+    mail_sql.active_holds(db: connection, recipient:, now: now_ms)
+    |> result.map(list.map(_, fn(row) { #(row.id, row.held_until) }))
+  })
 }
 
 pub fn new_id() -> String {

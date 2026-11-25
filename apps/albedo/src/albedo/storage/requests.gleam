@@ -11,7 +11,9 @@
 //// request body. Requests are never stored, only hashed.
 
 import albedo_clock
+import albedo_sqlite
 
+import albedo/generated/sql/storage/requests_sql
 import albedo/observation/stream_trace
 import albedo_bytes/scalars
 import albedo_model as types
@@ -31,9 +33,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
-
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT); CREATE INDEX IF NOT EXISTS provider_requests_session_finished ON provider_requests(session,id,finished_ms);DROP INDEX IF EXISTS provider_requests_session; CREATE INDEX IF NOT EXISTS provider_requests_head ON provider_requests(head_hash,model,id);"
 
 /// What the call was for. A turn is the model loop; a summarizer is the
 /// compaction summary call `loop.summarize` makes; a background call is one
@@ -282,14 +281,7 @@ pub type Call {
 pub fn record(database: store.Store, call: Call) -> Result(Int, String) {
   let Call(session:, reported:, ..) = call
   store.query(database, fn(db) {
-    use _ <- result.try(store.run(db, insert, values(call)))
-    use id <- result.try(store.one(
-      db,
-      "SELECT last_insert_rowid()",
-      [],
-      decode.field(0, decode.int, decode.success),
-      "provider request row id",
-    ))
+    use id <- result.try(insert_request(db, call))
     use _ <- result.try(spend_in(db, session, reported.cost))
     Ok(id)
   })
@@ -308,30 +300,31 @@ fn spend_in(
   case figures {
     None -> Ok(Nil)
     Some(figures) -> {
-      use previous <- result.try(
-        store.one(
-          db,
-          "SELECT usage_spent FROM sessions WHERE id=?",
-          [sqlight.text(session)],
-          decode.field(0, decode.optional(decode.string), decode.success),
-          "session spend",
-        )
-        |> result.map(option.then(_, cost.from_json)),
-      )
+      use previous <- result.try(read_spend(db, session, "session spend"))
       let spent = cost.add_cost(option.unwrap(previous, cost.no_cost), figures)
-      store.run(db, "UPDATE sessions SET usage_spent=? WHERE id=?", [
-        sqlight.text(cost_text(spent)),
-        sqlight.text(session),
-      ])
+      requests_sql.set_session_spend(
+        db:,
+        usage_spent: Some(cost_text(spent)),
+        session:,
+      )
     }
   }
 }
 
-// `seq` starts null and is attached after the call's transcript row commits.
-const insert =
-  "INSERT INTO provider_requests(session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort,cost) VALUES(?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+/// Read the stored total on the caller's connection.
+pub fn read_spend(
+  db: sqlight.Connection,
+  session: String,
+  missing: String,
+) -> Result(Option(types.Cost), String) {
+  use spent <- result.map(
+    requests_sql.session_spend(db:, session:)
+    |> albedo_sqlite.first(missing:),
+  )
+  option.then(spent, cost.from_json)
+}
 
-fn values(call: Call) -> List(sqlight.Value) {
+fn insert_request(db: sqlight.Connection, call: Call) -> Result(Int, String) {
   let Call(
     session,
     kind,
@@ -378,48 +371,50 @@ fn values(call: Call) -> List(sqlight.Value) {
     )
     None -> #(None, None, None, None, None, None, None)
   }
-  [
-    sqlight.text(session),
-    sqlight.text(kind_name(kind)),
-    sqlight.text(profile),
-    sqlight.text(provider),
-    sqlight.nullable(sqlight.text, account),
-    sqlight.text(model),
-    sqlight.int(started_ms),
-    sqlight.int(finished_ms),
-    sqlight.text(case outcome {
+  requests_sql.insert_request(
+    db:,
+    session:,
+    kind: kind_name(kind),
+    profile:,
+    provider:,
+    account:,
+    model:,
+    started_ms:,
+    finished_ms:,
+    outcome: case outcome {
       Completed -> "ok"
       Failed(..) -> "error"
-    }),
-    sqlight.nullable(sqlight.int, status),
-    sqlight.nullable(sqlight.text, error),
-    sqlight.nullable(sqlight.int, input),
-    sqlight.nullable(sqlight.int, cached),
-    sqlight.nullable(sqlight.int, creation),
-    sqlight.nullable(sqlight.int, write_5m),
-    sqlight.nullable(sqlight.int, write_1h),
-    sqlight.nullable(sqlight.int, output),
-    sqlight.nullable(sqlight.int, reasoning),
-    sqlight.text(head_hash),
-    sqlight.int(inputs),
-    sqlight.nullable(sqlight.int, replaced),
-    sqlight.nullable(sqlight.text, projection_hash),
-    sqlight.nullable(sqlight.text, strategy),
-    sqlight.text(json.array(cache_marks, cache_mark_json) |> json.to_string),
-    sqlight.text(run_id),
-    sqlight.text(input_chain),
-    sqlight.nullable(sqlight.int, streamed.first_event_ms),
-    sqlight.int(streamed.events),
-    sqlight.int(streamed.thinking_bytes),
-    sqlight.int(streamed.output_bytes),
-    sqlight.nullable(sqlight.int, reported.first_byte_ms),
-    sqlight.nullable(sqlight.int, reported.total_tokens),
-    sqlight.nullable(sqlight.text, reported.response_id),
-    sqlight.nullable(sqlight.text, reported.model_version),
-    sqlight.nullable(sqlight.text, reported.trace_id),
-    sqlight.nullable(sqlight.text, effort),
-    sqlight.nullable(sqlight.text, option.map(reported.cost, cost_text)),
-  ]
+    },
+    status:,
+    error:,
+    input_tokens: input,
+    cached_input_tokens: cached,
+    cache_creation_tokens: creation,
+    cache_write_5m_tokens: write_5m,
+    cache_write_1h_tokens: write_1h,
+    output_tokens: output,
+    reasoning_tokens: reasoning,
+    head_hash:,
+    inputs:,
+    replaced:,
+    projection_hash:,
+    strategy:,
+    cache_marks: json.array(cache_marks, cache_mark_json) |> json.to_string,
+    run_id: Some(run_id),
+    input_chain: Some(input_chain),
+    first_event_ms: streamed.first_event_ms,
+    streamed_events: Some(streamed.events),
+    streamed_thinking_bytes: Some(streamed.thinking_bytes),
+    streamed_output_bytes: Some(streamed.output_bytes),
+    first_byte_ms: reported.first_byte_ms,
+    total_tokens: reported.total_tokens,
+    response_id: reported.response_id,
+    model_version: reported.model_version,
+    trace_id: reported.trace_id,
+    effort:,
+    cost: option.map(reported.cost, cost_text),
+  )
+  |> albedo_sqlite.first(missing: "provider request row id")
 }
 
 /// Attaches the transcript row a recorded call produced, in the transaction
@@ -430,11 +425,7 @@ pub fn attach_in(
   row: Int,
   seq: Int,
 ) -> Result(Nil, String) {
-  store.run(db, "UPDATE provider_requests SET seq=? WHERE id=? AND session=?", [
-    sqlight.int(seq),
-    sqlight.int(row),
-    sqlight.text(session),
-  ])
+  requests_sql.attach_request(db:, seq: Some(seq), id: row, session:)
 }
 
 /// One stored row, as the read path answers it.
@@ -499,19 +490,10 @@ pub fn page(
   limit: Int,
 ) -> Result(#(List(Row), Int), String) {
   store.snapshot(database, fn(db) {
-    use rows <- result.try(store.rows(
-      db,
-      "SELECT "
-        <> columns
-        <> " FROM provider_requests WHERE session=? AND id>? AND finished_ms>=? ORDER BY id LIMIT ?",
-      [
-        sqlight.text(session),
-        sqlight.int(after),
-        sqlight.int(since_ms),
-        sqlight.int(limit),
-      ],
-      row_decoder(),
-    ))
+    use rows <- result.try(
+      requests_sql.page(db:, session:, after:, since_ms:, limit:)
+      |> request_rows,
+    )
     let next =
       rows
       |> list.last
@@ -531,12 +513,14 @@ fn last_turn_identity(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Option(core_tables.LastTurn), String) {
-  last_turn_in(db, session, "seq,head_hash,inputs", {
-    use seq <- decode.field(0, decode.optional(decode.int))
-    use head_hash <- decode.field(1, decode.string)
-    use inputs <- decode.field(2, decode.int)
-    decode.success(core_tables.LastTurn(seq, head_hash, inputs))
-  })
+  use rows <- result.try(requests_sql.last_turn_identity(db:, session:))
+  Ok(
+    list.first(rows)
+    |> option.from_result
+    |> option.map(fn(row) {
+      core_tables.LastTurn(row.seq, row.head_hash, row.inputs)
+    }),
+  )
 }
 
 fn outputs(
@@ -544,45 +528,9 @@ fn outputs(
   session: String,
   ids: List(Int),
 ) -> Result(List(#(Int, Int)), String) {
-  store.rows(
-    db,
-    "SELECT id,output_tokens FROM provider_requests WHERE session=? AND output_tokens IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
-    [
-      sqlight.text(session),
-      sqlight.text(json.to_string(json.array(ids, json.int))),
-    ],
-    {
-      use id <- decode.field(0, decode.int)
-      use tokens <- decode.field(1, decode.int)
-      decode.success(#(id, tokens))
-    },
-  )
-}
-
-/// The session's latest completed turn call whose response the transcript
-/// holds, read on the caller's connection as `columns` decoded by `row`.
-/// `last_turn` reads its full row through this selection, and
-/// `sdk/request_history` its identity.
-fn last_turn_in(
-  db: sqlight.Connection,
-  session: String,
-  columns: String,
-  row: decode.Decoder(a),
-) -> Result(Option(a), String) {
-  store.rows(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM provider_requests WHERE session=? AND kind='turn' AND outcome='ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
-    [sqlight.text(session)],
-    row,
-  )
-  |> result.map(fn(rows) {
-    case rows {
-      [] -> None
-      [turn, ..] -> Some(turn)
-    }
-  })
+  let ids = json.array(ids, json.int) |> json.to_string
+  use rows <- result.try(requests_sql.outputs(db:, session:, ids:))
+  Ok(list.map(rows, fn(row) { #(row.id, row.output_tokens) }))
 }
 
 /// The session's latest completed turn call whose response the transcript
@@ -593,23 +541,22 @@ pub fn last_turn(
   session: String,
 ) -> Result(Option(#(Row, List(Row))), String) {
   store.snapshot(database, fn(db) {
-    use turn <- result.try(last_turn_in(db, session, columns, row_decoder()))
-    case turn {
-      None -> Ok(None)
-      Some(turn) -> {
-        use pings <- result.map(store.rows(
-          db,
-          "SELECT "
-            <> columns
-            <> " FROM provider_requests WHERE session=? AND kind='background' AND outcome='ok' AND id>? AND head_hash=? AND inputs=? ORDER BY id",
-          [
-            sqlight.text(session),
-            sqlight.int(turn.id),
-            sqlight.text(turn.head_hash),
-            sqlight.int(turn.inputs),
-          ],
-          row_decoder(),
-        ))
+    use turns <- result.try(
+      requests_sql.last_turn(db:, session:) |> request_rows,
+    )
+    case turns {
+      [] -> Ok(None)
+      [turn, ..] -> {
+        use pings <- result.map(
+          requests_sql.pings(
+            db:,
+            session:,
+            after: turn.id,
+            head_hash: turn.head_hash,
+            inputs: turn.inputs,
+          )
+          |> request_rows,
+        )
         Some(#(turn, pings))
       }
     }
@@ -655,15 +602,13 @@ pub fn head_tokens(
   model: String,
   head_hash: String,
 ) -> Option(Int) {
-  store.snapshot(database, fn(db) {
-    store.rows(
-      db,
-      "SELECT COALESCE(cached_input_tokens,0)+cache_write_1h_tokens FROM provider_requests WHERE head_hash=? AND model=? AND profile=? AND cache_write_1h_tokens>0 ORDER BY id DESC LIMIT 1",
-      [sqlight.text(head_hash), sqlight.text(model), sqlight.text(profile)],
-      decode.field(0, decode.int, decode.success),
-    )
-  })
-  |> result.try(fn(rows) { list.first(rows) |> result.replace_error("") })
+  store.snapshot(database, requests_sql.head_tokens(
+    db: _,
+    head_hash:,
+    model:,
+    profile:,
+  ))
+  |> albedo_sqlite.first(missing: "")
   |> option.from_result
 }
 
@@ -698,14 +643,7 @@ pub fn cache_loss(
   whole_for_ms: Option(Int),
 ) -> Option(Loss) {
   store.snapshot(database, fn(db) {
-    store.rows(
-      db,
-      "SELECT "
-        <> columns
-        <> " FROM provider_requests WHERE session=? AND id<=? AND outcome='ok' AND kind IN ('turn','background') ORDER BY id DESC LIMIT 2",
-      [sqlight.text(session), sqlight.int(row_id)],
-      row_decoder(),
-    )
+    requests_sql.cache_loss(db:, session:, id: row_id) |> request_rows
   })
   |> result.unwrap([])
   |> fn(rows) {
@@ -782,101 +720,64 @@ fn chain_marks(chain: String) -> List(#(Int, String)) {
   })
 }
 
-// Named, in decoder order, so a column added later cannot shift a read.
-const columns =
-  "id,session,seq,kind,profile,provider,account,model,started_ms,finished_ms,outcome,status,error,input_tokens,cached_input_tokens,cache_creation_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,head_hash,inputs,replaced,projection_hash,strategy,cache_marks,run_id,input_chain,first_event_ms,streamed_events,streamed_thinking_bytes,streamed_output_bytes,first_byte_ms,total_tokens,response_id,model_version,trace_id,effort,cost"
+fn request_rows(
+  rows: Result(List(requests_sql.RequestRow), String),
+) -> Result(List(Row), String) {
+  use rows <- result.try(rows)
+  list.try_map(rows, request_row)
+}
 
-fn row_decoder() -> decode.Decoder(Row) {
-  use id <- decode.field(0, decode.int)
-  use session <- decode.field(1, decode.string)
-  use seq <- decode.field(2, decode.optional(decode.int))
-  use kind <- decode.field(3, decode.string)
-  use profile <- decode.field(4, decode.string)
-  use provider <- decode.field(5, decode.string)
-  use account <- decode.field(6, decode.optional(decode.string))
-  use model <- decode.field(7, decode.string)
-  use started <- decode.field(8, decode.int)
-  use finished <- decode.field(9, decode.int)
-  use outcome <- decode.field(10, decode.string)
-  use status <- decode.field(11, decode.optional(decode.int))
-  use error <- decode.field(12, decode.optional(decode.string))
-  use input <- decode.field(13, decode.optional(decode.int))
-  use cached <- decode.field(14, decode.optional(decode.int))
-  use creation <- decode.field(15, decode.optional(decode.int))
-  use write_5m <- decode.field(16, decode.optional(decode.int))
-  use write_1h <- decode.field(17, decode.optional(decode.int))
-  use output <- decode.field(18, decode.optional(decode.int))
-  use reasoning <- decode.field(19, decode.optional(decode.int))
-  use head_hash <- decode.field(20, decode.string)
-  use inputs <- decode.field(21, decode.int)
-  use replaced <- decode.field(22, decode.optional(decode.int))
-  use projection_hash <- decode.field(23, decode.optional(decode.string))
-  use strategy <- decode.field(24, decode.optional(decode.string))
-  use cache_marks <- decode.field(25, decode.then(decode.string, marks_decoder))
-  use run_id <- decode.field(26, decode.optional(decode.string))
-  use input_chain <- decode.field(27, decode.optional(decode.string))
-  use first_event_ms <- decode.field(28, decode.optional(decode.int))
-  use events <- decode.field(29, decode.optional(decode.int))
-  use thinking_bytes <- decode.field(30, decode.optional(decode.int))
-  use output_bytes <- decode.field(31, decode.optional(decode.int))
-  use first_byte_ms <- decode.field(32, decode.optional(decode.int))
-  use total_tokens <- decode.field(33, decode.optional(decode.int))
-  use response_id <- decode.field(34, decode.optional(decode.string))
-  use model_version <- decode.field(35, decode.optional(decode.string))
-  use trace_id <- decode.field(36, decode.optional(decode.string))
-  use effort <- decode.field(37, decode.optional(decode.string))
-  use cost <- decode.field(
-    38,
-    decode.then(decode.optional(decode.string), fn(stored) {
-      decode.success(option.then(stored, cost.from_json))
-    }),
+fn request_row(row: requests_sql.RequestRow) -> Result(Row, String) {
+  use cache_marks <- result.try(
+    json.parse(row.cache_marks, decode.list(cache_mark_decoder()))
+    |> result.replace_error("invalid stored cache marks"),
   )
   let streamed =
-    option.map(events, fn(events) {
+    option.map(row.streamed_events, fn(events) {
       stream_trace.Streamed(
-        first_event_ms,
+        row.first_event_ms,
         events,
-        option.unwrap(thinking_bytes, 0),
-        option.unwrap(output_bytes, 0),
+        option.unwrap(row.streamed_thinking_bytes, 0),
+        option.unwrap(row.streamed_output_bytes, 0),
       )
     })
-  decode.success(Row(
-    id,
-    session,
-    seq,
-    kind,
-    profile,
-    provider,
-    account,
-    model,
-    effort,
-    started,
-    finished,
-    outcome,
-    status,
-    error,
-    input,
-    cached,
-    creation,
-    write_5m,
-    write_1h,
-    output,
-    reasoning,
-    head_hash,
-    inputs,
-    replaced,
-    projection_hash,
-    strategy,
-    cache_marks,
-    run_id,
-    input_chain,
-    streamed,
-    first_byte_ms,
-    total_tokens,
-    response_id,
-    model_version,
-    trace_id,
-    cost,
+  Ok(Row(
+    id: row.id,
+    session: row.session,
+    seq: row.seq,
+    kind: row.kind,
+    profile: row.profile,
+    provider: row.provider,
+    account: row.account,
+    model: row.model,
+    effort: row.effort,
+    started_ms: row.started_ms,
+    finished_ms: row.finished_ms,
+    outcome: row.outcome,
+    status: row.status,
+    error: row.error,
+    input_tokens: row.input_tokens,
+    cached_input_tokens: row.cached_input_tokens,
+    cache_creation_tokens: row.cache_creation_tokens,
+    cache_write_5m_tokens: row.cache_write_5m_tokens,
+    cache_write_1h_tokens: row.cache_write_1h_tokens,
+    output_tokens: row.output_tokens,
+    reasoning_tokens: row.reasoning_tokens,
+    head_hash: row.head_hash,
+    inputs: row.inputs,
+    replaced: row.replaced,
+    projection_hash: row.projection_hash,
+    strategy: row.strategy,
+    cache_marks:,
+    run_id: row.run_id,
+    input_chain: row.input_chain,
+    streamed:,
+    first_byte_ms: row.first_byte_ms,
+    total_tokens: row.total_tokens,
+    response_id: row.response_id,
+    model_version: row.model_version,
+    trace_id: row.trace_id,
+    cost: option.then(row.cost, cost.from_json),
   ))
 }
 
@@ -902,24 +803,18 @@ fn cost_text(value: types.Cost) -> String {
   json.to_string(cost.to_json(value))
 }
 
-fn marks_decoder(stored: String) -> decode.Decoder(List(types.CacheMark)) {
-  let mark = {
-    use through <- decode.field("through", decode.string)
-    use index <- decode.optional_field("index", 0, decode.int)
-    use ttl_seconds <- decode.field("ttlSeconds", decode.int)
-    case through {
-      "tools" -> decode.success(types.ToolsSpan)
-      "shared" -> decode.success(types.SharedSystemSpan)
-      "system" -> decode.success(types.SystemSpan)
-      "input" -> decode.success(types.InputSpan(index))
-      _ -> decode.failure(types.SystemSpan, "a cache mark span")
-    }
-    |> decode.map(types.CacheMark(_, ttl_seconds))
+fn cache_mark_decoder() -> decode.Decoder(types.CacheMark) {
+  use through <- decode.field("through", decode.string)
+  use index <- decode.optional_field("index", 0, decode.int)
+  use ttl_seconds <- decode.field("ttlSeconds", decode.int)
+  case through {
+    "tools" -> decode.success(types.ToolsSpan)
+    "shared" -> decode.success(types.SharedSystemSpan)
+    "system" -> decode.success(types.SystemSpan)
+    "input" -> decode.success(types.InputSpan(index))
+    _ -> decode.failure(types.SystemSpan, "a cache mark span")
   }
-  case json.parse(stored, decode.list(mark)) {
-    Ok(marks) -> decode.success(marks)
-    Error(_) -> decode.failure([], "stored cache marks")
-  }
+  |> decode.map(types.CacheMark(_, ttl_seconds))
 }
 
 /// The ms clock request rows are timestamped with.
@@ -941,44 +836,24 @@ pub fn row_costs(
   seqs: List(Int),
 ) -> Result(dict.Dict(Int, Int), String) {
   store.snapshot(database, fn(db) {
-    use rows <- result.try(
-      store.rows(
-        db,
-        "WITH asked AS (SELECT produced_by, first_sent_by FROM transcript WHERE session=?1 AND seq IN (SELECT value FROM json_each(?2))) SELECT seq, produced_by, first_sent_by FROM transcript WHERE session=?1 AND (produced_by IN (SELECT produced_by FROM asked) OR first_sent_by IN (SELECT first_sent_by FROM asked) OR first_sent_by IN (SELECT produced_by FROM asked)) ORDER BY seq",
-        [
-          sqlight.text(session),
-          sqlight.text(json.to_string(json.array(seqs, json.int))),
-        ],
-        {
-          use seq <- decode.field(0, decode.int)
-          use produced <- decode.field(1, decode.optional(decode.int))
-          use sent <- decode.field(2, decode.optional(decode.int))
-          decode.success(Linked(seq, produced, sent))
-        },
-      ),
-    )
+    let seqs = json.array(seqs, json.int) |> json.to_string
+    use rows <- result.try(requests_sql.linked_rows(db:, session:, seqs:))
     let ids =
-      list.flat_map(rows, fn(row) { option.values([row.produced, row.sent]) })
+      list.flat_map(rows, fn(row) {
+        option.values([row.produced_by, row.first_sent_by])
+      })
       |> list.unique
-    use calls <- result.map(store.rows(
-      db,
-      "SELECT "
-        <> columns
-        <> " FROM provider_requests WHERE session=? AND id IN (SELECT value FROM json_each(?))",
-      [
-        sqlight.text(session),
-        sqlight.text(json.to_string(json.array(ids, json.int))),
-      ],
-      row_decoder(),
-    ))
+    let ids = json.array(ids, json.int) |> json.to_string
+    use calls <- result.map(
+      requests_sql.by_ids(db:, session:, ids:) |> request_rows,
+    )
     let calls = list.map(calls, fn(call) { #(call.id, call) }) |> dict.from_list
     dict.merge(reply_costs(rows, calls), sent_costs(rows, calls))
   })
 }
 
-type Linked {
-  Linked(seq: Int, produced: Option(Int), sent: Option(Int))
-}
+type Linked =
+  requests_sql.LinkedRowsRow
 
 /// Each call's output on the last row it wrote, 0 on its other rows.
 fn reply_costs(
@@ -987,7 +862,8 @@ fn reply_costs(
 ) -> dict.Dict(Int, Int) {
   rows
   |> list.filter_map(fn(row) {
-    option.to_result(row.produced, Nil) |> result.map(fn(call) { #(call, row) })
+    option.to_result(row.produced_by, Nil)
+    |> result.map(fn(call) { #(call, row) })
   })
   |> batches
   |> list.flat_map(fn(batch) {
@@ -1008,20 +884,23 @@ fn sent_costs(
 ) -> dict.Dict(Int, Int) {
   rows
   |> list.filter_map(fn(row) {
-    option.to_result(row.sent, Nil) |> result.map(fn(call) { #(call, row) })
+    option.to_result(row.first_sent_by, Nil)
+    |> result.map(fn(call) { #(call, row) })
   })
   |> batches_of
   |> list.flat_map(fn(batch) {
     let #(call, members) = batch
     let fresh =
       list.filter_map(members, fn(row) {
-        case row.produced {
+        case row.produced_by {
           None -> Ok(row.seq)
           Some(_) -> Error(Nil)
         }
       })
     let previous =
-      list.filter_map(members, fn(row) { option.to_result(row.produced, Nil) })
+      list.filter_map(members, fn(row) {
+        option.to_result(row.produced_by, Nil)
+      })
       |> list.unique
     case dict.get(calls, call), previous {
       Ok(current), [earlier] ->

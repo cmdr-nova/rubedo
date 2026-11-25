@@ -4,6 +4,7 @@
 //// the summaries the UI shows.
 
 import albedo/composition/composition
+import albedo/generated/sql/composition/selection_sql
 import albedo/kernel/base
 import albedo/refusal
 import albedo/session/family
@@ -23,7 +24,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import sqlight
 
 pub type SelectionError {
   ConflictingStrategies
@@ -367,11 +367,11 @@ pub fn record(
     SetSession(name, value) -> set_enabled(ledger, session, name, value)
     SetGlobal(name, value) -> save_choices("enabled", [#(name, Some(value))])
     Inherit(name) ->
-      store.write(
-        ledger,
-        "DELETE FROM session_extensions WHERE session=? AND name=?",
-        [sqlight.text(session), sqlight.text(name)],
-      )
+      store.writing(ledger, selection_sql.record(
+        db: _,
+        session: session,
+        name: name,
+      ))
   }
 }
 
@@ -502,22 +502,18 @@ fn write_changes(
       )
       use _ <- result.try(
         list.try_each(changes, fn(change) {
-          store.run(
-            db,
-            "INSERT INTO session_extensions(session,name,enabled) VALUES(?,?,?) ON CONFLICT(session,name) DO UPDATE SET enabled=excluded.enabled",
-            [
-              sqlight.text(session),
-              sqlight.text(change.0),
-              sqlight.bool(change.1),
-            ],
+          selection_sql.set_extension_enabled(
+            db: db,
+            session: session,
+            name: change.0,
+            enabled: case change.1 {
+              True -> 1
+              False -> 0
+            },
           )
         }),
       )
-      store.run(
-        db,
-        "UPDATE sessions SET config_revision=config_revision+1 WHERE id=?",
-        [sqlight.text(session)],
-      )
+      selection_sql.advance_config_revision(db: db, id: session)
     })
   })
 }
@@ -743,16 +739,16 @@ pub fn overrides(
   ledger: storage.Storage,
   session: String,
 ) -> Result(List(#(String, Bool)), String) {
-  storage.read(
-    ledger,
-    "SELECT name,enabled FROM session_extensions WHERE session=?",
-    [sqlight.text(session)],
-    {
-      use name <- decode.field(0, decode.string)
-      use enabled <- decode.field(1, decode.int)
-      decode.success(#(name, enabled == 1))
-    },
-  )
+  storage.reading(ledger, fn(connection) {
+    selection_sql.overrides(db: connection, session: session)
+    |> result.map(
+      list.map(_, fn(row) {
+        let name = row.name
+        let enabled = row.enabled
+        #(name, enabled == 1)
+      }),
+    )
+  })
 }
 
 /// The Python modules a spare imports ahead of adoption: those the harness

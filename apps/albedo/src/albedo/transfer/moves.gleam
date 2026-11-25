@@ -11,10 +11,13 @@
 //// HTTP calls to the target's loopback daemon with that daemon's own token;
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
+import albedo/generated/sql/storage/session_rows_sql
+import albedo/generated/sql/transfer/moves_sql
 import albedo/http/webhook_intake
 import albedo/storage/mail
 import albedo/transfer/forwarding
 import albedo/transfer/relays
+import albedo/transfer/transfer_files
 import albedo/transfer/transfers.{type Refusal, Refusal}
 import albedo/workspace/ssh
 import albedo_clock
@@ -28,6 +31,8 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transfer.{type Occurrence, Occurrence}
+import albedo_sqlite/generated/sql/schema_sql
+import albedo_sqlite/schema
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -41,9 +46,9 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import gleam/uri
-import sqlight
 
 /// Where a move is: checking, exporting, copying and activating are driven
 /// here; at the checklist the target is live and finish is waited for.
@@ -80,16 +85,6 @@ fn parse_move_state(name: String) -> Result(MoveState, Nil) {
     "failed" -> Ok(Failed)
     _ -> Error(Nil)
   }
-}
-
-/// `state` as an SQL literal.
-fn quoted(state: MoveState) -> String {
-  "'" <> move_state_name(state) <> "'"
-}
-
-/// `states` as the inside of an SQL `IN (...)`.
-fn quoted_list(states: List(MoveState)) -> String {
-  list.map(states, quoted) |> string.join(",")
 }
 
 /// A move as `GET /transfers/{id}` answers it. `reason` says why a move is
@@ -182,24 +177,15 @@ pub type RunsThere {
   )
 }
 
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','checklist','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key)) WITHOUT ROWID;"
-
 /// The moves ledger, and the `moved` column of `sessions`. A move records the
 /// sessions it carries and when their export began (`since`, ms) as it starts
 /// exporting, and its bindings from the checklist on.
 pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
-    use _ <- result.try(store.exec(db, schema))
-    use _ <- result.try(
-      store.add_columns(db, "moves", [
-        #("sessions", "TEXT NOT NULL DEFAULT '[]'"),
-        #("since", "INTEGER"),
-        #("bindings", "TEXT NOT NULL DEFAULT '[]'"),
-        #("profiles", "TEXT NOT NULL DEFAULT '{}'"),
-      ]),
-    )
-    store.add_columns(db, "sessions", [#("moved", "TEXT")])
+    use _ <- result.try(moves_sql.create_moves(db: db))
+    use _ <- result.try(moves_sql.upgrade_moves(db:))
+    moves_sql.add_sessions_moved(db: db)
+    |> result.replace(Nil)
   })
 }
 
@@ -210,12 +196,11 @@ pub fn moved(
   ledger: store.Store,
   session: String,
 ) -> Result(Option(Moved), String) {
-  use rows <- result.try(store.read(
-    ledger,
-    "SELECT moved FROM sessions WHERE id=? AND moved IS NOT NULL",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use rows <- result.try(
+    store.reading(ledger, fn(connection) {
+      moves_sql.moved(db: connection, id: session)
+    }),
+  )
   case rows {
     [] -> Ok(None)
     [text, ..] ->
@@ -238,18 +223,11 @@ pub fn moved_field(
 ) -> List(#(String, json.Json)) {
   let record = moved(ledger, session) |> result.unwrap(None)
   let pending =
-    store.read(
-      ledger,
-      "SELECT m.id,m.target FROM moves m,json_each(m.sessions) s WHERE m.state="
-        <> quoted(Checklist)
-        <> " AND s.value=?",
-      [sqlight.text(session)],
-      {
-        use id <- decode.field(0, decode.string)
-        use target <- decode.field(1, decode.string)
-        decode.success(#(id, target))
-      },
-    )
+    store.reading(ledger, moves_sql.pending_checklist(
+      db: _,
+      checklist_state: move_state_name(Checklist),
+      session:,
+    ))
     |> result.unwrap([])
     |> list.first
     |> option.from_result
@@ -269,8 +247,8 @@ pub fn moved_field(
       "move_pending",
       json.nullable(pending, fn(pending) {
         json.object([
-          #("transfer_id", json.string(pending.0)),
-          #("host", json.string(relays.target_host(pending.1))),
+          #("transfer_id", json.string(pending.id)),
+          #("host", json.string(relays.target_host(pending.target))),
         ])
       }),
     ),
@@ -291,12 +269,10 @@ pub fn refusal(record: Moved) -> Refusal {
 
 pub fn read(ledger: store.Store, id: String) -> Result(Move, Refusal) {
   use rows <- result.try(
-    store.read(
-      ledger,
-      "SELECT id,session,target,state,reason,error_code,error_detail,bytes_done,bytes_total,target_session,target_home,lost,bindings,profiles FROM moves WHERE id=?",
-      [sqlight.text(id)],
-      move_row(),
-    )
+    store.reading(ledger, fn(db) {
+      moves_sql.read_move(db:, id:)
+      |> result.try(list.try_map(_, decode_move))
+    })
     |> storage,
   )
   case rows {
@@ -305,52 +281,38 @@ pub fn read(ledger: store.Store, id: String) -> Result(Move, Refusal) {
   }
 }
 
-fn move_state() -> decode.Decoder(MoveState) {
-  use name <- decode.then(decode.string)
-  case parse_move_state(name) {
-    Ok(state) -> decode.success(state)
-    Error(Nil) -> decode.failure(Checking, "move state")
-  }
-}
-
-fn move_row() -> decode.Decoder(Move) {
-  use id <- decode.field(0, decode.string)
-  use session <- decode.field(1, decode.string)
-  use target <- decode.field(2, decode.string)
-  use state <- decode.field(3, move_state())
-  use reason <- decode.field(4, decode.optional(decode.string))
-  use code <- decode.field(5, decode.optional(decode.string))
-  use detail <- decode.field(6, decode.optional(decode.string))
-  use bytes_done <- decode.field(7, decode.int)
-  use bytes_total <- decode.field(8, decode.int)
-  use target_session <- decode.field(9, decode.optional(decode.string))
-  use target_home <- decode.field(10, decode.optional(decode.string))
-  use lost <- decode.field(11, decode.string)
-  use bindings <- decode.field(12, decode.string)
-  use profiles <- decode.field(13, decode.string)
+fn decode_move(row: moves_sql.ReadMoveRow) -> Result(Move, String) {
+  use state <- result.try(
+    parse_move_state(row.state)
+    |> result.replace_error(
+      "Decoder failed, expected move state, got String in 3",
+    ),
+  )
   let profiles =
-    json.parse(profiles, decode.dict(decode.string, decode.string))
+    json.parse(row.profiles, decode.dict(decode.string, decode.string))
     |> result.map(dict.to_list)
     |> result.unwrap([])
     |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
   let bindings =
-    json.parse(bindings, decode.list(binding_decoder())) |> result.unwrap([])
-  let error = case code {
-    Some(code) -> Some(Refusal(code, option.unwrap(detail, "")))
+    json.parse(row.bindings, decode.list(binding_decoder()))
+    |> result.unwrap([])
+  let error = case row.error_code {
+    Some(code) -> Some(Refusal(code, option.unwrap(row.error_detail, "")))
     None -> None
   }
-  let lost = json.parse(lost, decode.list(decode.string)) |> result.unwrap([])
-  decode.success(Move(
-    id,
-    session,
-    target,
+  let lost =
+    json.parse(row.lost, decode.list(decode.string)) |> result.unwrap([])
+  Ok(Move(
+    row.id,
+    row.session,
+    row.target,
     state,
-    reason,
+    row.reason,
     error,
-    bytes_done,
-    bytes_total,
-    target_session,
-    target_home,
+    row.bytes_done,
+    row.bytes_total,
+    row.target_session,
+    row.target_home,
     lost,
     bindings,
     profiles,
@@ -491,14 +453,14 @@ pub fn start(
         Error(refusal) -> Error(refusal)
       })
       use running <- result.try(
-        store.read(
-          ledger,
-          "SELECT id FROM moves WHERE session=? AND state NOT IN ("
-            <> quoted_list([Active, Failed])
-            <> ")",
-          [sqlight.text(session)],
-          decode.field(0, decode.string, decode.success),
-        )
+        store.reading(ledger, fn(connection) {
+          moves_sql.start_query(
+            db: connection,
+            session: session,
+            active: move_state_name(Active),
+            failed: move_state_name(Failed),
+          )
+        })
         |> storage,
       )
       use <- bool.guard(
@@ -511,12 +473,9 @@ pub fn start(
         )),
       )
       use exists <- result.try(
-        store.read(
-          ledger,
-          "SELECT 1 FROM sessions WHERE id=?",
-          [sqlight.text(session)],
-          decode.field(0, decode.int, decode.success),
-        )
+        store.reading(ledger, fn(connection) {
+          session_rows_sql.exists(db: connection, session:)
+        })
         |> storage,
       )
       use <- bool.guard(
@@ -542,20 +501,16 @@ pub fn start(
       )
       let now = albedo_clock.system_ms()
       use _ <- result.try(
-        store.write(
-          ledger,
-          "INSERT INTO moves(id,session,target,state,profiles,created_at,updated_at) VALUES(?,?,?,"
-            <> quoted(Checking)
-            <> ",?,?,?)",
-          [
-            sqlight.text(id),
-            sqlight.text(session),
-            sqlight.text(target),
-            sqlight.text(mapping),
-            sqlight.int(now),
-            sqlight.int(now),
-          ],
-        )
+        store.writing(ledger, moves_sql.insert_move(
+          db: _,
+          id: Some(id),
+          session: session,
+          target: target,
+          state: move_state_name(Checking),
+          profiles: mapping,
+          created_at: now,
+          updated_at: now,
+        ))
         |> storage,
       )
       launch(home, ledger, adapters, id)
@@ -570,14 +525,16 @@ pub fn resume(
   ledger: store.Store,
   adapters: List(transfer.Adapter),
 ) -> Result(Nil, String) {
-  use unfinished <- result.try(store.read(
-    ledger,
-    "SELECT id FROM moves WHERE state NOT IN ("
-      <> quoted_list([Checklist, Active, Failed])
-      <> ")",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use unfinished <- result.try(
+    store.reading(ledger, fn(connection) {
+      moves_sql.resume(
+        db: connection,
+        checklist: move_state_name(Checklist),
+        active: move_state_name(Active),
+        failed: move_state_name(Failed),
+      )
+    }),
+  )
   list.each(unfinished, launch(home, ledger, adapters, _))
   collect_all(ledger)
   Ok(Nil)
@@ -586,14 +543,13 @@ pub fn resume(
 /// Starts a collector for every target sessions moved to, unless one runs;
 /// each stops at once when nothing here is related to what moved there.
 pub fn collect_all(ledger: store.Store) -> Nil {
-  store.read(
-    ledger,
-    "SELECT DISTINCT target FROM moves WHERE state IN ("
-      <> quoted_list([Checklist, Active])
-      <> ")",
-    [],
-    decode.field(0, decode.string, decode.success),
-  )
+  store.reading(ledger, fn(connection) {
+    moves_sql.collect_all(
+      db: connection,
+      checklist: move_state_name(Checklist),
+      active: move_state_name(Active),
+    )
+  })
   |> result.unwrap([])
   |> list.each(collect(ledger, _))
 }
@@ -880,19 +836,20 @@ fn wanted(
   sessions: List(String),
   profiles: List(#(String, String)),
 ) -> Result(List(#(String, String, String)), String) {
-  use rows <- result.try(
-    store.read(
-      ledger,
-      "SELECT id,COALESCE(provider,''),model FROM sessions WHERE id IN (SELECT value FROM json_each(?))",
-      [sqlight.text(json.to_string(json.array(sessions, json.string)))],
-      {
-        use id <- decode.field(0, decode.string)
-        use provider <- decode.field(1, decode.string)
-        use model <- decode.field(2, decode.string)
-        decode.success(#(id, provider, model))
-      },
-    ),
-  )
+  use rows <- result.try({
+    let session_ids = json.to_string(json.array(sessions, json.string))
+    store.reading(ledger, fn(connection) {
+      moves_sql.wanted(db: connection, param: session_ids)
+      |> result.map(
+        list.map(_, fn(row) {
+          let id = row.id
+          let provider = row.provider
+          let model = row.model
+          #(id, provider, model)
+        }),
+      )
+    })
+  })
   list.filter_map(sessions, fn(session) {
     list.find(rows, fn(row) { row.0 == session })
   })
@@ -1062,18 +1019,16 @@ fn advance(
         // From here on what these sessions run is reported to the target at
         // finish (`ran_schedule`, `occurrences`).
         Ok(#(_, _, sessions)) ->
-          store.write(
-            ledger,
-            "UPDATE moves SET state="
-              <> quoted(Exporting)
-              <> ",reason=NULL,sessions=?,since=?,updated_at=? WHERE id=?",
-            [
-              sqlight.text(json.to_string(json.array(sessions, json.string))),
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.text(driver.id),
-            ],
-          )
+          store.writing(ledger, fn(connection) {
+            moves_sql.advance(
+              db: connection,
+              state: move_state_name(Exporting),
+              sessions: json.to_string(json.array(sessions, json.string)),
+              since: Some(albedo_clock.system_ms()),
+              updated_at: albedo_clock.system_ms(),
+              id: driver.id,
+            )
+          })
           |> retried
           |> result.replace(Next)
         Error(Refusal("session_busy", detail)) -> Ok(Waiting(detail))
@@ -1097,18 +1052,14 @@ fn advance(
         Ok(_) -> {
           use status <- result.try(stage(driver, move, relay))
           use _ <- result.try(
-            store.write(
-              ledger,
-              "UPDATE moves SET state="
-                <> quoted(Copying)
-                <> ",reason=NULL,bytes_total=?,bytes_done=?,updated_at=? WHERE id=?",
-              [
-                sqlight.int(status.bytes),
-                sqlight.int(int.sum(status.received)),
-                sqlight.int(albedo_clock.system_ms()),
-                sqlight.text(driver.id),
-              ],
-            )
+            store.writing(ledger, moves_sql.start_copying(
+              db: _,
+              state: move_state_name(Copying),
+              bytes_total: status.bytes,
+              bytes_done: int.sum(status.received),
+              updated_at: albedo_clock.system_ms(),
+              id: driver.id,
+            ))
             |> retried,
           )
           Ok(Next)
@@ -1229,15 +1180,12 @@ fn send(
   use _ <- result.try(relays.answered(answer, import_status()))
   let done = done + size
   use _ <- result.try(
-    store.write(
-      driver.ledger,
-      "UPDATE moves SET bytes_done=?,reason=NULL,updated_at=? WHERE id=?",
-      [
-        sqlight.int(done),
-        sqlight.int(albedo_clock.system_ms()),
-        sqlight.text(driver.id),
-      ],
-    )
+    store.writing(driver.ledger, moves_sql.send(
+      db: _,
+      bytes_done: done,
+      updated_at: albedo_clock.system_ms(),
+      id: driver.id,
+    ))
     |> retried,
   )
   send(driver, relay, index, offset + size, bytes, done)
@@ -1277,20 +1225,18 @@ fn activate(
   )
   let bindings = list.map(bindings, located(relay, _))
   use _ <- result.try(
-    store.write(
-      driver.ledger,
-      "UPDATE moves SET state="
-        <> quoted(Checklist)
-        <> ",reason=NULL,bytes_done=bytes_total,target_session=?,target_home=?,lost=?,bindings=?,updated_at=? WHERE id=?",
-      [
-        sqlight.nullable(sqlight.text, status.session),
-        sqlight.nullable(sqlight.text, status.home),
-        sqlight.text(json.to_string(json.array(status.lost, json.string))),
-        sqlight.text(stored_bindings(bindings)),
-        sqlight.int(albedo_clock.system_ms()),
-        sqlight.text(driver.id),
-      ],
-    )
+    store.writing(driver.ledger, fn(connection) {
+      moves_sql.activate(
+        db: connection,
+        state: move_state_name(Checklist),
+        target_session: status.session,
+        target_home: status.home,
+        lost: json.to_string(json.array(status.lost, json.string)),
+        bindings: stored_bindings(bindings),
+        updated_at: albedo_clock.system_ms(),
+        id: driver.id,
+      )
+    })
     |> retried,
   )
   // Letters the target's sessions write to their relatives here wait there
@@ -1308,18 +1254,18 @@ fn record_relatives(
 ) -> Result(Nil, relays.Trouble) {
   let moved = json.to_string(json.array(sessions, json.string))
   use found <- result.try(
-    store.read(
-      driver.ledger,
-      "SELECT f.session,f.parent,'parent',NULL FROM session_family f WHERE f.session IN (SELECT value FROM json_each(?1)) AND f.parent NOT IN (SELECT value FROM json_each(?1)) UNION ALL SELECT f.parent,f.session,'child',f.name FROM session_family f WHERE f.parent IN (SELECT value FROM json_each(?1)) AND f.session NOT IN (SELECT value FROM json_each(?1)) UNION ALL SELECT m.session,s.session,'sibling',s.name FROM session_family m JOIN session_family s ON s.parent=m.parent AND s.session<>m.session WHERE m.session IN (SELECT value FROM json_each(?1)) AND s.session NOT IN (SELECT value FROM json_each(?1))",
-      [sqlight.text(moved)],
-      {
-        use session <- decode.field(0, decode.string)
-        use member <- decode.field(1, decode.string)
-        use relation <- decode.field(2, decode.string)
-        use name <- decode.field(3, decode.optional(decode.string))
-        decode.success(#(session, member, relation, name))
-      },
-    )
+    store.reading(driver.ledger, fn(connection) {
+      moves_sql.record_relatives(db: connection, param: moved)
+      |> result.map(
+        list.map(_, fn(row) {
+          let session = row.session
+          let member = row.member
+          let relation = row.relation
+          let name = row.name
+          #(session, member, relation, name)
+        }),
+      )
+    })
     |> retried,
   )
   use <- bool.guard(found == [], Ok(Nil))
@@ -1339,7 +1285,7 @@ fn record_relatives(
       ),
     ])
   }
-  use origin <- result.try(transfers.identity(driver.home) |> retried)
+  use origin <- result.try(transfer_files.identity(driver.home) |> retried)
   relays.call_json(
     relay,
     "POST",
@@ -1364,14 +1310,12 @@ fn collect(ledger: store.Store, target: String) -> Nil {
 /// Whether a session here, not moved itself, is family of a session moved
 /// to `target` or wrote to one.
 fn related(ledger: store.Store, target: String) -> Bool {
-  store.read(
-    ledger,
-    "SELECT 1 FROM moves m,json_each(m.sessions) s WHERE m.target=?1 AND m.state IN ("
-      <> quoted_list([Checklist, Active])
-      <> ") AND (EXISTS(SELECT 1 FROM session_family f JOIN sessions o ON o.id=f.parent WHERE f.session=s.value AND o.moved IS NULL AND f.parent NOT IN (SELECT value FROM json_each(m.sessions))) OR EXISTS(SELECT 1 FROM session_family f JOIN sessions o ON o.id=f.session WHERE f.parent=s.value AND o.moved IS NULL AND f.session NOT IN (SELECT value FROM json_each(m.sessions))) OR EXISTS(SELECT 1 FROM mail l JOIN sessions o ON o.id=l.sender WHERE l.recipient=s.value AND o.moved IS NULL AND l.sender NOT IN (SELECT value FROM json_each(m.sessions)))) LIMIT 1",
-    [sqlight.text(target)],
-    decode.field(0, decode.int, decode.success),
-  )
+  store.reading(ledger, moves_sql.related_sessions(
+    db: _,
+    target:,
+    checklist_state: move_state_name(Checklist),
+    active_state: move_state_name(Active),
+  ))
   == Ok([1])
 }
 
@@ -1535,44 +1479,34 @@ fn imports(id: String) -> String {
 }
 
 fn set_state(driver: Driver, state: MoveState) -> Result(Step, relays.Trouble) {
-  store.write(
-    driver.ledger,
-    "UPDATE moves SET state=?,reason=NULL,updated_at=? WHERE id=?",
-    [
-      sqlight.text(move_state_name(state)),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(driver.id),
-    ],
-  )
+  store.writing(driver.ledger, moves_sql.set_state(
+    db: _,
+    state: move_state_name(state),
+    updated_at: albedo_clock.system_ms(),
+    id: driver.id,
+  ))
   |> retried
   |> result.replace(Next)
 }
 
 fn note(driver: Driver, reason: Option(String)) -> Result(Nil, String) {
-  store.write(
-    driver.ledger,
-    "UPDATE moves SET reason=?,updated_at=? WHERE id=?",
-    [
-      sqlight.nullable(sqlight.text, reason),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(driver.id),
-    ],
-  )
+  store.writing(driver.ledger, moves_sql.note(
+    db: _,
+    reason: reason,
+    updated_at: albedo_clock.system_ms(),
+    id: driver.id,
+  ))
 }
 
 fn fail(driver: Driver, refusal: Refusal) -> Result(Nil, String) {
-  store.write(
-    driver.ledger,
-    "UPDATE moves SET state="
-      <> quoted(Failed)
-      <> ",reason=NULL,error_code=?,error_detail=?,updated_at=? WHERE id=?",
-    [
-      sqlight.text(refusal.code),
-      sqlight.text(refusal.detail),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(driver.id),
-    ],
-  )
+  store.writing(driver.ledger, moves_sql.fail(
+    db: _,
+    state: move_state_name(Failed),
+    error_code: Some(refusal.code),
+    error_detail: Some(refusal.detail),
+    updated_at: albedo_clock.system_ms(),
+    id: driver.id,
+  ))
 }
 
 /// A ledger write that failed here is tried again, like a dropped target.
@@ -1594,12 +1528,11 @@ fn storage(outcome: Result(a, String)) -> Result(a, Refusal) {
 
 /// The sessions a move carries, recorded as it began exporting.
 fn sessions(ledger: store.Store, id: String) -> Result(List(String), String) {
-  use rows <- result.try(store.read(
-    ledger,
-    "SELECT sessions FROM moves WHERE id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use rows <- result.try(
+    store.reading(ledger, fn(connection) {
+      moves_sql.sessions(db: connection, id: id)
+    }),
+  )
   case rows {
     [text, ..] ->
       json.parse(text, decode.list(decode.string))
@@ -1614,28 +1547,34 @@ fn armed(
   adapters: List(transfer.Adapter),
   sessions: List(String),
 ) -> Result(List(Binding), String) {
-  list.try_map(adapters, fn(adapter) {
-    adapter.bindings(transfer.BindingsContext(
+  use adapters <- result.try(present_adapters(ledger, adapters))
+  let context =
+    transfer.BindingsContext(
       sessions,
       webhook_intake.url,
       extension.unscoped(ledger),
-    ))
-    |> absent
+    )
+  list.try_map(adapters, fn(adapter) {
+    adapter.bindings(context)
     |> result.map(list.map(_, Binding(adapter.name, _, Pending, None)))
   })
   |> result.map(list.flatten)
 }
 
-/// An extension that was never enabled here has no table: nothing of it.
-fn absent(found: Result(List(a), String)) -> Result(List(a), String) {
-  case found {
-    Error(reason) ->
-      case store.missing_table(reason) {
-        True -> Ok([])
-        False -> Error(reason)
-      }
-    found -> found
-  }
+/// A wholly absent adapter schema may belong to an extension never installed
+/// here. Once any declared table exists, its callbacks report storage failures.
+fn present_adapters(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+) -> Result(List(transfer.Adapter), String) {
+  use tables <- result.map(store.reading(ledger, schema_sql.table_names))
+  let names = tables |> list.map(schema.ascii_fold) |> set.from_list
+  list.filter(adapters, fn(adapter) {
+    adapter.tables == []
+    || list.any(adapter.tables, fn(table) {
+      set.contains(names, schema.ascii_fold(table.name))
+    })
+  })
 }
 
 const finish_ssh_ms = 10_000
@@ -1668,17 +1607,14 @@ pub fn finish_with(
       let outcome = case finished(ledger, adapters, move, connect) {
         Ok(_) -> Ok(Nil)
         Error(refusal) ->
-          store.write(
-            ledger,
-            "UPDATE moves SET error_code=?,error_detail=?,updated_at=? WHERE id=? AND state="
-              <> quoted(Checklist),
-            [
-              sqlight.text(refusal.code),
-              sqlight.text(refusal.detail),
-              sqlight.int(albedo_clock.system_ms()),
-              sqlight.text(id),
-            ],
-          )
+          store.writing(ledger, moves_sql.finish_with(
+            db: _,
+            error_code: Some(refusal.code),
+            error_detail: Some(refusal.detail),
+            updated_at: albedo_clock.system_ms(),
+            id: id,
+            state: move_state_name(Checklist),
+          ))
       }
       use _ <- result.try(outcome |> storage)
       read(ledger, id)
@@ -1714,11 +1650,16 @@ fn finished(
     )
   let bindings = list.map(listed, disarm(ledger, adapters, _))
   use _ <- result.try(
-    store.write(ledger, "UPDATE moves SET bindings=?,updated_at=? WHERE id=?", [
-      sqlight.text(stored_bindings(bindings)),
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(move.id),
-    ])
+    {
+      let encoded_bindings = stored_bindings(bindings)
+      let updated_at = albedo_clock.system_ms()
+      store.writing(ledger, moves_sql.finished(
+        db: _,
+        bindings: encoded_bindings,
+        updated_at: updated_at,
+        id: move.id,
+      ))
+    }
     |> storage,
   )
   let failed =
@@ -1829,41 +1770,37 @@ fn occurrences(
   id: String,
   sessions: List(String),
 ) -> Result(List(Occurrence), String) {
-  use since <- result.try(store.read(
-    ledger,
-    "SELECT coalesce(since,created_at) FROM moves WHERE id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.int, decode.success),
-  ))
-  let since = list.first(since) |> result.unwrap(0)
-  use fired <- result.try(
-    store.read(
-      ledger,
-      "SELECT origin,key FROM move_occurrences WHERE move=? AND kind='"
-        <> transfer.kind_name(transfer.Schedule)
-        <> "'",
-      [sqlight.text(id)],
-      {
-        use origin <- decode.field(0, decode.string)
-        use key <- decode.field(1, decode.string)
-        decode.success(Occurrence(transfer.schedule, origin, key, None))
-      },
-    ),
+  use cutoff <- result.try(
+    store.reading(ledger, moves_sql.occurrence_cutoff(db: _, id:)),
   )
-  use owned <- result.try(
-    list.try_map(adapters, fn(adapter) {
-      adapter.occurrences(extension.unscoped(ledger), sessions, since) |> absent
+  let since = list.first(cutoff) |> result.unwrap(0)
+  use fired <- result.try(
+    store.reading(ledger, fn(db) {
+      moves_sql.recorded_schedules(
+        db:,
+        move: id,
+        schedule_kind: transfer.kind_name(transfer.Schedule),
+      )
+      |> result.map(
+        list.map(_, fn(row) {
+          Occurrence(transfer.schedule, row.origin, row.key, None)
+        }),
+      )
     }),
   )
-  use letters <- result.try(store.read(
-    ledger,
-    "SELECT id FROM mail WHERE kind='event' AND created_at>=? AND recipient IN (SELECT value FROM json_each(?))",
-    [
-      sqlight.int(since),
-      sqlight.text(json.to_string(json.array(sessions, json.string))),
-    ],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use adapters <- result.try(present_adapters(ledger, adapters))
+  let scope = extension.unscoped(ledger)
+  use owned <- result.try(
+    list.try_map(adapters, fn(adapter) {
+      adapter.occurrences(scope, sessions, since)
+    }),
+  )
+  let sessions_json = json.to_string(json.array(sessions, json.string))
+  use letters <- result.try(
+    store.reading(ledger, fn(db) {
+      moves_sql.recent_event_letters(db:, since:, sessions_json:)
+    }),
+  )
   Ok(
     list.flatten([
       fired,
@@ -1894,18 +1831,14 @@ fn mark_moved(
     use <- store.transaction(db)
     use _ <- result.try(
       list.try_each(sessions, fn(session) {
-        store.run(db, "UPDATE sessions SET moved=? WHERE id=?", [
-          sqlight.text(record),
-          sqlight.text(session),
-        ])
+        moves_sql.mark_moved(db: db, moved: Some(record), id: session)
       }),
     )
-    store.run(
-      db,
-      "UPDATE moves SET state="
-        <> quoted(Active)
-        <> ",reason=NULL,error_code=NULL,error_detail=NULL,updated_at=? WHERE id=?",
-      [sqlight.int(now), sqlight.text(move.id)],
+    moves_sql.mark_moved_query(
+      db: db,
+      state: move_state_name(Active),
+      updated_at: now,
+      id: move.id,
     )
   })
   |> result.replace(moved)
@@ -1960,19 +1893,17 @@ pub fn ran_schedule(
   due: Int,
 ) -> Nil {
   let recorded =
-    store.write(
-      ledger,
-      "INSERT OR IGNORE INTO move_occurrences(move,kind,origin,key) SELECT m.id,'"
-        <> transfer.kind_name(transfer.Schedule)
-        <> "',?,? FROM moves m,json_each(m.sessions) s WHERE s.value=? AND m.state IN ("
-        <> quoted_list([Exporting, Copying, Activating, Checklist])
-        <> ")",
-      [
-        sqlight.text(int.to_string(job)),
-        sqlight.text(int.to_string(due)),
-        sqlight.text(session),
-      ],
-    )
+    store.writing(ledger, moves_sql.record_schedule_fire(
+      db: _,
+      schedule_kind: transfer.kind_name(transfer.Schedule),
+      origin: int.to_string(job),
+      occurrence_key: int.to_string(due),
+      session:,
+      exporting_state: move_state_name(Exporting),
+      copying_state: move_state_name(Copying),
+      activating_state: move_state_name(Activating),
+      checklist_state: move_state_name(Checklist),
+    ))
   case recorded {
     Ok(_) -> Nil
     Error(reason) ->
@@ -2012,19 +1943,20 @@ pub fn refuse_letter(
 ) -> Nil {
   // A letter from a session here goes on to where the recipient moved.
   let forwarded = forwarding.forward(ledger, letter)
-  let _ =
-    store.write(
-      ledger,
-      "UPDATE mail SET delivered_at=?,last_error=? WHERE id=? AND delivered_at IS NULL",
-      [
-        sqlight.int(albedo_clock.system_ms()),
-        sqlight.nullable(sqlight.text, case forwarded {
+  let _ = {
+    let delivered_at = albedo_clock.system_ms()
+    store.writing(ledger, fn(connection) {
+      moves_sql.refuse_letter(
+        db: connection,
+        delivered_at: Some(delivered_at),
+        last_error: case forwarded {
           True -> None
           False -> Some(reason)
-        }),
-        sqlight.text(letter.id),
-      ],
-    )
+        },
+        id: letter.id,
+      )
+    })
+  }
   case forwarded, letter.kind {
     True, _ -> Nil
     False, mail_value.Task

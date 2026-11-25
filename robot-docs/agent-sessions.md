@@ -28,6 +28,9 @@ an empty task or model, validates the name, and limits the verifier to 4096
 Unicode scalars.
 [`dispatch`](../extensions/agents/src/albedo_ext_agents/extension.gleam) passes
 the request to the daemon.
+[Conversation storage](../apps/albedo/src/albedo/history/conversation.gleam)
+commits a peer's session and origin together before the registry posts its task.
+A task that cannot be posted leaves the peer started and idle.
 
 [`with_worktree`](../extensions/agents/src/albedo_ext_agents/extension.gleam)
 handles the requested workspace before starting an agent. A workspace and its

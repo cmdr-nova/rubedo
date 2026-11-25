@@ -14,10 +14,15 @@
 //// alone, since their sockets, tokens and process groups are still another
 //// daemon's.
 
+import albedo/generated/sql/kernel/journal_sql
+import albedo/generated/sql/kernel/link_sql
 import albedo/kernel/supervision
+import albedo_bytes/ids
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/settings
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -30,27 +35,31 @@ import gleam/result
 import gleam/string
 import sqlight
 
-/// Frames and bytes one kernel's outbox keeps; past either, the oldest go.
-const outbox_frames = 2048
-
-const outbox_bytes = 67_108_864
-
 /// Orphaned kernels kept for the idle limit; past this many the oldest are
 /// ended at the next sweep.
 pub const orphans_kept = 64
 
-pub type Record {
-  Record(
-    session: String,
-    kernel: String,
-    token: String,
-    run_dir: String,
-    cwd: String,
-    modules: String,
-    out_seq: Int,
-    /// `{pid, pgid, leader, groups}`: the kernel's identity from its last
-    /// hello and its job groups by job id, as JSON.
-    owned: String,
+/// The stored kernel identity, including its owned job groups as JSON.
+pub type Record =
+  link_sql.KernelRow
+
+/// A fresh kernel identity before its first ledger write.
+pub fn fresh(
+  session: String,
+  cwd: String,
+  modules: String,
+  runs: String,
+) -> Record {
+  let kernel = scalars.take(ids.random_hex(16), 16)
+  link_sql.KernelRow(
+    session:,
+    kernel:,
+    token: ids.random_hex(16),
+    run_dir: runs <> "/" <> kernel,
+    cwd:,
+    modules:,
+    out_seq: 0,
+    owned: "{}",
   )
 }
 
@@ -98,73 +107,16 @@ pub type Link {
 }
 
 pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS kernel_links (
-      session TEXT PRIMARY KEY, kernel TEXT NOT NULL UNIQUE, token TEXT NOT NULL,
-      run_dir TEXT NOT NULL, cwd TEXT NOT NULL, modules TEXT NOT NULL,
-      pid INTEGER, pgid INTEGER, leader TEXT, epoch INTEGER NOT NULL DEFAULT 0,
-      out_seq INTEGER NOT NULL DEFAULT 0, groups TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
-    CREATE TABLE IF NOT EXISTS kernel_outbox (
-      session TEXT NOT NULL, kernel TEXT NOT NULL, seq INTEGER NOT NULL,
-      frame BLOB NOT NULL, PRIMARY KEY (session, kernel, seq));
-    CREATE TABLE IF NOT EXISTS kernel_calls (
-      kernel TEXT NOT NULL, call TEXT NOT NULL, reply_seq INTEGER,
-      PRIMARY KEY (kernel, call));
-    CREATE TABLE IF NOT EXISTS kernel_lost (
-      session TEXT PRIMARY KEY, jobs TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS kernel_orphans (
-      kernel TEXT PRIMARY KEY, session TEXT NOT NULL, run_dir TEXT NOT NULL,
-      cwd TEXT NOT NULL, pid INTEGER, pgid INTEGER, leader TEXT,
-      groups TEXT NOT NULL DEFAULT '{}', home TEXT, orphaned_at INTEGER NOT NULL,
-      announced INTEGER NOT NULL DEFAULT 0);",
-  ))
-  use _ <- result.try(
-    store.add_columns(db, "kernel_links", [
-      #("groups", "TEXT NOT NULL DEFAULT '{}'"),
-      #("home", "TEXT"),
-    ]),
-  )
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS kernel_stages (
-      session TEXT PRIMARY KEY, kernel TEXT NOT NULL UNIQUE, token TEXT NOT NULL,
-      run_dir TEXT NOT NULL, cwd TEXT NOT NULL, modules TEXT NOT NULL,
-      pid INTEGER, pgid INTEGER, leader TEXT, epoch INTEGER NOT NULL DEFAULT 0,
-      out_seq INTEGER NOT NULL DEFAULT 0, groups TEXT NOT NULL DEFAULT '{}',
-      ready INTEGER NOT NULL DEFAULT 0);",
-  ))
-  use _ <- result.try(
-    store.add_columns(db, "kernel_stages", [#("home", "TEXT")]),
-  )
-  use _ <- result.try(store.exec(
-    db,
-    "
-    CREATE VIEW IF NOT EXISTS kernel_records AS
-      SELECT session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups FROM kernel_links
-      UNION ALL
-      SELECT session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups FROM kernel_stages;
-    CREATE TRIGGER IF NOT EXISTS kernel_records_update INSTEAD OF UPDATE ON kernel_records BEGIN
-      UPDATE kernel_links SET pid=NEW.pid,pgid=NEW.pgid,leader=NEW.leader,epoch=NEW.epoch,out_seq=NEW.out_seq,groups=NEW.groups WHERE kernel=OLD.kernel;
-      UPDATE kernel_stages SET pid=NEW.pid,pgid=NEW.pgid,leader=NEW.leader,epoch=NEW.epoch,out_seq=NEW.out_seq,groups=NEW.groups WHERE kernel=OLD.kernel;
-    END;
-    INSERT OR IGNORE INTO kernel_links(session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home)
-      SELECT session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home FROM kernel_stages
-      WHERE ready=1 AND NOT EXISTS(SELECT 1 FROM kernel_links WHERE kernel_links.session=kernel_stages.session);
-    DELETE FROM kernel_stages WHERE EXISTS(SELECT 1 FROM kernel_links WHERE kernel_links.kernel=kernel_stages.kernel);
-  ",
-  ))
+  use _ <- result.try(link_sql.create_link_tables(db: db))
+  use _ <- result.try(link_sql.upgrade_kernel_links(db:))
+  use _ <- result.try(link_sql.create_stages(db: db))
+  use _ <- result.try(link_sql.add_kernel_stages_home(db: db))
+  use _ <- result.try(link_sql.install_kernel_records(db: db))
   Ok(Nil)
 }
 
 fn ensure(db: sqlight.Connection) -> Result(Nil, String) {
-  use present <- result.try(store.rows(
-    db,
-    "SELECT 1 FROM sqlite_master WHERE type='view' AND name='kernel_records'",
-    [],
-    decode.field(0, decode.int, decode.success),
-  ))
+  use present <- result.try(link_sql.ensure(db: db))
   case present {
     [_] -> Ok(Nil)
     _ -> apply(db)
@@ -179,10 +131,15 @@ pub fn create(storage: store.Store, record: Record) -> Result(Nil, String) {
       use _ <- result.try(ensure(db))
       use _ <- result.try(orphan_replaced(db, record.session))
       use _ <- result.try(forget_session(db, record.session))
-      store.run(
-        db,
-        "INSERT INTO kernel_links(session,kernel,token,run_dir,cwd,modules,home) VALUES(?,?,?,?,?,?,?)",
-        values(record),
+      link_sql.create_link(
+        db:,
+        session: Some(record.session),
+        kernel: record.kernel,
+        token: record.token,
+        run_dir: record.run_dir,
+        cwd: record.cwd,
+        modules: record.modules,
+        home: Some(settings.home()),
       )
     })
   })
@@ -193,128 +150,100 @@ pub fn stage(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(ensure(db))
-      store.run(
-        db,
-        "INSERT INTO kernel_stages(session,kernel,token,run_dir,cwd,modules,home) VALUES(?,?,?,?,?,?,?)",
-        values(record),
+      link_sql.create_stage(
+        db:,
+        session: Some(record.session),
+        kernel: record.kernel,
+        token: record.token,
+        run_dir: record.run_dir,
+        cwd: record.cwd,
+        modules: record.modules,
+        home: Some(settings.home()),
       )
     })
   })
 }
 
-fn values(record: Record) -> List(sqlight.Value) {
-  [
-    sqlight.text(record.session),
-    sqlight.text(record.kernel),
-    sqlight.text(record.token),
-    sqlight.text(record.run_dir),
-    sqlight.text(record.cwd),
-    sqlight.text(record.modules),
-    sqlight.text(settings.home()),
-  ]
-}
-
 pub fn ready(storage: store.Store, record: Record) -> Result(Nil, String) {
-  store.write(
-    storage,
-    "UPDATE kernel_stages SET ready=1 WHERE session=? AND kernel=?",
-    [sqlight.text(record.session), sqlight.text(record.kernel)],
-  )
+  store.writing(storage, link_sql.ready(
+    db: _,
+    session: record.session,
+    kernel: record.kernel,
+  ))
 }
 
 /// The previous namespace must have confirmed shutdown before publication.
 pub fn publish(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT INTO kernel_links(session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home) SELECT session,kernel,token,run_dir,cwd,modules,pid,pgid,leader,epoch,out_seq,groups,home FROM kernel_stages WHERE session=? AND kernel=? AND ready=1",
-          [sqlight.text(record.session), sqlight.text(record.kernel)],
-        ),
-      )
-      use published <- result.try(store.one(
-        db,
-        "SELECT kernel FROM kernel_links WHERE session=?",
-        [sqlight.text(record.session)],
-        decode.field(0, decode.string, decode.success),
-        "replacement was not published",
+      use _ <- result.try(link_sql.publish(
+        db: db,
+        session: record.session,
+        kernel: record.kernel,
       ))
+      use published <- result.try(
+        link_sql.published_kernel(db: db, session: record.session)
+        |> albedo_sqlite.first(missing: "replacement was not published"),
+      )
       use _ <- result.try(case published == record.kernel {
         True -> Ok(Nil)
         False -> Error("another kernel is still published")
       })
-      store.run(db, "DELETE FROM kernel_stages WHERE session=? AND kernel=?", [
-        sqlight.text(record.session),
-        sqlight.text(record.kernel),
-      ])
+      link_sql.delete_published_stage(
+        db: db,
+        session: record.session,
+        kernel: record.kernel,
+      )
     })
   })
 }
 
 pub fn stages(storage: store.Store) -> Result(List(Record), String) {
-  store.read(
-    storage,
-    "SELECT " <> columns <> " FROM kernel_stages ORDER BY rowid",
-    [],
-    record_decoder(),
-  )
+  store.reading(storage, link_sql.stages)
 }
 
-fn record_decoder() -> decode.Decoder(Record) {
-  use session <- decode.field(0, decode.string)
-  use kernel <- decode.field(1, decode.string)
-  use token <- decode.field(2, decode.string)
-  use run_dir <- decode.field(3, decode.string)
-  use cwd <- decode.field(4, decode.string)
-  use modules <- decode.field(5, decode.string)
-  use out_seq <- decode.field(6, decode.int)
-  use owned <- decode.field(7, decode.string)
-  decode.success(Record(
-    session,
-    kernel,
-    token,
-    run_dir,
-    cwd,
-    modules,
-    out_seq,
-    owned,
-  ))
+/// The staged replacement for one session, if present.
+pub fn staged(
+  storage: store.Store,
+  session: String,
+) -> Result(Option(Record), String) {
+  store.reading(storage, link_sql.staged(db: _, session:))
+  |> albedo_sqlite.optional_first
 }
 
-const columns =
-  "session,kernel,token,run_dir,cwd,modules,out_seq,json_object('pid',pid,'pgid',pgid,'leader',leader,'groups',json(groups))"
+/// Boot can use a store that has never initialized the staging table.
+pub fn staged_if_available(
+  storage: store.Store,
+  session: String,
+) -> Result(Option(Record), String) {
+  store.reading(storage, fn(db) {
+    use tables <- result.try(link_sql.stage_table(db:))
+    case tables {
+      [] -> Ok(None)
+      _ -> link_sql.staged(db:, session:) |> albedo_sqlite.optional_first
+    }
+  })
+}
 
 /// A strict observation for destructive lifecycle decisions.
 pub fn lookup(
   storage: store.Store,
   session: String,
 ) -> Result(Option(Record), String) {
-  use rows <- result.try(store.read(
-    storage,
-    "SELECT " <> columns <> " FROM kernel_links WHERE session=?",
-    [sqlight.text(session)],
-    record_decoder(),
-  ))
+  use rows <- result.try(
+    store.reading(storage, link_sql.lookup(db: _, session:)),
+  )
   Ok(list.first(rows) |> option.from_result)
 }
 
 /// The kernel a session last booted, if one is recorded.
 pub fn find(storage: store.Store, session: String) -> Option(Record) {
-  store.read(
-    storage,
-    "SELECT " <> columns <> " FROM kernel_links WHERE session=?",
-    [sqlight.text(session)],
-    record_decoder(),
-  )
-  |> result.unwrap([])
-  |> list.first
-  |> option.from_result
+  lookup(storage, session) |> result.unwrap(None)
 }
 
 /// The jobs the record's kernel last reported, as `#(id, command)` by id. A
 /// service job, which nothing waits on, is left out.
-fn owned_jobs(record: Record) -> List(#(String, String)) {
+fn owned_jobs(encoded: String) -> List(#(String, String)) {
   let job = {
     use command <- decode.optional_field(
       "command",
@@ -329,7 +258,7 @@ fn owned_jobs(record: Record) -> List(#(String, String)) {
     decode.success(#(option.unwrap(command, ""), service == Some(True)))
   }
   let groups = decode.at(["groups"], decode.dict(decode.string, job))
-  case json.parse(record.owned, groups) {
+  case json.parse(encoded, groups) {
     Ok(groups) ->
       dict.to_list(groups)
       |> list.filter_map(fn(entry) {
@@ -356,7 +285,7 @@ pub fn lose_with_reason(
   record: Record,
   reason: Option(String),
 ) -> Nil {
-  let jobs = owned_jobs(record)
+  let jobs = owned_jobs(record.owned)
   case jobs, reason {
     [], None -> Nil
     _, _ -> {
@@ -380,21 +309,15 @@ pub fn lose_with_reason(
       let _ =
         store.query(storage, fn(db) {
           use _ <- result.try(ensure(db))
-          store.run(
-            db,
-            "INSERT OR REPLACE INTO kernel_lost(session,jobs) VALUES(?,?)",
-            [sqlight.text(record.session), sqlight.text(encoded)],
+          link_sql.lose_with_reason(
+            db: db,
+            session: Some(record.session),
+            jobs: encoded,
           )
         })
       Nil
     }
   }
-}
-
-/// The `#(id, command)` jobs the session's last kernel was running when it
-/// was found gone, if it was.
-pub fn lost(storage: store.Store, session: String) -> List(#(String, String)) {
-  lost_with_reason(storage, session).0
 }
 
 pub fn lost_with_reason(
@@ -418,12 +341,9 @@ pub fn lost_with_reason(
         decode.success(#(jobs, reason))
       },
     ])
-  store.read(
-    storage,
-    "SELECT jobs FROM kernel_lost WHERE session=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
+  store.reading(storage, fn(connection) {
+    link_sql.lost_with_reason(db: connection, session: session)
+  })
   |> result.unwrap([])
   |> list.first
   |> result.try(fn(encoded) {
@@ -438,20 +358,13 @@ pub fn forget_lost(
 ) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     use _ <- result.try(ensure(db))
-    store.run(db, "DELETE FROM kernel_lost WHERE session=?", [
-      sqlight.text(session),
-    ])
+    link_sql.forget_lost(db: db, session: session)
   })
 }
 
 /// Every recorded kernel, oldest first: what a starting daemon reattaches.
 pub fn all(storage: store.Store) -> List(Record) {
-  store.read(
-    storage,
-    "SELECT " <> columns <> " FROM kernel_links ORDER BY rowid",
-    [],
-    record_decoder(),
-  )
+  store.reading(storage, link_sql.all)
   |> result.unwrap([])
 }
 
@@ -461,57 +374,24 @@ pub fn forget_session(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  let id = [sqlight.text(session)]
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_calls WHERE kernel IN (SELECT kernel FROM kernel_links WHERE session=?)",
-    id,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_outbox WHERE session=?",
-    id,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_calls WHERE kernel IN (SELECT kernel FROM kernel_stages WHERE session=?)",
-    id,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_stages WHERE session=?",
-    id,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_lost WHERE session=?",
-    id,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "UPDATE kernel_orphans SET announced=1 WHERE session=?",
-    id,
-  ))
-  store.run(db, "DELETE FROM kernel_links WHERE session=?", id)
-}
-
-fn discover(
-  home: String,
-  known: List(String),
-) -> Result(List(Dynamic), String) {
-  supervision.discover(home, known)
+  let changes = [
+    link_sql.delete_live_calls,
+    link_sql.delete_session_outbox,
+    link_sql.delete_staged_calls,
+    link_sql.delete_session_stage,
+    link_sql.forget_lost,
+    link_sql.announce_orphans,
+    link_sql.delete_session_link,
+  ]
+  list.try_each(changes, fn(change) { change(db, session) })
 }
 
 /// Recover live local kernels whose ownership record was lost.
 pub fn reconcile(storage: store.Store) -> Result(Nil, String) {
-  use known <- result.try(store.read(
-    storage,
-    "SELECT run_dir FROM kernel_links UNION SELECT run_dir FROM kernel_stages
-    UNION SELECT run_dir FROM kernel_orphans",
-    [],
-    decode.field(0, decode.string, decode.success),
-  ))
-  case discover(settings.home(), known) {
+  use known <- result.try(
+    store.reading(storage, fn(connection) { link_sql.reconcile(db: connection) }),
+  )
+  case supervision.discover(settings.home(), known) {
     Error(reason) -> {
       io.println_error("kernel identity reconciliation: " <> reason)
       Ok(Nil)
@@ -519,47 +399,39 @@ pub fn reconcile(storage: store.Store) -> Result(Nil, String) {
     Ok(identities) ->
       identities
       |> list.filter_map(fn(identity) {
-        decode.run(identity, identity_decoder())
+        decode.run(identity, {
+          use run_dir <- decode.field("run_dir", decode.string)
+          use cwd <- decode.field("cwd", decode.string)
+          use owned <- decode.field("owned", decode.string)
+          decode.success(#(run_dir, cwd, owned))
+        })
       })
-      |> list.try_each(fn(record) { recover(storage, record) })
+      |> list.try_each(fn(fields) {
+        let #(run_dir, cwd, owned) = fields
+        let kernel =
+          string.split(run_dir, "/") |> list.last |> result.unwrap("")
+        recover(storage, kernel, run_dir, cwd, owned)
+      })
   }
 }
 
-fn identity_decoder() -> decode.Decoder(Record) {
-  use run_dir <- decode.field("run_dir", decode.string)
-  use cwd <- decode.field("cwd", decode.string)
-  use owned <- decode.field("owned", decode.string)
-  let kernel = string.split(run_dir, "/") |> list.last |> result.unwrap("")
-  decode.success(Record(
-    "recovered-" <> kernel,
-    kernel,
-    "",
-    run_dir,
-    cwd,
-    "",
-    0,
-    owned,
+fn recover(
+  storage: store.Store,
+  kernel: String,
+  run_dir: String,
+  cwd: String,
+  owned: String,
+) -> Result(Nil, String) {
+  store.writing(storage, link_sql.recover_orphan(
+    db: _,
+    kernel:,
+    session: "recovered-" <> kernel,
+    run_dir:,
+    cwd:,
+    owned:,
+    home: settings.home(),
+    orphaned_at: albedo_clock.system_ms(),
   ))
-}
-
-fn recover(storage: store.Store, record: Record) -> Result(Nil, String) {
-  store.write(
-    storage,
-    "INSERT OR IGNORE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at,announced)
-    SELECT ?1,?2,?3,?4,json_extract(?5,'$.pid'),json_extract(?5,'$.pgid'),json_extract(?5,'$.leader'),json_extract(?5,'$.groups'),?6,?7,1
-    WHERE NOT EXISTS(SELECT 1 FROM kernel_links WHERE run_dir=?3)
-      AND NOT EXISTS(SELECT 1 FROM kernel_stages WHERE run_dir=?3)
-      AND NOT EXISTS(SELECT 1 FROM kernel_orphans WHERE run_dir=?3)",
-    [
-      sqlight.text(record.kernel),
-      sqlight.text(record.session),
-      sqlight.text(record.run_dir),
-      sqlight.text(record.cwd),
-      sqlight.text(record.owned),
-      sqlight.text(settings.home()),
-      sqlight.int(albedo_clock.system_ms()),
-    ],
-  )
 }
 
 /// Forget, without touching them, the kernels another daemon booted: rows
@@ -575,33 +447,23 @@ pub fn disown(storage: store.Store) -> Result(Int, String) {
     store.transaction(db, fn() {
       use _ <- result.try(ensure(db))
       use foreign <- result.try(
-        store.rows(
-          db,
-          "SELECT session,kernel FROM
-          (SELECT session,kernel,run_dir,home FROM kernel_links
-            UNION ALL SELECT session,kernel,run_dir,home FROM kernel_stages)
-          WHERE CASE WHEN home IS NULL
-            THEN instr(run_dir, '/.albedo-remote/run/') = 0 AND substr(run_dir, 1, length(?1)) <> ?1
-            ELSE home <> ?2 END",
-          [sqlight.text(runs), sqlight.text(home)],
-          {
-            use session <- decode.field(0, decode.string)
-            use kernel <- decode.field(1, decode.string)
-            decode.success(#(session, kernel))
-          },
+        link_sql.disown(db: db, param: runs, home: Some(home))
+        |> result.map(
+          list.map(_, fn(row) {
+            let session = row.session
+            let kernel = row.kernel
+            #(session, kernel)
+          }),
         ),
       )
       use _ <- result.try(
         list.try_each(foreign, fn(row) { forget_kernel(db, row.0, row.1) }),
       )
-      use _ <- result.try(
-        store.run(
-          db,
-          "DELETE FROM kernel_orphans WHERE CASE WHEN home IS NULL
-          THEN substr(run_dir, 1, length(?1)) <> ?1 ELSE home <> ?2 END",
-          [sqlight.text(runs), sqlight.text(home)],
-        ),
-      )
+      use _ <- result.try(link_sql.delete_foreign_orphans(
+        db: db,
+        param: runs,
+        home: Some(home),
+      ))
       Ok(list.length(foreign))
     })
   })
@@ -621,23 +483,13 @@ fn forget_kernel(
   session: String,
   kernel: String,
 ) -> Result(Nil, String) {
-  let owned = [sqlight.text(session), sqlight.text(kernel)]
-  use _ <- result.try(
-    store.run(db, "DELETE FROM kernel_calls WHERE kernel=?", [
-      sqlight.text(kernel),
-    ]),
-  )
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_outbox WHERE session=? AND kernel=?",
-    owned,
-  ))
-  use _ <- result.try(store.run(
-    db,
-    "DELETE FROM kernel_stages WHERE session=? AND kernel=?",
-    owned,
-  ))
-  store.run(db, "DELETE FROM kernel_links WHERE session=? AND kernel=?", owned)
+  use _ <- result.try(link_sql.forget_kernel(db:, kernel:))
+  let changes = [
+    link_sql.delete_kernel_outbox,
+    link_sql.delete_published_stage,
+    link_sql.delete_kernel_link,
+  ]
+  list.try_each(changes, fn(change) { change(db, session, kernel) })
 }
 
 /// Let go of a kernel no attach could reach and none proved gone: its row
@@ -657,12 +509,7 @@ fn orphan_replaced(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use kernels <- result.try(store.rows(
-    db,
-    "SELECT kernel FROM kernel_links WHERE session=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use kernels <- result.try(link_sql.published_kernel(db: db, session: session))
   list.try_each(kernels, record_orphan(db, session, _))
 }
 
@@ -671,36 +518,36 @@ fn record_orphan(
   session: String,
   kernel: String,
 ) -> Result(Nil, String) {
-  store.run(
-    db,
-    "INSERT OR IGNORE INTO kernel_orphans(kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,orphaned_at)
-    SELECT kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,? FROM kernel_links
-    WHERE session=? AND kernel=?",
-    [
-      sqlight.int(albedo_clock.system_ms()),
-      sqlight.text(session),
-      sqlight.text(kernel),
-    ],
+  link_sql.record_orphan(
+    db: db,
+    orphaned_at: albedo_clock.system_ms(),
+    session: session,
+    kernel: kernel,
   )
 }
 
-const orphan_columns =
-  "session,kernel,'',run_dir,cwd,'',0,json_object('pid',pid,'pgid',pgid,'leader',leader,'groups',json(groups))"
-
 /// Every orphaned kernel with the system time it was let go, newest first.
 pub fn orphans(storage: store.Store) -> List(#(Record, Int)) {
-  store.read(
-    storage,
-    "SELECT "
-      <> orphan_columns
-      <> ",orphaned_at FROM kernel_orphans ORDER BY orphaned_at DESC, rowid DESC",
-    [],
-    {
-      use record <- decode.then(record_decoder())
-      use orphaned_at <- decode.field(8, decode.int)
-      decode.success(#(record, orphaned_at))
-    },
-  )
+  store.reading(storage, fn(db) {
+    link_sql.orphans(db:)
+    |> result.map(
+      list.map(_, fn(row) {
+        #(
+          link_sql.KernelRow(
+            row.session,
+            row.kernel,
+            "",
+            row.run_dir,
+            row.cwd,
+            "",
+            0,
+            row.owned,
+          ),
+          row.orphaned_at,
+        )
+      }),
+    )
+  })
   |> result.unwrap([])
 }
 
@@ -711,18 +558,9 @@ pub fn orphaned(
   storage: store.Store,
   session: String,
 ) -> Option(List(#(String, String))) {
-  case
-    store.read(
-      storage,
-      "SELECT "
-        <> orphan_columns
-        <> " FROM kernel_orphans WHERE session=? AND announced=0",
-      [sqlight.text(session)],
-      record_decoder(),
-    )
-  {
+  case store.reading(storage, link_sql.orphaned(db: _, session:)) {
     Ok([]) | Error(_) -> None
-    Ok(records) -> Some(list.flat_map(records, owned_jobs))
+    Ok(encoded) -> Some(list.flat_map(encoded, owned_jobs))
   }
 }
 
@@ -730,9 +568,7 @@ pub fn forget_orphan(
   storage: store.Store,
   record: Record,
 ) -> Result(Nil, String) {
-  store.write(storage, "DELETE FROM kernel_orphans WHERE kernel=?", [
-    sqlight.text(record.kernel),
-  ])
+  store.writing(storage, link_sql.forget_orphan(db: _, kernel: record.kernel))
 }
 
 /// The callbacks for one recorded kernel.
@@ -778,10 +614,11 @@ fn own(
   record: Record,
   groups: String,
 ) -> Result(Nil, String) {
-  store.write(storage, "UPDATE kernel_records SET groups=? WHERE kernel=?", [
-    sqlight.text(groups),
-    sqlight.text(record.kernel),
-  ])
+  store.writing(storage, link_sql.own(
+    db: _,
+    groups: groups,
+    kernel: record.kernel,
+  ))
 }
 
 fn log(outcome: Result(Nil, String)) -> Nil {
@@ -797,42 +634,16 @@ fn insert(
   seq: Int,
   frame: String,
 ) -> Result(Nil, String) {
-  let kernel = [sqlight.text(record.session), sqlight.text(record.kernel)]
-  use _ <- result.try(store.run(
-    db,
-    // A kernel already forgotten (its session deleted while the close was
-    // still saying goodbye) gets no outbox back.
-    "INSERT OR REPLACE INTO kernel_outbox(session,kernel,seq,frame)
-      SELECT ?1,?2,?3,?4 WHERE EXISTS
-        (SELECT 1 FROM kernel_records WHERE session=?1 AND kernel=?2)",
-    list.append(kernel, [sqlight.int(seq), sqlight.text(frame)]),
+  // A forgotten kernel must not get an outbox back while closing.
+  use _ <- result.try(link_sql.insert_outbox(
+    db:,
+    session: record.session,
+    kernel: record.kernel,
+    seq:,
+    frame:,
   ))
-  use _ <- result.try(count_sent(db, record, seq))
-  store.run(
-    db,
-    "DELETE FROM kernel_outbox WHERE session=?1 AND kernel=?2 AND seq IN (
-      SELECT seq FROM (SELECT seq,
-        SUM(octet_length(frame)) OVER (ORDER BY seq DESC) AS total,
-        ROW_NUMBER() OVER (ORDER BY seq DESC) AS n
-        FROM kernel_outbox WHERE session=?1 AND kernel=?2)
-      WHERE n > ?3 OR (n > 1 AND total > ?4))",
-    list.append(kernel, [sqlight.int(outbox_frames), sqlight.int(outbox_bytes)]),
-  )
-}
-
-fn count_sent(
-  db: sqlight.Connection,
-  record: Record,
-  seq: Int,
-) -> Result(Nil, String) {
-  store.run(
-    db,
-    "UPDATE kernel_records SET out_seq=max(out_seq,?) WHERE kernel=?",
-    [
-      sqlight.int(seq),
-      sqlight.text(record.kernel),
-    ],
-  )
+  use _ <- result.try(link_sql.count_sent(db:, seq:, kernel: record.kernel))
+  link_sql.trim_outbox(db:, session: record.session, kernel: record.kernel)
 }
 
 /// A frame numbered `seq` went out without a saved copy, as the reply to a
@@ -843,44 +654,41 @@ pub fn number(
   record: Record,
   seq: Int,
 ) -> Result(Nil, String) {
-  store.query(storage, fn(db) { count_sent(db, record, seq) })
+  store.query(storage, link_sql.count_sent(db: _, seq:, kernel: record.kernel))
 }
 
 /// Moves the frames numbered `from` or later, and the record of the last
 /// seq sent, up by `by`. A daemon numbered them from a record that lagged
 /// what the kernel had seen, before the kernel's hello said so; none of
 /// them was written. Saved replies among them keep their call's claim.
+/// Frames, claims, and the counter move in one transaction.
 pub fn renumber(
   storage: store.Store,
   record: Record,
   from: Int,
   by: Int,
 ) -> Result(Nil, String) {
-  let kernel = [sqlight.text(record.session), sqlight.text(record.kernel)]
+  let session = record.session
+  let kernel = record.kernel
   store.query(storage, fn(db) {
-    // Through negative seqs, so no row meets another's old number.
-    use _ <- result.try(store.run(
-      db,
-      "UPDATE kernel_outbox SET seq=-(seq+?3) WHERE session=?1 AND kernel=?2 AND seq>=?4",
-      list.append(kernel, [sqlight.int(by), sqlight.int(from)]),
-    ))
-    use _ <- result.try(store.run(
-      db,
-      "UPDATE kernel_outbox SET seq=-seq WHERE session=?1 AND kernel=?2 AND seq<0",
-      kernel,
-    ))
-    use _ <- result.try(
-      store.run(
-        db,
-        "UPDATE kernel_calls SET reply_seq=reply_seq+? WHERE kernel=? AND reply_seq>=?",
-        [sqlight.int(by), sqlight.text(record.kernel), sqlight.int(from)],
-      ),
-    )
-    store.run(
-      db,
-      "UPDATE kernel_records SET out_seq=out_seq+? WHERE kernel=? AND out_seq>=?",
-      [sqlight.int(by), sqlight.text(record.kernel), sqlight.int(from)],
-    )
+    store.transaction(db, fn() {
+      // Through negative seqs, so no row meets another's old number.
+      use _ <- result.try(link_sql.renumber_negative(
+        db:,
+        session:,
+        kernel:,
+        delta: by,
+        start: from,
+      ))
+      use _ <- result.try(link_sql.renumber_restore(db:, session:, kernel:))
+      use _ <- result.try(link_sql.renumber(
+        db: db,
+        reply_seq: Some(by),
+        kernel: record.kernel,
+        reply_seq_2: from,
+      ))
+      link_sql.renumber_sent(db:, delta: by, first: from, kernel:)
+    })
   })
 }
 
@@ -897,14 +705,11 @@ pub fn persist(
       use _ <- result.try(forget_acked(db, record, acked))
       use _ <- result.try(case cell {
         Some(#(id, source)) ->
-          store.run(
-            db,
-            "INSERT INTO cells(id,session,source,status) VALUES(?,?,?,'saved')",
-            [
-              sqlight.text(id),
-              sqlight.text(record.session),
-              sqlight.text(source),
-            ],
+          journal_sql.begin_named(
+            db: db,
+            id: Some(id),
+            session: record.session,
+            source: source,
           )
         None -> Ok(Nil)
       })
@@ -933,35 +738,35 @@ fn forget_acked(
   upto: Int,
 ) -> Result(Nil, String) {
   use <- bool.guard(upto <= 0, Ok(Nil))
-  use _ <- result.try(
-    store.run(
-      db,
-      "DELETE FROM kernel_outbox WHERE session=? AND kernel=? AND seq<=?",
-      [
-        sqlight.text(record.session),
-        sqlight.text(record.kernel),
-        sqlight.int(upto),
-      ],
-    ),
+  use _ <- result.try(link_sql.forget_acked(
+    db: db,
+    session: record.session,
+    kernel: record.kernel,
+    seq: upto,
+  ))
+  link_sql.delete_acknowledged_calls(
+    db: db,
+    kernel: record.kernel,
+    reply_seq: upto,
   )
-  store.run(db, "DELETE FROM kernel_calls WHERE kernel=? AND reply_seq<=?", [
-    sqlight.text(record.kernel),
-    sqlight.int(upto),
-  ])
 }
 
 /// Unacknowledged frames, oldest first.
 pub fn pending(storage: store.Store, record: Record) -> List(#(Int, String)) {
-  store.read(
-    storage,
-    "SELECT seq,CAST(frame AS TEXT) FROM kernel_outbox WHERE session=? AND kernel=? ORDER BY seq",
-    [sqlight.text(record.session), sqlight.text(record.kernel)],
-    {
-      use seq <- decode.field(0, decode.int)
-      use frame <- decode.field(1, decode.string)
-      decode.success(#(seq, frame))
-    },
-  )
+  store.reading(storage, fn(connection) {
+    link_sql.pending(
+      db: connection,
+      session: record.session,
+      kernel: record.kernel,
+    )
+    |> result.map(
+      list.map(_, fn(row) {
+        let seq = row.seq
+        let frame = row.cast
+        #(seq, frame)
+      }),
+    )
+  })
   |> result.unwrap([])
 }
 
@@ -972,38 +777,22 @@ pub fn pending(storage: store.Store, record: Record) -> List(#(Int, String)) {
 pub fn call(storage: store.Store, record: Record, id: String) -> CallState {
   let claimed =
     store.query(storage, fn(db) {
-      store.rows(
-        db,
-        "INSERT INTO kernel_calls(kernel,call) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING call",
-        [sqlight.text(record.kernel), sqlight.text(id)],
-        decode.dynamic,
-      )
+      link_sql.call(db: db, kernel: record.kernel, call: id)
     })
   case claimed {
     Ok([_]) -> Fresh
     Error(_) -> Unavailable
     Ok(_) ->
       case
-        store.read(
-          storage,
-          // Whether the reply frame is still in the outbox, when answered.
-          "SELECT reply_seq, EXISTS(SELECT 1 FROM kernel_outbox o
-             WHERE o.session=? AND o.kernel=c.kernel AND o.seq=c.reply_seq)
-           FROM kernel_calls c WHERE kernel=? AND call=?",
-          [
-            sqlight.text(record.session),
-            sqlight.text(record.kernel),
-            sqlight.text(id),
-          ],
-          {
-            use reply <- decode.field(0, decode.optional(decode.int))
-            use kept <- decode.field(1, sqlight.decode_bool())
-            decode.success(#(reply, kept))
-          },
-        )
+        store.reading(storage, link_sql.call_reply_state(
+          db: _,
+          session: record.session,
+          kernel: record.kernel,
+          call: id,
+        ))
       {
-        Ok([#(option.Some(_), True)]) -> Answered
-        Ok([#(option.Some(_), False)]) -> Dropped
+        Ok([link_sql.CallReplyStateRow(Some(_), kept)]) if kept != 0 -> Answered
+        Ok([link_sql.CallReplyStateRow(Some(_), _)]) -> Dropped
         Ok(_) -> Unknown
         Error(_) -> Unavailable
       }
@@ -1023,10 +812,11 @@ pub fn reply(
     store.transaction(db, fn() {
       use _ <- result.try(forget_acked(db, record, acked))
       use _ <- result.try(insert(db, record, seq, frame))
-      store.run(
-        db,
-        "INSERT INTO kernel_calls(kernel,call,reply_seq) VALUES(?,?,?) ON CONFLICT(kernel,call) DO UPDATE SET reply_seq=excluded.reply_seq",
-        [sqlight.text(record.kernel), sqlight.text(id), sqlight.int(seq)],
+      link_sql.reply(
+        db: db,
+        kernel: record.kernel,
+        call: id,
+        reply_seq: Some(seq),
       )
     })
   })
@@ -1039,19 +829,11 @@ fn identify(
   fields: Dynamic,
 ) -> Result(Nil, String) {
   let decoder = {
-    use pid <- decode.optional_field(
-      "pid",
-      option.None,
-      decode.optional(decode.int),
-    )
-    use pgid <- decode.optional_field(
-      "pgid",
-      option.None,
-      decode.optional(decode.int),
-    )
+    use pid <- decode.optional_field("pid", None, decode.optional(decode.int))
+    use pgid <- decode.optional_field("pgid", None, decode.optional(decode.int))
     use leader <- decode.optional_field(
       "leader",
-      option.None,
+      None,
       decode.optional(decode.string),
     )
     use epoch <- decode.optional_field("epoch", 0, decode.int)
@@ -1061,15 +843,12 @@ fn identify(
     decode.run(fields, decoder)
     |> result.replace_error("invalid kernel identity"),
   )
-  store.write(
-    storage,
-    "UPDATE kernel_records SET pid=?,pgid=?,leader=?,epoch=? WHERE kernel=?",
-    [
-      sqlight.nullable(sqlight.int, pid),
-      sqlight.nullable(sqlight.int, pgid),
-      sqlight.nullable(sqlight.text, leader),
-      sqlight.int(epoch),
-      sqlight.text(record.kernel),
-    ],
-  )
+  store.writing(storage, link_sql.identify(
+    db: _,
+    pid:,
+    pgid:,
+    leader:,
+    epoch:,
+    kernel: record.kernel,
+  ))
 }

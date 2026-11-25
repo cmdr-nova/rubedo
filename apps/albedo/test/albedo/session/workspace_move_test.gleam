@@ -9,6 +9,7 @@
 
 import albedo/session/session_configuration
 import albedo/session/session_workspace
+import albedo/support/store_fixture
 import albedo/transfer/transfer_pair
 import albedo/workspace/locations
 import albedo_sdk/location.{Local, Remote}
@@ -62,7 +63,7 @@ pub fn a_move_records_the_family_intent_under_its_validator_test() -> Nil {
 
 fn desired(here: transfer_pair.Daemon) -> String {
   let assert Ok([workspace]) =
-    store.read(
+    store_fixture.read(
       here.ledger,
       "SELECT desired_workspace FROM sessions WHERE id='s'",
       [],

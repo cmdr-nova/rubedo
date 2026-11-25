@@ -9,6 +9,7 @@ import albedo/composition/selection
 import albedo/session/family as core_family
 import albedo/storage/core_store
 import albedo_sdk/session_info
+import albedo_sqlite
 
 import albedo/composition/composition
 import albedo/composition/extensions
@@ -17,6 +18,7 @@ import albedo/kernel/base
 import albedo/kernel/python_tool
 import albedo/runtime
 import albedo/session/inbox
+import albedo/support/store_fixture
 import albedo/workspace/worktree
 import albedo_model as types
 import albedo_sdk/client_api
@@ -406,7 +408,7 @@ pub fn a_quarantined_extension_cannot_be_enabled_test() -> Nil {
 /// Mixed plugins and transitive failures require synthetic registry entries;
 /// the daemon only installs its compiled registry.
 pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let closed = process.new_subject()
   let managed = fn(name) {
     extension.ManagedPlugin(fn(_) {
@@ -486,7 +488,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
 }
 
 pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let prepared = process.new_subject()
   let composed =
     composition.compose(
@@ -523,7 +525,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
 }
 
 pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let closed = process.new_subject()
   let composed =
     composition.compose(
@@ -586,7 +588,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
 /// A module name is its file, so only a module listed as shared may come from
 /// two extensions; any other repeat costs the later extension, by name.
 pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let module = fn(name, module) {
     plugin_only(name, extension.ToolPlugin("", [], [module], []))
   }
@@ -622,7 +624,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
 }
 
 pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let worker =
     extension.Extension(
       "worker",
@@ -631,7 +633,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       [
         extension.StartupPlugin(fn(host) {
           store.snapshot(storage.ledger(host.storage), fn(db) {
-            store.one(
+            store_fixture.one(
               db,
               "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('worker_schema','later_schema')",
               [],
@@ -645,7 +647,10 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       ],
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(_, "CREATE TABLE worker_schema(value)"))
+        store.query(ledger, albedo_sqlite.exec(
+          "CREATE TABLE worker_schema(value)",
+          on: _,
+        ))
       }),
       tables: [],
       uses: [],
@@ -659,9 +664,9 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
         let assert Ok(_) =
-          store.query(ledger, store.exec(
-            _,
+          store.query(ledger, albedo_sqlite.exec(
             "CREATE TABLE partial_schema(value)",
+            on: _,
           ))
         Error("schema failed")
       }),
@@ -676,7 +681,10 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
       [],
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(_, "CREATE TABLE later_schema(value)"))
+        store.query(ledger, albedo_sqlite.exec(
+          "CREATE TABLE later_schema(value)",
+          on: _,
+        ))
       }),
       tables: [],
       uses: [],
@@ -687,7 +695,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
   |> should.equal(["worker", "later"])
   list.length(quarantined) |> should.equal(1)
   store.query(ledger, fn(db) {
-    store.one(
+    store_fixture.one(
       db,
       "SELECT COUNT(*) FROM sqlite_master WHERE name='partial_schema'",
       [],
@@ -705,7 +713,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
 /// this: install must quarantine the failed extension and its dependents,
 /// keep an earlier independent startup, and keep the committed schema.
 pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let started = process.new_subject()
   let early =
     extension.Extension(
@@ -720,7 +728,10 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       ],
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(_, "CREATE TABLE early_schema(value)"))
+        store.query(ledger, albedo_sqlite.exec(
+          "CREATE TABLE early_schema(value)",
+          on: _,
+        ))
       }),
       tables: [],
       uses: [],
@@ -735,7 +746,10 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       ],
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(_, "CREATE TABLE broken_schema(value)"))
+        store.query(ledger, albedo_sqlite.exec(
+          "CREATE TABLE broken_schema(value)",
+          on: _,
+        ))
       }),
       tables: [],
       uses: [],
@@ -777,7 +791,7 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
   process.receive(started, 100) |> should.equal(Ok("early"))
   process.receive(started, 100) |> should.equal(Ok("dependent"))
   store.query(ledger, fn(db) {
-    store.one(
+    store_fixture.one(
       db,
       "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('early_schema','broken_schema')",
       [],
@@ -803,7 +817,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
         let ledger = storage.ledger(preparation.storage)
         let refused =
           store.query(ledger, fn(db) {
-            store.one(
+            store_fixture.one(
               db,
               "SELECT COUNT(*) FROM reload_flag",
               [],
@@ -843,7 +857,10 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
       ..flaky,
       initialise: extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(_, "CREATE TABLE reload_flag(value)"))
+        store.query(ledger, albedo_sqlite.exec(
+          "CREATE TABLE reload_flag(value)",
+          on: _,
+        ))
       }),
       tables: [],
       uses: [],
@@ -852,7 +869,7 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   tool_names(session) |> should.equal(["python", "working", "flaky", "partner"])
   let ledger = runtime.ledger(host)
   store.query(ledger, fn(db) {
-    store.exec(db, "INSERT INTO reload_flag VALUES(1)")
+    albedo_sqlite.exec("INSERT INTO reload_flag VALUES(1)", on: db)
   })
   |> should.equal(Ok(Nil))
   let assert Error(reason) =
@@ -864,7 +881,9 @@ pub fn a_failed_reload_keeps_the_loaded_composition_for_retry_test() -> Nil {
   process.receive(closed, 0) |> should.equal(Error(Nil))
   answer(host, session, "flaky") |> should.equal("answered")
   answer(host, session, "partner") |> should.equal("answered")
-  store.query(ledger, fn(db) { store.exec(db, "DELETE FROM reload_flag") })
+  store.query(ledger, fn(db) {
+    albedo_sqlite.exec("DELETE FROM reload_flag", on: db)
+  })
   |> should.equal(Ok(Nil))
   // The saved selection still names flaky, so the retry prepares it again.
   let assert Ok(Some(retried)) =
@@ -1013,7 +1032,7 @@ fn owned_plugin(
 }
 
 pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let composed =
@@ -1049,7 +1068,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
 }
 
 pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let composed =
@@ -1091,7 +1110,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
 }
 
 pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let dependent =
@@ -1124,7 +1143,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
 /// Killing preparation while its next plugin is blocked loses accumulated
 /// values. The resource must end without a returned composition to close.
 pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let gated = process.new_subject()
@@ -1285,7 +1304,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
 /// ones. The registry's own startups never return a clashing tool, so E2E
 /// cannot reach that refusal.
 pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let started = fn(name, plugins) {
     extension.Extension(
       name,
@@ -1442,7 +1461,7 @@ fn variants(name: String, pool: List(String)) -> List(Spec) {
 /// exactly the model's extensions, prepares exactly the model's, and a
 /// dependent that is dropped never takes a name from a later extension.
 pub fn composition_matches_the_dependency_model_for_every_small_selection_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let selections = {
     use first <- list.flat_map(variants("e0", ["absent"]))
     use second <- list.flat_map(variants("e1", ["e0"]))
@@ -1458,7 +1477,7 @@ pub fn composition_matches_the_dependency_model_for_every_small_selection_test()
 /// A requirement listed after its dependent is composed first, so its
 /// failure also stops the dependent before it claims a name.
 pub fn a_dependent_of_a_failed_requirement_claims_no_name_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let dependent = Spec("a", False, True, ["x"])
   let rival = Spec("b", False, True, [])
   let failed = Spec("x", True, False, [])

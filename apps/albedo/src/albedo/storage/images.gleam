@@ -9,6 +9,7 @@
 //// and the copies of clips sent to models (`image_copies`) are derived from a
 //// payload and released with it.
 
+import albedo/generated/sql/storage/images_sql
 import albedo/history/image_fit
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_storage
@@ -23,7 +24,6 @@ import albedo_sdk/store
 import albedo_sdk/transcript
 import albedo_sdk/transcript_codec
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -32,9 +32,6 @@ import sqlight
 
 /// The partial index holds only legacy TEXT payloads, so the boot-time
 /// conversion check reads an empty index instead of every image row.
-pub const schema =
-  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS image_thumbnails(hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,edge INTEGER NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(hash,edge)); CREATE TABLE IF NOT EXISTS image_copies(source TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,profile TEXT NOT NULL,mime_type TEXT,hash TEXT,data BLOB,failure TEXT,retry_at INTEGER,PRIMARY KEY(source,profile)); CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
-
 /// The reads and writes `core_store.tables` gathers for `sdk/images`.
 pub fn operations() -> core_tables.Images {
   core_tables.Images(payload:, insert:)
@@ -46,21 +43,11 @@ fn payload(
   db: sqlight.Connection,
   hash: String,
 ) -> Result(Option(core_tables.Payload), String) {
-  use text <- result.try(store.rows(
-    db,
-    "SELECT data FROM images WHERE hash=? AND typeof(data)='text'",
-    [sqlight.text(hash)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use text <- result.try(images_sql.legacy_text_payload(db:, hash:))
   case text {
     [data, ..] -> Ok(Some(core_tables.Text(data)))
     [] ->
-      store.rows(
-        db,
-        "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
-        [sqlight.text(hash)],
-        decode.field(0, decode.bit_array, decode.success),
-      )
+      images_sql.blob_payload(db:, hash:)
       |> result.map(fn(found) {
         list.first(found)
         |> option.from_result
@@ -75,24 +62,12 @@ pub fn thumbnail(
   hash: String,
   edge: Int,
 ) -> Result(Option(#(String, BitArray)), String) {
-  store.snapshot(ledger, fn(db) {
-    store.rows(
-      db,
-      "SELECT mime_type, data FROM image_thumbnails WHERE hash=? AND edge=?",
-      [sqlight.text(hash), sqlight.int(edge)],
-      {
-        use mime_type <- decode.field(0, decode.string)
-        use data <- decode.field(1, decode.bit_array)
-        decode.success(#(mime_type, data))
-      },
-    )
-    |> result.map(fn(found) {
-      case found {
-        [entry, ..] -> Some(entry)
-        [] -> None
-      }
-    })
-  })
+  use rows <- result.map(
+    store.snapshot(ledger, images_sql.thumbnail(db: _, hash:, edge:)),
+  )
+  list.first(rows)
+  |> option.from_result
+  |> option.map(fn(row) { #(row.mime_type, row.data) })
 }
 
 /// Stores a derived thumbnail for `(hash, edge)`, keeping any existing row.
@@ -103,16 +78,13 @@ pub fn save_thumbnail(
   mime_type: String,
   data: BitArray,
 ) -> Result(Nil, String) {
-  store.write(
-    ledger,
-    "INSERT OR IGNORE INTO image_thumbnails(hash,edge,mime_type,data) VALUES(?,?,?,?)",
-    [
-      sqlight.text(hash),
-      sqlight.int(edge),
-      sqlight.text(mime_type),
-      sqlight.blob(data),
-    ],
-  )
+  store.writing(ledger, images_sql.save_thumbnail(
+    db: _,
+    hash:,
+    edge:,
+    mime_type:,
+    data:,
+  ))
 }
 
 pub type Copy {
@@ -125,27 +97,19 @@ pub fn copy(
   source: String,
   profile: String,
 ) -> Result(Option(Copy), String) {
-  store.read(
-    ledger,
-    "SELECT mime_type, hash, length(data), failure FROM image_copies WHERE source=? AND profile=? AND (retry_at IS NULL OR retry_at>?)",
-    [
-      sqlight.text(source),
-      sqlight.text(profile),
-      sqlight.int(albedo_clock.system_ms()),
-    ],
-    {
-      use mime_type <- decode.field(0, decode.optional(decode.string))
-      use hash <- decode.field(1, decode.optional(decode.string))
-      use bytes <- decode.field(2, decode.optional(decode.int))
-      use failure <- decode.field(3, decode.optional(decode.string))
-      decode.success(case mime_type, hash, bytes {
+  let now = albedo_clock.system_ms()
+  store.reading(ledger, images_sql.copy_metadata(db: _, source:, profile:, now:))
+  |> result.map(fn(found) {
+    list.first(found)
+    |> option.from_result
+    |> option.map(fn(row) {
+      case row.mime_type, row.hash, row.bytes {
         Some(mime_type), Some(hash), Some(bytes) ->
           Copied(mime_type, hash, bytes)
-        _, _, _ -> Uncopied(option.unwrap(failure, "no copy"))
-      })
-    },
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+        _, _, _ -> Uncopied(option.unwrap(row.failure, "no copy"))
+      }
+    })
+  })
 }
 
 pub fn copy_payload(
@@ -153,19 +117,14 @@ pub fn copy_payload(
   source: String,
   profile: String,
 ) -> Result(String, Nil) {
-  store.read(
-    ledger,
-    "SELECT data FROM image_copies WHERE source=? AND profile=? AND data IS NOT NULL",
-    [sqlight.text(source), sqlight.text(profile)],
-    decode.field(0, decode.bit_array, decode.success),
-  )
+  store.reading(ledger, images_sql.copy_payload(db: _, source:, profile:))
   |> result.replace_error(Nil)
   |> result.try(list.first)
   |> result.map(image_codec.encode_base64)
 }
 
-/// a failure without retry_at sticks, since only a due row gets replaced
-/// an encode that outlives its clip is refused by the foreign key
+/// A failure without retry_at sticks, since only a due row gets replaced.
+/// An encode that outlives its clip is refused by the foreign key.
 pub fn save_copy(
   ledger: store.Store,
   source: String,
@@ -175,34 +134,25 @@ pub fn save_copy(
 ) -> Result(Nil, String) {
   let #(mime_type, hash, data, failure) = case made {
     Ok(#(mime_type, data)) -> #(
-      sqlight.text(mime_type),
-      sqlight.text(
-        digest.hex(digest.sha256(<<image_codec.encode_base64(data):utf8>>)),
-      ),
-      sqlight.blob(data),
-      sqlight.null(),
+      Some(mime_type),
+      Some(digest.hex(digest.sha256(<<image_codec.encode_base64(data):utf8>>))),
+      Some(data),
+      None,
     )
-    Error(reason) -> #(
-      sqlight.null(),
-      sqlight.null(),
-      sqlight.null(),
-      sqlight.text(reason),
-    )
+    Error(reason) -> #(None, None, None, Some(reason))
   }
-  store.write(
-    ledger,
-    "INSERT INTO image_copies(source,profile,mime_type,hash,data,failure,retry_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source,profile) DO UPDATE SET mime_type=excluded.mime_type,hash=excluded.hash,data=excluded.data,failure=excluded.failure,retry_at=excluded.retry_at WHERE image_copies.retry_at<=?",
-    [
-      sqlight.text(source),
-      sqlight.text(profile),
-      mime_type,
-      hash,
-      data,
-      failure,
-      sqlight.nullable(sqlight.int, retry_at),
-      sqlight.int(albedo_clock.system_ms()),
-    ],
-  )
+  let due_before = albedo_clock.system_ms()
+  store.writing(ledger, images_sql.save_copy(
+    db: _,
+    source:,
+    profile:,
+    mime_type:,
+    hash:,
+    data:,
+    failure:,
+    retry_at:,
+    due_before:,
+  ))
 }
 
 /// Live writes and the legacy transcript migration share this insertion.
@@ -211,10 +161,11 @@ fn insert(
   blobs: List(#(String, String)),
 ) -> Result(Nil, String) {
   list.try_each(blobs, fn(blob) {
-    store.run(db, "INSERT OR IGNORE INTO images(hash,data) VALUES(?,?)", [
-      sqlight.text(blob.0),
-      sqlight.blob(decode_base64(blob.1)),
-    ])
+    images_sql.insert_image(
+      db:,
+      hash: Some(blob.0),
+      data: decode_base64(blob.1),
+    )
   })
 }
 
@@ -239,12 +190,7 @@ pub fn session_hashes(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(String), String) {
-  store.rows(
-    db,
-    "SELECT payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0",
-    [sqlight.text(session)],
-    decode.field(0, decode.bit_array, decode.success),
-  )
+  images_sql.image_payloads(db:, session:)
   |> result.map(fn(rows) {
     list.flat_map(rows, image_codec.hashes) |> list.unique
   })
@@ -261,29 +207,15 @@ pub fn release(
   candidates: List(String),
 ) -> Result(Nil, String) {
   use <- bool.guard(candidates == [], Ok(Nil))
-  let payload = decode.field(0, decode.bit_array, decode.success)
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT payload FROM transcript WHERE instr(payload,CAST('stored_data' AS BLOB))>0 UNION ALL SELECT context FROM session_prompts WHERE kind='pinned'",
-    [],
-    payload,
-  ))
+  use rows <- result.try(images_sql.all_image_payloads(db:))
   use cells <- result.try(cell_storage.image_payloads(db))
   let named = image_codec.referenced(list.append(rows, cells), candidates)
   candidates
   |> list.filter(fn(hash) { !list.contains(named, hash) })
   |> list.try_each(fn(hash) {
-    use _ <- result.try(
-      store.run(db, "DELETE FROM image_thumbnails WHERE hash=?", [
-        sqlight.text(hash),
-      ]),
-    )
-    use _ <- result.try(
-      store.run(db, "DELETE FROM image_copies WHERE source=?", [
-        sqlight.text(hash),
-      ]),
-    )
-    store.run(db, "DELETE FROM images WHERE hash=?", [sqlight.text(hash)])
+    use _ <- result.try(images_sql.delete_thumbnail(db:, hash:))
+    use _ <- result.try(images_sql.delete_copies(db:, source: hash))
+    images_sql.delete_image(db:, hash:)
   })
 }
 
@@ -298,7 +230,7 @@ pub fn elide_evicted(
 ) -> Result(Int, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      elide_rows(db, session, "", [], fn(call) {
+      elide_rows(db, session, None, fn(call) {
         !list.contains(retained_calls, call)
       })
     })
@@ -315,23 +247,17 @@ pub fn elide_older_than(
   cutoff_ms: Int,
   loaded: fn(String) -> Bool,
 ) -> Result(Int, String) {
-  use sessions <- result.try(store.read(
-    ledger,
-    "SELECT DISTINCT session FROM transcript WHERE instr(payload,CAST('stored_data' AS BLOB))>0 AND timestamp<?",
-    [sqlight.int(cutoff_ms)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use sessions <- result.try(
+    store.reading(ledger, images_sql.old_image_sessions(
+      db: _,
+      cutoff: cutoff_ms,
+    )),
+  )
   list.try_fold(sessions, 0, fn(total, session) {
     store.query(ledger, fn(db) {
       use <- bool.guard(loaded(session), Ok(0))
       store.transaction(db, fn() {
-        elide_rows(
-          db,
-          session,
-          " AND timestamp<?",
-          [sqlight.int(cutoff_ms)],
-          fn(_) { True },
-        )
+        elide_rows(db, session, Some(cutoff_ms), fn(_) { True })
       })
     })
     |> result.map(fn(count) { total + count })
@@ -339,34 +265,23 @@ pub fn elide_older_than(
 }
 
 /// Elides the session's tool outputs that still hold a stored image, match
-/// `condition` and whose call `drop` accepts.
+/// the optional cutoff and whose call `drop` accepts.
 fn elide_rows(
   db: sqlight.Connection,
   session: String,
-  condition: String,
-  arguments: List(sqlight.Value),
+  cutoff: Option(Int),
   drop: fn(String) -> Bool,
 ) -> Result(Int, String) {
-  use rows <- result.try(
-    sqlight.query(
-      "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND instr(payload,CAST('tool_output' AS BLOB))>0"
-        <> condition,
-      db,
-      [sqlight.text(session), ..arguments],
-      {
-        use seq <- decode.field(0, decode.int)
-        use payload <- decode.field(1, decode.bit_array)
-        decode.success(#(seq, payload))
-      },
-    )
-    |> result.map_error(fn(e) { e.message }),
-  )
+  use rows <- result.try(case cutoff {
+    Some(cutoff) -> images_sql.old_tool_images(db:, session:, cutoff:)
+    None -> images_sql.tool_images(db:, session:)
+  })
   let evicted =
     list.filter_map(rows, fn(row) {
-      case transcript_codec.elide_tool_images(row.1) {
+      case transcript_codec.elide_tool_images(row.payload) {
         Ok(#(call, payload, hashes)) ->
           case drop(call) {
-            True -> Ok(#(row.0, session <> "/" <> call, payload, hashes))
+            True -> Ok(#(row.seq, session <> "/" <> call, payload, hashes))
             False -> Error(Nil)
           }
         Error(_) -> Error(Nil)
@@ -374,12 +289,10 @@ fn elide_rows(
     })
   use _ <- result.try(
     list.try_each(evicted, fn(row) {
-      use _ <- result.try(write(
-        db,
-        "transcript",
-        "seq",
-        sqlight.int(row.0),
-        row.2,
+      use _ <- result.try(images_sql.write_transcript_payload(
+        db:,
+        seq: row.0,
+        payload: row.2,
       ))
       elide_cell(db, row.1)
     }),
@@ -397,12 +310,7 @@ fn not_shown(
   hashes: List(String),
 ) -> Result(List(String), String) {
   use <- bool.guard(hashes == [], Ok([]))
-  use rows <- result.map(store.rows(
-    db,
-    "SELECT payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit'",
-    [sqlight.text(session)],
-    decode.field(0, decode.bit_array, decode.success),
-  ))
+  use rows <- result.map(images_sql.message_image_payloads(db:, session:))
   let shown = image_codec.referenced(rows, hashes)
   list.filter(hashes, fn(hash) { !list.contains(shown, hash) })
 }
@@ -425,20 +333,17 @@ pub fn media(
   ledger: store.Store,
   session: String,
 ) -> Result(List(Media), String) {
-  use rows <- result.map(store.read(
-    ledger,
-    "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit' ORDER BY seq",
-    [sqlight.text(session)],
-    seq_payload(),
-  ))
+  use rows <- result.map(
+    store.reading(ledger, images_sql.message_images(db: _, session:)),
+  )
   rows
   |> list.flat_map(fn(row) {
-    let #(call, images) = shown(row.1)
+    let #(call, images) = shown(row.payload)
     list.filter_map(images, fn(image) {
       case types.image_data(image) {
         types.StoredData(hash:, size:, ..) -> {
           let #(mime_type, _, _, bytes) = types.image_meta(image)
-          Ok(Media(hash, mime_type, bytes, size, [Place(row.0, call)]))
+          Ok(Media(hash, mime_type, bytes, size, [Place(row.seq, call)]))
         }
         types.InlineData(_) -> Error(Nil)
       }
@@ -483,26 +388,19 @@ pub fn shake(
   }
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use rows <- result.try(store.rows(
-        db,
-        "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit'",
-        [sqlight.text(session)],
-        seq_payload(),
-      ))
+      use rows <- result.try(images_sql.message_images(db:, session:))
       let changed =
         list.filter_map(rows, fn(row) {
-          shake_input(row.1, drop)
-          |> result.map(fn(shaken) { #(row.0, shaken) })
+          shake_input(row.payload, drop)
+          |> result.map(fn(shaken) { #(row.seq, shaken) })
         })
       use _ <- result.try(
         list.try_each(changed, fn(row) {
           let #(seq, #(input, dropped, markers)) = row
-          use _ <- result.try(write(
-            db,
-            "transcript",
-            "seq",
-            sqlight.int(seq),
-            transcript_codec.pack(input),
+          use _ <- result.try(images_sql.write_transcript_payload(
+            db:,
+            seq:,
+            payload: transcript_codec.pack(input),
           ))
           operations.shake_display(
             db,
@@ -600,12 +498,10 @@ fn unfit(
   session: String,
   hashes: List(String),
 ) -> Result(#(Int, List(String)), String) {
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT seq,payload FROM transcript WHERE session=? AND row_class='image_fit'",
-    [sqlight.text(session)],
-    seq_payload(),
-  ))
+  use rows <- result.try(
+    images_sql.fits(db:, session:)
+    |> result.map(list.map(_, fn(row) { #(row.seq, row.payload) })),
+  )
   let fits =
     list.filter_map(rows, fn(row) {
       transcript_codec.unpack_fit(row.1, no_read)
@@ -620,14 +516,11 @@ fn unfit(
           image_fit.origin,
           note.body(image_fit.origin, fit.note) |> result.unwrap(fit.note),
         )
-      store.run(
-        db,
-        "UPDATE transcript SET payload=?,row_class='user',row_kind=? WHERE seq=?",
-        [
-          sqlight.blob(transcript_codec.pack(types.User(fit.note))),
-          sqlight.text(transcript.kind_json(kind)),
-          sqlight.int(seq),
-        ],
+      images_sql.restore_fit(
+        db:,
+        payload: transcript_codec.pack(types.User(fit.note)),
+        row_kind: Some(transcript.kind_json(kind)),
+        seq:,
       )
     }),
   )
@@ -656,12 +549,6 @@ fn scaled_from(
   }
 }
 
-fn seq_payload() -> decode.Decoder(#(Int, BitArray)) {
-  use seq <- decode.field(0, decode.int)
-  use payload <- decode.field(1, decode.bit_array)
-  decode.success(#(seq, payload))
-}
-
 fn no_read(_hash: String) -> Result(String, Nil) {
   Error(Nil)
 }
@@ -678,21 +565,4 @@ fn elide_cell(db: sqlight.Connection, id: String) -> Result(Nil, String) {
       })
     _ -> Ok(Nil)
   }
-}
-
-fn write(
-  db: sqlight.Connection,
-  table: String,
-  key: String,
-  value: sqlight.Value,
-  payload: BitArray,
-) -> Result(Nil, String) {
-  sqlight.query(
-    "UPDATE " <> table <> " SET payload=? WHERE " <> key <> "=?",
-    db,
-    [sqlight.blob(payload), value],
-    decode.dynamic,
-  )
-  |> result.replace(Nil)
-  |> result.map_error(fn(e) { e.message })
 }

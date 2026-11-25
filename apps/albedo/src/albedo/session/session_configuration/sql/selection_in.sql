@@ -1,0 +1,2 @@
+-- returns: SelectionChoiceRow
+-- albedo: include selection_rows.sql.inc

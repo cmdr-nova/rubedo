@@ -14,11 +14,13 @@ import albedo/refusal
 import albedo/session/compaction_action
 import albedo/storage/core_store
 import albedo/storage/operations
+import albedo/support/store_fixture
 import albedo_clock
 import albedo_model as types
 import albedo_property
 import albedo_sdk/session_info
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -97,7 +99,7 @@ fn session(target: Int) -> String {
 }
 
 fn ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   list.each([0, 1], fn(target) {
     let assert Ok(_) =
@@ -125,11 +127,11 @@ fn ledger() -> store.Store {
 fn stored(ledger: store.Store, id: String) -> Option(Receipt) {
   let assert Ok(rows) =
     store.query(ledger, fn(db) {
-      store.rows(
-        db,
+      albedo_sqlite.rows(
         "SELECT target,fingerprint,json_extract(response,'$.state'),terminal_at IS NULL FROM operations WHERE id=?",
-        [sqlight.text(id)],
-        {
+        on: db,
+        with: [sqlight.text(id)],
+        expecting: {
           use target <- decode.field(0, decode.string)
           use fingerprint <- decode.field(1, decode.string)
           use state <- decode.field(2, decode.string)
@@ -187,9 +189,9 @@ fn finish(
   let assert Ok(_) = case refused {
     True ->
       store.query(ledger, fn(db) {
-        store.exec(
-          db,
+        albedo_sqlite.exec(
           "CREATE TRIGGER refuse_terminal BEFORE UPDATE OF terminal_at ON operations WHEN NEW.terminal_at IS NOT NULL BEGIN SELECT RAISE(FAIL,'terminal receipt unavailable'); END",
+          on: db,
         )
       })
     False -> Ok(Nil)
@@ -205,7 +207,7 @@ fn finish(
   let assert Ok(_) = case refused {
     True ->
       store.query(ledger, fn(db) {
-        store.exec(db, "DROP TRIGGER refuse_terminal")
+        albedo_sqlite.exec("DROP TRIGGER refuse_terminal", on: db)
       })
     False -> Ok(Nil)
   }

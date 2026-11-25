@@ -1,0 +1,1 @@
+SELECT pending_switch_caller AS caller!, pending_switch_provider AS provider!, pending_switch_model AS model! FROM sessions WHERE id=? AND pending_switch_caller IS NOT NULL AND pending_switch_provider IS NOT NULL AND pending_switch_model IS NOT NULL

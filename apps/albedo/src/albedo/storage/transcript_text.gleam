@@ -4,44 +4,33 @@
 //// triggers send a row back there whenever its payload changes, under any
 //// build, so the index never claims a row's text that it does not hold.
 
+import albedo/generated/sql/storage/transcript_text_sql
 import albedo/history/conversation
 import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/transcript_codec as codec
-import gleam/dynamic/decode
+import albedo_sqlite
 import gleam/io
+import gleam/json
 import gleam/list
 import gleam/result
 import gleam/string
-import sqlight
 
 /// The index holds only trigrams and the rows they occur in: no copy of the
 /// text and no positions, which a candidate filter does not need. Merging
 /// eight segments at a time rather than four cuts the backfill by about a
 /// third, for a few percent more index.
-const schema =
-  "CREATE VIRTUAL TABLE transcript_text USING fts5(text,tokenize='trigram',detail='none',content='',contentless_delete=1);
-INSERT INTO transcript_text(transcript_text,rank) VALUES('automerge',8);
-CREATE TABLE IF NOT EXISTS transcript_text_pending(seq INTEGER PRIMARY KEY);
-INSERT INTO transcript_text_pending(seq) SELECT seq FROM transcript;
-CREATE TRIGGER IF NOT EXISTS transcript_text_insert AFTER INSERT ON transcript BEGIN INSERT OR IGNORE INTO transcript_text_pending(seq) VALUES(NEW.seq); END;
-CREATE TRIGGER IF NOT EXISTS transcript_text_update AFTER UPDATE OF payload ON transcript BEGIN DELETE FROM transcript_text WHERE rowid=OLD.seq; INSERT OR IGNORE INTO transcript_text_pending(seq) VALUES(NEW.seq); END;
-CREATE TRIGGER IF NOT EXISTS transcript_text_delete AFTER DELETE ON transcript BEGIN DELETE FROM transcript_text WHERE rowid=OLD.seq; DELETE FROM transcript_text_pending WHERE seq=OLD.seq; END;"
-
 /// Creates the index with every existing row pending, once. The tables and
 /// triggers go in one transaction, so an interrupted start does it again.
 pub fn install(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use installed <- result.try(store.one(
-        db,
-        "SELECT COUNT(*) FROM sqlite_master WHERE name='transcript_text'",
-        [],
-        decode.field(0, decode.int, decode.success),
-        "schema unreadable",
-      ))
+      use installed <- result.try(
+        transcript_text_sql.installed(db:)
+        |> albedo_sqlite.first(missing: "schema unreadable"),
+      )
       case installed {
-        0 -> store.exec(db, schema)
+        0 -> transcript_text_sql.install_index(db:)
         _ -> Ok(Nil)
       }
     })
@@ -60,42 +49,32 @@ pub fn index(
 ) -> Result(Int, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use pending <- result.try(
-        store.rows(
-          db,
-          "SELECT seq,payload FROM transcript WHERE seq IN (SELECT seq FROM (SELECT seq,size,SUM(size) OVER (ORDER BY seq DESC) AS through FROM (SELECT p.seq,length(t.payload) AS size FROM transcript_text_pending p JOIN transcript t ON t.seq=p.seq ORDER BY p.seq DESC LIMIT ?)) WHERE through-size<?) ORDER BY seq DESC",
-          [sqlight.int(rows), sqlight.int(bytes)],
-          {
-            use seq <- decode.field(0, decode.int)
-            use payload <- decode.field(1, decode.bit_array)
-            decode.success(#(seq, payload))
-          },
-        ),
-      )
+      use pending <- result.try(transcript_text_sql.pending(
+        db:,
+        limit: rows,
+        bytes:,
+      ))
       case list.last(pending) {
         Error(Nil) -> Ok(0)
-        Ok(#(oldest, _)) -> {
-          let values =
-            list.flat_map(pending, fn(row) {
+        Ok(oldest) -> {
+          let entries =
+            json.array(pending, fn(row) {
               let text =
-                codec.unpack(row.1, conversation.unread)
+                codec.unpack(row.payload, conversation.unread)
                 |> result.map(tool.row_text)
                 |> result.unwrap("")
-              [sqlight.int(row.0), sqlight.text(string.lowercase(text))]
+              json.preprocessed_array([
+                json.int(row.seq),
+                json.string(string.lowercase(text)),
+              ])
             })
-          use _ <- result.try(store.run(
-            db,
-            "INSERT INTO transcript_text(rowid,text) VALUES "
-              <> list.repeat("(?,?)", list.length(pending))
-            |> string.join(","),
-            values,
-          ))
+            |> json.to_string
+          use _ <- result.try(transcript_text_sql.insert_batch(db:, entries:))
           // The turn took every pending row from `oldest` on.
-          use _ <- result.map(
-            store.run(db, "DELETE FROM transcript_text_pending WHERE seq>=?", [
-              sqlight.int(oldest),
-            ]),
-          )
+          use _ <- result.map(transcript_text_sql.clear_pending(
+            db:,
+            seq: oldest.seq,
+          ))
           list.length(pending)
         }
       }

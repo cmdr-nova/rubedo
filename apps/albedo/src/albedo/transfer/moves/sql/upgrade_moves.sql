@@ -1,0 +1,5 @@
+-- albedo: add-columns
+ALTER TABLE moves ADD COLUMN sessions TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE moves ADD COLUMN since INTEGER;
+ALTER TABLE moves ADD COLUMN bindings TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE moves ADD COLUMN profiles TEXT NOT NULL DEFAULT '{}';

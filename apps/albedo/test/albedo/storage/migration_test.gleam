@@ -5,7 +5,9 @@
 import albedo/composition/selection
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/storage/migrations/conversation_columns
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/migration
@@ -18,11 +20,12 @@ import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/result
+import gleam/string
 import gleeunit/should
 import sqlight
 
 pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let installed = [
     extension.Extension(
       "owner",
@@ -31,7 +34,10 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       [
         extension.MigrationPlugin(
           extension.SchemaMigration("owner-schema", migration.Additive, fn(db) {
-            store.add_columns(db, "owner", [#("revision", "INTEGER DEFAULT 1")])
+            albedo_sqlite.exec(
+              "ALTER TABLE owner ADD COLUMN revision INTEGER DEFAULT 1",
+              on: db,
+            )
           }),
         ),
         extension.MigrationPlugin(
@@ -40,13 +46,13 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
             migration.Additive,
             fn(scope, backup) {
               let ledger = storage.ledger(scope)
-              use _ <- result.try(store.read(
+              use _ <- result.try(store_fixture.read(
                 ledger,
                 "SELECT 1 FROM core_ready",
                 [],
                 decode.dynamic,
               ))
-              store.write(
+              store_fixture.write(
                 ledger,
                 "INSERT INTO applied(name,backup) VALUES('owner',?)",
                 [sqlight.text(backup)],
@@ -58,9 +64,9 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       ],
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
-        store.query(ledger, store.exec(
-          _,
+        store.query(ledger, albedo_sqlite.exec(
           "CREATE TABLE owner(id INTEGER); CREATE TABLE applied(name TEXT,backup TEXT)",
+          on: _,
         ))
       }),
       tables: [],
@@ -77,7 +83,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
             migration.Additive,
             fn(scope, backup) {
               let ledger = storage.ledger(scope)
-              store.write(
+              store_fixture.write(
                 ledger,
                 "INSERT INTO applied(name,backup) VALUES('sibling',?)",
                 [sqlight.text(backup)],
@@ -90,7 +96,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       extension.storage_initialise(fn(scope) {
         let ledger = storage.ledger(scope)
         // This initialiser depends on the previous owner's schema upgrade.
-        store.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
+        store_fixture.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
       }),
       tables: [],
       uses: [],
@@ -110,29 +116,104 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       ),
     )
   let assert Ok([2]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT revision FROM owner",
       [],
       decode.field(0, decode.int, decode.success),
     )
   let assert Ok([]) =
-    store.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
+    store_fixture.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
   let assert Error(_) = extension.migrate(installed, ledger, "/backup")
   let assert Ok([]) =
-    store.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
+    store_fixture.read(ledger, "SELECT * FROM applied", [], decode.dynamic)
   let assert Ok(_) =
-    store.query(ledger, store.exec(_, "CREATE TABLE core_ready(id INTEGER)"))
+    store.query(ledger, albedo_sqlite.exec(
+      "CREATE TABLE core_ready(id INTEGER)",
+      on: _,
+    ))
   extension.migrate(installed, ledger, "/backup")
   |> should.equal(Ok([#("owner-data", 1), #("sibling-data", 1)]))
   let assert Ok(rows) =
-    store.read(ledger, "SELECT name,backup FROM applied ORDER BY rowid", [], {
-      use name <- decode.field(0, decode.string)
-      use backup <- decode.field(1, decode.string)
-      decode.success(#(name, backup))
-    })
+    store_fixture.read(
+      ledger,
+      "SELECT name,backup FROM applied ORDER BY rowid",
+      [],
+      {
+        use name <- decode.field(0, decode.string)
+        use backup <- decode.field(1, decode.string)
+        decode.success(#(name, backup))
+      },
+    )
   rows |> should.equal([#("owner", "/backup"), #("sibling", "/backup")])
   store.close(ledger)
+}
+
+pub fn a_mixed_historical_schema_upgrades_after_a_rolled_back_batch_test() -> Nil {
+  let path = scratch.database()
+  let assert Ok(ledger) =
+    store_fixture.start_with_schema(
+      path,
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, provider TEXT, ROLE TEXT);
+       CREATE TABLE saved_requests(id INTEGER PRIMARY KEY, run_id TEXT);
+       CREATE TABLE transcript(seq INTEGER PRIMARY KEY, provider TEXT);
+       INSERT INTO sessions VALUES('old', 'provider-kept', 'role-kept');
+       INSERT INTO saved_requests VALUES(1, 'run-kept');
+       INSERT INTO transcript VALUES(1, 'transcript-provider-kept');",
+      core_store.tables(),
+    )
+  let assert Error(error) =
+    store.writing(ledger, fn(db) {
+      store.transaction(db, fn() { conversation_columns.apply(db) })
+    })
+  assert string.contains(error, "no such table: provider_requests")
+  let assert Ok(["id", "provider", "ROLE"]) =
+    store_fixture.read(
+      ledger,
+      "SELECT name FROM pragma_table_info('sessions') ORDER BY cid",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "ALTER TABLE saved_requests RENAME TO provider_requests",
+      [],
+    )
+  list.each([1, 2], fn(_) {
+    let assert Ok(Nil) =
+      store.writing(ledger, fn(db) {
+        store.transaction(db, fn() { conversation_columns.apply(db) })
+      })
+  })
+  let assert Ok([#("provider-kept", 0, "role-kept")]) =
+    store_fixture.read(
+      ledger,
+      "SELECT provider, fast, role FROM sessions",
+      [],
+      {
+        use provider <- decode.field(0, decode.string)
+        use fast <- decode.field(1, decode.int)
+        use role <- decode.field(2, decode.string)
+        decode.success(#(provider, fast, role))
+      },
+    )
+  let assert Ok(["run-kept"]) =
+    store_fixture.read(
+      ledger,
+      "SELECT run_id FROM provider_requests WHERE cost IS NULL",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  let assert Ok(["transcript-provider-kept"]) =
+    store_fixture.read(
+      ledger,
+      "SELECT provider FROM transcript WHERE calls_indexed=0 AND stamped=0",
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  store.close(ledger)
+  scratch.remove_database(path)
 }
 
 /// A breaking migration commits its record before it writes, so a run that
@@ -140,7 +221,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
 /// additive one records nothing.
 pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
   let path = scratch.database()
-  let assert Ok(ledger) = store.start(path, "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(path, core_store.tables())
   let installed = [
     extension.Extension(
       "owner",
@@ -149,14 +230,16 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
       [
         extension.MigrationPlugin(
           extension.SchemaMigration("owner-added", migration.Additive, fn(db) {
-            store.exec(db, "CREATE TABLE added(id INTEGER)")
+            albedo_sqlite.exec("CREATE TABLE added(id INTEGER)", on: db)
           }),
         ),
         extension.MigrationPlugin(
           extension.SchemaMigration(
             "owner-rewritten",
             migration.Breaking,
-            fn(db) { store.exec(db, "CREATE TABLE rewritten(id INTEGER)") },
+            fn(db) {
+              albedo_sqlite.exec("CREATE TABLE rewritten(id INTEGER)", on: db)
+            },
           ),
         ),
         extension.MigrationPlugin(
@@ -226,11 +309,17 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   files(crashed) |> should.equal(before)
   // A build that knows the record then opens the home to write, in the same
   // process: the check's read-only handles must not linger in its way.
-  let assert Ok(ledger) = store.start(crashed, "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(crashed, core_store.tables())
   let assert Ok(_) =
-    store.query(ledger, store.exec(_, "CREATE TABLE after_check(id INTEGER)"))
+    store.query(ledger, albedo_sqlite.exec(
+      "CREATE TABLE after_check(id INTEGER)",
+      on: _,
+    ))
   let assert Ok(_) =
-    store.query(ledger, store.exec(_, "PRAGMA wal_checkpoint(TRUNCATE)"))
+    store.query(ledger, albedo_sqlite.exec(
+      "PRAGMA wal_checkpoint(TRUNCATE)",
+      on: _,
+    ))
   store.close(ledger)
   scratch.remove_database(crashed)
 

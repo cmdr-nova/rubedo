@@ -79,8 +79,9 @@ every group read takes the `worktree.Origins` its caller's context carries
 `extension.Sidebar`), which core's `worktree.origins` answers on the caller's
 connection. A failed read, as before the table exists, answers as if no worktree
 contained the workspace. The ledger declares `workspace_links` with its revision
-tables, because the extension's initialiser creates it through `links.apply` and
-its ledger writes it.
+tables. The extension's initialiser calls the SDK's generated
+[`create_workspace_links`](../packages/albedo_sdk/src/albedo_sdk/links/sql/create_workspace_links.sql),
+and its ledger writes the table.
 
 The links API uses the recorded origin for a managed checkout, its workspace,
 and paths inside the checkout. An unrecorded checkout is its own workspace. The
@@ -151,13 +152,18 @@ synchronization between the daemons. After a move, extensions reach the
 session's new daemon through `host.Context.ask_moved`, and refuse arrivals for
 it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
 relay and refusal behavior with
-[`moves`](../apps/albedo/src/albedo/transfer/moves.gleam).
+[`moves`](../apps/albedo/src/albedo/transfer/moves.gleam). While listing
+bindings or accounting for late occurrences, the source skips an adapter when
+all of its declared tables are absent. An adapter with a present table reports
+any storage error to the move.
 
 Each owner keeps its stored states as a type with one codec for the stored and
 HTTP spelling. `transfers` owns `TransferState` and `TransferRole`, and `moves`
 owns `MoveState` and the binding status. A move reads the target's import state
-through `transfers.parse_state`. Build SQL state literals from the codec, and do
-not match a state's name in text.
+through `transfers.parse_state`. Bind states through the owning codec. Recovery
+queries name the admitted or excluded states, and guarded transitions bind the
+expected state separately from the next state. The guard keeps a stale caller
+from overwriting a newer transition.
 
 ### Moves between versions
 

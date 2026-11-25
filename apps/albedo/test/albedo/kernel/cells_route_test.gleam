@@ -5,6 +5,7 @@
 import albedo/kernel/cells
 import albedo/session/inbox
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_sdk/command
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -14,7 +15,7 @@ import gleam/list
 import gleeunit/should
 
 pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let context = fn(running) {
     command.Context(
       fn(op) {

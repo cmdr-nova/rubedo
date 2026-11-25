@@ -6,7 +6,9 @@
 //// day totals taken from the lines shown rather than from every hour.
 //// Everything here is the query over `usage_hours`, so no daemon is needed.
 
+import albedo/generated/sql/usage/usage_hours_sql
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/usage/usage_hours.{
   type Filter, type Line, type Scope, AllScopes, Day, Line, OfProvider, Scope,
   Summary, Total,
@@ -245,10 +247,11 @@ fn by_scope(a: Scope, b: Scope) -> order.Order {
 // The property ----------------------------------------------------------------
 
 fn seed(ledger: store.Store, rows: List(Row)) -> Nil {
-  let assert Ok(Nil) = store.write(ledger, "DELETE FROM usage_hours", [])
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "DELETE FROM usage_hours", [])
   list.each(rows, fn(row) {
     let assert Ok(Nil) =
-      store.write(
+      store_fixture.write(
         ledger,
         "INSERT OR REPLACE INTO usage_hours(hour_ms,profile,provider,account,model,kind,calls,errors,input_tokens,cached_input_tokens,cache_creation_tokens,output_tokens,reasoning_tokens) VALUES(?,?,?,?,?,?,?,0,?,0,0,?,0)",
         [
@@ -267,8 +270,8 @@ fn seed(ledger: store.Store, rows: List(Row)) -> Nil {
 }
 
 fn ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
-  let assert Ok(Nil) = store.write(ledger, usage_hours.schema, [])
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) = store.writing(ledger, usage_hours_sql.create_usage_hours)
   ledger
 }
 

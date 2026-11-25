@@ -23,8 +23,10 @@ import albedo/observation/bus_queues.{type Bus, type Subscription}
 import albedo/session/registry
 import albedo/session/session_collection
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_property
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -87,22 +89,22 @@ pub fn a_stale_refresh_keeps_new_members_until_a_fresh_refresh_test() -> Nil {
 /// The refresh reads membership in one query. Paging by rank would miss a
 /// session that moved above the page cursor between two reads.
 pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) = registry.initialise_core(ledger)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "CREATE TABLE session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(session,name));",
+        on: db,
       )
     })
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<205) "
           <> "INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at) "
           <> "SELECT printf('membership-%03d',n),'/membership','test','chat',1,1000-n FROM numbers",
+        on: db,
       )
     })
   let filter =
@@ -122,9 +124,9 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
     session_collection.page(ledger, filter, None, 200)
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
-      store.exec(
-        db,
+      albedo_sqlite.exec(
         "UPDATE sessions SET activity_at=2000,opens=1 WHERE id='membership-205'",
+        on: db,
       )
     })
   let assert Ok(tail) =
@@ -140,6 +142,38 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
       session_collection.Filter(..filter, frequent: True),
     )
   assert list.length(frequent) == 205
+
+  // Exercise independent bound filters and the ID tie-breaker in both orders.
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec(
+        "UPDATE sessions SET activity_at=500, opens=3 WHERE id IN ('membership-006','membership-007')",
+        on: db,
+      )
+    })
+  let combined =
+    session_collection.Filter(
+      ..filter,
+      search: Some("membership-00"),
+      archived: Some(False),
+      acp: Some(False),
+      include_ids: Some([
+        "membership-006", "membership-007", "membership-008", "membership-099",
+      ]),
+      exclude_ids: ["membership-008"],
+    )
+  let assert Ok(matched) = session_collection.ids(ledger, combined)
+  assert list.sort(matched, string.compare)
+    == ["membership-006", "membership-007"]
+  list.each([False, True], fn(frequent) {
+    let combined = session_collection.Filter(..combined, frequent:)
+    let assert Ok(session_collection.Page(items: [first], next: Some(key), ..)) =
+      session_collection.page(ledger, combined, None, 1)
+    assert first.info.id == "membership-006"
+    let assert Ok(session_collection.Page(items: [last], next: None, ..)) =
+      session_collection.page(ledger, combined, Some(key), 1)
+    assert last.info.id == "membership-007"
+  })
   store.close(ledger)
 }
 

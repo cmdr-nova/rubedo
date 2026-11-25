@@ -11,6 +11,7 @@
 import albedo/composition/composition
 import albedo/composition/extensions
 import albedo/composition/selection
+import albedo/history/conversation
 import albedo/kernel/base
 import albedo/kernel/resources
 import albedo/runtime
@@ -21,9 +22,13 @@ import albedo/session/session_control
 import albedo/session/session_fixture
 import albedo/storage/core_store
 import albedo/storage/mail
+import albedo/support/store_fixture
 import albedo/workspace/worktree
+import albedo_clock
+import albedo_ext_lcm/extension as lcm_strategy
 import albedo_ext_lcm/memory as lcm_memory
 import albedo_ext_persistent_agent/extension as persistent_agent
+import albedo_ext_rolling/extension as rolling_extension
 import albedo_ext_snapcompact/extension as snapcompact
 import albedo_lcm/graph
 import albedo_model as types
@@ -102,7 +107,7 @@ fn heard(
 }
 
 pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -179,7 +184,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
 /// The shipped dependents declare the owners of the features they call, and
 /// the host grants their handles those owners and no others.
 pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let as_owner = fn(dependent, owner) {
     storage.as_owner(extension.storage_of(dependent, ledger), owner, None)
     |> result.map(fn(scope) {
@@ -199,6 +204,104 @@ pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
   as_owner(snapcompact.extension(), graph.owner()) |> should.be_error
   as_owner(persistent_agent.extension(), rolling.owner()) |> should.be_error
   store.close(ledger)
+}
+
+pub fn compaction_owners_clean_deleted_sessions_with_foreign_keys_test() -> Nil {
+  let count = {
+    use value <- decode.field(0, decode.int)
+    decode.success(value)
+  }
+  let owners = [lcm_memory.extension(), snapcompact.memory()]
+  let strategies = [
+    snapcompact.extension(),
+    rolling_extension.extension(),
+    lcm_strategy.extension(),
+    persistent_agent.extension(),
+  ]
+  let default_memories = ["lcm-memory", "snapcompact-memory"]
+  list.each(
+    [
+      #(owners, default_memories, 2),
+      #(list.append(strategies, owners), ["rolling", ..default_memories], 4),
+    ],
+    fn(config) {
+      let #(registry, defaults, expected_cleaners) = config
+      let assert Ok(host) =
+        runtime.start_with_config(
+          ":memory:",
+          extensions.Config(registry, defaults),
+        )
+      session_fixture.initialise(host)
+      session_fixture.create(host, "forgotten", "/tmp")
+      let ledger = runtime.ledger(host)
+      let assert Ok(Nil) = mail.initialise(ledger)
+      let assert Ok([1]) =
+        store_fixture.read(ledger, "PRAGMA foreign_keys", [], count)
+      let graph_storage =
+        extension.session_storage_of(
+          lcm_memory.extension(),
+          ledger,
+          "forgotten",
+        )
+      let assert Ok(Nil) =
+        graph.save_leaves(graph_storage, "forgotten", [
+          graph.Leaf(1, 2, "first", False, None),
+          graph.Leaf(3, 4, "second", False, None),
+        ])
+      let assert Ok(children) = graph.frontier(graph_storage, "forgotten")
+      let assert Ok(_) =
+        graph.save_parent(
+          graph_storage,
+          "forgotten",
+          children,
+          "facts",
+          False,
+          None,
+        )
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "INSERT INTO snapcompact_archive VALUES ('forgotten', 0, '', 'facts', 0)",
+          [],
+        )
+      // Memory-only startup also provisions the rolling fallback's schema.
+      let assert Ok([0]) =
+        store_fixture.read(
+          ledger,
+          "SELECT count(*) FROM rolling_compaction_state",
+          [],
+          count,
+        )
+      let assert Ok(snap) = conversation.capture(ledger, "forgotten")
+      let assert Ok(claim) =
+        daemon_family.claim_deletion(
+          ledger,
+          daemon_family.DeletionRequest(
+            "forgotten",
+            snap.configuration.revision,
+            snap.family.revision,
+            False,
+          ),
+          "delete-forgotten",
+          albedo_clock.monotonic_ms() + 5000,
+        )
+      let cleaners = extension.cleaners(runtime.installed(host))
+      list.length(cleaners) |> should.equal(expected_cleaners)
+      let assert Ok(_) =
+        conversation.delete_claimed(ledger, "forgotten", claim, cleaners)
+      let assert Ok([0]) =
+        store_fixture.read(
+          ledger,
+          "SELECT (SELECT count(*) FROM lcm_compaction_node) +
+                (SELECT count(*) FROM lcm_compaction_state) +
+                (SELECT count(*) FROM lcm_compaction_edge) +
+                (SELECT count(*) FROM snapcompact_archive)",
+          [],
+          count,
+        )
+      runtime.stop(host)
+    },
+  )
 }
 
 /// An extension that runs rolling's public strategy as its own compaction,
@@ -278,7 +381,7 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
 /// Without the grant, rolling refuses the caller's handle rather than run its
 /// SQL under it: the dependent's setup fails and the host quarantines it.
 pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(#([], [quarantined])) =
     extension.install(
       [dependent([])],
@@ -375,7 +478,7 @@ fn heard_command(seen: process.Subject(#(String, Saw))) -> #(String, Saw) {
 /// handle (robot-docs/extensions.md), so one bound to the wrong extension or
 /// session would read another extension's tables or session's history.
 pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -489,7 +592,7 @@ fn hooking(
 /// read the wrong extension's tables or the wrong session's history. A
 /// static hook is asked exactly as a managed one is.
 pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -571,7 +674,7 @@ fn blocking(name: String, managed: Bool) -> extension.Extension {
 /// of an earlier extension's managed one would steer the turn instead of it,
 /// as a checklist reminder would replace the agents verifier's failure.
 pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   list.each([True, False], fn(first_managed) {
     let assert Ok(#(installed, [])) =
       extension.install(

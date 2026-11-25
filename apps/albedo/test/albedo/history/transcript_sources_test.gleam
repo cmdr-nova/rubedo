@@ -9,12 +9,12 @@ import albedo/history/conversation
 import albedo/history/history
 import albedo/runtime
 import albedo/storage/migrations/transcript_classes
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/history as stored_history
 import albedo_sdk/image_fit
 import albedo_sdk/storage
-import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/crypto
@@ -80,14 +80,18 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
   let assert Ok(_) =
     conversation.commit(ledger, "session", inputs, session_info.Idle)
   let assert Ok(_) =
-    store.write(ledger, "UPDATE transcript SET row_class=NULL", [])
+    store_fixture.write(ledger, "UPDATE transcript SET row_class=NULL", [])
   // A corrupt row in the third batch is healed into a user-role note and
   // classified with it; its bytes are kept, and every batch completes.
   let assert Ok(_) =
-    store.write(ledger, "UPDATE transcript SET payload=X'00' WHERE seq=260", [])
+    store_fixture.write(
+      ledger,
+      "UPDATE transcript SET payload=X'00' WHERE seq=260",
+      [],
+    )
   let assert Ok(_) = transcript_classes.run(ledger)
   let assert Ok([pending]) =
-    store.read(
+    store_fixture.read(
       ledger,
       "SELECT COUNT(*) FROM transcript WHERE row_class IS NULL",
       [],
@@ -95,11 +99,16 @@ pub fn metadata_range_and_backfill_resume_test() -> Nil {
     )
   pending |> should.equal(0)
   let assert Ok(quarantined) =
-    store.read(ledger, "SELECT seq,payload FROM transcript_quarantine", [], {
-      use seq <- decode.field(0, decode.int)
-      use payload <- decode.field(1, decode.bit_array)
-      decode.success(#(seq, payload))
-    })
+    store_fixture.read(
+      ledger,
+      "SELECT seq,payload FROM transcript_quarantine",
+      [],
+      {
+        use seq <- decode.field(0, decode.int)
+        use payload <- decode.field(1, decode.bit_array)
+        decode.success(#(seq, payload))
+      },
+    )
   quarantined |> should.equal([#(260, <<0>>)])
   let assert Ok(snapshot) =
     stored_history.snapshot(storage.host(ledger), "session")

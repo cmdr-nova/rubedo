@@ -1,0 +1,7 @@
+-- albedo: script
+CREATE TABLE IF NOT EXISTS mail_remote (
+ letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
+ sender TEXT NOT NULL,
+ peer TEXT NOT NULL,
+ host TEXT NOT NULL
+) WITHOUT ROWID;

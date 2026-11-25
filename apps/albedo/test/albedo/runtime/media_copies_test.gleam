@@ -2,6 +2,7 @@ import albedo/history/conversation
 import albedo/runtime
 import albedo/runtime/media_copies
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_env
 import albedo_file
 import albedo_model as types
@@ -80,7 +81,7 @@ pub fn an_encode_cut_short_is_tried_again_later_test() -> Nil {
 
   albedo_file.delete(tools <> "/die")
   let assert Ok(Nil) =
-    store.write(
+    store_fixture.write(
       ledger,
       "UPDATE image_copies SET retry_at=0 WHERE retry_at IS NOT NULL",
       [],
@@ -118,7 +119,7 @@ fn with_ffmpeg(script: String, body: fn(store.Store, String) -> Nil) -> Nil {
   // copies reference their source image, so the sources are stored first
   list.each(lengths, fn(samples) {
     let assert Ok(Nil) =
-      store.write(ledger, "INSERT INTO images(hash,data) VALUES(?,?)", [
+      store_fixture.write(ledger, "INSERT INTO images(hash,data) VALUES(?,?)", [
         sqlight.text(types.image_identity(clip(samples))),
         sqlight.blob(wav(samples)),
       ])
@@ -275,7 +276,8 @@ pub fn each_clip_is_copied_once_per_model_profile_test() -> Nil {
     qcheck.generic_list(op_generator(), qcheck.bounded_int(1, 14)),
   )
   // each case starts with no copies, no encodes, and copies that work
-  let assert Ok(Nil) = store.write(ledger, "DELETE FROM image_copies", [])
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "DELETE FROM image_copies", [])
   let assert Ok(Nil) = albedo_file.write_private(tools <> "/calls", <<>>)
   let assert Ok(Nil) = albedo_file.write_private(tools <> "/mode", <<"copy">>)
   list.fold(ops, #(dict.new(), Copies, 0), fn(state, op) {
@@ -293,7 +295,7 @@ pub fn each_clip_is_copied_once_per_model_profile_test() -> Nil {
       }
       Expire -> {
         let assert Ok(Nil) =
-          store.write(
+          store_fixture.write(
             ledger,
             "UPDATE image_copies SET retry_at=0 WHERE retry_at IS NOT NULL",
             [],
@@ -362,7 +364,7 @@ pub fn only_an_interrupted_encode_is_tried_again_test() -> Nil {
   }
   sent() |> should_equal("audio/wav")
   let assert Ok(Nil) =
-    store.write(
+    store_fixture.write(
       ledger,
       "UPDATE image_copies SET retry_at=0 WHERE retry_at IS NOT NULL",
       [],

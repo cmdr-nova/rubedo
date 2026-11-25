@@ -1,10 +1,15 @@
 //// Standalone storage helpers. Never initialize or migrate application storage.
 
-import albedo/kernel/cell_storage
+import albedo/generated/sql/storage/session_bytes_sql
+import albedo/generated/sql/storage/storage_cli/legacy_sql
+import albedo/generated/sql/storage/storage_cli_sql
 import albedo/lifecycle/server
+import albedo/storage/session_bytes
+import albedo/storage/storage_report
 import albedo/workspace/disk
-import albedo_sdk/store
+import albedo_sdk/generated/sql/store_sql
 import albedo_sqlite
+import albedo_sqlite/generated/sql/schema_sql
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -214,12 +219,7 @@ fn inspect(path: String, scratch: String, owned: Bool) -> Result(Nil, String) {
     Some(_) ->
       with_database(lock, "ro", fn(connection) {
         // A shared home lock excludes startup without changing the lock file.
-        case
-          sqlight.exec(
-            "PRAGMA busy_timeout=0; BEGIN; SELECT name FROM sqlite_master",
-            connection,
-          )
-        {
+        case storage_cli_sql.probe_shared_lock(db: connection) {
           Ok(_) -> copy_snapshot(path, scratch)
           Error(sqlight.SqlightError(code: sqlight.Busy, ..))
           | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) ->
@@ -234,7 +234,8 @@ fn inspect(path: String, scratch: String, owned: Bool) -> Result(Nil, String) {
 
 fn read_snapshot(path: String) -> Result(json.Json, String) {
   with_database(path, "ro", fn(connection) {
-    use _ <- result.try(store.exec(connection, "PRAGMA query_only=ON; BEGIN"))
+    use _ <- result.try(storage_cli_sql.enable_query_only(db: connection))
+    use _ <- result.try(store_sql.begin_read(db: connection))
     // Closing the connection ends this read transaction, including on failure.
     projection(connection)
   })
@@ -385,62 +386,29 @@ fn with_database(
   outcome
 }
 
-fn columns(
-  connection: sqlight.Connection,
-  table: String,
-  required: List(String),
-) -> Result(List(String), String) {
-  use found <- result.try(
-    store.rows(connection, "PRAGMA table_info(" <> table <> ")", [], {
-      use name <- decode.field(1, decode.string)
-      decode.success(name)
-    }),
-  )
-  let missing = list.filter(required, fn(name) { !list.contains(found, name) })
-  case missing {
-    [] -> Ok(found)
-    _ ->
-      Error(
-        "unsupported storage layout: "
-        <> table
-        <> " lacks "
-        <> string.join(missing, ", ")
-        <> "; use a compatible daemon to inspect or upgrade this database",
-      )
-  }
-}
-
 /// The offline report's database half, read on `connection`.
 pub fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
-  use tables <- result.try(
-    store.rows(
-      connection,
-      "SELECT name FROM sqlite_master WHERE type='table'",
-      [],
-      {
-        use name <- decode.field(0, decode.string)
-        decode.success(name)
-      },
-    ),
+  use tables <- result.try(schema_sql.table_names(db: connection))
+  use session_columns <- result.try(
+    session_bytes.require_columns(connection, "sessions", ["id"]),
   )
-  use session_columns <- result.try(columns(connection, "sessions", ["id"]))
-  use _ <- result.try(columns(connection, "transcript", ["session", "payload"]))
+  use _ <- result.try(
+    session_bytes.require_columns(connection, "transcript", [
+      "session",
+      "payload",
+    ]),
+  )
   // Older layouts kept the pinned prompt on the session row.
-  let pinned = case list.contains(session_columns, "pinned_context") {
-    True -> "COALESCE(octet_length(pinned_context),0)"
-    False -> "0"
+  let sessions = case list.contains(session_columns, "pinned_context") {
+    True ->
+      legacy_sql.pinned_session_sizes(db: connection)
+      |> result.map(list.map(_, fn(row) { SessionBytes(row.id, row.bytes) }))
+    False ->
+      session_bytes_sql.session_identities(db: connection)
+      |> result.map(list.map(_, SessionBytes(_, 0)))
   }
   use sessions <- result.try(
-    store.rows(
-      connection,
-      "SELECT id," <> pinned <> " FROM sessions ORDER BY id",
-      [],
-      {
-        use id <- decode.field(0, decode.string)
-        use bytes <- decode.field(1, decode.int)
-        decode.success(SessionBytes(id, bytes))
-      },
-    )
+    sessions
     |> result.map_error(fn(_) {
       "unsupported storage layout: invalid session identity; use a compatible daemon to inspect this database"
     }),
@@ -462,73 +430,20 @@ pub fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
         )
     },
   )
-  use sessions <- result.try(add_sizes(
+  use totals <- result.try(session_bytes.totals(
     connection,
-    sessions,
-    "SELECT session,COALESCE(sum(octet_length(payload)),0) FROM transcript GROUP BY session",
+    tables,
+    session_bytes.Historical,
   ))
-  use sessions <- result.try(case list.contains(tables, "session_prompts") {
-    False -> Ok(sessions)
-    True -> {
-      use _ <- result.try(
-        columns(connection, "session_prompts", ["session", "kind", "context"]),
-      )
-      add_sizes(
-        connection,
-        sessions,
-        "SELECT session,COALESCE(sum(octet_length(context)),0) FROM session_prompts WHERE kind='pinned' GROUP BY session",
-      )
-    }
-  })
-  use sessions <- result.try(case list.contains(tables, "transcript_traces") {
-    False -> Ok(sessions)
-    True -> {
-      use _ <- result.try(
-        columns(connection, "transcript_traces", [
-          "session",
-          "cell_id",
-          "payload",
-        ]),
-      )
-      add_sizes(
-        connection,
-        sessions,
-        "SELECT session,COALESCE(sum(octet_length(payload)),0) FROM transcript_traces GROUP BY session",
-      )
-    }
-  })
-  use _ <- result.try(case list.contains(tables, "cell_traces") {
+  let has_images = list.contains(tables, "images")
+  use _ <- result.try(case has_images {
+    True -> session_bytes.require_columns(connection, "images", ["data"])
     False -> Ok([])
-    True -> columns(connection, "cell_traces", ["id", "payload"])
   })
-  use sessions <- result.try(case list.contains(tables, "cells") {
-    False -> Ok(sessions)
-    True -> {
-      use _ <- result.try(
-        columns(connection, "cells", ["id", "session", "source", "payload"]),
-      )
-      add_sizes(
-        connection,
-        sessions,
-        cell_storage.bytes_by_session_query(traces: list.contains(
-          tables,
-          "cell_traces",
-        )),
-      )
-    }
-  })
-  use images <- result.try(case list.contains(tables, "images") {
-    False -> Ok(0)
-    True -> {
-      use _ <- result.try(columns(connection, "images", ["data"]))
-      scalar(
-        connection,
-        "SELECT COALESCE(sum(octet_length(data)),0) FROM images",
-      )
-    }
-  })
-  use free_pages <- result.try(scalar(connection, "PRAGMA freelist_count"))
-  use page_size <- result.try(scalar(connection, "PRAGMA page_size"))
+  use #(images, pages) <- result.try(storage_report.database_totals(
+    connection,
+    has_images,
+  ))
   Ok(
     json.object([
       #(
@@ -536,56 +451,24 @@ pub fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
         json.array(sessions, fn(session) {
           json.object([
             #("id", json.string(session.id)),
-            #("bytes", json.int(session.bytes)),
+            #(
+              "bytes",
+              json.int(
+                session.bytes + result.unwrap(dict.get(totals, session.id), 0),
+              ),
+            ),
           ])
         }),
       ),
-      #("images", json.int(images)),
-      #("free_pages", json.int(free_pages)),
-      #("page_size", json.int(page_size)),
+      #("images", json.int(images.bytes)),
+      #("free_pages", json.int(pages.free_pages)),
+      #("page_size", json.int(pages.page_size)),
     ]),
   )
 }
 
-fn add_sizes(
-  connection: sqlight.Connection,
-  sessions: List(SessionBytes),
-  sql: String,
-) -> Result(List(SessionBytes), String) {
-  use sizes <- result.try(
-    store.rows(connection, sql, [], {
-      use id <- decode.field(0, decode.optional(decode.string))
-      use bytes <- decode.field(1, decode.int)
-      decode.success(#(id, bytes))
-    }),
-  )
-  let sizes = dict.from_list(sizes)
-  Ok(
-    list.map(sessions, fn(session) {
-      SessionBytes(
-        ..session,
-        bytes: session.bytes
-          + result.unwrap(dict.get(sizes, Some(session.id)), 0),
-      )
-    }),
-  )
-}
-
-fn scalar(connection: sqlight.Connection, sql: String) -> Result(Int, String) {
-  store.one(
-    connection,
-    sql,
-    [],
-    {
-      use value <- decode.field(0, decode.int)
-      decode.success(value)
-    },
-    "missing storage accounting value",
-  )
-}
-
 pub fn vacuum(path: String) -> Result(Nil, String) {
-  with_database(path, "rw", store.exec(_, "VACUUM"))
+  with_database(path, "rw", storage_cli_sql.vacuum)
 }
 
 /// The caller owns the home lock for this whole handshake. Effect callbacks

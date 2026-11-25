@@ -1,17 +1,26 @@
 /// Legacy schema migrations preserve titles and event timestamps; E2E uses current schemas.
+import albedo/generated/sql/history/conversation_sql
+import albedo/generated/sql/session/session_configuration_sql
+import albedo/generated/sql/storage/migrations/conversation_columns_sql
 import albedo/history/conversation
 import albedo/runtime
+import albedo/session/family
+import albedo/storage/core_store
 import albedo/storage/migrations/session_titles
 import albedo/storage/session_rows
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
+import gleam/set
 import gleeunit/should
 import sqlight
 
@@ -221,24 +230,156 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   scratch.remove_database(path)
 }
 
-/// A session a transfer is still importing reads back as `importing`, not as an
-/// interrupted turn.
-pub fn importing_stage_reads_back_as_importing_test() -> Nil {
+/// A transfer's staging session stays hidden until activation and remains
+/// discoverable by the daemon as an importing identity.
+pub fn importing_session_is_hidden_until_activation_test() -> Nil {
   let path = scratch.database()
   let assert Ok(host) = runtime.start(path)
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = conversation.create(ledger, session("session"))
+  let assert Ok(_) = family.initialise(ledger)
+  let settled = session("visible")
+  let staged = session("staged")
+  let assert Ok(_) = conversation.create(ledger, settled)
+  let assert Ok(_) = conversation.create(ledger, staged)
   let assert Ok(_) =
-    store.write(ledger, "UPDATE sessions SET stage='importing'", [])
-  let assert Ok([info]) =
-    store.read(
+    store_fixture.write(
       ledger,
-      "SELECT " <> session_rows.info_columns <> " FROM sessions",
+      "UPDATE sessions SET stage='importing' WHERE id='staged'",
       [],
-      session_rows.info_decoder(),
     )
-  session_info.stage_name(info.stage) |> should.equal("importing")
+
+  conversation.list(ledger) |> should.equal(Ok([settled]))
+  store.reading(ledger, session_rows.info(_, "staged"))
+  |> should.equal(Ok(None))
+  let sessions = session_rows.operations()
+  list.each(
+    [#(False, False), #(True, False), #(False, True), #(True, True)],
+    fn(filters) {
+      store.reading(ledger, sessions.listing(_, "", filters.0, filters.1))
+      |> should.equal(Ok([#(settled, "")]))
+    },
+  )
+  store.reading(ledger, sessions.importing(_, ["visible", "staged"]))
+  |> should.equal(Ok(set.from_list(["staged"])))
+
+  let assert Ok(_) =
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET stage='idle' WHERE id='staged'",
+      [],
+    )
+  store.reading(ledger, session_rows.info(_, "staged"))
+  |> should.equal(Ok(Some(staged)))
   runtime.stop(host)
   scratch.remove_database(path)
+}
+
+/// A rejected origin write rolls back the new session, so the same identity
+/// can be created with its role and owner once the failure is cleared.
+pub fn peer_creation_rolls_back_when_origin_is_refused_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) =
+    store.writing(ledger, fn(db) {
+      use _ <- result.try(conversation_sql.create_sessions_and_transcript(db:))
+      use _ <- result.try(conversation_columns_sql.upgrade_sessions(db:))
+      session_configuration_sql.upgrade_sessions(db:)
+    })
+  let caller = session("starter")
+  let peer = session("peer")
+  let assert Ok(_) = conversation.create(ledger, caller)
+  let assert Ok(_) =
+    store_fixture.write(
+      ledger,
+      "CREATE TRIGGER reject_peer_origin BEFORE UPDATE OF started_by ON sessions BEGIN SELECT RAISE(ABORT, 'origin rejected'); END",
+      [],
+    )
+
+  conversation.create_peer(ledger, peer, caller.id, "reviewer")
+  |> should.equal(Error("origin rejected"))
+  store.reading(ledger, session_rows.info(_, peer.id))
+  |> should.equal(Ok(None))
+  conversation.list(ledger) |> should.equal(Ok([caller]))
+
+  let assert Ok(_) =
+    store_fixture.write(ledger, "DROP TRIGGER reject_peer_origin", [])
+  conversation.create_peer(ledger, peer, caller.id, "reviewer")
+  |> should.equal(Ok(Nil))
+  store.reading(ledger, session_rows.info(_, peer.id))
+  |> should.equal(Ok(Some(peer)))
+  store_fixture.read(
+    ledger,
+    "SELECT started_by, role FROM sessions WHERE id=?",
+    [sqlight.text(peer.id)],
+    {
+      use origin <- decode.field(0, decode.string)
+      use role <- decode.field(1, decode.string)
+      decode.success(#(origin, role))
+    },
+  )
+  |> should.equal(Ok([#(caller.id, "reviewer")]))
+  store.close(ledger)
+}
+
+/// Moving a pair through each other's positions also moves their saved
+/// metadata. A failure at the last update rolls back the earlier writes and
+/// leaves the writer ready to retry the same move.
+pub fn moving_rows_rolls_back_metadata_and_releases_its_worktable_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = conversation.create(ledger, session("move"))
+  let assert Ok(_) =
+    store.query(ledger, sqlight.exec(
+      "INSERT INTO transcript(seq, session, payload) VALUES (11, 'move', x'41'), (12, 'move', x'42');
+     INSERT INTO continuation_markers(operation_id, session, seq, payload)
+       VALUES ('first', 'move', 11, x'41'), ('second', 'move', 12, x'42');
+     INSERT INTO transcript_quarantine(seq, session, payload, healed_at)
+       VALUES (11, 'move', x'61', 0), (12, 'move', x'62', 0);
+     CREATE TRIGGER reject_restore BEFORE UPDATE OF seq ON transcript_quarantine
+       WHEN OLD.seq < 0 BEGIN SELECT RAISE(ABORT, 'restore rejected'); END;",
+      _,
+    ))
+  let read = fn(sql) {
+    store_fixture.read(
+      ledger,
+      sql,
+      [],
+      decode.field(0, decode.string, decode.success),
+    )
+  }
+  let payloads =
+    "SELECT hex(payload) FROM transcript WHERE session='move' ORDER BY seq"
+  let markers =
+    "SELECT operation_id FROM continuation_markers WHERE session='move' ORDER BY seq"
+  let quarantine =
+    "SELECT hex(payload) FROM transcript_quarantine WHERE session='move' ORDER BY seq"
+  let assert_no_worktable = fn() {
+    store.query(ledger, fn(db) {
+      store_fixture.one(
+        db,
+        "SELECT COUNT(*) FROM temp.sqlite_schema WHERE name = 'transcript_move_map'",
+        [],
+        decode.field(0, decode.int, decode.success),
+        "missing count",
+      )
+    })
+    |> should.equal(Ok(0))
+  }
+
+  let moves = [#(11, 12), #(12, 11)]
+  conversation.move_rows(ledger, "move", moves)
+  |> should.equal(Error("restore rejected"))
+  read(payloads) |> should.equal(Ok(["41", "42"]))
+  read(markers) |> should.equal(Ok(["first", "second"]))
+  read(quarantine) |> should.equal(Ok(["61", "62"]))
+  assert_no_worktable()
+
+  let assert Ok(_) =
+    store_fixture.write(ledger, "DROP TRIGGER reject_restore", [])
+  conversation.move_rows(ledger, "move", moves) |> should.equal(Ok(Nil))
+  read(payloads) |> should.equal(Ok(["42", "41"]))
+  read(markers) |> should.equal(Ok(["second", "first"]))
+  read(quarantine) |> should.equal(Ok(["62", "61"]))
+  assert_no_worktable()
+  store.close(ledger)
 }

@@ -4,6 +4,7 @@ import albedo/runtime
 import albedo/session/family
 import albedo/storage/mail
 import albedo/support/scratch
+import albedo/support/store_fixture
 import albedo_model as types
 import albedo_sdk/letter as mail_value
 import albedo_sdk/session_info
@@ -87,7 +88,7 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
   |> should.equal(Error("session is closed"))
   conversation.load(ledger, "child") |> should.equal(Ok([]))
   mail.undelivered(ledger, "closed-letter") |> should.be_true
-  store.read(
+  store_fixture.read(
     ledger,
     "SELECT count(*) FROM input_turns",
     [],

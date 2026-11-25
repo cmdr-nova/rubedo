@@ -1,0 +1,6 @@
+-- albedo: add-columns
+ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1));
+ALTER TABLE sessions ADD COLUMN pin_order INTEGER;
+ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
+ALTER TABLE sessions ADD COLUMN opens INTEGER NOT NULL DEFAULT 0 CHECK(opens >= 0);
+ALTER TABLE sessions ADD COLUMN cyber_access TEXT CHECK(cyber_access IS NULL OR cyber_access = 'daybreak_blue');

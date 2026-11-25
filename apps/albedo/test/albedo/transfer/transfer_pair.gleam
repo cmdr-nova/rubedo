@@ -6,6 +6,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/registry
+import albedo/support/store_fixture
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
 import albedo_model as types
@@ -90,7 +91,7 @@ pub fn session(
     )
   list.each(texts, fn(text) {
     let assert Ok(_) =
-      store.write(
+      store_fixture.write(
         daemon.ledger,
         "INSERT INTO transcript(session,payload,row_class) VALUES(?,?,'user')",
         [
@@ -189,7 +190,7 @@ fn wait_active(target: Daemon, id: String, tries: Int) -> Nil {
 /// Whether `session` is a live session on `daemon`.
 pub fn has_session(daemon: Daemon, session: String) -> Bool {
   let assert Ok(found) =
-    store.read(
+    store_fixture.read(
       daemon.ledger,
       "SELECT 1 FROM sessions WHERE id=?",
       [sqlight.text(session)],

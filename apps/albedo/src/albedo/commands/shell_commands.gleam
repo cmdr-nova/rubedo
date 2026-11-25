@@ -3,6 +3,7 @@
 //// persists bounded sanitized output on the core writer, never whole job results.
 
 import albedo/commands/shell_capture
+import albedo/generated/sql/commands/shell_commands_sql
 import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/refusal.{type Refusal}
@@ -13,6 +14,7 @@ import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/letter
 import albedo_sdk/store
+import albedo_sqlite/schema
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -118,28 +120,9 @@ pub type Frame {
 }
 
 pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS shell_commands(session TEXT NOT NULL REFERENCES sessions(id),id TEXT NOT NULL,command TEXT NOT NULL,status TEXT NOT NULL,exit_code INTEGER,output TEXT NOT NULL DEFAULT '',output_bytes INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,error TEXT,history_seq INTEGER,delivery TEXT NOT NULL DEFAULT 'unknown',PRIMARY KEY(session,id)); CREATE INDEX IF NOT EXISTS shell_commands_pending ON shell_commands(session,history_seq); CREATE TABLE IF NOT EXISTS shell_command_output(session TEXT NOT NULL,id TEXT NOT NULL,offset INTEGER NOT NULL,content BLOB NOT NULL,PRIMARY KEY(session,id,offset),FOREIGN KEY(session,id) REFERENCES shell_commands(session,id) ON DELETE CASCADE);",
-  ))
-  use columns <- result.try(store.rows(
-    db,
-    "PRAGMA table_info(shell_commands)",
-    [],
-    decode.field(1, decode.string, decode.success),
-  ))
-  use _ <- result.try(case list.contains(columns, "delivery") {
-    True -> Ok(Nil)
-    False ->
-      store.exec(
-        db,
-        "ALTER TABLE shell_commands ADD COLUMN delivery TEXT NOT NULL DEFAULT 'unknown'",
-      )
-  })
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE INDEX IF NOT EXISTS shell_commands_delivery ON shell_commands(session,delivery,history_seq)",
-  ))
+  use _ <- result.try(shell_commands_sql.create_capture_tables(db: db))
+  use _ <- result.try(shell_commands_sql.add_delivery_column(db: db))
+  use _ <- result.try(shell_commands_sql.index_delivery(db: db))
   use _ <- result.try(case capture_root(db) {
     Some(root) -> {
       use _ <- result.try(recover_captures(db, root))
@@ -147,10 +130,7 @@ pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
     }
     None -> Ok(Nil)
   })
-  store.exec(
-    db,
-    "UPDATE shell_commands SET status='interrupted',error='daemon stopped before command completion' WHERE status='running'",
-  )
+  shell_commands_sql.mark_interrupted(db:)
 }
 
 /// A capture cut short by a crash keeps the prefix both its row and its file
@@ -159,41 +139,24 @@ fn recover_captures(
   db: sqlight.Connection,
   root: String,
 ) -> Result(Nil, String) {
-  use running <- result.try(
-    store.rows(
-      db,
-      "SELECT session,id,output,output_bytes FROM shell_commands WHERE status='running'",
-      [],
-      {
-        use session <- decode.field(0, decode.string)
-        use id <- decode.field(1, decode.string)
-        use preview <- decode.field(2, decode.string)
-        use bytes <- decode.field(3, decode.int)
-        decode.success(#(session, id, preview, bytes))
-      },
-    ),
-  )
+  use running <- result.try(shell_commands_sql.recover_captures(db:))
   list.try_each(running, fn(row) {
-    let #(session, id, preview, bytes) = row
-    let path = capture_path(root, session, id)
+    let path = capture_path(root, row.session, row.id)
     case file_size(path) {
       Error("missing") -> Ok(Nil)
       Error(error) -> Error(error)
       Ok(size) -> {
-        use kept <- result.try(complete(path, int.min(size, bytes)))
+        use kept <- result.try(complete(path, int.min(size, row.output_bytes)))
         use _ <- result.try(case kept < size {
           True -> truncate(path, kept)
           False -> Ok(Nil)
         })
-        store.run(
-          db,
-          "UPDATE shell_commands SET output=?,output_bytes=? WHERE session=? AND id=?",
-          [
-            sqlight.text(prefix(preview, kept)),
-            sqlight.int(kept),
-            sqlight.text(session),
-            sqlight.text(id),
-          ],
+        shell_commands_sql.save_recovered_capture(
+          db: db,
+          output: prefix(row.output, kept),
+          output_bytes: kept,
+          session: row.session,
+          id: row.id,
         )
       }
     }
@@ -206,11 +169,9 @@ fn sweep_captures(db: sqlight.Connection, root: String) -> Result(Nil, String) {
   use sessions <- result.try(entries(root))
   list.try_each(sessions, fn(session) {
     use names <- result.try(entries(root <> "/" <> session))
-    use kept <- result.try(store.rows(
-      db,
-      "SELECT id FROM shell_commands WHERE session=?",
-      [sqlight.text(session)],
-      decode.field(0, decode.string, decode.success),
+    use kept <- result.try(shell_commands_sql.sweep_captures(
+      db: db,
+      session: session,
     ))
     case kept {
       [] -> remove(root <> "/" <> session)
@@ -225,32 +186,37 @@ fn sweep_captures(db: sqlight.Connection, root: String) -> Result(Nil, String) {
   })
 }
 
-fn decoder(session: String) -> decode.Decoder(Command) {
-  use id <- decode.field(0, decode.string)
-  use command <- decode.field(1, decode.string)
-  use status <- decode.field(2, status_decoder())
-  use exit_code <- decode.field(3, decode.optional(decode.int))
-  use output <- decode.field(4, decode.string)
-  use output_bytes <- decode.field(5, decode.int)
-  use truncated <- decode.field(6, decode.int)
-  use error <- decode.field(7, decode.optional(decode.string))
-  use history_seq <- decode.field(8, decode.optional(decode.int))
-  use delivery <- decode.field(9, delivery_decoder())
+fn stored_command(
+  session: String,
+  row: shell_commands_sql.StoredCommandRow,
+) -> Result(Command, String) {
+  use status <- result.try(
+    decode.run(dynamic.string(row.status), status_decoder())
+    |> result.replace_error(
+      "Decoder failed, expected shell command status, got String in 2",
+    ),
+  )
+  use delivery <- result.try(
+    decode.run(dynamic.string(row.delivery), delivery_decoder())
+    |> result.replace_error(
+      "Decoder failed, expected shell command delivery, got String in 9",
+    ),
+  )
   let command =
     Command(
-      id,
-      command,
-      status,
-      exit_code,
-      output,
-      output_bytes,
-      truncated != 0,
-      error,
-      history_seq,
-      delivery,
-      0,
+      id: row.id,
+      command: row.command,
+      status:,
+      exit_code: row.exit_code,
+      output: row.output,
+      output_bytes: row.output_bytes,
+      truncated: row.truncated != 0,
+      error: row.error,
+      history_seq: row.history_seq,
+      delivery:,
+      model_text_bytes: 0,
     )
-  decode.success(
+  Ok(
     Command(
       ..command,
       model_text_bytes: string.byte_size(model_text(session, command)),
@@ -258,21 +224,16 @@ fn decoder(session: String) -> decode.Decoder(Command) {
   )
 }
 
-const columns =
-  "id,command,status,exit_code,output,output_bytes,truncated,error,history_seq,delivery"
-
 fn find_in(
   db: sqlight.Connection,
   session: String,
   id: String,
 ) -> Result(Option(Command), String) {
-  store.rows(
-    db,
-    "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
-    [sqlight.text(session), sqlight.text(id)],
-    decoder(session),
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  use rows <- result.try(shell_commands_sql.find_command(db:, session:, id:))
+  case rows {
+    [] -> Ok(None)
+    [row, ..] -> stored_command(session, row) |> result.map(Some)
+  }
 }
 
 pub fn read_in(
@@ -280,13 +241,8 @@ pub fn read_in(
   session: String,
   id: String,
 ) -> Result(Command, String) {
-  store.one(
-    db,
-    "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
-    [sqlight.text(session), sqlight.text(id)],
-    decoder(session),
-    "shell command not found",
-  )
+  use found <- result.try(find_in(db, session, id))
+  option.to_result(found, "shell command not found")
 }
 
 /// The command, or `ShellCommandNotFound` when the session has none by that id.
@@ -296,34 +252,18 @@ pub fn read(
   id: String,
 ) -> Result(Command, Refusal) {
   use found <- result.try(
-    store.snapshot(ledger, fn(db) {
-      store.rows(
-        db,
-        "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
-        [sqlight.text(session), sqlight.text(id)],
-        decoder(session),
-      )
-    })
+    store.snapshot(ledger, find_in(_, session, id))
     |> refusal.storage,
   )
-  case found {
-    [command, ..] -> Ok(command)
-    [] -> Error(refusal.ShellCommandNotFound)
-  }
+  option.to_result(found, refusal.ShellCommandNotFound)
 }
 
 pub fn pending_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(Command), String) {
-  store.rows(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM shell_commands WHERE session=? AND history_seq IS NULL ORDER BY id LIMIT 32",
-    [sqlight.text(session)],
-    decoder(session),
-  )
+  shell_commands_sql.pending_commands(db:, session:)
+  |> result.try(list.try_map(_, stored_command(session, _)))
 }
 
 pub fn pending(
@@ -345,10 +285,11 @@ pub fn attach_in(
     Running, _ -> Error("shell command is still running")
     _, Some(_) -> Error("shell command is already attached")
     _, None ->
-      store.run(
-        db,
-        "UPDATE shell_commands SET history_seq=? WHERE session=? AND id=?",
-        [sqlight.int(seq), sqlight.text(session), sqlight.text(id)],
+      shell_commands_sql.attach_in(
+        db: db,
+        history_seq: Some(seq),
+        session: session,
+        id: id,
       )
   }
 }
@@ -358,13 +299,11 @@ pub fn mark_delivered_in(
   session: String,
   id: String,
 ) -> Result(Command, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE shell_commands SET delivery='delivered' WHERE session=? AND id=? AND delivery='pending' AND history_seq>0 AND status!='running'",
-      [sqlight.text(session), sqlight.text(id)],
-    ),
-  )
+  use _ <- result.try(shell_commands_sql.mark_delivered_in(
+    db: db,
+    session: session,
+    id: id,
+  ))
   read_in(db, session, id)
 }
 
@@ -374,14 +313,8 @@ pub fn history_in(
   first: Int,
   last: Int,
 ) -> Result(List(Command), String) {
-  store.rows(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM shell_commands WHERE session=? AND history_seq>=? AND history_seq<=?",
-    [sqlight.text(session), sqlight.int(first), sqlight.int(last)],
-    decoder(session),
-  )
+  shell_commands_sql.history_commands(db:, session:, first:, last:)
+  |> result.try(list.try_map(_, stored_command(session, _)))
 }
 
 /// Duplicate lookup precedes every mutable admission check, including the UUID age.
@@ -394,21 +327,11 @@ pub fn admit(
 ) -> Result(#(Command, Bool), Refusal) {
   store.query(ledger, fn(db) {
     store.transaction_with(db, refusal.Unavailable, fn() {
-      use prior <- result.try(
-        store.rows(
-          db,
-          "SELECT "
-            <> columns
-            <> " FROM shell_commands WHERE session=? AND id=?",
-          [sqlight.text(session), sqlight.text(id)],
-          decoder(session),
-        )
-        |> refusal.storage,
-      )
+      use prior <- result.try(find_in(db, session, id) |> refusal.storage)
       case prior {
-        [prior, ..] if prior.command == command -> Ok(#(prior, False))
-        [_, ..] -> Error(refusal.ShellCommandConflict)
-        [] -> {
+        Some(prior) if prior.command == command -> Ok(#(prior, False))
+        Some(_) -> Error(refusal.ShellCommandConflict)
+        None -> {
           use _ <- result.try(operations.validate_id(id, usage.now()))
           use _ <- result.try(
             case
@@ -445,10 +368,11 @@ pub fn admit(
             },
           )
           use _ <- result.try(
-            store.run(
-              db,
-              "INSERT INTO shell_commands(session,id,command,status,delivery) VALUES(?,?,?,'running','pending')",
-              [sqlight.text(session), sqlight.text(id), sqlight.text(command)],
+            shell_commands_sql.admit(
+              db: db,
+              session: session,
+              id: id,
+              command: command,
             )
             |> refusal.storage,
           )
@@ -492,22 +416,17 @@ pub fn append(
             None ->
               insert_chunks(db, session, id, c.output_bytes, <<text:utf8>>)
           })
-          use _ <- result.try(
-            store.run(
-              db,
-              "UPDATE shell_commands SET output=?,output_bytes=?,truncated=? WHERE session=? AND id=?",
-              [
-                sqlight.text(preview),
-                sqlight.int(c.output_bytes + string.byte_size(text)),
-                sqlight.int(case truncated || c.truncated {
-                  True -> 1
-                  False -> 0
-                }),
-                sqlight.text(session),
-                sqlight.text(id),
-              ],
-            ),
-          )
+          use _ <- result.try(shell_commands_sql.append(
+            db: db,
+            output: preview,
+            output_bytes: c.output_bytes + string.byte_size(text),
+            truncated: case truncated || c.truncated {
+              True -> 1
+              False -> 0
+            },
+            session: session,
+            id: id,
+          ))
           read_in(db, session, id)
         }
         _ -> Ok(c)
@@ -535,18 +454,13 @@ fn insert_chunks(
     bit_array.slice(bytes, length, size - length)
   {
     Ok(chunk), Ok(rest) -> {
-      use _ <- result.try(
-        store.run(
-          db,
-          "INSERT INTO shell_command_output(session,id,offset,content) VALUES(?,?,?,?)",
-          [
-            sqlight.text(session),
-            sqlight.text(id),
-            sqlight.int(offset),
-            sqlight.blob(chunk),
-          ],
-        ),
-      )
+      use _ <- result.try(shell_commands_sql.insert_chunks(
+        db: db,
+        session: session,
+        id: id,
+        offset: offset,
+        content: chunk,
+      ))
       insert_chunks(db, session, id, offset + length, rest)
     }
     _, _ -> Error("invalid shell output chunk")
@@ -556,15 +470,7 @@ fn insert_chunks(
 /// Where a database file keeps its captures: `shell-output/<session>/<id>`
 /// beside it. None for a database without a file.
 fn capture_root(db: sqlight.Connection) -> Option(String) {
-  case
-    store.one(
-      db,
-      "SELECT file FROM pragma_database_list WHERE name='main'",
-      [],
-      decode.field(0, decode.string, decode.success),
-      "main database is unavailable",
-    )
-  {
+  case schema.main_database_path(db) {
     Ok("") | Error(_) -> None
     Ok(file) -> Some(directory_of(file) <> "/shell-output")
   }
@@ -652,19 +558,14 @@ pub fn finish(
   error: Option(String),
 ) -> Result(Command, String) {
   store.query(ledger, fn(db) {
-    use _ <- result.try(
-      store.run(
-        db,
-        "UPDATE shell_commands SET status=?,exit_code=?,error=? WHERE session=? AND id=? AND status='running'",
-        [
-          sqlight.text(status_name(status)),
-          sqlight.nullable(sqlight.int, exit_code),
-          sqlight.nullable(sqlight.text, error),
-          sqlight.text(session),
-          sqlight.text(id),
-        ],
-      ),
-    )
+    use _ <- result.try(shell_commands_sql.finish(
+      db: db,
+      status: status_name(status),
+      exit_code: exit_code,
+      error: error,
+      session: session,
+      id: id,
+    ))
     read_in(db, session, id)
   })
 }
@@ -787,31 +688,20 @@ fn stored_chunks(
   offset: Int,
   limit: Int,
 ) -> Result(#(BitArray, Int), String) {
-  use chunks <- result.try(
-    store.rows(
-      db,
-      "SELECT content,offset FROM shell_command_output WHERE session=? AND id=? AND offset>=COALESCE((SELECT MAX(offset) FROM shell_command_output WHERE session=? AND id=? AND offset<=?),0) AND offset<? AND offset+length(content)>? ORDER BY offset",
-      [
-        sqlight.text(session),
-        sqlight.text(id),
-        sqlight.text(session),
-        sqlight.text(id),
-        sqlight.int(offset),
-        sqlight.int(offset + limit + 4),
-        sqlight.int(offset),
-      ],
-      {
-        use content <- decode.field(0, decode.bit_array)
-        use start <- decode.field(1, decode.int)
-        decode.success(#(content, start))
-      },
-    ),
-  )
+  use chunks <- result.try(shell_commands_sql.stored_chunks(
+    db:,
+    session:,
+    id:,
+    offset:,
+    end_offset: offset + limit + 4,
+  ))
   // At most a page plus its two edge rows of `chunk_limit` bytes each.
   let bytes =
-    list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.0:bits>> })
+    list.fold(chunks, <<>>, fn(acc, item) { <<acc:bits, item.content:bits>> })
   let start =
-    list.first(chunks) |> result.map(fn(c) { c.1 }) |> result.unwrap(offset)
+    list.first(chunks)
+    |> result.map(fn(chunk) { chunk.offset })
+    |> result.unwrap(offset)
   Ok(#(bytes, start))
 }
 
@@ -1117,33 +1007,35 @@ pub fn copy_in(
   old: Int,
   new: Int,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO shell_commands(session,id,command,status,exit_code,output,output_bytes,truncated,error,history_seq,delivery) SELECT ?,id,command,status,exit_code,output,output_bytes,truncated,error,?,delivery FROM shell_commands WHERE session=? AND history_seq=?",
-      [
-        sqlight.text(branch),
-        sqlight.int(new),
-        sqlight.text(source),
-        sqlight.int(old),
-      ],
-    ),
+  // The generated command copy binds positions as decimal text. Reject
+  // values outside SQLite's integer range before CAST could clamp them.
+  use <- bool.guard(
+    old < -9_223_372_036_854_775_808
+      || old > 9_223_372_036_854_775_807
+      || new < -9_223_372_036_854_775_808
+      || new > 9_223_372_036_854_775_807,
+    Error("shell fork position is outside the SQLite integer range"),
   )
-  use _ <- result.try(
-    store.run(
-      db,
-      "INSERT INTO shell_command_output(session,id,offset,content) SELECT ?,o.id,o.offset,o.content FROM shell_command_output o JOIN shell_commands c ON c.session=o.session AND c.id=o.id WHERE c.session=? AND c.history_seq=?",
-      [sqlight.text(branch), sqlight.text(source), sqlight.int(old)],
-    ),
-  )
+  use _ <- result.try(shell_commands_sql.copy_fork_command(
+    db:,
+    branch:,
+    source:,
+    new_position: int.to_string(new),
+    old_position: int.to_string(old),
+  ))
+  use _ <- result.try(shell_commands_sql.copy_fork_output_chunks(
+    db:,
+    branch:,
+    source:,
+    old_position: Some(old),
+  ))
   case capture_root(db) {
     None -> Ok(Nil)
     Some(root) -> {
-      use ids <- result.try(store.rows(
-        db,
-        "SELECT id FROM shell_commands WHERE session=? AND history_seq=?",
-        [sqlight.text(source), sqlight.int(old)],
-        decode.field(0, decode.string, decode.success),
+      use ids <- result.try(shell_commands_sql.copied_capture_ids(
+        db: db,
+        session: source,
+        history_seq: old,
       ))
       list.try_each(ids, fn(id) {
         let path = capture_path(root, source, id)
@@ -1155,16 +1047,4 @@ pub fn copy_in(
       })
     }
   }
-}
-
-/// A newly loaded actor has no live helper handle. Never rerun an orphan.
-pub fn interrupt_orphans_in(
-  db: sqlight.Connection,
-  session: String,
-) -> Result(Nil, String) {
-  store.run(
-    db,
-    "UPDATE shell_commands SET status='interrupted',error='session owner stopped before command completion' WHERE session=? AND status='running'",
-    [sqlight.text(session)],
-  )
 }

@@ -89,11 +89,17 @@ daemon and extension readers share. Their statements run in core:
 transcript, as typed operations the store carries
 ([core table operations](extensions.md#core-table-operations)). Core code that
 already holds a connection calls them directly, such as `session_rows.read_info`
-and `transcript_rows.snapshot`. The stored row format lives in
+and `transcript_rows.snapshot`. The SDK history fold and the daemon's transcript
+loader both read bounded pages through `transcript_rows.sources`. The stored row
+format lives in
 [`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam).
 Transcript writes stay in
 [`conversation.gleam`](../apps/albedo/src/albedo/history/conversation.gleam).
-Extensions that index transcript rows by position follow a fork or a cut through
+When tool results settle into order, conversation stages the position map in a
+temporary table on the writer's connection. The move updates transcript
+positions and their metadata in one transaction and drops the map before
+returning. Rollback also removes the map. Extensions that index transcript rows
+by position follow a fork or a cut through
 [`FollowPlugin`](plugins.md#daemon-contributions) inside that transaction. A
 follower's error rolls back the fork or rewind. Callers pass
 `runtime.followers`, which holds every declared extension's followers, enabled

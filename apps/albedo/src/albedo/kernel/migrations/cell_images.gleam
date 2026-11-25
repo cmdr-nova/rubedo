@@ -1,5 +1,7 @@
 //// Existing migration of inline cell screenshots into shared image payloads.
 
+import albedo/generated/sql/kernel/cell_storage_sql
+import albedo/generated/sql/kernel/migrations/cell_images_sql
 import albedo/kernel/cell_codec
 import albedo_file
 
@@ -7,7 +9,7 @@ import albedo/kernel as python
 import albedo_sdk/images
 import albedo_sdk/storage as handle
 import albedo_sdk/store
-import gleam/dynamic/decode
+import albedo_sqlite/generated/sql/backup_sql
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -20,12 +22,9 @@ pub const name = "cell_images"
 /// Move legacy inline cell screenshots into the shared image store. Each page
 /// commits independently; an interrupted startup rechecks the remaining rows.
 pub fn run(storage: store.Store, backup: String) -> Result(Int, String) {
-  use tables <- result.try(store.read(
-    storage,
-    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cells'",
-    [],
-    decode.dynamic,
-  ))
+  use tables <- result.try(
+    store.reading(storage, cell_storage_sql.when_cells(db: _)),
+  )
   case tables {
     [] -> Ok(0)
     _ -> migrate_existing_cells(storage, backup)
@@ -36,12 +35,9 @@ fn migrate_existing_cells(
   storage: store.Store,
   backup: String,
 ) -> Result(Int, String) {
-  use applied <- result.try(store.read(
-    storage,
-    "SELECT 1 FROM migrations WHERE name='cell_images'",
-    [],
-    decode.dynamic,
-  ))
+  use applied <- result.try(
+    store.reading(storage, cell_images_sql.applied(db: _)),
+  )
   case applied {
     [] -> migrate_image_pages(storage, backup, 0, 0)
     _ -> Ok(0)
@@ -56,31 +52,18 @@ fn migrate_image_pages(
 ) -> Result(Int, String) {
   let page =
     store.query(storage, fn(db) {
-      use rows <- result.try(
-        store.rows(
-          db,
-          "SELECT rowid,payload FROM cells WHERE rowid>? AND payload IS NOT NULL AND instr(payload,CAST('image' AS BLOB))>0 ORDER BY rowid LIMIT 16",
-          [sqlight.int(after)],
-          {
-            use rowid <- decode.field(0, decode.int)
-            use payload <- decode.field(1, decode.bit_array)
-            decode.success(#(rowid, payload))
-          },
-        ),
-      )
+      use rows <- result.try(cell_images_sql.legacy_image_page(db:, after:))
       case rows {
         [] ->
-          store.run(
-            db,
-            "INSERT OR IGNORE INTO migrations(name,applied_at) VALUES('cell_images',unixepoch())",
-            [],
-          )
+          cell_images_sql.record_applied(db:)
           |> result.replace(#(0, None))
         _ -> {
           use _ <- result.try(
             case
               moved == 0
-              && list.any(rows, fn(row) { cell_codec.has_inline_image(row.1) })
+              && list.any(rows, fn(row) {
+                cell_codec.has_inline_image(row.payload)
+              })
             {
               True -> backup_before_migration(db, backup)
               False -> Ok(Nil)
@@ -89,11 +72,11 @@ fn migrate_image_pages(
           use count <- result.try(
             store.transaction(db, fn() {
               list.try_fold(rows, 0, fn(count, row) {
-                case cell_codec.has_inline_image(row.1) {
+                case cell_codec.has_inline_image(row.payload) {
                   False -> Ok(count)
                   True -> {
                     use decoded <- result.try(
-                      cell_codec.unpack(row.1, fn(_) { Error(Nil) })
+                      cell_codec.unpack(row.payload, fn(_) { Error(Nil) })
                       |> result.replace_error("invalid legacy cell image"),
                     )
                     case decoded {
@@ -104,17 +87,14 @@ fn migrate_image_pages(
                           outcome.images,
                         ))
                         use _ <- result.try(
-                          store.run(
-                            db,
-                            "UPDATE cells SET payload=? WHERE rowid=?",
-                            [
-                              sqlight.blob(
-                                cell_codec.pack(Ok(
-                                  python.Outcome(..outcome, images: stored),
-                                )),
-                              ),
-                              sqlight.int(row.0),
-                            ],
+                          cell_images_sql.rewrite_image_payload(
+                            db:,
+                            payload: Some(
+                              cell_codec.pack(Ok(
+                                python.Outcome(..outcome, images: stored),
+                              )),
+                            ),
+                            row_id: row.row_id,
                           ),
                         )
                         Ok(count + 1)
@@ -127,7 +107,7 @@ fn migrate_image_pages(
             }),
           )
           let assert Ok(last) = list.last(rows)
-          Ok(#(count, Some(last.0)))
+          Ok(#(count, Some(last.row_id)))
         }
       }
     })
@@ -146,6 +126,6 @@ fn backup_before_migration(
   albedo_file.ensure_parent(path)
   case albedo_file.is_regular(path) {
     True -> Ok(Nil)
-    False -> store.run(db, "VACUUM INTO ?", [sqlight.text(path)])
+    False -> backup_sql.vacuum_into(db:, path:)
   }
 }

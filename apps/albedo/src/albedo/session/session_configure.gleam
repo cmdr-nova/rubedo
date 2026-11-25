@@ -245,6 +245,7 @@ pub fn change(
                       timestamp,
                       candidate.provider_profile,
                     )
+                    |> result.replace(Nil)
                   _ -> Ok(Nil)
                 }
               },
