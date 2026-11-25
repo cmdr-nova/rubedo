@@ -389,6 +389,44 @@ func TestLaunchdObservedShellDiagnostics(t *testing.T) {
 	}
 }
 
+// macOS 27 replaced the shell signing requirement with a cdhash requirement
+// list. testdata/launchd/lwcr-cdhash.txt is the capture of a running agent
+// whose LWCR block launchd printed in that shape.
+func TestLaunchdParsesCDHashRequirement(t *testing.T) {
+	job, err := fixtureUnit.parseLaunchd(nativeCapture(t, "lwcr-cdhash"))
+	if err != nil || job.State != "running" || job.PID != 2465 || !job.NeverExited || job.Runs != 1 {
+		t.Fatalf("cdhash requirement: %+v %v", job, err)
+	}
+	// The empty list carries no hash; a listed hash is the same shape.
+	for name, input := range map[string]string{
+		"hashed":     strings.Replace(nativeCapture(t, "lwcr-cdhash"), "0 = \t\t\t\t]", "0 = \t\t\t\t\t0123456789abcdef\n\t\t\t\t]", 1),
+		"two hashes": strings.Replace(nativeCapture(t, "lwcr-cdhash"), "0 = \t\t\t\t]", "0 = \t\t\t\t\t0123456789abcdef\n\t\t\t\t\t1 = \t\t\t\t\tfedcba9876543210\n\t\t\t\t]", 1),
+	} {
+		if _, err := fixtureUnit.parseLaunchd(input); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	base := nativeCapture(t, "lwcr-cdhash")
+	list := "0 = \t\t\t\t]"
+	for name, input := range map[string]string{
+		"unterminated list": strings.Replace(base, list, "0 = \t\t\t\t", 1),
+		"unknown reqs key":  strings.Replace(base, "\t\t\t\"cdhash\" => {", "\t\t\t\"cdhash\" => {\n\t\t\t\"extra\" => 1", 1),
+		"not a hash":        strings.Replace(base, list, "0 = \t\t\t\t\tnot a hash\n\t\t\t\t]", 1),
+		"skipped index":     strings.Replace(base, list, "1 = \t\t\t\t\t0123456789abcdef\n\t\t\t\t]", 1),
+		"unknown list key":  strings.Replace(base, list, "0 = {\n\t\t\t\t]", 1),
+		"unnested cdhash":   strings.Replace(base, "\t\t\t\"cdhash\" => {\n\t\t\t\t\"$in\" => [\n\t\t\t\t\t0 = \t\t\t\t]\n\t\t\t}", "\t\t\t\"cdhash\" => [\n\t\t\t\t0 = \t\t\t\t]", 1),
+		"shell and cdhash":  strings.Replace(base, "\t\t\t\"cdhash\" => {", "\t\t\t\"signing-identifier\" => \"com.apple.sh\"\n\t\t\t\"cdhash\" => {", 1),
+		"wrong comp":        strings.Replace(base, `"comp" => 1`, `"comp" => 2`, 1),
+		"missing ccat":      strings.Replace(base, "\t\t\"ccat\" => 0\n", "", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := fixtureUnit.parseLaunchd(input); err == nil {
+				t.Fatal("edited cdhash requirement accepted")
+			}
+		})
+	}
+}
+
 func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 	data, err := os.ReadFile("testdata/home-manager/daemon.plist")
 	if err != nil {

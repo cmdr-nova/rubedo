@@ -9,6 +9,8 @@ Sanitization also shortens `PATH` and removes runner-only environment keys.
 
 The directory contains these sanitized fixtures:
 
+- `lwcr-cdhash.txt` records a running macOS 27 service with a cdhash requirement
+  list with one blank hash entry and the properties `managed LWCR | has LWCR`.
 - `idle.txt` comes from Astra probe `69467/base.txt`.
 - `running.txt` comes from the Fable v2 real-daemon running capture.
 - `path-trigger.txt` contains the event-triggers block from Astra

@@ -621,46 +621,119 @@ func launchdServeArguments(arguments []string) bool {
 	return filepath.IsAbs(program) && slices.Equal(arguments[1:], []string{"daemon", "--serve"})
 }
 
-// launchctl's observed shell requirement metadata has one fixed nested block.
+// launchctl prints this code requirement metadata in two fixed shapes: a shell
+// signing requirement, and the cdhash requirement list a current macOS prints.
+// Anything else is not this CLI's agent.
 func validLaunchdLWCR(lines []string) bool {
+	const (
+		inFields = iota
+		inRequirements
+		inCDHash
+		inCDHashList
+	)
 	fields := map[string]string{}
 	requirements := map[string]string{}
-	inRequirements, closedRequirements := false, false
+	state := inFields
+	closedRequirements, closedCDHash, closedList := false, false, false
+	hashes := 0
 	for _, line := range lines {
-		if line == "\t\t\"reqs\" => {" {
-			if inRequirements || closedRequirements {
+		switch state {
+		case inFields:
+			if line == "\t\t\"reqs\" => {" {
+				if len(fields) != 0 || closedRequirements {
+					return false
+				}
+				state = inRequirements
+			} else if !launchdLWCScalar(line, "\t\t", fields) {
 				return false
 			}
-			inRequirements = true
-			continue
-		}
-		if line == "\t\t}" {
-			if !inRequirements {
+		case inRequirements:
+			switch {
+			case line == "\t\t}":
+				state, closedRequirements = inFields, true
+			case line == "\t\t\t\"cdhash\" => {" && !closedCDHash:
+				state = inCDHash
+			default:
+				if !launchdLWCScalar(line, "\t\t\t", requirements) {
+					return false
+				}
+			}
+		case inCDHash:
+			switch {
+			case line == "\t\t\t}":
+				state, closedCDHash = inRequirements, true
+			case line == "\t\t\t\t\"$in\" => [" && !closedList:
+				state = inCDHashList
+			default:
 				return false
 			}
-			inRequirements = false
-			closedRequirements = true
-			continue
+		case inCDHashList:
+			entry, closed := strings.CutSuffix(line, "]")
+			// launchd pads out to the closing bracket with tabs, and the last
+			// entry shares its line with it. Only the tabs go, so an entry
+			// without a hash still reads as "index = ".
+			entry = strings.TrimRight(entry, "\t")
+			if entry != "" {
+				if !strings.HasPrefix(entry, "\t\t\t\t\t") || strings.HasPrefix(entry, "\t\t\t\t\t\t") {
+					return false
+				}
+				index, value, ok := strings.Cut(strings.TrimPrefix(entry, "\t\t\t\t\t"), " = ")
+				number, e := decimal(index, 31)
+				if !ok || e != nil || number != uint64(hashes) || !launchdLWCHash(strings.TrimSpace(value)) {
+					return false
+				}
+				hashes++
+			}
+			if closed {
+				state, closedList = inCDHash, true
+			}
 		}
-		prefix := "\t\t"
-		target := fields
-		if inRequirements {
-			prefix = "\t\t\t"
-			target = requirements
-		}
-		if !strings.HasPrefix(line, prefix) || strings.HasPrefix(line, prefix+"\t") {
-			return false
-		}
-		key, value, ok := strings.Cut(strings.TrimPrefix(line, prefix), " => ")
-		if !ok {
-			return false
-		}
-		if _, exists := target[key]; exists {
-			return false
-		}
-		target[key] = value
 	}
-	return !inRequirements && closedRequirements && len(fields) == 3 && fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" && len(requirements) == 2 && requirements[`"signing-identifier"`] == `"com.apple.sh"` && requirements[`"validation-category"`] == "1"
+	return state == inFields && closedRequirements && len(fields) == 3 &&
+		fields[`"vers"`] == "1" && fields[`"comp"`] == "1" && fields[`"ccat"`] == "0" &&
+		validLaunchdRequirements(requirements, closedCDHash && closedList)
+}
+
+// launchdLWCScalar reads one "key" => value line of a requirement block.
+func launchdLWCScalar(line, prefix string, target map[string]string) bool {
+	if !strings.HasPrefix(line, prefix) || strings.HasPrefix(line, prefix+"\t") {
+		return false
+	}
+	key, value, ok := strings.Cut(strings.TrimPrefix(line, prefix), " => ")
+	if !ok {
+		return false
+	}
+	if _, exists := target[key]; exists {
+		return false
+	}
+	target[key] = value
+	return true
+}
+
+// launchdLWCHash accepts an absent hash or a hexadecimal hash of the lengths
+// launchd may print.
+func launchdLWCHash(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) < 2 || len(value) > 128 || len(value)%2 != 0 {
+		return false
+	}
+	for _, r := range value {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// validLaunchdRequirements accepts the shell signing requirement, or nothing
+// beside the cdhash block that carries the required hashes.
+func validLaunchdRequirements(requirements map[string]string, cdhash bool) bool {
+	if cdhash {
+		return len(requirements) == 0
+	}
+	return len(requirements) == 2 && requirements[`"signing-identifier"`] == `"com.apple.sh"` && requirements[`"validation-category"`] == "1"
 }
 
 // launchdRemovedProblem marks this CLI's agent that launchd still holds
