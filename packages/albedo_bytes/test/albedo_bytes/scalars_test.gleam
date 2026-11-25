@@ -12,6 +12,7 @@ fn referenced_size(text: String) -> Int
 pub fn scalar_slices_preserve_combining_marks_and_utf8_boundaries_test() -> Nil {
   let text = "a\u{0301}😀z"
   scalars.length(text) |> should.equal(4)
+  scalars.chunks(text, 3) |> should.equal(["a\u{0301}😀", "z"])
   scalars.take(text, 2) |> should.equal("a\u{0301}")
   scalars.drop(text, 2) |> should.equal("😀z")
   scalars.tail(text, 2) |> should.equal("😀z")

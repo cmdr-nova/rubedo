@@ -2,6 +2,7 @@
 
 import gleam/bit_array
 import gleam/int
+import gleam/list
 import gleam/string
 
 pub fn length(text: String) -> Int {
@@ -31,6 +32,24 @@ pub fn slice(text: String, from: Int, count: Int) -> String {
   let size = bit_array.byte_size(start) - bit_array.byte_size(rest)
   let assert <<part:bytes-size(size), _:bytes>> = start
   copied_text(part)
+}
+
+/// Split text into nonempty chunks of at most `size` scalars. A size below
+/// one selects one scalar per chunk. Each chunk owns only its own bytes.
+pub fn chunks(text: String, size: Int) -> List(String) {
+  split_chunks(<<text:utf8>>, int.max(size, 1), [])
+}
+
+fn split_chunks(bytes: BitArray, size: Int, acc: List(String)) -> List(String) {
+  case bytes {
+    <<>> -> list.reverse(acc)
+    _ -> {
+      let rest = skip(bytes, size)
+      let len = bit_array.byte_size(bytes) - bit_array.byte_size(rest)
+      let assert <<part:bytes-size(len), _:bytes>> = bytes
+      split_chunks(rest, size, [copied_text(part), ..acc])
+    }
+  }
 }
 
 pub fn drop(text: String, count: Int) -> String {
