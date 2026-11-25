@@ -3,11 +3,13 @@
 
 import albedo_model as types
 import albedo_model/size
+import albedo_rolling/generated/sql/state_sql
 import albedo_sdk/compaction
 import albedo_sdk/image_codec
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/tool
+import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -46,9 +48,8 @@ type View {
 
 /// A saved row. With `cut_prefix` on `cut_hash`, `cutoff` counts user
 /// messages; a row without it predates that and counts items under one source.
-type Row {
-  Row(summary: String, cutoff: Int, cut_hash: String)
-}
+type Row =
+  state_sql.LoadStateRow
 
 /// A saved state that still matches this history, split at its cut.
 type Resumed {
@@ -115,7 +116,7 @@ fn load_config() -> Result(Config, String) {
 
 /// The tables rolling creates. Rolling declares them, and snapcompact's text
 /// fallback reaches them through this module.
-pub const tables = ["rolling_compaction_state", "rolling_compaction_observation"]
+pub const tables = ["rolling_compaction_state"]
 
 /// The owner of rolling's tables. The strategy and `initialise` run their
 /// SQL under the owner's handle, which `storage.as_owner` gives a caller
@@ -374,43 +375,32 @@ pub fn validate_config(config: Config) -> Result(Config, String) {
 
 pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
   use own <- result.try(owned(caller, None))
-  storage.query(own, fn(db) {
-    storage.exec(
-      db,
-      "CREATE TABLE IF NOT EXISTS rolling_compaction_state(session TEXT PRIMARY KEY,summary TEXT NOT NULL,cutoff_count INTEGER NOT NULL CHECK(cutoff_count >= 0),source_hash TEXT NOT NULL);",
-    )
-  })
+  storage.query(own, state_sql.initialise_schema(db: _))
 }
 
-/// Reads the one row per session these tables keep, where no row yet is a
-/// normal answer rather than an error. (`store.one` reports it as one.)
-fn read_one(
-  ledger: storage.Storage,
-  sql: String,
-  arguments: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(Option(a), String) {
-  storage.read(ledger, sql, arguments, decoder)
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
-}
+/// Deletes saved rolling state on the session deletion transaction.
+pub const forget_session = state_sql.delete_session
 
-fn row_decoder() -> decode.Decoder(Row) {
-  use summary <- decode.field(0, decode.string)
-  use cutoff <- decode.field(1, decode.int)
-  use cut_hash <- decode.field(2, decode.string)
-  decode.success(Row(summary, cutoff, cut_hash))
+/// Discard a saved summary on the transcript's rewind connection. A replay
+/// can match the old user fingerprint with different answers.
+pub fn truncate(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use installed <- result.try(state_sql.has_rolling_table(db:))
+  case installed {
+    [1] -> forget_session(db, session)
+    [0] -> Ok(Nil)
+    _ -> Error("could not inspect installed rolling storage")
+  }
 }
 
 fn load_state(
   ledger: storage.Storage,
   session: String,
 ) -> Result(Option(Row), String) {
-  read_one(
-    ledger,
-    "SELECT summary,cutoff_count,source_hash FROM rolling_compaction_state WHERE session=?",
-    [sqlight.text(session)],
-    row_decoder(),
-  )
+  storage.reading(ledger, state_sql.load_state(db: _, session: session))
+  |> albedo_sqlite.optional_first
 }
 
 /// Folds evicted history into the summary one chunk at a time, so a long
@@ -514,7 +504,7 @@ fn resume(
 ) -> #(Option(Resumed), Bool) {
   case saved {
     None -> #(None, False)
-    Some(Row(summary, cutoff, cut_hash)) ->
+    Some(state_sql.LoadStateRow(summary, cutoff, cut_hash)) ->
       case string.split_once(cut_hash, cut_prefix) {
         Ok(#("", fingerprint)) -> {
           let state = State(summary, compaction.Cut(cutoff, fingerprint))
@@ -565,14 +555,11 @@ fn save_state(
   session: String,
   state: State,
 ) -> Result(Nil, String) {
-  storage.write(
-    ledger,
-    "INSERT INTO rolling_compaction_state(session,summary,cutoff_count,source_hash) VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET summary=excluded.summary,cutoff_count=excluded.cutoff_count,source_hash=excluded.source_hash",
-    [
-      sqlight.text(session),
-      sqlight.text(state.summary),
-      sqlight.int(state.cut.users),
-      sqlight.text(cut_prefix <> state.cut.fingerprint),
-    ],
-  )
+  storage.writing(ledger, state_sql.save_state(
+    db: _,
+    session: Some(session),
+    summary: state.summary,
+    users: state.cut.users,
+    source_hash: cut_prefix <> state.cut.fingerprint,
+  ))
 }

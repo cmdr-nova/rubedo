@@ -6,6 +6,8 @@
 //// disable via settings for text-only models.
 
 import albedo_clock
+import albedo_ext_snapcompact/generated/sql/extension_sql
+import albedo_sqlite
 
 import albedo_bytes/digest
 import albedo_bytes/scalars
@@ -68,12 +70,6 @@ const args_bytes = 8192
 /// Cached frames unreferenced this long are pruned at startup, through the
 /// created_at index.
 const frame_retention_ms = 2_592_000_000
-
-const frame_schema =
-  "CREATE TABLE IF NOT EXISTS snapcompact_frames(key TEXT PRIMARY KEY,hash TEXT NOT NULL,data TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS snapcompact_frames_created ON snapcompact_frames(created_at);"
-
-const archive_schema =
-  "CREATE TABLE IF NOT EXISTS snapcompact_archive(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,text TEXT NOT NULL,dropped INTEGER NOT NULL CHECK(dropped >= 0));"
 
 const truncation_note =
   "The conversation above this message was truncated; its earlier history could not be archived."
@@ -240,9 +236,8 @@ type Archive {
   Archive(cut: compaction.Cut, text: String, dropped: Int)
 }
 
-type FrameRow {
-  FrameRow(key: String, hash: String, width: Int, height: Int, bytes: Int)
-}
+type FrameRow =
+  extension_sql.KnownRowsRow
 
 fn window() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
@@ -360,23 +355,13 @@ pub fn extension() -> extension.Extension {
     ["snapcompact-memory"],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
-      extension.CleanPlugin(forget_archive),
       extension.FeaturePlugin(rolling.owner()),
       ..compaction_plugins()
     ],
-    initialise,
+    extension.no_initialise,
     tables: tables,
     uses: [],
   )
-}
-
-/// The archive goes with its session. Frames are cached by content, not
-/// session, so they stay.
-fn forget_archive(
-  db: sqlight.Connection,
-  session: String,
-) -> Result(Nil, String) {
-  storage.forget_session(db, ["snapcompact_archive"], session)
 }
 
 /// The saved archive and the transcript binding stay available after a switch
@@ -389,10 +374,12 @@ pub fn memory() -> extension.Extension {
     [
       extension.FeaturePlugin(rolling.owner()),
       extension.TransferPlugin(transfer.adapter()),
+      extension.CleanPlugin(extension_sql.delete_session),
       extension.FollowPlugin(fn(db, change) {
         case change {
           // The user-only cut can match again after replay with new replies.
-          follow.Truncated(session, _) -> forget_archive(db, session)
+          follow.Truncated(session, _) ->
+            extension_sql.delete_session(db: db, session: session)
           follow.Forked(..)
           | follow.WorktreeRemoved(..)
           | follow.WorktreeCreated -> Ok(Nil)
@@ -486,7 +473,7 @@ fn strategy_with(
   )
 }
 
-/// The tables snapcompact and snapcompact-memory keep: frames cached by
+/// The tables snapcompact-memory keeps: frames cached by
 /// content, and each session's archive. Rolling's tables stay rolling's.
 pub const tables = ["snapcompact_frames", "snapcompact_archive"]
 
@@ -495,13 +482,12 @@ pub const tables = ["snapcompact_frames", "snapcompact_archive"]
 fn initialise(setup: extension.Setup) -> Result(Nil, String) {
   use _ <- result.try(rolling.initialise(setup.storage))
   storage.query(setup.storage, fn(db) {
-    use _ <- result.try(storage.exec(db, frame_schema <> archive_schema))
+    use _ <- result.try(extension_sql.initialise_schema(db: db))
     // A failed prune only costs disk space, never a turn.
     let _ =
-      storage.exec(
-        db,
-        "DELETE FROM snapcompact_frames WHERE created_at < "
-          <> int.to_string(albedo_clock.system_ms() - frame_retention_ms),
+      extension_sql.prune_frames(
+        db: db,
+        cutoff: albedo_clock.system_ms() - frame_retention_ms,
       )
     Ok(Nil)
   })
@@ -1084,7 +1070,10 @@ fn frames(
   let fresh =
     list.map2(missing, rendered, fn(kv, frame) {
       let #(width, height, bytes, data) = frame
-      #(FrameRow(kv.0, sha256(data), width, height, bytes), data)
+      #(
+        extension_sql.KnownRowsRow(kv.0, sha256(data), width, height, bytes),
+        data,
+      )
     })
   // A failed cache write only costs a re-render next request.
   let _ =
@@ -1092,18 +1081,15 @@ fn frames(
       list.each(fresh, fn(cached) {
         let #(row, data) = cached
         let _ =
-          storage.run(
-            db,
-            "INSERT OR IGNORE INTO snapcompact_frames(key,hash,data,width,height,bytes,created_at) VALUES(?,?,?,?,?,?,?)",
-            [
-              sqlight.text(row.key),
-              sqlight.text(row.hash),
-              sqlight.text(data),
-              sqlight.int(row.width),
-              sqlight.int(row.height),
-              sqlight.int(row.bytes),
-              sqlight.int(albedo_clock.system_ms()),
-            ],
+          extension_sql.frames(
+            db: db,
+            key: Some(row.key),
+            hash: row.hash,
+            data: data,
+            width: row.width,
+            height: row.height,
+            bytes: row.bytes,
+            created_at: albedo_clock.system_ms(),
           )
         Nil
       })
@@ -1142,24 +1128,10 @@ fn known_rows(
 ) -> Dict(String, FrameRow) {
   keys
   |> list.filter_map(fn(key) {
-    storage.one(
-      db,
-      "SELECT key,hash,width,height,bytes FROM snapcompact_frames WHERE key=?",
-      [sqlight.text(key)],
-      frame_row_decoder(),
-      "frame row missing",
-    )
+    extension_sql.known_rows(db: db, key: key)
+    |> albedo_sqlite.first(missing: "frame row missing")
   })
   |> rows_by_key
-}
-
-fn frame_row_decoder() -> decode.Decoder(FrameRow) {
-  use key <- decode.field(0, decode.string)
-  use hash <- decode.field(1, decode.string)
-  use width <- decode.field(2, decode.int)
-  use height <- decode.field(3, decode.int)
-  use bytes <- decode.field(4, decode.int)
-  decode.success(FrameRow(key, hash, width, height, bytes))
 }
 
 fn frame_image(
@@ -1180,14 +1152,9 @@ fn frame_image(
 }
 
 fn read_data(db: sqlight.Connection, key: String) -> Result(String, Nil) {
-  storage.one(
-    db,
-    "SELECT data FROM snapcompact_frames WHERE key=?",
-    [sqlight.text(key)],
-    decode.field(0, decode.string, decode.success),
-    "frame data missing",
-  )
+  extension_sql.read_data(db: db, key: key)
   |> result.replace_error(Nil)
+  |> albedo_sqlite.first(missing: Nil)
 }
 
 fn archive_inputs(
@@ -1222,19 +1189,13 @@ fn load_archive(
   scope: storage.Storage,
   session: String,
 ) -> Result(Option(Archive), String) {
-  storage.read(
-    scope,
-    "SELECT users,fingerprint,text,dropped FROM snapcompact_archive WHERE session=?",
-    [sqlight.text(session)],
-    {
-      use users <- decode.field(0, decode.int)
-      use fingerprint <- decode.field(1, decode.string)
-      use text <- decode.field(2, decode.string)
-      use dropped <- decode.field(3, decode.int)
-      decode.success(Archive(compaction.Cut(users, fingerprint), text, dropped))
-    },
+  storage.reading(scope, extension_sql.load_archive(db: _, session: session))
+  |> result.map(
+    list.map(_, fn(row) {
+      Archive(compaction.Cut(row.users, row.fingerprint), row.text, row.dropped)
+    }),
   )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  |> albedo_sqlite.optional_first
 }
 
 fn save_archive(
@@ -1242,15 +1203,12 @@ fn save_archive(
   session: String,
   archive: Archive,
 ) -> Result(Nil, String) {
-  storage.write(
-    scope,
-    "INSERT INTO snapcompact_archive(session,users,fingerprint,text,dropped) VALUES(?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text,dropped=excluded.dropped",
-    [
-      sqlight.text(session),
-      sqlight.int(archive.cut.users),
-      sqlight.text(archive.cut.fingerprint),
-      sqlight.text(archive.text),
-      sqlight.int(archive.dropped),
-    ],
-  )
+  storage.writing(scope, extension_sql.save_archive(
+    db: _,
+    session: Some(session),
+    users: archive.cut.users,
+    fingerprint: archive.cut.fingerprint,
+    text: archive.text,
+    dropped: archive.dropped,
+  ))
 }

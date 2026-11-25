@@ -2,11 +2,13 @@
 
 import albedo_sdk/transfer.{RowId, Shift, Table}
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
-    ..transfer.declare("paperclips", [Table("paperclips", 1, scope)], []),
+    ..transfer.declare(
+      "paperclips",
+      [Table("paperclips", 1, transfer.session_scope)],
+      [],
+    ),
     shifts: [Shift("paperclips", "id", RowId("paperclips"))],
     workspaces: [#("paperclips", "cwd")],
   )

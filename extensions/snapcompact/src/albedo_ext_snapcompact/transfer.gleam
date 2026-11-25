@@ -2,13 +2,11 @@
 
 import albedo_sdk/transfer.{Excluded, Table}
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
 pub fn adapter() -> transfer.Adapter {
   transfer.declare(
     "snapcompact-memory",
     [
-      Table("snapcompact_archive", 1, scope),
+      Table("snapcompact_archive", 1, transfer.session_scope),
     ],
     [
       Excluded(

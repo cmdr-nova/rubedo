@@ -98,7 +98,10 @@ text. Settings validation requires `0 < tailPercent < triggerPercent < 100` and
 Session transfer carries the saved archive. The destination renders its frames
 from the transferred text as needed. A rewind clears the saved archive in the
 same transaction that cuts the transcript, so replaying the same prompts cannot
-bring back frames of the old replies.
+bring back frames of the old replies. `snapcompact-memory` initializes the
+archive tables, prunes old cached frames on startup, and removes a deleted
+session's archive. Its setup also initializes rolling storage for the text
+fallback.
 
 Snapcompact's Gleam extension owns archive normalization and pagination. It
 expands tabs to four spaces and folds adjacent CR/LF runs into full-block cells.
@@ -139,9 +142,10 @@ A fork copies the nodes and pending memories whose whole source span it keeps. A
 rewind drops the nodes and pending memories that reach past the cut, and the
 complete children of a dropped node become the frontier again. See
 [`graph.follow`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam). The graph's
-tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent` declare its
-owner, so the graph's functions run under its storage handle whichever strategy
-calls them.
+tables belong to `lcm-memory`, which initializes them and removes the graph when
+a session is deleted. `coding-lcm` and `persistent-agent` declare its owner, so
+the graph's functions run under its storage handle whichever strategy calls
+them. `persistent-agent` initializes and cleans up its own failed-merge records.
 
 `persistent-agent` consolidates memories while they take more than
 `memoryTokens` and stops once they fit it. Six tenths of `memoryTokens` only

@@ -1,6 +1,7 @@
 //// Webhook permissions, hooks and deliveries of moved sessions, and the
 //// source's hooks a move retires.
 
+import albedo_ext_webhooks/generated/sql/transfer_sql
 import albedo_ext_webhooks/ledger as hooks
 import albedo_sdk/storage
 import albedo_sdk/transfer.{Table}
@@ -10,19 +11,14 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
-const scoped_hooks =
-  "hook IN (SELECT id FROM webhook_hooks WHERE session IN (SELECT id FROM transfer_scope))"
-
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
     ..transfer.declare(
       "webhooks",
       [
-        Table("webhook_permissions", 1, scope),
-        Table("webhook_hooks", 1, scope),
-        Table("webhook_deliveries", 1, scoped_hooks),
+        Table("webhook_permissions", 1, transfer.session_scope),
+        Table("webhook_hooks", 1, transfer.session_scope),
+        Table("webhook_deliveries", 1, transfer_sql.hook_scope),
       ],
       [
         transfer.Excluded(

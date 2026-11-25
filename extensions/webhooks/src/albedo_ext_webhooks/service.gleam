@@ -4,6 +4,7 @@ import albedo_bytes/digest
 import albedo_ext_webhooks/ledger as hooks
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
+import albedo_sdk/storage
 import albedo_sdk/webhook_address as webhook_intake
 import albedo_web/etag
 import gleam/bit_array
@@ -207,27 +208,27 @@ fn dispatch(
       )
     }
     Get, ["hooks", id] -> {
-      use hook <- result.try(
-        hooks.find(daemon.storage, id) |> result.map_error(failure),
+      let db = daemon.storage
+      use #(hook, overview) <- result.try(
+        storage.snapshot(db, fn(connection) {
+          use hook <- result.try(
+            hooks.find_in(connection, id) |> result.map_error(failure),
+          )
+          use view <- result.try(configuration_view(query, False))
+          use overview <- result.map(case view {
+            True -> Ok(None)
+            False ->
+              hooks.overview_in(db, connection, hook)
+              |> result.map_error(failure)
+              |> result.map(Some)
+          })
+          #(hook, overview)
+        }),
       )
-      use view <- result.try(configuration_view(query, False))
-      use value <- result.try(case view {
-        True -> Ok(configuration(hook))
-        False -> {
-          use pending <- result.try(
-            hooks.pending_count(daemon.storage, hook.session, id)
-            |> result.map_error(failure),
-          )
-          use deferred <- result.try(
-            hooks.last_failure(daemon.storage, hook.session, id)
-            |> result.map_error(failure),
-          )
-          Ok(hook_view(
-            hooks.Overview(hook, pending, deferred),
-            daemon.intake_port(),
-          ))
-        }
-      })
+      let value = case overview {
+        None -> configuration(hook)
+        Some(overview) -> hook_view(overview, daemon.intake_port())
+      }
       Ok(api.reply(200, value) |> response.set_header("etag", hook_etag(hook)))
     }
     Patch, ["hooks", id] -> {

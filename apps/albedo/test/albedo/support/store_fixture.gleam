@@ -1,0 +1,56 @@
+//// Opens and inspects test stores with independent fixture SQL.
+
+import albedo_sdk/core_tables
+import albedo_sdk/store.{type Store}
+import albedo_sqlite
+import gleam/dynamic/decode
+import gleam/otp/actor
+import sqlight
+
+pub fn start(
+  path: String,
+  tables: core_tables.Tables,
+) -> Result(Store, actor.StartError) {
+  store.start(path, "", tables)
+}
+
+pub fn start_with_schema(
+  path: String,
+  sql: String,
+  tables: core_tables.Tables,
+) -> Result(Store, actor.StartError) {
+  store.start(path, sql, tables)
+}
+
+pub fn read(
+  ledger: Store,
+  sql: String,
+  arguments: List(sqlight.Value),
+  decoder: decode.Decoder(a),
+) -> Result(List(a), String) {
+  store.reading(ledger, albedo_sqlite.rows(
+    sql,
+    on: _,
+    with: arguments,
+    expecting: decoder,
+  ))
+}
+
+pub fn write(
+  ledger: Store,
+  sql: String,
+  arguments: List(sqlight.Value),
+) -> Result(Nil, String) {
+  store.writing(ledger, albedo_sqlite.run(sql, on: _, with: arguments))
+}
+
+pub fn one(
+  db: sqlight.Connection,
+  sql: String,
+  arguments: List(sqlight.Value),
+  decoder: decode.Decoder(a),
+  missing: String,
+) -> Result(a, String) {
+  albedo_sqlite.rows(sql, on: db, with: arguments, expecting: decoder)
+  |> albedo_sqlite.first(missing:)
+}

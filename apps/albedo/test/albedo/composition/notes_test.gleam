@@ -10,7 +10,9 @@
 //// not have.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_ext_notes/extension as notes
+import albedo_ext_notes/generated/sql/extension_sql
 import albedo_model as types
 import albedo_model/size
 import albedo_property
@@ -243,15 +245,19 @@ fn check_shown(
 }
 
 pub fn notes_follow_what_each_compaction_evicted_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(Nil) =
-    notes.initialise(storage.new(ledger, "notes", notes.tables))
+    storage.query(
+      storage.new(ledger, "notes", notes.tables),
+      extension_sql.initialise_schema,
+    )
   let layer = layer()
   use ops <- albedo_property.run(
     120,
     qcheck.generic_list(op_generator(), qcheck.bounded_int(0, 14)),
   )
-  let assert Ok(Nil) = store.write(ledger, "DELETE FROM compaction_notes", [])
+  let assert Ok(Nil) =
+    store_fixture.write(ledger, "DELETE FROM compaction_notes", [])
   list.index_fold(ops, Model([], None, 0), fn(model, op, index) {
     step(ledger, layer, model, op, index)
   })

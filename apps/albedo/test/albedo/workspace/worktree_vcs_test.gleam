@@ -2,11 +2,13 @@
 //// can't catch a mismatch with what they really write (.jj/repo, --git-common-dir, porcelain).
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/workspace/local_run
 import albedo/workspace/worktree
 import albedo_ext_git/extension as git
 import albedo_ext_jj/extension as jj
 import albedo_ext_work/extension as work_extension
+import albedo_ext_work/generated/sql/ledger_sql
 import albedo_ext_work/ledger as work
 import albedo_sdk/extension
 import albedo_sdk/follow
@@ -24,8 +26,12 @@ fn followers() -> List(follow.Follower) {
 }
 
 fn new_ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
-  let assert Ok(Nil) = work.initialise(storage.new(ledger, "work", work.tables))
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(Nil) =
+    storage.query(
+      storage.new(ledger, "work", work.tables),
+      ledger_sql.initialise_schema,
+    )
   ledger
 }
 

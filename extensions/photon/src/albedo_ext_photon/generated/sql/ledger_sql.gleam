@@ -1,0 +1,412 @@
+import albedo_sqlite
+import albedo_sqlite/marmot_script
+import gleam/dynamic/decode
+import gleam/option.{type Option}
+import sqlight
+
+/// Generated from src/albedo_ext_photon/ledger/sql/advance_checkpoint.sql
+pub fn advance_checkpoint(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  sequence sequence: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO photon_checkpoints (session,server,recipient,sequence) VALUES(@session,@server,@recipient,@sequence) ON CONFLICT (session,server,recipient) DO UPDATE SET sequence=max(sequence,excluded.sequence)",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.int(sequence),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/cursor.sql
+pub fn cursor(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT sequence FROM photon_checkpoints WHERE session=@session AND server=@server AND recipient=@recipient",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(server), sqlight.text(recipient)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_checkpoints.sql
+pub fn delete_checkpoints(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_checkpoints WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_messages.sql
+pub fn delete_messages(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_messages WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_outbox.sql
+pub fn delete_outbox(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_outbox WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_pending_letter.sql
+pub fn delete_pending_letter(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  id id: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "DELETE FROM photon_pending_reads WHERE session=@session AND server=@server AND recipient=@recipient AND letter_id=@id RETURNING CAST(1 AS INTEGER) AS \"present!\"",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(id),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_pending_reads.sql
+pub fn delete_pending_reads(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_pending_reads WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_queued.sql
+pub fn delete_queued(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_outbox WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_reactions.sql
+pub fn delete_reactions(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_reactions WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_replies.sql
+pub fn delete_replies(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_replies WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/enqueue_answer.sql
+pub fn enqueue_answer(
+  db db: sqlight.Connection,
+  text text: String,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO photon_outbox (session,server,recipient,guid,text) SELECT session,server,recipient,guid,@text FROM photon_messages WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid AND NOT EXISTS ( SELECT CAST(1 AS INTEGER) AS \"present!\" FROM photon_replies r WHERE r.session=@session AND r.server=@server AND r.recipient=@recipient AND r.guid=@guid ) ON CONFLICT DO NOTHING",
+    on: db,
+    with: [
+      sqlight.text(text),
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/initialise_schema.sql
+pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
+  albedo_sqlite.exec(
+    marmot_script.source(
+      "src/albedo_ext_photon/ledger/sql/initialise_schema.sql",
+      "CREATE TABLE IF NOT EXISTS photon_checkpoints (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, sequence INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_messages (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_replies (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_reactions (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      attempted_at INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE INDEX IF NOT EXISTS photon_reactions_recent\n      ON photon_reactions(session, server, recipient, attempted_at);\n    CREATE TABLE IF NOT EXISTS photon_pending_reads (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_outbox (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));",
+    ),
+    on: db,
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/insert_message_receipt.sql
+pub fn insert_message_receipt(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO photon_messages (session,server,recipient,guid) VALUES(@session,@server,@recipient,@guid) ON CONFLICT DO NOTHING RETURNING CAST(1 AS INTEGER) AS \"present!\"",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/previous_reply.sql
+pub type PreviousReplyRow {
+  PreviousReplyRow(text: String, sent_guid: Option(String))
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/previous_reply.sql
+pub fn previous_reply(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(List(PreviousReplyRow), String) {
+  albedo_sqlite.rows(
+    "SELECT text,sent_guid FROM photon_replies WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+    expecting: {
+      use text <- decode.field(0, decode.string)
+      use sent_guid <- decode.field(1, decode.optional(decode.string))
+      decode.success(PreviousReplyRow(text:, sent_guid:))
+    },
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/queued_in.sql
+pub type QueuedInRow {
+  QueuedInRow(guid: String, text: String)
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/queued_in.sql
+pub fn queued_in(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+) -> Result(List(QueuedInRow), String) {
+  albedo_sqlite.rows(
+    "SELECT guid,text FROM photon_outbox WHERE session=@session AND server=@server AND recipient=@recipient ORDER BY rowid LIMIT 1",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(server), sqlight.text(recipient)],
+    expecting: {
+      use guid <- decode.field(0, decode.string)
+      use text <- decode.field(1, decode.string)
+      decode.success(QueuedInRow(guid:, text:))
+    },
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/read_pending_letter.sql
+pub fn read_pending_letter(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT letter_id FROM photon_pending_reads WHERE session=@session AND server=@server AND recipient=@recipient",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(server), sqlight.text(recipient)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/record_sent.sql
+pub fn record_sent(
+  db db: sqlight.Connection,
+  sent sent: Option(String),
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE photon_replies SET sent_guid=@sent WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, sent),
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/release_refused.sql
+pub fn release_refused(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_replies WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid AND sent_guid IS NULL",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/reply_state.sql
+pub type ReplyStateRow {
+  ReplyStateRow(sent: Int, queued: Int)
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/reply_state.sql
+pub fn reply_state(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: Option(String),
+) -> Result(List(ReplyStateRow), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(EXISTS(SELECT 1 FROM photon_replies WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid AND sent_guid IS NOT NULL) AS INTEGER) AS sent, CAST(EXISTS(SELECT 1 FROM photon_outbox WHERE session=@session AND server=@server AND recipient=@recipient) AS INTEGER) AS queued",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.nullable(sqlight.text, guid),
+    ],
+    expecting: {
+      use sent <- decode.field(0, decode.int)
+      use queued <- decode.field(1, decode.int)
+      decode.success(ReplyStateRow(sent:, queued:))
+    },
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/reserve_reaction.sql
+pub fn reserve_reaction(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO photon_reactions(session,server,recipient,guid,attempted_at) SELECT session,server,recipient,guid,unixepoch() FROM photon_messages WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid AND NOT EXISTS ( SELECT CAST(1 AS INTEGER) AS \"present!\" FROM photon_reactions WHERE session=@session AND server=@server AND recipient=@recipient AND attempted_at > unixepoch() - 60 ) ON CONFLICT DO NOTHING RETURNING CAST(1 AS INTEGER) AS \"present!\"",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/reserve_reply.sql
+pub fn reserve_reply(
+  db db: sqlight.Connection,
+  text text: String,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  guid guid: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO photon_replies(session,server,recipient,guid,text) SELECT session,server,recipient,guid,@text FROM photon_messages WHERE session=@session AND server=@server AND recipient=@recipient AND guid=@guid ON CONFLICT DO NOTHING RETURNING CAST(1 AS INTEGER) AS present",
+    on: db,
+    with: [
+      sqlight.text(text),
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(guid),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/upsert_pending_read.sql
+pub fn upsert_pending_read(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  key key: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "INSERT INTO photon_pending_reads(session,server,recipient,letter_id) VALUES(@session,@server,@recipient,@key) ON CONFLICT(session,server,recipient) DO UPDATE SET letter_id=excluded.letter_id",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(key),
+    ],
+  )
+}

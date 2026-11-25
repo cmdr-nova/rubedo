@@ -18,10 +18,7 @@ pub fn extension() -> extension.Extension {
     "discord",
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
-    [
-      extension.StartupPlugin(start_manager),
-      extension.CleanPlugin(ledger.forget),
-    ],
+    [extension.StartupPlugin(start_manager)],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
     uses:,

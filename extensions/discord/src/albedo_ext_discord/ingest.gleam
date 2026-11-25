@@ -5,6 +5,8 @@
 
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_ext_discord/generated/sql/ingest_sql
+import albedo_ext_discord/generated/sql/ledger_sql
 import albedo_ext_discord/ledger
 import albedo_ext_discord/refs
 import albedo_sdk/input
@@ -12,6 +14,7 @@ import albedo_sdk/letter as mail_value
 import albedo_sdk/mail
 import albedo_sdk/storage
 import albedo_sdk/transfer
+import albedo_sqlite
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -168,7 +171,7 @@ pub fn ingest_reaction(
       use recipient <- result.try(recipient(connection, bot))
       case recipient {
         None -> Ok(False)
-        Some(#(session, owner, stored_self)) -> {
+        Some(ingest_sql.RecipientRow(session, owner, stored_self)) -> {
           let self_id = option.or(self_id, stored_self)
           use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
           use delivery <- result.try(reaction_delivery(
@@ -314,7 +317,7 @@ pub fn ingest(
       use found <- result.try(recipient(connection, bot))
       case found {
         None -> Ok(False)
-        Some(#(session, owner, stored_self)) -> {
+        Some(ingest_sql.RecipientRow(session, owner, stored_self)) -> {
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
           case message.is_dm {
@@ -331,24 +334,9 @@ pub fn ingest(
 fn recipient(
   connection: sqlight.Connection,
   bot: String,
-) -> Result(Option(#(String, String, Option(String))), String) {
-  storage.rows(
-    connection,
-    "SELECT session,owner_id,user_id FROM discord_bots WHERE id=?",
-    [sqlight.text(bot)],
-    {
-      use session <- decode.field(0, decode.string)
-      use owner <- decode.field(1, decode.string)
-      use user <- decode.field(2, decode.optional(decode.string))
-      decode.success(#(session, owner, user))
-    },
-  )
-  |> result.map(fn(rows) {
-    case rows {
-      [] -> None
-      [row, ..] -> Some(row)
-    }
-  })
+) -> Result(Option(ingest_sql.RecipientRow), String) {
+  ingest_sql.recipient(db: connection, bot:)
+  |> albedo_sqlite.optional_first
 }
 
 fn direct(
@@ -368,21 +356,20 @@ fn direct(
     message.author.id,
   ))
   case own, allowed {
-    True, _ -> {
-      // The bot's own DM lands in a channel it may already know.
-      use known <- result.try(known_channel(connection, bot, message.channel_id))
-      case known {
-        True -> ledger.advance(connection, bot, message.channel_id, message.id)
-        False -> Ok(Nil)
-      }
+    True, _ ->
+      ledger_sql.advance_existing_cursor(
+        db: connection,
+        bot:,
+        channel: message.channel_id,
+        message: message.id,
+      )
       |> result.replace(False)
-    }
     False, True -> {
-      use _ <- result.try(ledger.advance(
-        connection,
-        bot,
-        message.channel_id,
-        message.id,
+      use _ <- result.try(ledger_sql.upsert_cursor(
+        db: connection,
+        bot:,
+        channel: message.channel_id,
+        message: message.id,
       ))
       store_letter(
         db,
@@ -406,20 +393,6 @@ fn direct(
   }
 }
 
-fn known_channel(
-  connection: sqlight.Connection,
-  bot: String,
-  channel: String,
-) -> Result(Bool, String) {
-  storage.rows(
-    connection,
-    "SELECT 1 FROM discord_cursors WHERE bot=? AND channel_id=?",
-    [sqlight.text(bot), sqlight.text(channel)],
-    decode.success(Nil),
-  )
-  |> result.map(fn(rows) { rows != [] })
-}
-
 fn guild(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -438,11 +411,11 @@ fn guild(
   case config {
     None -> Ok(False)
     Some(config) -> {
-      use _ <- result.try(ledger.advance(
-        connection,
-        bot,
-        message.channel_id,
-        message.id,
+      use _ <- result.try(ledger_sql.upsert_cursor(
+        db: connection,
+        bot:,
+        channel: message.channel_id,
+        message: message.id,
       ))
       case own || { config.mentions_only && !message.mentions_me } {
         True -> Ok(False)

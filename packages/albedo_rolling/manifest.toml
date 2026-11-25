@@ -47,6 +47,7 @@ packages = [
 [requirements]
 albedo_model = { path = "../albedo_model" }
 albedo_sdk = { path = "../albedo_sdk" }
+albedo_sqlite = { path = "../albedo_sqlite" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
 sqlight = { version = ">= 1.2.0 and < 2.0.0" }

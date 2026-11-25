@@ -1,6 +1,7 @@
 //// A moved session's bot with its channels, people, cursors and refs, and
 //// the source's bot a move turns off.
 
+import albedo_ext_discord/generated/sql/transfer_sql
 import albedo_ext_discord/ledger as discord
 import albedo_ext_discord/manager
 import albedo_sdk/storage
@@ -10,23 +11,18 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
-const bots =
-  "bot IN (SELECT id FROM discord_bots WHERE session IN (SELECT id FROM transfer_scope))"
-
 pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
   transfer.Adapter(
     ..transfer.declare(
       "discord",
       [
-        Table("discord_bots", 1, scope),
-        Table("discord_channels", 1, bots),
-        Table("discord_allowed", 1, bots),
-        Table("discord_requests", 1, bots),
-        Table("discord_cursors", 1, bots),
-        Table("discord_channel_refs", 1, bots),
-        Table("discord_message_refs", 1, bots),
+        Table("discord_bots", 1, transfer.session_scope),
+        Table("discord_channels", 1, transfer_sql.bot_scope),
+        Table("discord_allowed", 1, transfer_sql.bot_scope),
+        Table("discord_requests", 1, transfer_sql.bot_scope),
+        Table("discord_cursors", 1, transfer_sql.bot_scope),
+        Table("discord_channel_refs", 1, transfer_sql.bot_scope),
+        Table("discord_message_refs", 1, transfer_sql.bot_scope),
       ],
       [],
     ),

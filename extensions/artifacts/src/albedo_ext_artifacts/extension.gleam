@@ -1,3 +1,4 @@
+import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/rpc
 import albedo_ext_artifacts/service
@@ -36,7 +37,7 @@ pub fn extension() -> extension.Extension {
         )
       }),
     ],
-    extension.storage_initialise(ledger.initialise),
+    extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,
     uses: [],
   )

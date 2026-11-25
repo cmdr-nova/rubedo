@@ -1,3 +1,4 @@
+import albedo_ext_work/generated/sql/ledger_sql
 import albedo_ext_work/ledger as work
 import albedo_ext_work/migrations/cwd
 import albedo_ext_work/rpc
@@ -95,7 +96,7 @@ pub fn extension() -> harness_extension.Extension {
         ],
       ),
     ],
-    harness_extension.storage_initialise(work.initialise),
+    harness_extension.schema_initialise(ledger_sql.initialise_schema),
     tables: work.tables,
     uses:,
   )

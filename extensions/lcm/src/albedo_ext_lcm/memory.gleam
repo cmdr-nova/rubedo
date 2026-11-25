@@ -30,6 +30,7 @@ pub fn extension() -> extension.Extension {
       // The graph belongs to every strategy that writes it, so it follows
       // history here, once, whichever strategy is installed.
       extension.FollowPlugin(graph.follow),
+      extension.CleanPlugin(graph.forget_session),
     ],
     extension.storage_initialise(graph.initialise),
     tables: graph.tables,

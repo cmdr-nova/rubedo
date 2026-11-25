@@ -10,7 +10,9 @@
 //// dict, which must agree after every step.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo/workspace/worktree
+import albedo_ext_work/generated/sql/ledger_sql
 import albedo_ext_work/ledger as work
 import albedo_property
 import albedo_sdk/storage
@@ -258,9 +260,9 @@ fn check(scope: storage.Storage, model: Dict(Int, Entry)) -> Nil {
 pub fn the_ledger_matches_a_model_across_workspaces_and_sessions_test() -> Nil {
   let generator = qcheck.generic_list(op(), qcheck.bounded_int(0, 40))
   use ops <- albedo_property.run(150, generator)
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(ledger, "work", work.tables)
-  let assert Ok(_) = work.initialise(scope)
+  let assert Ok(_) = storage.query(scope, ledger_sql.initialise_schema)
   let _ =
     list.index_fold(ops, dict.new(), fn(model, op, step) {
       let model = apply(scope, ledger, model, op, step)
@@ -273,9 +275,9 @@ pub fn the_ledger_matches_a_model_across_workspaces_and_sessions_test() -> Nil {
 /// Two writes at one revision force the race a sequence cannot: exactly one
 /// wins.
 pub fn only_one_concurrent_edit_wins_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(ledger, "work", work.tables)
-  let assert Ok(_) = work.initialise(scope)
+  let assert Ok(_) = storage.query(scope, ledger_sql.initialise_schema)
   let assert Ok(item) =
     work.create(scope, worktree.origins(), "/cwd", "original", "", None)
   let reply = process.new_subject()
@@ -306,9 +308,9 @@ fn must(holds: Bool) -> Nil {
 /// Deleting a session keeps the items assigned to another session, freed
 /// from a parent that went with it.
 pub fn forgetting_a_session_keeps_another_sessions_child_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(ledger, "work", work.tables)
-  let assert Ok(_) = work.initialise(scope)
+  let assert Ok(_) = storage.query(scope, ledger_sql.initialise_schema)
   let origins = worktree.origins()
   let assert Ok(parent) =
     work.create_assigned(

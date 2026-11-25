@@ -1,6 +1,11 @@
 //// Durable hook definitions. All mutations run on the daemon store owner.
 
+import albedo_ext_webhooks/generated/sql/deliveries_sql
+import albedo_ext_webhooks/generated/sql/ledger_sql
+import albedo_ext_webhooks/generated/sql/receipts_sql
+import albedo_ext_webhooks/generated/sql/settlement_sql
 import albedo_sdk/letter as mail_value
+import albedo_sqlite
 
 import albedo_bytes/digest
 import albedo_bytes/ids
@@ -70,17 +75,8 @@ pub type Overview {
   Overview(hook: Hook, pending: Int, deferral: Option(String))
 }
 
-pub type Receipt {
-  Receipt(
-    id: String,
-    hook: String,
-    session: String,
-    received_at: String,
-    delivered_at: Option(String),
-    attempts: Int,
-    deferral: Option(String),
-  )
-}
+pub type Receipt =
+  receipts_sql.ReceiptRow
 
 pub type Error {
   Invalid(String)
@@ -95,56 +91,20 @@ pub type Error {
   Gone(session: String, name: String, url: Option(String), first: Bool)
 }
 
-pub type Delivery {
-  Delivery(
-    id: String,
-    hook: String,
-    name: String,
-    session: String,
-    body: BitArray,
+pub type Delivery =
+  deliveries_sql.DeliveryRow
+
+fn hook_from_row(row: ledger_sql.HookRow) -> Hook {
+  Hook(
+    row.id,
+    row.session,
+    row.name,
+    row.enabled == 1,
+    row.signature_header,
+    row.signature_prefix,
+    row.revision,
   )
 }
-
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS webhook_permissions (
- session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
- agent_manage INTEGER NOT NULL DEFAULT 0 CHECK(agent_manage IN (0,1)),
- revision INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE IF NOT EXISTS webhook_hooks (
- id TEXT PRIMARY KEY,
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- name TEXT NOT NULL,
- secret TEXT NOT NULL,
- enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
- signature_header TEXT NOT NULL DEFAULT 'x-albedo-signature',
- signature_prefix TEXT NOT NULL DEFAULT 'sha256=',
- revision INTEGER NOT NULL DEFAULT 1,
- UNIQUE(session,name)
-);
-CREATE INDEX IF NOT EXISTS webhook_hooks_session ON webhook_hooks(session);
-CREATE TABLE IF NOT EXISTS webhook_deliveries (
- id TEXT PRIMARY KEY,
- hook TEXT NOT NULL,
- name TEXT NOT NULL,
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- body BLOB NOT NULL,
- body_sha256 TEXT NOT NULL,
- event_key TEXT,
- received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- delivered_at TEXT,
- attempts INTEGER NOT NULL DEFAULT 0,
- last_error TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS webhook_event_key ON webhook_deliveries(hook,event_key) WHERE event_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(session);
-CREATE TABLE IF NOT EXISTS webhook_upgrades (
- name TEXT PRIMARY KEY,
- done_at INTEGER NOT NULL
-);
-"
 
 /// Creates or upgrades the webhook tables, after the inbox they refer to.
 pub fn initialise(
@@ -153,51 +113,21 @@ pub fn initialise(
 ) -> Result(Nil, String) {
   use _ <- result.try(inbox.initialise(db))
   storage.query(db, fn(connection) {
-    use _ <- result.try(storage.exec(connection, schema))
-    use _ <- result.try(
-      storage.add_columns(connection, "webhook_permissions", [
-        #("revision", "INTEGER NOT NULL DEFAULT 1"),
-      ]),
-    )
+    use _ <- result.try(ledger_sql.initialise_schema(db: connection))
+    use _ <- result.try(ledger_sql.add_revision(db: connection))
     // `moved_to` is set once the hook's session moved to another daemon: its
     // url there, or '' when it has none. `moved_noted` once a refused
     // delivery told the session.
-    use _ <- result.try(
-      storage.add_columns(connection, "webhook_hooks", [
-        #("moved_to", "TEXT"),
-        #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
-      ]),
-    )
-    use _ <- result.try(storage.exec(connection, indexes))
-    use checked <- result.try(storage.rows(
-      connection,
-      "SELECT 1 FROM webhook_upgrades WHERE name='filed'",
-      [],
-      decode.success(Nil),
-    ))
+    use _ <- result.try(ledger_sql.add_hook_columns(db: connection))
+    // Build indexes after the columns they reference exist.
+    use _ <- result.try(ledger_sql.initialise_indexes(db: connection))
+    use checked <- result.try(ledger_sql.upgrade_done(db: connection))
     use <- bool.guard(checked != [], Ok(Nil))
     use _ <- result.try(settle(db, connection, inbox, None))
-    storage.run(
-      connection,
-      "INSERT INTO webhook_upgrades(name,done_at) VALUES('filed',?)",
-      [sqlight.int(albedo_clock.system_ms())],
-    )
+    ledger_sql.initialise(db: connection, done_at: albedo_clock.system_ms())
   })
 }
 
-/// After the columns they name exist: an upgraded table gains them first.
-/// Receipts page a hook's deliveries by id, and its deliveries from before
-/// the inbox, the only ones its own `delivered_at` marks, apart.
-const indexes =
-  "
-CREATE INDEX IF NOT EXISTS webhook_deliveries_hook ON webhook_deliveries(hook,id);
-CREATE INDEX IF NOT EXISTS webhook_delivered_before ON webhook_deliveries(hook,id) WHERE delivered_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS webhook_received ON webhook_deliveries(received_at,id);
-CREATE INDEX IF NOT EXISTS webhook_session_received ON webhook_deliveries(session,received_at,id);
-"
-
-/// The grouping a hook's letters are filed under in the inbox
-/// (`input.Filed`), which receipts page by.
 fn letters_of(hook: String) -> String {
   "webhook:" <> hook
 }
@@ -236,67 +166,60 @@ fn settle_after(
   after: #(String, String),
 ) -> Result(Nil, String) {
   let #(received, id) = after
-  use page <- result.try(
-    storage.rows(
-      connection,
-      "SELECT id,hook,received_at,delivered_at IS NULL FROM webhook_deliveries WHERE "
-        <> case session {
-        None -> "?1 IS NULL"
-        Some(_) -> "session=?1"
-      }
-        <> " AND (received_at,id)>(?2,?3) ORDER BY received_at,id LIMIT ?4",
-      [
-        sqlight.nullable(sqlight.text, session),
-        sqlight.text(received),
-        sqlight.text(id),
-        sqlight.int(settle_page),
-      ],
-      {
-        use id <- decode.field(0, decode.string)
-        use hook <- decode.field(1, decode.string)
-        use received <- decode.field(2, decode.string)
-        use waiting <- decode.field(3, sqlight.decode_bool())
-        decode.success(#(id, hook, received, waiting))
-      },
-    ),
-  )
+  let selected = case session {
+    None ->
+      settlement_sql.settle_all(
+        db: connection,
+        received: received,
+        id: id,
+        limit: settle_page,
+      )
+    Some(session) ->
+      settlement_sql.settle_session(
+        db: connection,
+        session: session,
+        received: received,
+        id: id,
+        limit: settle_page,
+      )
+  }
+  use page <- result.try(selected)
   case list.last(page) {
     Error(Nil) -> Ok(Nil)
     Ok(last) -> {
-      let ids = list.map(page, fn(row) { row.0 })
+      let ids = list.map(page, fn(row) { row.id })
       use letters <- result.try(mail.statuses_in(db, connection, ids))
       let letters = set.from_list(list.map(letters, fn(letter) { letter.id }))
       let #(lettered, missing) =
-        list.partition(page, fn(row) { set.contains(letters, row.0) })
+        list.partition(page, fn(row) { set.contains(letters, row.id) })
       use _ <- result.try(
-        list.group(lettered, fn(row) { row.1 })
+        list.group(lettered, fn(row) { row.hook })
         |> dict.to_list
         |> list.try_each(fn(group) {
           mail.file_in(
             db,
             connection,
             letters_of(group.0),
-            list.map(group.1, fn(row) { row.0 }),
+            list.map(group.1, fn(row) { row.id }),
           )
         }),
       )
       use _ <- result.try(
         list.try_each(missing, fn(row) {
-          let #(id, _, _, waiting) = row
-          use <- bool.guard(!waiting, Ok(Nil))
-          use delivery <- result.try(storage.one(
-            connection,
-            "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=?",
-            [sqlight.text(id)],
-            delivery_decoder(),
-            "webhook delivery " <> id <> " not found",
-          ))
+          use <- bool.guard(row.waiting != 1, Ok(Nil))
+          let id = row.id
+          use delivery <- result.try(
+            deliveries_sql.settle_after(db: connection, id: id)
+            |> albedo_sqlite.first(
+              missing: "webhook delivery " <> id <> " not found",
+            ),
+          )
           inbox.post_in(connection, posted(delivery))
           |> result.map_error(input.refused_text)
           |> result.replace(Nil)
         }),
       )
-      settle_after(db, connection, inbox, session, #(last.2, last.0))
+      settle_after(db, connection, inbox, session, #(last.received_at, last.id))
     }
   }
 }
@@ -321,60 +244,18 @@ fn posted(delivery: Delivery) -> input.Input {
   )
 }
 
-const columns =
-  "id,session,name,enabled,signature_header,signature_prefix,revision"
-
-fn decoder() -> decode.Decoder(Hook) {
-  use id <- decode.field(0, decode.string)
-  use session <- decode.field(1, decode.string)
-  use name <- decode.field(2, decode.string)
-  use enabled <- decode.field(3, decode.int)
-  use header <- decode.field(4, decode.string)
-  use prefix <- decode.field(5, decode.string)
-  use revision <- decode.field(6, decode.int)
-  decode.success(Hook(id, session, name, enabled == 1, header, prefix, revision))
-}
-
-fn query(
-  db: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-  row_decoder: decode.Decoder(a),
-) -> Result(List(a), Error) {
-  storage.rows(db, sql, args, row_decoder) |> result.map_error(Storage)
-}
-
-fn exec(db: sqlight.Connection, sql: String) -> Result(Nil, Error) {
-  storage.exec(db, sql) |> result.map_error(Storage)
-}
-
-fn rows(
-  db: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(List(Hook), Error) {
-  query(db, sql, args, decoder())
-}
-
-fn one(hooks: List(Hook)) -> Result(Hook, Error) {
-  list.first(hooks) |> result.replace_error(NotFound)
-}
-
-fn one_or_conflict(hooks: List(a)) -> Result(a, Error) {
-  list.first(hooks) |> result.replace_error(Conflict)
-}
-
 fn agent_manage(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Bool, Error) {
-  query(
-    db,
-    "SELECT agent_manage FROM webhook_permissions WHERE session=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(rows) { rows == [1] })
+  ledger_sql.permission_on(db:, session:)
+  |> result.map_error(Storage)
+  |> result.map(fn(rows) {
+    case rows {
+      [row] -> row.agent_manage == 1
+      _ -> False
+    }
+  })
 }
 
 fn permitted(
@@ -395,49 +276,24 @@ fn permitted(
   }
 }
 
-pub fn agent_management(
-  db: storage.Storage,
-  session: String,
-) -> Result(Bool, Error) {
-  storage.snapshot(db, agent_manage(_, session))
-}
-
 /// Only the human-facing management path may grant agent self-management.
 pub fn allow_agent(
   db: storage.Storage,
   session: String,
   enabled: Bool,
 ) -> Result(Nil, Error) {
-  storage.query(db, fn(connection) {
-    storage.run(
-      connection,
-      "INSERT INTO webhook_permissions(session,agent_manage) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET agent_manage=excluded.agent_manage,revision=revision+1",
-      [sqlight.text(session), sqlight.bool(enabled)],
-    )
-    |> result.map_error(Storage)
-  })
-}
-
-/// The page shows whether a hook has accepted work still awaiting the session.
-pub fn last_failure(
-  db: storage.Storage,
-  session: String,
-  id: String,
-) -> Result(Option(String), Error) {
-  storage.snapshot(db, fn(connection) {
-    waiting(db, connection, [session], [id])
-    |> result.map(fn(letters) { latest_error(letters) })
-  })
-}
-
-pub fn pending_count(
-  db: storage.Storage,
-  session: String,
-  id: String,
-) -> Result(Int, Error) {
-  storage.snapshot(db, fn(connection) {
-    waiting(db, connection, [session], [id]) |> result.map(list.length)
-  })
+  storage.query(
+    db,
+    ledger_sql.upsert_permission(
+      db: _,
+      session: Some(session),
+      enabled: case enabled {
+        True -> 1
+        False -> 0
+      },
+    ),
+  )
+  |> result.map_error(Storage)
 }
 
 /// The letters of `hooks`' deliveries still waiting for `sessions`, the
@@ -454,19 +310,13 @@ fn waiting(
   use owners <- result.map(case queued {
     [] -> Ok([])
     _ ->
-      query(
-        connection,
-        "SELECT id,hook FROM webhook_deliveries WHERE hook IN (SELECT value FROM json_each(?)) AND id IN (SELECT value FROM json_each(?))",
-        [
-          json_list(hooks),
-          json_list(list.map(queued, fn(letter) { letter.id })),
-        ],
-        {
-          use id <- decode.field(0, decode.string)
-          use hook <- decode.field(1, decode.string)
-          decode.success(#(id, hook))
-        },
+      ledger_sql.delivery_owners(
+        db: connection,
+        hooks: json_list(hooks),
+        ids: json_list(list.map(queued, fn(letter) { letter.id })),
       )
+      |> result.map_error(Storage)
+      |> result.map(list.map(_, fn(row) { #(row.id, row.hook) }))
   })
   let owners = dict.from_list(owners)
   list.filter_map(queued, fn(letter) {
@@ -492,8 +342,8 @@ fn latest_error(letters: List(#(String, mail.Status))) -> Option(String) {
   |> option.from_result
 }
 
-fn json_list(values: List(String)) -> sqlight.Value {
-  sqlight.text(json.to_string(json.array(values, json.string)))
+fn json_list(values: List(String)) -> String {
+  json.to_string(json.array(values, json.string))
 }
 
 pub fn list(
@@ -503,38 +353,42 @@ pub fn list(
 ) -> Result(List(Hook), Error) {
   storage.snapshot(db, fn(connection) {
     use _ <- result.try(permitted(connection, actor, session))
-    rows(
-      connection,
-      "SELECT "
-        <> columns
-        <> " FROM webhook_hooks WHERE session=? ORDER BY name LIMIT 100",
-      [sqlight.text(session)],
-    )
+    ledger_sql.list(db: connection, session: session)
+    |> result.map(list.map(_, hook_from_row))
+    |> result.map_error(Storage)
   })
 }
 
-/// Every session's hooks, for the human's Webhooks screen.
-pub fn list_all(db: storage.Storage) -> Result(List(Hook), Error) {
-  storage.snapshot(
-    db,
-    rows(
-      _,
-      "SELECT " <> columns <> " FROM webhook_hooks ORDER BY session,name",
-      [],
-    ),
-  )
+/// Every session's hooks and the current session's management setting.
+pub fn management_overview(
+  db: storage.Storage,
+  session: String,
+) -> Result(#(List(Overview), Bool), Error) {
+  storage.snapshot(db, fn(connection) {
+    use rows <- result.try(
+      ledger_sql.list_all(db: connection) |> result.map_error(Storage),
+    )
+    use agent <- result.try(agent_manage(connection, session))
+    case rows {
+      [] -> Ok(#([], agent))
+      _ ->
+        overviews_in(db, connection, list.map(rows, hook_from_row))
+        |> result.map(fn(items) { #(items, agent) })
+    }
+  })
 }
 
 /// A hook by id in whichever session it targets. Only the human path uses
 /// this; the agent's lookups stay scoped to its own session.
 pub fn find(db: storage.Storage, id: String) -> Result(Hook, Error) {
-  storage.snapshot(
-    db,
-    rows(_, "SELECT " <> columns <> " FROM webhook_hooks WHERE id=?", [
-      sqlight.text(id),
-    ]),
-  )
-  |> result.try(one)
+  storage.snapshot(db, find_in(_, id))
+}
+
+pub fn find_in(db: sqlight.Connection, id: String) -> Result(Hook, Error) {
+  ledger_sql.find(db:, id:)
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
+  |> result.map(hook_from_row)
 }
 
 fn find_owned(
@@ -544,12 +398,10 @@ fn find_owned(
   id: String,
 ) -> Result(Hook, Error) {
   use _ <- result.try(permitted(db, actor, session))
-  rows(
-    db,
-    "SELECT " <> columns <> " FROM webhook_hooks WHERE id=? AND session=?",
-    [sqlight.text(id), sqlight.text(session)],
-  )
-  |> result.try(one)
+  ledger_sql.find_owned(db: db, id: id, session: session)
+  |> result.map(list.map(_, hook_from_row))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 fn mutate_owned(
@@ -557,13 +409,14 @@ fn mutate_owned(
   actor: Actor,
   session: String,
   id: String,
-  sql: String,
-  args: List(sqlight.Value),
+  modify: fn(sqlight.Connection) -> Result(List(ledger_sql.HookRow), String),
 ) -> Result(Hook, Error) {
   storage.query(db, fn(connection) {
     use _ <- result.try(find_owned(connection, actor, session, id))
-    use changed <- result.try(rows(connection, sql, args))
-    one_or_conflict(changed)
+    modify(connection)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: Conflict)
+    |> result.map(hook_from_row)
   })
 }
 
@@ -625,36 +478,32 @@ pub fn create_configured(
     use _ <- result.try(ensure_session(db, connection, session))
     use _ <- result.try(permitted(connection, actor, session))
     use existing <- result.try(
-      rows(
-        connection,
-        "SELECT " <> columns <> " FROM webhook_hooks WHERE session=? AND name=?",
-        [sqlight.text(session), sqlight.text(definition.name)],
-      ),
+      ledger_sql.find_hook_by_name(
+        db: connection,
+        session: session,
+        name: definition.name,
+      )
+      |> result.map_error(Storage),
     )
     case existing {
       [_, ..] -> Error(Invalid("name already used"))
       [] ->
-        rows(
-          connection,
-          "INSERT INTO webhook_hooks(id,session,name,secret,enabled,signature_header,signature_prefix) SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM webhook_hooks WHERE session=?) < 32 RETURNING "
-            <> columns,
-          [
-            sqlight.text(new_id()),
-            sqlight.text(session),
-            sqlight.text(definition.name),
-            sqlight.text(secret),
-            sqlight.bool(definition.enabled),
-            sqlight.text(string.lowercase(definition.header)),
-            sqlight.text(definition.prefix),
-            sqlight.text(session),
-          ],
+        ledger_sql.insert_hook_within_limit(
+          db: connection,
+          id: new_id(),
+          session: session,
+          name: definition.name,
+          secret: secret,
+          enabled: case definition.enabled {
+            True -> 1
+            False -> 0
+          },
+          header: string.lowercase(definition.header),
+          prefix: definition.prefix,
         )
-        |> result.try(fn(rows) {
-          case rows {
-            [hook, ..] -> Ok(hook)
-            [] -> Error(Invalid("session webhook limit reached"))
-          }
-        })
+        |> result.map(list.map(_, hook_from_row))
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Invalid("session webhook limit reached"))
         |> result.map(Provisioned(_, secret))
     }
   })
@@ -686,37 +535,34 @@ pub fn patch(
       False -> Error(Conflict)
     })
     use duplicates <- result.try(
-      rows(
-        connection,
-        "SELECT "
-          <> columns
-          <> " FROM webhook_hooks WHERE session=? AND name=? AND id<>?",
-        [
-          sqlight.text(current.session),
-          sqlight.text(definition.name),
-          sqlight.text(current.id),
-        ],
-      ),
+      ledger_sql.find_other_hook_by_name(
+        db: connection,
+        session: current.session,
+        name: definition.name,
+        id: current.id,
+      )
+      |> result.map_error(Storage),
     )
     use _ <- result.try(case duplicates {
       [] -> Ok(Nil)
       _ -> Error(Invalid("name already used"))
     })
-    rows(
-      connection,
-      "UPDATE webhook_hooks SET name=?,enabled=?,signature_header=?,signature_prefix=?,revision=revision+1 WHERE id=? AND session=? AND revision=? RETURNING "
-        <> columns,
-      [
-        sqlight.text(definition.name),
-        sqlight.bool(definition.enabled),
-        sqlight.text(string.lowercase(definition.header)),
-        sqlight.text(definition.prefix),
-        sqlight.text(current.id),
-        sqlight.text(current.session),
-        sqlight.int(current.revision),
-      ],
+    ledger_sql.update_hook_at_revision(
+      db: connection,
+      name: definition.name,
+      enabled: case definition.enabled {
+        True -> 1
+        False -> 0
+      },
+      signature_header: string.lowercase(definition.header),
+      prefix: definition.prefix,
+      id: current.id,
+      session: current.session,
+      revision: current.revision,
     )
-    |> result.try(one_or_conflict)
+    |> result.map(list.map(_, hook_from_row))
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: Conflict)
   })
 }
 
@@ -741,16 +587,13 @@ fn permission_on(
   session: String,
 ) -> Result(Permission, Error) {
   use _ <- result.try(ensure_session(db, connection, session))
-  query(
-    connection,
-    "SELECT agent_manage,revision FROM webhook_permissions WHERE session=?",
-    [sqlight.text(session)],
-    {
-      use enabled <- decode.field(0, decode.int)
-      use revision <- decode.field(1, decode.int)
-      decode.success(Permission(session, enabled == 1, revision))
-    },
+  ledger_sql.permission_on(db: connection, session: session)
+  |> result.map(
+    list.map(_, fn(row) {
+      Permission(session, row.agent_manage == 1, row.revision)
+    }),
   )
+  |> result.map_error(Storage)
   |> result.map(fn(rows) {
     list.first(rows) |> result.unwrap(Permission(session, False, 0))
   })
@@ -775,10 +618,13 @@ pub fn patch_permission(
       False -> Error(Conflict)
     })
     use _ <- result.try(
-      storage.run(
-        connection,
-        "INSERT INTO webhook_permissions(session,agent_manage,revision) VALUES(?,?,1) ON CONFLICT(session) DO UPDATE SET agent_manage=excluded.agent_manage,revision=revision+1",
-        [sqlight.text(current.session), sqlight.bool(enabled)],
+      ledger_sql.upsert_permission(
+        db: connection,
+        session: Some(current.session),
+        enabled: case enabled {
+          True -> 1
+          False -> 0
+        },
       )
       |> result.map_error(Storage),
     )
@@ -793,57 +639,51 @@ pub fn list_page(
   limit: Int,
 ) -> Result(List(Overview), Error) {
   storage.snapshot(db, fn(connection) {
+    let selected = case session {
+      None -> ledger_sql.page_all(db: connection, after: after, limit: limit)
+      Some(session) ->
+        ledger_sql.page_session(
+          db: connection,
+          session: session,
+          after: after,
+          limit: limit,
+        )
+    }
     use hooks <- result.try(
-      rows(
-        connection,
-        "SELECT "
-          <> columns
-          <> " FROM webhook_hooks WHERE (? IS NULL OR session=?) AND id>? ORDER BY id LIMIT ?",
-        [
-          sqlight.nullable(sqlight.text, session),
-          sqlight.nullable(sqlight.text, session),
-          sqlight.text(after),
-          sqlight.int(limit),
-        ],
-      ),
+      selected
+      |> result.map_error(Storage),
     )
-    use letters <- result.map(waiting(
-      db,
-      connection,
-      list.map(hooks, fn(hook) { hook.session }) |> list.unique,
-      list.map(hooks, fn(hook) { hook.id }),
-    ))
-    let by_hook = list.group(letters, fn(pair) { pair.0 })
-    list.map(hooks, fn(hook) {
-      let mine = dict.get(by_hook, hook.id) |> result.unwrap([])
-      Overview(hook, list.length(mine), latest_error(mine))
-    })
+    overviews_in(db, connection, list.map(hooks, hook_from_row))
   })
 }
 
-/// A delivery's own record, before its letter's status overrides what the
-/// letter knows.
-fn receipt_decoder() -> decode.Decoder(Receipt) {
-  use id <- decode.field(0, decode.string)
-  use hook <- decode.field(1, decode.string)
-  use session <- decode.field(2, decode.string)
-  use received <- decode.field(3, decode.string)
-  use delivered <- decode.field(4, decode.optional(decode.string))
-  use attempts <- decode.field(5, decode.int)
-  use deferral <- decode.field(6, decode.optional(decode.string))
-  decode.success(Receipt(
-    id,
-    hook,
-    session,
-    received,
-    delivered,
-    attempts,
-    deferral,
-  ))
+/// Add queue state on the same connection used to read the hook.
+pub fn overview_in(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  hook: Hook,
+) -> Result(Overview, Error) {
+  overviews_in(db, connection, [hook])
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
-const receipt_columns =
-  "id,hook,session,received_at,delivered_at,attempts,last_error"
+fn overviews_in(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  hooks: List(Hook),
+) -> Result(List(Overview), Error) {
+  use letters <- result.map(waiting(
+    db,
+    connection,
+    list.map(hooks, fn(hook) { hook.session }) |> list.unique,
+    list.map(hooks, fn(hook) { hook.id }),
+  ))
+  let by_hook = list.group(letters, fn(pair) { pair.0 })
+  list.map(hooks, fn(hook) {
+    let mine = dict.get(by_hook, hook.id) |> result.unwrap([])
+    Overview(hook, list.length(mine), latest_error(mine))
+  })
+}
 
 /// Each receipt as its letter tells it: a delivery accepted since the inbox
 /// existed has a letter, which knows when it was delivered, how often it
@@ -868,7 +708,7 @@ fn told(receipts: List(Receipt), letters: List(mail.Status)) -> List(Receipt) {
     case dict.get(letters, found.id) {
       Error(Nil) -> found
       Ok(letter) ->
-        Receipt(
+        receipts_sql.ReceiptRow(
           ..found,
           delivered_at: case letter.delivered_at {
             Some(at) -> Some(iso_ms(at))
@@ -906,14 +746,15 @@ pub fn receipts(
   storage.snapshot(db, fn(connection) {
     case state {
       "all" -> {
-        use page <- result.try(query(
-          connection,
-          "SELECT "
-            <> receipt_columns
-            <> " FROM webhook_deliveries WHERE hook=? AND id>? ORDER BY id LIMIT ?",
-          [sqlight.text(hook), sqlight.text(after), sqlight.int(limit)],
-          receipt_decoder(),
-        ))
+        use page <- result.try(
+          receipts_sql.list_delivery_receipts_after(
+            db: connection,
+            hook: hook,
+            after: after,
+            limit: limit,
+          )
+          |> result.map_error(Storage),
+        )
         with_letters(db, connection, page)
       }
       "pending" -> {
@@ -929,14 +770,15 @@ pub fn receipts(
           mail.delivered_in(db, connection, letters_of(hook), after, limit)
           |> result.map_error(Storage),
         )
-        use before <- result.try(query(
-          connection,
-          "SELECT "
-            <> receipt_columns
-            <> " FROM webhook_deliveries WHERE hook=? AND delivered_at IS NOT NULL AND id>? ORDER BY id LIMIT ?",
-          [sqlight.text(hook), sqlight.text(after), sqlight.int(limit)],
-          receipt_decoder(),
-        ))
+        use before <- result.try(
+          receipts_sql.list_delivered_receipts_after(
+            db: connection,
+            hook: hook,
+            after: after,
+            limit: limit,
+          )
+          |> result.map_error(Storage),
+        )
         use page <- result.map(lettered(connection, letters))
         list.append(told(page, letters), before)
         |> list.sort(fn(a, b) { string.compare(a.id, b.id) })
@@ -956,14 +798,11 @@ fn lettered(
   case letters {
     [] -> Ok([])
     _ ->
-      query(
-        connection,
-        "SELECT "
-          <> receipt_columns
-          <> " FROM webhook_deliveries WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
-        [json_list(list.map(letters, fn(letter) { letter.id }))],
-        receipt_decoder(),
+      receipts_sql.lettered(
+        db: connection,
+        ids: json_list(list.map(letters, fn(letter) { letter.id })),
       )
+      |> result.map_error(Storage)
   }
 }
 
@@ -972,26 +811,24 @@ pub fn receipt(
   id: String,
 ) -> Result(#(Receipt, BitArray), Error) {
   storage.snapshot(db, fn(connection) {
-    use rows <- result.try(
-      query(
-        connection,
-        "SELECT "
-          <> receipt_columns
-          <> ",body FROM webhook_deliveries WHERE id=?",
-        [sqlight.text(id)],
-        {
-          use receipt <- decode.then(receipt_decoder())
-          use body <- decode.field(7, decode.bit_array)
-          decode.success(#(receipt, body))
-        },
-      ),
+    use row <- result.try(
+      receipts_sql.receipt_with_body(db: connection, id:)
+      |> result.map_error(Storage)
+      |> albedo_sqlite.first(missing: NotFound),
     )
-    use #(found, body) <- result.try(
-      list.first(rows) |> result.replace_error(NotFound),
-    )
+    let found =
+      receipts_sql.ReceiptRow(
+        id: row.id,
+        hook: row.hook,
+        session: row.session,
+        received_at: row.received_at,
+        delivered_at: row.delivered_at,
+        attempts: row.attempts,
+        deferral: row.deferral,
+      )
     use told <- result.try(with_letters(db, connection, [found]))
     case told {
-      [found] -> Ok(#(found, body))
+      [found] -> Ok(#(found, row.body))
       _ -> Error(NotFound)
     }
   })
@@ -1007,20 +844,13 @@ pub fn rotate(
   supplied_secret: Option(String),
 ) -> Result(Provisioned, Error) {
   use secret <- result.try(secret_value(supplied_secret))
-  mutate_owned(
-    db,
-    actor,
-    session,
-    id,
-    "UPDATE webhook_hooks SET secret=?,revision=revision+1 WHERE id=? AND session=? AND revision=? RETURNING "
-      <> columns,
-    [
-      sqlight.text(secret),
-      sqlight.text(id),
-      sqlight.text(session),
-      sqlight.int(revision),
-    ],
-  )
+  mutate_owned(db, actor, session, id, ledger_sql.rotate(
+    db: _,
+    id: id,
+    session: session,
+    revision: revision,
+    secret: secret,
+  ))
   |> result.map(Provisioned(_, secret))
 }
 
@@ -1046,21 +876,14 @@ pub fn configure(
 ) -> Result(Hook, Error) {
   use _ <- result.try(validate_header(header))
   use _ <- result.try(validate_prefix(prefix))
-  mutate_owned(
-    db,
-    actor,
-    session,
-    id,
-    "UPDATE webhook_hooks SET signature_header=?,signature_prefix=?,revision=revision+1 WHERE id=? AND session=? AND revision=? RETURNING "
-      <> columns,
-    [
-      sqlight.text(string.lowercase(header)),
-      sqlight.text(prefix),
-      sqlight.text(id),
-      sqlight.text(session),
-      sqlight.int(revision),
-    ],
-  )
+  mutate_owned(db, actor, session, id, ledger_sql.configure(
+    db: _,
+    id: id,
+    session: session,
+    revision: revision,
+    header: string.lowercase(header),
+    prefix: prefix,
+  ))
 }
 
 fn ascii_charset(text: String, allowed: String) -> Bool {
@@ -1119,14 +942,16 @@ pub fn set_enabled(
     actor,
     session,
     id,
-    "UPDATE webhook_hooks SET enabled=?,revision=revision+1 WHERE id=? AND session=? AND revision=? RETURNING "
-      <> columns,
-    [
-      sqlight.bool(enabled),
-      sqlight.text(id),
-      sqlight.text(session),
-      sqlight.int(revision),
-    ],
+    ledger_sql.set_enabled(
+      db: _,
+      id: id,
+      session: session,
+      revision: revision,
+      enabled: case enabled {
+        True -> 1
+        False -> 0
+      },
+    ),
   )
 }
 
@@ -1137,15 +962,12 @@ pub fn delete(
   id: String,
   revision: Int,
 ) -> Result(Hook, Error) {
-  mutate_owned(
-    db,
-    actor,
-    session,
-    id,
-    "DELETE FROM webhook_hooks WHERE id=? AND session=? AND revision=? RETURNING "
-      <> columns,
-    [sqlight.text(id), sqlight.text(session), sqlight.int(revision)],
-  )
+  mutate_owned(db, actor, session, id, ledger_sql.delete(
+    db: _,
+    id: id,
+    session: session,
+    revision: revision,
+  ))
 }
 
 /// The hooks of `sessions` that still take deliveries here.
@@ -1153,14 +975,11 @@ pub fn for_sessions(
   db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(Hook), String) {
-  storage.read(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM webhook_hooks WHERE moved_to IS NULL AND session IN (SELECT value FROM json_each(?)) ORDER BY name",
-    [sqlight.text(json.to_string(json.array(sessions, json.string)))],
-    decoder(),
-  )
+  storage.reading(db, ledger_sql.for_sessions(
+    db: _,
+    sessions_json: json.to_string(json.array(sessions, json.string)),
+  ))
+  |> result.map(list.map(_, hook_from_row))
 }
 
 /// Refuses the hook's deliveries from now on with 410 naming `url`, its url
@@ -1170,11 +989,7 @@ pub fn retire(
   id: String,
   url: String,
 ) -> Result(Nil, String) {
-  storage.write(
-    db,
-    "UPDATE webhook_hooks SET moved_to=? WHERE id=? AND moved_to IS NULL",
-    [sqlight.text(url), sqlight.text(id)],
-  )
+  storage.writing(db, ledger_sql.retire(db: _, url: Some(url), id: id))
 }
 
 /// For a delivery its moved session refused: retires its hook, answering
@@ -1183,13 +998,8 @@ pub fn refuse_delivery(
   db: storage.Storage,
   delivery: String,
 ) -> Result(Option(String), String) {
-  storage.query(db, storage.rows(
-    _,
-    "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE moved_noted=0 AND id=(SELECT hook FROM webhook_deliveries WHERE id=?) RETURNING name",
-    [sqlight.text(delivery)],
-    decode.field(0, decode.string, decode.success),
-  ))
-  |> result.map(fn(names) { list.first(names) |> option.from_result })
+  storage.query(db, ledger_sql.refuse_delivery(db: _, delivery: delivery))
+  |> albedo_sqlite.optional_first
 }
 
 /// Deliveries with an event id that hooks of `sessions` accepted from
@@ -1199,20 +1009,12 @@ pub fn events_since(
   sessions: List(String),
   since_ms: Int,
 ) -> Result(List(#(String, String, String)), String) {
-  storage.read(
-    db,
-    "SELECT hook,event_key,id FROM webhook_deliveries WHERE event_key IS NOT NULL AND session IN (SELECT value FROM json_each(?)) AND received_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?,'unixepoch')",
-    [
-      sqlight.text(json.to_string(json.array(sessions, json.string))),
-      sqlight.float(int.to_float(since_ms) /. 1000.0),
-    ],
-    {
-      use hook <- decode.field(0, decode.string)
-      use key <- decode.field(1, decode.string)
-      use id <- decode.field(2, decode.string)
-      decode.success(#(hook, key, id))
-    },
-  )
+  storage.reading(db, ledger_sql.events_since(
+    db: _,
+    sessions: json.to_string(json.array(sessions, json.string)),
+    since: int.to_float(since_ms) /. 1000.0,
+  ))
+  |> result.map(list.map(_, fn(row) { #(row.hook, row.event_key, row.id) }))
 }
 
 /// Ingress and enqueue are one serialized store operation. Never return a signing
@@ -1230,33 +1032,13 @@ pub fn accept(
     _, True -> Error(Invalid("event id must be 1–128 bytes with no newlines"))
     False, False ->
       storage.query(db, fn(connection) {
-        let cred_decoder = {
-          use session <- decode.field(0, decode.string)
-          use name <- decode.field(1, decode.string)
-          use secret <- decode.field(2, decode.string)
-          use header <- decode.field(3, decode.string)
-          use prefix <- decode.field(4, decode.string)
-          use moved_to <- decode.field(5, decode.optional(decode.string))
-          use noted <- decode.field(6, decode.int)
-          decode.success(#(
-            session,
-            name,
-            secret,
-            header,
-            prefix,
-            moved_to,
-            noted,
-          ))
-        }
-        use credentials <- result.try(query(
-          connection,
-          "SELECT session,name,secret,signature_header,signature_prefix,moved_to,moved_noted FROM webhook_hooks WHERE id=? AND (enabled=1 OR moved_to IS NOT NULL)",
-          [sqlight.text(id)],
-          cred_decoder,
-        ))
-        use #(session, name, secret, header, prefix, moved_to, noted) <- result.try(
-          list.first(credentials) |> result.replace_error(NotFound),
+        use row <- result.try(
+          ledger_sql.find_hook_for_delivery(db: connection, id: id)
+          |> result.map_error(Storage)
+          |> albedo_sqlite.first(missing: NotFound),
         )
+        let session = row.session
+        let name = row.name
         // A session a transfer is still importing takes no deliveries yet.
         use standing <- result.try(
           sessions.standing_in(db, connection, session)
@@ -1267,23 +1049,25 @@ pub fn accept(
           None -> #(False, False)
         }
         use <- bool.guard(importing, Error(NotFound))
-        let moved = case moved_to, session_moved {
-          Some(url), _ -> Some(#(url, noted == 1))
-          None, True -> Some(#("", noted == 1))
+        let moved = case row.moved_to, session_moved {
+          Some(url), _ -> Some(#(url, row.moved_noted == 1))
+          None, True -> Some(#("", row.moved_noted == 1))
           None, False -> None
         }
-        let signature = list.key_find(headers, header) |> result.unwrap("")
-        case verify(body, signature, secret, prefix), moved, event_key {
+        let signature =
+          list.key_find(headers, row.signature_header) |> result.unwrap("")
+        case
+          verify(body, signature, row.secret, row.signature_prefix),
+          moved,
+          event_key
+        {
           False, _, _ -> Error(Unauthorized)
           // Refused for good: the first refusal marks the hook noted, so only
           // it tells the session.
           True, Some(#(url, noted)), _ -> {
             use _ <- result.try(
-              store_run(
-                connection,
-                "UPDATE webhook_hooks SET moved_to=coalesce(moved_to,''),moved_noted=1 WHERE id=?",
-                [sqlight.text(id)],
-              ),
+              ledger_sql.mark_move_noted(db: connection, id: id)
+              |> result.map_error(Storage),
             )
             let url = case url {
               "" -> None
@@ -1318,14 +1102,6 @@ pub fn accept(
   }
 }
 
-fn store_run(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(Nil, Error) {
-  storage.run(connection, sql, args) |> result.map_error(Storage)
-}
-
 fn enqueue_new(
   connection: sqlight.Connection,
   inbox: input.Inbox,
@@ -1340,7 +1116,7 @@ fn enqueue_new(
   use inserted <- result.try(enqueue(
     connection,
     inbox,
-    Delivery(delivery_id, id, name, session, body),
+    deliveries_sql.DeliveryRow(delivery_id, id, name, session, body),
     digest,
     event_key,
   ))
@@ -1348,17 +1124,11 @@ fn enqueue_new(
     [delivery_id, ..], _ -> Ok(delivery_id)
     [], None -> Error(Overloaded)
     [], Some(key) -> {
-      let decoder = {
-        use existing_id <- decode.field(0, decode.string)
-        use existing_digest <- decode.field(1, decode.string)
-        decode.success(#(existing_id, existing_digest))
-      }
-      use found <- result.try(query(
-        connection,
-        "SELECT id,body_sha256 FROM webhook_deliveries WHERE hook=? AND event_key=?",
-        [sqlight.text(id), sqlight.text(key)],
-        decoder,
-      ))
+      use found <- result.try(
+        ledger_sql.enqueue_new(db: connection, id: id, key: key)
+        |> result.map(list.map(_, fn(row) { #(row.id, row.body_sha256) }))
+        |> result.map_error(Storage),
+      )
       case found {
         [#(existing, saved), ..] if saved == digest -> Ok(existing)
         [_, ..] -> Error(Conflict)
@@ -1377,22 +1147,20 @@ fn enqueue(
   digest: String,
   event_key: Option(String),
 ) -> Result(List(String), Error) {
-  use _ <- result.try(exec(connection, "SAVEPOINT webhook_accept"))
-  let written = {
-    use inserted <- result.try(query(
-      connection,
-      "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,event_key) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id",
-      [
-        sqlight.text(delivery.id),
-        sqlight.text(delivery.hook),
-        sqlight.text(delivery.name),
-        sqlight.text(delivery.session),
-        sqlight.blob(delivery.body),
-        sqlight.text(digest),
-        sqlight.nullable(sqlight.text, event_key),
-      ],
-      decode.field(0, decode.string, decode.success),
-    ))
+  storage.transaction_with(connection, Storage, fn() {
+    use inserted <- result.try(
+      ledger_sql.enqueue(
+        db: connection,
+        id: Some(delivery.id),
+        hook: delivery.hook,
+        name: delivery.name,
+        session: delivery.session,
+        body: delivery.body,
+        digest: digest,
+        event_key: event_key,
+      )
+      |> result.map_error(Storage),
+    )
     case inserted {
       [] -> Ok([])
       _ ->
@@ -1402,17 +1170,7 @@ fn enqueue(
           Error(input.Failed(message)) -> Error(Storage(message))
         }
     }
-  }
-  case written {
-    Ok(rows) ->
-      exec(connection, "RELEASE webhook_accept")
-      |> result.replace(rows)
-    Error(error) -> {
-      let _ = storage.exec(connection, "ROLLBACK TO webhook_accept")
-      let _ = storage.exec(connection, "RELEASE webhook_accept")
-      Error(error)
-    }
-  }
+  })
 }
 
 fn invalid_event_key(key: Option(String)) -> Bool {
@@ -1426,15 +1184,6 @@ fn invalid_event_key(key: Option(String)) -> Bool {
   }
 }
 
-fn delivery_decoder() -> decode.Decoder(Delivery) {
-  use id <- decode.field(0, decode.string)
-  use hook <- decode.field(1, decode.string)
-  use name <- decode.field(2, decode.string)
-  use session <- decode.field(3, decode.string)
-  use body <- decode.field(4, decode.bit_array)
-  decode.success(Delivery(id, hook, name, session, body))
-}
-
 /// Reading an accepted payload is not a management operation. The target
 /// session owns its inbox whether or not agent provisioning is enabled.
 pub fn delivery(
@@ -1442,17 +1191,9 @@ pub fn delivery(
   session: String,
   id: String,
 ) -> Result(Delivery, Error) {
-  storage.snapshot(db, fn(connection) {
-    query(
-      connection,
-      "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=? AND session=?",
-      [sqlight.text(id), sqlight.text(session)],
-      delivery_decoder(),
-    )
-    |> result.try(fn(rows) {
-      list.first(rows) |> result.replace_error(NotFound)
-    })
-  })
+  storage.snapshot(db, deliveries_sql.delivery(db: _, id: id, session: session))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 fn validate_name(name: String) -> Result(Nil, Error) {

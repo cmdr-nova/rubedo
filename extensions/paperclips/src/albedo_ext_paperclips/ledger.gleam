@@ -5,10 +5,11 @@
 //// workspace that filed it, plus the reply the user answered it with and,
 //// when a model closed it, the note on what fixed it and the session that did.
 
+import albedo_ext_paperclips/generated/sql/ledger_sql
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
+import albedo_sqlite
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
@@ -65,32 +66,31 @@ pub type Store =
 pub const tables = ["paperclips"]
 
 /// Creates the table at install; the extension contributes its upgrades.
-pub fn initialise(ledger: Store) -> Result(Nil, String) {
-  storage.query(ledger, storage.exec(_, schema))
+fn vent_from_row(row: ledger_sql.VentRow) -> Result(Vent, String) {
+  use topic <- result.try(
+    parse_topic(row.topic) |> result.replace_error("invalid stored topic"),
+  )
+  use status <- result.try(
+    parse_status(row.status)
+    |> result.replace_error("invalid stored status"),
+  )
+  Ok(Vent(
+    row.id,
+    row.title,
+    topic,
+    row.message,
+    row.suggestion,
+    row.reply,
+    status,
+    row.session,
+    row.cwd,
+    row.created_at,
+    row.resolution,
+    row.resolved_by,
+    row.revision,
+    row.updated_at,
+  ))
 }
-
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS paperclips (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- topic TEXT NOT NULL CHECK(topic IN ('harness','workflow','bug','user','other')),
- title TEXT NOT NULL DEFAULT '',
- message TEXT NOT NULL CHECK(length(trim(message)) > 0),
- suggestion TEXT NOT NULL DEFAULT '',
- reply TEXT NOT NULL DEFAULT '',
- resolution TEXT NOT NULL DEFAULT '',
- resolved_by TEXT,
- status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','acknowledged','resolved','dismissed')),
- session TEXT,
- cwd TEXT NOT NULL,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- revision INTEGER NOT NULL DEFAULT 1,
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-"
-
-const columns =
-  "id,title,topic,message,suggestion,reply,status,session,cwd,created_at,resolution,resolved_by,revision,updated_at"
 
 pub fn topic_name(topic: Topic) -> String {
   case topic {
@@ -142,55 +142,6 @@ fn parse_status(name: String) -> Result(Status, Error) {
   }
 }
 
-fn topic_decoder() -> decode.Decoder(Topic) {
-  use value <- decode.then(decode.string)
-  case parse_topic(value) {
-    Ok(topic) -> decode.success(topic)
-    Error(_) -> decode.failure(Other, "vent topic")
-  }
-}
-
-fn status_decoder() -> decode.Decoder(Status) {
-  use value <- decode.then(decode.string)
-  case parse_status(value) {
-    Ok(status) -> decode.success(status)
-    Error(_) -> decode.failure(Open, "vent status")
-  }
-}
-
-fn decoder() -> decode.Decoder(Vent) {
-  use id <- decode.field(0, decode.int)
-  use title <- decode.field(1, decode.string)
-  use topic <- decode.field(2, topic_decoder())
-  use message <- decode.field(3, decode.string)
-  use suggestion <- decode.field(4, decode.string)
-  use reply <- decode.field(5, decode.string)
-  use status <- decode.field(6, status_decoder())
-  use session <- decode.field(7, decode.optional(decode.string))
-  use cwd <- decode.field(8, decode.string)
-  use created_at <- decode.field(9, decode.string)
-  use resolution <- decode.field(10, decode.string)
-  use resolved_by <- decode.field(11, decode.optional(decode.string))
-  use revision <- decode.field(12, decode.int)
-  use updated_at <- decode.field(13, decode.string)
-  decode.success(Vent(
-    id,
-    title,
-    topic,
-    message,
-    suggestion,
-    reply,
-    status,
-    session,
-    cwd,
-    created_at,
-    resolution,
-    resolved_by,
-    revision,
-    updated_at,
-  ))
-}
-
 pub fn to_json(vent: Vent) -> json.Json {
   json.object([
     #("id", json.int(vent.id)),
@@ -206,18 +157,6 @@ pub fn to_json(vent: Vent) -> json.Json {
     #("resolution", json.string(vent.resolution)),
     #("resolved_by", json.nullable(vent.resolved_by, json.string)),
   ])
-}
-
-fn rows(
-  db: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(List(Vent), Error) {
-  storage.rows(db, sql, args, decoder()) |> result.map_error(Storage)
-}
-
-fn one(items: List(Vent)) -> Result(Vent, Error) {
-  items |> list.first |> result.replace_error(NotFound)
 }
 
 fn within(limit: Int) -> Result(Nil, Error) {
@@ -258,34 +197,23 @@ pub fn create(
   session: Option(String),
 ) -> Result(Vent, Error) {
   use _ <- result.try(validate(title, message, suggestion))
-  storage.query(store, fn(db) {
-    rows(
-      db,
-      "INSERT INTO paperclips(cwd,title,topic,message,suggestion,session) VALUES(?,?,?,?,?,?) RETURNING "
-        <> columns,
-      [
-        sqlight.text(cwd),
-        sqlight.text(string.trim(title)),
-        sqlight.text(topic_name(topic)),
-        sqlight.text(message),
-        sqlight.text(suggestion),
-        sqlight.nullable(sqlight.text, session),
-      ],
-    )
-  })
-  |> result.try(one)
+  storage.query(store, ledger_sql.create(
+    db: _,
+    cwd: cwd,
+    title: string.trim(title),
+    topic: topic_name(topic),
+    message: message,
+    suggestion: suggestion,
+    session: session,
+  ))
+  |> result.try(list.try_map(_, vent_from_row))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 /// The most recent vents anywhere, newest first, so review starts at the top.
 pub fn list(store: Store, limit: Int) -> Result(List(Vent), Error) {
-  use _ <- result.try(within(limit))
-  storage.query(store, fn(db) {
-    rows(
-      db,
-      "SELECT " <> columns <> " FROM paperclips ORDER BY id DESC LIMIT ?",
-      [sqlight.int(limit)],
-    )
-  })
+  page(store, 0, limit)
 }
 
 /// The display name for each of `ids`, one query for a whole listing: the
@@ -320,12 +248,14 @@ fn label(names: session_facts.Names) -> String {
 }
 
 pub fn get(store: Store, id: Int) -> Result(Vent, Error) {
-  storage.query(store, fn(db) {
-    rows(db, "SELECT " <> columns <> " FROM paperclips WHERE id=?", [
-      sqlight.int(id),
-    ])
-  })
-  |> result.try(one)
+  storage.query(store, get_on(_, id))
+}
+
+fn get_on(db: sqlight.Connection, id: Int) -> Result(Vent, Error) {
+  ledger_sql.get(db: db, id: id)
+  |> result.try(list.try_map(_, vent_from_row))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 /// Closes a vent a model fixed, recording what fixed it and which session
@@ -350,15 +280,15 @@ pub fn resolve(
         "vent #" <> int.to_string(id) <> " is already " <> status_name(status),
       ))
   })
-  storage.query(store, fn(db) {
-    rows(
-      db,
-      "UPDATE paperclips SET status='resolved',resolution=?,resolved_by=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status IN ('open','acknowledged') RETURNING "
-        <> columns,
-      [sqlight.text(string.trim(note)), sqlight.text(session), sqlight.int(id)],
-    )
-  })
-  |> result.try(one)
+  storage.query(store, ledger_sql.resolve(
+    db: _,
+    resolution: string.trim(note),
+    session: Some(session),
+    id: id,
+  ))
+  |> result.try(list.try_map(_, vent_from_row))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 /// A bounded stable collection page, newest first.
@@ -368,15 +298,13 @@ pub fn page(
   limit: Int,
 ) -> Result(List(Vent), Error) {
   use _ <- result.try(within(limit))
-  storage.query(store, fn(db) {
-    rows(
-      db,
-      "SELECT "
-        <> columns
-        <> " FROM paperclips WHERE (?=0 OR id<?) ORDER BY id DESC LIMIT ?",
-      [sqlight.int(before), sqlight.int(before), sqlight.int(limit)],
-    )
-  })
+  let read = case before {
+    0 -> ledger_sql.list(db: _, limit:)
+    _ -> ledger_sql.page(db: _, before:, limit:)
+  }
+  storage.reading(store, read)
+  |> result.try(list.try_map(_, vent_from_row))
+  |> result.map_error(Storage)
 }
 
 /// Compare and change in the durable owner's single serialized call.
@@ -391,30 +319,21 @@ pub fn patch(store: Store, candidate: Vent) -> Result(Vent, Error) {
     },
   )
   storage.query(store, fn(db) {
-    use found <- result.try(
-      rows(db, "SELECT " <> columns <> " FROM paperclips WHERE id=?", [
-        sqlight.int(candidate.id),
-      ]),
-    )
-    use current <- result.try(one(found))
+    use current <- result.try(get_on(db, candidate.id))
     case current.revision == candidate.revision {
       False -> Error(Conflict)
       True ->
-        rows(
-          db,
-          "UPDATE paperclips SET status=?,reply=?,resolution=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=? RETURNING "
-            <> columns,
-          [
-            sqlight.text(status_name(candidate.status)),
-            sqlight.text(candidate.reply),
-            sqlight.text(candidate.resolution),
-            sqlight.int(candidate.id),
-            sqlight.int(candidate.revision),
-          ],
+        ledger_sql.update_at_revision(
+          db: db,
+          status: status_name(candidate.status),
+          reply: candidate.reply,
+          resolution: candidate.resolution,
+          id: candidate.id,
+          revision: candidate.revision,
         )
-        |> result.try(fn(items) {
-          list.first(items) |> result.replace_error(Conflict)
-        })
+        |> result.try(list.try_map(_, vent_from_row))
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Conflict)
     }
   })
 }
@@ -425,24 +344,14 @@ pub fn delete_observed(
   revision: Int,
 ) -> Result(Vent, Error) {
   storage.query(store, fn(db) {
-    use found <- result.try(
-      rows(db, "SELECT " <> columns <> " FROM paperclips WHERE id=?", [
-        sqlight.int(id),
-      ]),
-    )
-    use current <- result.try(one(found))
+    use current <- result.try(get_on(db, id))
     case current.revision == revision {
       False -> Error(Conflict)
       True ->
-        rows(
-          db,
-          "DELETE FROM paperclips WHERE id=? AND revision=? RETURNING "
-            <> columns,
-          [sqlight.int(id), sqlight.int(revision)],
-        )
-        |> result.try(fn(items) {
-          list.first(items) |> result.replace_error(Conflict)
-        })
+        ledger_sql.delete_at_revision(db: db, id: id, revision: revision)
+        |> result.try(list.try_map(_, vent_from_row))
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Conflict)
     }
   })
 }

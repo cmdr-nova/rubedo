@@ -5,19 +5,21 @@
 //// are in `refs`.
 
 import albedo_clock
+import albedo_ext_discord/generated/sql/bots_sql
+import albedo_ext_discord/generated/sql/channels_sql
+import albedo_ext_discord/generated/sql/ledger_sql
+import albedo_sqlite
 
 import albedo_bytes/scalars
-import albedo_ext_discord/refs
+import albedo_ext_discord/generated/sql/refs_sql
 import albedo_sdk/input
 import albedo_sdk/mail
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import gleam/bit_array
-import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/order
 import gleam/result
 import gleam/set
 import gleam/string
@@ -65,19 +67,11 @@ pub type Channel {
   )
 }
 
-pub type Allowed {
-  Allowed(user_id: String, name: Option(String), added_at: Int)
-}
+pub type Allowed =
+  ledger_sql.AllowedRow
 
-pub type Request {
-  Request(
-    user_id: String,
-    username: String,
-    preview: String,
-    last_at: Int,
-    count: Int,
-  )
-}
+pub type Request =
+  ledger_sql.RequestsRow
 
 /// Changes a PATCH asks for; None keeps the stored value.
 pub type Patch {
@@ -98,55 +92,6 @@ pub type Error {
   Storage(String)
 }
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS discord_bots (
- id TEXT PRIMARY KEY,
- session TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
- name TEXT NOT NULL,
- token TEXT NOT NULL,
- owner_id TEXT NOT NULL,
- enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
- application_id TEXT,
- user_id TEXT,
- username TEXT,
- revision INTEGER NOT NULL DEFAULT 1,
- created_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS discord_channels (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- channel_id TEXT NOT NULL,
- guild_id TEXT,
- guild_name TEXT,
- channel_name TEXT,
- delivery TEXT NOT NULL CHECK(delivery IN ('turn','tool')),
- mentions_only INTEGER NOT NULL DEFAULT 0 CHECK(mentions_only IN (0,1)),
- PRIMARY KEY(bot,channel_id)
-);
-CREATE TABLE IF NOT EXISTS discord_allowed (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- user_id TEXT NOT NULL,
- name TEXT,
- added_at INTEGER NOT NULL,
- PRIMARY KEY(bot,user_id)
-);
-CREATE TABLE IF NOT EXISTS discord_requests (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- user_id TEXT NOT NULL,
- username TEXT NOT NULL,
- preview TEXT NOT NULL,
- last_at INTEGER NOT NULL,
- count INTEGER NOT NULL DEFAULT 1,
- PRIMARY KEY(bot,user_id)
-);
-CREATE TABLE IF NOT EXISTS discord_cursors (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- channel_id TEXT NOT NULL,
- last_seen TEXT NOT NULL,
- PRIMARY KEY(bot,channel_id)
-);
-"
-
 /// Refused DMs kept per bot; the oldest go first.
 const request_limit = 50
 
@@ -156,114 +101,88 @@ pub fn initialise(
   inbox: input.Inbox,
 ) -> Result(Nil, String) {
   use _ <- result.try(inbox.initialise(db))
-  storage.query(db, storage.exec(_, schema <> refs.schema))
+  storage.query(db, fn(connection) {
+    use _ <- result.try(ledger_sql.initialise_schema(db: connection))
+    refs_sql.initialise_schema(db: connection)
+  })
 }
 
-/// Session deletion cascades through the foreign keys; this covers a store
-/// opened without them.
-pub fn forget(
-  connection: sqlight.Connection,
+fn stored_bot(
+  id: String,
   session: String,
-) -> Result(Nil, String) {
-  storage.forget_session(connection, ["discord_bots"], session)
-}
-
-const columns =
-  "b.id,b.session,b.name,b.owner_id,b.enabled,b.application_id,b.user_id,b.username,b.revision,b.token"
-
-fn bot_decoder() -> decode.Decoder(Bot) {
-  use id <- decode.field(0, decode.string)
-  use session <- decode.field(1, decode.string)
-  use name <- decode.field(2, decode.string)
-  use owner <- decode.field(3, decode.string)
-  use enabled <- decode.field(4, decode.int)
-  use application <- decode.field(5, decode.optional(decode.string))
-  use user_id <- decode.field(6, decode.optional(decode.string))
-  use username <- decode.field(7, decode.optional(decode.string))
-  use revision <- decode.field(8, decode.int)
-  use token <- decode.field(9, decode.string)
-  let application = case application {
-    Some(_) -> application
+  name: String,
+  owner_id: String,
+  enabled: Int,
+  application_id: Option(String),
+  user_id: Option(String),
+  username: Option(String),
+  revision: Int,
+  token: String,
+) -> Bot {
+  let application = case application_id {
+    Some(_) -> application_id
     None -> token_user(token) |> option.from_result
   }
-  decode.success(Bot(
+  Bot(
     id,
     session,
     name,
-    owner,
+    owner_id,
     enabled == 1,
     application,
     user_id,
     username,
     revision,
-  ))
+  )
 }
 
-fn query(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-  decoder: decode.Decoder(a),
-) -> Result(List(a), Error) {
-  storage.rows(connection, sql, args, decoder) |> result.map_error(Storage)
-}
-
-fn run(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(Nil, Error) {
-  storage.run(connection, sql, args) |> result.map_error(Storage)
-}
-
-fn count(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(Int, Error) {
-  query(connection, sql, args, decode.field(0, decode.int, decode.success))
-  |> result.map(fn(rows) { list.first(rows) |> result.unwrap(0) })
-}
-
-fn first(rows: List(a)) -> Result(a, Error) {
-  list.first(rows) |> result.replace_error(NotFound)
-}
-
-const overview_columns =
-  ",(SELECT count(*) FROM discord_channels c WHERE c.bot=b.id),(SELECT count(*) FROM discord_allowed a WHERE a.bot=b.id),(SELECT count(*) FROM discord_requests r WHERE r.bot=b.id)"
-
-fn overview_decoder() -> decode.Decoder(Overview) {
-  use bot <- decode.then(bot_decoder())
-  use channels <- decode.field(10, decode.int)
-  use allowed <- decode.field(11, decode.int)
-  use requests <- decode.field(12, decode.int)
-  decode.success(Overview(bot, channels, allowed, requests))
+fn bot_from_row(row: bots_sql.BotRow) -> Bot {
+  stored_bot(
+    row.id,
+    row.session,
+    row.name,
+    row.owner_id,
+    row.enabled,
+    row.application_id,
+    row.user_id,
+    row.username,
+    row.revision,
+    row.token,
+  )
 }
 
 /// Every session's bots, for the human's Discord page.
+fn overview_from_row(row: bots_sql.OverviewRow) -> Overview {
+  Overview(
+    stored_bot(
+      row.id,
+      row.session,
+      row.name,
+      row.owner_id,
+      row.enabled,
+      row.application_id,
+      row.user_id,
+      row.username,
+      row.revision,
+      row.token,
+    ),
+    row.channels,
+    row.allowed,
+    row.requests,
+  )
+}
+
 pub fn list_all(db: storage.Storage) -> Result(List(Overview), Error) {
-  storage.snapshot(db, query(
-    _,
-    "SELECT "
-      <> columns
-      <> overview_columns
-      <> " FROM discord_bots b ORDER BY b.session,b.name",
-    [],
-    overview_decoder(),
-  ))
+  storage.snapshot(db, bots_sql.list_all(db: _))
+  |> result.map_error(Storage)
+  |> result.map(list.map(_, overview_from_row))
 }
 
 pub fn overview(db: storage.Storage, id: String) -> Result(Overview, Error) {
-  storage.snapshot(db, query(
-    _,
-    "SELECT "
-      <> columns
-      <> overview_columns
-      <> " FROM discord_bots b WHERE b.id=?",
-    [sqlight.text(id)],
-    overview_decoder(),
-  ))
-  |> result.try(first)
+  storage.snapshot(db, bots_sql.overview(db: _, id: id))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
+  |> result.map(overview_from_row)
 }
 
 pub fn find(db: storage.Storage, id: String) -> Result(Bot, Error) {
@@ -271,24 +190,18 @@ pub fn find(db: storage.Storage, id: String) -> Result(Bot, Error) {
 }
 
 fn find_on(connection: sqlight.Connection, id: String) -> Result(Bot, Error) {
-  query(
-    connection,
-    "SELECT " <> columns <> " FROM discord_bots b WHERE b.id=?",
-    [sqlight.text(id)],
-    bot_decoder(),
-  )
-  |> result.try(first)
+  bots_sql.find(db: connection, id: id)
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
+  |> result.map(bot_from_row)
 }
 
 /// The bot a session acts through.
 pub fn for_session(db: storage.Storage, session: String) -> Result(Bot, Error) {
-  storage.snapshot(db, query(
-    _,
-    "SELECT " <> columns <> " FROM discord_bots b WHERE b.session=?",
-    [sqlight.text(session)],
-    bot_decoder(),
-  ))
-  |> result.try(first)
+  storage.snapshot(db, bots_sql.for_session(db: _, session: session))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
+  |> result.map(bot_from_row)
 }
 
 /// The enabled bots of `sessions`, each with the names of the channels it
@@ -298,21 +211,15 @@ pub fn armed(
   sessions: List(String),
 ) -> Result(List(#(Bot, List(String))), String) {
   storage.snapshot(db, fn(connection) {
-    use bots <- result.try(storage.rows(
-      connection,
-      "SELECT "
-        <> columns
-        <> " FROM discord_bots b WHERE b.enabled=1 AND b.session IN (SELECT value FROM json_each(?)) ORDER BY b.name",
-      [sqlight.text(json.to_string(json.array(sessions, json.string)))],
-      bot_decoder(),
-    ))
-    list.try_map(bots, fn(bot) {
-      storage.rows(
-        connection,
-        "SELECT coalesce(channel_name,channel_id) FROM discord_channels WHERE bot=? ORDER BY 1",
-        [sqlight.text(bot.id)],
-        decode.field(0, decode.string, decode.success),
+    use bots <- result.try(
+      bots_sql.armed_bots(
+        db: connection,
+        sessions: json.to_string(json.array(sessions, json.string)),
       )
+      |> result.map(list.map(_, bot_from_row)),
+    )
+    list.try_map(bots, fn(bot) {
+      ledger_sql.armed(db: connection, id: bot.id)
       |> result.map(fn(channels) { #(bot, channels) })
     })
   })
@@ -324,25 +231,19 @@ pub fn retire(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
-  storage.query(db, storage.rows(
-    _,
-    "UPDATE discord_bots SET enabled=0,revision=revision+1 WHERE session=? AND enabled=1 RETURNING name",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  ))
-  |> result.map(fn(names) { list.first(names) |> option.from_result })
+  storage.query(db, ledger_sql.retire(db: _, session: session))
+  |> albedo_sqlite.optional_first
 }
 
 /// Bots the manager keeps connected; a session still being imported has none.
 pub fn runnable(db: storage.Storage) -> Result(List(Runnable), Error) {
   use bots <- result.try(
-    storage.read(db, "SELECT session,id,token,enabled FROM discord_bots", [], {
-      use session <- decode.field(0, decode.string)
-      use id <- decode.field(1, decode.string)
-      use token <- decode.field(2, decode.string)
-      use enabled <- decode.field(3, decode.int)
-      decode.success(#(session, Runnable(id, token, enabled == 1)))
-    })
+    storage.reading(db, ledger_sql.runnable(db: _))
+    |> result.map(
+      list.map(_, fn(row) {
+        #(row.session, Runnable(row.id, row.token, row.enabled == 1))
+      }),
+    )
     |> result.map_error(Storage),
   )
   use importing <- result.map(
@@ -373,27 +274,26 @@ pub fn create(
       |> result.map_error(Storage),
     )
     use existing <- result.try(
-      count(connection, "SELECT count(*) FROM discord_bots WHERE session=?", [
-        sqlight.text(session),
-      ]),
+      ledger_sql.count_session_bots(db: connection, session: session)
+      |> result.map_error(Storage)
+      |> albedo_sqlite.optional_first
+      |> result.map(option.unwrap(_, 0)),
     )
     case standing, existing {
       None, _ -> Error(SessionNotFound)
       _, 0 -> {
         let id = mail.new_id()
         use _ <- result.try(
-          run(
-            connection,
-            "INSERT INTO discord_bots(id,session,name,token,owner_id,created_at) VALUES(?,?,?,?,?,?)",
-            [
-              sqlight.text(id),
-              sqlight.text(session),
-              sqlight.text(name),
-              sqlight.text(token),
-              sqlight.text(owner_id),
-              sqlight.int(albedo_clock.system_ms()),
-            ],
-          ),
+          ledger_sql.insert_bot(
+            db: connection,
+            id: Some(id),
+            session: session,
+            name: name,
+            token: token,
+            owner_id: owner_id,
+            created_at: Some(albedo_clock.system_ms()),
+          )
+          |> result.map_error(Storage),
         )
         find_on(connection, id)
       }
@@ -419,25 +319,22 @@ pub fn patch(
       True -> Ok(Nil)
       False -> Error(Conflict)
     })
-    let identity = case patch.token {
-      Some(_) -> ",application_id=NULL,user_id=NULL,username=NULL"
-      None -> ""
-    }
     use _ <- result.try(
-      run(
-        connection,
-        "UPDATE discord_bots SET name=COALESCE(?,name),token=COALESCE(?,token),owner_id=COALESCE(?,owner_id),enabled=COALESCE(?,enabled),revision=revision+1"
-          <> identity
-          <> " WHERE id=? AND revision=?",
-        [
-          sqlight.nullable(sqlight.text, patch.name),
-          sqlight.nullable(sqlight.text, patch.token),
-          sqlight.nullable(sqlight.text, patch.owner_id),
-          sqlight.nullable(sqlight.bool, patch.enabled),
-          sqlight.text(id),
-          sqlight.int(revision),
-        ],
-      ),
+      ledger_sql.update_bot(
+        db: connection,
+        name: patch.name,
+        token: patch.token,
+        owner_id: patch.owner_id,
+        enabled: option.map(patch.enabled, fn(enabled) {
+          case enabled {
+            True -> 1
+            False -> 0
+          }
+        }),
+        id: id,
+        revision: revision,
+      )
+      |> result.map_error(Storage),
     )
     find_on(connection, id)
   })
@@ -464,7 +361,8 @@ pub fn delete(
       True -> Ok(Nil)
       False -> Error(Conflict)
     })
-    run(connection, "DELETE FROM discord_bots WHERE id=?", [sqlight.text(id)])
+    ledger_sql.delete(db: connection, id: id)
+    |> result.map_error(Storage)
     |> result.replace(current)
   })
 }
@@ -477,53 +375,34 @@ pub fn record_identity(
   username: String,
   application_id: Option(String),
 ) -> Result(Nil, Error) {
-  storage.query(
-    db,
-    run(
-      _,
-      "UPDATE discord_bots SET user_id=?,username=?,application_id=COALESCE(?,application_id) WHERE id=?",
-      [
-        sqlight.text(user_id),
-        sqlight.text(username),
-        sqlight.nullable(sqlight.text, application_id),
-        sqlight.text(id),
-      ],
-    ),
+  storage.query(db, ledger_sql.record_identity(
+    db: _,
+    user_id: Some(user_id),
+    username: Some(username),
+    application_id: application_id,
+    id: id,
+  ))
+  |> result.map_error(Storage)
+}
+
+fn channel_from_row(row: channels_sql.ChannelRow) -> Channel {
+  Channel(
+    row.channel_id,
+    row.guild_id,
+    row.guild_name,
+    row.channel_name,
+    row.delivery,
+    row.mentions_only == 1,
   )
 }
-
-fn channel_decoder() -> decode.Decoder(Channel) {
-  use channel <- decode.field(0, decode.string)
-  use guild <- decode.field(1, decode.optional(decode.string))
-  use guild_name <- decode.field(2, decode.optional(decode.string))
-  use name <- decode.field(3, decode.optional(decode.string))
-  use delivery <- decode.field(4, decode.string)
-  use mentions_only <- decode.field(5, decode.int)
-  decode.success(Channel(
-    channel,
-    guild,
-    guild_name,
-    name,
-    delivery,
-    mentions_only == 1,
-  ))
-}
-
-const channel_columns =
-  "channel_id,guild_id,guild_name,channel_name,delivery,mentions_only"
 
 pub fn channels(
   db: storage.Storage,
   bot: String,
 ) -> Result(List(Channel), Error) {
-  storage.snapshot(db, query(
-    _,
-    "SELECT "
-      <> channel_columns
-      <> " FROM discord_channels WHERE bot=? ORDER BY guild_name,channel_name,channel_id",
-    [sqlight.text(bot)],
-    channel_decoder(),
-  ))
+  storage.snapshot(db, channels_sql.channels(db: _, bot: bot))
+  |> result.map(list.map(_, channel_from_row))
+  |> result.map_error(Storage)
 }
 
 /// The row a guild message in `channel` follows: its own, else its parent's
@@ -534,20 +413,14 @@ pub fn channel_config(
   channel: String,
   parent: Option(String),
 ) -> Result(Option(Channel), String) {
-  storage.rows(
-    connection,
-    "SELECT "
-      <> channel_columns
-      <> " FROM discord_channels WHERE bot=? AND channel_id IN (?,?) ORDER BY channel_id=? DESC LIMIT 1",
-    [
-      sqlight.text(bot),
-      sqlight.text(channel),
-      sqlight.text(option.unwrap(parent, channel)),
-      sqlight.text(channel),
-    ],
-    channel_decoder(),
+  channels_sql.channel_config(
+    db: connection,
+    bot: bot,
+    channel: channel,
+    parent_channel: option.unwrap(parent, channel),
   )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  |> albedo_sqlite.optional_first
+  |> result.map(option.map(_, channel_from_row))
 }
 
 /// "off" removes the row: no row means the bot does not see the channel.
@@ -565,25 +438,27 @@ pub fn set_channel(
     use _ <- result.try(find_on(connection, bot))
     case channel.delivery {
       "off" ->
-        run(
-          connection,
-          "DELETE FROM discord_channels WHERE bot=? AND channel_id=?",
-          [sqlight.text(bot), sqlight.text(channel.channel_id)],
+        ledger_sql.delete_channel(
+          db: connection,
+          bot: bot,
+          channel_id: channel.channel_id,
         )
+        |> result.map_error(Storage)
       _ ->
-        run(
-          connection,
-          "INSERT INTO discord_channels(bot,channel_id,guild_id,guild_name,channel_name,delivery,mentions_only) VALUES(?,?,?,?,?,?,?) ON CONFLICT(bot,channel_id) DO UPDATE SET guild_id=COALESCE(excluded.guild_id,guild_id),guild_name=COALESCE(excluded.guild_name,guild_name),channel_name=COALESCE(excluded.channel_name,channel_name),delivery=excluded.delivery,mentions_only=excluded.mentions_only",
-          [
-            sqlight.text(bot),
-            sqlight.text(channel.channel_id),
-            sqlight.nullable(sqlight.text, channel.guild_id),
-            sqlight.nullable(sqlight.text, channel.guild_name),
-            sqlight.nullable(sqlight.text, channel.channel_name),
-            sqlight.text(channel.delivery),
-            sqlight.bool(channel.mentions_only),
-          ],
+        ledger_sql.upsert_channel(
+          db: connection,
+          bot: bot,
+          channel_id: channel.channel_id,
+          guild_id: channel.guild_id,
+          guild_name: channel.guild_name,
+          channel_name: channel.channel_name,
+          delivery: channel.delivery,
+          mentions_only: case channel.mentions_only {
+            True -> 1
+            False -> 0
+          },
         )
+        |> result.map_error(Storage)
     }
   })
 }
@@ -592,20 +467,8 @@ pub fn allowed(
   db: storage.Storage,
   bot: String,
 ) -> Result(List(Allowed), Error) {
-  storage.snapshot(
-    db,
-    query(
-      _,
-      "SELECT user_id,name,added_at FROM discord_allowed WHERE bot=? ORDER BY added_at,user_id",
-      [sqlight.text(bot)],
-      {
-        use user <- decode.field(0, decode.string)
-        use name <- decode.field(1, decode.optional(decode.string))
-        use added <- decode.field(2, decode.int)
-        decode.success(Allowed(user, name, added))
-      },
-    ),
-  )
+  storage.snapshot(db, ledger_sql.allowed(db: _, bot: bot))
+  |> result.map_error(Storage)
 }
 
 /// Newest first.
@@ -613,22 +476,8 @@ pub fn requests(
   db: storage.Storage,
   bot: String,
 ) -> Result(List(Request), Error) {
-  storage.snapshot(
-    db,
-    query(
-      _,
-      "SELECT user_id,username,preview,last_at,count FROM discord_requests WHERE bot=? ORDER BY last_at DESC,user_id",
-      [sqlight.text(bot)],
-      {
-        use user <- decode.field(0, decode.string)
-        use username <- decode.field(1, decode.string)
-        use preview <- decode.field(2, decode.string)
-        use last <- decode.field(3, decode.int)
-        use count <- decode.field(4, decode.int)
-        decode.success(Request(user, username, preview, last, count))
-      },
-    ),
-  )
+  storage.snapshot(db, ledger_sql.requests(db: _, bot: bot))
+  |> result.map_error(Storage)
 }
 
 /// Adds or renames an allowed person and drops their pending request. A
@@ -643,55 +492,35 @@ pub fn allow(
   storage.query(db, fn(connection) {
     use _ <- result.try(find_on(connection, bot))
     use _ <- result.try(
-      run(
-        connection,
-        "INSERT INTO discord_allowed(bot,user_id,name,added_at) VALUES(?,?,?,?) ON CONFLICT(bot,user_id) DO UPDATE SET name=COALESCE(excluded.name,name)",
-        [
-          sqlight.text(bot),
-          sqlight.text(user_id),
-          sqlight.nullable(sqlight.text, name),
-          sqlight.int(albedo_clock.system_ms()),
-        ],
-      ),
+      ledger_sql.upsert_allowed_user(
+        db: connection,
+        bot: bot,
+        user_id: user_id,
+        name: name,
+        added_at: albedo_clock.system_ms(),
+      )
+      |> result.map_error(Storage),
     )
     use _ <- result.try(
-      run(connection, "DELETE FROM discord_requests WHERE bot=? AND user_id=?", [
-        sqlight.text(bot),
-        sqlight.text(user_id),
-      ]),
+      ledger_sql.dismiss(db: connection, bot: bot, user_id: user_id)
+      |> result.map_error(Storage),
     )
-    query(
-      connection,
-      "SELECT user_id,name,added_at FROM discord_allowed WHERE bot=? AND user_id=?",
-      [sqlight.text(bot), sqlight.text(user_id)],
-      {
-        use user <- decode.field(0, decode.string)
-        use name <- decode.field(1, decode.optional(decode.string))
-        use added <- decode.field(2, decode.int)
-        decode.success(Allowed(user, name, added))
-      },
-    )
-    |> result.try(first)
+    ledger_sql.read_allowed_user(db: connection, bot: bot, user_id: user_id)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound)
   })
 }
 
-/// Removes an allowed person (`table` "discord_allowed") or dismisses a
-/// request (`table` "discord_requests"); NotFound when there was none.
 fn remove(
   db: storage.Storage,
-  table: String,
   bot: String,
-  user_id: String,
+  delete: fn(sqlight.Connection) -> Result(List(String), String),
 ) -> Result(Nil, Error) {
   storage.query(db, fn(connection) {
     use _ <- result.try(find_on(connection, bot))
-    query(
-      connection,
-      "DELETE FROM " <> table <> " WHERE bot=? AND user_id=? RETURNING user_id",
-      [sqlight.text(bot), sqlight.text(user_id)],
-      decode.field(0, decode.string, decode.success),
-    )
-    |> result.try(first)
+    delete(connection)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound)
     |> result.replace(Nil)
   })
 }
@@ -701,7 +530,7 @@ pub fn disallow(
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  remove(db, "discord_allowed", bot, user_id)
+  remove(db, bot, ledger_sql.disallow(db: _, bot: bot, user_id: user_id))
 }
 
 pub fn dismiss(
@@ -709,7 +538,7 @@ pub fn dismiss(
   bot: String,
   user_id: String,
 ) -> Result(Nil, Error) {
-  remove(db, "discord_requests", bot, user_id)
+  remove(db, bot, ledger_sql.dismiss(db: _, bot: bot, user_id: user_id))
 }
 
 /// Whether `user_id` may DM the bot, and so be DMed by it.
@@ -722,12 +551,7 @@ pub fn whitelisted(
   case user_id == owner_id {
     True -> Ok(True)
     False ->
-      storage.rows(
-        connection,
-        "SELECT 1 FROM discord_allowed WHERE bot=? AND user_id=?",
-        [sqlight.text(bot), sqlight.text(user_id)],
-        decode.success(Nil),
-      )
+      ledger_sql.whitelisted(db: connection, bot: bot, user_id: user_id)
       |> result.map(fn(rows) { rows != [] })
   }
 }
@@ -750,57 +574,19 @@ pub fn refuse(
   username: String,
   content: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    storage.run(
-      connection,
-      "INSERT INTO discord_requests(bot,user_id,username,preview,last_at,count) VALUES(?,?,?,?,?,1) ON CONFLICT(bot,user_id) DO UPDATE SET username=excluded.username,preview=excluded.preview,last_at=excluded.last_at,count=count+1",
-      [
-        sqlight.text(bot),
-        sqlight.text(user_id),
-        sqlight.text(username),
-        sqlight.text(scalars.take(content, 200)),
-        sqlight.int(albedo_clock.system_ms()),
-      ],
-    ),
-  )
-  storage.run(
-    connection,
-    "DELETE FROM discord_requests WHERE bot=? AND user_id NOT IN (SELECT user_id FROM discord_requests WHERE bot=? ORDER BY last_at DESC,user_id LIMIT ?)",
-    [sqlight.text(bot), sqlight.text(bot), sqlight.int(request_limit)],
-  )
-}
-
-/// Moves a channel's cursor forward to `message`, never back.
-pub fn advance(
-  connection: sqlight.Connection,
-  bot: String,
-  channel: String,
-  message: String,
-) -> Result(Nil, String) {
-  use current <- result.try(storage.rows(
-    connection,
-    "SELECT last_seen FROM discord_cursors WHERE bot=? AND channel_id=?",
-    [sqlight.text(bot), sqlight.text(channel)],
-    decode.field(0, decode.string, decode.success),
+  use _ <- result.try(ledger_sql.upsert_access_request(
+    db: connection,
+    bot: bot,
+    user_id: user_id,
+    username: username,
+    preview: scalars.take(content, 200),
+    last_at: albedo_clock.system_ms(),
   ))
-  case current {
-    [seen, ..] ->
-      case newer(message, seen) {
-        True ->
-          storage.run(
-            connection,
-            "UPDATE discord_cursors SET last_seen=? WHERE bot=? AND channel_id=?",
-            [sqlight.text(message), sqlight.text(bot), sqlight.text(channel)],
-          )
-        False -> Ok(Nil)
-      }
-    [] ->
-      storage.run(
-        connection,
-        "INSERT INTO discord_cursors(bot,channel_id,last_seen) VALUES(?,?,?)",
-        [sqlight.text(bot), sqlight.text(channel), sqlight.text(message)],
-      )
-  }
+  ledger_sql.prune_access_requests(
+    db: connection,
+    bot: bot,
+    request_limit: request_limit,
+  )
 }
 
 pub fn note_sent(
@@ -809,35 +595,17 @@ pub fn note_sent(
   channel: String,
   message: String,
 ) -> Result(Nil, Error) {
-  storage.query(db, advance(_, bot, channel, message))
+  storage.query(db, ledger_sql.upsert_cursor(db: _, bot:, channel:, message:))
   |> result.map_error(Storage)
-}
-
-/// Snowflakes compare as integers: by length, then by digits.
-pub fn newer(candidate: String, than: String) -> Bool {
-  case scalars.length(candidate) - scalars.length(than) {
-    0 -> string.compare(candidate, than) == order.Gt
-    difference -> difference > 0
-  }
 }
 
 pub fn cursors(
   db: storage.Storage,
   bot: String,
 ) -> Result(List(#(String, String)), Error) {
-  storage.snapshot(
-    db,
-    query(
-      _,
-      "SELECT channel_id,last_seen FROM discord_cursors WHERE bot=? ORDER BY channel_id",
-      [sqlight.text(bot)],
-      {
-        use channel <- decode.field(0, decode.string)
-        use seen <- decode.field(1, decode.string)
-        decode.success(#(channel, seen))
-      },
-    ),
-  )
+  storage.snapshot(db, ledger_sql.cursors(db: _, bot: bot))
+  |> result.map(list.map(_, fn(row) { #(row.channel_id, row.last_seen) }))
+  |> result.map_error(Storage)
 }
 
 /// Channels the session may act in: configured ones, and channels a message
@@ -847,19 +615,12 @@ pub fn visible(
   bot: String,
   channel: String,
 ) -> Result(Bool, Error) {
-  storage.snapshot(
-    db,
-    count(
-      _,
-      "SELECT (SELECT count(*) FROM discord_channels WHERE bot=? AND channel_id=?)+(SELECT count(*) FROM discord_cursors WHERE bot=? AND channel_id=?)",
-      [
-        sqlight.text(bot),
-        sqlight.text(channel),
-        sqlight.text(bot),
-        sqlight.text(channel),
-      ],
-    ),
-  )
+  storage.snapshot(db, fn(connection) {
+    ledger_sql.visible(db: connection, bot: bot, channel: channel)
+    |> result.map_error(Storage)
+    |> albedo_sqlite.optional_first
+    |> result.map(option.unwrap(_, 0))
+  })
   |> result.map(fn(found) { found > 0 })
 }
 

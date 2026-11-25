@@ -19,6 +19,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_persistent_agent/consolidation
 import albedo_ext_persistent_agent/failures
+import albedo_ext_persistent_agent/generated/sql/failures_sql
 import albedo_ext_persistent_agent/transfer
 import albedo_lcm as lcm
 import albedo_lcm/graph
@@ -96,17 +97,11 @@ pub fn extension() -> extension.Extension {
         False,
       )),
       extension.OwnedManagedPlugin(prepare_former),
-      extension.CleanPlugin(fn(db, session) {
-        use _ <- result.try(graph.forget_session(db, session))
-        failures.forget(db, session)
-      }),
+      extension.CleanPlugin(failures_sql.delete_session),
       extension.TransferPlugin(transfer.adapter()),
       extension.FeaturePlugin(graph.owner()),
     ],
-    extension.storage_initialise(fn(store) {
-      use _ <- result.try(graph.initialise(store))
-      failures.initialise(store)
-    }),
+    extension.schema_initialise(failures_sql.initialise_schema),
     tables: failures.tables,
     uses: [],
   )

@@ -4,14 +4,16 @@ A session move copies only the tables owner `transfer.gleam` modules declare.
 A new table that holds session or workspace rows but has no `transfer.Table`
 or `transfer.Excluded` declaration would silently stay behind on the source
 daemon. No end-to-end run installs and fills every owner's schema, so this
-reads the schemas straight from the Gleam sources, without a build or daemon.
+reads the schema from the production Marmot snapshot, without a build or daemon.
 """
 
 from __future__ import annotations
 
 import re
+import sqlite3
 import unittest
-from dataclasses import dataclass
+from contextlib import closing
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,120 +29,15 @@ def gleam_sources() -> list[Path]:
     return sorted(path for root in SOURCES for path in root.rglob("*.gleam"))
 
 
-# Literals are joined with NUL so a table name never spans `<>` concatenation:
-# `"CREATE TABLE " <> name <> "_scoped("` (operations.scope_display_metadata,
-# a rebuild renamed back to its original table) is not a table of its own.
-_JOIN = "\x00"
-_CREATE = re.compile(
-    r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_]\w*)\s*\(", re.I
-)
-_CREATE_ANY = re.compile(r"CREATE\s+TABLE\b", re.I)
-_ALTER = re.compile(
-    r"ALTER\s+TABLE\s+([A-Za-z_]\w*)\s+ADD\s+(?:COLUMN\s+)?([A-Za-z_]\w*)", re.I
-)
-_ADD_COLUMNS = re.compile(r'store\.add_columns\(\s*\w+\s*,\s*"([A-Za-z_]\w*)"\s*,\s*\[')
-_PAIR = re.compile(r'#\(\s*"([A-Za-z_]\w*)"\s*,')
-_CONSTRAINTS = {"PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"}
-
-
-@dataclass(frozen=True)
-class Schema:
-    name: str
-    columns: tuple[str, ...]
-    source: str
-    line: int
-
-
-def literals(source: str) -> list[tuple[str, int]]:
-    """Each Gleam string literal's text and starting line, comments skipped."""
-    found, index, line = [], 0, 1
-    while index < len(source):
-        char = source[index]
-        if char == "\n":
-            line += 1
-        elif source.startswith("//", index):
-            index = source.find("\n", index)
-            if index < 0:
-                break
-            continue
-        elif char == '"':
-            start_line, index, text = line, index + 1, []
-            while source[index] != '"':
-                if source[index] == "\\":
-                    text.append(source[index : index + 2])
-                    index += 2
-                    continue
-                line += source[index] == "\n"
-                text.append(source[index])
-                index += 1
-            found.append(("".join(text).replace('\\"', '"'), start_line))
-        index += 1
-    return found
-
-
-def _body(sql: str, opening: int) -> str:
-    depth, quote = 0, None
-    for index in range(opening, len(sql)):
-        char = sql[index]
-        if quote:
-            quote = None if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0:
-                return sql[opening + 1 : index]
-    raise AssertionError("unbalanced CREATE TABLE: " + sql[opening : opening + 80])
-
-
-def _columns(body: str) -> list[str]:
-    columns, depth, start = [], 0, 0
-    for index, char in enumerate(body + ","):
-        depth += (char == "(") - (char == ")")
-        if char == "," and depth == 0:
-            word = re.match(r"\s*([A-Za-z_]\w*)", body[start:index])
-            if word and word.group(1).upper() not in _CONSTRAINTS:
-                columns.append(word.group(1))
-            start = index + 1
-    return columns
-
-
-def schemas() -> dict[str, Schema]:
-    """Every table a source file creates, with the columns later code adds."""
-    created: dict[str, tuple[list[str], str, int]] = {}
-    added: dict[str, list[str]] = {}
-    for path in gleam_sources():
-        source = path.read_text()
-        parts = literals(source)
-        sql = _JOIN.join(text for text, _ in parts)
-        starts, offset = [], 0
-        for text, line in parts:
-            starts.append((offset, line))
-            offset += len(text) + 1
-        relative = str(path.relative_to(ROOT))
-        for match in _CREATE.finditer(sql):
-            line = max(at for offset, at in starts if offset <= match.start())
-            columns = _columns(_body(sql, match.end() - 1))
-            prior = created.get(match.group(1))
-            if prior and prior[0] != columns:
-                raise AssertionError(f"{match.group(1)} is created twice differently")
-            created.setdefault(match.group(1), (columns, relative, line))
-        for match in _ALTER.finditer(sql):
-            added.setdefault(match.group(1), []).append(match.group(2))
-        for match in _ADD_COLUMNS.finditer(source):
-            end = source.index("])", match.end())
-            pairs = _PAIR.findall(source[match.end() : end])
-            added.setdefault(match.group(1), []).extend(pairs)
-        dynamic = len(_CREATE_ANY.findall(sql)) - len(_CREATE.findall(sql))
-        if dynamic and relative != "apps/albedo/src/albedo/storage/operations.gleam":
-            raise AssertionError(f"{relative} builds a table name at runtime")
-    result = {}
-    for name, (columns, source, line) in created.items():
-        extra = [c for c in added.get(name, []) if c not in columns]
-        result[name] = Schema(name, tuple(columns + extra), source, line)
-    return result
+def schemas() -> set[str]:
+    """Compare declarations with actual user tables, excluding SQLite internals."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript((ROOT / "tools/marmot/schema.sql").read_text())
+        return {
+            name
+            for _, name, kind, *_ in db.execute("PRAGMA main.table_list")
+            if kind == "table" and not name.startswith("sqlite_")
+        }
 
 
 _TOKEN = re.compile(
@@ -171,16 +68,32 @@ def _imported(tokens: list[str]) -> set[str]:
     return names
 
 
+@cache
+def imported_string(module: str, name: str) -> str:
+    path = next(
+        root / f"{module}.gleam"
+        for root in SOURCES
+        if (root / f"{module}.gleam").is_file()
+    )
+    reader = _Declarations(path)
+    if name not in reader.consts:
+        raise AssertionError(f"{module}.{name} is not a string constant")
+    return reader.consts[name]
+
+
 class _Declarations:
-    """Reads Table/Excluded calls whose arguments are literals, same-module
-    string consts, `<>` joins of those, and ints. Anything
-    else fails, so a declaration the test cannot read is never skipped."""
+    """Resolve literal and imported constants in transfer declarations."""
 
     def __init__(self, path: Path):
         self.path = str(path.relative_to(ROOT))
         self.tokens = _tokens(path.read_text())
         self.consts: dict[str, str] = {}
         self.at = 0
+        self.modules = {
+            module.rsplit("/", 1)[-1]: module
+            for idx, module in enumerate(self.tokens)
+            if idx and self.tokens[idx - 1] == "import"
+        }
         starts = {
             self.tokens[index + 1]: index + 2
             for index, token in enumerate(self.tokens)
@@ -216,12 +129,17 @@ class _Declarations:
             token = self.tokens[self.at]
             if token.startswith('"'):
                 parts.append(token[1:-1].replace('\\"', '"').replace("\\\\", "\\"))
+            elif token in self.modules and self.tokens[self.at + 1] == ".":
+                parts.append(
+                    imported_string(self.modules[token], self.tokens[self.at + 2])
+                )
+                self.at += 2
             elif token in self.consts:
                 parts.append(self.consts[token])
             else:
-                raise self._fail("a string literal or same-module string const")
+                raise self._fail("a string literal or string constant")
             self.at += 1
-            if self.tokens[self.at] != "<>":
+            if self.tokens[self.at : self.at + 1] != ["<>"]:
                 return "".join(parts)
             self.at += 1
 

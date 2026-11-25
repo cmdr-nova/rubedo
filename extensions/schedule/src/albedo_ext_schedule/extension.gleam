@@ -1,5 +1,6 @@
+import albedo_ext_schedule/generated/sql/ledger_sql
+import albedo_ext_schedule/generated/sql/migrations/revision_sql
 import albedo_ext_schedule/ledger
-import albedo_ext_schedule/migrations/revision
 import albedo_sdk/client_api
 import albedo_sdk/command.{Argument, Command, Data}
 import albedo_sdk/extension
@@ -44,21 +45,19 @@ pub fn extension() -> extension.Extension {
       ]),
       extension.GlancePlugin(service.sidebar, service.resource_url),
       // Defaulted columns: a build without them reads the rows it knows.
-      extension.MigrationPlugin(extension.SchemaMigration(
+      extension.MigrationPlugin(extension.column_migration(
         "schedule_revision",
         migration.Additive,
-        revision.apply,
+        revision_sql.add_schedule_columns,
       )),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.CleanPlugin(fn(db, session) {
-        storage.forget_session(db, ["schedules"], session)
-      }),
+      extension.CleanPlugin(ledger_sql.delete_session),
       extension.SchedulePlugin(due),
       extension.ManagedPlugin(fn(_) {
         Ok(extension.Managed(..extension.empty(), commands: [command()]))
       }),
     ],
-    extension.storage_initialise(ledger.initialise),
+    extension.schema_initialise(ledger_sql.initialise_schema),
     tables:,
     uses:,
   )

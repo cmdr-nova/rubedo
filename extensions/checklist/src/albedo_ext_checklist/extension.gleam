@@ -7,6 +7,7 @@
 //// This extension is the worked example of docs/extensions.md: it uses
 //// only the SDK, so read it beside that guide.
 
+import albedo_ext_checklist/generated/sql/ledger_sql
 import albedo_ext_checklist/ledger
 import albedo_ext_checklist/transfer
 import albedo_sdk/capability
@@ -45,15 +46,15 @@ pub fn extension() -> extension.Extension {
       // A static hook: the host asks it with the session and this
       // extension's handle, so it needs nothing prepared.
       extension.HookPlugin(remind),
-      extension.MigrationPlugin(extension.SchemaMigration(
+      extension.MigrationPlugin(extension.column_migration(
         "checklist_completion_order",
         migration.Additive,
-        ledger.migrate_completion_order,
+        ledger_sql.add_completion_order,
       )),
       extension.TransferPlugin(transfer.adapter()),
-      extension.CleanPlugin(ledger.forget),
+      extension.CleanPlugin(ledger_sql.delete_session),
     ],
-    initialise: extension.storage_initialise(ledger.initialise),
+    initialise: extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,
     uses: uses,
   )

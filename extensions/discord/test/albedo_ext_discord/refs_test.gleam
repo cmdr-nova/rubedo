@@ -6,6 +6,7 @@
 //// picks one of two channels that share a name. Operation histories run on
 //// the extension's own tables in an in-memory database.
 
+import albedo_ext_discord/generated/sql/refs_sql
 import albedo_ext_discord/refs
 import albedo_property
 import gleam/dict.{type Dict}
@@ -41,7 +42,7 @@ pub fn handles_and_names_follow_their_model_test() -> Nil {
     ),
   )
   use connection <- sqlight.with_connection(":memory:")
-  let assert Ok(Nil) = sqlight.exec(refs.schema, connection)
+  let assert Ok(Nil) = refs_sql.initialise_schema(db: connection)
   list.fold(ops, dict.new(), fn(model, op) {
     case op {
       Observe(channel, name, guild) -> {

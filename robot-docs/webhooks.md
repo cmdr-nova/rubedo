@@ -87,6 +87,11 @@ revision. The
 [RPC handler](../extensions/webhooks/src/albedo_ext_webhooks/rpc.gleam) enforces
 the session and permission checks.
 
+The human command and HTTP hook views batch queue status through the
+[webhook ledger](../extensions/webhooks/src/albedo_ext_webhooks/ledger.gleam).
+Each view reads the hook configuration and its waiting letters in one SQLite
+snapshot. The configuration-only HTTP view reads just the hook.
+
 ## Related pages
 
 - [All topics](README.md)

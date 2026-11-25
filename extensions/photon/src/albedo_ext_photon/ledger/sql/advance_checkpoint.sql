@@ -1,0 +1,1 @@
+INSERT INTO photon_checkpoints (session,server,recipient,sequence) VALUES(@session,@server,@recipient,@sequence) ON CONFLICT (session,server,recipient) DO UPDATE SET sequence=max(sequence,excluded.sequence)

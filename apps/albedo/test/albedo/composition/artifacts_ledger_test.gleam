@@ -2,15 +2,16 @@
 //// Deleting another artifact in between must leave those files for the save.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_sdk/storage
-import albedo_sdk/store
 import gleam/option.{None, Some}
 
 fn start() -> ledger.Store {
-  let assert Ok(opened) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(opened, "artifacts", ledger.tables)
-  let assert Ok(_) = ledger.initialise(scope)
+  let assert Ok(_) = storage.query(scope, ledger_sql.initialise_schema)
   scope
 }
 

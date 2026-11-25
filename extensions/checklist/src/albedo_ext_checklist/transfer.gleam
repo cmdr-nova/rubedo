@@ -16,11 +16,7 @@ pub fn adapter() -> transfer.Adapter {
     ..transfer.declare(
       "checklist",
       [
-        Table(
-          "checklist_items",
-          1,
-          "session IN (SELECT id FROM transfer_scope)",
-        ),
+        Table("checklist_items", 1, transfer.session_scope),
       ],
       [],
     ),

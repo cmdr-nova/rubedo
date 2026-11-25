@@ -7,11 +7,14 @@
 //// against a map per bot. The examples stay as named regressions.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo_ext_discord/generated/sql/refs_sql
 import albedo_ext_discord/ingest
 import albedo_ext_discord/refs
 import albedo_property
 import albedo_protect
 import albedo_sdk/store
+import albedo_sqlite
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -23,14 +26,14 @@ import qcheck.{type Generator}
 import sqlight
 
 fn tables() -> store.Store {
-  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
   let assert Ok(_) =
     store.query(db, fn(connection) {
-      use _ <- result.try(store.exec(
-        connection,
+      use _ <- result.try(albedo_sqlite.exec(
         "CREATE TABLE discord_bots(id TEXT PRIMARY KEY); INSERT INTO discord_bots VALUES('b1'),('b2');",
+        on: connection,
       ))
-      store.exec(connection, refs.schema)
+      refs_sql.initialise_schema(db: connection)
     })
   db
 }

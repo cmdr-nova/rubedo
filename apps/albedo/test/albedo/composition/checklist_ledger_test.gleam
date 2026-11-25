@@ -10,6 +10,8 @@
 //// cheapest place to see it.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo_ext_checklist/generated/sql/ledger_sql
 import albedo_ext_checklist/ledger
 import albedo_property
 import albedo_sdk/storage
@@ -118,9 +120,9 @@ pub fn the_ledger_matches_a_model_over_long_histories_test_() -> albedo_property
     40,
     qcheck.generic_list(op(), qcheck.bounded_int(0, 120)),
   )
-  let assert Ok(opened) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(opened, "checklist", ledger.tables)
-  let assert Ok(Nil) = ledger.initialise(scope)
+  let assert Ok(Nil) = storage.query(scope, ledger_sql.initialise_schema)
   let empty = Book([], [])
   let model = Model(dict.from_list([#(0, empty), #(1, empty)]), [])
   list.fold(ops, model, fn(model, op) {
@@ -193,7 +195,9 @@ fn step(scope: storage.Storage, model: Model, op: Op) -> Model {
     }
     Forget(session) -> {
       let assert Ok(Nil) =
-        storage.query(scope, fn(db) { ledger.forget(db, session_name(session)) })
+        storage.query(scope, fn(db) {
+          ledger_sql.delete_session(db: db, session: session_name(session))
+        })
       Model(..model, books: dict.insert(model.books, session, Book([], [])))
     }
   }
@@ -246,9 +250,9 @@ fn compare(scope: storage.Storage, model: Model, session: Int) -> Nil {
 /// Checking the oldest item last keeps it over items created after it but
 /// checked earlier: retention follows completion, not creation.
 pub fn retention_follows_completion_order_test() -> Nil {
-  let assert Ok(opened) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(opened) = store_fixture.start(":memory:", core_store.tables())
   let scope = storage.new(opened, "checklist", ledger.tables)
-  let assert Ok(Nil) = ledger.initialise(scope)
+  let assert Ok(Nil) = storage.query(scope, ledger_sql.initialise_schema)
   let assert Ok(old) = ledger.add(scope, "s", "first created, last checked")
   let ids =
     int.range(from: 0, to: ledger.max_done, with: [], run: fn(ids, n) {

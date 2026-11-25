@@ -10,11 +10,13 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
 pub fn adapter() -> transfer.Adapter {
   transfer.Adapter(
-    ..transfer.declare("schedule", [Table("schedules", 1, scope)], []),
+    ..transfer.declare(
+      "schedule",
+      [Table("schedules", 1, transfer.session_scope)],
+      [],
+    ),
     shifts: [Shift("schedules", "id", RowId("schedules"))],
     bindings:,
     disarm:,

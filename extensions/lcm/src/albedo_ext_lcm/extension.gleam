@@ -45,7 +45,6 @@ fn bundle(
         },
         True,
       )),
-      harness_extension.CleanPlugin(graph.forget_session),
       // The graph's owner is lcm-memory, which this extension requires.
       harness_extension.FeaturePlugin(graph.owner()),
       // A build that still calls the extension `lcm` finds sessions and
@@ -56,8 +55,8 @@ fn bundle(
         rename_former,
       )),
     ],
-    harness_extension.storage_initialise(graph.initialise),
-    tables: graph.tables,
+    harness_extension.no_initialise,
+    tables: [],
     uses: [],
   )
 }

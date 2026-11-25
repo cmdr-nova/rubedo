@@ -5,6 +5,7 @@
 //// later request. The durable transcript is an input only: the notes live in
 //// their own table.
 
+import albedo_ext_notes/generated/sql/extension_sql
 import albedo_ext_notes/transfer
 import albedo_model as types
 import albedo_model/size
@@ -13,6 +14,7 @@ import albedo_sdk/extension
 import albedo_sdk/note
 import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sqlite
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io
@@ -20,10 +22,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
-
-const schema =
-  "CREATE TABLE IF NOT EXISTS compaction_notes(session TEXT PRIMARY KEY,users INTEGER NOT NULL CHECK(users >= 0),fingerprint TEXT NOT NULL,text TEXT NOT NULL);"
 
 const default_budget_tokens = 2000
 
@@ -87,11 +85,9 @@ pub fn extension() -> extension.Extension {
           },
         ),
       ),
-      extension.CleanPlugin(fn(db, session) {
-        storage.forget_session(db, ["compaction_notes"], session)
-      }),
+      extension.CleanPlugin(extension_sql.delete_session),
     ],
-    extension.storage_initialise(initialise),
+    extension.schema_initialise(extension_sql.initialise_schema),
     tables: tables,
     uses: [],
   )
@@ -99,10 +95,6 @@ pub fn extension() -> extension.Extension {
 
 /// The table notes keeps: one rewritten summary per session.
 pub const tables = ["compaction_notes"]
-
-pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
-  storage.query(handle, fn(db) { storage.exec(db, schema) })
-}
 
 /// Rewrites the notes when the strategy just compacted, then puts them right
 /// after the strategy's stored folds: those change only when it compacts, so
@@ -370,18 +362,13 @@ fn load(
   handle: storage.Storage,
   session: String,
 ) -> Result(Option(Saved), String) {
-  storage.read(
-    handle,
-    "SELECT users,fingerprint,text FROM compaction_notes WHERE session=?",
-    [sqlight.text(session)],
-    {
-      use users <- decode.field(0, decode.int)
-      use fingerprint <- decode.field(1, decode.string)
-      use text <- decode.field(2, decode.string)
-      decode.success(Saved(compaction.Cut(users, fingerprint), text))
-    },
+  storage.reading(handle, extension_sql.load(db: _, session: session))
+  |> result.map(
+    list.map(_, fn(row) {
+      Saved(compaction.Cut(row.users, row.fingerprint), row.text)
+    }),
   )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  |> albedo_sqlite.optional_first
 }
 
 fn save(
@@ -389,14 +376,11 @@ fn save(
   session: String,
   saved: Saved,
 ) -> Result(Nil, String) {
-  storage.write(
-    handle,
-    "INSERT INTO compaction_notes(session,users,fingerprint,text) VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text",
-    [
-      sqlight.text(session),
-      sqlight.int(saved.cut.users),
-      sqlight.text(saved.cut.fingerprint),
-      sqlight.text(saved.text),
-    ],
-  )
+  storage.writing(handle, extension_sql.save(
+    db: _,
+    session: Some(session),
+    users: saved.cut.users,
+    fingerprint: saved.cut.fingerprint,
+    text: saved.text,
+  ))
 }

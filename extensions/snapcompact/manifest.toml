@@ -22,7 +22,7 @@ packages = [
   { name = "albedo_process", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_protect", "gleam_erlang", "gleam_otp", "gleam_stdlib"], source = "local", path = "../../packages/albedo_process" },
   { name = "albedo_property", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_env", "albedo_protect", "gleam_erlang", "gleam_stdlib", "qcheck"], source = "local", path = "../../packages/albedo_property" },
   { name = "albedo_protect", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "../../packages/albedo_protect" },
-  { name = "albedo_rolling", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_model", "albedo_sdk", "gleam_stdlib", "sqlight"], source = "local", path = "../../packages/albedo_rolling" },
+  { name = "albedo_rolling", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_model", "albedo_sdk", "albedo_sqlite", "gleam_stdlib", "sqlight"], source = "local", path = "../../packages/albedo_rolling" },
   { name = "albedo_sdk", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_http", "albedo_image", "albedo_json", "albedo_model", "albedo_model_stream", "albedo_oauth", "albedo_openai", "albedo_ports", "albedo_process", "albedo_protect", "albedo_sqlite", "albedo_web", "gleam_crypto", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "mist", "sqlight", "yamerl"], source = "local", path = "../../packages/albedo_sdk" },
   { name = "albedo_sqlite", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_process", "esqlite", "gleam_erlang", "gleam_otp", "gleam_stdlib", "sqlight"], source = "local", path = "../../packages/albedo_sqlite" },
   { name = "albedo_sse", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "gleam_stdlib"], source = "local", path = "../../packages/albedo_sse" },
@@ -58,6 +58,7 @@ albedo_model = { path = "../../packages/albedo_model" }
 albedo_property = { path = "../../packages/albedo_property" }
 albedo_rolling = { path = "../../packages/albedo_rolling" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
+albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 gleam_json = { version = ">= 3.1.0 and < 4.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }

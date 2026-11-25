@@ -30,6 +30,7 @@ import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/storage/mail
 import albedo/storage/transcript_text
+import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/workspace/worktree
 import albedo_lcm/graph
@@ -318,7 +319,7 @@ fn session(ledger: store.Store, id: String) -> Nil {
 /// two waiting letters filed under nothing. `other` is `own`'s child, named
 /// `scout`, and works in a recorded worktree that `own` runs in.
 fn world() -> World {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let host = storage.host(ledger)
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = journal.initialise(host)
@@ -345,14 +346,14 @@ fn world() -> World {
         session_info.Idle,
       )
     let assert Ok(_) =
-      store.write(
+      store_fixture.write(
         ledger,
         "INSERT INTO provider_requests(session,seq,kind,profile,provider,model,started_ms,finished_ms,outcome,head_hash,inputs) VALUES(?,2,'turn','p','p','m',0,0,'ok',?,2)",
         [sqlight.text(id), sqlight.text("head-" <> id)],
       )
     let cell = id <> "/cell"
     let assert Ok(_) =
-      store.write(
+      store_fixture.write(
         ledger,
         "INSERT INTO cells(id,session,source,status,started) VALUES(?,?,?,'saved',1)",
         [sqlight.text(cell), sqlight.text(id), sqlight.text("print(1)")],
@@ -400,28 +401,32 @@ fn world() -> World {
     // Delivered after every letter the session sent back, so it owes a
     // reply.
     let assert Ok(_) =
-      store.write(ledger, "UPDATE mail SET delivered_at=? WHERE id=?", [
+      store_fixture.write(ledger, "UPDATE mail SET delivered_at=? WHERE id=?", [
         sqlight.int(9_999_999_999_999),
         sqlight.text(id <> "-asked"),
       ])
     Nil
   })
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO session_family(session,parent,name,depth,created_at) VALUES(?,?,'scout',1,0)",
       [sqlight.text(other), sqlight.text(own)],
     )
   let assert Ok(_) =
-    store.write(
+    store_fixture.write(
       ledger,
       "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,session,created_at) VALUES('repo/wt','wt','/work/wt','/work/wt','/work','/work','git',?,0)",
       [sqlight.text(other)],
     )
   let assert Ok(_) =
-    store.write(ledger, "UPDATE sessions SET cwd='/work/wt' WHERE id=?", [
-      sqlight.text(own),
-    ])
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET cwd='/work/wt' WHERE id=?",
+      [
+        sqlight.text(own),
+      ],
+    )
   let assert Some(recorded) = worktree.for_workspace(host, "/work/wt")
   // LCM's graph of each session: two leaves and a parent above them.
   let lcm =
@@ -1069,9 +1074,13 @@ fn function_calls(world: World) -> List(Call) {
         in_connection(h, sdk_mail.file_in(h, _, "group-" <> s, [s <> "-loose"]))
       // A filed letter keeps its grouping, so unfile it for the next probe.
       let assert Ok(_) =
-        store.write(world.ledger, "UPDATE mail SET key=NULL WHERE id=?", [
-          sqlight.text(s <> "-loose"),
-        ])
+        store_fixture.write(
+          world.ledger,
+          "UPDATE mail SET key=NULL WHERE id=?",
+          [
+            sqlight.text(s <> "-loose"),
+          ],
+        )
       filed
     }),
     letters(
@@ -1140,7 +1149,6 @@ fn feature_calls(world: World) -> List(Call) {
   [
     feature("frontier", fn(h, s) { outcome(graph.frontier(h, s)) }),
     feature("last_seq", fn(h, s) { outcome(graph.last_seq(h, s)) }),
-    feature("children", fn(h, s) { outcome(graph.children(h, parent(s))) }),
     feature("child_nodes", fn(h, s) { outcome(graph.child_nodes(h, parent(s))) }),
     feature("spans", fn(h, s) {
       outcome(

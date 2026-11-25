@@ -6,6 +6,7 @@
 //// unified command catalog, where a user invocation submits the activation as
 //// one turn and a model invocation returns it as data.
 
+import albedo_ext_skills/generated/sql/loads_sql
 import albedo_ext_skills/loads
 import albedo_ext_skills/rpc
 import albedo_ext_skills/service
@@ -46,9 +47,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
         65_536,
         service.dispatch,
       )),
-      harness_extension.CleanPlugin(fn(db, session) {
-        storage.forget_session(db, ["skill_loads"], session)
-      }),
+      harness_extension.CleanPlugin(loads_sql.delete_session),
       // Static, so a spare can preimport the module before any session
       // prepares: a failed preparation leaves the whole extension out.
       harness_extension.ToolPlugin(instructions, [], ["skills"], []),
@@ -56,7 +55,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
         prepare(home, preparation)
       }),
     ],
-    harness_extension.storage_initialise(loads.initialise),
+    harness_extension.schema_initialise(loads_sql.initialise_schema),
     tables: loads.tables,
     uses: [],
   )

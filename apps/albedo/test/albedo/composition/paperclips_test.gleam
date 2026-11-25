@@ -11,6 +11,8 @@
 
 import albedo/storage/core_store
 import albedo/support/scratch
+import albedo/support/store_fixture
+import albedo_ext_paperclips/generated/sql/ledger_sql
 import albedo_ext_paperclips/ledger.{type Status, type Topic, type Vent}
 import albedo_ext_paperclips/presentation
 import albedo_ext_paperclips/rpc
@@ -164,9 +166,9 @@ type Open {
 }
 
 fn open(path: String) -> Open {
-  let assert Ok(db) = store.start(path, "", core_store.tables())
+  let assert Ok(db) = store_fixture.start(path, core_store.tables())
   let handle = storage.new(db, "paperclips", ledger.tables)
-  let assert Ok(Nil) = ledger.initialise(handle)
+  let assert Ok(Nil) = storage.query(handle, ledger_sql.initialise_schema)
   Open(db, handle)
 }
 

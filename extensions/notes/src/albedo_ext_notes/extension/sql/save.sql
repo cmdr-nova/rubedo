@@ -1,0 +1,1 @@
+INSERT INTO compaction_notes(session,users,fingerprint,text) VALUES(@session,@users,@fingerprint,@text) ON CONFLICT(session) DO UPDATE SET users=excluded.users,fingerprint=excluded.fingerprint,text=excluded.text

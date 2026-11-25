@@ -6,13 +6,14 @@
 //// summarizer sees what it is asked.
 
 import albedo/storage/core_store
+import albedo/support/store_fixture
 import albedo_ext_notes/extension as notes
+import albedo_ext_notes/generated/sql/extension_sql
 import albedo_model as types
 import albedo_model/size
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/storage
-import albedo_sdk/store
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{None, Some}
@@ -71,9 +72,9 @@ fn context(
 /// What the summarizer was asked to write notes from after the strategy
 /// compacted `history` down to `kept`.
 fn evicted(kept: List(types.Input)) -> List(List(types.Input)) {
-  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let handle = storage.new(ledger, "notes", notes.tables)
-  let assert Ok(Nil) = notes.initialise(handle)
+  let assert Ok(Nil) = storage.query(handle, extension_sql.initialise_schema)
   let asked = process.new_subject()
   let assert Ok(_) =
     layer().compact(

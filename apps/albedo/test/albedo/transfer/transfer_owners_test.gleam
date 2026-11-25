@@ -4,11 +4,16 @@
 //// target's offsets or seed rows below them, so it cannot show that a
 //// shifted id or transcript sequence still resolves where its owner looks.
 
+import albedo_ext_artifacts/generated/sql/ledger_sql as artifacts_sql
+import albedo_ext_paperclips/generated/sql/ledger_sql as paperclips_sql
+import albedo_ext_schedule/generated/sql/ledger_sql as schedule_sql
+import albedo_ext_work/generated/sql/ledger_sql as work_sql
 import albedo_sdk/session_info
 
 import albedo/history/conversation
 import albedo/kernel/journal as cells
 import albedo/runtime
+import albedo/support/store_fixture
 import albedo/transfer/codec
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
@@ -97,7 +102,7 @@ fn ledger(
 }
 
 fn exec(ledger: store.Store, sql: String, args: List(sqlight.Value)) -> Nil {
-  let assert Ok(_) = store.write(ledger, sql, args)
+  let assert Ok(_) = store_fixture.write(ledger, sql, args)
   Nil
 }
 
@@ -212,8 +217,10 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
 
   graph.node(lcm_storage(target), "moved", 53)
   |> should.equal(Ok(Some(graph.Node(53, 1, 101, 104, "parent", True, None))))
-  graph.children(lcm_storage(target), 53) |> should.equal(Ok([51, 52]))
-  graph.children(lcm_storage(target), 3) |> should.equal(Ok([1, 2]))
+  let assert Ok(shifted) = graph.child_nodes(lcm_storage(target), 53)
+  list.map(shifted, fn(child) { child.id }) |> should.equal([51, 52])
+  let assert Ok(original) = graph.child_nodes(lcm_storage(target), 3)
+  list.map(original, fn(child) { child.id }) |> should.equal([1, 2])
   // A grep match names the frontier node covering it: the parent.
   graph.covering_nodes(lcm_storage(target), "moved", [101, 104, 4])
   |> should.equal(Ok(dict.from_list([#(101, 53), #(104, 53)])))
@@ -241,13 +248,33 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
 
 pub fn schedules_answer_by_shifted_id_and_wait_while_importing_test() -> Nil {
   let #(source_host, source) =
-    ledger([fn(ledger) { schedules.initialise(schedule_storage(ledger)) }], [
-      #("moved", source_workspace),
-    ])
+    ledger(
+      [
+        fn(ledger) {
+          storage.query(
+            schedule_storage(ledger),
+            schedule_sql.initialise_schema,
+          )
+        },
+      ],
+      [
+        #("moved", source_workspace),
+      ],
+    )
   let #(target_host, target) =
-    ledger([fn(ledger) { schedules.initialise(schedule_storage(ledger)) }], [
-      #("resident", destination),
-    ])
+    ledger(
+      [
+        fn(ledger) {
+          storage.query(
+            schedule_storage(ledger),
+            schedule_sql.initialise_schema,
+          )
+        },
+      ],
+      [
+        #("resident", destination),
+      ],
+    )
   let assert Ok(_) =
     schedules.save(
       schedule_storage(target),
@@ -299,7 +326,9 @@ pub fn schedules_answer_by_shifted_id_and_wait_while_importing_test() -> Nil {
 }
 
 pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
-  let initialise = fn(ledger) { work.initialise(work_storage(ledger)) }
+  let initialise = fn(ledger) {
+    storage.query(work_storage(ledger), work_sql.initialise_schema)
+  }
   let #(source_host, source) = ledger([initialise], [])
   let #(target_host, target) = ledger([initialise], [])
   list.each(["one", "two", "three"], fn(title) {
@@ -357,12 +386,26 @@ fn work_storage(ledger: store.Store) -> storage.Storage {
 pub fn vents_answer_by_shifted_id_test() -> Nil {
   let #(source_host, source) =
     ledger(
-      [fn(ledger) { paperclips.initialise(paperclips_storage(ledger)) }],
+      [
+        fn(ledger) {
+          storage.query(
+            paperclips_storage(ledger),
+            paperclips_sql.initialise_schema,
+          )
+        },
+      ],
       [],
     )
   let #(target_host, target) =
     ledger(
-      [fn(ledger) { paperclips.initialise(paperclips_storage(ledger)) }],
+      [
+        fn(ledger) {
+          storage.query(
+            paperclips_storage(ledger),
+            paperclips_sql.initialise_schema,
+          )
+        },
+      ],
       [],
     )
   list.each(["first", "second"], fn(message) {
@@ -438,13 +481,33 @@ fn page_fixture(
 
 pub fn artifacts_keep_shared_files_and_failure_order_test() -> Nil {
   let #(source_host, source) =
-    ledger([fn(ledger) { artifacts.initialise(artifacts_storage(ledger)) }], [
-      #("moved", source_workspace),
-    ])
+    ledger(
+      [
+        fn(ledger) {
+          storage.query(
+            artifacts_storage(ledger),
+            artifacts_sql.initialise_schema,
+          )
+        },
+      ],
+      [
+        #("moved", source_workspace),
+      ],
+    )
   let #(target_host, target) =
-    ledger([fn(ledger) { artifacts.initialise(artifacts_storage(ledger)) }], [
-      #("resident", destination),
-    ])
+    ledger(
+      [
+        fn(ledger) {
+          storage.query(
+            artifacts_storage(ledger),
+            artifacts_sql.initialise_schema,
+          )
+        },
+      ],
+      [
+        #("resident", destination),
+      ],
+    )
   page_fixture(source, "moved-page", "moved", source_workspace)
   page_fixture(target, "resident-page", "resident", destination)
   carry(source, target, [artifacts_transfer.adapter()], [

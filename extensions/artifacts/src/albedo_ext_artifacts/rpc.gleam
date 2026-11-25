@@ -2,6 +2,7 @@
 //// hash, saving versions, and reading back what the agent and the page made.
 
 import albedo_ext_artifacts/frame
+import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/waiting
 import albedo_sdk/rpc
@@ -301,7 +302,7 @@ fn fields(artifact: ledger.Artifact) -> List(#(String, json.Json)) {
 /// An artifact at one version, with that version's files and their sizes.
 fn described(artifact: ledger.Artifact, found: ledger.Version) -> json.Json {
   let artifact =
-    ledger.Artifact(
+    ledger_sql.ArtifactRow(
       ..artifact,
       version: found.version,
       entry: found.entry,

@@ -1,7 +1,8 @@
+import albedo_ext_work/generated/sql/ledger_sql
 import albedo_sdk/links
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
-import gleam/dynamic/decode
+import albedo_sqlite
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -41,27 +42,25 @@ pub type Error {
   Storage(String)
 }
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS work (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- title TEXT NOT NULL CHECK(length(trim(title)) > 0),
- notes TEXT NOT NULL DEFAULT '',
- status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','active','blocked','done','cancelled')),
- parent INTEGER REFERENCES work(id),
- session TEXT,
- run TEXT CHECK(run IS NULL OR session IS NOT NULL),
- cwd TEXT NOT NULL DEFAULT '__albedo_legacy__',
- revision INTEGER NOT NULL DEFAULT 1,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS work_parent ON work(parent);
-CREATE INDEX IF NOT EXISTS work_session ON work(session);
-"
-
-const columns =
-  "id,title,notes,status,parent,session,run,revision,cwd,created_at,updated_at"
+fn item_from_row(row: ledger_sql.ItemRow) -> Result(Item, String) {
+  use status <- result.try(
+    parse_status(row.status)
+    |> result.replace_error("invalid stored status"),
+  )
+  Ok(Item(
+    row.id,
+    row.title,
+    row.notes,
+    status,
+    row.parent,
+    row.session,
+    row.run,
+    row.revision,
+    row.cwd,
+    row.created_at,
+    row.updated_at,
+  ))
+}
 
 const legacy_cwd = "__albedo_legacy__"
 
@@ -71,20 +70,16 @@ pub fn reattribute_workspace(
   from_path: String,
   to_origin: String,
 ) -> Result(Nil, String) {
-  use tables <- result.try(storage.rows(
-    db,
-    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work'",
-    [],
-    decode.field(0, decode.int, decode.success),
-  ))
+  use tables <- result.try(ledger_sql.find_work_table(db: db))
   case tables {
     [] -> Ok(Nil)
     _ ->
-      storage.run(db, "UPDATE work SET cwd=? WHERE cwd=? OR cwd=?", [
-        sqlight.text(to_origin),
-        sqlight.text(from_workspace),
-        sqlight.text(from_path),
-      ])
+      ledger_sql.update_workspace_origin(
+        db: db,
+        to_origin: to_origin,
+        from_workspace: from_workspace,
+        from_path: from_path,
+      )
   }
 }
 
@@ -121,57 +116,8 @@ pub fn parse_status(name: String) -> Result(Status, Error) {
   }
 }
 
-fn status_decoder() -> decode.Decoder(Status) {
-  use value <- decode.then(decode.string)
-  case parse_status(value) {
-    Ok(status) -> decode.success(status)
-    Error(_) -> decode.failure(Open, "work status")
-  }
-}
-
-fn decoder() -> decode.Decoder(Item) {
-  use id <- decode.field(0, decode.int)
-  use title <- decode.field(1, decode.string)
-  use notes <- decode.field(2, decode.string)
-  use status <- decode.field(3, status_decoder())
-  use parent <- decode.field(4, decode.optional(decode.int))
-  use session <- decode.field(5, decode.optional(decode.string))
-  use run <- decode.field(6, decode.optional(decode.string))
-  use revision <- decode.field(7, decode.int)
-  use workspace <- decode.field(8, decode.string)
-  use created_at <- decode.field(9, decode.string)
-  use updated_at <- decode.field(10, decode.string)
-  decode.success(Item(
-    id,
-    title,
-    notes,
-    status,
-    parent,
-    session,
-    run,
-    revision,
-    workspace,
-    created_at,
-    updated_at,
-  ))
-}
-
-fn rows(
-  db: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(List(Item), Error) {
-  storage.rows(db, sql, args, decoder()) |> result.map_error(Storage)
-}
-
-fn scope(
-  db: sqlight.Connection,
-  origins: Origins,
-  cwd: String,
-) -> Result(#(String, List(sqlight.Value)), Error) {
-  let group = links.members(db, origins, cwd)
-  let marks = list.map(group, fn(_) { "?" }) |> string.join(",")
-  Ok(#("cwd IN (" <> marks <> ")", list.map(group, sqlight.text)))
+fn encode_workspaces(workspaces: List(String)) -> String {
+  json.array(workspaces, json.string) |> json.to_string
 }
 
 fn find(
@@ -180,20 +126,13 @@ fn find(
   cwd: String,
   id: Int,
 ) -> Result(List(Item), Error) {
-  use #(within, group) <- result.try(scope(db, origins, cwd))
-  rows(
-    db,
-    "SELECT " <> columns <> " FROM work WHERE " <> within <> " AND id=?",
-    list.append(group, [sqlight.int(id)]),
+  ledger_sql.find(
+    db: db,
+    workspaces: encode_workspaces(links.members(db, origins, cwd)),
+    id: id,
   )
-}
-
-fn one(items: List(Item)) -> Result(Item, Error) {
-  items |> list.first |> result.replace_error(NotFound)
-}
-
-fn one_or_conflict(items: List(Item)) -> Result(Item, Error) {
-  items |> list.first |> result.replace_error(Conflict)
+  |> result.try(list.try_map(_, item_from_row))
+  |> result.map_error(Storage)
 }
 
 /// Keyset pagination. No unbounded ledger dumps into a model context.
@@ -209,16 +148,19 @@ pub fn list(
     True -> Error(Invalid("after >= 0 and 1 <= limit <= 200 required"))
     False ->
       storage.query(store, fn(db) {
-        use #(within, group) <- result.try(scope(db, origins, cwd))
-        rows(
-          db,
-          "SELECT "
-            <> columns
-            <> " FROM work WHERE "
-            <> within
-            <> " AND id > ? ORDER BY id LIMIT ?",
-          list.append(group, [sqlight.int(after), sqlight.int(limit)]),
-        )
+        case links.members(db, origins, cwd) {
+          [workspace] ->
+            ledger_sql.list_in_workspace(db:, workspace:, after:, limit:)
+          group ->
+            ledger_sql.list(
+              db:,
+              workspaces: encode_workspaces(group),
+              after:,
+              limit:,
+            )
+        }
+        |> result.try(list.try_map(_, item_from_row))
+        |> result.map_error(Storage)
       })
   }
 }
@@ -230,7 +172,8 @@ pub fn get(
   id: Int,
 ) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
-  storage.query(store, find(_, origins, cwd, id)) |> result.try(one)
+  storage.query(store, find(_, origins, cwd, id))
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 pub fn create(
@@ -261,24 +204,22 @@ pub fn create_assigned(
       None -> Ok(Nil)
       Some(parent_id) ->
         find(db, origins, cwd, parent_id)
-        |> result.try(one)
+        |> albedo_sqlite.first(missing: NotFound)
         |> result.replace(Nil)
     })
-    rows(
-      db,
-      "INSERT INTO work(cwd,title,notes,parent,session,run) VALUES(?,?,?,?,?,?) RETURNING "
-        <> columns,
-      [
-        sqlight.text(cwd),
-        sqlight.text(title),
-        sqlight.text(notes),
-        sqlight.nullable(sqlight.int, parent),
-        sqlight.nullable(sqlight.text, session),
-        sqlight.nullable(sqlight.text, run),
-      ],
+    ledger_sql.create_assigned(
+      db: db,
+      cwd: cwd,
+      title: title,
+      notes: notes,
+      parent: parent,
+      session: session,
+      run: run,
     )
+    |> result.try(list.try_map(_, item_from_row))
+    |> result.map_error(Storage)
   })
-  |> result.try(one)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 pub fn update(
@@ -296,24 +237,20 @@ pub fn update(
       [current, ..] if current.parent != item.parent ->
         Error(Invalid("parent cannot change"))
       [current, ..] -> {
-        use changed <- result.try(
-          rows(
-            db,
-            "UPDATE work SET title=?,notes=?,status=?,session=?,run=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE cwd=? AND id=? AND revision=? RETURNING "
-              <> columns,
-            [
-              sqlight.text(item.title),
-              sqlight.text(item.notes),
-              sqlight.text(status_name(item.status)),
-              sqlight.nullable(sqlight.text, item.session),
-              sqlight.nullable(sqlight.text, item.run),
-              sqlight.text(current.workspace),
-              sqlight.int(item.id),
-              sqlight.int(item.revision),
-            ],
-          ),
+        ledger_sql.update(
+          db: db,
+          title: item.title,
+          notes: item.notes,
+          status: status_name(item.status),
+          session: item.session,
+          run: item.run,
+          workspace: current.workspace,
+          id: item.id,
+          revision: item.revision,
         )
-        one_or_conflict(changed)
+        |> result.try(list.try_map(_, item_from_row))
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Conflict)
       }
     }
   })
@@ -332,26 +269,23 @@ pub fn delete(
   storage.query(store, fn(db) {
     use existing <- result.try(find(db, origins, cwd, id))
     use children <- result.try(
-      rows(db, "SELECT " <> columns <> " FROM work WHERE parent=? LIMIT 1", [
-        sqlight.int(id),
-      ]),
+      ledger_sql.child_exists(db:, id:)
+      |> result.map_error(Storage),
     )
     case existing, children {
       [], _ -> Error(NotFound)
       _, [_, ..] -> Error(Invalid("remove its sub-items first"))
       [current, ..], [] if current.revision != revision -> Error(Conflict)
       [current, ..], [] ->
-        rows(
-          db,
-          "DELETE FROM work WHERE cwd=? AND id=? AND revision=? RETURNING "
-            <> columns,
-          [
-            sqlight.text(current.workspace),
-            sqlight.int(id),
-            sqlight.int(revision),
-          ],
+        ledger_sql.delete_item_at_revision(
+          db: db,
+          workspace: current.workspace,
+          id: id,
+          revision: revision,
         )
-        |> result.try(one_or_conflict)
+        |> result.try(list.try_map(_, item_from_row))
+        |> result.map_error(Storage)
+        |> albedo_sqlite.first(missing: Conflict)
     }
   })
 }
@@ -396,24 +330,14 @@ pub fn to_json(item: Item) -> json.Json {
 /// The table work keeps: every work item.
 pub const tables = ["work"]
 
-pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
-  storage.query(store, storage.exec(_, schema))
-}
-
 /// Removes the session's items inside the deletion transaction. Children
 /// assigned elsewhere or unassigned remain in their workspace as root items.
 pub fn forget_session(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    storage.run(
-      db,
-      "UPDATE work SET parent=NULL,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE parent IN (SELECT id FROM work WHERE session=?1) AND session IS NOT ?1",
-      [sqlight.text(session)],
-    ),
-  )
-  storage.forget_session(db, ["work"], session)
+  use _ <- result.try(ledger_sql.forget_session(db: db, session: session))
+  ledger_sql.delete_session_items(db: db, session: session)
 }
 
 /// The sidebar reads only the twelve active records it can display.
@@ -424,15 +348,11 @@ pub fn active(
 ) -> Result(List(Item), Error) {
   use _ <- result.try(valid_cwd(cwd))
   storage.snapshot(store, fn(db) {
-    use #(within, group) <- result.try(scope(db, origins, cwd))
-    rows(
-      db,
-      "SELECT "
-        <> columns
-        <> " FROM work WHERE "
-        <> within
-        <> " AND status='active' ORDER BY id LIMIT 12",
-      group,
-    )
+    case links.members(db, origins, cwd) {
+      [workspace] -> ledger_sql.active_in_workspace(db:, workspace:)
+      group -> ledger_sql.active(db:, workspaces: encode_workspaces(group))
+    }
+    |> result.try(list.try_map(_, item_from_row))
+    |> result.map_error(Storage)
   })
 }

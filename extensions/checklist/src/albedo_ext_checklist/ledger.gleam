@@ -4,11 +4,13 @@
 //// go when it is deleted.
 
 import albedo_bytes/scalars
+import albedo_ext_checklist/generated/sql/ledger_sql
 import albedo_sdk/storage
+import albedo_sqlite
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/result
 import gleam/string
 import sqlight
@@ -31,22 +33,12 @@ pub const max_done = 50
 /// How many items one listing answers, open items first.
 pub const page = 100
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS checklist_items (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session TEXT NOT NULL,
-  text TEXT NOT NULL CHECK(length(trim(text)) > 0),
-  done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
-  completion_order INTEGER,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS checklist_items_session
-  ON checklist_items(session, done, id);
-"
-
 pub type Item {
   Item(id: Int, session: String, text: String, done: Bool, created_at: String)
+}
+
+fn item_from_row(row: ledger_sql.ItemRow) -> Item {
+  Item(row.id, row.session, row.text, row.done == 1, row.created_at)
 }
 
 pub type Error {
@@ -54,21 +46,6 @@ pub type Error {
   NotFound
   Full
   Storage(String)
-}
-
-/// Creates the table and its index at install. Both statements are
-/// idempotent, so a daemon that already has them changes nothing.
-pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
-  storage.query(store, storage.exec(_, schema))
-}
-
-pub fn migrate_completion_order(db: sqlight.Connection) -> Result(Nil, String) {
-  storage.add_columns(db, "checklist_items", [#("completion_order", "INTEGER")])
-}
-
-/// Deletes `session`'s items, inside the session delete's transaction.
-pub fn forget(db: sqlight.Connection, session: String) -> Result(Nil, String) {
-  storage.forget_session(db, ["checklist_items"], session)
 }
 
 /// Adds an open item to `session`'s checklist.
@@ -89,24 +66,14 @@ pub fn add(
   storage.query(store, fn(db) {
     use <- storage.transaction_with(db, Storage)
     use open <- result.try(
-      storage.one(
-        db,
-        "SELECT count(*) FROM checklist_items WHERE session=? AND done=0",
-        [sqlight.text(session)],
-        decode.field(0, decode.int, decode.success),
-        "count answered no row",
-      )
+      ledger_sql.count_open_items(db: db, session: session)
+      |> albedo_sqlite.first(missing: "count answered no row")
       |> result.map_error(Storage),
     )
     use <- bool.guard(open >= max_open, Error(Full))
-    storage.one(
-      db,
-      "INSERT INTO checklist_items(session, text) VALUES(?, ?) RETURNING "
-        <> columns,
-      [sqlight.text(session), sqlight.text(text)],
-      item(),
-      "insert answered no row",
-    )
+    ledger_sql.insert_item(db: db, session: session, text: text)
+    |> albedo_sqlite.first(missing: "insert answered no row")
+    |> result.map(item_from_row)
     |> result.map_error(Storage)
   })
 }
@@ -117,14 +84,8 @@ pub fn items(
   store: storage.Storage,
   session: String,
 ) -> Result(List(Item), Error) {
-  storage.read(
-    store,
-    "SELECT "
-      <> columns
-      <> " FROM checklist_items WHERE session=? ORDER BY done, id DESC LIMIT ?",
-    [sqlight.text(session), sqlight.int(page)],
-    item(),
-  )
+  storage.reading(store, ledger_sql.items(db: _, session: session, page: page))
+  |> result.map(list.map(_, item_from_row))
   |> result.map_error(Storage)
 }
 
@@ -134,7 +95,7 @@ pub fn open(
   store: storage.Storage,
   session: String,
 ) -> Result(List(Item), Error) {
-  storage.read(store, open_sql, [sqlight.text(session)], item())
+  storage.reading(store, open_in(_, session))
   |> result.map_error(Storage)
 }
 
@@ -144,7 +105,8 @@ pub fn open_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(Item), String) {
-  storage.rows(db, open_sql, [sqlight.text(session)], item())
+  ledger_sql.open_in(db: db, session: session)
+  |> result.map(list.map(_, item_from_row))
 }
 
 /// Checks off item `id` of `session`, and deletes the session's oldest
@@ -158,36 +120,24 @@ pub fn check(
 ) -> Result(Item, Error) {
   storage.query(store, fn(db) {
     storage.transaction(db, fn() {
-      use found <- result.try(storage.rows(
-        db,
-        "UPDATE checklist_items SET done=1, completion_order=CASE WHEN done=0 THEN "
-          <> "(SELECT coalesce(max(completion_order), 0)+1 FROM checklist_items WHERE session=?1 AND done=1) "
-          <> "ELSE completion_order END WHERE session=?1 AND id=?2 RETURNING "
-          <> columns,
-        [sqlight.text(session), sqlight.int(id)],
-        item(),
+      use found <- result.try(ledger_sql.mark_item_done(
+        db: db,
+        session: session,
+        id: id,
       ))
       // Rows from older daemons have no completion order. They precede new
       // completions and keep their relative creation order.
-      use _ <- result.try(
-        storage.run(
-          db,
-          "DELETE FROM checklist_items WHERE id IN "
-            <> "(SELECT id FROM checklist_items WHERE session=? AND done=1 "
-            <> "ORDER BY completion_order DESC, id DESC LIMIT -1 OFFSET ?)",
-          [sqlight.text(session), sqlight.int(max_done)],
-        ),
-      )
+      use _ <- result.try(ledger_sql.prune_completed_items(
+        db: db,
+        session: session,
+        max_done: max_done,
+      ))
       Ok(found)
     })
   })
   |> result.map_error(Storage)
-  |> result.try(fn(found) {
-    case found {
-      [checked, ..] -> Ok(checked)
-      [] -> Error(NotFound)
-    }
-  })
+  |> albedo_sqlite.first(missing: NotFound)
+  |> result.map(item_from_row)
 }
 
 pub fn to_json(item: Item) -> json.Json {
@@ -197,20 +147,4 @@ pub fn to_json(item: Item) -> json.Json {
     #("done", json.bool(item.done)),
     #("created_at", json.string(item.created_at)),
   ])
-}
-
-const columns = "id, session, text, done, created_at"
-
-const open_sql =
-  "SELECT "
-  <> columns
-  <> " FROM checklist_items WHERE session=? AND done=0 ORDER BY id"
-
-fn item() -> decode.Decoder(Item) {
-  use id <- decode.field(0, decode.int)
-  use session <- decode.field(1, decode.string)
-  use text <- decode.field(2, decode.string)
-  use done <- decode.field(3, decode.int)
-  use created_at <- decode.field(4, decode.string)
-  decode.success(Item(id, session, text, done == 1, created_at))
 }

@@ -1,8 +1,9 @@
 import albedo_clock
+import albedo_ext_schedule/generated/sql/ledger_sql
 import albedo_sdk/sessions
 import albedo_sdk/storage
+import albedo_sqlite
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
@@ -27,66 +28,8 @@ pub fn error_text(error: Error) -> String {
   }
 }
 
-pub type Job {
-  Job(
-    id: Int,
-    session: String,
-    kind: String,
-    prompt: String,
-    next_at: Int,
-    every: Option(Int),
-    revision: Int,
-    created_at: Option(String),
-    updated_at: Option(String),
-  )
-}
-
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS schedules (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- kind TEXT NOT NULL CHECK(kind IN ('recurring','heartbeat','once')),
- prompt TEXT NOT NULL,
- next_at INTEGER NOT NULL,
- every_seconds INTEGER,
- revision INTEGER NOT NULL DEFAULT 1,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at);
-CREATE INDEX IF NOT EXISTS schedules_session ON schedules(session);
-"
-
-pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
-  storage.query(db, storage.exec(_, schema))
-}
-
-fn decoder() -> decode.Decoder(Job) {
-  use id <- decode.field(0, decode.int)
-  use session <- decode.field(1, decode.string)
-  use kind <- decode.field(2, decode.string)
-  use prompt <- decode.field(3, decode.string)
-  use next_at <- decode.field(4, decode.int)
-  use every <- decode.field(5, decode.optional(decode.int))
-  use revision <- decode.field(6, decode.int)
-  use created_at <- decode.field(7, decode.optional(decode.string))
-  use updated_at <- decode.field(8, decode.optional(decode.string))
-  decode.success(Job(
-    id,
-    session,
-    kind,
-    prompt,
-    next_at,
-    every,
-    revision,
-    created_at,
-    updated_at,
-  ))
-}
-
-const columns =
-  "id,session,kind,prompt,next_at,every_seconds,revision,created_at,updated_at"
+pub type Job =
+  ledger_sql.JobRow
 
 /// The session's jobs, soonest first, at most `limit` of them.
 pub fn list(
@@ -94,29 +37,7 @@ pub fn list(
   session: String,
   limit: Int,
 ) -> Result(List(Job), String) {
-  storage.read(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM schedules WHERE session=? ORDER BY next_at LIMIT ?",
-    [sqlight.text(session), sqlight.int(limit)],
-    decoder(),
-  )
-}
-
-fn one(
-  db: storage.Storage,
-  sql: String,
-  args: List(sqlight.Value),
-  missing: Error,
-) -> Result(Job, Error) {
-  storage.query(db, fn(connection) {
-    use rows <- result.try(
-      storage.rows(connection, sql, args, decoder())
-      |> result.map_error(Storage),
-    )
-    list.first(rows) |> result.replace_error(missing)
-  })
+  storage.reading(db, ledger_sql.list(db: _, session: session, limit: limit))
 }
 
 pub fn get(
@@ -124,15 +45,9 @@ pub fn get(
   session: String,
   id: Int,
 ) -> Result(Job, Error) {
-  one(
-    db,
-    "SELECT " <> columns <> " FROM schedules WHERE id=? AND session=?",
-    [
-      sqlight.int(id),
-      sqlight.text(session),
-    ],
-    NotFound,
-  )
+  storage.query(db, ledger_sql.get(db: _, id: id, session: session))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 /// Every job of `sessions`, oldest first.
@@ -140,14 +55,10 @@ pub fn for_sessions(
   db: storage.Storage,
   sessions: List(String),
 ) -> Result(List(Job), String) {
-  storage.read(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM schedules WHERE session IN (SELECT value FROM json_each(?)) ORDER BY id",
-    [sqlight.text(json.to_string(json.array(sessions, json.string)))],
-    decoder(),
-  )
+  storage.reading(db, ledger_sql.for_sessions(
+    db: _,
+    sessions_json: json.to_string(json.array(sessions, json.string)),
+  ))
 }
 
 /// Every due job, leaving out sessions a transfer is still importing. The
@@ -155,12 +66,7 @@ pub fn for_sessions(
 /// inbox is full, so a page of the oldest would let such jobs crowd out every
 /// later one.
 pub fn due(db: storage.Storage, time: Int) -> Result(List(Job), String) {
-  use jobs <- result.try(storage.read(
-    db,
-    "SELECT " <> columns <> " FROM schedules WHERE next_at<=? ORDER BY next_at",
-    [sqlight.int(time)],
-    decoder(),
-  ))
+  use jobs <- result.try(storage.reading(db, ledger_sql.due(db: _, time: time)))
   use importing <- result.map(sessions.importing(
     db,
     list.map(jobs, fn(job) { job.session }) |> list.unique,
@@ -204,25 +110,31 @@ pub fn save(
 ) -> Result(Job, Error) {
   use _ <- result.try(validate(kind, prompt, Some(delay), every))
   let next = albedo_clock.system_seconds() + delay
-  let args = [
-    sqlight.text(kind),
-    sqlight.text(prompt),
-    sqlight.int(next),
-    sqlight.nullable(sqlight.int, every),
-  ]
-  let #(sql, values) = case id {
-    None -> #(
-      "INSERT INTO schedules(session,kind,prompt,next_at,every_seconds,created_at,updated_at) VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) RETURNING "
-        <> columns,
-      [sqlight.text(session), ..args],
-    )
-    Some(id) -> #(
-      "UPDATE schedules SET revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),kind=?,prompt=?,next_at=?,every_seconds=? WHERE id=? AND session=? RETURNING "
-        <> columns,
-      list.append(args, [sqlight.int(id), sqlight.text(session)]),
-    )
-  }
-  one(db, sql, values, NotFound)
+  storage.query(db, fn(connection) {
+    case id {
+      None ->
+        ledger_sql.create(
+          db: connection,
+          session: session,
+          kind: kind,
+          prompt: prompt,
+          next_at: next,
+          every: every,
+        )
+      Some(id) ->
+        ledger_sql.reschedule(
+          db: connection,
+          id: id,
+          session: session,
+          kind: kind,
+          prompt: prompt,
+          next_at: next,
+          every: every,
+        )
+    }
+    |> result.map_error(Storage)
+    |> albedo_sqlite.first(missing: NotFound)
+  })
 }
 
 pub fn delete(
@@ -230,59 +142,39 @@ pub fn delete(
   session: String,
   id: Int,
 ) -> Result(Bool, String) {
-  storage.query(db, fn(connection) {
-    storage.rows(
-      connection,
-      "DELETE FROM schedules WHERE id=? AND session=? RETURNING 1",
-      [sqlight.int(id), sqlight.text(session)],
-      decode.dynamic,
-    )
-  })
+  storage.query(db, ledger_sql.delete(db: _, id: id, session: session))
   |> result.map(fn(found) { !list.is_empty(found) })
 }
 
-/// Advance only the occurrence actually delivered. Downtime skips missed intervals.
-pub fn advance(
-  db: storage.Storage,
-  job: Job,
-  time: Int,
-) -> Result(Nil, String) {
-  storage.query(db, advance_in(_, job, time)) |> result.replace(Nil)
-}
-
-/// `advance` in the caller's transaction: False when another caller already
-/// advanced or changed this occurrence.
+/// Advance only the delivered occurrence, skipping missed intervals.
+/// Returns False if another caller advanced or changed the occurrence.
 pub fn advance_in(
   connection: sqlight.Connection,
   job: Job,
   time: Int,
 ) -> Result(Bool, String) {
-  let key = [
-    sqlight.int(job.id),
-    sqlight.int(job.next_at),
-    sqlight.int(job.revision),
-  ]
-  let #(sql, args) = case job.every {
-    None -> #(
-      "DELETE FROM schedules WHERE id=? AND next_at=? AND revision=?",
-      key,
-    )
+  case job.every {
+    None ->
+      ledger_sql.complete_occurrence(
+        db: connection,
+        id: job.id,
+        due_at: job.next_at,
+        revision: job.revision,
+      )
+      |> result.map(fn(rows) { rows != [] })
     Some(seconds) -> {
       let elapsed = int.max(time - job.next_at, 0)
       let next = job.next_at + { elapsed / seconds + 1 } * seconds
-      #(
-        "UPDATE schedules SET revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),next_at=? WHERE id=? AND next_at=? AND revision=?",
-        [sqlight.int(next), ..key],
+      ledger_sql.advance_occurrence(
+        db: connection,
+        id: job.id,
+        due_at: job.next_at,
+        revision: job.revision,
+        next_at: next,
       )
+      |> result.map(fn(rows) { rows != [] })
     }
   }
-  storage.rows(
-    connection,
-    sql <> " RETURNING id",
-    args,
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(rows) { rows != [] })
 }
 
 pub fn to_json(job: Job) -> json.Json {
@@ -296,14 +188,9 @@ pub fn to_json(job: Job) -> json.Json {
 }
 
 pub fn find(db: storage.Storage, id: Int) -> Result(Job, Error) {
-  one(
-    db,
-    "SELECT " <> columns <> " FROM schedules WHERE id=?",
-    [
-      sqlight.int(id),
-    ],
-    NotFound,
-  )
+  storage.query(db, ledger_sql.find(db: _, id: id))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: NotFound)
 }
 
 pub fn page(
@@ -312,14 +199,12 @@ pub fn page(
   after: Int,
   limit: Int,
 ) -> Result(List(Job), String) {
-  storage.read(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM schedules WHERE session=? AND id>? ORDER BY id LIMIT ?",
-    [sqlight.text(session), sqlight.int(after), sqlight.int(limit)],
-    decoder(),
-  )
+  storage.reading(db, ledger_sql.page(
+    db: _,
+    session: session,
+    after: after,
+    limit: limit,
+  ))
 }
 
 pub fn update_observed(
@@ -332,20 +217,17 @@ pub fn update_observed(
     None,
     candidate.every,
   ))
-  one(
-    db,
-    "UPDATE schedules SET kind=?,prompt=?,next_at=?,every_seconds=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=? RETURNING "
-      <> columns,
-    [
-      sqlight.text(candidate.kind),
-      sqlight.text(candidate.prompt),
-      sqlight.int(candidate.next_at),
-      sqlight.nullable(sqlight.int, candidate.every),
-      sqlight.int(candidate.id),
-      sqlight.int(candidate.revision),
-    ],
-    Changed,
-  )
+  storage.query(db, ledger_sql.update_observed(
+    db: _,
+    kind: candidate.kind,
+    prompt: candidate.prompt,
+    next_at: candidate.next_at,
+    every: candidate.every,
+    id: candidate.id,
+    revision: candidate.revision,
+  ))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: Changed)
 }
 
 pub fn delete_observed(
@@ -353,10 +235,11 @@ pub fn delete_observed(
   id: Int,
   revision: Int,
 ) -> Result(Job, Error) {
-  one(
-    db,
-    "DELETE FROM schedules WHERE id=? AND revision=? RETURNING " <> columns,
-    [sqlight.int(id), sqlight.int(revision)],
-    Changed,
-  )
+  storage.query(db, ledger_sql.delete_observed(
+    db: _,
+    id: id,
+    revision: revision,
+  ))
+  |> result.map_error(Storage)
+  |> albedo_sqlite.first(missing: Changed)
 }

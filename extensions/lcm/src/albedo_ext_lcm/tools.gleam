@@ -225,7 +225,6 @@ fn describe(
   id: Int,
 ) -> Result(json.Json, String) {
   use node <- result.try(required_node(caller, session, id))
-  use children <- result.try(graph.children(caller, node.id))
   use child_nodes <- result.try(graph.child_nodes(caller, node.id))
   json.object([
     #("id", json.int(node.id)),
@@ -233,7 +232,7 @@ fn describe(
     #("first_seq", json.int(node.first_seq)),
     #("last_seq", json.int(node.last_seq)),
     #("cut_off", json.bool(node.cut_off)),
-    #("children", json.array(children, json.int)),
+    #("children", json.array(child_nodes, fn(child) { json.int(child.id) })),
     #(
       "child_segments",
       json.array(child_nodes, fn(child) {

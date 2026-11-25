@@ -1,9 +1,10 @@
+import albedo_ext_paperclips/generated/sql/ledger_sql
+import albedo_ext_paperclips/generated/sql/migrations/reply_sql
+import albedo_ext_paperclips/generated/sql/migrations/resolution_sql
+import albedo_ext_paperclips/generated/sql/migrations/revision_sql
+import albedo_ext_paperclips/generated/sql/migrations/scope_sql
+import albedo_ext_paperclips/generated/sql/migrations/title_sql
 import albedo_ext_paperclips/ledger as paperclips
-import albedo_ext_paperclips/migrations/reply
-import albedo_ext_paperclips/migrations/resolution
-import albedo_ext_paperclips/migrations/revision
-import albedo_ext_paperclips/migrations/scope
-import albedo_ext_paperclips/migrations/title
 import albedo_ext_paperclips/rpc
 import albedo_sdk/client_api
 import albedo_sdk/command.{Argument}
@@ -60,30 +61,32 @@ pub fn extension() -> harness_extension.Extension {
       )),
       // Defaulted columns, and a dropped index a build that still wants it
       // creates again: a build without them reads the rows it knows.
-      harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+      harness_extension.MigrationPlugin(harness_extension.column_migration(
         "paperclips_title",
         migration.Additive,
-        title.apply,
+        title_sql.add_title,
       )),
+      // The ledger is global, so the old workspace index serves no read.
       harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
         "paperclips_scope",
         migration.Additive,
-        scope.apply,
+        scope_sql.drop_old_cwd_index,
       )),
-      harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+      harness_extension.MigrationPlugin(harness_extension.column_migration(
         "paperclips_reply",
         migration.Additive,
-        reply.apply,
+        reply_sql.add_reply,
       )),
-      harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+      // Keep the closing note and the session that resolved the vent.
+      harness_extension.MigrationPlugin(harness_extension.column_migration(
         "paperclips_resolution",
         migration.Additive,
-        resolution.apply,
+        resolution_sql.add_resolution_columns,
       )),
-      harness_extension.MigrationPlugin(harness_extension.SchemaMigration(
+      harness_extension.MigrationPlugin(harness_extension.column_migration(
         "paperclips_revision",
         migration.Additive,
-        revision.apply,
+        revision_sql.add_revision,
       )),
       // The route's workspace records where a new vent was filed; the
       // ledger itself is global, so listing needs no workspace.
@@ -99,7 +102,7 @@ pub fn extension() -> harness_extension.Extension {
         }),
       ]),
     ],
-    harness_extension.storage_initialise(paperclips.initialise),
+    harness_extension.schema_initialise(ledger_sql.initialise_schema),
     tables: paperclips.tables,
     uses:,
   )

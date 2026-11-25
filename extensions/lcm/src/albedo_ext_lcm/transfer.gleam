@@ -5,24 +5,20 @@
 //// request that wrote each are numbers the target assigns again. Summaries are prose: the `[LCM summary node #N;
 //// rows a..b]` header the model reads is built from the columns at read time.
 
+import albedo_ext_lcm/generated/sql/transfer_sql
 import albedo_sdk/transfer.{RowId, Shift, Table, Transcript}
 
-const scope = "session IN (SELECT id FROM transfer_scope)"
-
 /// An edge joins two nodes of one session, so its child places it.
-const scoped_edges =
-  "child IN (SELECT id FROM lcm_compaction_node WHERE session IN (SELECT id FROM transfer_scope))"
-
 pub fn adapter() -> transfer.Adapter {
   let nodes = RowId("lcm_compaction_node")
   transfer.Adapter(
     ..transfer.declare(
       "lcm-memory",
       [
-        Table("lcm_compaction_state", 1, scope),
-        Table("lcm_compaction_node", 1, scope),
-        Table("lcm_compaction_edge", 1, scoped_edges),
-        Table("lcm_pending_memory", 1, scope),
+        Table("lcm_compaction_state", 1, transfer.session_scope),
+        Table("lcm_compaction_node", 1, transfer.session_scope),
+        Table("lcm_compaction_edge", 1, transfer_sql.edge_scope),
+        Table("lcm_pending_memory", 1, transfer.session_scope),
       ],
       [],
     ),

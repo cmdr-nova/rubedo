@@ -8,6 +8,7 @@ import albedo_ext_antigravity/catalog
 import albedo_ext_antigravity/counter
 import albedo_ext_antigravity/errors
 import albedo_ext_antigravity/family
+import albedo_ext_antigravity/generated/sql/counter_sql
 import albedo_ext_antigravity/identity
 import albedo_ext_antigravity/provision
 import albedo_ext_antigravity/search as antigravity_search
@@ -59,7 +60,7 @@ pub fn extension() -> extension.Extension {
     "Google Antigravity OAuth for Gemini 3 and Claude through Cloud Code Assist, with session-sticky multi-account selection that moves past rate limits and spent quotas",
     [],
     [
-      extension.CleanPlugin(counter.clean),
+      extension.CleanPlugin(counter_sql.delete_session),
       extension.TransferPlugin(transfer.adapter()),
       extension.LoginPlugin(login(google)),
       extension.ModelsPlugin(catalog.catalog()),
@@ -76,7 +77,7 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(search_settings())),
       extension.QuotaPlugin(accounts.quota_source()),
     ],
-    extension.storage_initialise(counter.initialise),
+    extension.schema_initialise(counter_sql.initialise_schema),
     tables: counter.tables,
     uses: [],
   )
@@ -283,7 +284,7 @@ fn upstream(
           )
         let send = fn(replay) {
           use reservation <- result.try(case request.options.purpose {
-            types.SessionTitle -> Ok(counter.Reservation("", 0))
+            types.SessionTitle -> Ok(counter_sql.ReservationRow("", 0))
             types.GeneralRequest ->
               counter.reserve(scope, session)
               |> result.map_error(types.InvalidRequest)

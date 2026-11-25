@@ -196,25 +196,17 @@ fn listing(
   session: String,
   view: fn(hooks.Hook) -> json.Json,
 ) -> Result(command.Outcome, String) {
-  use items <- result.try(check(hooks.list_all(db)))
-  use agent <- result.try(check(hooks.agent_management(db, session)))
-  use entries <- result.try(
-    list.try_map(items, fn(hook) {
-      use queued <- result.try(
-        check(hooks.pending_count(db, hook.session, hook.id)),
-      )
-      use failure <- result.try(
-        check(hooks.last_failure(db, hook.session, hook.id)),
-      )
-      Ok(
-        json.object([
-          #("hook", view(hook)),
-          #("queued", json.int(queued)),
-          #("deferred", json.nullable(failure, json.string)),
-        ]),
-      )
-    }),
+  use #(items, agent) <- result.try(
+    check(hooks.management_overview(db, session)),
   )
+  let entries =
+    list.map(items, fn(item) {
+      json.object([
+        #("hook", view(item.hook)),
+        #("queued", json.int(item.pending)),
+        #("deferred", json.nullable(item.deferral, json.string)),
+      ])
+    })
   Ok(
     Data(
       json.object([

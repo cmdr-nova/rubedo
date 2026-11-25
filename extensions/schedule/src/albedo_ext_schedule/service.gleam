@@ -1,4 +1,5 @@
 import albedo_clock
+import albedo_ext_schedule/generated/sql/ledger_sql
 import albedo_ext_schedule/ledger
 import albedo_sdk/client_api
 import albedo_sdk/extension
@@ -184,7 +185,7 @@ pub fn dispatch(
       use changed <- result.try(
         ledger.update_observed(
           daemon.storage,
-          ledger.Job(
+          ledger_sql.JobRow(
             ..current,
             kind: fields.0,
             prompt: fields.1,

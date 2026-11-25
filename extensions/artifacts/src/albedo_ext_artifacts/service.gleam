@@ -4,6 +4,7 @@
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_artifacts/frame
+import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/waiting
 import albedo_process/memo
@@ -152,7 +153,7 @@ fn dispatch(
         ledger.record_failure(
           daemon.storage,
           artifact.id,
-          ledger.Failure(..reported, at: albedo_clock.system_ms()),
+          ledger_sql.FailuresRow(..reported, at: albedo_clock.system_ms()),
         )
         |> result.map_error(failure),
       )
@@ -377,9 +378,12 @@ fn reported_decoder(version: Int) -> decode.Decoder(ledger.Failure) {
   use stack <- decode.optional_field("stack", "", decode.string)
   case string.trim(message) {
     "" ->
-      decode.failure(ledger.Failure(version, 0, "", "", 0, 0, ""), "message")
+      decode.failure(
+        ledger_sql.FailuresRow(version, 0, "", "", 0, 0, ""),
+        "message",
+      )
     _ ->
-      decode.success(ledger.Failure(
+      decode.success(ledger_sql.FailuresRow(
         version:,
         at: 0,
         message: scalars.take(message, 4000),

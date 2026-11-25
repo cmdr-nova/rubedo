@@ -1,14 +1,16 @@
 //// Membership captures and conditional commits share the daemon's durable owner.
 //// Revision triggers track the groups changed by these guarded mutations.
 
+import albedo_ext_links/generated/sql/ledger_sql
 import albedo_ext_links/legacy
-import albedo_sdk/links
+import albedo_sdk/generated/sql/links_sql
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
+import albedo_sqlite
 import albedo_web/etag
-import gleam/dynamic/decode
 import gleam/int
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import sqlight
@@ -41,15 +43,8 @@ pub const tables = [
 
 pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
   storage.query(handle, fn(db) {
-    use _ <- result.try(links.apply(db))
-    storage.exec(
-      db,
-      "CREATE TABLE IF NOT EXISTS link_migration_conflicts (workspace TEXT PRIMARY KEY, origin TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS link_revision_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL); INSERT OR IGNORE INTO link_revision_clock VALUES(1,1); CREATE TABLE IF NOT EXISTS link_revisions (workspace TEXT PRIMARY KEY, revision INTEGER NOT NULL);
-CREATE TRIGGER IF NOT EXISTS link_revision_insert AFTER INSERT ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=NEW.grp; END;
-CREATE TRIGGER IF NOT EXISTS link_revision_update AFTER UPDATE OF grp ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp IN (OLD.grp,NEW.grp); END;
-CREATE TRIGGER IF NOT EXISTS link_revision_delete AFTER DELETE ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=OLD.grp; INSERT OR REPLACE INTO link_revisions VALUES(OLD.workspace,(SELECT value FROM link_revision_clock WHERE id=1)); END;",
-    )
+    use _ <- result.try(links_sql.create_workspace_links(db:))
+    ledger_sql.initialise_schema(db: db)
   })
 }
 
@@ -68,28 +63,14 @@ fn canonical(
   workspace: String,
 ) -> Result(String, Failure) {
   let root = origins.origin(db, workspace)
-  use conflicts <- result.try(
-    storage.rows(
-      db,
-      "SELECT conflict.workspace, conflict.origin
-     FROM link_migration_conflicts AS conflict
-     JOIN workspace_links AS alias ON alias.workspace=conflict.workspace
-     LEFT JOIN workspace_links AS origin ON origin.workspace=conflict.origin
-     WHERE conflict.origin=?1 OR alias.grp=(SELECT grp FROM workspace_links WHERE workspace=?1)
-       OR origin.grp=(SELECT grp FROM workspace_links WHERE workspace=?1)
-     ORDER BY conflict.workspace",
-      [sqlight.text(root)],
-      {
-        use alias <- decode.field(0, decode.string)
-        use origin <- decode.field(1, decode.string)
-        decode.success(#(alias, origin))
-      },
-    )
+  use conflict <- result.try(
+    ledger_sql.canonical(db: db, root: root)
+    |> albedo_sqlite.optional_first
     |> result.map_error(Storage),
   )
-  case list.first(conflicts) {
-    Ok(#(alias, origin)) -> Error(MigrationConflict(alias, origin))
-    Error(Nil) -> Ok(root)
+  case conflict {
+    Some(row) -> Error(MigrationConflict(row.workspace, row.origin))
+    None -> Ok(root)
   }
 }
 
@@ -97,26 +78,18 @@ fn metadata(
   db: sqlight.Connection,
   workspace: String,
 ) -> Result(Group, String) {
-  use revision <- result.try(storage.one(
-    db,
-    "SELECT coalesce((SELECT revision FROM link_revisions WHERE workspace=?),1)",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.int, decode.success),
-    "links revision missing",
+  use revision <- result.try(
+    ledger_sql.read_link_revision(db: db, workspace: workspace)
+    |> albedo_sqlite.first(missing: "links revision missing"),
+  )
+  use groups <- result.try(ledger_sql.read_workspace_group(
+    db: db,
+    workspace: workspace,
   ))
-  use groups <- result.try(storage.rows(
-    db,
-    "SELECT grp FROM workspace_links WHERE workspace=?",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.int, decode.success),
-  ))
-  use total <- result.try(storage.one(
-    db,
-    "SELECT max(1,(SELECT count(*) FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?)))",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.int, decode.success),
-    "links count missing",
-  ))
+  use total <- result.try(
+    ledger_sql.count_group_members(db: db, workspace: workspace)
+    |> albedo_sqlite.first(missing: "links count missing"),
+  )
   let id = case groups {
     [group, ..] -> "group-" <> int.to_string(group)
     [] -> "singleton-" <> { etag.strong(workspace) |> string.replace("\"", "") }
@@ -126,12 +99,7 @@ fn metadata(
 
 fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
   use group <- result.try(metadata(db, workspace))
-  use linked <- result.try(storage.rows(
-    db,
-    "SELECT workspace FROM workspace_links WHERE workspace<>?1 AND grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY linked_at,workspace",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.string, decode.success),
-  ))
+  use linked <- result.try(links_sql.linked_workspaces(db:, root: workspace))
   Ok(Group(..group, members: [workspace, ..linked]))
 }
 
@@ -167,11 +135,11 @@ pub fn page(
     use members <- result.try(case group.total {
       1 -> Ok(list.drop([workspace], offset) |> list.take(limit))
       _ -> {
-        storage.rows(
-          db,
-          "SELECT workspace FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY workspace=?1 DESC,linked_at,workspace LIMIT ?2 OFFSET ?3",
-          [sqlight.text(workspace), sqlight.int(limit), sqlight.int(offset)],
-          decode.field(0, decode.string, decode.success),
+        ledger_sql.page(
+          db: db,
+          workspace: workspace,
+          limit: limit,
+          offset: offset,
         )
         |> result.map_error(Storage)
       }
@@ -212,46 +180,29 @@ pub fn merge(
         },
       )
       use groups <- result.try(
-        storage.rows(
-          db,
-          "SELECT grp FROM workspace_links WHERE workspace IN (?,?) ORDER BY workspace=? DESC",
-          [
-            sqlight.text(workspace),
-            sqlight.text(other),
-            sqlight.text(workspace),
-          ],
-          decode.field(0, decode.int, decode.success),
-        )
+        ledger_sql.read_merge_groups(db: db, workspace: workspace, other: other)
         |> result.map_error(Storage),
       )
       use target <- result.try(case groups {
         [first, ..] -> Ok(first)
         [] -> {
-          storage.one(
-            db,
-            "SELECT coalesce(max(grp),0)+1 FROM workspace_links",
-            [],
-            decode.field(0, decode.int, decode.success),
-            "links group missing",
-          )
+          ledger_sql.next_group_id(db: db)
+          |> albedo_sqlite.first(missing: "links group missing")
           |> result.map_error(Storage)
         }
       })
       use _ <- result.try(
         list.try_each(list.drop(groups, 1), fn(old) {
-          storage.run(db, "UPDATE workspace_links SET grp=? WHERE grp=?", [
-            sqlight.int(target),
-            sqlight.int(old),
-          ])
+          ledger_sql.move_group_members(db: db, target: target, old: old)
           |> result.map_error(Storage)
         }),
       )
       use _ <- result.try(
         list.try_each([workspace, other], fn(member) {
-          storage.run(
-            db,
-            "INSERT INTO workspace_links(workspace,grp) VALUES(?,?) ON CONFLICT(workspace) DO NOTHING",
-            [sqlight.text(member), sqlight.int(target)],
+          ledger_sql.insert_group_member(
+            db: db,
+            member: Some(member),
+            target: target,
           )
           |> result.map_error(Storage)
         }),
@@ -289,17 +240,11 @@ pub fn unlink(
         },
       )
       use _ <- result.try(
-        storage.run(db, "DELETE FROM workspace_links WHERE workspace=?", [
-          sqlight.text(member),
-        ])
+        ledger_sql.delete_group_member(db: db, member: member)
         |> result.map_error(Storage),
       )
       use _ <- result.try(
-        storage.run(
-          db,
-          "DELETE FROM workspace_links WHERE grp IN (SELECT grp FROM workspace_links GROUP BY grp HAVING count(*)<2)",
-          [],
-        )
+        ledger_sql.delete_singleton_groups(db: db)
         |> result.map_error(Storage),
       )
       use changed <- result.try(

@@ -1,0 +1,1 @@
+INSERT INTO rolling_compaction_state(session,summary,cutoff_count,source_hash) VALUES(@session,@summary,@users,@source_hash) ON CONFLICT(session) DO UPDATE SET summary=excluded.summary,cutoff_count=excluded.cutoff_count,source_hash=excluded.source_hash

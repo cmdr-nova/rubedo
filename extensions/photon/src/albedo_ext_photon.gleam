@@ -36,9 +36,7 @@ pub fn extension() -> extension.Extension {
       extension.StartupPlugin(start),
       extension.ExternalAnswerPlugin(record_answer),
       extension.TransferPlugin(transfer.adapter()),
-      extension.CleanPlugin(fn(conn, session) {
-        storage.forget_session(conn, ledger.tables, session)
-      }),
+      extension.CleanPlugin(ledger.forget),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,

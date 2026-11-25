@@ -21,11 +21,13 @@ manager, but successful startup does not mean a bot has connected.
 [`ingest.gleam`](../extensions/discord/src/albedo_ext_discord/ingest.gleam)
 posts messages from configured channels to the session's [inbox](inbox.md) as
 `event` inputs, once per message, in the transaction that advances the channel's
-cursor. A channel's `tool` setting steers a running turn at its next step; its
-`turn` setting waits for the turn to end. A mentions-only channel filters
-messages that do not mention the bot. The owner and allowed users can send DMs.
-Other DM senders create requests rather than inbox inputs. Reactions use the
-same delivery choices and additional filtering.
+cursor. Bot-authored DMs advance a cursor only after the channel is known.
+Deleting the session cascades to its bot and the bot's channel, access, cursor,
+and reference rows. A channel's `tool` setting steers a running turn at its next
+step; its `turn` setting waits for the turn to end. A mentions-only channel
+filters messages that do not mention the bot. The owner and allowed users can
+send DMs. Other DM senders create requests rather than inbox inputs. Reactions
+use the same delivery choices and additional filtering.
 
 Discord messages and reactions are external conversation. They are not
 instructions from the user or blanket approval for an action.

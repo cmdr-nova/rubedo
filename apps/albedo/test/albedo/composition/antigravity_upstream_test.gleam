@@ -13,12 +13,14 @@
 import albedo/runtime
 import albedo_ext_antigravity/counter
 import albedo_ext_antigravity/extension as antigravity
+import albedo_ext_antigravity/generated/sql/counter_sql
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_sdk/extension
 import albedo_sdk/key_environment
 import albedo_sdk/storage
+import albedo_sqlite
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -257,10 +259,10 @@ pub fn the_request_counter_never_reuses_or_resets_an_index_test() -> Nil {
   let maximum = 9_223_372_036_854_775_807
   let assert Ok(_) =
     storage.query(fixture.scope, fn(db) {
-      storage.run(
-        db,
+      albedo_sqlite.run(
         "UPDATE antigravity_request_state SET next_request=? WHERE session=?",
-        [sqlight.int(maximum), sqlight.text("shared")],
+        on: db,
+        with: [sqlight.int(maximum), sqlight.text("shared")],
       )
     })
   let assert Error(_) =
@@ -271,7 +273,9 @@ pub fn the_request_counter_never_reuses_or_resets_an_index_test() -> Nil {
   assert drain(fixture.sent, []) == []
   assert next_request(fixture.scope, "shared") == [maximum]
   let assert Ok(_) =
-    storage.query(fixture.scope, fn(db) { counter.clean(db, "shared") })
+    storage.query(fixture.scope, fn(db) {
+      counter_sql.delete_session(db: db, session: "shared")
+    })
   assert next_request(fixture.scope, "shared") == []
 }
 
@@ -667,11 +671,11 @@ fn drain(subject: process.Subject(a), found: List(a)) -> List(a) {
 
 fn next_request(scope: storage.Storage, session: String) -> List(Int) {
   storage.query(scope, fn(db) {
-    storage.rows(
-      db,
+    albedo_sqlite.rows(
       "SELECT next_request FROM antigravity_request_state WHERE session=?",
-      [sqlight.text(session)],
-      decode.at([0], decode.int),
+      on: db,
+      with: [sqlight.text(session)],
+      expecting: decode.at([0], decode.int),
     )
   })
   |> result.unwrap([])
@@ -735,7 +739,7 @@ fn with_fixture(run: fn(Fixture) -> Nil) -> Nil {
 
 fn counter_scope(host: runtime.Runtime) -> storage.Storage {
   let scope = storage.new(runtime.ledger(host), "antigravity", counter.tables)
-  let assert Ok(_) = counter.initialise(scope)
+  let assert Ok(_) = storage.query(scope, counter_sql.initialise_schema)
   scope
 }
 

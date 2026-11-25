@@ -1,0 +1,1 @@
+INSERT INTO discord_requests(bot,user_id,username,preview,last_at,count) VALUES(@bot,@user_id,@username,@preview,@last_at,1) ON CONFLICT(bot,user_id) DO UPDATE SET username=excluded.username,preview=excluded.preview,last_at=excluded.last_at,count=count+1

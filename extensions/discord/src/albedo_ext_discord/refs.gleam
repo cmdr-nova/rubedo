@@ -5,38 +5,15 @@
 //// per bot, so they mean the same after a restart.
 
 import albedo_bytes/scalars
-import albedo_sdk/storage
-import gleam/dynamic/decode
+import albedo_ext_discord/generated/sql/channel_matches_sql
+import albedo_ext_discord/generated/sql/refs_sql
+import albedo_sqlite
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
-
-pub const schema =
-  "
-CREATE TABLE IF NOT EXISTS discord_channel_refs (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- channel_id TEXT NOT NULL,
- ref INTEGER NOT NULL,
- guild_name TEXT,
- channel_name TEXT,
- PRIMARY KEY(bot,channel_id),
- UNIQUE(bot,ref)
-);
-CREATE TABLE IF NOT EXISTS discord_message_refs (
- bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
- channel_id TEXT NOT NULL,
- number INTEGER NOT NULL,
- message_id TEXT NOT NULL,
- author_id TEXT,
- author_name TEXT,
- excerpt TEXT,
- PRIMARY KEY(bot,channel_id,number),
- UNIQUE(bot,channel_id,message_id)
-);
-"
 
 /// A channel's handle number, and the names recorded for it.
 pub type Channel {
@@ -96,30 +73,19 @@ fn number_channel(
   guild: Option(String),
   observed observed: Bool,
 ) -> Result(Channel, String) {
-  storage.one(
-    connection,
-    "INSERT INTO discord_channel_refs(bot,channel_id,ref,guild_name,channel_name)
-     VALUES(?,?,(SELECT coalesce(max(ref),0)+1 FROM discord_channel_refs WHERE bot=?),?,?)
-     ON CONFLICT(bot,channel_id) DO UPDATE SET
-       guild_name=coalesce(CASE WHEN ?6 THEN excluded.guild_name END,guild_name,excluded.guild_name),
-       channel_name=coalesce(CASE WHEN ?6 THEN excluded.channel_name END,channel_name,excluded.channel_name)
-     RETURNING ref,channel_name,guild_name",
-    [
-      sqlight.text(bot),
-      sqlight.text(id),
-      sqlight.text(bot),
-      sqlight.nullable(sqlight.text, guild),
-      sqlight.nullable(sqlight.text, name),
-      sqlight.bool(observed),
-    ],
-    {
-      use ref <- decode.field(0, decode.int)
-      use name <- decode.field(1, decode.optional(decode.string))
-      use guild <- decode.field(2, decode.optional(decode.string))
-      decode.success(Channel(ref, name, guild))
+  refs_sql.upsert_channel(
+    db: connection,
+    bot:,
+    channel: id,
+    guild:,
+    name:,
+    observed: case observed {
+      True -> 1
+      False -> 0
     },
-    "channel not numbered",
   )
+  |> albedo_sqlite.first(missing: "channel not numbered")
+  |> result.map(fn(row) { Channel(row.ref, row.channel_name, row.guild_name) })
 }
 
 /// The message's number in its channel, numbering it when it is new. What is
@@ -133,28 +99,19 @@ pub fn message(
   author: Option(String),
   excerpt: Option(String),
 ) -> Result(Message, String) {
-  storage.one(
-    connection,
-    "INSERT INTO discord_message_refs(bot,channel_id,number,message_id,author_id,author_name,excerpt) VALUES(?,?,(SELECT coalesce(max(number),0)+1 FROM discord_message_refs WHERE bot=? AND channel_id=?),?,?,?,?) ON CONFLICT(bot,channel_id,message_id) DO UPDATE SET author_id=coalesce(excluded.author_id,author_id),author_name=coalesce(excluded.author_name,author_name),excerpt=coalesce(excluded.excerpt,excerpt) RETURNING number,author_id,author_name,excerpt",
-    [
-      sqlight.text(bot),
-      sqlight.text(channel),
-      sqlight.text(bot),
-      sqlight.text(channel),
-      sqlight.text(id),
-      sqlight.nullable(sqlight.text, author_id),
-      sqlight.nullable(sqlight.text, author),
-      sqlight.nullable(sqlight.text, excerpt),
-    ],
-    {
-      use number <- decode.field(0, decode.int)
-      use author_id <- decode.field(1, decode.optional(decode.string))
-      use author <- decode.field(2, decode.optional(decode.string))
-      use excerpt <- decode.field(3, decode.optional(decode.string))
-      decode.success(Message(number, author_id, author, excerpt))
-    },
-    "message not numbered",
+  refs_sql.upsert_message(
+    db: connection,
+    bot: bot,
+    channel: channel,
+    message: id,
+    author_id: author_id,
+    author: author,
+    excerpt: excerpt,
   )
+  |> albedo_sqlite.first(missing: "message not numbered")
+  |> result.map(fn(row) {
+    Message(row.number, row.author_id, row.author_name, row.excerpt)
+  })
 }
 
 /// A channel written as its handle (`c3`), a name (`general`, `#general`, or
@@ -168,50 +125,27 @@ pub fn resolve_channel(
   case snowflake(text), ref_of(text) {
     True, _ -> Ok(Found(text))
     False, Some(ref) ->
-      channels(connection, " AND ref=?", [sqlight.int(ref)], bot)
-      |> result.map(fn(rows) { one_of(rows) })
+      channel_matches_sql.channel_by_ref(db: connection, bot: bot, ref: ref)
+      |> result.map(one_of)
     False, None -> {
-      let #(guild, name) = case string.split_once(text, "/") {
-        Ok(#(guild, name)) -> #(Some(guild), name)
-        Error(_) -> #(None, text)
+      let selected = case string.split_once(text, "/") {
+        Ok(#(guild, name)) ->
+          channel_matches_sql.channel_by_guild(
+            db: connection,
+            bot: bot,
+            name: without_hash(name),
+            guild: guild,
+          )
+        Error(_) ->
+          channel_matches_sql.channel_by_name(
+            db: connection,
+            bot: bot,
+            name: without_hash(text),
+          )
       }
-      let name = without_hash(name)
-      let #(clause, arguments) = case guild {
-        Some(guild) -> #(
-          " AND lower(channel_name)=lower(?) AND lower(guild_name)=lower(?)",
-          [
-            sqlight.text(name),
-            sqlight.text(guild),
-          ],
-        )
-        None -> #(" AND lower(channel_name)=lower(?)", [sqlight.text(name)])
-      }
-      channels(connection, clause, arguments, bot)
-      |> result.map(fn(rows) { one_of(rows) })
+      selected |> result.map(one_of)
     }
   }
-}
-
-fn channels(
-  connection: sqlight.Connection,
-  clause: String,
-  arguments: List(sqlight.Value),
-  bot: String,
-) -> Result(List(#(String, String)), String) {
-  storage.rows(
-    connection,
-    "SELECT channel_id,ref,channel_name,guild_name FROM discord_channel_refs WHERE bot=?"
-      <> clause
-      <> " ORDER BY ref",
-    [sqlight.text(bot), ..arguments],
-    {
-      use id <- decode.field(0, decode.string)
-      use ref <- decode.field(1, decode.int)
-      use name <- decode.field(2, decode.optional(decode.string))
-      use guild <- decode.field(3, decode.optional(decode.string))
-      decode.success(#(id, describe(ref, name, guild)))
-    },
-  )
 }
 
 /// `c3 (#general in Server)`.
@@ -224,11 +158,16 @@ fn describe(ref: Int, name: Option(String), guild: Option(String)) -> String {
   handle(ref) <> place
 }
 
-fn one_of(rows: List(#(String, String))) -> Resolved {
+fn one_of(rows: List(channel_matches_sql.ChannelMatchRow)) -> Resolved {
   case rows {
     [] -> Unknown
-    [#(id, _)] -> Found(id)
-    many -> Ambiguous(list.map(many, fn(row) { row.1 }))
+    [row] -> Found(row.channel_id)
+    many ->
+      Ambiguous(
+        list.map(many, fn(row) {
+          describe(row.ref, row.channel_name, row.guild_name)
+        }),
+      )
   }
 }
 
@@ -245,13 +184,13 @@ pub fn resolve_message(
   case snowflake(text), int.parse(without_hash(text)) {
     True, _ -> Ok(Some(text))
     False, Ok(number) ->
-      storage.rows(
-        connection,
-        "SELECT message_id FROM discord_message_refs WHERE bot=? AND channel_id=? AND number=?",
-        [sqlight.text(bot), sqlight.text(channel), sqlight.int(number)],
-        decode.field(0, decode.string, decode.success),
+      refs_sql.resolve_message(
+        db: connection,
+        bot: bot,
+        channel: channel,
+        number: number,
       )
-      |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+      |> albedo_sqlite.optional_first
     False, Error(_) -> Ok(None)
   }
 }

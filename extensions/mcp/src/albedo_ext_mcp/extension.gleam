@@ -1,6 +1,7 @@
 //// Session-owned MCP clients and dynamically discovered capabilities.
 
 import albedo_ext_mcp/bundle.{type Bundle}
+import albedo_ext_mcp/generated/sql/extension_sql
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/sign_in
 import albedo_ext_mcp/transfer
@@ -20,7 +21,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 /// A stdio `env` or HTTP `headers` value: a literal string, or the name of a
 /// daemon environment variable that `servers.transport` reads at connect time.
@@ -186,7 +186,7 @@ pub fn configured_extension() -> extension.Extension {
         prepare(preparation, config)
       }),
     ],
-    extension.storage_initialise(initialise_catalogues),
+    extension.schema_initialise(extension_sql.initialise_schema),
     tables: tables,
     uses: [],
   )
@@ -293,26 +293,16 @@ pub const tables = ["mcp_catalogues"]
 /// The last catalogue each server answered, under the fingerprint of the
 /// setup it answered for. A session opening reads it instead of waiting on
 /// the server; one row per server name, so it never outgrows the config.
-fn initialise_catalogues(scope: storage.Storage) -> Result(Nil, String) {
-  storage.query(scope, fn(db) {
-    storage.exec(
-      db,
-      "CREATE TABLE IF NOT EXISTS mcp_catalogues(server TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,catalogue BLOB NOT NULL);",
-    )
-  })
-}
-
 fn saved_catalogue(
   scope: storage.Storage,
   server: String,
   fingerprint: String,
 ) -> Option(BitArray) {
-  storage.read(
-    scope,
-    "SELECT catalogue FROM mcp_catalogues WHERE server=? AND fingerprint=?",
-    [sqlight.text(server), sqlight.text(fingerprint)],
-    decode.at([0], decode.bit_array),
-  )
+  storage.reading(scope, extension_sql.saved_catalogue(
+    db: _,
+    server: server,
+    fingerprint: fingerprint,
+  ))
   |> result.unwrap([])
   |> list.first
   |> option.from_result
@@ -325,11 +315,12 @@ fn save_catalogue(
   catalogue: BitArray,
 ) -> Nil {
   let _ =
-    storage.write(
-      scope,
-      "INSERT OR REPLACE INTO mcp_catalogues(server,fingerprint,catalogue) VALUES(?,?,?)",
-      [sqlight.text(server), sqlight.text(fingerprint), sqlight.blob(catalogue)],
-    )
+    storage.writing(scope, extension_sql.save_catalogue(
+      db: _,
+      server: Some(server),
+      fingerprint: fingerprint,
+      catalogue: catalogue,
+    ))
   Nil
 }
 

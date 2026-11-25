@@ -3,37 +3,20 @@
 //// load, so a session holds at most a few hundred rows.
 
 import albedo_clock
+import albedo_ext_skills/generated/sql/loads_sql
 import albedo_sdk/skills/catalog
 import albedo_sdk/storage
-import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option
-import sqlight
+import gleam/result
 
 pub type Loaded {
   Loaded(load: catalog.Load, count: Int, first_at: Int, last_at: Int)
 }
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS skill_loads (
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- name TEXT NOT NULL,
- scope TEXT NOT NULL,
- source TEXT NOT NULL,
- count INTEGER NOT NULL DEFAULT 1,
- first_at INTEGER NOT NULL,
- last_at INTEGER NOT NULL,
- PRIMARY KEY(session, name)
-) WITHOUT ROWID;
-"
-
 /// The table skills keeps: each session's loaded skills.
 pub const tables = ["skill_loads"]
-
-pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
-  storage.query(handle, storage.exec(_, schema))
-}
 
 /// Notes one load; loading a skill again counts it and keeps where the
 /// newest load found it.
@@ -43,18 +26,14 @@ pub fn record(
   load: catalog.Load,
 ) -> Result(Nil, String) {
   let now = albedo_clock.system_seconds()
-  storage.write(
-    handle,
-    "INSERT INTO skill_loads(session,name,scope,source,first_at,last_at) VALUES(?,?,?,?,?,?) ON CONFLICT(session,name) DO UPDATE SET count=count+1,scope=excluded.scope,source=excluded.source,last_at=excluded.last_at",
-    [
-      sqlight.text(session),
-      sqlight.text(load.name),
-      sqlight.text(catalog.scope_name(load.scope)),
-      sqlight.text(load.source),
-      sqlight.int(now),
-      sqlight.int(now),
-    ],
-  )
+  storage.writing(handle, loads_sql.record(
+    db: _,
+    session: session,
+    name: load.name,
+    scope: catalog.scope_name(load.scope),
+    source: load.source,
+    now: now,
+  ))
 }
 
 /// The session's loaded skills in the order it first loaded them.
@@ -62,30 +41,22 @@ pub fn list(
   handle: storage.Storage,
   session: String,
 ) -> Result(List(Loaded), String) {
-  storage.read(
-    handle,
-    "SELECT name,scope,source,count,first_at,last_at FROM skill_loads WHERE session=? ORDER BY first_at,name LIMIT 256",
-    [sqlight.text(session)],
-    {
-      use name <- decode.field(0, decode.string)
-      use scope <- decode.field(1, decode.string)
-      use source <- decode.field(2, decode.string)
-      use count <- decode.field(3, decode.int)
-      use first_at <- decode.field(4, decode.int)
-      use last_at <- decode.field(5, decode.int)
-      decode.success(Loaded(
+  storage.reading(handle, loads_sql.list(db: _, session: session))
+  |> result.map(
+    list.map(_, fn(row) {
+      Loaded(
         catalog.Load(
-          name,
-          catalog.parse_scope(scope)
+          row.name,
+          catalog.parse_scope(row.scope)
             |> option.from_result
             |> option.unwrap(catalog.User),
-          source,
+          row.source,
         ),
-        count,
-        first_at,
-        last_at,
-      ))
-    },
+        row.count,
+        row.first_at,
+        row.last_at,
+      )
+    }),
   )
 }
 

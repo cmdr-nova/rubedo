@@ -7,6 +7,7 @@
 //// pages.
 
 import albedo_ext_artifacts/frame
+import albedo_ext_artifacts/generated/sql/ledger_sql
 import albedo_ext_artifacts/ledger
 import albedo_property
 import gleam/bit_array
@@ -22,7 +23,7 @@ pub fn main() -> Nil {
 }
 
 fn artifact(entry: String) -> ledger.Artifact {
-  ledger.Artifact("id", "key", "title", 2, 2, entry, "", "", 0, 0, 0)
+  ledger_sql.ArtifactRow("id", "key", "title", 2, 2, entry, "", "", 0, 0, 0)
 }
 
 fn segment() -> Generator(String) {

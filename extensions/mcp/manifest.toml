@@ -61,6 +61,7 @@ albedo_process = { path = "../../packages/albedo_process" }
 albedo_property = { path = "../../packages/albedo_property" }
 albedo_protect = { path = "../../packages/albedo_protect" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
+albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_sse = { path = "../../packages/albedo_sse" }
 gleam_erlang = { version = ">= 1.3.0 and < 2.0.0" }
 gleam_json = { version = ">= 3.1.0 and < 4.0.0" }
