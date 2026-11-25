@@ -19,6 +19,7 @@
 //// and `sdk/session_identity`, so the SDK modules that hand them on can
 //// name them.
 
+import albedo_sdk/conversation_text
 import albedo_sdk/session_identity.{type Address, type Member, type Stub}
 import albedo_sdk/session_info.{
   type ContextUse, type Info, type Names, type Standing, type Summary,
@@ -147,6 +148,8 @@ pub type Transcript {
     /// The lower bound is exclusive and the upper bound is inclusive.
     sources: fn(Connection, String, Int, Int, Int) ->
       Result(List(SourceRow), String),
+    conversation_page: fn(Connection, Snapshot, Int, Int) ->
+      Result(conversation_text.Page, String),
     /// The payload of the user row at the sequence, if there is one.
     user_payload: fn(Connection, String, Int) ->
       Result(Option(BitArray), String),

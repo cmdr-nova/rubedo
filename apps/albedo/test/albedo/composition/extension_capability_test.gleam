@@ -992,6 +992,9 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo_sdk/history.rows_before", fn(h, s) {
       outcome(history.rows_before(h, forged(s), 1_000_000))
     }),
+    reads("albedo_sdk/history.conversation_page", fn(h, s) {
+      outcome(history.conversation_page(h, forged(s), 0, 10))
+    }),
     reads("albedo_sdk/history.fold_sources", fn(h, s) {
       outcome(
         history.fold_sources(h, forged(s), 0, 1_000_000, Nil, fn(_, _) {

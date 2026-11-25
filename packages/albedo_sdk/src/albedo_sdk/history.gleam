@@ -7,6 +7,7 @@
 //// snapshot it shared before.
 
 import albedo_model as types
+import albedo_sdk/conversation_text
 import albedo_sdk/core_tables
 import albedo_sdk/image_fit
 import albedo_sdk/images
@@ -159,6 +160,24 @@ pub fn seqs(
 ) -> Result(List(Int), String) {
   use _ <- result.try(permitted(ledger, "seqs", session))
   storage.reading(ledger, transcript_of(ledger).seqs(_, session, after, limit))
+}
+
+/// Read attributed conversation text through the captured upper boundary.
+/// `after` is exclusive. Resume at the returned page's `through`, even when
+/// it only examined tool calls, internal notes or unattributed legacy rows.
+pub fn conversation_page(
+  ledger: storage.Storage,
+  snapshot: Snapshot,
+  after: Int,
+  limit: Int,
+) -> Result(conversation_text.Page, String) {
+  use _ <- result.try(permitted(ledger, "conversation_page", snapshot.session))
+  storage.snapshot(ledger, transcript_of(ledger).conversation_page(
+    _,
+    snapshot,
+    after,
+    limit,
+  ))
 }
 
 /// When each of `ranges` of `session`'s transcript was written, in one read

@@ -219,6 +219,7 @@ pub const session_functions = [
   #("albedo_sdk/history", "latest_user_seq", History),
   #("albedo_sdk/history", "rows_before", History),
   #("albedo_sdk/history", "fold_sources", History),
+  #("albedo_sdk/history", "conversation_page", History),
   #("albedo_sdk/history", "uploaded_image", History),
   #("albedo_sdk/history", "seqs", History),
   #("albedo_sdk/history", "spans", History),

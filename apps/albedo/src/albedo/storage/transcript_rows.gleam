@@ -7,6 +7,7 @@
 
 import albedo/generated/sql/storage/transcript_rows/window_sql
 import albedo/generated/sql/storage/transcript_rows_sql
+import albedo_sdk/conversation_text
 import albedo_sdk/core_tables.{type Hits, type Window, Hits}
 import albedo_sdk/transcript.{
   type Snapshot, type SourceStats, Snapshot, SourceStats,
@@ -21,7 +22,10 @@ import gleam/string
 import sqlight
 
 /// The operations `core_store.tables` gathers.
-pub fn operations() -> core_tables.Transcript {
+pub fn operations(
+  conversation_page: fn(sqlight.Connection, Snapshot, Int, Int) ->
+    Result(conversation_text.Page, String),
+) -> core_tables.Transcript {
   core_tables.Transcript(
     snapshot:,
     source_stats:,
@@ -31,6 +35,7 @@ pub fn operations() -> core_tables.Transcript {
     span:,
     image_fits:,
     sources:,
+    conversation_page:,
     user_payload:,
     uploads:,
     newest:,

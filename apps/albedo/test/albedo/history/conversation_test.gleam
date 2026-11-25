@@ -5,6 +5,7 @@ import albedo/generated/sql/storage/migrations/conversation_columns_sql
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/family
+import albedo/session/inbox
 import albedo/session/session_submission
 import albedo/session/turn
 import albedo/storage/core_store
@@ -13,6 +14,7 @@ import albedo/storage/session_rows
 import albedo/support/scratch
 import albedo/support/store_fixture
 import albedo_model as types
+import albedo_sdk/conversation_text
 import albedo_sdk/history
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -232,7 +234,12 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   scratch.remove_database(path)
 }
 
-pub fn human_prompt_excludes_generated_submissions_test() -> Nil {
+/// A schedule and an actual prompt both enter the transcript in the user
+/// role. Only the identified admission belongs to the human peer.
+pub fn conversation_text_follows_admissions_across_empty_pages_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(ledger)
+  let assert Ok(_) = conversation.create(ledger, session("s"))
   let human =
     turn.Submission(
       "/skill (daemon annotation)",
@@ -269,6 +276,65 @@ pub fn human_prompt_excludes_generated_submissions_test() -> Nil {
     )
   let submissions = [schedule, human, command]
   session_submission.human_prompt(submissions) |> should.equal(Some("/skill"))
+  list.each(submissions, fn(item) {
+    let assert Ok(_) = inbox.post(ledger, "s", item.client_id, item)
+    Nil
+  })
+  let assert Ok(at) =
+    conversation.commit_operations(
+      ledger,
+      "s",
+      session_submission.inputs(submissions),
+      session_info.Model,
+      None,
+      [],
+      session_submission.commits(submissions, 0),
+      [],
+      session_submission.kinds(submissions, 0),
+      "run",
+      "/tmp",
+      [],
+    )
+  let assert Ok(image) =
+    types.image("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAD", 2, 3, 24)
+  let assert Ok(reply_at) =
+    conversation.commit(
+      ledger,
+      "s",
+      [types.ToolOutput("tool", "secret", [image]), types.Assistant("reply")],
+      session_info.Idle,
+    )
+  let db = storage.host(ledger)
+  let assert Ok(snapshot) = history.snapshot(db, "s")
+  let assert Ok(_) =
+    conversation.commit(
+      ledger,
+      "s",
+      [types.Assistant("later")],
+      session_info.Idle,
+    )
+  history.conversation_page(db, snapshot, 0, 1)
+  |> should.equal(Ok(conversation_text.Page(1, [])))
+  history.conversation_page(db, snapshot, 1, 100)
+  |> should.equal(
+    Ok(
+      conversation_text.Page(5, [
+        conversation_text.Message(
+          2,
+          Some(at),
+          conversation_text.Human,
+          "/skill",
+        ),
+        conversation_text.Message(
+          5,
+          Some(reply_at),
+          conversation_text.Assistant,
+          "reply",
+        ),
+      ]),
+    ),
+  )
+  store.close(ledger)
 }
 
 /// A transfer's staging session stays hidden until activation and remains

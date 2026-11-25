@@ -608,9 +608,10 @@ The typed core reads that extensions use are:
   some sessions are `importing`; `describe`, its names with its workspace; and
   the discovery reads `find`, `all`, and `occupied`.
 - [`sdk/history`](../packages/albedo_sdk/src/albedo_sdk/history.gleam): besides
-  the history reads, `seqs` for a page of a session's transcript rows, `spans`
-  for when ranges of them were written, and `context_use` for its pin and the
-  prompt tokens of its latest request.
+  the history reads, `conversation_page` for bounded pages of identified human
+  submissions and visible assistant replies, `seqs` for a page of a session's
+  transcript rows, `spans` for when ranges of them were written, and
+  `context_use` for its pin and the prompt tokens of its latest request.
 - [`sdk/mail`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam): `statuses_in`
   for the letters an extension posted, by ID, `queued_in` for the letters still
   waiting for some sessions, `undelivered_in` and `delivered_in` for a page of
@@ -1031,12 +1032,13 @@ or a `transcript.Snapshot` or kernel cell that names one, and read that
 session's stored history: its `sessions` row (`history.get`,
 `history.acp_marker`, `history.context_use`), its transcript
 (`history.snapshot`, `source_stats`, `latest_user_seq`, `rows_before`,
-`fold_sources`, `uploaded_image`, `seqs`, `spans`, `tool.transcript_read`,
-`tool.source_page`, `search.newest`, `page`, `page_without`, `running_call`, and
-`transcript_grep`), its request history (`request_history.last_turn`), and its
-kernel journal (`journal.get`, `find_call`, `draft`, `prepare`, `unfinished`,
-`recent`, `trace`, and `saved_trace`). Each one calls `storage.permit_session`
-with the session it reads. The rule is:
+`fold_sources`, `conversation_page`, `uploaded_image`, `seqs`, `spans`,
+`tool.transcript_read`, `tool.source_page`, `search.newest`, `page`,
+`page_without`, `running_call`, and `transcript_grep`), its request history
+(`request_history.last_turn`), and its kernel journal (`journal.get`,
+`find_call`, `draft`, `prepare`, `unfinished`, `recent`, `trace`, and
+`saved_trace`). Each one calls `storage.permit_session` with the session it
+reads. The rule is:
 
 - a host handle reads any session;
 - a handle bound to a session reads that session without a capability;

@@ -31,6 +31,7 @@ import albedo/usage/usage
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/context_block
+import albedo_sdk/conversation_text
 import albedo_sdk/history
 import albedo_sdk/image_fit
 import albedo_sdk/images as image_store
@@ -1872,6 +1873,74 @@ fn range_entries(
       )
     }),
   )
+}
+
+/// Read the visible text attributable to a human submission or assistant
+/// reply. Page bounds include rows with no eligible text.
+pub fn conversation_page(
+  db: sqlight.Connection,
+  snapshot: transcript.Snapshot,
+  after: Int,
+  limit: Int,
+) -> Result(conversation_text.Page, String) {
+  let limit = int.clamp(limit, 1, history_page_rows)
+  use sizes <- result.try(range_sizes_sql.after(
+    db:,
+    session: snapshot.session,
+    upper: snapshot.upper,
+    boundary: after,
+    page_size: limit + 1,
+  ))
+  let admitted =
+    history_prefix(list.take(sizes, limit), fn(row) { row.bytes }, 0, 0)
+  use rows <- result.try(range_entries_sql.after(
+    db:,
+    session: snapshot.session,
+    upper: snapshot.upper,
+    boundary: after,
+    page_size: admitted,
+  ))
+  let through = case list.last(rows), admitted < list.length(sizes) {
+    Ok(last), True -> last.seq
+    _, _ -> snapshot.upper
+  }
+  use messages <- result.map(list.try_map(rows, conversation_message))
+  conversation_text.Page(through, option.values(messages))
+}
+
+fn conversation_message(
+  row: range_entries_sql.RangeEntryRow,
+) -> Result(Option(conversation_text.Message), String) {
+  case row.display {
+    Some(saved) -> {
+      let d = operations.decode_display(saved)
+      let text = operations.human_text(d.operation_id, d.source, d.title_text)
+      Ok(
+        option.map(text, conversation_text.Message(
+          row.seq,
+          row.timestamp,
+          conversation_text.Human,
+          _,
+        )),
+      )
+    }
+    None -> {
+      // Text projection never consumes image bytes.
+      use input <- result.map(
+        codec.unpack(row.payload, fn(_) { Error(Nil) })
+        |> result.replace_error("invalid saved transcript item"),
+      )
+      option.map(
+        events.visible_assistant_text(input),
+        conversation_text.Message(
+          row.seq,
+          row.timestamp,
+          conversation_text.Assistant,
+          _,
+        ),
+      )
+    }
+  }
 }
 
 /// Read a bounded chronological page through a captured append boundary.
