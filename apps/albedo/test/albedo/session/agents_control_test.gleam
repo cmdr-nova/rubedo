@@ -453,6 +453,7 @@ fn context(world: World, caller: String) -> host.Context {
     fn(_, _) { Ok(None) },
     command.Context(fn(_) { Ok(json.null()) }, caller),
     coordinator(world.asked, running),
+    fn(_, _) { Error("no cell media") },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
     storage.host(runtime.ledger(world.host)),

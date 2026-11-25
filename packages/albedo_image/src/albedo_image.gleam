@@ -38,8 +38,22 @@ pub fn inspect(data: String, max_bytes: Int) -> Result(Image, Nil) {
 
 /// clips have no dimensions. width and height are 0.
 pub fn inspect_media(data: String, max_bytes: Int) -> Result(Image, Nil) {
-  use size <- result.try(canonical_size(data, max_bytes))
-  let bytes = decode_base64(data)
+  use _ <- result.try(canonical_size(data, max_bytes))
+  inspect_media_bytes(decode_base64(data), max_bytes)
+}
+
+pub fn inspect_media_bytes(
+  bytes: BitArray,
+  max_bytes: Int,
+) -> Result(Image, Nil) {
+  let size = bit_array.byte_size(bytes)
+  case size <= max_bytes {
+    True -> media_header(bytes, size)
+    False -> Error(Nil)
+  }
+}
+
+fn media_header(bytes: BitArray, size: Int) -> Result(Image, Nil) {
   case header(bytes) {
     Ok(#(mime, width, height, rest)) ->
       case complete(mime, rest) {

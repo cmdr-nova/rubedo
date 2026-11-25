@@ -8,6 +8,7 @@ import albedo_clock
 import albedo_ext_discord/generated/sql/ingest_sql
 import albedo_ext_discord/generated/sql/ledger_sql
 import albedo_ext_discord/ledger
+import albedo_ext_discord/media_refs
 import albedo_ext_discord/refs
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
@@ -29,7 +30,11 @@ pub type Author {
 }
 
 pub type Attachment {
-  Attachment(filename: String, url: String)
+  Attachment(filename: String, id: Option(String))
+}
+
+pub type StickerItem {
+  StickerItem(id: String, name: String, format_type: Int)
 }
 
 pub type Reaction {
@@ -64,6 +69,7 @@ pub type Message {
     mentions_me: Bool,
     reply_to: Option(String),
     attachments: List(Attachment),
+    sticker_items: List(StickerItem),
   )
 }
 
@@ -128,8 +134,18 @@ pub fn decoder() -> decode.Decoder(Message) {
     [],
     decode.list({
       use filename <- decode.optional_field("filename", "file", decode.string)
-      use url <- decode.optional_field("url", "", decode.string)
-      decode.success(Attachment(filename, url))
+      use id <- optional_text("id")
+      decode.success(Attachment(filename, id))
+    }),
+  )
+  use sticker_items <- decode.optional_field(
+    "sticker_items",
+    [],
+    decode.list({
+      use id <- decode.field("id", decode.string)
+      use name <- decode.optional_field("name", "", decode.string)
+      use format_type <- decode.optional_field("format_type", 0, decode.int)
+      decode.success(StickerItem(id, name, format_type))
     }),
   )
   decode.success(Message(
@@ -147,6 +163,7 @@ pub fn decoder() -> decode.Decoder(Message) {
     mentions_me,
     reply_to,
     attachments,
+    sticker_items,
   ))
 }
 
@@ -209,6 +226,7 @@ pub fn ingest_reaction(
                 session,
                 delivery,
                 reaction_body(reaction, self_id, channel.ref, target),
+                None,
               )
             }
           }
@@ -311,6 +329,7 @@ pub fn ingest(
   bot: String,
   self_id: Option(String),
   message: Message,
+  debounce_ms: Int,
 ) -> Result(Bool, String) {
   storage.query(db, fn(connection) {
     storage.transaction(connection, fn() {
@@ -322,13 +341,61 @@ pub fn ingest(
           let own = Some(message.author.id) == self_id
           case message.is_dm {
             True ->
-              direct(db, connection, inbox, bot, session, owner, own, message)
-            False -> guild(db, connection, inbox, bot, session, own, message)
+              direct(
+                db,
+                connection,
+                inbox,
+                bot,
+                session,
+                owner,
+                own,
+                message,
+                debounce_ms,
+              )
+            False ->
+              guild(
+                db,
+                connection,
+                inbox,
+                bot,
+                session,
+                own,
+                message,
+                debounce_ms,
+              )
           }
         }
       }
     })
   })
+}
+
+pub fn typing(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  bot: String,
+  channel: String,
+  author: String,
+) -> Result(Nil, String) {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
+      use found <- result.try(recipient(connection, bot))
+      case found {
+        Some(ingest_sql.RecipientRow(session, _, _)) ->
+          inbox.defer_events_in(
+            connection,
+            session,
+            burst_group(bot, channel, author),
+            input.Typing,
+          )
+        None -> Ok(Nil)
+      }
+    })
+  })
+}
+
+fn burst_group(bot: String, channel: String, author: String) -> String {
+  "discord-burst:" <> bot <> ":" <> channel <> ":" <> author
 }
 
 fn recipient(
@@ -348,6 +415,7 @@ fn direct(
   owner: String,
   own: Bool,
   message: Message,
+  debounce_ms: Int,
 ) -> Result(Bool, String) {
   use allowed <- result.try(ledger.whitelisted(
     connection,
@@ -379,6 +447,7 @@ fn direct(
         session,
         mail_value.Steer,
         message,
+        debounce_ms,
       )
     }
     False, False ->
@@ -401,6 +470,7 @@ fn guild(
   session: String,
   own: Bool,
   message: Message,
+  debounce_ms: Int,
 ) -> Result(Bool, String) {
   use config <- result.try(ledger.channel_config(
     connection,
@@ -424,7 +494,16 @@ fn guild(
             "tool" -> mail_value.Steer
             _ -> mail_value.AfterTurn
           }
-          store_letter(db, connection, inbox, bot, session, delivery, message)
+          store_letter(
+            db,
+            connection,
+            inbox,
+            bot,
+            session,
+            delivery,
+            message,
+            debounce_ms,
+          )
         }
       }
     }
@@ -441,6 +520,7 @@ fn store_letter(
   session: String,
   delivery: mail_value.Delivery,
   message: Message,
+  debounce_ms: Int,
 ) -> Result(Bool, String) {
   use channel <- result.try(refs.channel(
     connection,
@@ -482,7 +562,8 @@ fn store_letter(
     letter_id(bot, message.id),
     session,
     delivery,
-    body(message, channel.ref, number, reply),
+    body(message, media_refs.Location(bot, channel.ref, number), reply),
+    Some(#(burst_group(bot, message.channel_id, message.author.id), debounce_ms)),
   )
 }
 
@@ -494,6 +575,7 @@ fn store_event_letter(
   session: String,
   delivery: mail_value.Delivery,
   body: String,
+  burst: Option(#(String, Int)),
 ) -> Result(Bool, String) {
   // A letter the daemon this session moved from delivered after its export
   // counts as delivered here too (`transfers.record_occurrences`).
@@ -519,11 +601,26 @@ fn store_event_letter(
             body,
             body,
             delivery,
-            input.Once(id),
+            case burst {
+              Some(#(group, _)) -> input.Filed(id, group)
+              None -> input.Once(id)
+            },
           ),
         )
       {
-        Ok(stored) -> Ok(stored)
+        Ok(True) ->
+          case burst {
+            Some(#(group, ms)) ->
+              inbox.defer_events_in(
+                connection,
+                session,
+                group,
+                input.Debounce(ms),
+              )
+              |> result.replace(True)
+            None -> Ok(True)
+          }
+        Ok(False) -> Ok(False)
         Error(input.Full) -> Ok(False)
         Error(input.Failed(reason)) -> Error(reason)
       }
@@ -563,6 +660,10 @@ fn reaction_body(
   <> quoted
   <> " · "
   <> local_stamp(None, albedo_clock.system_ms())
+  <> case emote_lines(reaction.emoji) {
+    [] -> ""
+    lines -> "\n" <> string.join(lines, "\n")
+  }
 }
 
 /// When a message was sent, in the daemon machine's local time with its
@@ -730,22 +831,19 @@ pub fn preview(text: String) -> Option(String) {
 }
 
 pub fn excerpt(message: Message) -> Option(String) {
-  case preview(message.content), message.attachments {
-    None, [first, ..] -> Some("[" <> first.filename <> "]")
-    shown, _ -> shown
+  case preview(message.content), message.attachments, message.sticker_items {
+    None, [first, ..], _ -> Some("[" <> first.filename <> "]")
+    None, [], [first, ..] -> Some("[sticker: " <> first.name <> "]")
+    shown, _, _ -> shown
   }
 }
 
 /// Content past this many scalars is cut, well inside mail's body limit.
 const content_limit = 16_384
 
-/// The text the session reads inside its `<event>` block. `channel` is the
-/// channel's handle, `number` the message's number there, and `reply` the
-/// number of the message it answers.
 pub fn body(
   message: Message,
-  channel: Int,
-  number: Int,
+  location: media_refs.Location,
   reply: Option(Int),
 ) -> String {
   let name = display_name(message.author, message.nick, message.is_dm)
@@ -759,12 +857,12 @@ pub fn body(
       !message.is_dm,
       message.channel_name,
       message.guild_name,
-      channel,
+      location.channel,
     )
     <> " "
     <> person(message.author, name)
     <> " · message "
-    <> int.to_string(number)
+    <> int.to_string(location.message)
     <> reply
     <> " · "
     <> local_stamp(message.timestamp, albedo_clock.system_ms())
@@ -776,12 +874,52 @@ pub fn body(
         False -> text
       }
   }
+  let attachments =
+    list.map(message.attachments, fn(item) {
+      media_line(
+        "attachment: " <> item.filename,
+        attachment_ref(location, item),
+      )
+    })
+  let stickers =
+    list.map(message.sticker_items, fn(item) {
+      media_line("sticker: " <> item.name, sticker_ref(location, item))
+    })
   [
     header,
     content,
-    ..list.map(message.attachments, fn(item) {
-      "attachment: " <> item.filename <> " " <> item.url
-    })
+    ..list.flatten([attachments, stickers, emote_lines(content)])
   ]
   |> string.join("\n")
+}
+
+pub fn attachment_ref(
+  location: media_refs.Location,
+  item: Attachment,
+) -> Option(String) {
+  option.then(item.id, fn(id) {
+    media_refs.encode(location, media_refs.Attachment, id)
+  })
+}
+
+pub fn sticker_ref(
+  location: media_refs.Location,
+  item: StickerItem,
+) -> Option(String) {
+  media_refs.encode(location, media_refs.Sticker, item.id)
+}
+
+fn emote_lines(content: String) -> List(String) {
+  content
+  |> media_refs.emotes
+  |> list.map(fn(emote) {
+    media_line("emote: :" <> emote.name <> ":", Some(emote.ref))
+  })
+}
+
+fn media_line(label: String, ref: Option(String)) -> String {
+  case ref {
+    Some(ref) -> label <> " (" <> ref <> ")"
+    None -> label
+  }
 }

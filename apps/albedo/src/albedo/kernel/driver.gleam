@@ -2267,7 +2267,8 @@ fn read_wire(data: BitArray, state: State) -> Wired {
             kernel_frame.Blob ->
               WSkip(State(..next, blobs: blobs.add(next.blobs, frame)))
             _ -> {
-              let #(received, held) = blobs.resolve(next.blobs, received)
+              let #(received, held) =
+                blobs.resolve(next.blobs, received, next.link.read_media)
               WFrame(received, State(..next, blobs: held))
             }
           }

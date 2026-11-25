@@ -580,6 +580,19 @@ def _image_capture() -> Capture:
     return capture
 
 
+def active_media_cell() -> str:
+    return _image_capture().id
+
+
+def attach_host_media(
+    cell_id: str, media: albedo_api.HostMedia, fps: float | None
+) -> str:
+    capture = _image_capture()
+    if capture.id != cell_id:
+        raise RuntimeError("this attachment belongs to a different cell")
+    return capture.attach_host(media, fps)
+
+
 def show_media(
     source: bytes | bytearray | memoryview | str | os.PathLike[str],
     *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
@@ -1675,9 +1688,12 @@ class Cells:
                 outer.write(
                     "[cell " + cell["id"] + "]\n" + capture.read(0, CELL_PREVIEW)
                 )
-                for image, fps in zip(capture.images, capture.fps):
+                for item in capture.images:
+                    # a saved cell's receipt can't attach to its caller.
+                    if isinstance(item.payload, str):
+                        continue
                     try:
-                        note = outer.attach(image, fps)
+                        note = outer.attach(item.payload, item.fps)
                         if note.startswith("not attached"):
                             outer.write(f"[image from cell {cell['id']} {note}]\n")
                     except ValueError as dropped:
@@ -3109,7 +3125,12 @@ def background_reply(
         ),
         "value": "",
         "truncated": capture.seen > CELL_PREVIEW,
-        "images": result_images(capture),
+        # the daemon reads these receipts when the cell finishes, not when it backgrounds.
+        "images": [
+            image
+            for image in result_images(capture)
+            if not (isinstance(image, dict) and "host_media" in image)
+        ],
     }
 
 
@@ -3270,6 +3291,8 @@ def main() -> None:
         attach_media=attach_media,
         attach_image=attach_media,
         require_images=require_images,
+        active_media_cell=active_media_cell,
+        attach_host_media=attach_host_media,
         on_stop_job=STOP_HANDLERS.append,
         cell=current_cell,
         on_cell_jobs=CELL_JOBS.append,

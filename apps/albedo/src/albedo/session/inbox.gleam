@@ -30,6 +30,7 @@ pub fn extension_inbox() -> input.Inbox {
     post: fn(handle, posted) { mail.post_input(storage.ledger(handle), posted) },
     post_in: mail.post_input_in,
     post_image_event_in: post_image_event_in,
+    defer_events_in: mail.defer_events_in,
     withdraw: fn(handle, session, key) {
       use _ <- result.try(storage.permit_session(
         handle,
@@ -289,7 +290,10 @@ pub fn waiting(
   closed: Bool,
 ) -> Result(List(turn.Queued), String) {
   use rows <- result.map(mail.index(db, session, taken, !closed))
-  list.map(rows, fn(row) { turn.Queued(row.0, row.1, row.2, row.3) })
+  list.map(rows, fn(row) {
+    let #(id, kind, delivery, bytes, created_at, event_until) = row
+    turn.Queued(id, kind, delivery, bytes, created_at, event_until)
+  })
 }
 
 /// The submissions rows `ids` deliver, in the order `ids` names them; one

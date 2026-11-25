@@ -26,6 +26,10 @@ pub fn adapter() -> transfer.Adapter {
       Table("kernel_lost", 1, transfer.session_scope),
     ],
     [
+      Excluded(
+        "cell_host_media",
+        "media waiting for a cell on the source daemon",
+      ),
       Excluded("kernel_links", "live kernel pid, token and run directory"),
       Excluded("kernel_stages", "a kernel booting on the source host"),
       Excluded("kernel_orphans", "source-host processes awaiting reaping"),

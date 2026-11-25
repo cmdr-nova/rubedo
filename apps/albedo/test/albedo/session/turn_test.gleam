@@ -4,6 +4,7 @@ import albedo/session/turn
 import albedo_sdk/compaction
 import albedo_sdk/session_info
 import gleam/erlang/process
+import gleam/int
 import gleam/option.{None, Some}
 import gleeunit/should
 
@@ -89,4 +90,52 @@ pub fn repeated_interrupt_preserves_the_tools_cut_off_by_the_first_test() -> Nil
   let retried = turn.cancel(activity, [])
   let assert Some(owned) = turn.owner(retried, "a")
   owned.cut_off |> should.equal(["python"])
+}
+
+pub fn only_the_request_or_the_restart_can_win_test() -> Nil {
+  let active = run("run", turn.Turn(None))
+  let active = turn.Run(..active, opened: True)
+  int.range(from: 0, to: 5, with: Nil, run: fn(_, index) {
+    let request = turn.begin_request(active.stop)
+    turn.claim_request(request, fn() { False }) |> should.be_true
+    turn.restart_request(active)
+    turn.take_request_restart(active.stop) |> should.be_false
+
+    let request = turn.begin_request(active.stop)
+    turn.request_restartable(active) |> should.equal(index < 3)
+    turn.restart_request(active)
+    turn.restart_request(active)
+    turn.claim_request(request, fn() { index != 1 })
+    |> should.equal(index >= 3)
+    turn.take_request_restart(active.stop) |> should.equal(index < 3)
+    turn.take_request_restart(active.stop) |> should.be_false
+    // the abandoned helper still has its old request token.
+    turn.begin_request(active.stop)
+    turn.claim_request(request, fn() { True }) |> should.equal(index >= 3)
+  })
+
+  process.demonitor_process(active.monitor)
+
+  let visible = run("visible", turn.Turn(None))
+  let visible = turn.Run(..visible, opened: True)
+  let request = turn.begin_request(visible.stop)
+  turn.request_restartable(visible) |> should.be_true
+  turn.claim_request(request, fn() { True }) |> should.be_true
+  turn.restart_request(visible)
+  turn.take_request_restart(visible.stop) |> should.be_false
+  turn.begin_request(visible.stop)
+  turn.request_restartable(visible) |> should.be_false
+  process.demonitor_process(visible.monitor)
+}
+
+pub fn user_stop_beats_a_pending_request_restart_test() -> Nil {
+  let active = run("run", turn.Turn(None))
+  let active = turn.Run(..active, opened: True)
+  let request = turn.begin_request(active.stop)
+  turn.restart_request(active)
+  turn.restart_pending(active.stop) |> should.be_true
+  let _ = turn.cancel(turn.Running(active), [])
+  turn.claim_request(request, fn() { True }) |> should.be_false
+  turn.take_request_restart(active.stop) |> should.be_false
+  process.demonitor_process(active.monitor)
 }

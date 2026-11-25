@@ -63,6 +63,7 @@ fn detached_kernel() -> Pid {
         forget: fn() { Ok(Nil) },
         own: fn(_) { Nil },
         orphan: fn() { Ok(Nil) },
+        read_media: fn(_, _) { Error("no cell media") },
         lose: fn(_) { Nil },
       ),
       fn(_, _) { "{}" },

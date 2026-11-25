@@ -11,6 +11,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/set.{type Set}
 
 /// matches the kernel's outbox (OUTBOX_BYTES), the most it can resend
 const limit = 67_108_864
@@ -75,7 +76,11 @@ pub fn add(blobs: Blobs, body: Dynamic) -> Blobs {
 }
 
 /// a cell that ends drops the parts its images never named
-pub fn resolve(blobs: Blobs, received: Frame) -> #(Frame, Blobs) {
+pub fn resolve(
+  blobs: Blobs,
+  received: Frame,
+  read_media: fn(String, String) -> Result(BitArray, String),
+) -> #(Frame, Blobs) {
   let outcome = {
     use id <- decode.field("id", decode.string)
     use images <- decode.optional_field(
@@ -91,9 +96,9 @@ pub fn resolve(blobs: Blobs, received: Frame) -> #(Frame, Blobs) {
       case decode.run(received.body, decode.at(path, outcome)) {
         Error(_) -> #(received, blobs)
         Ok(#(id, images)) -> {
-          let #(blobs, placed) =
-            list.map_fold(images, blobs, fn(blobs, image) {
-              place(blobs, id, image)
+          let #(#(blobs, _), placed) =
+            list.map_fold(images, #(blobs, set.new()), fn(held, image) {
+              place(held, id, image, read_media)
             })
           let blobs = case ends {
             True -> forget(blobs, id)
@@ -132,42 +137,71 @@ fn outcome_at(received: Frame) -> Option(#(List(String), Bool)) {
   }
 }
 
-fn place(blobs: Blobs, id: String, image: Dynamic) -> #(Blobs, Dynamic) {
+fn place(
+  held: #(Blobs, Set(String)),
+  id: String,
+  image: Dynamic,
+  read_media: fn(String, String) -> Result(BitArray, String),
+) -> #(#(Blobs, Set(String)), Dynamic) {
+  let #(blobs, seen) = held
+  case decode.run(image, decode.at(["host_media"], decode.string)) {
+    Ok(receipt) -> {
+      use <- bool.guard(set.contains(seen, receipt), #(
+        held,
+        media_error("this media was already attached to the cell"),
+      ))
+      case read_media(id, receipt) {
+        Ok(data) -> #(
+          #(blobs, set.insert(seen, receipt)),
+          placed_media(data, image),
+        )
+        Error(reason) -> #(held, media_error(reason))
+      }
+    }
+    Error(_) -> {
+      let #(blobs, placed) = place_clip(blobs, id, image)
+      #(#(blobs, seen), placed)
+    }
+  }
+}
+
+fn place_clip(blobs: Blobs, id: String, image: Dynamic) -> #(Blobs, Dynamic) {
   case decode.run(image, decode.at(["clip"], decode.string)) {
     Error(_) -> #(blobs, image)
     Ok(digest) -> {
       let key = #(id, digest)
       let placed = case dict.get(blobs.held, key) {
         Ok(held) if held.got == held.parts -> {
-          let data =
-            list.reverse(held.data)
-            |> bit_array.concat
-            |> bit_array.base64_encode(True)
-            |> dynamic.string
-          case decode.run(image, decode.at(["fps"], decode.dynamic)) {
-            Ok(fps) ->
-              dynamic.properties([
-                #(dynamic.string("data"), data),
-                #(dynamic.string("fps"), fps),
-              ])
-            Error(_) -> data
-          }
+          list.reverse(held.data)
+          |> bit_array.concat
+          |> placed_media(image)
         }
         _ ->
-          dynamic.properties([
-            #(
-              dynamic.string("error"),
-              dynamic.string(
-                "clip "
-                <> scalars.take(digest, 12)
-                <> " did not reach albedo whole; show it again",
-              ),
-            ),
-          ])
+          media_error(
+            "clip "
+            <> scalars.take(digest, 12)
+            <> " did not reach albedo whole; show it again",
+          )
       }
       #(drop(blobs, key), placed)
     }
   }
+}
+
+fn placed_media(bytes: BitArray, image: Dynamic) -> Dynamic {
+  let data = dynamic.string(bit_array.base64_encode(bytes, True))
+  case decode.run(image, decode.at(["fps"], decode.dynamic)) {
+    Ok(fps) ->
+      dynamic.properties([
+        #(dynamic.string("data"), data),
+        #(dynamic.string("fps"), fps),
+      ])
+    Error(_) -> data
+  }
+}
+
+fn media_error(reason: String) -> Dynamic {
+  dynamic.properties([#(dynamic.string("error"), dynamic.string(reason))])
 }
 
 fn forget(blobs: Blobs, id: String) -> Blobs {

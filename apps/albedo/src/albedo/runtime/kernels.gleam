@@ -4,6 +4,7 @@
 import albedo/commands/shell_commands
 import albedo/composition/composition
 import albedo/kernel as python
+import albedo/kernel/cell_media
 import albedo/kernel/link
 import albedo/kernel/resources as kernel_resources
 import albedo/observation/bus
@@ -116,6 +117,7 @@ pub fn kernel_routes(
       daemon_family.correspondents(owner),
       command_state.context(id),
       session_control.call,
+      fn(cell, bytes) { cell_media.stage(owner, id, cell, bytes) },
       kernel_resources.capability(),
       worktree.origins(),
       extension.unscoped(owner),

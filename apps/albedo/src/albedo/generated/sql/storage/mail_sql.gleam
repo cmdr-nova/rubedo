@@ -149,7 +149,7 @@ pub fn active_holds(
   now now: Int,
 ) -> Result(List(ActiveHoldsRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, held_until AS held_until FROM mail WHERE recipient = @recipient AND delivered_at IS NULL AND dropped_at IS NULL AND held_until > @now",
+    "SELECT id AS id, held_until AS held_until FROM mail WHERE recipient = @recipient AND delivered_at IS NULL AND dropped_at IS NULL AND kind != 'event' AND held_until > @now",
     on: db,
     with: [sqlight.text(recipient), sqlight.int(now)],
     expecting: {
@@ -331,6 +331,31 @@ pub fn crossed(
     on: db,
     with: [sqlight.text(recipient), sqlight.text(sender)],
     expecting: crossed_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/defer_events.sql
+pub fn defer_events(
+  db db: sqlight.Connection,
+  until until: Int,
+  cap cap: Int,
+  recipient recipient: String,
+  group group: String,
+  typing typing: String,
+  now now: Int,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE mail INDEXED BY mail_waiting SET held_until = min(@until, created_at + @cap) WHERE recipient = @recipient AND key = @group AND kind = 'event' AND delivered_at IS NULL AND dropped_at IS NULL AND (held_until IS NULL OR held_until != min(@until, created_at + @cap)) AND (@typing = 'no' OR (held_until > @now AND held_until < min(@until, created_at + @cap))) RETURNING id AS id",
+    on: db,
+    with: [
+      sqlight.int(until),
+      sqlight.int(cap),
+      sqlight.text(recipient),
+      sqlight.text(group),
+      sqlight.text(typing),
+      sqlight.int(now),
+    ],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 
@@ -716,6 +741,8 @@ pub type QueueIndexRow {
     id: String,
     kind: String,
     deliver: String,
+    created_at: Int,
+    event_until: Option(Int),
     bytes: Int,
     failure: Option(String),
     detail: Option(String),
@@ -731,7 +758,7 @@ pub fn queue_index(
   include_letters include_letters: String,
 ) -> Result(List(QueueIndexRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, kind, deliver, CAST(COALESCE(length(payload), length(CAST(body AS BLOB))) AS INTEGER) AS bytes, (SELECT s.reason FROM mail_stops s WHERE s.letter = mail.id) AS failure, (SELECT s.detail FROM mail_stops s WHERE s.letter = mail.id) AS detail, sender_name FROM mail WHERE recipient = @recipient AND delivered_at IS NULL AND dropped_at IS NULL AND id NOT IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND (@include_letters = 'yes' OR kind NOT IN ('task', 'request', 'message', 'result', 'unreviewed', 'webhook', 'event', 'job')) ORDER BY position, created_at, id",
+    "SELECT id AS id, kind, deliver, created_at, CAST(CASE WHEN kind = 'event' THEN held_until END AS INTEGER) AS event_until, CAST(COALESCE(length(payload), length(CAST(body AS BLOB))) AS INTEGER) AS bytes, (SELECT s.reason FROM mail_stops s WHERE s.letter = mail.id) AS failure, (SELECT s.detail FROM mail_stops s WHERE s.letter = mail.id) AS detail, sender_name FROM mail WHERE recipient = @recipient AND delivered_at IS NULL AND dropped_at IS NULL AND id NOT IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND (@include_letters = 'yes' OR kind NOT IN ('task', 'request', 'message', 'result', 'unreviewed', 'webhook', 'event', 'job')) ORDER BY position, created_at, id",
     on: db,
     with: [
       sqlight.text(recipient),
@@ -742,14 +769,18 @@ pub fn queue_index(
       use id <- decode.field(0, decode.string)
       use kind <- decode.field(1, decode.string)
       use deliver <- decode.field(2, decode.string)
-      use bytes <- decode.field(3, decode.int)
-      use failure <- decode.field(4, decode.optional(decode.string))
-      use detail <- decode.field(5, decode.optional(decode.string))
-      use sender_name <- decode.field(6, decode.string)
+      use created_at <- decode.field(3, decode.int)
+      use event_until <- decode.field(4, decode.optional(decode.int))
+      use bytes <- decode.field(5, decode.int)
+      use failure <- decode.field(6, decode.optional(decode.string))
+      use detail <- decode.field(7, decode.optional(decode.string))
+      use sender_name <- decode.field(8, decode.string)
       decode.success(QueueIndexRow(
         id:,
         kind:,
         deliver:,
+        created_at:,
+        event_until:,
         bytes:,
         failure:,
         detail:,

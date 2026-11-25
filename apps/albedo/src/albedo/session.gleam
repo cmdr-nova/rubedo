@@ -557,6 +557,7 @@ pub type Message {
   WorkspaceReady(String, WorkspaceProbe, Result(Nil, String))
   /// Start a turn for what waits in the queue, now that the kernel is here.
   StartQueued
+  EventHoldLapsed(until: Int)
   /// The receipt goes to the first subject once the store commits it.
   AdmitOperation(
     operations.Request,
@@ -819,6 +820,8 @@ pub fn start(
         blocking: None,
         safety_halted: None,
         holding_failure: False,
+        event_hold: None,
+        inbox_changed_during_run: False,
         held: held_map,
         generation: generation,
         tool_progress: tool_progress_state.new(),
@@ -2068,7 +2071,8 @@ fn handle(
     InboxChanged -> actor.continue(inbox_changed(state))
     MovedAway(detail) ->
       actor.continue(
-        session_state.State(..session_naming.cancel(state), moved: Some(detail)),
+        session_state.State(..session_naming.cancel(state), moved: Some(detail))
+        |> clear_event_hold,
       )
     ShakeMedia(selectors, reply) -> {
       let was_halted = session_state.halted_for_safety(state)
@@ -2207,6 +2211,16 @@ fn handle(
       actor.continue(start_queued(
         session_state.State(..state, start_pending: False),
       ))
+    EventHoldLapsed(until) ->
+      case state.event_hold {
+        Some(#(current, _)) if current == until ->
+          actor.continue(
+            session_state.State(..state, event_hold: None)
+            |> start_queued
+            |> session_state.announce,
+          )
+        _ -> actor.continue(state)
+      }
     AdmitOperation(operation, submission, committed, reply) ->
       admit_operation(state, operation, submission, committed, reply)
     AdmitACP(operation, submission, digest, committed, reply) ->
@@ -2775,6 +2789,7 @@ fn handle(
                     session_info.Idle,
                   ),
                 )
+                  |> restart_for_waiting_event
                   |> session_state.announce,
                 reply,
                 True,
@@ -5077,7 +5092,7 @@ fn resume(state: State) -> State {
       failed_queued(session_state.State(..state, activity: turn.Resting), error)
     Ok(_) ->
       session_state.State(..state, activity: turn.Resting)
-      |> open_queued(turn.opening)
+      |> open_queued
   }
 }
 
@@ -6157,7 +6172,7 @@ fn start_waiting_in_workspace(state: State) -> State {
   // arriving kernel was then dropped with no notice, killing the old kernel
   // and the wakes it still owed.
   case queue_starts(state) {
-    False -> state
+    False -> clear_event_hold(state) |> session_state.announce
     True ->
       // Remote readiness can wait for SSH. Probe outside the actor so status,
       // capture, and summary requests continue to be answered while it waits.
@@ -6239,17 +6254,55 @@ fn workspace_ready(
 fn start_in_workspace(state: State) -> State {
   case turn_or_park(state, StartQueued) {
     Error(state) -> state
-    Ok(state) -> open_queued(state, turn.opening)
+    Ok(state) -> open_queued(state)
   }
 }
 
-/// Starts a turn with the rows `pick` chooses from the inbox; with none, the
-/// session rests.
-fn open_queued(
-  state: State,
-  pick: fn(List(turn.Queued)) -> List(String),
-) -> State {
-  case take_queued(state, pick) {
+fn open_queued(state: State) -> State {
+  case queued(state) {
+    Error(error) -> failed_queued(clear_event_hold(state), error)
+    Ok(waiting) -> {
+      let opening = turn.opening(waiting)
+      let now = albedo_clock.system_ms()
+      let delay =
+        turn.opening_delay(
+          opening,
+          now,
+          albedo_clock.delay_ms(input.event_hold_max_ms),
+        )
+      case delay {
+        0 -> open_batch(clear_event_hold(state), opening)
+        _ -> hold_events(state, now + delay, delay)
+      }
+    }
+  }
+}
+
+fn hold_events(state: State, until: Int, delay: Int) -> State {
+  case state.event_hold {
+    Some(#(current, _)) if current == until -> state
+    _ -> {
+      let state = clear_event_hold(state)
+      let timer = process.send_after(state.self, delay, EventHoldLapsed(until))
+      session_state.State(..state, event_hold: Some(#(until, timer)))
+      |> session_state.announce
+    }
+  }
+}
+
+fn clear_event_hold(state: State) -> State {
+  case state.event_hold {
+    Some(#(_, timer)) -> {
+      process.cancel_timer(timer)
+      session_state.State(..state, event_hold: None)
+    }
+    None -> state
+  }
+}
+
+fn open_batch(state: State, opening: List(turn.Queued)) -> State {
+  let ids = list.map(opening, fn(row) { row.id })
+  case inbox.take(runtime.ledger(state.host), state.info.id, ids) {
     Error(error) -> failed_queued(state, error)
     Ok([]) -> state
     Ok(batch) ->
@@ -6269,7 +6322,8 @@ fn start_worker(
   run_id: String,
 ) -> State {
   bus.running(state.info.id, True)
-  let state = stirred(state)
+  let state =
+    stirred(session_state.State(..state, inbox_changed_during_run: False))
   session_run.start(
     state,
     kernel,
@@ -7063,7 +7117,24 @@ fn inbox_changed(state: State) -> State {
         }
         False -> start_queued(state)
       }
-    None, False, Some(_) -> start_queued(state)
+    None, False, Some(_) ->
+      session_state.State(..state, inbox_changed_during_run: True)
+      |> restart_for_waiting_event
+      |> start_queued
+  }
+}
+
+fn restart_for_waiting_event(state: State) -> State {
+  case state.inbox_changed_during_run, turn.running(state.activity) {
+    True, Some(run) -> {
+      use <- bool.guard(!turn.request_restartable(run), state)
+      case queued(state) |> result.map(turn.event_steers) {
+        Ok(True) -> turn.restart_request(run)
+        _ -> Nil
+      }
+      session_state.State(..state, inbox_changed_during_run: False)
+    }
+    _, _ -> state
   }
 }
 

@@ -289,6 +289,7 @@ fn failing_link(
     forget: fn() { Ok(Nil) },
     own: fn(_) { Nil },
     orphan: fn() { Ok(Nil) },
+    read_media: fn(_, _) { Error("no cell media") },
     lose: fn(_) { Nil },
   )
 }

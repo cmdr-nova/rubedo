@@ -57,6 +57,7 @@ fn failing_stop_rig() -> StopRig {
       forget:,
       own:,
       orphan: fn() { Ok(Nil) },
+      read_media: fn(_, _) { Error("no cell media") },
       lose: fn(_) { Nil },
     )
   let ready = process.new_subject()
@@ -188,6 +189,7 @@ pub fn unconfirmed_cleanup_retains_job_groups_test() -> Nil {
       forget: fn() { Ok(Nil) },
       own: fn(_) { panic as "ownership was replaced" },
       orphan: fn() { Ok(Nil) },
+      read_media: fn(_, _) { Error("no cell media") },
       lose: fn(_) { Nil },
     )
   let state =

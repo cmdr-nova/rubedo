@@ -939,6 +939,7 @@ Set `uses` only in the constructor. A record update such as
 | `Selection`       | `selection` on `command.Invocation` and `Startup`                                                                                    |
 | `KernelJobs`      | `Daemon.kernel_jobs`                                                                                                                 |
 | `KernelResources` | `host.Context.kernel_resources`, with `Sessions`                                                                                     |
+| `CellMedia`       | `host.Context.stage_media` for the calling session’s cell                                                                            |
 | `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                                                                |
 
 `capability.fields` in

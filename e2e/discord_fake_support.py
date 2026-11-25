@@ -160,6 +160,8 @@ class FakeDiscord:
         self.sent: list[dict[str, Any]] = []
         self.reactions: list[dict[str, Any]] = []
         self.requests: list[tuple[str, str]] = []
+        self.asset_requests: list[tuple[str, dict[str, str]]] = []
+        self._assets: dict[str, tuple[int, dict[str, str], bytes]] = {}
         self.identifies: list[dict[str, Any]] = []
         self.resumes: list[dict[str, Any]] = []
         self.heartbeats = 0
@@ -194,6 +196,20 @@ class FakeDiscord:
     @property
     def api_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/api/v10"
+
+    def add_asset(
+        self,
+        path: str,
+        body: bytes,
+        *,
+        headers: dict[str, str] | None = None,
+        status: int = 200,
+    ) -> str:
+        headers = (
+            {"Content-Length": str(len(body))} if headers is None else dict(headers)
+        )
+        self._call(lambda: self._assets.__setitem__(path, (status, headers, body)))
+        return f"http://127.0.0.1:{self.port}{path}"
 
     @property
     def gateway_url(self) -> str:
@@ -306,6 +322,7 @@ class FakeDiscord:
         mentions: list[Any] | None = None,
         reply_to: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        sticker_items: list[dict[str, Any]] | None = None,
         nick: str | None = None,
         type: int | None = None,
     ) -> str:
@@ -332,7 +349,10 @@ class FakeDiscord:
                 reply_to,
                 attachments,
                 nick,
-                {} if type is None else {"type": type},
+                {
+                    **({} if type is None else {"type": type}),
+                    "sticker_items": sticker_items or [],
+                },
             )
 
         return self._call(create)
@@ -377,6 +397,18 @@ class FakeDiscord:
             event["member"] = {"nick": nick}
         self._dispatch("MESSAGE_CREATE", event)
         return message["id"]
+
+    def typing(self, channel_id: str, user_id: str) -> None:
+        self._call(
+            lambda: self._dispatch(
+                "TYPING_START",
+                {
+                    "channel_id": channel_id,
+                    "user_id": user_id,
+                    "timestamp": int(time.time()),
+                },
+            )
+        )
 
     def react(
         self,
@@ -522,13 +554,22 @@ class FakeDiscord:
             body = b""
             if "content-length" in headers:
                 body = await reader.readexactly(int(headers["content-length"]))
-            status, payload = self._rest(method, target, headers, body)
-            raw = b"" if payload is None else json.dumps(payload).encode()
-            writer.write(
-                f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n"
-                f"Content-Length: {len(raw)}\r\nConnection: close\r\n\r\n".encode()
-                + raw
-            )
+            path = urllib.parse.urlsplit(target).path
+            if method == "GET" and path in self._assets:
+                self.asset_requests.append((target, headers))
+                status, response_headers, raw = self._assets[path]
+            else:
+                status, payload = self._rest(method, target, headers, body)
+                raw = b"" if payload is None else json.dumps(payload).encode()
+                response_headers = {
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(raw)),
+                }
+            response_head = f"HTTP/1.1 {status} X\r\nConnection: close\r\n"
+            for key, value in response_headers.items():
+                response_head += f"{key}: {value}\r\n"
+            writer.write((response_head + "\r\n").encode())
+            writer.write(raw)
             await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
@@ -713,6 +754,11 @@ class FakeDiscord:
             return 200, message
         if parts[2:] == ["messages"] and method == "GET":
             return 200, self._history(channel_id, query)
+        if len(parts) == 4 and parts[2] == "messages" and method == "GET":
+            try:
+                return 200, self._find(channel_id, parts[3])
+            except StopIteration:
+                return 404, {"message": "Unknown Message", "code": 10008}
         if len(parts) == 7 and parts[2] == "messages" and parts[4] == "reactions":
             self.reactions.append(
                 {"channel_id": channel_id, "message_id": parts[3], "emoji": parts[5]}

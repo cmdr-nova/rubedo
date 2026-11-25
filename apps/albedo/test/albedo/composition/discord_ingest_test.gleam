@@ -255,9 +255,17 @@ fn apply(
           mentions,
           None,
           [],
+          [],
         )
       let assert Ok(_) =
-        ingest.ingest(scope, inbox.extension_inbox(), bot, Some(self), message)
+        ingest.ingest(
+          scope,
+          inbox.extension_inbox(),
+          bot,
+          Some(self),
+          message,
+          1500,
+        )
       let delivery = case dm, who {
         _, Itself -> None
         True, _ ->

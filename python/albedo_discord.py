@@ -9,6 +9,7 @@ ALBEDO_DISCORD_TOKEN and the REST base in ALBEDO_DISCORD_API. Logs go to stderr.
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Awaitable, Callable
 import json
 import mimetypes
@@ -24,8 +25,12 @@ from albedo_plugins import proxy as albedo_proxy
 from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"
-# Guilds, messages, reactions, DMs, DM reactions, and message content.
-INTENTS = (1 << 0) | (1 << 9) | (1 << 10) | (1 << 12) | (1 << 13) | (1 << 15)
+DISCORD_CDN = "https://cdn.discordapp.com"
+DISCORD_MEDIA_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
+MAX_MEDIA_BYTES = 20 * 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# discord has separate typing, message, and reaction intents for guilds and dms.
+INTENTS = sum(1 << bit for bit in (0, 9, 10, 11, 12, 13, 14, 15))
 MAX_CONTENT = 2000
 THREAD_TYPES = (10, 11, 12)
 LISTED_TYPES = (0, 2, 4, 5, 15)
@@ -35,6 +40,7 @@ LISTED_TYPES = (0, 2, 4, 5, 15)
 CONVERSATIONAL_MESSAGE_TYPES = (0, 19, 20, 23)
 CATCH_UP_LIMIT = 50
 CATCH_UP_MAX_PAGES = 20
+TYPING_CANDIDATES = 256
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 AUTH_FAILED = "authentication failed: Discord rejected the bot token"
 FATAL_CLOSES = {
@@ -143,6 +149,102 @@ def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> 
     return b"".join(chunks)
 
 
+def media_id(value: object) -> str:
+    if type(value) is int:
+        value = str(value)
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 20
+        or not value.isascii()
+        or not value.isdecimal()
+    ):
+        raise ValueError("not a usable discord media id")
+    return value
+
+
+def static_png(data: bytes) -> bytes:
+    """An APNG's default PNG image, which may be separate from the animation."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise ValueError("couldn't read the discord sticker as a complete png")
+    image = bytearray(PNG_SIGNATURE)
+    offset = len(PNG_SIGNATURE)
+    while offset + 12 <= len(data):
+        length = int.from_bytes(data[offset : offset + 4], "big")
+        end = offset + 12 + length
+        if end > len(data):
+            break
+        kind = data[offset + 4 : offset + 8]
+        if kind not in (b"acTL", b"fcTL", b"fdAT"):
+            image.extend(memoryview(data)[offset:end])
+        if kind == b"IEND":
+            return bytes(image)
+        offset = end
+    raise ValueError("couldn't read the discord sticker as a complete png")
+
+
+def media_url(url: str, api: str) -> urllib.parse.SplitResult:
+    if any(ord(char) <= 32 or char == "\\" for char in url):
+        raise ValueError("that download points outside discord's media hosts")
+    target = urllib.parse.urlsplit(url)
+    if target.username is None and target.password is None and not target.fragment:
+        if (
+            target.scheme == "https"
+            and target.hostname in DISCORD_MEDIA_HOSTS
+            and target.port in (None, 443)
+        ):
+            return target
+        # only the fake rest server may serve attachments over loopback http.
+        origin = urllib.parse.urlsplit(api)
+        if (
+            target.scheme == origin.scheme == "http"
+            and origin.hostname == "127.0.0.1"
+            and target.netloc == origin.netloc
+            and target.path.startswith("/attachments/")
+        ):
+            return target
+    raise ValueError("that download points outside discord's media hosts")
+
+
+def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> bytes:
+    for _ in range(6):
+        target = media_url(url, api)
+        transport = (
+            albedo_proxy.HTTPSConnection
+            if target.scheme == "https"
+            else albedo_proxy.HTTPConnection
+        )
+        path = urllib.parse.urlunsplit(("", "", target.path or "/", target.query, ""))
+        connection = transport(target.hostname, target.port, timeout=10, route=proxy)
+        try:
+            connection.request("GET", path)
+            with connection.getresponse() as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location")
+                    if not location:
+                        raise ValueError(
+                            "discord redirected the download without a destination"
+                        )
+                    url = urllib.parse.urljoin(url, location)
+                    continue
+                if response.status != 200:
+                    raise RestError(response.status, "discord didn't serve the media")
+                header = response.getheader("Content-Length")
+                length = int(header) if header is not None else None
+                if length is not None and length > MAX_MEDIA_BYTES:
+                    raise ValueError("that discord file is bigger than 20 MiB")
+                data = response.read(MAX_MEDIA_BYTES + 1)
+                if len(data) > MAX_MEDIA_BYTES:
+                    raise ValueError("that discord file is bigger than 20 MiB")
+                if length is not None and len(data) != length:
+                    raise ValueError(
+                        "the discord download ended before the whole file arrived"
+                    )
+                return data
+        finally:
+            connection.close()
+    raise ValueError("discord redirected the download too many times")
+
+
 class Rest:
     def __init__(self, base: str, token: str, proxy: albedo_proxy.Route | None) -> None:
         self.proxy = proxy
@@ -164,7 +266,7 @@ class Rest:
             content_type = "application/json"
             data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.base + path, data=data, method=method)
-        request.add_header("Authorization", f"Bot {self.token}")
+        request.add_unredirected_header("Authorization", f"Bot {self.token}")
         request.add_header("User-Agent", "DiscordBot (albedo, 1)")
         if data is not None:
             request.add_header("Content-Type", content_type)
@@ -279,6 +381,7 @@ class Bot:
         self.fatal = False
         self.dm_channels: set[str] = set()
         self.people: dict[str, dict[str, Any]] = {}
+        self.typing_candidates: dict[tuple[str, str], None] = {}
 
     # -- status ---------------------------------------------------------
 
@@ -465,11 +568,25 @@ class Bot:
                 cache.put_channel(str(data["guild_id"]), thread)
         elif name == "MESSAGE_CREATE":
             if is_conversational(data):
+                message = self.normalize(data)
+                user_id = message["author"]["id"]
+                if not self.user or user_id != str(self.user["id"]):
+                    key = (message["channel_id"], user_id)
+                    self.typing_candidates.pop(key, None)
+                    self.typing_candidates[key] = None
+                    if len(self.typing_candidates) > TYPING_CANDIDATES:
+                        del self.typing_candidates[next(iter(self.typing_candidates))]
+                emit({"type": "message", "backfill": False, "message": message})
+        elif name == "TYPING_START":
+            channel_id, user_id = str(data["channel_id"]), str(data["user_id"])
+            key = (channel_id, user_id)
+            if key in self.typing_candidates:
+                del self.typing_candidates[key]
                 emit(
                     {
-                        "type": "message",
-                        "backfill": False,
-                        "message": self.normalize(data),
+                        "type": "typing",
+                        "channel_id": channel_id,
+                        "user_id": user_id,
                     }
                 )
         elif name == "MESSAGE_REACTION_ADD":
@@ -570,12 +687,21 @@ class Bot:
             "reply_to": str(reply_to) if reply_to else None,
             "attachments": [
                 {
+                    "id": str(a["id"]) if a.get("id") is not None else None,
                     "filename": a.get("filename"),
                     "url": a.get("url"),
                     "content_type": a.get("content_type"),
                     "size": a.get("size"),
                 }
                 for a in raw.get("attachments") or []
+            ],
+            "sticker_items": [
+                {
+                    "id": str(item["id"]),
+                    "name": item.get("name") or "",
+                    "format_type": item.get("format_type") or 0,
+                }
+                for item in raw.get("sticker_items") or []
             ],
         }
 
@@ -677,6 +803,58 @@ class Bot:
             str(req["channel_id"]), {"limit": limit, "before": req.get("before")}
         )
 
+    async def op_media(self, req: dict[str, Any]) -> dict[str, str]:
+        kind = req.get("kind")
+        asset_id = media_id(req.get("asset_id"))
+        apng = False
+        if kind == "emote":
+            animated = req.get("animated", False)
+            if not isinstance(animated, bool):
+                raise ValueError(
+                    "the discord emote animation flag must be true or false"
+                )
+            url = f"{DISCORD_CDN}/emojis/{asset_id}.webp"
+            if animated:
+                url += "?animated=false"
+        elif kind in ("attachment", "sticker"):
+            channel_id = media_id(req.get("channel_id"))
+            message_id = media_id(req.get("message_id"))
+            message = await self.rest.call(
+                "GET", f"/channels/{channel_id}/messages/{message_id}"
+            )
+            field = "attachments" if kind == "attachment" else "sticker_items"
+            asset = next(
+                (a for a in message.get(field) or [] if str(a.get("id")) == asset_id),
+                None,
+            )
+            if asset is None:
+                raise ValueError(f"that {kind} is no longer on the discord message")
+            if kind == "attachment":
+                size = asset.get("size")
+                if isinstance(size, int) and size > MAX_MEDIA_BYTES:
+                    raise ValueError("that discord file is bigger than 20 MiB")
+                url = asset.get("url")
+                if not isinstance(url, str):
+                    raise ValueError(
+                        "discord did not send a download url for that attachment"
+                    )
+            else:
+                format_type = asset.get("format_type")
+                if format_type not in (1, 2):
+                    raise ValueError("albedo can only preview png and apng stickers")
+                apng = format_type == 2
+                url = f"{DISCORD_CDN}/stickers/{asset_id}.png"
+        else:
+            raise ValueError(
+                "can only show discord attachments, stickers, and custom emotes"
+            )
+        data = await asyncio.to_thread(
+            download_media, url, self.rest.base, self.rest.proxy
+        )
+        if apng:
+            data = static_png(data)
+        return {"data": base64.b64encode(data).decode("ascii")}
+
     async def op_react(self, req: dict[str, Any]) -> None:
         emoji = urllib.parse.quote(req["emoji"], safe="")
         await self.rest.call(
@@ -711,6 +889,7 @@ class Bot:
             "send": self.op_send,
             "dm": self.op_dm,
             "history": self.op_history,
+            "media": self.op_media,
             "react": self.op_react,
             "guilds": self.op_guilds,
             "user": self.op_user,

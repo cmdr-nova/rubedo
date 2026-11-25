@@ -62,12 +62,24 @@ pub fn begin_named(
   )
 }
 
+/// Generated from src/albedo/kernel/journal/sql/clear_media.sql
+pub fn clear_media(
+  db db: sqlight.Connection,
+  cell cell: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM cell_host_media WHERE cell = @cell",
+    on: db,
+    with: [sqlight.text(cell)],
+  )
+}
+
 /// Generated from src/albedo/kernel/journal/sql/create_journal_tables.sql
 pub fn create_journal_tables(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo/kernel/journal/sql/create_journal_tables.sql",
-      "CREATE TABLE IF NOT EXISTS cells (\n      id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,\n      status TEXT NOT NULL CHECK(status IN ('saved','finished')),\n      started INTEGER NOT NULL DEFAULT 0 CHECK(started IN (0,1)),\n      parent TEXT REFERENCES cells(id),\n      payload BLOB,\n      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n      CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))\n    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE INDEX IF NOT EXISTS cells_parent ON cells(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);",
+      "CREATE TABLE IF NOT EXISTS cells (\n      id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,\n      status TEXT NOT NULL CHECK(status IN ('saved','finished')),\n      started INTEGER NOT NULL DEFAULT 0 CHECK(started IN (0,1)),\n      parent TEXT REFERENCES cells(id),\n      payload BLOB,\n      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n      CHECK((status='saved' AND payload IS NULL) OR (status='finished' AND payload IS NOT NULL))\n    ); CREATE INDEX IF NOT EXISTS cells_session ON cells(session); CREATE INDEX IF NOT EXISTS cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0; CREATE INDEX IF NOT EXISTS cells_parent ON cells(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);\n\nCREATE TABLE IF NOT EXISTS cell_host_media (\n  receipt TEXT PRIMARY KEY NOT NULL,\n  session TEXT NOT NULL,\n  cell TEXT NOT NULL REFERENCES cells(id) ON DELETE CASCADE,\n  payload BLOB NOT NULL,\n  expires_at INTEGER NOT NULL\n) WITHOUT ROWID;\nCREATE INDEX IF NOT EXISTS cell_host_media_cell ON cell_host_media(cell);\nCREATE INDEX IF NOT EXISTS cell_host_media_session ON cell_host_media(session);\nCREATE INDEX IF NOT EXISTS cell_host_media_expiry ON cell_host_media(expires_at);",
     ),
     on: db,
   )
@@ -83,6 +95,18 @@ pub fn exists(
     on: db,
     with: [sqlight.text(id)],
     expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/expire_media.sql
+pub fn expire_media(
+  db db: sqlight.Connection,
+  now now: Int,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM cell_host_media WHERE expires_at <= @now",
+    on: db,
+    with: [sqlight.int(now)],
   )
 }
 
@@ -159,6 +183,27 @@ pub fn prepare(
       sqlight.text(source),
       sqlight.nullable(sqlight.text, parent),
     ],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/read_media.sql
+pub fn read_media(
+  db db: sqlight.Connection,
+  receipt receipt: String,
+  session session: String,
+  cell cell: String,
+  now now: Int,
+) -> Result(List(BitArray), String) {
+  albedo_sqlite.rows(
+    "SELECT payload FROM cell_host_media WHERE receipt = @receipt AND session = @session AND cell = @cell AND expires_at > @now",
+    on: db,
+    with: [
+      sqlight.text(receipt),
+      sqlight.text(session),
+      sqlight.text(cell),
+      sqlight.int(now),
+    ],
+    expecting: decode.field(0, decode.bit_array, decode.success),
   )
 }
 
@@ -248,6 +293,33 @@ pub fn settle(
       sqlight.text(session),
       sqlight.text(source),
     ],
+  )
+}
+
+/// Generated from src/albedo/kernel/journal/sql/stage_media.sql
+pub fn stage_media(
+  db db: sqlight.Connection,
+  receipt receipt: String,
+  session session: String,
+  cell cell: String,
+  payload payload: BitArray,
+  expires_at expires_at: Int,
+  cell_limit cell_limit: Int,
+  bytes_limit bytes_limit: Int,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO cell_host_media(receipt, session, cell, payload, expires_at) SELECT @receipt, @session, @cell, @payload, @expires_at FROM cells WHERE id = @cell AND session = @session AND started = 1 AND status = 'saved' AND (SELECT count(*) FROM cell_host_media WHERE cell = @cell) < @cell_limit AND (SELECT coalesce(sum(length(payload)), 0) FROM cell_host_media WHERE session = @session) + length(@payload) <= @bytes_limit RETURNING receipt AS receipt",
+    on: db,
+    with: [
+      sqlight.text(receipt),
+      sqlight.text(session),
+      sqlight.text(cell),
+      sqlight.blob(payload),
+      sqlight.int(expires_at),
+      sqlight.int(cell_limit),
+      sqlight.int(bytes_limit),
+    ],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 

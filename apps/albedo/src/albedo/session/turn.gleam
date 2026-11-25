@@ -13,6 +13,7 @@ import albedo/refusal.{type Refusal}
 import albedo/storage/operations
 import albedo_model as types
 import albedo_sdk/compaction
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -20,6 +21,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 
 /// Who submitted a turn. Every submission is a row in the session's inbox
@@ -206,9 +208,7 @@ pub fn new_run(
   Run(id, pid, monitor, False, stop, work, None, [], False, None)
 }
 
-/// A flag the session raises once and a worker reads without asking. A call
-/// to a stalled session actor gets no answer at all, so a worker that must
-/// not start a tool after a cancel cannot learn of it from a reply.
+/// the worker can check for stop even if the session actor stalls.
 pub type Latch
 
 @external(erlang, "atomics", "new")
@@ -220,9 +220,11 @@ fn put(latch: Latch, index: Int, value: Int) -> Dynamic
 @external(erlang, "atomics", "get")
 fn get(latch: Latch, index: Int) -> Int
 
-/// Slot 1 says stop, slot 2 says the turn may end without user-facing output.
+@external(erlang, "atomics", "compare_exchange")
+fn compare_exchange(latch: Latch, index: Int, from: Int, to: Int) -> Dynamic
+
 pub fn latch() -> Latch {
-  new_atomics(2, [])
+  new_atomics(3, [])
 }
 
 fn raise(latch: Latch) -> Nil {
@@ -238,6 +240,128 @@ pub fn cancel_call(worker: process.Pid, stop: Latch) -> Nil {
 
 pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
+}
+
+const request_gate = 3
+
+const max_restarts = 3
+
+// one compare-and-swap changes both the request phase and the restart count.
+const active_request = 4
+
+const restarting_request = 7
+
+const sealed_request = 10
+
+pub opaque type Request {
+  Request(latch: Latch, restarts: Int)
+}
+
+fn restarts(state: Int) -> Int {
+  case state {
+    state if state >= sealed_request -> state - sealed_request
+    state if state >= restarting_request -> state - restarting_request
+    state if state >= active_request -> state - active_request
+    _ -> state
+  }
+}
+
+fn active_request_state(state: Int) -> Bool {
+  state >= active_request && state < restarting_request
+}
+
+fn restarting_request_state(state: Int) -> Bool {
+  state >= restarting_request && state < sealed_request
+}
+
+fn advance_request(latch: Latch, from: Int, to: Int) -> Bool {
+  compare_exchange(latch, request_gate, from, to)
+  == atom.to_dynamic(atom.create("ok"))
+}
+
+/// provider start must see inbox changes that arrived during preparation.
+pub fn begin_request(latch: Latch) -> Request {
+  let state = get(latch, request_gate)
+  case state < max_restarts && !raised(latch) {
+    True -> {
+      let _ = advance_request(latch, state, active_request + state)
+      Nil
+    }
+    False -> Nil
+  }
+  Request(latch, restarts(state))
+}
+
+pub fn request_restartable(run: Run) -> Bool {
+  case run.work {
+    Turn(..) ->
+      run.opened
+      && !run.cancelled
+      && !raised(run.stop)
+      && active_request_state(get(run.stop, request_gate))
+    _ -> False
+  }
+}
+
+pub fn restart_request(run: Run) -> Nil {
+  use <- bool.guard(!request_restartable(run), Nil)
+  let state = get(run.stop, request_gate)
+  case
+    active_request_state(state)
+    && advance_request(
+      run.stop,
+      state,
+      restarting_request + state - active_request,
+    )
+  {
+    True -> send(run.pid, #(atom.create("albedo_run_restart_request")))
+    False -> Nil
+  }
+}
+
+pub fn restart_pending(latch: Latch) -> Bool {
+  restarting_request_state(get(latch, request_gate))
+}
+
+/// a stopped helper can still have output in flight when its replacement starts.
+pub fn claim_request(request: Request, visible: fn() -> Bool) -> Bool {
+  let Request(latch, generation) = request
+  let state = get(latch, request_gate)
+  use <- bool.guard(
+    restarts(state) != generation || restarting_request_state(state),
+    False,
+  )
+  case active_request_state(state) {
+    True -> {
+      let next = case visible() {
+        True -> sealed_request + generation
+        False -> generation
+      }
+      advance_request(latch, state, next) && !raised(latch)
+    }
+    False -> !raised(latch)
+  }
+}
+
+pub fn take_request_restart(latch: Latch) -> Bool {
+  use <- bool.guard(raised(latch), False)
+  let state = get(latch, request_gate)
+  case restarting_request_state(state) {
+    True -> advance_request(latch, state, state - restarting_request + 1)
+    False -> False
+  }
+}
+
+pub fn select_restart(
+  selector: process.Selector(payload),
+  restarted: payload,
+) -> process.Selector(payload) {
+  process.select_record(
+    selector,
+    tag: atom.create("albedo_run_restart_request"),
+    fields: 0,
+    mapping: fn(_) { restarted },
+  )
 }
 
 /// End the running turn without user-facing output once this step's tool
@@ -387,6 +511,8 @@ pub type Queued {
     kind: mail_value.Kind,
     delivery: mail_value.Delivery,
     bytes: Int,
+    created_at: Int,
+    event_until: Option(Int),
   )
 }
 
@@ -430,7 +556,7 @@ pub fn starts_turn_while_halted(queued: List(Queued)) -> Bool {
 /// short of any row that starts a turn takes the first such row too. Rows that
 /// only ride along go ahead of the rows that start the turn, so what started
 /// it is the last thing the model reads; each group keeps its queue order.
-pub fn opening(queued: List(Queued)) -> List(String) {
+pub fn opening(queued: List(Queued)) -> List(Queued) {
   let taken = case queued {
     [Queued(delivery: mail_value.Alone, ..) as first, ..] -> [first]
     _ ->
@@ -445,12 +571,35 @@ pub fn opening(queued: List(Queued)) -> List(String) {
   }
   let #(starting, along) =
     list.partition(rows, fn(row) { starts(row.delivery) })
-  list.map(list.append(along, starting), fn(row) { row.id })
+  list.append(along, starting)
+}
+
+/// cap from the oldest event or a busy channel can keep pushing the turn back.
+pub fn opening_delay(rows: List(Queued), now: Int, cap: Int) -> Int {
+  let starters = list.filter(rows, fn(row) { starts(row.delivery) })
+  let #(earliest, latest) = case
+    list.try_fold(starters, #(now, now), fn(acc, row) {
+      use until <- result.map(option.to_result(row.event_until, Nil))
+      #(int.min(acc.0, row.created_at), int.max(acc.1, until))
+    })
+  {
+    Ok(window) -> window
+    Error(Nil) -> #(now, now)
+  }
+  int.clamp(int.min(earliest + cap, latest) - now, 0, cap)
 }
 
 /// The rows that join the running turn at its next step, in queue order:
 /// none for a turn read alone, which nothing joins.
 pub fn steering(queued: List(Queued), exclusive: Bool) -> List(String) {
+  list.map(steering_rows(queued, exclusive), fn(row) { row.id })
+}
+
+pub fn event_steers(queued: List(Queued)) -> Bool {
+  list.any(steering_rows(queued, False), fn(row) { row.event_until != None })
+}
+
+fn steering_rows(queued: List(Queued), exclusive: Bool) -> List(Queued) {
   case exclusive {
     True -> []
     False ->
@@ -461,7 +610,6 @@ pub fn steering(queued: List(Queued), exclusive: Bool) -> List(String) {
         }
       })
       |> bounded_batch
-      |> list.map(fn(row) { row.id })
   }
 }
 

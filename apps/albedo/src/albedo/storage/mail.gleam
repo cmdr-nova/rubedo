@@ -36,6 +36,7 @@ import albedo_sdk/store
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -776,7 +777,7 @@ pub fn index(
   recipient: String,
   except: List(String),
   letters: Bool,
-) -> Result(List(#(String, Kind, Delivery, Int)), String) {
+) -> Result(List(#(String, Kind, Delivery, Int, Int, Option(Int))), String) {
   store.reading(db, fn(connection) {
     mail_sql.queue_index(
       db: connection,
@@ -796,7 +797,7 @@ pub fn index(
           row.detail,
           row.sender_name,
         ))
-        #(row.id, kind, delivery, row.bytes)
+        #(row.id, kind, delivery, row.bytes, row.created_at, row.event_until)
       }),
     )
   })
@@ -1374,6 +1375,41 @@ fn get_dispatcher(
   key: DispatcherKey,
   default: Result(fn() -> Nil, Nil),
 ) -> Result(fn() -> Nil, Nil)
+
+pub fn defer_events_in(
+  connection: sqlight.Connection,
+  recipient: String,
+  group: String,
+  hold: input.EventHold,
+) -> Result(Nil, String) {
+  let now = albedo_clock.system_ms()
+  let cap = albedo_clock.delay_ms(input.event_hold_max_ms)
+  let #(delay, typing) = case hold {
+    input.Debounce(ms) -> #(
+      albedo_clock.delay_ms(int.clamp(ms, 0, input.event_hold_max_ms)),
+      False,
+    )
+    input.Typing -> #(cap, True)
+  }
+  use changed <- result.map(
+    mail_sql.defer_events(
+      db: connection,
+      now:,
+      until: now + delay,
+      cap:,
+      recipient:,
+      group:,
+      typing: case typing {
+        True -> "yes"
+        False -> "no"
+      },
+    ),
+  )
+  case typing && changed != [] {
+    True -> store.after_commit(connection, fn() { mailbox_tell(recipient) })
+    False -> Nil
+  }
+}
 
 /// Marks a waiting message held until `until_ms` (Unix ms) while a user edits it.
 pub fn hold(

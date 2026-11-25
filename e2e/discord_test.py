@@ -3,14 +3,17 @@ whitelisted DM steers it, a refused one becomes a request the human allows,
 and channel messages follow each channel's delivery, against a fake Discord
 the real bot process connects to."""
 
+import base64
 from contextlib import closing, contextmanager
 import json
 import re
 import sqlite3
+import threading
 import time
 import unittest
 import urllib.error
 
+from _imagegen_support import png
 from discord_fake_support import FakeDiscord
 from harness import Albedo, Provider, exclusive, python, text, wait_until
 from network_support import TunnelProxy, patch_network
@@ -143,6 +146,8 @@ class DiscordTests(unittest.TestCase):
                 "rows = await discord.history('#tool', limit=10)\n"
                 "print('HISTORY', ' ; '.join(\n"
                 "    f'{r.number}|{r.author}|{r.content}|{r.reply_to}' for r in rows))\n"
+                "sticker = rows[0].sticker_items[0]\n"
+                "print('STICKER', sticker['id'], sticker['name'], sticker['format_type'])\n"
                 "print('SENT', reply.messages, reply.channel)\n"
                 "for call in (\n"
                 "    lambda: discord.react('tool', 99, '👍'),\n"
@@ -238,7 +243,63 @@ class DiscordTests(unittest.TestCase):
 
     # -- scenarios ------------------------------------------------------
 
-    def test_rest_and_gateway_follow_the_discord_route_and_fail_closed(self):
+    def test_a_typing_hint_holds_the_burst_but_never_starts_a_turn(self):
+        bot = self.create_bot()["id"]
+        channel = self.fake.dm_channel(OWNER)
+        self.fake.typing(channel, OWNER)
+        first = self.post(channel, "burst line one")
+        self.post(channel, "burst line two")
+        self.fake.typing(channel, OWNER)
+
+        def typing_landed():
+            with self.database() as database:
+                row = database.execute(
+                    "SELECT held_until - created_at FROM mail WHERE id = ?",
+                    (f"discord-{bot}-{first}",),
+                ).fetchone()
+            return row is not None and row[0] == 7000
+
+        wait_until(
+            typing_landed, 10, "typing did not extend the original hold to its cap"
+        )
+        self.assertIsNone(self.first_seen("burst line one"))
+        self.wait_seen("burst line two", seconds=10)
+        self.app.idle(self.session)
+        self.assertEqual(self.first_seen("burst line one"), 0)
+        self.assertEqual(self.first_seen("burst line two"), 0)
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_a_message_cancels_a_silent_provider_request_before_output(self):
+        channel = self.fake.dm_channel(OWNER)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        first = "request waiting without output"
+        second = "replacement message"
+
+        def script(request):
+            latest = visible(request["input"][-1])
+            if second in latest:
+                return text("kept replacement reply")
+            if not release.wait(20):
+                return text("provider barrier timed out")
+            return text("discarded original reply")
+
+        self.provider.script = script
+        self.create_bot()
+        self.post(channel, first)
+        self.wait_seen(first, seconds=10)
+        self.post(channel, second)
+        self.wait_seen(second, seconds=10)
+        self.app.idle(self.session)
+        release.set()
+
+        self.assertEqual(len(self.requests()), 2)
+        self.assertIn(first, visible(self.requests()[1]))
+        history = visible(self.app.history(self.session))
+        self.assertNotIn("discarded original reply", history)
+        self.assertIn("kept replacement reply", history)
+
+    def test_media_and_discord_traffic_follow_the_route_and_fail_closed(self):
         targets = {"127.0.0.1": ("127.0.0.1", self.fake.port)}
         socks = TunnelProxy(targets=targets)
         self.addCleanup(socks.close)
@@ -248,8 +309,54 @@ class DiscordTests(unittest.TestCase):
         )
         self.create_bot()
         socks.wait_for_requests(2)
-        self.post(self.fake.dm_channel(OWNER), "proxied gateway event")
-        self.wait_seen("proxied gateway event")
+        self.put_channel(TOOL, "tool")
+        image = png(7, 5)
+        url = self.fake.add_asset("/attachments/diagram.png", image)
+        called = "inspect the attachment"
+
+        def script(request):
+            latest = visible(request["input"][-1])
+            if called in latest:
+                assert self.fake.asset_requests == []
+                ref = re.search(
+                    r"attachment: diagram\.png \((discord-media\.[^)]+)\)", latest
+                )
+                assert ref, latest
+                return python(
+                    "row = (await discord.history('tool', limit=1))[0]\n"
+                    "attachment = row.attachments[0]\n"
+                    f"assert attachment['ref'] == {ref[1]!r}\n"
+                    "assert 'url' not in attachment\n"
+                    "print(await discord.show_media(attachment['ref']))"
+                )
+            return text("routed message received")
+
+        self.provider.script = script
+        self.post(
+            TOOL,
+            called,
+            attachments=[
+                {
+                    "id": "420000000000000001",
+                    "filename": "diagram.png",
+                    "content_type": "image/png",
+                    "url": url,
+                    "size": len(image),
+                }
+            ],
+        )
+        self.wait_seen(called)
+        self.app.idle(self.session, timeout=30)
+        found = "data:image/png;base64," + base64.b64encode(image).decode()
+        self.assertIn(found, visible(self.requests()[-1]["input"]))
+        self.assertNotIn(
+            url, visible(self.requests()[self.first_seen(called)]["input"])
+        )
+        with self.database() as database:
+            self.assertEqual(
+                database.execute("SELECT count(*) FROM cell_host_media").fetchone()[0],
+                0,
+            )
 
         refusing = TunnelProxy()
         self.addCleanup(refusing.close)
@@ -473,7 +580,12 @@ class DiscordTests(unittest.TestCase):
     def test_channels_and_messages_are_named_by_handle_and_number(self):
         self.create_bot()
         self.put_channel(TOOL, "tool")
-        hello = self.post(TOOL, "hello there", nick="Annie")
+        hello = self.post(
+            TOOL,
+            "hello there",
+            nick="Annie",
+            sticker_items=[{"id": "900", "name": "party parrot", "format_type": 4}],
+        )
         self.wait_seen("hello there")
         self.assertRegex(
             visible(self.requests()[self.first_seen("hello there")]),
@@ -494,6 +606,7 @@ class DiscordTests(unittest.TestCase):
         for line in (
             "CHANNELS c1|tool|Lab|tool",
             "HISTORY 1|Annie|hello there|None ; 2|albedo-bot|by name|1",
+            "STICKER 900 party parrot 4",
             "SENT [2] c1",
             "REFUSED no message 99 in that channel",
             "REFUSED no channel is called nowhere",

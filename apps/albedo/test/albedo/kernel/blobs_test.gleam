@@ -75,7 +75,10 @@ pub fn a_clip_missing_its_first_parts_is_an_image_error_test() -> Nil {
     |> blobs.add(part("c1", "d1", 1, 2, <<"WAVE":utf8>>))
     |> blobs.add(part("c1", "d2", 0, 2, <<"RIFF":utf8>>))
   assert blobs.size(held) == 4
-  let #(resolved, _) = blobs.resolve(held, done("c1", [clip("d1"), clip("d2")]))
+  let #(resolved, _) =
+    blobs.resolve(held, done("c1", [clip("d1"), clip("d2")]), fn(_, _) {
+      Error("no host media")
+    })
   let assert Ok(outcome) = decode.run(resolved.body, python.outcome_decoder())
   assert outcome.images == []
   let assert [first, second] = outcome.image_errors
@@ -99,7 +102,9 @@ pub fn held_parts_stay_within_the_outbox_bound_test() -> Nil {
   assert blobs.size(held) <= 67_108_864
   let held = blobs.add(held, part("c1", "d16", 1, 2, chunk))
   let #(resolved, _) =
-    blobs.resolve(held, done("c1", [clip("d16"), clip("d0")]))
+    blobs.resolve(held, done("c1", [clip("d16"), clip("d0")]), fn(_, _) {
+      Error("no host media")
+    })
   let assert Ok(outcome) = decode.run(resolved.body, python.outcome_decoder())
   let assert [newest, oldest] = outcome.image_errors
   assert !string.contains(newest, "did not reach")
@@ -137,6 +142,7 @@ pub fn a_video_keeps_the_fps_it_was_shown_at_test() -> Nil {
         inline(wav, json.float(1.0)),
         inline(webm, json.string("fast")),
       ]),
+      fn(_, _) { Error("no host media") },
     )
   let assert Ok(outcome) = decode.run(resolved.body, python.outcome_decoder())
   let assert [first, second] = outcome.images
@@ -216,7 +222,9 @@ pub fn a_clip_is_placed_whole_or_as_an_error_never_in_part_test() -> Nil {
       )
     })
   let #(resolved, held) =
-    blobs.resolve(held, done("c1", [clip("d0"), clip("d1")]))
+    blobs.resolve(held, done("c1", [clip("d0"), clip("d1")]), fn(_, _) {
+      Error("no host media")
+    })
   assert blobs.size(held) == 0
   // Each place holds the clip's base64, or an error that says so.
   let placed =

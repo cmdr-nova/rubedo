@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import os
 from pathlib import Path
 from typing import cast
-from albedo_api import Host, PythonApi, Record
+from albedo_api import Host, HostMedia, PythonApi, Record, Text
 
 host: Host
+active_media_cell: Callable[[], str] | None = None
+attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
 
 MAX_FILES = 10
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -89,12 +91,30 @@ class Discord:
         self, channel: str, limit: int = 20, before: str | int | None = None
     ) -> builtins.list[Record]:
         """Recent messages, oldest first: Record(number, author, username, bot,
-        content, timestamp, reply_to, attachments). `before` is a number."""
+        content, timestamp, reply_to, attachments, sticker_items, emotes).
+        Use their media refs with `show_media`. `before` is a message number."""
         items = await host(
             "discord.history",
             {"channel": channel, "limit": limit, "before": written(before)},
         )
         return [Record(item) for item in cast(builtins.list[dict], items)]
+
+    async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
+        """Attach one Discord media ref to the running cell's result, without
+        downloading it into Python. Use a ref from a Discord event or history,
+        not a URL. fps is for videos and only on models that take it.
+
+        A saved nested cell keeps the attachment on its own result, not its
+        caller's. If this cell is full, show the ref again in another cell.
+        """
+        if active_media_cell is None or attach_host_media is None:
+            raise RuntimeError("this kernel does not support discord media previews")
+        cell_id = active_media_cell()
+        media = cast(
+            HostMedia,
+            await host("discord.show_media", {"cell_id": cell_id, "ref": ref}),
+        )
+        return Text(attach_host_media(cell_id, media, fps))
 
     async def react(self, channel: str, message: str | int, emoji: str) -> None:
         """React to a message number with a unicode emoji, or name:id for a custom one."""
@@ -114,6 +134,8 @@ class Discord:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
+    global host, active_media_cell, attach_host_media
     host = api.host
+    active_media_cell = api.active_media_cell
+    attach_host_media = api.attach_host_media
     return {"discord": Discord(), "DiscordError": api.HostError}

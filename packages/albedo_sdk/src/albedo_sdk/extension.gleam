@@ -1287,6 +1287,10 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
       )
       fn(_, _, _) { Error(refusal()) }
     },
+    stage_media: {
+      use refusal <- gate(extension, capability.CellMedia, context.stage_media)
+      fn(_, _) { Error(refusal()) }
+    },
     send_mail: {
       use refusal <- gate(extension, capability.Mail, context.send_mail)
       fn(_, _, _) { Error(refusal()) }
@@ -1572,6 +1576,7 @@ fn gated_inbox(extension: Extension, inbox: input.Inbox) -> input.Inbox {
     post: fn(_, _) { Error(input.Failed(refusal())) },
     post_in: fn(_, _) { Error(input.Failed(refusal())) },
     post_image_event_in: fn(_, _) { Error(input.Failed(refusal())) },
+    defer_events_in: fn(_, _, _, _) { Error(refusal()) },
     withdraw: fn(_, _, _) { Error(refusal()) },
     waiting: fn(_, _, _) { Error(refusal()) },
   )

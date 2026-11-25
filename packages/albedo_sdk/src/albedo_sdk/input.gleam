@@ -101,6 +101,15 @@ pub type ImageEvent {
   )
 }
 
+pub const event_hold_max_ms = 7000
+
+pub type EventHold {
+  /// a sent message ends the typing hold for its group.
+  Debounce(milliseconds: Int)
+  /// typing cannot reopen a window that already closed.
+  Typing
+}
+
 /// The daemon's inbox, which the host hands an extension in the context of
 /// each call that may post: `extension.Setup`, `extension.Startup`,
 /// `extension.Daemon`, `extension.Preparation` and `host.Context`. Only the
@@ -121,6 +130,9 @@ pub type Inbox {
     post_in: fn(sqlight.Connection, Input) -> Result(Bool, Refused),
     post_image_event_in: fn(sqlight.Connection, ImageEvent) ->
       Result(Bool, Refused),
+    /// set debounce in the posting transaction. typing only extends a hold, never posts an event.
+    defer_events_in: fn(sqlight.Connection, String, String, EventHold) ->
+      Result(Nil, String),
     /// Takes the input posted under a key (the third argument) out of a
     /// session's (the second) queue while it still waits; Ok(False) when it
     /// was read or dropped already, or never posted.

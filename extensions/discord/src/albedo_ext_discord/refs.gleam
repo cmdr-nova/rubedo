@@ -4,7 +4,6 @@
 //// `react("c3", 413, "👍")` instead of handling 19-digit ids. Both are kept
 //// per bot, so they mean the same after a restart.
 
-import albedo_bytes/scalars
 import albedo_ext_discord/generated/sql/channel_matches_sql
 import albedo_ext_discord/generated/sql/refs_sql
 import albedo_sqlite
@@ -124,9 +123,7 @@ pub fn resolve_channel(
   let text = string.trim(text)
   case snowflake(text), ref_of(text) {
     True, _ -> Ok(Found(text))
-    False, Some(ref) ->
-      channel_matches_sql.channel_by_ref(db: connection, bot: bot, ref: ref)
-      |> result.map(one_of)
+    False, Some(ref) -> resolve_handle(connection, bot, ref)
     False, None -> {
       let selected = case string.split_once(text, "/") {
         Ok(#(guild, name)) ->
@@ -183,16 +180,28 @@ pub fn resolve_message(
   let text = string.trim(text)
   case snowflake(text), int.parse(without_hash(text)) {
     True, _ -> Ok(Some(text))
-    False, Ok(number) ->
-      refs_sql.resolve_message(
-        db: connection,
-        bot: bot,
-        channel: channel,
-        number: number,
-      )
-      |> albedo_sqlite.optional_first
+    False, Ok(number) -> resolve_number(connection, bot, channel, number)
     False, Error(_) -> Ok(None)
   }
+}
+
+pub fn resolve_handle(
+  connection: sqlight.Connection,
+  bot: String,
+  ref: Int,
+) -> Result(Resolved, String) {
+  channel_matches_sql.channel_by_ref(db: connection, bot: bot, ref: ref)
+  |> result.map(one_of)
+}
+
+pub fn resolve_number(
+  connection: sqlight.Connection,
+  bot: String,
+  channel: String,
+  number: Int,
+) -> Result(Option(String), String) {
+  refs_sql.resolve_message(db: connection, bot:, channel:, number:)
+  |> albedo_sqlite.optional_first
 }
 
 fn without_hash(text: String) -> String {
@@ -203,8 +212,8 @@ fn without_hash(text: String) -> String {
 }
 
 /// Discord ids are 17 to 20 digits; anything shorter is a number or a handle.
-fn snowflake(text: String) -> Bool {
-  let length = scalars.length(text)
+pub fn snowflake(text: String) -> Bool {
+  let length = string.byte_size(text)
   length >= 17
   && length <= 20
   && list.all(string.to_graphemes(text), fn(digit) {

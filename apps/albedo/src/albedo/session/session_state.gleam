@@ -151,6 +151,8 @@ pub type State(message) {
     /// A child's failure letter waits briefly for its siblings' before its
     /// turn starts; the session reports itself preparing meanwhile.
     holding_failure: Bool,
+    event_hold: Option(#(Int, process.Timer)),
+    inbox_changed_during_run: Bool,
     /// People's waiting inputs held while they edit them, by input id, with
     /// the monotonic deadline of each hold. The queue stops at the first held
     /// row, so neither it nor what waits behind it is read until the hold ends.
@@ -520,6 +522,7 @@ pub fn current_status(state: State(message)) -> session_activity.Status {
     state.booting != None
       || state.workspace_reset != None
       || state.holding_failure
+      || state.event_hold != None
       || state.start_pending,
     blocking,
   )

@@ -1,16 +1,18 @@
 //// The session's `discord` binding: it acts only through its own bot, DMs
 //// only the owner and allowed people, and reads or writes only channels the
 //// bot sees. Channels and messages are named as `refs` numbers them (a
-//// snowflake is still accepted); no answer carries a snowflake.
+//// snowflake is still accepted).
 
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
+import albedo_ext_discord/media_refs
 import albedo_ext_discord/refs
 import albedo_ext_discord/service
 import albedo_json
 import albedo_sdk/rpc
 import albedo_sdk/storage
+import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -167,7 +169,7 @@ fn dispatch(
       })
       use channel <- result.try(visible_channel(db, bot, channel))
       use before <- result.try(optional_message(db, bot, channel, before))
-      history(gateway, db, bot, [
+      history(gateway, db, bot, channel, [
         #("op", json.string("history")),
         #("channel_id", json.string(channel)),
         #("limit", json.int(limit)),
@@ -261,6 +263,15 @@ fn visible_channel(
           <> "; write its handle, such as c1",
       ))
   })
+  check_visible(db, bot, channel, written)
+}
+
+fn check_visible(
+  db: storage.Storage,
+  bot: ledger.Bot,
+  channel: String,
+  written: String,
+) -> Result(String, Error) {
   use visible <- result.try(stored(ledger.visible(db, bot.id, channel)))
   case visible {
     True -> Ok(channel)
@@ -358,11 +369,129 @@ fn ask(
 /// What a process reply is when it is not what the daemon asked for.
 const unexpected = "the bot process answered unexpectedly"
 
+pub fn media(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  session: String,
+  ref: String,
+) -> Result(BitArray, #(String, String)) {
+  fetch_media(gateway, db, session, ref) |> result.map_error(describe)
+}
+
+const max_media_bytes = 20_971_520
+
+fn fetch_media(
+  gateway: manager.Manager,
+  db: storage.Storage,
+  session: String,
+  ref: String,
+) -> Result(BitArray, Error) {
+  use bot <- result.try(stored(ledger.for_session(db, session)))
+  use target <- result.try(
+    media_refs.parse(ref, bot.id)
+    |> result.replace_error(Refused(
+      "invalid",
+      "use a media ref from a discord event or discord.history()",
+    )),
+  )
+  use fields <- result.try(media_fields(db, bot, target))
+  use answer <- result.try(
+    ask(gateway, bot, [#("op", json.string("media")), ..fields]),
+  )
+  use data <- result.try(
+    decode.run(answer, text("data", decode.success))
+    |> result.replace_error(Refused("discord", unexpected)),
+  )
+  use _ <- result.try(media_size(
+    string.byte_size(data),
+    4 * { { max_media_bytes + 2 } / 3 },
+  ))
+  use bytes <- result.try(
+    bit_array.base64_decode(data)
+    |> result.replace_error(Refused("discord", unexpected)),
+  )
+  use _ <- result.try(media_size(bit_array.byte_size(bytes), max_media_bytes))
+  Ok(bytes)
+}
+
+fn media_size(size: Int, max: Int) -> Result(Nil, Error) {
+  case size <= max {
+    True -> Ok(Nil)
+    False ->
+      Error(Refused("invalid", "that discord file is bigger than 20 MiB"))
+  }
+}
+
+fn media_fields(
+  db: storage.Storage,
+  bot: ledger.Bot,
+  target: media_refs.Target,
+) -> Result(List(#(String, json.Json)), Error) {
+  let #(kind, id, fields) = case target {
+    media_refs.CustomEmote(id, animated) -> #(
+      "emote",
+      id,
+      Ok([#("animated", json.bool(animated))]),
+    )
+    media_refs.MessageAsset(location, kind, id) -> #(
+      media_refs.kind_name(kind),
+      id,
+      media_message_fields(db, bot, location),
+    )
+  }
+  fields
+  |> result.map(fn(fields) {
+    [#("kind", json.string(kind)), #("asset_id", json.string(id)), ..fields]
+  })
+}
+
+fn media_message_fields(
+  db: storage.Storage,
+  bot: ledger.Bot,
+  location: media_refs.Location,
+) -> Result(List(#(String, json.Json)), Error) {
+  use channel <- result.try(
+    storage.snapshot(db, refs.resolve_handle(_, bot.id, location.channel))
+    |> stored_text,
+  )
+  use channel <- result.try(case channel {
+    refs.Found(channel) ->
+      check_visible(db, bot, channel, refs.handle(location.channel))
+    _ ->
+      Error(Refused(
+        "not_found",
+        "this bot doesn't know the channel for that media ref",
+      ))
+  })
+  use message <- result.try(
+    storage.snapshot(db, refs.resolve_number(
+      _,
+      bot.id,
+      channel,
+      location.message,
+    ))
+    |> stored_text,
+  )
+  use message <- result.try(case message {
+    Some(message) -> Ok(message)
+    None ->
+      Error(Refused(
+        "not_found",
+        "this bot doesn't know the message for that media ref",
+      ))
+  })
+  Ok([
+    #("channel_id", json.string(channel)),
+    #("message_id", json.string(message)),
+  ])
+}
+
 /// Recent messages, oldest first, each with its number in the channel.
 fn history(
   gateway: manager.Manager,
   db: storage.Storage,
   bot: ledger.Bot,
+  channel: String,
   request: List(#(String, json.Json)),
 ) -> Result(json.Json, Error) {
   use answer <- result.try(ask(gateway, bot, request))
@@ -372,7 +501,14 @@ fn history(
   )
   storage.query(db, fn(connection) {
     storage.transaction(connection, fn() {
-      list.try_map(messages, history_row(connection, bot.id, _))
+      use channel <- result.try(refs.channel(
+        connection,
+        bot.id,
+        channel,
+        None,
+        None,
+      ))
+      list.try_map(messages, history_row(connection, bot.id, channel.ref, _))
     })
   })
   |> stored_text
@@ -382,6 +518,7 @@ fn history(
 fn history_row(
   connection: sqlight.Connection,
   bot: String,
+  channel: Int,
   message: ingest.Message,
 ) -> Result(json.Json, String) {
   // History carries no server nicknames, so it never overwrites the name a
@@ -395,6 +532,7 @@ fn history_row(
     None,
     ingest.excerpt(message),
   ))
+  let location = media_refs.Location(bot, channel, met.number)
   let name = option.unwrap(met.author, ingest.author_name(message))
   use reply <- result.try(case message.reply_to {
     Some(target) ->
@@ -424,7 +562,34 @@ fn history_row(
         json.array(message.attachments, fn(item) {
           json.object([
             #("filename", json.string(item.filename)),
-            #("url", json.string(item.url)),
+            #(
+              "ref",
+              json.nullable(ingest.attachment_ref(location, item), json.string),
+            ),
+          ])
+        }),
+      ),
+      #(
+        "sticker_items",
+        json.array(message.sticker_items, fn(item) {
+          json.object([
+            #("id", json.string(item.id)),
+            #("name", json.string(item.name)),
+            #("format_type", json.int(item.format_type)),
+            #(
+              "ref",
+              json.nullable(ingest.sticker_ref(location, item), json.string),
+            ),
+          ])
+        }),
+      ),
+      #(
+        "emotes",
+        json.array(media_refs.emotes(message.content), fn(item) {
+          json.object([
+            #("name", json.string(item.name)),
+            #("animated", json.bool(item.animated)),
+            #("ref", json.string(item.ref)),
           ])
         }),
       ),

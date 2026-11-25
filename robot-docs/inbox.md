@@ -34,6 +34,13 @@ it, when it is read, and an optional key. An extension posts it through the
 producer's own records or not at all: a webhook delivery, a Discord message's
 channel cursor, a schedule's advance. `input.note` builds a note.
 
+An extension can file related `event` rows under its own grouping and call
+`defer_events_in` in the posting transaction. The row's deadline can delay an
+idle turn started only by held events. A typing hint can extend a pending window
+without posting a row. These deadlines do not stop a running turn from reading
+what steers it, unlike a person's edit hold. See
+[Discord message bursts](discord.md#message-bursts).
+
 | From                   | Who                                                            |
 | ---------------------- | -------------------------------------------------------------- |
 | `Person`               | the person the session works for                               |
@@ -200,7 +207,9 @@ person's input and the daemon's notes.
    `mail.put`). A running session registered `mail.register` when it started; it
    rereads its inbox, publishes the queue change, and starts a turn when it
    rests and a waiting row starts one. A running turn reads the row at its next
-   step or when it ends.
+   step or when it ends. An event filed for a burst can restart a request that
+   has not shown output or started a tool. It joins that request through the
+   normal steering batch.
 3. A session that is not running wakes the registry's dispatcher
    (`mail.waiting`). The dispatcher also runs on its tick. It loads each session
    holding a waiting row that starts a turn (`mail.recipients`), and settles the

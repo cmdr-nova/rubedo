@@ -10,6 +10,7 @@
 //// other code can find it.
 
 import albedo_clock
+import albedo_ext_discord/config
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
 import albedo_ext_discord/port
@@ -87,6 +88,7 @@ type State {
     /// Whether the discord extension is enabled for sessions without their
     /// own choice, which is what mounts its service.
     enabled: fn() -> Bool,
+    debounce_ms: Int,
     /// Starts a bot process: `port.open` outside tests.
     open: port.Opener,
     self: Subject(Message),
@@ -145,6 +147,7 @@ pub fn start_with(
         inbox,
         invalidate,
         enabled,
+        config.debounce_ms(),
         open,
         self,
         dict.new(),
@@ -283,6 +286,7 @@ pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
 
 /// A failed read keeps every bot as it is until the next tick.
 fn reconciled(state: State) -> State {
+  let state = State(..state, debounce_ms: config.debounce_ms())
   case ledger.runnable(state.db) {
     Error(_) -> state
     Ok(rows) -> {
@@ -451,6 +455,7 @@ type Event {
   Reported(Status)
   Fatal(String)
   Seen(ingest.Message)
+  Typing(channel: String, author: String)
   Reacted(ingest.Reaction)
   Exited(Int)
 }
@@ -488,6 +493,11 @@ fn event_decoder() -> decode.Decoder(Event) {
     "message" -> {
       use message <- decode.field("message", ingest.decoder())
       decode.success(Seen(message))
+    }
+    "typing" -> {
+      use channel <- decode.field("channel_id", decode.string)
+      use author <- decode.field("user_id", decode.string)
+      decode.success(Typing(channel, author))
     }
     "reaction" -> {
       use reaction <- decode.field("reaction", ingest.reaction_decoder())
@@ -548,7 +558,16 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
     Ok(Seen(message)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
-      case ingest.ingest(state.db, state.inbox, bot, self_id, message) {
+      case
+        ingest.ingest(
+          state.db,
+          state.inbox,
+          bot,
+          self_id,
+          message,
+          state.debounce_ms,
+        )
+      {
         Ok(True) -> Nil
         Ok(False) ->
           case message.is_dm {
@@ -557,6 +576,17 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
           }
         Error(reason) ->
           io.println_error("discord: message " <> message.id <> ": " <> reason)
+      }
+      state
+    }
+    Ok(Typing(channel, author)) -> {
+      case state.debounce_ms > 0 {
+        True ->
+          case ingest.typing(state.db, state.inbox, bot, channel, author) {
+            Ok(Nil) -> Nil
+            Error(reason) -> io.println_error("discord: typing: " <> reason)
+          }
+        False -> Nil
       }
       state
     }

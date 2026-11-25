@@ -209,6 +209,7 @@ fn run(case_: Case) -> #(List(Effect), Outcome) {
     Ok(Resumed(timestamp: 7, kept: k, next:, accepted_timeouts:)) if k == kept ->
       ResumedAt(next, accepted_timeouts)
     Ok(Resumed(..)) -> panic as "resumed without the salvaged output"
+    Ok(loop.Restarted) -> panic as "provider retries do not restart for steering"
     Error(error) -> Failed(error)
   }
   #(drain(effects, []), outcome)

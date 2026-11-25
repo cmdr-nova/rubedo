@@ -39,6 +39,7 @@ fn reporting_link(listener: Subject(Heard)) -> link.Link {
       process.send(listener, Orphaned)
       Ok(Nil)
     },
+    read_media: fn(_, _) { Error("no cell media") },
     lose: fn(_) { Nil },
   )
 }

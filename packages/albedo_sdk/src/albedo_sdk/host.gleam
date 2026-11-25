@@ -15,6 +15,16 @@ import gleam/dynamic.{type Dynamic}
 import gleam/json.{type Json}
 import gleam/option.{type Option}
 
+pub type MediaReceipt {
+  MediaReceipt(
+    id: String,
+    mime_type: String,
+    width: Int,
+    height: Int,
+    bytes: Int,
+  )
+}
+
 pub type Context {
   Context(
     /// The daemon's inbox, for posting to sessions (`sdk/input`).
@@ -54,6 +64,8 @@ pub type Context {
     /// The daemon's session coordinator. Pass it to the typed
     /// `sdk/session_control` functions.
     control: session_control.Control,
+    /// python puts the receipt in its cell result. the bytes stay in the daemon.
+    stage_media: fn(String, BitArray) -> Result(MediaReceipt, String),
     /// Where every session's kernel and job processes run, as the daemon
     /// recorded them. Pass this context's `storage` to its `recorded`.
     kernel_resources: kernel.Resources,

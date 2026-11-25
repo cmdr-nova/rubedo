@@ -7,9 +7,8 @@ these checks use the real kernel through the shared owner channel.
 import unittest
 
 from kernel_owner_support import OwnerChannel
+from media_capture_support import IMAGE, PNG
 
-PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
-IMAGE = f"show_image(__import__('base64').b64decode({PNG!r}))\n"
 INSPECT = """
 import albedo_cells as kernel
 

@@ -50,7 +50,14 @@ fn queued() -> Generator(List(Queued)) {
   let row = qcheck.tuple2(delivery(), bytes)
   use rows <- qcheck.map(qcheck.generic_list(row, qcheck.bounded_int(0, 140)))
   list.index_map(rows, fn(row, index) {
-    Queued("r" <> int.to_string(index), mail_value.Message, row.0, row.1)
+    Queued(
+      "r" <> int.to_string(index),
+      mail_value.Message,
+      row.0,
+      row.1,
+      0,
+      None,
+    )
   })
 }
 
@@ -97,8 +104,8 @@ fn bounded_prefix(batch: List(Queued), candidates: List(Queued)) -> Bool {
 
 pub fn a_turn_opens_with_one_bounded_batch_test() -> Nil {
   use queue <- albedo_property.run(400, queued())
-  let ids = turn.opening(queue)
-  let opened = rows(queue, ids)
+  let opened = turn.opening(queue)
+  let ids = list.map(opened, fn(row) { row.id })
   assert list.unique(ids) == ids
   // Ride-alongs first, then what started the turn, each in queue order.
   let #(along, starting) = list.split_while(opened, fn(row) { !starts(row) })
@@ -162,6 +169,42 @@ pub fn a_turn_opens_with_one_bounded_batch_test() -> Nil {
       }
     }
   }
+}
+
+pub fn only_a_burst_delays_admission_and_the_oldest_event_caps_it_test() -> Nil {
+  let cap = 7000
+  let ages =
+    qcheck.tuple2(qcheck.bounded_int(0, 9000), qcheck.bounded_int(1, cap))
+  use #(age, quiet) <- albedo_property.run(100, ages)
+  let now = 10_000
+  let older =
+    Queued("one", mail_value.Event, mail_value.Steer, 100, now - age, Some(now))
+  let latest =
+    Queued(
+      "two",
+      mail_value.Event,
+      mail_value.AfterTurn,
+      100,
+      now,
+      Some(now + quiet),
+    )
+  let note =
+    Queued("note", mail_value.Note, mail_value.NextTurn, 100, now, None)
+  let human =
+    Queued(
+      "chat",
+      mail_value.Input(mail_value.Typed),
+      mail_value.Steer,
+      100,
+      now,
+      None,
+    )
+  let wait = turn.opening_delay(turn.opening([older, latest, note]), now, cap)
+  assert wait == int.max(0, int.min(quiet, cap - age))
+  assert turn.opening_delay(turn.opening([older, latest, human]), now, cap) == 0
+  assert !turn.event_steers([latest, note, human])
+  assert turn.event_steers([older, latest, note, human])
+  Nil
 }
 
 fn common_prefix(a: List(Queued), b: List(Queued)) -> List(Queued) {

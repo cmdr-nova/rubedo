@@ -8,7 +8,7 @@ import importlib
 import inspect
 import keyword
 from dataclasses import dataclass
-from typing import Any, Protocol, Self, TypeVar, cast
+from typing import Any, Protocol, Self, TypedDict, TypeVar, cast
 
 from albedo_protocol import (
     Execute as Execute,
@@ -160,6 +160,14 @@ class AttachMedia(Protocol):
     def __call__(self, data: bytes, fps: float | None = None, /) -> str: ...
 
 
+class HostMedia(TypedDict):
+    receipt: str
+    mime_type: str
+    width: int
+    height: int
+    bytes: int
+
+
 class OutputCapture(Protocol):
     data: bytearray  # the retained start of the output, as written
     seen: int  # bytes written, retained or not
@@ -257,6 +265,9 @@ class PythonApi:
     # restore(value, captures) before unpickling the namespace; captures are
     # the retained outputs revived from disk, by id.
     on_state: Callable[[str, SaveState, RestoreState], None] | None = None
+    # check the active cell again after the fetch. it may have finished in the meantime.
+    active_media_cell: Callable[[], str] | None = None
+    attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
 
 
 class PythonPlugin(Protocol):

@@ -16,6 +16,7 @@
 
 import albedo/generated/sql/kernel/journal_sql
 import albedo/generated/sql/kernel/link_sql
+import albedo/kernel/cell_media
 import albedo/kernel/supervision
 import albedo_bytes/ids
 import albedo_bytes/scalars
@@ -98,6 +99,7 @@ pub type Link {
     pending: fn() -> Result(List(#(Int, String)), String),
     call: fn(String) -> CallState,
     reply: fn(String, Int, String, Int) -> Result(Nil, String),
+    read_media: fn(String, String) -> Result(BitArray, String),
     record: fn(Dynamic) -> Nil,
     forget: fn() -> Result(Nil, String),
     own: fn(String) -> Nil,
@@ -596,6 +598,9 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
       let outcome = reply(storage, record, id, seq, frame, acked)
       log(outcome)
       outcome
+    },
+    read_media: fn(cell, receipt) {
+      cell_media.read(storage, record.session, cell, receipt)
     },
     record: fn(fields) { log(identify(storage, record, fields)) },
     forget: fn() { forget(storage, record) },

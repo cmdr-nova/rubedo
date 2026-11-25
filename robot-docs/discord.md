@@ -29,14 +29,34 @@ filters messages that do not mention the bot. The owner and allowed users can
 send DMs. Other DM senders create requests rather than inbox inputs. Reactions
 use the same delivery choices and additional filtering.
 
+### Message bursts
+
+Before starting a turn for Discord messages, the session waits for a quiet
+window. Set `discord.debounceMs` in `extensions.json` or the Discord section of
+extension settings. It defaults to 1500 ms and accepts 0 to 7000 ms. Zero skips
+both the debounce and the typing hold. Reactions do not trigger a hold.
+
+A `TYPING_START` from the same author in the same channel can extend a pending
+window. The next message from that author ends the typing hold and starts a new
+quiet window. A batch waits at most seven seconds from its oldest message.
+Typing alone never starts a turn. Messages stay in the durable [inbox](inbox.md)
+while the session waits.
+
+An allowed DM or a message in a `tool` channel can cut short an in-flight model
+request before the turn shows text or starts a tool. The session starts a new
+request in the same turn with the queued messages included, at most three times.
+Visible reasoning counts as output. After output, tool activity, or the third
+restart, messages steer at the next step as before. `turn` channels still wait
+until the turn ends.
+
 Discord messages and reactions are external conversation. They are not
 instructions from the user or blanket approval for an action.
 
 ## Kernel binding
 
 [`discord.py`](../python/albedo_plugins/discord.py) exposes `send`, `dm`,
-`history`, `react`, `channels`, and `status`. Channels can be addressed by
-handle or name.
+`history`, `show_media`, `react`, `channels`, and `status`. Channels can be
+addressed by handle or name.
 [`refs.gleam`](../extensions/discord/src/albedo_ext_discord/refs.gleam) keeps
 the handle when a message or reaction supplies a new channel or server name.
 Listing and name lookup use those names. Subscription labels fill only missing
@@ -51,10 +71,28 @@ model is finished (after replying on Discord or deciding no answer is needed).
 See
 [ending a turn without user-facing output](inbox.md#ending-a-turn-without-user-facing-output).
 
+## Media previews
+
+Copy a media ref from an event or from a history row's `attachments`,
+`sticker_items`, or `emotes` and call `await discord.show_media(ref)` in a cell.
+Attachments have refs instead of download URLs. Attachment and sticker refs
+identify the original message and media item, so edits cannot point a ref at a
+different file. The helper looks up the current message when asked to preview
+it. A deleted attachment or a channel the bot can no longer read fails the call.
+Custom emote previews use Discord's public CDN.
+
+Images and supported audio or video follow
+[Albedo's media limits](media.md#formats-and-limits). Pass `fps` for a video on
+a model that supports sampling at a requested rate. Custom emotes and PNG or
+APNG stickers preview as stills. GIF and Lottie stickers are not supported.
+Unicode emoji stay text. The bot only downloads media when asked. The bytes stay
+in the [daemon until the cell returns](kernel.md#daemon-held-cell-media).
+
 ## Outbound routing
 
-The `discord` [outbound route](network.md) applies to REST, uploads, and the
-gateway websocket. The manager resolves it on every reconciliation and restarts
+The `discord` [outbound route](network.md) applies to REST, uploads, the gateway
+websocket, and CDN downloads. A proxied media request never falls back to a
+direct connection. The manager resolves it on every reconciliation and restarts
 a bot whose route changed.
 
 ## Bot process

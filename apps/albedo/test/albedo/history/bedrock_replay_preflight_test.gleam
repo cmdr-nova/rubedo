@@ -214,6 +214,8 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     blocking: None,
     safety_halted: None,
     holding_failure: False,
+    event_hold: None,
+    inbox_changed_during_run: False,
     held: dict.new(),
     generation: "fixture",
     tool_progress: tool_progress.new(),

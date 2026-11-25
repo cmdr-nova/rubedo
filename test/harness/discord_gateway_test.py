@@ -5,9 +5,11 @@ session is wired up. This drives albedo_discord.py alone and catches what it
 cannot: a reconnect that sends a fresh IDENTIFY instead of RESUME (replaying
 or losing messages), a fatal close code that loops forever instead of
 exiting, REST messages mislabelled as DMs because they carry no guild_id,
-and replies lost or mixed up when several requests are in flight.
+replies lost or mixed up when several requests are in flight, and downloads
+that bypass the bot's route or accept untrusted destinations.
 """
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -18,10 +20,13 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
+sys.path[:0] = [str(ROOT / "e2e"), str(ROOT / "python")]
+import albedo_discord  # noqa: E402
 from discord_fake_support import FakeDiscord  # noqa: E402
+from network_support import TunnelProxy  # noqa: E402
 
 BOT = ROOT / "python" / "albedo_discord.py"
 ALICE = {"id": "100000000000000001", "username": "alice", "global_name": "Alice"}
@@ -29,10 +34,11 @@ OTHER_BOT = {"id": "100000000000000002", "username": "otherbot", "bot": True}
 
 
 class BotProcess:
-    def __init__(self, fake: FakeDiscord) -> None:
+    def __init__(self, fake: FakeDiscord, proxy: TunnelProxy | None = None) -> None:
         env = dict(os.environ)
         env["ALBEDO_DISCORD_TOKEN"] = fake.token
         env["ALBEDO_DISCORD_API"] = fake.api_url
+        env["ALBEDO_OUTBOUND_PROXY"] = json.dumps({"url": proxy.url} if proxy else None)
         self.proc = subprocess.Popen(
             [sys.executable, str(BOT)],
             stdin=subprocess.PIPE,
@@ -88,6 +94,106 @@ class BotProcess:
         self.proc.wait(10)
 
 
+class DiscordMediaTest(unittest.IsolatedAsyncioTestCase):
+    async def test_apng_sticker_and_emote_use_the_expected_cdn_assets(self):
+        apng = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAACAAAAAPON"
+            "k3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEAAQAAVirfMQAAAA1JREFUeJxj"
+            "+M/A8B8ABQAB/4mZPR0AAAAaZmNUTAAAAAEAAAABAAAAAQAAAAAAAAAAAAEAAQAAzVk1"
+            "5QAAABFmZEFUAAAAAnicY2Bg+P8fAAMCAf/1e6XXAAAAAElFTkSuQmCC"
+        )
+        png = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAF"
+            "AAH/iZk9HQAAAABJRU5ErkJggg=="
+        )
+        with FakeDiscord() as fake:
+            channel_id = fake.dm_channel(ALICE["id"])
+            message_id = fake.post(
+                channel_id,
+                "sticker",
+                author=ALICE,
+                sticker_items=[{"id": "10", "format_type": 2}],
+            )
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            with patch.object(
+                albedo_discord, "download_media", return_value=apng
+            ) as cdn:
+                reply = await bot.op_media(
+                    {
+                        "kind": "sticker",
+                        "channel_id": channel_id,
+                        "message_id": message_id,
+                        "asset_id": "10",
+                    }
+                )
+                cdn.assert_called_once_with(
+                    "https://cdn.discordapp.com/stickers/10.png", fake.api_url, None
+                )
+                cdn.reset_mock()
+                await bot.op_media(
+                    {"kind": "emote", "asset_id": "11", "animated": True}
+                )
+                cdn.assert_called_once_with(
+                    "https://cdn.discordapp.com/emojis/11.webp?animated=false",
+                    fake.api_url,
+                    None,
+                )
+        self.assertEqual(reply["data"], png)
+
+    async def test_attachment_is_bounded_by_metadata_headers_and_body(self):
+        limit = 4
+        with FakeDiscord() as fake:
+            channel_id = fake.dm_channel(ALICE["id"])
+            declared = fake.add_asset("/attachments/metadata", b"small")
+            message_id = fake.post(
+                channel_id,
+                "files",
+                author=ALICE,
+                attachments=[{"id": "10", "url": declared, "size": limit + 1}],
+            )
+            bot = albedo_discord.Bot(fake.token, fake.api_url, None)
+            with (
+                patch.object(albedo_discord, "MAX_MEDIA_BYTES", limit),
+                patch.object(
+                    albedo_discord,
+                    "download_media",
+                    side_effect=AssertionError("oversized metadata reached the body"),
+                ) as download,
+                self.assertRaises(ValueError),
+            ):
+                await bot.op_media(
+                    {
+                        "kind": "attachment",
+                        "channel_id": channel_id,
+                        "message_id": message_id,
+                        "asset_id": "10",
+                    }
+                )
+            download.assert_not_called()
+
+        connection = MagicMock()
+        with (
+            patch.object(albedo_discord, "MAX_MEDIA_BYTES", limit),
+            patch.object(
+                albedo_discord.albedo_proxy, "HTTPConnection", return_value=connection
+            ),
+        ):
+            for content_length in (str(limit + 1), None):
+                with self.subTest(content_length=content_length):
+                    response = MagicMock()
+                    response.__enter__.return_value = response
+                    response.status = 200
+                    response.getheader.return_value = content_length
+                    response.read.return_value = b"x" * (limit + 1)
+                    connection.getresponse.return_value = response
+                    with self.assertRaises(ValueError):
+                        albedo_discord.download_media(declared, fake.api_url, None)
+                    if content_length is None:
+                        response.read.assert_called_once_with(limit + 1)
+                    else:
+                        response.read.assert_not_called()
+
+
 class DiscordGatewayTest(unittest.TestCase):
     def setUp(self) -> None:
         self.fake = FakeDiscord(heartbeat_interval_ms=200)
@@ -103,8 +209,8 @@ class DiscordGatewayTest(unittest.TestCase):
         )
         self.bot: BotProcess | None = None
 
-    def start(self) -> BotProcess:
-        self.bot = BotProcess(self.fake)
+    def start(self, proxy: TunnelProxy | None = None) -> BotProcess:
+        self.bot = BotProcess(self.fake, proxy)
         self.addCleanup(self.bot.close)
         return self.bot
 
@@ -114,7 +220,11 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(status["user"]["id"], self.fake.bot["id"])
         self.assertEqual(status["user"]["username"], "albedo-bot")
         self.assertEqual(status["application_id"], self.fake.application_id)
-        self.assertEqual(self.fake.identifies[0]["intents"], 46593)
+        enabled = self.fake.identifies[0]["intents"]
+        # bit 11 is guild typing, bit 14 is dm typing.
+        for bit in (11, 14):
+            self.assertTrue(enabled & (1 << bit))
+        self.assertEqual(enabled & ~((1 << 11) | (1 << 14)), 46593)
         self.fake.wait_for(lambda: self.fake.heartbeats > 0, 5, "a heartbeat")
 
     def test_guild_message_is_normalized_from_the_cache(self):
@@ -138,6 +248,7 @@ class DiscordGatewayTest(unittest.TestCase):
                     "size": 3,
                 }
             ],
+            sticker_items=[{"id": "900", "name": "party parrot", "format_type": 4}],
             nick="Other",
         )
         message = bot.message()
@@ -154,6 +265,10 @@ class DiscordGatewayTest(unittest.TestCase):
             [m["username"] for m in message["mentions"]], ["albedo-bot", "alice"]
         )
         self.assertEqual(message["attachments"][0]["filename"], "a.png")
+        sticker = {"id": "900", "name": "party parrot", "format_type": 4}
+        self.assertEqual(message["sticker_items"], [sticker])
+        history = bot.ask("history", channel_id="300", limit=1)["result"]
+        self.assertEqual(history[0]["sticker_items"], [sticker])
 
     def test_thread_message_has_the_parent_channel(self):
         bot = self.start()
@@ -290,6 +405,111 @@ class DiscordGatewayTest(unittest.TestCase):
             bot.ask("react", channel_id="300", message_id=ids[0], emoji="👍")["ok"]
         )
         self.assertEqual(self.fake.wait_for_reaction()[0]["emoji"], "👍")
+
+    def test_attachment_lookup_redirects_proxy_and_refuses_untrusted_hosts(self):
+        proxy = TunnelProxy(
+            "http", targets={"127.0.0.1": ("127.0.0.1", self.fake.port)}
+        )
+        self.addCleanup(proxy.close)
+        body = b"discord bytes\x00\xff"
+        self.fake.add_asset("/attachments/final", body)
+        selected = self.fake.add_asset(
+            "/attachments/selected",
+            b"",
+            status=307,
+            headers={"Location": "/attachments/final?signature=fresh"},
+        )
+        untrusted = "http://other.invalid/attachments/file"
+        redirected = self.fake.add_asset(
+            "/attachments/redirect",
+            b"",
+            status=302,
+            headers={"Location": untrusted},
+        )
+        message_id = self.fake.post(
+            "300",
+            "files",
+            author=ALICE,
+            attachments=[
+                {"id": "10", "url": "https://example.invalid"},
+                {"id": "11", "url": selected},
+                {"id": "12", "url": untrusted},
+                {"id": "13", "url": redirected},
+            ],
+        )
+        bot = self.start(proxy)
+        bot.online()
+        start = len(proxy.requests)
+        request = {"kind": "attachment", "channel_id": "300", "message_id": message_id}
+        reply = bot.ask(
+            "media", **request, asset_id="11", url="https://ignored.invalid"
+        )
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(base64.b64decode(reply["result"]["data"]), body)
+        self.assertIn(
+            ("GET", f"/channels/300/messages/{message_id}"), self.fake.requests
+        )
+        self.assertEqual(proxy.requests[start:], [("127.0.0.1", self.fake.port)] * 3)
+        self.assertEqual(
+            [target for target, _ in self.fake.asset_requests],
+            ["/attachments/selected", "/attachments/final?signature=fresh"],
+        )
+        self.assertTrue(
+            all(
+                "authorization" not in headers
+                for _, headers in self.fake.asset_requests
+            )
+        )
+
+        for asset_id in ("10", "12", "13"):
+            with self.subTest(asset_id=asset_id):
+                self.assertFalse(bot.ask("media", **request, asset_id=asset_id)["ok"])
+        self.assertFalse(bot.ask("media", **request, asset_id="14", url=selected)["ok"])
+        self.assertNotIn(("other.invalid", 80), proxy.requests)
+        self.assertNotIn(("example.invalid", 443), proxy.requests)
+        self.assertEqual(
+            [target for target, _ in self.fake.asset_requests],
+            [
+                "/attachments/selected",
+                "/attachments/final?signature=fresh",
+                "/attachments/redirect",
+            ],
+        )
+
+        proxy.reject = True
+        start = len(self.fake.requests)
+        self.assertFalse(bot.ask("media", **request, asset_id="11")["ok"])
+        self.assertEqual(len(self.fake.requests), start)
+        self.assertEqual(len(self.fake.asset_requests), 3)
+
+    def test_stickers_require_message_membership_and_cdn_assets_use_the_proxy(self):
+        proxy = TunnelProxy(
+            "http", targets={"127.0.0.1": ("127.0.0.1", self.fake.port)}
+        )
+        self.addCleanup(proxy.close)
+        message_id = self.fake.post(
+            "300",
+            "stickers",
+            author=ALICE,
+            sticker_items=[
+                {"id": "10", "format_type": 3},
+                {"id": "11", "format_type": 2},
+            ],
+        )
+        bot = self.start(proxy)
+        bot.online()
+        cdn = ("cdn.discordapp.com", 443)
+        fields = {"kind": "sticker", "channel_id": "300", "message_id": message_id}
+        self.assertFalse(bot.ask("media", **fields, asset_id="12")["ok"])
+        self.assertFalse(bot.ask("media", **fields, asset_id="10")["ok"])
+        self.assertNotIn(cdn, proxy.requests)
+        self.assertFalse(bot.ask("media", **fields, asset_id="11")["ok"])
+        self.assertFalse(
+            bot.ask(
+                "media", kind="emote", asset_id=13, animated=True, channel_id="ignored"
+            )["ok"]
+        )
+        self.assertEqual(proxy.requests.count(cdn), 2)
 
     def test_catch_up_emits_backfill_messages_oldest_first(self):
         bot = self.start()

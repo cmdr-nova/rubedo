@@ -48,6 +48,13 @@ CREATE TABLE breaking_migrations (
   name TEXT PRIMARY KEY,
   recorded_at INTEGER NOT NULL
 );
+CREATE TABLE cell_host_media (
+  receipt TEXT PRIMARY KEY NOT NULL,
+  session TEXT NOT NULL,
+  cell TEXT NOT NULL REFERENCES cells(id) ON DELETE CASCADE,
+  payload BLOB NOT NULL,
+  expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE cell_traces(id TEXT PRIMARY KEY REFERENCES cells(id),payload BLOB NOT NULL);
 CREATE TABLE cells (
       id TEXT PRIMARY KEY, session TEXT NOT NULL, source TEXT NOT NULL,
@@ -437,6 +444,9 @@ WHERE acp=1 AND input_order=0
 CREATE INDEX artifact_errors_by_artifact ON artifact_errors(artifact, id);
 CREATE INDEX artifacts_by_change ON artifacts(updated_at DESC, id DESC);
 CREATE INDEX artifacts_by_session ON artifacts(session, updated_at DESC);
+CREATE INDEX cell_host_media_cell ON cell_host_media(cell);
+CREATE INDEX cell_host_media_expiry ON cell_host_media(expires_at);
+CREATE INDEX cell_host_media_session ON cell_host_media(session);
 CREATE INDEX cells_images ON cells(session) WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0;
 CREATE INDEX cells_parent ON cells(parent) WHERE parent IS NOT NULL;
 CREATE INDEX cells_session ON cells(session);

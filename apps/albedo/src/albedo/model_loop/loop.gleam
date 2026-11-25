@@ -160,6 +160,7 @@ pub type Loop {
     /// compacts once for it without replaying the refused request, and a
     /// second refusal ends it.
     overflowed: Bool,
+    restart: Option(turn.Latch),
   )
 }
 
@@ -498,6 +499,7 @@ fn converse(
       state.salvage,
       state.spent + 1,
       accepted_timeouts: state.accepted_timeouts,
+      restart: state.restart,
     )
     |> result.map_error(fn(error) {
       ProviderFailed(error, describe(state.upstream, state.model, error))
@@ -989,6 +991,7 @@ fn auxiliary_turn(
       _ -> 1
     },
     accepted_timeouts: 0,
+    restart: None,
   )
   |> result.try(whole)
   |> result.map_error(describe(state.upstream, request.model, _))
@@ -1625,6 +1628,7 @@ fn call(
   salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
   first: Int,
   accepted_timeouts accepted_timeouts: Int,
+  restart restart: Option(turn.Latch),
 ) -> Result(Attempt(Called), types.Error) {
   retry_stream(
     fn(attempt) {
@@ -1632,24 +1636,42 @@ fn call(
         requests.Summarizer -> view.Checkpoint
         _ -> view.ProviderStarted
       }
+      let gate = option.map(restart, turn.begin_request)
       use _ <- result.try(case publish(started_event) {
         True -> Ok(Nil)
         False -> Error(types.Cancelled)
       })
+      // a restart at ProviderStarted never reached the provider.
+      use <- bool.guard(
+        option.map(restart, turn.restart_pending) |> option.unwrap(False),
+        Error(types.Cancelled),
+      )
       let started = requests.now()
       let trace = stream_trace.new(started)
-      let outcome =
+      let streamed =
         state.upstream.stream(request, fn(event) {
           stream_trace.observe(trace, event, requests.now())
-          case on_event(event) {
-            types.Continue -> progress_event(attempt, event)
-            types.Stop -> types.Stop
+          case allow_stream_event(gate, event) {
+            False -> types.Stop
+            True ->
+              case on_event(event) {
+                types.Continue -> progress_event(attempt, event)
+                types.Stop -> types.Stop
+              }
           }
         })
+      let outcome = case gate {
+        Some(gate) ->
+          case turn.claim_request(gate, fn() { has_output(streamed) }) {
+            True -> streamed
+            False -> Error(types.Cancelled)
+          }
+        None -> streamed
+      }
       let finished = requests.now()
       let reported = stream_trace.reported(trace)
       // A failed call costs what its stream last metered.
-      let usage = case outcome {
+      let usage = case streamed {
         Ok(turn) -> turn.usage
         Error(_) -> reported.usage
       }
@@ -1671,7 +1693,13 @@ fn call(
             option.map(request.options.effort, types.effort_name),
             started,
             finished,
-            requests.outcome(outcome),
+            case
+              option.map(restart, turn.restart_pending) |> option.unwrap(False)
+            {
+              True ->
+                requests.Failed(None, "restarted to include a new message")
+              False -> requests.outcome(outcome)
+            },
             usage,
             prefix,
             marks,
@@ -1727,6 +1755,40 @@ fn call(
     first,
     accepted_timeouts,
   )
+  |> restart_or(restart)
+}
+
+fn restart_or(
+  outcome: Result(Attempt(a), types.Error),
+  restart: Option(turn.Latch),
+) -> Result(Attempt(a), types.Error) {
+  case option.map(restart, turn.take_request_restart) |> option.unwrap(False) {
+    True -> Ok(Restarted)
+    False -> outcome
+  }
+}
+
+fn allow_stream_event(gate: Option(turn.Request), event: types.Event) -> Bool {
+  case gate, event {
+    Some(gate), types.TextDelta(_, _, text)
+    | Some(gate), types.ThinkingDelta(text)
+    -> text == "" || turn.claim_request(gate, fn() { True })
+    Some(gate), types.ArgumentsDelta(..) ->
+      turn.claim_request(gate, fn() { True })
+    _, _ -> True
+  }
+}
+
+fn has_output(outcome: Result(types.Turn, types.Error)) -> Bool {
+  case outcome {
+    Ok(turn) ->
+      turn.tool_calls != []
+      || list.any(turn.output, fn(item) {
+        message_content.output_text(item) != ""
+        || message_content.thinking_text(item) != ""
+      })
+    Error(_) -> False
+  }
 }
 
 /// One provider call that ended: the attempt that made it, the request row
@@ -1743,6 +1805,7 @@ type Called {
 /// How a provider call ended for its turn.
 pub type Attempt(a) {
   Answered(a)
+  Restarted
   /// The stream broke after it showed output; `kept` is what was committed
   /// of it, and the turn goes on from there at attempt `next`.
   Resumed(
@@ -1763,6 +1826,7 @@ fn whole(called: Attempt(a)) -> Result(a, types.Error) {
   case called {
     Answered(value) -> Ok(value)
     Resumed(..) -> Error(types.UnexpectedEnd)
+    Restarted -> Error(types.Cancelled)
   }
 }
 
@@ -1820,6 +1884,12 @@ fn go_on(
 ) -> Result(Option(String), Failure) {
   case called {
     Answered(value) -> answered(value)
+    Restarted -> {
+      use #(timestamp, steering) <- result.try(plain(state.drain_steering()))
+      let steering = stamped_entries(steering, Some(timestamp))
+      use _ <- result.try(plain(checkpoint(state)))
+      converse(state, id, unshift(inputs, [steering]), step)
+    }
     Resumed(timestamp, kept, next, accepted_timeouts) -> {
       use kept <- result.try(
         kept
@@ -2365,6 +2435,7 @@ fn summarize(
       keep_nothing,
       1,
       accepted_timeouts: 0,
+      restart: None,
     )
     |> result.try(whole)
     |> result.map_error(fn(error) {

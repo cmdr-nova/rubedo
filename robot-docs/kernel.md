@@ -477,6 +477,23 @@ messages are unchanged. The database record also identifies the daemon home that
 owns the kernel, so a daemon using a copied database does not claim another
 daemon's processes.
 
+### Daemon-held cell media
+
+Some host routes already have the bytes on the daemon. They use
+`host.Context.stage_media` under the `CellMedia` capability to save them for an
+unfinished cell in that session. The kernel receives only a receipt and media
+metadata to check its cell's limits. Its result names the receipt in `images`.
+The driver resolves it for that cell beside the ordinary image and clip entries,
+before the result goes through media validation and provider fitting.
+
+[`cell_media`](../apps/albedo/src/albedo/kernel/cell_media.gleam) bounds pending
+bytes per session and checks the cell on every stage and read. The journal
+clears pending bytes when it commits the final result. Unclaimed receipts expire
+after two hours and stay on the source daemon during a session move. Finished
+cell media moves with the result. A missing or expired receipt costs that
+attachment, not the rest of the cell output. See
+[Discord media](discord.md#media-previews).
+
 ## Checked messages
 
 [`albedo_protocol.py`](../python/albedo_protocol.py) owns the dictionary shape

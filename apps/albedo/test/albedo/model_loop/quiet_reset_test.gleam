@@ -183,6 +183,7 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       repetition.new(),
       True,
       False,
+      None,
     )
   let initial = [
     transcript.Entry(types.User("start"), Some(1), None, None, None, None, True),

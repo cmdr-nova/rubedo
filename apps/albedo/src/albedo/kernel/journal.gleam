@@ -5,6 +5,7 @@ import albedo/kernel as python
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_status
 import albedo_bytes/ids
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/images
 import albedo_sdk/storage
@@ -34,8 +35,8 @@ pub type Cell {
 pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
   storage.query(ledger, fn(db) {
     use _ <- result.try(journal_sql.create_journal_tables(db: db))
-    journal_sql.add_cells_start_call(db: db)
-    |> result.replace(Nil)
+    use _ <- result.try(journal_sql.add_cells_start_call(db: db))
+    journal_sql.expire_media(db:, now: albedo_clock.system_ms())
   })
 }
 
@@ -121,7 +122,7 @@ fn finish_in(
     id: id,
   ))
   case rows {
-    [_] -> Ok(Nil)
+    [_] -> journal_sql.clear_media(db:, cell: id)
     _ -> Error(already_finished)
   }
 }

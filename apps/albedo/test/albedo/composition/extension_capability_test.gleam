@@ -108,6 +108,7 @@ const every = [
   capability.Selection,
   capability.KernelJobs,
   capability.KernelResources,
+  capability.CellMedia,
 ]
 
 /// The position of `capability` in `every`. No catch-all, so a new
@@ -134,6 +135,7 @@ fn position(capability: Capability) -> Int {
     capability.Selection -> 17
     capability.KernelJobs -> 18
     capability.KernelResources -> 19
+    capability.CellMedia -> 20
   }
 }
 
@@ -488,6 +490,7 @@ fn host_context(world: World) -> host.Context {
     fn(_, _) { Ok(None) },
     command.Context(fn(_) { Ok(json.null()) }, own),
     fn(_) { Ok(session_control.RunningState(True)) },
+    fn(_, _) { Ok(host.MediaReceipt("ticket", "image/png", 1, 1, 80)) },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
     storage.host(world.ledger),
@@ -596,8 +599,8 @@ fn contexts(
       [
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
         "imagegens", "progress", "read_shell_output", "send_mail", "ask_moved",
-        "correspondents", "session_state", "control", "kernel_resources",
-        "origins", "storage",
+        "correspondents", "session_state", "control", "stage_media",
+        "kernel_resources", "origins", "storage",
       ],
       record_values(host_context(world)),
       fn(fixture) {
@@ -773,6 +776,9 @@ fn field_calls(world: World) -> List(Call) {
     }),
     on_host("ask_moved", [capability.Remote], fn(c) {
       outcome(c.ask_moved(own, "scout", "question"))
+    }),
+    on_host("stage_media", [capability.CellMedia], fn(c) {
+      outcome(c.stage_media("cell", <<1>>))
     }),
     on_host("read_shell_output", [capability.ShellOutput], fn(c) {
       outcome(c.read_shell_output("command", 0, 10))

@@ -88,6 +88,7 @@ pub type Capability {
   /// job processes run (`sdk/kernel.Resources`). It answers other sessions'
   /// IDs, which also needs `Sessions`.
   KernelResources
+  CellMedia
 }
 
 /// Each context field that carries a capability: the context, written as
@@ -105,6 +106,7 @@ pub const fields = [
   #("host.Context", "correspondents", Remote),
   #("host.Context", "ask_moved", Remote),
   #("host.Context", "read_shell_output", ShellOutput),
+  #("host.Context", "stage_media", CellMedia),
   #("host.Context", "searches", Providers),
   #("host.Context", "imagegens", Providers),
   #("host.Context", "worktrees", Worktrees),
@@ -328,6 +330,7 @@ pub fn name(capability: Capability) -> String {
     Hosts -> "hosts"
     Intake -> "intake"
     ShellOutput -> "shell_output"
+    CellMedia -> "cell_media"
     Upstream -> "upstream"
     Models -> "models"
     Providers -> "providers"

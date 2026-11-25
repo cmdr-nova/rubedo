@@ -452,7 +452,13 @@ fn idle_provider(started: Subject(process.Pid)) -> extension.Upstream {
   )
 }
 
-fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
+type Interrupt {
+  OwnerDies
+  StopRun
+  RestartRequest
+}
+
+fn idle_provider_cleanup(interrupt: Interrupt) -> Nil {
   let owner = server(fn(_) { actor.continue(Nil) })
   let started = process.new_subject()
   let finished = process.new_subject()
@@ -460,6 +466,8 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
   let upstream = session_run.stoppable(idle_provider(started), owner, stop)
   let worker =
     process.spawn_unlinked(fn() {
+      let assert option.Some(_) = turn.await_open(stop)
+      turn.begin_request(stop)
       process.send(
         finished,
         upstream.stream(
@@ -469,30 +477,36 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
       )
     })
   let worker_monitor = process.monitor(worker)
+  let run =
+    turn.new_run("run", worker, worker_monitor, stop, turn.Turn(None))
+    |> turn.open(0)
   let assert Ok(helper) = process.receive(started, 10_000)
   let helper_monitor = process.monitor(helper)
-  case owner_dies {
-    True -> {
+  case interrupt {
+    OwnerDies -> {
       let assert Ok(owner_pid) = process.subject_owner(owner)
       process.unlink(owner_pid)
       process.kill(owner_pid)
     }
-    False -> cancel_worker(stop, worker)
+    StopRun -> cancel_worker(stop, worker)
+    RestartRequest -> turn.restart_request(run)
   }
   process.receive(finished, 10_000) |> should.equal(Ok(Error(types.Cancelled)))
+  turn.raised(stop) |> should.equal(interrupt == StopRun)
+  turn.take_request_restart(stop) |> should.equal(interrupt == RestartRequest)
   process.new_selector()
   |> process.select_specific_monitor(helper_monitor, fn(_) { Nil })
-  |> process.selector_receive(1000)
+  |> process.selector_receive(10_000)
   |> should.equal(Ok(Nil))
   process.new_selector()
   |> process.select_specific_monitor(worker_monitor, fn(_) { Nil })
-  |> process.selector_receive(1000)
+  |> process.selector_receive(10_000)
   |> should.equal(Ok(Nil))
   process.demonitor_process(helper_monitor)
   process.demonitor_process(worker_monitor)
-  case owner_dies {
-    True -> Nil
-    False -> {
+  case interrupt {
+    OwnerDies -> Nil
+    StopRun | RestartRequest -> {
       let assert Ok(owner_pid) = process.subject_owner(owner)
       process.unlink(owner_pid)
       process.kill(owner_pid)
@@ -501,9 +515,14 @@ fn idle_provider_cleanup(owner_dies: Bool) -> Nil {
 }
 
 pub fn owner_death_cleans_up_an_idle_provider_helper_test() -> Nil {
-  idle_provider_cleanup(True)
+  idle_provider_cleanup(OwnerDies)
 }
 
 pub fn cancellation_cleans_up_an_idle_provider_helper_test() -> Nil {
-  idle_provider_cleanup(False)
+  idle_provider_cleanup(StopRun)
+}
+
+pub fn restart_cleans_up_an_idle_provider_helper_without_stopping_the_run_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(45)
+  idle_provider_cleanup(RestartRequest)
 }

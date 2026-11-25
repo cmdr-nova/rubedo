@@ -375,6 +375,15 @@ type ServedCall {
   ServedCall(account: Option(String), explanation: Option(String))
 }
 
+type StreamReply =
+  #(Result(types.Turn, types.Error), ServedCall)
+
+type StreamMessage {
+  StreamReturned(StreamReply)
+  StreamStopped
+  StreamRestarted
+}
+
 type CallSlot
 
 @external(erlang, "erlang", "make_ref")
@@ -404,7 +413,7 @@ pub fn stoppable(
     explain: fn(_) { read_call(slot, ServedCall(None, None)).explanation },
     stream: fn(request, on_event) {
       save_call(slot, ServedCall(None, None))
-      case process.subject_owner(owner), turn.raised(stop) {
+      case process.subject_owner(owner), stream_interrupted(stop) {
         Error(_), _ | _, True -> Error(types.Cancelled)
         Ok(owner_pid), False -> {
           let monitor = process.monitor(owner_pid)
@@ -423,9 +432,10 @@ pub fn stoppable(
             })
           let selector =
             process.new_selector()
-            |> process.select_map(answer, Ok)
-            |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-            |> turn.select_stop(Error(Nil))
+            |> process.select_map(answer, StreamReturned)
+            |> process.select_specific_monitor(monitor, fn(_) { StreamStopped })
+            |> turn.select_stop(StreamStopped)
+            |> turn.select_restart(StreamRestarted)
           // The request is built; what building it left behind need not
           // stay on the worker's heap for the whole provider wait.
           let _ = collect_garbage()
@@ -439,29 +449,28 @@ pub fn stoppable(
   )
 }
 
-/// The helper's answer, or `Cancelled` once the run is stopped or its session
-/// is gone (the selector answers `Error(Nil)` for both).
+fn stream_interrupted(stop: turn.Latch) -> Bool {
+  turn.raised(stop) || turn.restart_pending(stop)
+}
+
 fn await_stream(
   helper: process.Pid,
-  selector: process.Selector(
-    Result(#(Result(types.Turn, types.Error), ServedCall), Nil),
-  ),
+  selector: process.Selector(StreamMessage),
   stop: turn.Latch,
-) -> #(Result(types.Turn, types.Error), ServedCall) {
-  case turn.raised(stop) {
+) -> StreamReply {
+  case stream_interrupted(stop) {
     True -> abandon(helper)
     False ->
       case process.selector_receive(selector, stop_poll_ms) {
-        Ok(Ok(outcome)) -> outcome
-        Ok(Error(Nil)) -> abandon(helper)
-        Error(Nil) -> await_stream(helper, selector, stop)
+        Ok(StreamReturned(outcome)) -> outcome
+        Ok(StreamStopped) -> abandon(helper)
+        // a wake can arrive after the worker already used that restart.
+        Ok(StreamRestarted) | Error(Nil) -> await_stream(helper, selector, stop)
       }
   }
 }
 
-fn abandon(
-  helper: process.Pid,
-) -> #(Result(types.Turn, types.Error), ServedCall) {
+fn abandon(helper: process.Pid) -> StreamReply {
   // Unlink before killing so the helper's forced exit cannot kill its worker.
   process.unlink(helper)
   process.kill(helper)
@@ -529,6 +538,12 @@ pub fn start(
   let owner = state.self
   let ledger = runtime.ledger(state.host)
   let stop = turn.latch()
+  let exclusive = turn.exclusive(state.active_submissions)
+  let isolated = turn.isolated_event(state.active_submissions) != None
+  let restart = case work {
+    turn.Turn(..) if !exclusive && !isolated -> Some(stop)
+    _ -> None
+  }
   let client = case work {
     turn.Turn(..) ->
       delivery_client(client, ledger, state.info.id, owner, run_id, messages)
@@ -614,15 +629,13 @@ pub fn start(
           }
         })
       },
-      {
-        let exclusive = turn.exclusive(state.active_submissions)
-        fn() { exclusive || turn.quieted(stop) }
-      },
+      fn() { exclusive || turn.quieted(stop) },
       fn() { turn.quieted(stop) },
       fn() { turn.unquiet(stop) },
       repetition.new(),
-      turn.isolated_event(state.active_submissions) != None,
+      isolated,
       False,
+      restart,
     )
   let pid =
     process.spawn_unlinked(fn() {
