@@ -4,7 +4,8 @@ A session's inbox is its queue. Everything the session will read waits there in
 order, and nowhere else:
 
 - a person's messages with their attachments, editor prompts, and continuations
-- letters between agents, webhook deliveries, and Discord events
+- letters between agents, webhook deliveries, Discord events, and
+  [MCP Events](mcp.md#upstream-events)
 - scheduled prompts, notes from extensions and the daemon, and the kernel's
   notices about its namespace
 - job and cell completion notices, shell command receipts, and the notice a turn
@@ -32,7 +33,8 @@ it, when it is read, and an optional key. An extension posts it through the
 `daemon.inbox.post(daemon.storage, input)`. The record's `post` stores it. Its
 `post_in` stores it in the caller's transaction, so it commits with the
 producer's own records or not at all: a webhook delivery, a Discord message's
-channel cursor, a schedule's advance. `input.note` builds a note.
+channel cursor, an MCP Events cursor, a schedule's advance. `input.note` builds
+a note.
 
 An extension can file related `event` rows under its own grouping and call
 `defer_events_in` in the posting transaction. The row's deadline can delay an

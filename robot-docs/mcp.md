@@ -74,6 +74,104 @@ it in a worker that it kills 250 milliseconds after the operation's timeout. It
 then closes that server's client, because a request the server never answered
 leaves the connection in an unknown state.
 
+## Upstream events
+
+The configured MCP extension supports poll delivery from the
+[Events beta specification](https://github.com/modelcontextprotocol/ext-events/blob/c77b84395eff0ae32f53b0516c2214fe276ed050/specification/beta/events/events.mdx)
+at revision `c77b84395eff0ae32f53b0516c2214fe276ed050`. It requires a modern
+`2026-07-28` server that advertises `io.modelcontextprotocol/events`. Albedo
+does not send `events/*` requests to legacy or unadvertised servers. Push,
+webhook, and editor-provided Events servers are not supported.
+
+Use the session's Python binding:
+
+```python
+# Discover names, subscription input schemas, payload schemas, and delivery modes.
+event_types = await mcp.events.list("github")
+subscription = await mcp.events.subscribe(
+    "github", event_types[0].name, {"repository": "owner/project"},
+    max_age_ms=300_000,
+)
+await mcp.events.subscriptions()
+await mcp.events.unsubscribe(subscription.id)
+```
+
+Prefer a coarse subscription, such as all events for your PRs with server-side
+filtering in its arguments, rather than one subscription for every PR. The
+arguments and names in the example depend on what the upstream server
+advertises. Albedo adds no GitHub-specific event names or filters. Pick a type
+that lists `poll` in `delivery`. The first `events/poll` with a null cursor
+establishes the subscription's starting point. `subscribe` is Albedo's local
+API, not the webhook-only protocol method `events/subscribe`. The server
+validates subscription arguments in that bootstrap request. Host failures raise
+`McpError`. Calling `subscribe` again with the same server, name, and arguments
+returns the existing subscription. It does not replace its cursor, configuration
+fingerprint, or `max_age_ms`. Unsubscribe before changing those options.
+
+[`events_rpc.gleam`](../extensions/mcp/src/albedo_ext_mcp/events_rpc.gleam) owns
+these routes.
+[`events_wire.gleam`](../extensions/mcp/src/albedo_ext_mcp/events_wire.gleam)
+owns descriptors and occurrence decoding. The daemon, not the model, polls each
+saved subscription. It starts a model turn only when a batch contains new
+occurrences. Inputs use the existing [inbox](inbox.md) external-event delivery
+path. They wait until the running turn ends, then join the next turn with other
+waiting inputs. Occurrences are untrusted external data, not user instructions
+or authorization to act. Follow-up tool calls still use ordinary MCP access.
+
+[`events_manager.gleam`](../extensions/mcp/src/albedo_ext_mcp/events_manager.gleam)
+owns one extra durable connection per `(session, server)`, shared by that pair's
+subscriptions. It runs independently of the prepared tool bundle and Python
+kernel. The daemon resumes saved subscriptions after restart, including idle
+sessions. Disabling MCP globally or for the session suspends polling. A moved or
+importing session receives no deliveries here. Closed children and peers stop
+polling too. Event-type list-change bursts retain one invalidation. The worker
+rearms its callback before refreshing the descriptors, so another change during
+refresh remains pending without an unbounded notification mailbox. The manager
+stops before the store closes.
+
+[`events_ledger.gleam`](../extensions/mcp/src/albedo_ext_mcp/events_ledger.gleam)
+keeps session-owned subscriptions and cursors in `mcp_event_subscriptions`.
+Cursor advancement, recent event IDs, and inbox insertion commit in one
+transaction. A full inbox leaves the cursor unchanged so a later poll can retry.
+Unsubscribing stops future intake but does not remove already queued input.
+Subscriptions transfer with the session. A changed server configuration
+fingerprint pauses the subscription rather than replaying a cursor against a
+different server. Unsubscribe and subscribe again to accept the new definition.
+
+A `truncated: true` result means events may have been missed. Empty polls do not
+wake the model, even when truncated. The gap flag remains visible through
+`subscriptions()` and accompanies the next nonempty batch. Re-read authoritative
+state with ordinary tools when that gap matters. A null response cursor means
+the event type has no replay history, so events during a disconnect may be lost.
+`max_age_ms` bounds replay according to the server's contract. It may itself
+cause a reported gap.
+
+Delivery is at-least-once. Albedo deduplicates up to the most recent 128 event
+IDs per subscription, bounded to 16 KiB of ID history, not across subscriptions.
+Replay outside that bounded window may repeat an occurrence. Empty batches still
+persist their cursor. Defaults are 64 subscriptions per session and 1024 per
+daemon, 16 KiB of arguments, 50 events per poll, and 256 KiB per poll response
+and complete event catalogue. Discovery allows at most 256 types across 16
+pages, within one server call timeout. Configure local subscription admission
+limits in MCP settings with `maxEventSubscriptionsPerSession` (1..1024,
+default 64) and `maxEventSubscriptions` (1..4096, default 1024). Paused
+subscriptions count toward both limits. Lowering admission limits does not
+delete existing subscriptions. Storage also enforces hard ceilings of 1024
+subscriptions per session and 4096 per daemon on every insert, including
+transfers. An import that would exceed a hard ceiling is refused rather than
+silently left unpolled. The manager permits eight concurrent network poll
+workers. Poll scheduling respects the server's `nextPollMs` above a one-second
+floor. `hasMore` drains with that floor rather than a tight loop. Transient
+failures back off up to five minutes. Terminal protocol failures pause the
+subscription and expose their reason in `subscriptions()`. A refused sign-in
+pauses both reconnects and polls. Sign in, then unsubscribe and subscribe again
+to resume. The pinned poll specification has no long-poll option. Long-polling
+would need a later extension, not a different timeout here.
+
+Follow the [shared storage and lifecycle rules](contributing.md) when changing
+this path. Keep Events policy and SQL in the MCP extension, and use the SDK
+inbox rather than adding another way to start a turn.
+
 ## Catalogue policy and cache
 
 [`catalogue.gleam`](../extensions/mcp/src/albedo_ext_mcp/catalogue.gleam) owns

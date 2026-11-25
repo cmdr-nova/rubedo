@@ -298,6 +298,24 @@ CREATE TABLE mail_stops (
  detail TEXT
 ) WITHOUT ROWID;
 CREATE TABLE mcp_catalogues(server TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,catalogue BLOB NOT NULL);
+CREATE TABLE mcp_event_subscriptions (
+ id TEXT PRIMARY KEY,
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ server TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ name TEXT NOT NULL,
+ arguments TEXT NOT NULL,
+ cursor TEXT,
+ max_age_ms INTEGER,
+ next_at INTEGER NOT NULL,
+ failures INTEGER NOT NULL DEFAULT 0 CHECK(failures >= 0),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),
+ detail TEXT,
+ truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),
+ seen TEXT NOT NULL DEFAULT '[]',
+ seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),
+ created_at INTEGER NOT NULL
+);
 CREATE TABLE migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);
 CREATE TABLE move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key)) WITHOUT ROWID;
 CREATE TABLE moves(id TEXT PRIMARY KEY,session TEXT NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('checking','exporting','copying','activating','checklist','active','failed')),reason TEXT,error_code TEXT,error_detail TEXT,bytes_done INTEGER NOT NULL DEFAULT 0,bytes_total INTEGER NOT NULL DEFAULT 0,target_session TEXT,target_home TEXT,lost TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL, sessions TEXT NOT NULL DEFAULT '[]', since INTEGER, bindings TEXT NOT NULL DEFAULT '[]', profiles TEXT NOT NULL DEFAULT '{}');
@@ -552,6 +570,8 @@ CREATE INDEX mail_outgoing ON mail(sender,recipient,created_at);
 CREATE INDEX mail_waiting ON mail(recipient,position) WHERE
 delivered_at IS NULL AND dropped_at IS NULL
 ;
+CREATE INDEX mcp_event_subscriptions_polling ON mcp_event_subscriptions(status,session,server);
+CREATE INDEX mcp_event_subscriptions_session ON mcp_event_subscriptions(session);
 CREATE INDEX operations_compactions_active ON operations(target) WHERE kind='compaction' AND terminal_at IS NULL;
 CREATE INDEX operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL;
 CREATE INDEX operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;
@@ -642,6 +662,13 @@ CREATE TRIGGER kernel_records_update INSTEAD OF UPDATE ON kernel_records BEGIN
 CREATE TRIGGER link_revision_delete AFTER DELETE ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=OLD.grp; INSERT OR REPLACE INTO link_revisions VALUES(OLD.workspace,(SELECT value FROM link_revision_clock WHERE id=1)); END;
 CREATE TRIGGER link_revision_insert AFTER INSERT ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=NEW.grp; END;
 CREATE TRIGGER link_revision_update AFTER UPDATE OF grp ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp IN (OLD.grp,NEW.grp); END;
+CREATE TRIGGER mcp_event_subscriptions_capacity
+BEFORE INSERT ON mcp_event_subscriptions
+WHEN (SELECT count(*) FROM mcp_event_subscriptions) >= 4096
+  OR (SELECT count(*) FROM mcp_event_subscriptions WHERE session=NEW.session) >= 1024
+BEGIN
+ SELECT RAISE(ABORT, 'MCP Events stored subscription capacity exceeded');
+END;
 CREATE TRIGGER provider_requests_usage AFTER INSERT ON provider_requests WHEN (SELECT stage FROM sessions WHERE id=NEW.session)<>'importing' BEGIN INSERT INTO usage_hours(hour_ms,profile,provider,account,model,kind,calls,errors,input_tokens,cached_input_tokens,cache_creation_tokens,output_tokens,reasoning_tokens) VALUES(NEW.finished_ms/3600000*3600000,NEW.profile,NEW.provider,COALESCE(NEW.account,''),NEW.model,NEW.kind,1,NEW.outcome<>'ok',COALESCE(NEW.input_tokens,0),COALESCE(NEW.cached_input_tokens,0),COALESCE(NEW.cache_creation_tokens,0),COALESCE(NEW.output_tokens,0),COALESCE(NEW.reasoning_tokens,0)) ON CONFLICT(hour_ms,profile,provider,account,model,kind) DO UPDATE SET calls=calls+1,errors=errors+excluded.errors,input_tokens=input_tokens+excluded.input_tokens,cached_input_tokens=cached_input_tokens+excluded.cached_input_tokens,cache_creation_tokens=cache_creation_tokens+excluded.cache_creation_tokens,output_tokens=output_tokens+excluded.output_tokens,reasoning_tokens=reasoning_tokens+excluded.reasoning_tokens; END;
 CREATE TRIGGER session_extension_revoke
 AFTER UPDATE OF enabled ON session_extensions WHEN NEW.enabled=0

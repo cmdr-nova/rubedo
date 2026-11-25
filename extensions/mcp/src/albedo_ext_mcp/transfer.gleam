@@ -1,9 +1,13 @@
 //// MCP catalogues are a daemon-wide cache keyed by server name.
 
-import albedo_sdk/transfer.{Excluded}
+import albedo_sdk/transfer.{Excluded, Table}
 
 pub fn adapter() -> transfer.Adapter {
-  transfer.declare("mcp", [], [
-    Excluded("mcp_catalogues", "daemon-wide cache keyed by server, refetched"),
-  ])
+  transfer.declare(
+    "mcp",
+    [Table("mcp_event_subscriptions", 1, transfer.session_scope)],
+    [
+      Excluded("mcp_catalogues", "daemon-wide cache keyed by server, refetched"),
+    ],
+  )
 }

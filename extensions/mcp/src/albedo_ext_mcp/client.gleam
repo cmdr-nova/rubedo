@@ -36,7 +36,7 @@ import gleam/string_tree.{type StringTree}
 
 /// Revisions without a handshake, newest first: each request carries its
 /// version and the client's capabilities in `_meta`.
-const modern = ["2026-07-28"]
+const modern_versions = ["2026-07-28"]
 
 /// Revisions opened with `initialize`, newest first; the first is offered.
 const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -48,6 +48,12 @@ const probe_ms = 1000
 
 /// Pages a list may take before the server's cursor is not believed.
 const max_pages = 100
+
+/// The Events extension's identifier (extension negotiation, 2026-07-28
+/// basic/versioning). A server advertising it under `capabilities.extensions`
+/// may be sent `events/*`; a client declares it per request to say it
+/// understands them.
+pub const events_extension = "io.modelcontextprotocol/events"
 
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
@@ -106,8 +112,10 @@ pub type Failure {
 }
 
 pub opaque type Client {
-  /// `opened` is the `server/discover` or `initialize` result.
-  Client(subject: Subject(Message), pid: Pid, opened: Dynamic)
+  /// `opened` is the `server/discover` or `initialize` result; `modern` says
+  /// which, because only a 2026-07-28 server negotiates extensions per
+  /// request.
+  Client(subject: Subject(Message), pid: Pid, opened: Dynamic, modern: Bool)
 }
 
 type PortMessage {
@@ -129,11 +137,14 @@ type Message {
     method: String,
     params: String,
     headers: List(#(String, String)),
+    extensions: List(String),
     timeout: Int,
     reply: Subject(Result(Dynamic, Failure)),
   )
   Expired(id: Int)
   Watch(changed: fn() -> Nil)
+  /// The server said its event types changed, or which they are.
+  WatchEvents(changed: fn() -> Nil)
   Transfer(owner: Pid, reply: Subject(Result(Nil, Nil)))
   OwnerDown
   Close
@@ -174,7 +185,7 @@ type Link {
 /// Where opening the connection is.
 type Opening {
   Opening(
-    started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
+    started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
     /// The `server/discover` probe, while it waits.
     probe: Option(Int),
     handshake: Handshake,
@@ -212,6 +223,8 @@ type State {
     capabilities: Dynamic,
     /// Called when the server says a list changed.
     changed: Option(fn() -> Nil),
+    /// Called when the server says its event types changed.
+    events_changed: Option(fn() -> Nil),
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
@@ -268,9 +281,9 @@ fn start_with_owners(
     })
     |> process.selector_receive(albedo_clock.delay_ms(startup_ms) + 250)
   case outcome {
-    Ok(Ok(#(subject, opened))) -> {
+    Ok(Ok(#(subject, opened, modern))) -> {
       process.demonitor_process(monitor)
-      Ok(Client(subject, pid, opened))
+      Ok(Client(subject, pid, opened, modern))
     }
     Ok(Error(reason)) -> {
       stop(pid, monitor, started)
@@ -288,7 +301,7 @@ fn start_with_owners(
 fn stop(
   pid: Pid,
   monitor: process.Monitor,
-  started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
+  started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
 ) -> Nil {
   process.kill(pid)
   let _ =
@@ -320,6 +333,28 @@ pub fn capabilities(client: Client) -> Dynamic {
   declared(client.opened)
 }
 
+/// Whether the server speaks a 2026-07-28 revision. Only such a server
+/// negotiates extensions per request, so only it can be asked for them.
+pub fn modern(client: Client) -> Bool {
+  client.modern
+}
+
+/// The settings object a modern server declared for extension `identifier`
+/// (2026-07-28 basic/versioning, "Extension Negotiation"), or None when it
+/// did not advertise one. A server that speaks an older revision advertises
+/// no extensions, even if a stray `extensions` field is present.
+pub fn extension(client: Client, identifier: String) -> Option(Dynamic) {
+  case client.modern {
+    False -> None
+    True ->
+      decode.run(
+        client.opened,
+        decode.at(["capabilities", "extensions", identifier], decode.dynamic),
+      )
+      |> option.from_result
+  }
+}
+
 fn declared(opened: Dynamic) -> Dynamic {
   decode.run(opened, decode.at(["capabilities"], decode.dynamic))
   |> result.unwrap(dynamic.properties([]))
@@ -344,6 +379,13 @@ pub fn on_change(client: Client, changed: fn() -> Nil) -> Nil {
   process.send(client.subject, Watch(changed))
 }
 
+/// Calls `changed` for the next event-type list change, then disarms it.
+/// Register again before refreshing the list to retain a change during refresh
+/// without letting an idle consumer's mailbox grow with every notification.
+pub fn on_events_change(client: Client, changed: fn() -> Nil) -> Nil {
+  process.send(client.subject, WatchEvents(changed))
+}
+
 /// Sends one request with `params` (a JSON object's text) and waits for its
 /// result up to `timeout` ms, after which the server is told it is cancelled.
 pub fn request(
@@ -364,10 +406,37 @@ pub fn request_with(
   parameters: List(#(String, String)),
   timeout: Int,
 ) -> Result(Dynamic, Failure) {
+  send_call(client, method, params, parameters, [], timeout)
+}
+
+/// `request_with` for a request that declares the client understands
+/// extension `identifiers`: each goes in the per-request
+/// `clientCapabilities.extensions` object with empty settings, as the
+/// extension negotiation asks. A server that speaks an older revision
+/// ignores the declaration; the caller decides whether that is usable.
+pub fn request_with_extensions(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  extensions: List(String),
+  timeout: Int,
+) -> Result(Dynamic, Failure) {
+  send_call(client, method, params, parameters, extensions, timeout)
+}
+
+fn send_call(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  extensions: List(String),
+  timeout: Int,
+) -> Result(Dynamic, Failure) {
   let wait = albedo_clock.delay_ms(timeout) + 1000
   case
     actor_call.try_call(client.subject, wait, fn(reply) {
-      Call(method, params, parameters, timeout, reply)
+      Call(method, params, parameters, extensions, timeout, reply)
     })
   {
     Ok(outcome) -> outcome
@@ -430,7 +499,7 @@ pub fn close(client: Client) -> Nil {
 fn run(
   transport: Transport,
   startup_ms: Int,
-  started: Subject(Result(#(Subject(Message), Dynamic), StartError)),
+  started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
   owners: List(Pid),
 ) -> Nil {
   let owner_monitors = list.map(owners, process.monitor)
@@ -460,6 +529,7 @@ fn run(
               era: None,
               capabilities: dynamic.properties([]),
               changed: None,
+              events_changed: None,
               listener: Silent,
               last_event: "",
               owner_monitors: owner_monitors,
@@ -483,7 +553,7 @@ fn run(
 /// that stays silent gets `initialize` after `probe_ms`; over HTTP every
 /// server answers, so the probe waits for it.
 fn probe(state: State) -> Result(State, String) {
-  let assert [newest, ..] = modern
+  let assert [newest, ..] = modern_versions
   let wait = case state.link {
     Pipe(..) -> int.min(probe_ms, state.startup_ms)
     Web(..) -> state.startup_ms
@@ -494,6 +564,7 @@ fn probe(state: State) -> Result(State, String) {
     Opener,
     "server/discover",
     "{}",
+    [],
     [],
     wait,
     Some(Modern(newest)),
@@ -594,18 +665,20 @@ fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
 /// Handles one message; an Error ends the connection for that reason.
 fn handle(state: State, message: Message) -> Result(State, String) {
   case message {
-    Call(method, params, headers, timeout, reply) ->
+    Call(method, params, headers, extensions, timeout, reply) ->
       send_request(
         state,
         Caller(reply),
         method,
         params,
         headers,
+        extensions,
         timeout,
         state.era,
       )
     Expired(id) -> expire(state, id)
     Watch(changed) -> Ok(State(..state, changed: Some(changed)))
+    WatchEvents(changed) -> Ok(State(..state, events_changed: Some(changed)))
     Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
     OwnerDown -> Error("the MCP client owner exited")
     Close -> Error("the MCP connection closed")
@@ -643,6 +716,7 @@ fn send_request(
   method: String,
   params: String,
   parameters: List(#(String, String)),
+  extensions: List(String),
   timeout: Int,
   era: Option(Era),
 ) -> Result(State, String) {
@@ -654,7 +728,7 @@ fn send_request(
       next_id: id + 1,
       pending: dict.insert(state.pending, id, Pending(waiter, timer)),
     )
-  let #(params, headers) = framed(era, method, params, parameters)
+  let #(params, headers) = framed(era, method, params, parameters, extensions)
   send(state, Some(id), jsonrpc.request(id, method, params), headers, timeout)
 }
 
@@ -664,6 +738,7 @@ fn framed(
   method: String,
   params: String,
   parameters: List(#(String, String)),
+  extensions: List(String),
 ) -> #(String, List(#(String, String))) {
   case era {
     None -> #(params, [])
@@ -680,13 +755,29 @@ fn framed(
         Some(name) -> [#("mcp-name", header_value(name)), ..headers]
         None -> headers
       }
-      #(jsonrpc.with_meta(params, meta(version)), headers)
+      #(jsonrpc.with_meta(params, meta(version, extensions)), headers)
     }
   }
 }
 
 /// The per-request `_meta` of the 2026-07-28 revision (basic/index, "_meta").
-fn meta(version: String) -> json.Json {
+/// Each extension in `extensions` is declared with empty settings, which says
+/// the client understands it.
+fn meta(version: String, extensions: List(String)) -> json.Json {
+  let capabilities = case extensions {
+    [] -> json.object([])
+    _ ->
+      json.object([
+        #(
+          "extensions",
+          json.object(
+            list.map(extensions, fn(identifier) {
+              #(identifier, json.object([]))
+            }),
+          ),
+        ),
+      ])
+  }
   json.object([
     #("io.modelcontextprotocol/protocolVersion", json.string(version)),
     #(
@@ -696,14 +787,15 @@ fn meta(version: String) -> json.Json {
         #("version", json.string("1")),
       ]),
     ),
-    #("io.modelcontextprotocol/clientCapabilities", json.object([])),
+    #("io.modelcontextprotocol/clientCapabilities", capabilities),
   ])
 }
 
-/// What `Mcp-Name` carries: the tool or prompt name, or the resource URI.
+/// What `Mcp-Name` carries: the tool, prompt, or event type name, or the
+/// resource URI. `events/poll` names the event type it subscribes to.
 fn named(method: String, params: String) -> Option(String) {
   let key = case method {
-    "tools/call" | "prompts/get" -> Ok("name")
+    "tools/call" | "prompts/get" | "events/poll" -> Ok("name")
     "resources/read" -> Ok("uri")
     _ -> Error(Nil)
   }
@@ -998,12 +1090,22 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
       }
       Ok(state)
     }
+    jsonrpc.Notification("notifications/events/list_changed") -> {
+      case state.events_changed {
+        Some(changed) -> {
+          changed()
+          Ok(State(..state, events_changed: None))
+        }
+        None -> Ok(state)
+      }
+    }
     jsonrpc.Notification(_) -> Ok(state)
   }
 }
 
-/// A request's answer. Albedo declares no client capabilities, so a server
-/// asking for input (2026-07-28 basic/patterns/mrtr) cannot be served.
+/// A request's answer. Albedo declares only the extensions it understands and
+/// no interactive capability, so a server asking for input (2026-07-28
+/// basic/patterns/mrtr) cannot be served.
 fn completed(outcome: Result(Dynamic, Rejection)) -> Result(Dynamic, Failure) {
   case outcome {
     Error(rejection) -> Error(Rejected(rejection.code, rejection.message))
@@ -1065,7 +1167,7 @@ fn discovered(
   }
   case versions, outcome {
     Some(#(versions, opened)), Ok(_) ->
-      case first_shared(modern, versions) {
+      case first_shared(modern_versions, versions) {
         Ok(version) -> ready(state, Modern(version), opened)
         Error(Nil) -> handshake_for(state, versions)
       }
@@ -1127,6 +1229,7 @@ fn handshake(state: State) -> Result(State, String) {
         Opener,
         "initialize",
         params,
+        [],
         [],
         state.startup_ms,
         None,
@@ -1203,7 +1306,11 @@ fn initialized(
 /// opens the server's own stream.
 fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   let assert Some(opening) = state.opening
-  process.send(opening.started, Ok(#(state.subject, opened)))
+  let modern = case era {
+    Modern(_) -> True
+    Legacy(_) -> False
+  }
+  process.send(opening.started, Ok(#(state.subject, opened, modern)))
   let capabilities = declared(opened)
   let state = case opening.probe {
     Some(id) -> forget(state, id)
@@ -1226,12 +1333,24 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   }
 }
 
-/// Whether the server says any of its lists can change.
+/// Whether the server says any of its lists can change, event types
+/// included.
 fn changes(capabilities: Dynamic) -> Bool {
   list.any(["tools", "resources", "prompts"], fn(kind) {
     decode.run(capabilities, decode.at([kind, "listChanged"], decode.bool))
     == Ok(True)
   })
+  || events_changes(capabilities)
+}
+
+/// Whether the server declared that its event types can change
+/// (`extensions["io.modelcontextprotocol/events"].listChanged`).
+fn events_changes(capabilities: Dynamic) -> Bool {
+  decode.run(
+    capabilities,
+    decode.at(["extensions", events_extension, "listChanged"], decode.bool),
+  )
+  == Ok(True)
 }
 
 /// Asks a modern server for its list changes with `subscriptions/listen`
@@ -1253,19 +1372,24 @@ fn subscription(
   state: State,
   id: Int,
 ) -> #(StringTree, List(#(String, String))) {
+  let filters = [
+    #("toolsListChanged", json.bool(True)),
+    #("resourcesListChanged", json.bool(True)),
+    #("promptsListChanged", json.bool(True)),
+  ]
+  let filters = case events_changes(state.capabilities) {
+    True -> list.append(filters, [#("eventsListChanged", json.bool(True))])
+    False -> filters
+  }
   let params =
-    json.object([
-      #(
-        "notifications",
-        json.object([
-          #("toolsListChanged", json.bool(True)),
-          #("resourcesListChanged", json.bool(True)),
-          #("promptsListChanged", json.bool(True)),
-        ]),
-      ),
-    ])
+    json.object([#("notifications", json.object(filters))])
     |> json.to_string
-  let #(params, headers) = framed(state.era, "subscriptions/listen", params, [])
+  let extensions = case events_changes(state.capabilities) {
+    True -> [events_extension]
+    False -> []
+  }
+  let #(params, headers) =
+    framed(state.era, "subscriptions/listen", params, [], extensions)
   #(jsonrpc.request(id, "subscriptions/listen", params), headers)
 }
 

@@ -16,9 +16,26 @@
 //// daemon, a model turn and a kernel cell; the daemon's own MCP wiring
 //// stays in mcp_test.py.
 
+import albedo/history/conversation
+import albedo/session/inbox
+import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo/transfer/moves
+import albedo/transfer/transfers
+import albedo_bytes/term
+import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/events_config
+import albedo_ext_mcp/events_ledger
+import albedo_ext_mcp/events_manager
+import albedo_ext_mcp/events_wire
+import albedo_model
 import albedo_ports
+import albedo_sdk/session_info
+import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/bit_array
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
@@ -28,6 +45,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 const session = "fake-session-1"
 
@@ -88,6 +106,8 @@ type Seen {
     method_header: Option(String),
     name_header: Option(String),
     param_header: Option(String),
+    /// Every `Mcp-Param-*` header the request carried, by lowercased name.
+    params: Dict(String, String),
     last_event: Option(String),
     message: Option(Dynamic),
   )
@@ -108,6 +128,11 @@ fn seen(fake: Fake) -> List(Seen) {
     use method <- decode.then(text("method"))
     use name <- decode.then(text("name"))
     use param <- decode.then(text("param"))
+    use params <- decode.optional_field(
+      "params",
+      dict.new(),
+      decode.dict(decode.string, decode.string),
+    )
     use last <- decode.then(text("last_event"))
     use message <- decode.field("message", decode.optional(decode.dynamic))
     decode.success(Seen(
@@ -119,6 +144,7 @@ fn seen(fake: Fake) -> List(Seen) {
       method,
       name,
       param,
+      params,
       last,
       message,
     ))
@@ -470,6 +496,767 @@ pub fn a_known_resource_is_read_from_a_stateless_server_test() -> Nil {
   let assert [read_post] =
     posts(fake) |> list.filter(fn(entry) { method(entry) == "resources/read" })
   assert read_post.name_header == Some("docs://private/page")
+  client.close(opened)
+  stop(fake)
+}
+
+// ---------------------------------------------------------------------------
+// Poll-only Events wire (io.modelcontextprotocol/events, c77b843).
+//
+// Defects these catch: an events call sent to a server that never advertised
+// the extension, or to one that speaks an older revision; a per-request
+// `clientCapabilities.extensions` declaration left out; `events/list` paging
+// lost, its page bound or its whole-listing 256 KiB budget ignored, or a
+// duplicated event name accepted; a descriptor the client cannot poll kept
+// (webhook-only, non-object schema, repeated delivery mode); a bootstrap that
+// replays instead of starting from now; a poll that forgets `maxEvents` or
+// drops the cursor; a batch larger than 256 KiB, with more than 50
+// occurrences, or carrying another event type accepted; `resultType`, `data`
+// or a timestamp left unchecked; `maxAgeMs` not bounding replay; and an
+// `events/list_changed` notification not delivered when the client opted in.
+
+fn events_fake(extra: List(String)) -> Fake {
+  fake(["--modern", "--events", ..extra])
+}
+
+fn json_input(text: String) -> Dynamic {
+  let assert Ok(value) = json.parse(text, decode.dynamic)
+  value
+}
+
+/// Parsed JSON text as the JSON value it is, for a command that carries it.
+fn dynamic_json(text: String) -> json.Json {
+  let assert Ok(value) = json.parse(text, decode.dynamic)
+  albedo_model.encode_value(value)
+}
+
+/// Whether a decoded JSON value is `null`.
+fn is_null(value: Dynamic) -> Bool {
+  value == term.json_null()
+}
+
+fn event_descriptor(
+  events: List(events_wire.Descriptor),
+  name: String,
+) -> events_wire.Descriptor {
+  let assert Ok(found) = list.find(events, fn(event) { event.name == name })
+  found
+}
+
+fn requests(fake: Fake, method_name: String) -> List(Seen) {
+  posts(fake) |> list.filter(fn(entry) { method(entry) == method_name })
+}
+
+fn poll_params(entry: Seen) -> Dynamic {
+  let assert Some(message) = entry.message
+  field(message, "params", decode.dynamic)
+}
+
+pub fn events_are_listed_across_pages_for_a_server_that_advertises_them_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "1"])
+  let opened = open(fake)
+  assert events_wire.supports(opened)
+  let assert Ok(settings) = events_wire.support(opened)
+  assert events_wire.list_changed(settings)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  assert list.map(events, fn(event) { event.name })
+    == ["email.received", "incident.created", "audit.appended"]
+  let email = event_descriptor(events, "email.received")
+  assert email.delivery == ["poll"]
+  assert email.description == "Fires when a new email arrives in the inbox"
+  assert events_wire.pollable(email)
+  // A webhook-only type is listed, and a poll client must refuse it.
+  assert !events_wire.pollable(event_descriptor(events, "audit.appended"))
+  // Three pages of one descriptor each.
+  let assert [first, ..] = requests(fake, "events/list")
+  assert list.length(requests(fake, "events/list")) == 3
+  // Every events request declares the extension it understands, per request.
+  let assert Some(message) = first.message
+  let meta =
+    field(message, "params", decode.dynamic) |> field("_meta", decode.dynamic)
+  let capabilities =
+    field(meta, "io.modelcontextprotocol/clientCapabilities", decode.dynamic)
+  let declared =
+    field(
+      capabilities,
+      "extensions",
+      decode.dict(decode.string, decode.dynamic),
+    )
+  assert dict.keys(declared) == [events_wire.identifier]
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn events_poll_bootstraps_then_reads_occurrences_from_a_cursor_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let arguments = json_input("{\"from\":\"*@example.com\",\"region\":\"eu\"}")
+  // A null cursor bootstraps at the watermark, so nothing replays.
+  let assert Ok(bootstrap) =
+    events_wire.poll(opened, descriptor, arguments, None, None, 5000)
+  assert bootstrap.events == []
+  assert bootstrap.truncated == False
+  assert bootstrap.has_more == False
+  let assert Some(cursor) = bootstrap.cursor
+  // An occurrence emitted after the bootstrap arrives on the next poll.
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          json.object([
+            #("eventId", json.string("evt_1")),
+            #("name", json.string("email.received")),
+            #("timestamp", json.string("2026-02-19T15:30:00Z")),
+            #("data", json.object([#("messageId", json.string("msg_xyz"))])),
+          ]),
+        ),
+      ]),
+    )
+  let assert Ok(batch) =
+    events_wire.poll(opened, descriptor, arguments, Some(cursor), None, 5000)
+  let assert [event] = batch.events
+  assert event.event_id == "evt_1"
+  assert event.name == "email.received"
+  assert event.timestamp == "2026-02-19T15:30:00Z"
+  assert field(event.data, "messageId", decode.string) == "msg_xyz"
+  let assert Some(next) = batch.cursor
+  assert next != cursor
+  // The poll carries the fixed cap, the cursor, and the mirrored argument.
+  let assert [bootstrap_post, poll_post] = requests(fake, "events/poll")
+  assert field(poll_params(bootstrap_post), "maxEvents", decode.int)
+    == events_wire.max_events
+  assert is_null(field(poll_params(bootstrap_post), "cursor", decode.dynamic))
+  assert field(poll_params(poll_post), "cursor", decode.string) == cursor
+  assert poll_post.name_header == Some("email.received")
+  assert dict.get(poll_post.params, "mcp-param-region") == Ok("eu")
+  // The same cursor again sees the same occurrence: poll holds no state.
+  let assert Ok(replay) =
+    events_wire.poll(opened, descriptor, arguments, Some(cursor), None, 5000)
+  assert list.map(replay.events, fn(occurrence) { occurrence.event_id })
+    == ["evt_1"]
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_truncated_replay_reports_the_gap_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "incident.created")
+  let arguments = json_input("{}")
+  let assert Ok(bootstrap) =
+    events_wire.poll(opened, descriptor, arguments, None, None, 5000)
+  let assert Some(cursor) = bootstrap.cursor
+  // Occurrences reach the history and then fall out of the replay window:
+  // the server answers from a later position and says so with `truncated`.
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          json.object([
+            #("eventId", json.string("evt_gone")),
+            #("name", json.string("incident.created")),
+            #("timestamp", json.string("2026-02-19T15:30:00Z")),
+            #("data", json.object([])),
+          ]),
+        ),
+      ]),
+    )
+  let _ = ask(fake, json.object([#("event_gap", json.bool(True))]))
+  let assert Ok(batch) =
+    events_wire.poll(
+      opened,
+      descriptor,
+      arguments,
+      Some(cursor),
+      Some(300_000),
+      5000,
+    )
+  assert batch.truncated
+  assert batch.events == []
+  let assert Some(next) = batch.cursor
+  assert next != cursor
+  let assert [_, last] = requests(fake, "events/poll")
+  assert field(poll_params(last), "maxAgeMs", decode.int) == 300_000
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_replay_window_skips_occurrences_older_than_max_age_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let arguments = json_input("{}")
+  let assert Ok(bootstrap) =
+    events_wire.poll(opened, descriptor, arguments, None, None, 5000)
+  let assert Some(cursor) = bootstrap.cursor
+  // One occurrence from long ago and one from now.
+  let old = "2020-01-01T00:00:00Z"
+  let fresh = albedo_clock.format_rfc3339(albedo_clock.system_ms())
+  list.each([#("evt_old", old), #("evt_fresh", fresh)], fn(occurrence) {
+    let _ =
+      ask(
+        fake,
+        json.object([
+          #(
+            "emit_event",
+            json.object([
+              #("eventId", json.string(occurrence.0)),
+              #("name", json.string("email.received")),
+              #("timestamp", json.string(occurrence.1)),
+              #("data", json.object([])),
+            ]),
+          ),
+        ]),
+      )
+    Nil
+  })
+  // A five-minute window drops the old one and says the replay was cut.
+  let assert Ok(batch) =
+    events_wire.poll(
+      opened,
+      descriptor,
+      arguments,
+      Some(cursor),
+      Some(300_000),
+      5000,
+    )
+  assert batch.truncated
+  assert list.map(batch.events, fn(event) { event.event_id }) == ["evt_fresh"]
+  client.close(opened)
+  stop(fake)
+}
+
+fn a_poll_descriptor() -> events_wire.Descriptor {
+  events_wire.Descriptor(
+    name: "email.received",
+    description: "",
+    delivery: ["poll"],
+    input_schema: dynamic.properties([]),
+    payload_schema: dynamic.properties([]),
+  )
+}
+
+pub fn a_legacy_server_is_never_asked_for_events_test() -> Nil {
+  let fake = fake([])
+  let opened = open(fake)
+  assert !events_wire.supports(opened)
+  assert events_wire.list(opened, 2000) |> result.is_error
+  assert events_wire.poll(
+      opened,
+      a_poll_descriptor(),
+      dynamic.properties([]),
+      None,
+      None,
+      2000,
+    )
+    |> result.is_error
+  assert !list.any(seen(fake), fn(entry) {
+    method(entry) == "events/list" || method(entry) == "events/poll"
+  })
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_modern_server_without_events_is_never_asked_test() -> Nil {
+  let fake = fake(["--modern"])
+  let opened = open(fake)
+  assert !events_wire.supports(opened)
+  assert events_wire.list(opened, 2000)
+    == Error(client.Invalid(
+      "the MCP server does not advertise the Events extension",
+    ))
+  assert requests(fake, "events/list") == []
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn an_unusable_result_type_or_occurrence_is_refused_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let _ =
+    ask(
+      fake,
+      json.object([#("event_result_type", json.string("input_required"))]),
+    )
+  assert events_wire.poll(
+      opened,
+      descriptor,
+      dynamic.properties([]),
+      None,
+      None,
+      5000,
+    )
+    |> result.is_error
+  // A server error keeps its code and message.
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_error",
+          json.object([
+            #("code", json.int(-32_023)),
+            #("message", json.string("no such event type")),
+          ]),
+        ),
+      ]),
+    )
+  let assert Error(client.Rejected(code, message)) =
+    events_wire.poll(
+      opened,
+      descriptor,
+      dynamic.properties([]),
+      None,
+      None,
+      5000,
+    )
+  assert #(code, message) == #(-32_023, "no such event type")
+  assert events_wire.failure_text(client.Rejected(code, message))
+    == "the MCP server refused the request (-32023): no such event type"
+  // An occurrence without `data` is malformed.
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          json.object([
+            #("eventId", json.string("evt_2")),
+            #("name", json.string("email.received")),
+            #("timestamp", json.string("2026-02-19T15:30:00Z")),
+          ]),
+        ),
+      ]),
+    )
+  let assert Ok(cursor) =
+    decode.run(
+      ask(fake, json.object([#("event_cursor", json.null())])),
+      decode.string,
+    )
+  assert events_wire.poll(
+      opened,
+      descriptor,
+      dynamic.properties([]),
+      Some(cursor),
+      None,
+      5000,
+    )
+    |> result.is_error
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn an_oversized_batch_and_a_webhook_only_type_are_refused_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let _ = ask(fake, json.object([#("event_oversize", json.int(300_000))]))
+  case
+    events_wire.poll(
+      opened,
+      descriptor,
+      dynamic.properties([]),
+      None,
+      None,
+      5000,
+    )
+  {
+    Error(client.Invalid(reason)) -> {
+      assert string.contains(reason, "256 KiB")
+    }
+    other ->
+      panic as {
+        "expected an oversized batch to fail: " <> string.inspect(other)
+      }
+  }
+  // A type that does not offer poll is refused before any request is sent.
+  let before = list.length(requests(fake, "events/poll"))
+  assert events_wire.poll(
+      opened,
+      event_descriptor(events, "audit.appended"),
+      dynamic.properties([]),
+      None,
+      None,
+      5000,
+    )
+    |> result.is_error
+  assert list.length(requests(fake, "events/poll")) == before
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn an_oversized_or_duplicated_catalogue_is_refused_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  // A descriptor list far past the 256 KiB budget is refused, not kept.
+  let _ = ask(fake, json.object([#("event_catalog_pad", json.int(300_000))]))
+  case events_wire.list(opened, 5000) {
+    Error(client.Invalid(reason)) -> {
+      assert string.contains(reason, "256 KiB")
+    }
+    other ->
+      panic as {
+        "expected an oversized catalogue to fail: " <> string.inspect(other)
+      }
+  }
+  // The oversized catalogue is a one-off; clear it before the next case.
+  let _ = ask(fake, json.object([#("event_catalog_pad", json.int(0))]))
+  // Two descriptors of the same name would make a header binding ambiguous.
+  let same_type =
+    json.object([
+      #("name", json.string("a")),
+      #("delivery", json.array(["poll"], json.string)),
+      #("inputSchema", json.object([])),
+      #("payloadSchema", json.object([])),
+    ])
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_types",
+          json.array([same_type, same_type], fn(value) { value }),
+        ),
+      ]),
+    )
+  assert events_wire.list(opened, 5000)
+    == Error(client.Invalid("events/list listed an event type twice"))
+  // A descriptor whose schema is not an object, or whose delivery list
+  // repeats or invents a mode, is malformed rather than quietly narrowed.
+  let malformed = [
+    "{\"name\":\"a\",\"delivery\":[\"poll\"],\"inputSchema\":\"x\",\"payloadSchema\":{}}",
+    "{\"name\":\"a\",\"delivery\":[\"poll\"],\"inputSchema\":{},\"payloadSchema\":\"x\"}",
+    "{\"name\":\"a\",\"delivery\":[\"poll\",\"poll\"],\"inputSchema\":{},\"payloadSchema\":{}}",
+    "{\"name\":\"a\",\"delivery\":[\"carrier-pigeon\"],\"inputSchema\":{},\"payloadSchema\":{}}",
+  ]
+  list.each(malformed, fn(descriptor) {
+    let _ =
+      ask(
+        fake,
+        json.object([
+          #(
+            "event_types",
+            json.array([descriptor], fn(text) { dynamic_json(text) }),
+          ),
+        ]),
+      )
+    assert events_wire.list(opened, 5000) |> result.is_error
+  })
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn an_occurrence_of_another_event_type_is_refused_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let _ = ask(fake, json.object([#("event_mismatch", json.bool(True))]))
+  assert events_wire.poll(
+      opened,
+      descriptor,
+      dynamic.properties([]),
+      None,
+      None,
+      5000,
+    )
+    == Error(client.Invalid(
+      "events/poll returned an occurrence of another event type",
+    ))
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_modern_events_server_has_its_list_changes_watched_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let changed = process.new_subject()
+  client.on_events_change(opened, fn() { process.send(changed, Nil) })
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  // The listen request opted in to events list changes, and was acknowledged.
+  await(
+    fn() {
+      list.any(requests(fake, "subscriptions/listen"), fn(entry) {
+        case entry.message {
+          Some(message) ->
+            decode.run(
+              message,
+              decode.at(
+                ["params", "notifications", "eventsListChanged"],
+                decode.bool,
+              ),
+            )
+            == Ok(True)
+          None -> False
+        }
+      })
+    },
+    "the listen request did not opt in to events list changes",
+    10_000,
+  )
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "push",
+          json.object([
+            #("jsonrpc", json.string("2.0")),
+            #("method", json.string("notifications/events/list_changed")),
+          ]),
+        ),
+      ]),
+    )
+  let assert Ok(Nil) = process.receive(changed, 10_000)
+  client.close(opened)
+  stop(fake)
+}
+
+/// The daemon loop must keep polling when there is no session actor or kernel,
+/// and a replacement manager must resume from the durable cursor, not null.
+pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(descriptors) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(descriptors, "email.received")
+  let arguments = json_input("{\"region\":\"eu\"}")
+  let assert Ok(bootstrap) =
+    events_wire.poll(opened, descriptor, arguments, None, None, 5000)
+  client.close(opened)
+
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(db)
+  let assert Ok(_) = transfers.initialise(db)
+  let assert Ok(_) = moves.initialise(db)
+  let owner = "idle-events-session"
+  let assert Ok(_) =
+    conversation.create(
+      db,
+      session_info.Info(
+        owner,
+        "events",
+        "/tmp",
+        "scripted",
+        "m",
+        albedo_model.Responses,
+        session_info.Idle,
+        None,
+        None,
+        False,
+        None,
+      ),
+    )
+  let scope = storage.new(db, "mcp", events_ledger.tables)
+  let assert Ok(_) = inbox.extension_inbox().initialise(scope)
+  let assert Ok(_) = events_ledger.initialise(scope)
+  let assert Ok(subscription) =
+    events_ledger.create(
+      scope,
+      owner,
+      "fake",
+      "fingerprint",
+      descriptor.name,
+      "{\"region\":\"eu\"}",
+      None,
+      events_wire.Batch(..bootstrap, next_poll_ms: 1),
+      events_ledger.default_limits(),
+    )
+  let config =
+    events_config.Config(
+      json_input(
+        "{\"type\":\"http\",\"url\":\""
+        <> fake.url
+        <> "\",\"callTimeoutMs\":5000}",
+      ),
+      json_input("{}"),
+      "fingerprint",
+    )
+  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let seams = events_manager.Seams(fn(_) { Ok(config) }, fn(_) { True })
+  let assert Ok(first) = events_manager.start_with(host, seams)
+
+  // The first background poll is empty. It must not create any model input.
+  await(
+    fn() { list.length(requests(fake, "events/poll")) >= 2 },
+    "the daemon never polled the idle subscription",
+    10_000,
+  )
+  assert event_inputs(db) == []
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          event_json(
+            "{\"eventId\":\"first\",\"name\":\"email.received\",\"timestamp\":\"2026-11-25T15:00:00Z\",\"data\":{\"subject\":\"review posted\"}}",
+          ),
+        ),
+      ]),
+    )
+  make_due(db, subscription.id)
+  await(
+    fn() { list.length(event_inputs(db)) == 1 },
+    "an occurrence did not reach the session inbox",
+    10_000,
+  )
+  let assert Ok([after_first]) = events_ledger.list(scope, owner)
+  let assert [#(kind, delivery), ..] = event_inputs(db)
+  assert kind == "event"
+  assert delivery == "wait"
+  assert after_first.cursor != bootstrap.cursor
+  end_manager(first.pid)
+
+  // Keep the same store and fake history, then replace only the poll owner.
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          event_json(
+            "{\"eventId\":\"second\",\"name\":\"email.received\",\"timestamp\":\"2026-11-25T15:01:00Z\",\"data\":{\"subject\":\"CI finished\"}}",
+          ),
+        ),
+      ]),
+    )
+  let sent_before = list.length(requests(fake, "events/poll"))
+  make_due(db, subscription.id)
+  let assert Ok(second) = events_manager.start_with(host, seams)
+  await(
+    fn() { list.length(event_inputs(db)) == 2 },
+    "the replacement manager did not resume delivery",
+    10_000,
+  )
+  let assert Ok(resumed) =
+    requests(fake, "events/poll") |> list.drop(sent_before) |> list.first
+  assert field(poll_params(resumed), "cursor", decode.optional(decode.string))
+    == after_first.cursor
+  assert events_ledger.remove(scope, owner, subscription.id) == Ok(True)
+  end_manager(second.pid)
+  store.close(db)
+  stop(fake)
+}
+
+fn event_inputs(db: store.Store) -> List(#(String, String)) {
+  let decoder = {
+    use kind <- decode.field(0, decode.string)
+    use delivery <- decode.field(1, decode.string)
+    decode.success(#(kind, delivery))
+  }
+  let assert Ok(rows) =
+    store_fixture.read(
+      db,
+      "SELECT kind,deliver FROM mail WHERE recipient='idle-events-session' ORDER BY position",
+      [],
+      decoder,
+    )
+  rows
+}
+
+fn make_due(db: store.Store, id: String) -> Nil {
+  let assert Ok(_) =
+    store_fixture.write(
+      db,
+      "UPDATE mcp_event_subscriptions SET next_at=0 WHERE id=?",
+      [sqlight.text(id)],
+    )
+  Nil
+}
+
+fn end_manager(pid: process.Pid) -> Nil {
+  let monitor = process.monitor(pid)
+  process.unlink(pid)
+  process.kill(pid)
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(5000)
+  Nil
+}
+
+fn event_json(text: String) -> json.Json {
+  albedo_model.encode_value(json_input(text))
+}
+
+/// Events names schemas as JSON Schema, whose boolean forms are valid too.
+pub fn boolean_event_schemas_are_preserved_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_types",
+          event_json(
+            "[{\"name\":\"accept\",\"delivery\":[\"poll\"],\"inputSchema\":true,\"payloadSchema\":false},{\"name\":\"refuse\",\"delivery\":[\"poll\"],\"inputSchema\":false,\"payloadSchema\":true}]",
+          ),
+        ),
+      ]),
+    )
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let accept = event_descriptor(events, "accept")
+  let refuse = event_descriptor(events, "refuse")
+  assert decode.run(accept.input_schema, decode.bool) == Ok(True)
+  assert decode.run(accept.payload_schema, decode.bool) == Ok(False)
+  assert decode.run(refuse.input_schema, decode.bool) == Ok(False)
+  assert decode.run(refuse.payload_schema, decode.bool) == Ok(True)
+  client.close(opened)
+  stop(fake)
+}
+
+/// A burst must retain one invalidation, and rearming must accept a later one.
+/// A ping on the same stream proves the earlier notifications were processed.
+pub fn event_list_change_bursts_are_coalesced_until_rearmed_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let changed = process.new_subject()
+  client.on_events_change(opened, fn() { process.send(changed, Nil) })
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  let notification =
+    json.object([
+      #("jsonrpc", json.string("2.0")),
+      #("method", json.string("notifications/events/list_changed")),
+    ])
+  let burst = fn(marker: String) {
+    let _ = ask(fake, json.object([#("push", notification)]))
+    let _ = ask(fake, json.object([#("push", notification)]))
+    let _ =
+      ask(
+        fake,
+        json.object([
+          #(
+            "push",
+            json.object([
+              #("jsonrpc", json.string("2.0")),
+              #("id", json.string(marker)),
+              #("method", json.string("ping")),
+            ]),
+          ),
+        ]),
+      )
+    let answered = ask(fake, json.object([#("answer", json.string(marker))]))
+    assert field(answered, "id", decode.string) == marker
+    assert process.receive(changed, 0) == Ok(Nil)
+    assert process.receive(changed, 0) == Error(Nil)
+  }
+  burst("events-before-refresh")
+  client.on_events_change(opened, fn() { process.send(changed, Nil) })
+  burst("events-after-rearm")
   client.close(opened)
   stop(fake)
 }

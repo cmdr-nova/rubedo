@@ -13,11 +13,27 @@ every request, and change notifications on a ``subscriptions/listen`` stream.
 its metadata at the well-known path, answers a request without a live token
 from that server with 401 and a ``WWW-Authenticate`` challenge, and a call to
 the ``admin`` tool without the ``admin`` scope with 403 insufficient_scope.
-Every request it receives is kept in ``seen`` for the test to inspect.
+``events=True`` adds the poll-only Events extension to a modern server: it
+advertises ``io.modelcontextprotocol/events``, lists descriptors over paged
+``events/list`` and answers ``events/poll`` from an append-only history whose
+position is an opaque cursor. Every request it receives is kept in ``seen``
+for the test to inspect.
+
+Events semantics this fake holds to (ext-events ``beta/events/events.mdx``,
+pinned at c77b843): ``events/poll`` holds no per-client state, so two polls of
+the same cursor both see the same occurrences; ``cursor: null`` bootstraps at
+the current watermark; ``events/list`` and ``events/poll`` results carry
+``resultType: "complete"``; an ``events/*`` request needs the client's
+per-request ``io.modelcontextprotocol/events`` capability and at most
+``maxEvents: 50``; an events type's ``x-mcp-header`` argument must be mirrored
+in its ``Mcp-Param-*`` header. A server without ``events=True`` answers
+``events/*`` with -32601, as one that never advertised the extension must.
 """
 
+import datetime
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
@@ -32,6 +48,41 @@ TOOLS = [
     {"name": name, "description": f"{name} one message", "inputSchema": SCHEMA}
     for name in ("echo", "shout")
 ]
+EVENTS = "io.modelcontextprotocol/events"
+# One descriptor per x-mcp-header case a poll must mirror, one poll-only type,
+# and one that only offers webhook so a poll client must refuse it.
+EVENT_TYPES = [
+    {
+        "name": "email.received",
+        "description": "Fires when a new email arrives in the inbox",
+        "delivery": ["poll"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "from": {"type": "string", "description": "Sender glob"},
+                "region": {"type": "string", "x-mcp-header": "Region"},
+            },
+        },
+        "payloadSchema": {
+            "type": "object",
+            "properties": {"messageId": {"type": "string"}},
+        },
+    },
+    {
+        "name": "incident.created",
+        "description": "Fires when a new incident is created",
+        "delivery": ["webhook", "push", "poll"],
+        "inputSchema": {"type": "object", "properties": {"severity": {}}},
+        "payloadSchema": {"type": "object"},
+    },
+    {
+        "name": "audit.appended",
+        "description": "Fires when an audit row is appended",
+        "delivery": ["webhook"],
+        "inputSchema": {"type": "object"},
+        "payloadSchema": {"type": "object"},
+    },
+]
 
 
 class Server(ThreadingHTTPServer):
@@ -44,6 +95,9 @@ class Server(ThreadingHTTPServer):
         tools=None,
         oauth=None,
         resources: dict[str, str] | None = None,
+        events=False,
+        event_list_changed=True,
+        events_page_size=1,
     ):
         super().__init__(("127.0.0.1", 0), Handler)
         self.oauth = oauth
@@ -51,6 +105,22 @@ class Server(ThreadingHTTPServer):
         self.get = get
         self.resources = resources
         self.tools = TOOLS if tools is None else tools
+        # The Events extension: off unless asked for, so every earlier case
+        # keeps its capabilities byte for byte.
+        self.events = events and modern
+        self.event_list_changed = event_list_changed
+        self.event_types = [dict(event) for event in EVENT_TYPES]
+        self.events_page_size = events_page_size
+        # Append-only occurrence history; a poll reads it from a cursor and
+        # never removes from it. ``event_floor`` is where replay starts after
+        # a gap: the lowest cursor position still served.
+        self.event_log = []
+        self.event_floor = 0
+        self.event_error = None
+        self.event_result_type = "complete"
+        self.event_oversize = None
+        self.event_catalog_pad = 0
+        self.event_mismatch = False
         self.seen = []
         self.answers = {}
         self.answered = threading.Condition()
@@ -67,6 +137,11 @@ class Server(ThreadingHTTPServer):
         return {
             **({"tools": {"listChanged": True}} if self.tools else {}),
             **({"resources": {}} if self.resources is not None else {}),
+            **(
+                {"extensions": {EVENTS: {"listChanged": self.event_list_changed}}}
+                if self.events
+                else {}
+            ),
         }
 
     @property
@@ -99,6 +174,22 @@ class Server(ThreadingHTTPServer):
             self.outbox.append(message)
             self.answered.notify_all()
 
+    def emit_event(self, occurrence):
+        """Appends one occurrence to the events history."""
+        with self.answered:
+            self.event_log.append(occurrence)
+            self.answered.notify_all()
+
+    def events_cursor(self):
+        """The current history watermark as a cursor."""
+        with self.answered:
+            return f"cursor-{len(self.event_log)}"
+
+    def events_seen(self):
+        """The api-keyed occurrence history, oldest first."""
+        with self.answered:
+            return list(self.event_log)
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -122,6 +213,12 @@ class Handler(BaseHTTPRequestHandler):
                 "method": self.headers.get("mcp-method"),
                 "name": self.headers.get("mcp-name"),
                 "param": self.headers.get("mcp-param-message"),
+                # Every mirrored parameter header, by lowercased name.
+                "params": {
+                    key.lower(): value
+                    for key, value in self.headers.items()
+                    if key.lower().startswith("mcp-param-")
+                },
                 "last_event": self.headers.get("last-event-id"),
                 "authorization": self.headers.get("authorization"),
                 "message": message,
@@ -237,14 +334,14 @@ class Handler(BaseHTTPRequestHandler):
         self.record(message)
         if self.refused(message):
             return
-        if self.mcp_server.modern:
-            return self.modern(message)
         method, id = message.get("method"), message.get("id")
         if method is None:
             with self.mcp_server.answered:
                 self.mcp_server.answers[id] = message
                 self.mcp_server.answered.notify_all()
             return self.accepted()
+        if self.mcp_server.modern:
+            return self.modern(message)
         if id is None:
             if method == "notifications/cancelled":
                 key = ("cancelled", message["params"]["requestId"])
@@ -364,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 },
             )
+        if method.startswith("events/"):
+            return self.events_request(id, method, params)
         if method in ("resources/list", "resources/templates/list"):
             key = "resources" if method == "resources/list" else "resourceTemplates"
             return self.json(id, {"resultType": "complete", key: []})
@@ -390,13 +489,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(id, {"resultType": "complete", **echoed(params)})
         if method == "subscriptions/listen":
             self.start_events()
+            asked = params.get("notifications") or {}
+            acknowledged = {"toolsListChanged": True}
+            # Only a server that declared events listChanged may echo it.
+            if self.mcp_server.events and asked.get("eventsListChanged"):
+                if self.mcp_server.event_list_changed:
+                    acknowledged["eventsListChanged"] = True
             self.event(
                 {
                     "jsonrpc": "2.0",
                     "method": "notifications/subscriptions/acknowledged",
                     "params": {
                         "_meta": {"io.modelcontextprotocol/subscriptionId": id},
-                        "notifications": {"toolsListChanged": True},
+                        "notifications": acknowledged,
                     },
                 }
             )
@@ -404,6 +509,151 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(
             id, error={"code": -32601, "message": "Method not found"}, status=404
         )
+
+    def events_request(self, id, method, params):
+        """The poll-only Events extension: list, and stateless poll."""
+        server = self.mcp_server
+        if not server.events:
+            # A server that never advertised the extension must answer this.
+            return self.json(
+                id, error={"code": -32601, "message": "Method not found"}, status=200
+            )
+        meta = params.get("_meta") or {}
+        declared = meta.get("io.modelcontextprotocol/clientCapabilities") or {}
+        if EVENTS not in (declared.get("extensions") or {}):
+            return self.json(
+                id,
+                error={
+                    "code": -32602,
+                    "message": "the client did not declare the Events extension",
+                },
+                status=400,
+            )
+        if method == "events/list":
+            cursor = params.get("cursor")
+            size = server.events_page_size
+            if server.event_catalog_pad:
+                # A catalogue far larger than a client may keep.
+                pad = server.event_catalog_pad
+                return self.json(
+                    id,
+                    {
+                        "resultType": "complete",
+                        "events": [
+                            {
+                                "name": "pad",
+                                "delivery": ["poll"],
+                                "description": "x" * pad,
+                            }
+                        ],
+                    },
+                )
+            start = 0 if cursor is None else int(cursor.removeprefix("events-"))
+            page = server.event_types[start : start + size]
+            body = {"resultType": "complete", "events": page}
+            if start + size < len(server.event_types):
+                body["nextCursor"] = f"events-{start + size}"
+            return self.json(id, body)
+        if method == "events/poll":
+            return self.event_poll(id, params)
+        return self.json(
+            id, error={"code": -32601, "message": "Method not found"}, status=200
+        )
+
+    def event_poll(self, id, params):
+        """One self-contained poll: no per-client state, and only this
+        subscription's occurrences. The cursor is a position in the global
+        history, so two subscriptions to different names may each see their
+        own occurrences from the same position."""
+        server = self.mcp_server
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        if name not in [event["name"] for event in server.event_types]:
+            return self.json(
+                id, error={"code": -32023, "message": "no such event type"}
+            )
+        if self.headers.get("mcp-name") != name:
+            return self.json(
+                id,
+                error={"code": -32020, "message": "Header mismatch: Mcp-Name"},
+                status=400,
+            )
+        # An annotated argument is mirrored into its header, as for a tool.
+        region = arguments.get("region")
+        if region is not None and self.headers.get("mcp-param-region") != region:
+            return self.json(
+                id,
+                error={"code": -32020, "message": "Header mismatch: Mcp-Param-Region"},
+                status=400,
+            )
+        max_events = params.get("maxEvents")
+        if max_events is not None and not 0 < max_events <= 50:
+            return self.json(
+                id, error={"code": -32602, "message": "maxEvents must be 1..50"}
+            )
+        if server.event_error is not None:
+            error, server.event_error = server.event_error, None
+            return self.json(id, error=error)
+        with server.answered:
+            log = list(server.event_log)
+            floor = server.event_floor
+        limit = max_events if max_events is not None else 50
+        cursor = params.get("cursor")
+        max_age = params.get("maxAgeMs")
+        # `maxAgeMs` is ignored for a null cursor, which already starts now.
+        age_floor = None
+        if cursor is not None and isinstance(max_age, int):
+            age_floor = now_ms() - max_age
+        truncated = False
+        if cursor is None:
+            position = len(log)
+        else:
+            position = int(cursor.removeprefix("cursor-"))
+            if position < floor:
+                position = floor
+                truncated = True
+        selected = []
+        while position < len(log) and len(selected) < limit:
+            item = log[position]
+            position += 1
+            if age_floor is not None and timestamp_ms(item) < age_floor:
+                # Before the replay window: skipped, and the client is told.
+                truncated = True
+                continue
+            if item.get("name") == name:
+                selected.append(dict(item))
+        has_more = any(item.get("name") == name for item in log[position:])
+        body = {
+            "resultType": server.event_result_type,
+            "events": selected,
+            "cursor": f"cursor-{position}",
+            "truncated": truncated,
+            "hasMore": has_more,
+            "nextPollMs": 30000,
+        }
+        if server.event_mismatch:
+            # One occurrence of another event type: a malformed poll answer.
+            server.event_mismatch = False
+            body["events"] = [
+                {
+                    "eventId": "evt_other",
+                    "name": "incident.created",
+                    "timestamp": utc_now(),
+                    "data": {},
+                }
+            ]
+        if server.event_oversize is not None:
+            pad = server.event_oversize
+            server.event_oversize = None
+            body["events"] = [
+                {
+                    "eventId": "evt_pad",
+                    "name": name,
+                    "timestamp": utc_now(),
+                    "data": {"pad": "x" * pad},
+                }
+            ]
+        return self.json(id, body)
 
     def accepted(self):
         self.empty(202)
@@ -443,6 +693,29 @@ class Handler(BaseHTTPRequestHandler):
             self.event(message)
 
 
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def utc_now():
+    """RFC 3339 UTC text with millisecond precision."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + (
+        ".%03dZ" % (now_ms() % 1000)
+    )
+
+
+def timestamp_ms(occurrence):
+    """Milliseconds since the epoch for an occurrence's ISO 8601 timestamp."""
+    text = occurrence.get("timestamp") or ""
+    try:
+        return int(
+            datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+            * 1000
+        )
+    except ValueError:
+        return 0
+
+
 def echoed(params, roots=None):
     text = json.dumps(
         {
@@ -465,7 +738,15 @@ def serve(arguments):
     conformance suite): prints its URL, then answers one JSON command per
     stdin line with one JSON line. Commands: {"push": message},
     {"tools": [...]}, {"seen": null}, {"answer": id}, {"streams": null},
-    {"expire": null}. EOF stops it."""
+    {"expire": null}. Events: {"emit_event": occurrence} appends one to the
+    history, {"event_gap": true} drops replay behind the current watermark,
+    {"event_cursor": null} is the watermark's cursor, {"event_error": {...}}
+    makes the next poll fail, {"event_result_type": "..."} sets the next
+    results' resultType, {"event_oversize": n} makes the next poll's one
+    occurrence's data `n` bytes, {"event_mismatch": true} makes the next poll
+    return an occurrence of another type, {"event_catalog_pad": n} makes
+    events/list answer one descriptor with an `n`-byte description, and
+    {"event_types": [...]} replaces the descriptors. EOF stops it."""
     import argparse
     import sys
 
@@ -474,12 +755,18 @@ def serve(arguments):
     parser.add_argument("--no-get", action="store_true")
     parser.add_argument("--tools")
     parser.add_argument("--resources")
+    parser.add_argument("--events", action="store_true")
+    parser.add_argument("--no-events-list-changed", action="store_true")
+    parser.add_argument("--events-page-size", type=int, default=1)
     options = parser.parse_args(arguments)
     server = Server(
         modern=options.modern,
         get=not options.no_get,
         tools=json.loads(options.tools) if options.tools else None,
         resources=json.loads(options.resources) if options.resources else None,
+        events=options.events,
+        event_list_changed=not options.no_events_list_changed,
+        events_page_size=options.events_page_size,
     ).start()
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:
@@ -498,6 +785,35 @@ def serve(arguments):
             answer = server.wait_for_stream()
         elif "expire" in command:
             server.expire_next_call.set()
+            answer = None
+        elif "emit_event" in command:
+            server.emit_event(command["emit_event"])
+            answer = None
+        elif "event_gap" in command:
+            # Every occurrence up to now is gone: replay starts here.
+            with server.answered:
+                server.event_floor = len(server.event_log)
+                server.answered.notify_all()
+            answer = None
+        elif "event_cursor" in command:
+            answer = server.events_cursor()
+        elif "event_error" in command:
+            server.event_error = command["event_error"]
+            answer = None
+        elif "event_result_type" in command:
+            server.event_result_type = command["event_result_type"]
+            answer = None
+        elif "event_oversize" in command:
+            server.event_oversize = command["event_oversize"]
+            answer = None
+        elif "event_mismatch" in command:
+            server.event_mismatch = True
+            answer = None
+        elif "event_catalog_pad" in command:
+            server.event_catalog_pad = command["event_catalog_pad"]
+            answer = None
+        elif "event_types" in command:
+            server.event_types = command["event_types"]
             answer = None
         else:
             answer = {"error": "unknown command"}
