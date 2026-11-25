@@ -93,7 +93,7 @@ class DarwinExitEpermTest(unittest.TestCase):
     @settings(max_examples=hypothesis_profiles.cases(60))
     def test_darwin_group_marks_szomb_and_p_wexit_as_non_live(self, records):
         with mock.patch.object(
-            albedo_proc.LIBC, "sysctl", side_effect=fake_sysctl(records)
+            albedo_proc.LIBC, "sysctl", side_effect=fake_sysctl(records), create=True
         ):
             got = albedo_proc.darwin_group(12345)
         expected = [
@@ -111,6 +111,7 @@ class DarwinExitEpermTest(unittest.TestCase):
                 albedo_proc.LIBC,
                 "sysctl",
                 side_effect=fake_sysctl([(pgid, 2, P_WEXIT | 0x0004)]),
+                create=True,
             ),
             mock.patch.object(
                 os, "killpg", side_effect=PermissionError(1, "Operation not permitted")
@@ -157,7 +158,9 @@ class DarwinExitEpermTest(unittest.TestCase):
 
         with (
             mock.patch.object(albedo_proc.sys, "platform", "darwin"),
-            mock.patch.object(albedo_proc.LIBC, "sysctl", side_effect=stepped_sysctl),
+            mock.patch.object(
+                albedo_proc.LIBC, "sysctl", side_effect=stepped_sysctl, create=True
+            ),
             mock.patch.object(os, "killpg", side_effect=stepped_killpg),
             mock.patch.object(
                 albedo_proc, "leader_token", return_value="1795560000.000000"
@@ -173,7 +176,10 @@ class DarwinExitEpermTest(unittest.TestCase):
         with (
             mock.patch.object(albedo_proc.sys, "platform", "darwin"),
             mock.patch.object(
-                albedo_proc.LIBC, "sysctl", side_effect=fake_sysctl([(pgid, 2, 0)])
+                albedo_proc.LIBC,
+                "sysctl",
+                side_effect=fake_sysctl([(pgid, 2, 0)]),
+                create=True,
             ),
             mock.patch.object(
                 os, "killpg", side_effect=PermissionError(1, "Operation not permitted")
@@ -217,10 +223,31 @@ class DarwinExitEpermTest(unittest.TestCase):
         self.assertTrue(ending.gone, ending)
 
 
+class LinuxUnixDiagParserTest(unittest.TestCase):
+    def test_parses_unix_diag_peer_and_stops_on_done_or_error(self):
+        # SOCK_DIAG_BY_FAMILY (20) with udiag_ino=101 and UNIX_DIAG_PEER (2) -> 202
+        attr = struct.pack("=HHI", 8, 2, 202)
+        diag = (
+            struct.pack("=IHHII", 40, 20, 0, 1, 0)
+            + struct.pack("=BBBBIII", 1, 1, 1, 0, 101, 0, 0)
+            + attr
+        )
+        done_msg = struct.pack("=IHHII", 16, 3, 0, 1, 0)
+        peers: dict[int, int] = {}
+        self.assertIs(albedo_proc._parse_linux_unix_peers(diag, peers), False)
+        self.assertIs(albedo_proc._parse_linux_unix_peers(done_msg, peers), True)
+        self.assertEqual(peers, {101: 202})
+
+        err_msg = struct.pack("=IHHIIi", 20, 2, 0, 1, 0, -2)
+        self.assertIsNone(albedo_proc._parse_linux_unix_peers(err_msg, {}))
+
+
 class ControlPersistReparentTest(unittest.TestCase):
     """Vent 77: ProxyCommands reparented to pid 1 by OpenSSH control_persist_detach() must stay alive."""
 
     def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan(self):
+        if sys.platform == "linux" and albedo_proc._query_linux_unix_peers() is None:
+            self.skipTest("kernel lacks AF_UNIX SOCK_DIAG (unix_diag)")
         script = (
             "import os, socket, sys, time\n"
             "sp0, sp1 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)\n"

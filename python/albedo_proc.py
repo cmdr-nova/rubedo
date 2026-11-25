@@ -424,54 +424,61 @@ def _darwin_peer_endpoints(pid: int) -> tuple[set[int], set[int]]:
     return locals_set, peers_set
 
 
-def _linux_unix_peers() -> dict[int, int]:
+def _parse_linux_unix_peers(data: bytes, peers: dict[int, int]) -> bool | None:
+    """Parse one netlink recv buffer; True on DONE, None on ERROR, False to continue."""
+    offset = 0
+    while offset + 16 <= len(data):
+        nl_len, nl_type, _, _, _ = struct.unpack_from("=IHHII", data, offset)
+        if nl_len < 16 or offset + nl_len > len(data):
+            return True
+        if nl_type == 2:  # NLMSG_ERROR
+            return None
+        if nl_type == 3:  # NLMSG_DONE
+            return True
+        if nl_type == 20 and nl_len >= 32:
+            ino = struct.unpack_from("=I", data, offset + 20)[0]
+            attr = offset + 32
+            end_attr = offset + nl_len
+            while attr + 4 <= end_attr:
+                alen, atype = struct.unpack_from("=HH", data, attr)
+                if alen < 4 or attr + alen > end_attr:
+                    break
+                if atype == 2 and alen >= 8:  # UNIX_DIAG_PEER
+                    peers[ino] = struct.unpack_from("=I", data, attr + 4)[0]
+                attr += (alen + 3) & ~3
+        offset += (nl_len + 3) & ~3
+    return False
+
+
+def _query_linux_unix_peers() -> dict[int, int] | None:
     import socket
 
     peers: dict[int, int] = {}
     try:
         sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4)
     except OSError:
-        return peers
+        return None
     try:
         sock.settimeout(0.5)
-        req = (
-            struct.pack(
-                "=IHHIIBBHIIII", 40, 20, 0x301, 1, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0x04, 0
-            )
-            + b"\x00\x00\x00\x00"
+        sock.bind((0, 0))
+        req = struct.pack(
+            "=IHHIIBBHIIIII", 40, 20, 0x301, 1, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0x04, 0, 0
         )
-        sock.send(req)
+        sock.sendto(req, (0, 0))
         while True:
-            data = sock.recv(65536)
-            offset = 0
-            done = False
-            while offset + 16 <= len(data):
-                nl_len, nl_type, _, _, _ = struct.unpack_from("=IHHII", data, offset)
-                if nl_len < 16 or offset + nl_len > len(data):
-                    done = True
-                    break
-                if nl_type == 3:  # NLMSG_DONE
-                    done = True
-                    break
-                if nl_type == 20 and nl_len >= 32:
-                    ino = struct.unpack_from("=I", data, offset + 20)[0]
-                    attr = offset + 32
-                    end_attr = offset + nl_len
-                    while attr + 4 <= end_attr:
-                        alen, atype = struct.unpack_from("=HH", data, attr)
-                        if alen < 4 or attr + alen > end_attr:
-                            break
-                        if atype == 2 and alen >= 8:  # UNIX_DIAG_PEER
-                            peers[ino] = struct.unpack_from("=I", data, attr + 4)[0]
-                        attr += (alen + 3) & ~3
-                offset += (nl_len + 3) & ~3
-            if done:
-                break
+            step = _parse_linux_unix_peers(sock.recv(65536), peers)
+            if step is None:
+                return None
+            if step:
+                return peers
     except OSError:
-        pass
+        return None
     finally:
         sock.close()
-    return peers
+
+
+def _linux_unix_peers() -> dict[int, int]:
+    return _query_linux_unix_peers() or {}
 
 
 def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:

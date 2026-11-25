@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import pickle
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -299,6 +300,7 @@ class ViewJjWorkspaceTest(unittest.TestCase):
             else:
                 self.assertEqual(view._jj_root(cur), expected)
 
+    @unittest.skipUnless(shutil.which("jj"), "jj is not installed")
     def test_view_diff_in_jj_only_worktree_from_subdir_file_and_nested_cwd(
         self,
     ) -> None:
