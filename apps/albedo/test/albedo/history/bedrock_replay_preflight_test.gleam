@@ -212,6 +212,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     closing: False,
     blocked_until: 0,
     blocking: None,
+    safety_halted: None,
     holding_failure: False,
     held: dict.new(),
     generation: "fixture",

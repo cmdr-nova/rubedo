@@ -1,8 +1,8 @@
 import albedo_json/fields
 import albedo_model as types
 import albedo_model/cost
-import albedo_model/refusal
 import albedo_model/replay
+import albedo_openai/refusal
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -433,7 +433,7 @@ fn provider_failure(
   error: dynamic.Dynamic,
   context: String,
 ) -> Result(a, types.Error) {
-  Error(refusal.openai_event(
+  Error(refusal.event(
     error,
     "provider sent an unrecognised "
       <> context

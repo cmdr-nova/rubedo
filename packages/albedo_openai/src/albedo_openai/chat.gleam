@@ -3,8 +3,8 @@ import albedo_json/fields
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/reasoning
-import albedo_model/refusal
 import albedo_model/replay
+import albedo_openai/refusal
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -107,7 +107,7 @@ fn decode_chunk(value: dynamic.Dynamic) -> Result(Chunk, types.Error) {
       decode.map(decode.string, Some),
     )
   case decode.run(value, error_decoder) {
-    Ok(Some(message)) -> Error(refusal.openai_event(value, message))
+    Ok(Some(message)) -> Error(refusal.event(value, message))
     _ ->
       decode.run(value, chunk_decoder())
       |> result.map_error(fn(error) {

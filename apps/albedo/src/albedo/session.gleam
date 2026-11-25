@@ -817,6 +817,7 @@ pub fn start(
         closing: False,
         blocked_until: 0,
         blocking: None,
+        safety_halted: None,
         holding_failure: False,
         held: held_map,
         generation: generation,
@@ -2070,12 +2071,16 @@ fn handle(
         session_state.State(..session_naming.cancel(state), moved: Some(detail)),
       )
     ShakeMedia(selectors, reply) -> {
+      let was_halted = session_state.halted_for_safety(state)
       let #(state, shaken) = session_shake.shake(state, selectors)
+      let state = wake_if_unhalted(state, was_halted)
       answer(state, reply, shaken)
     }
     SwitchModel(caller, provider, model, reply) -> {
+      let was_halted = session_state.halted_for_safety(state)
       let #(state, changed) =
         session_switch.queue(state, caller, provider, model)
+      let state = wake_if_unhalted(state, was_halted)
       answer(state, reply, changed)
     }
     RequestBoundary(id, reply) -> {
@@ -2098,6 +2103,7 @@ fn handle(
       case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
         Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
         _ -> {
+          let was_halted = session_state.halted_for_safety(state)
           let #(state, changed) =
             session_configure.change(
               state,
@@ -2105,7 +2111,12 @@ fn handle(
             )
           case changed {
             Error(error) -> answer(state, reply, Error(error))
-            Ok(_) -> answer(state, reply, capture_state(state))
+            Ok(_) ->
+              answer(
+                wake_if_unhalted(state, was_halted),
+                reply,
+                capture_state(state),
+              )
           }
         }
       }
@@ -2409,11 +2420,13 @@ fn handle(
       }
     }
     ChangeModel(model, provider_name, effort, reply) -> {
+      let was_halted = session_state.halted_for_safety(state)
       let #(state, outcome) =
         session_configure.change(
           stirred(state),
           session_configure.SelectModel(model, provider_name, effort),
         )
+      let state = wake_if_unhalted(state, was_halted)
       answer(
         state,
         reply,
@@ -5338,6 +5351,7 @@ fn prepare_turn_pipeline(
       ..state,
       active_submissions: submissions,
       blocked_until: 0,
+      safety_halted: None,
     )
   Ok(#(
     state,
@@ -5525,6 +5539,30 @@ fn finish_turn(
     }
     _, _, _, _, _, _ -> fn(_) { Ok(Nil) }
   }
+  let state = case run.work, run.cancelled, state.closing, failure {
+    turn.Turn(..),
+      False,
+      False,
+      Error(loop.ProviderFailed(types.Refused(types.ContentRefused(..), ..), _))
+    ->
+      session_state.State(
+        ..state,
+        safety_halted: Some(session_state.SafetyHalt(
+          state.info.provider,
+          state.info.model,
+          state.info.cyber_access,
+        )),
+      )
+      |> session_state.emit(view.note(
+        "daemon",
+        "auto-wake on mail paused after safety refusal on "
+          <> state.info.provider
+          <> "/"
+          <> state.info.model
+          <> "; switch models, compact, or send a message to continue",
+      ))
+    _, _, _, _ -> state
+  }
   // The run holds the session until its end is durable, so nothing starts
   // behind a turn the store still calls running.
   session_state.State(..state, finishing: True)
@@ -5663,6 +5701,14 @@ fn finished_turn(
       ))
     }
     _, _ -> state
+  }
+  let state = case run.work, run.cancelled, outcome, persisted {
+    turn.Compaction(_, _, turn.CompactionReport(observation: Some(_), ..)),
+      False,
+      Ok(_),
+      Ok(_)
+    -> session_state.State(..state, safety_halted: None)
+    _, _, _, _ -> state
   }
   let state =
     session_state.State(..state, active_submissions: [])
@@ -7008,7 +7054,7 @@ fn inbox_changed(state: State) -> State {
     }
     None, True, _ -> state
     None, False, None ->
-      case failure_waits(state) {
+      case !session_state.halted_for_safety(state) && failure_waits(state) {
         True -> {
           let _ =
             albedo_clock.send_after(state.self, failure_hold_ms, StartQueued)
@@ -7036,9 +7082,25 @@ fn failure_waits(state: State) -> Bool {
   })
 }
 
+fn wake_if_unhalted(state: State, was_halted: Bool) -> State {
+  case
+    was_halted
+    && !session_state.halted_for_safety(state)
+    && turn.running(state.activity) == None
+    && queue_starts(state)
+  {
+    True -> queue_start(state)
+    False -> state
+  }
+}
+
 /// Whether a row waiting in the inbox starts a turn.
 fn queue_starts(state: State) -> Bool {
-  queued(state) |> result.map(turn.starts_turn) |> result.unwrap(False)
+  let check = case session_state.halted_for_safety(state) {
+    True -> turn.starts_turn_while_halted
+    False -> turn.starts_turn
+  }
+  queued(state) |> result.map(check) |> result.unwrap(False)
 }
 
 /// The waiting rows `pick` chooses, as submissions, in queue order.

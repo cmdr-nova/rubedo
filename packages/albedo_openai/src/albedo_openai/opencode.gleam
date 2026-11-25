@@ -3,10 +3,10 @@
 
 import albedo_model.{type Error, type Request, Responses} as types
 import albedo_model/cost
-import albedo_model/refusal
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_openai/bridge
+import albedo_openai/refusal
 import albedo_openai/request as openai_request
 import gleam/dynamic.{type Dynamic}
 import gleam/json
@@ -45,7 +45,7 @@ pub fn encode_responses(
     None,
     client.max_event_bytes,
     True,
-    refusal: refusal.openai,
+    refusal: refusal.http,
   )
 }
 

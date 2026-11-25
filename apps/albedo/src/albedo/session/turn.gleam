@@ -404,9 +404,25 @@ fn starts(delivery: mail_value.Delivery) -> Bool {
   }
 }
 
+/// Whether a waiting row is a person's prompt rather than an automatic wake
+/// (mail, webhook, external event, or background job).
+pub fn human_input(row: Queued) -> Bool {
+  case row.kind {
+    mail_value.Input(mail_value.Typed)
+    | mail_value.Input(mail_value.Continued)
+    | mail_value.Input(mail_value.Editor) -> True
+    _ -> False
+  }
+}
+
 /// Whether one of these waiting rows starts a turn.
 pub fn starts_turn(queued: List(Queued)) -> Bool {
   list.any(queued, fn(row) { starts(row.delivery) })
+}
+
+/// While halted on a safety refusal, only a person's prompt starts a turn.
+pub fn starts_turn_while_halted(queued: List(Queued)) -> Bool {
+  list.any(queued, fn(row) { starts(row.delivery) && human_input(row) })
 }
 
 /// The rows a new turn starts with. A row read alone takes its turn by

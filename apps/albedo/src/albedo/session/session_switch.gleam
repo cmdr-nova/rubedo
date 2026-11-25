@@ -157,7 +157,9 @@ fn apply(
       case outcome {
         Error(error) -> #(state, Error(refusal.explain(error)))
         Ok(saved) -> {
-          let changed = session_history.remember(changed, [note.0], timestamp)
+          let changed =
+            session_state.State(..changed, safety_halted: None)
+            |> session_history.remember([note.0], timestamp)
           let changed = case turn.running(changed.activity) {
             None -> changed
             Some(_) -> session_state.State(..changed, history: None)

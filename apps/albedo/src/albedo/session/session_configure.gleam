@@ -306,6 +306,12 @@ pub fn change(
             cyber_access: saved.cyber_access,
           ),
           history: history,
+          safety_halted: case
+            model_changed || saved.cyber_access != state.info.cyber_access
+          {
+            True -> None
+            False -> state.safety_halted
+          },
           context: case model_changed || context_changed {
             True -> session_state.unprepared()
             False -> state.context

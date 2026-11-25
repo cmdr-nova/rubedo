@@ -130,6 +130,18 @@ through `queue_start` in
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam), not with a bare
 `StartQueued` send.
 
+When a turn ends with a provider `ContentRefused` refusal (such as OpenAI's
+cybersecurity-risk refusal decoded in
+[`albedo_openai/refusal`](../packages/albedo_openai/src/albedo_openai/refusal.gleam)),
+the actor records `safety_halted` for the current
+`(provider, model, cyber_access)` and halts automatic wakes (`Mail`, `JobWake`,
+`IsolatedEvent`) so incoming letters do not crash-loop over the same poisoned
+history, while still reporting the failure once to any owed parent requester.
+Waiting mail stays in the inbox until the model, provider, or `cyber_access`
+changes, a compaction rewrites history, `/shake` drops media, a rewind reloads
+the session, or a person sends a prompt. Because `safety_halted` lives in actor
+state rather than the database, a daemon restart clears it.
+
 Session deletion coordinates closure with the runtime and durable state.
 [`session_deletion.gleam`](../apps/albedo/src/albedo/session/session_deletion.gleam)
 owns the daemon deletion path. Agent code cannot invoke deletion through

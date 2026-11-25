@@ -59,6 +59,12 @@ pub type KernelNotice {
   KernelNotice(text: String, resets: Bool)
 }
 
+/// Why mail wakes are paused until the model, safety tier, or history
+/// changes.
+pub type SafetyHalt {
+  SafetyHalt(provider: String, model: String, cyber_access: Option(String))
+}
+
 pub type State(message) {
   State(
     title_job: Option(TitleJob),
@@ -141,6 +147,7 @@ pub type State(message) {
     blocked_until: Int,
     /// Why waiting inputs could not start a turn, until `blocked_until`.
     blocking: Option(String),
+    safety_halted: Option(SafetyHalt),
     /// A child's failure letter waits briefly for its siblings' before its
     /// turn starts; the session reports itself preparing meanwhile.
     holding_failure: Bool,
@@ -481,6 +488,18 @@ pub fn unwatch_glances(state: State(message)) -> State(message) {
       let _ = process.cancel_timer(timer)
       State(..state, glance_timer: None)
     }
+  }
+}
+
+/// Whether automatic mail/job wakes are paused after a content/safety refusal
+/// on the current provider, model, and cyber-access tier.
+pub fn halted_for_safety(state: State(message)) -> Bool {
+  case state.safety_halted {
+    Some(halt) ->
+      halt.provider == state.info.provider
+      && halt.model == state.info.model
+      && halt.cyber_access == state.info.cyber_access
+    None -> False
   }
 }
 

@@ -5,8 +5,8 @@ import albedo_clock
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
-import albedo_model/refusal as openai_refusal
 import albedo_openai
+import albedo_openai/refusal as openai_refusal
 import albedo_openai/request as shared
 import albedo_openai/stream
 import albedo_sdk/network_context
@@ -107,7 +107,7 @@ pub fn stream(
 /// Codex's failures read as OpenAI's, except a 429, whose body says whether a
 /// usage limit (lasting, until its reset) or a rate limit (brief) was hit.
 pub fn refusal(status: Int, body: String) -> types.Error {
-  case openai_refusal.openai(status, body), status {
+  case openai_refusal.http(status, body), status {
     types.Refused(_, at, detail), 429 ->
       case usage_limit(body, albedo_clock.system_ms()) {
         Ok(#(until, lasting)) ->

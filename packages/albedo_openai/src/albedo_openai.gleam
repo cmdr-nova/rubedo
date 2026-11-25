@@ -28,9 +28,9 @@ import albedo_model.{
   type Turn, ChatCompletions, Responses,
 } as types
 import albedo_model/cost
-import albedo_model/refusal
 import albedo_model_stream.{type Reducer}
 import albedo_model_stream/http
+import albedo_openai/refusal
 import albedo_openai/request
 import albedo_openai/stream as reducer
 import albedo_sse as sse
@@ -134,7 +134,7 @@ pub fn encode_request(
     None,
     client.max_event_bytes,
     require_event_stream: True,
-    refusal: refusal.openai,
+    refusal: refusal.http,
   ))
 }
 

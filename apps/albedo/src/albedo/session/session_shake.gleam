@@ -163,6 +163,7 @@ fn drop(
           ..state,
           history: None,
           history_rewritten: running,
+          safety_halted: None,
           shaken: list.append(state.shaken, held_back),
         )
         |> session_state.invalidate(
