@@ -580,6 +580,43 @@ kernels. The Python interface exposes job inspection, interruption, stopping,
 and liveness operations in
 [`kernel.gleam`](../apps/albedo/src/albedo/kernel.gleam).
 
+## The restart log
+
+One line in `daemon.log` records every kernel stop or restart, wherever it was
+decided:
+
+```
+kernel: restart session=<id> instance=<old>-><new> cause=<cause> uptime=<s> rss_peak=? at=<ISO-8601 UTC>
+```
+
+[`kernel/restart_log.gleam`](../apps/albedo/src/albedo/kernel/restart_log.gleam)
+owns the cause names and the line. `instance` names the kernel that ended and
+the one replacing it, `?` for either when it is unknown, and `uptime` is the
+seconds the driver served the kernel, `?` when no one kept them. `rss_peak` is
+always `?`: the maintenance sweep samples live kernel resident sizes, but the
+daemon keeps no peak of one, so nothing invents one here. `at` is the wall time,
+which the daemon's other log lines mostly lack.
+
+`cause` is one of:
+
+| cause                         | written where                                                                                 |
+| ----------------------------- | --------------------------------------------------------------------------------------------- |
+| `budget`                      | the maintenance sweep's kernel-budget release, loaded or reattached                           |
+| `signal:SIGTERM` and siblings | the kernel's own `kernel.log` names the signal it died on                                     |
+| `exit:<status>`               | the driver's port saw a status, and no signal explains it                                     |
+| `startup_failed`              | a boot failed before the kernel served, with no status                                        |
+| `upgrade`                     | the daemon swapped a stale kernel for one on the current bundle                               |
+| `cap_exceeded`                | cell threads outlived the memory cap that interrupted the cell                                |
+| `unresponsive`                | a wedged kernel, or a cell that outlived its deadline                                         |
+| `idle`                        | the session's rest timer let an idle kernel go with its namespace saved                       |
+| `user`                        | a person's `/kernel restart`, close, delete, workspace move, or foreign-workspace replacement |
+| `unknown`                     | nothing the daemon saw says why                                                               |
+
+`unknown` is for the paths that genuinely cannot tell: a connection that carried
+garbage, an owner that ended without a stop, a remote kernel whose grace expired
+on its own host, or a port exit with no status. A path that has an exit status
+or a death note records that instead, so `unknown` stays rare.
+
 ## Lifecycle owners
 
 [`launch.gleam`](../apps/albedo/src/albedo/kernel/launch.gleam) selects

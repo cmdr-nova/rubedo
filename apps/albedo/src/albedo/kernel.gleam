@@ -5,6 +5,7 @@ import albedo/kernel/driver
 import albedo/kernel/environment
 import albedo/kernel/link
 import albedo/kernel/python_tree
+import albedo/kernel/restart_log
 import albedo/kernel/spare
 import albedo/kernel/state_file
 import albedo/kernel/supervision.{type Remote, Remote}
@@ -84,6 +85,12 @@ pub type Observation {
 
 pub fn observation(kernel: Kernel) -> Result(Observation, Nil) {
   driver.observation(kernel) |> result.map(observed)
+}
+
+/// The kernel's instance id from the facts its driver last published, or None
+/// when the driver is gone. No call: safe where a stop is being logged.
+pub fn instance(kernel: Kernel) -> Option(String) {
+  driver.instance(kernel)
 }
 
 /// The run jobs that will wake their session: every listed command job not
@@ -523,6 +530,18 @@ pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
             Nil
           }
         }
+        // An orphan is a kernel left behind by an earlier daemon; the sweep
+        // ended it, and the line names it and why it went.
+        restart_log.log(restart_log.describe(
+          record.session,
+          Some(record.kernel),
+          None,
+          case surplus {
+            True -> restart_log.Budget
+            False -> restart_log.Idle
+          },
+          None,
+        ))
       }
     }
   })
@@ -990,6 +1009,7 @@ fn recorded_boot(
     grace: grace(),
     out_seq: record.out_seq,
     owned: record.owned,
+    session: record.session,
     fresh: False,
     remote: None,
     spare: None,
@@ -1037,6 +1057,13 @@ fn reattach(
             <> " belongs to another workspace; replacing it",
           )
           link.lose(store, record)
+          restart_log.log(restart_log.describe(
+            record.session,
+            Some(record.kernel),
+            None,
+            restart_log.User,
+            None,
+          ))
           let _ = stop(kernel)
           Error(Nil)
         }
@@ -1143,6 +1170,8 @@ pub fn upgrade(
   use #(reason, path, saved, #(kernel, staged)) <- result.try(
     prepared |> result.map_error(fn(error) { UpgradeFailure(error, []) }),
   )
+  // The instance the session had, as its driver names it, for the log line.
+  let old_instance = instance(old)
   let validated = {
     use observed <- result.try(
       observation(kernel)
@@ -1226,7 +1255,16 @@ pub fn upgrade(
     Ok(#(kernel, Carried(reason, restored, stopped)))
   }
   case completed {
-    Ok(value) -> Ok(value)
+    Ok(#(kernel, _) as value) -> {
+      restart_log.log(restart_log.describe(
+        session,
+        old_instance,
+        instance(kernel),
+        restart_log.Upgrade,
+        None,
+      ))
+      Ok(value)
+    }
     Error(failure) ->
       case stop(kernel) {
         Ok(_) -> Error(failure)

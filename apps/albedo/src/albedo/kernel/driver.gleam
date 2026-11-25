@@ -40,6 +40,7 @@ import albedo/kernel/native
 import albedo/kernel/process_probe
 import albedo/kernel/python_tree
 import albedo/kernel/recovery
+import albedo/kernel/restart_log
 import albedo/kernel/spare.{type Spare}
 import albedo/kernel/supervision.{
   type Proc, type Remote, type Supervised, Remote,
@@ -198,6 +199,8 @@ pub type Boot {
     grace: Int,
     out_seq: Int,
     owned: String,
+    /// The session whose kernel this is, named in the restart log.
+    session: String,
     fresh: Bool,
     remote: Option(Remote),
     spare: Option(Spare),
@@ -382,7 +385,15 @@ pub type State {
     bloated: Bool,
     exited: Bool,
     lost: Bool,
+    /// The exit status the kernel's port last reported, for the restart log.
+    exit_status: Option(Int),
     claims_by: Int,
+    /// The session this kernel serves, for the restart log.
+    session: String,
+    /// When this driver last began serving the kernel, on the monotonic
+    /// clock; the restart log's uptime. None before the first hello, and in a
+    /// test that drives the loop itself.
+    opened_at: Option(Int),
     clock: Clock,
   )
 }
@@ -453,7 +464,10 @@ pub fn detached(
     bloated: False,
     exited: False,
     lost: False,
+    exit_status: None,
     claims_by: 0,
+    session: "",
+    opened_at: None,
     clock: real_clock(),
   )
 }
@@ -782,6 +796,16 @@ pub fn alive(kernel: Kernel) -> Bool {
 /// Whether the kernel was told to end and can no longer serve. A stop that
 /// could not confirm every process keeps its driver, owning what survived,
 /// so that another stop can finish the job.
+/// The kernel's instance id, read from the facts its driver last published:
+/// no call, so a wedged or halted driver cannot block a caller that is only
+/// naming it in the log.
+pub fn instance(kernel: Kernel) -> Option(String) {
+  case published(kernel) {
+    Ok(facts) -> Some(facts.observation.instance_id)
+    Error(Nil) -> None
+  }
+}
+
 pub fn stopped(kernel: Kernel) -> Bool {
   case published(kernel) {
     Ok(facts) -> facts.exited
@@ -1166,6 +1190,7 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
       modules: boot.modules,
       run_dir: boot.run_dir,
       token: boot.token,
+      session: boot.session,
       table: Some(own_table()),
       grace: boot.grace,
       out: boot.out_seq,
@@ -1413,7 +1438,7 @@ fn startup(
     Ok(StartKernel(native.Eol(_))) | Ok(StartKernel(native.NoEol(_))) ->
       bad_handshake(state, attach, reply)
     Ok(StartKernel(native.Exited(status))) -> {
-      let state = State(..state, conn: None)
+      let state = State(..state, conn: None, exit_status: Some(status))
       case status {
         _ if attach && status == gone_status ->
           case gone(state) {
@@ -1538,7 +1563,8 @@ fn out_of_step(stale: Stale) -> String {
 }
 
 fn started(state: State, reply: Subject(Result(Kernel, Error))) -> Nil {
-  let state = publish_observation(state)
+  let state =
+    publish_observation(State(..state, opened_at: Some(state.clock.now())))
   process.send(reply, Ok(process.self()))
   serve(state)
 }
@@ -1580,6 +1606,18 @@ fn startup_fail(
 ) -> Nil {
   let reported = with_log_tail(state, error)
   native.log(KernelStartupFailed(state.kernel, reported))
+  // A failed boot is a start that never served. A kernel found gone is a stop
+  // of the recorded kernel instead, and `record_lost` (in `reap_start`) logs
+  // that one, with the status or signal it can see.
+  case error {
+    Lost -> Nil
+    _ ->
+      note_stop(
+        state,
+        None,
+        restart_log.cause_of_death(state.exit_status, death_note(state)),
+      )
+  }
   reap_start(State(..state, lost: error == Lost))
   process.send(reply, Error(reported))
 }
@@ -1941,6 +1979,9 @@ fn ticked(tick: Tick, state: State) -> Next {
           // A forced stop loses the execution. Its groups are supervised
           // before the caller is answered, so the kernel is gone by then.
           process.demonitor_process(active.caller)
+          // The cell outlived its deadline and could not be interrupted: the
+          // kernel goes with it, killed rather than shut down.
+          note_stop(state, None, restart_log.Unresponsive)
           report(Escalated, shutdown(state, escalate_term_ms, escalate_kill_ms))
           process.send(active.reply, Error(Lost))
           Halt
@@ -2039,7 +2080,11 @@ fn kernel_event(event: native.Event, state: State) -> Next {
           }
       }
     native.Eol(_) | native.NoEol(_) -> halted(abandon(state))
-    native.Exited(status) -> bridge_lost(state, status == gone_status)
+    native.Exited(status) ->
+      bridge_lost(
+        State(..state, exit_status: Some(status)),
+        status == gone_status,
+      )
     native.Closed | native.Other(_) -> Continue(state)
   }
 }
@@ -2139,6 +2184,9 @@ fn reattach(state: State) -> Next {
 /// A remote kernel unreachable for longer than its grace has exited by
 /// itself and reaped its own jobs: forget it without reaching for the host.
 fn expire(state: State) -> Nil {
+  // A remote kernel past its grace ended on its own host; this daemon only
+  // learns it is gone, and cannot say what ended it.
+  note_stop(state, None, restart_log.Unknown)
   let _ = link_forget(release(state))
   Nil
 }
@@ -3262,6 +3310,7 @@ fn synthesize_background(verdict: wedge.Verdict, state: State) -> State {
 /// kernel, which restores the namespace last saved to disk.
 fn wedged(why: Why, state: State) -> Nil {
   native.log(KernelWedged(state.kernel, why, probe_detail(state)))
+  note_stop(state, None, restart_log.Unresponsive)
   let note = wedged_note(why, state)
   let state = answer_wedged(note, state)
   journal_wedged(note, state)
@@ -3292,6 +3341,7 @@ fn restart(frame: kernel_frame.Frame, state: State) -> Next {
   case frame.id, state.active {
     Some(id), Some(active) if active.id == id -> {
       native.log(KernelRestart(state.kernel, MemoryCap))
+      note_stop(state, None, restart_log.CapExceeded)
       let _ = process.cancel_timer(active.timer)
       process.demonitor_process(active.caller)
       report(
@@ -3707,6 +3757,13 @@ fn request_shutdown(state: State) -> State {
 }
 
 fn abandon(state: State) -> Nil {
+  // Nothing said why the kernel goes: its owner ended, its connection
+  // carried garbage, or its attach was refused. `record_lost` writes the line
+  // for a kernel already found gone, so only the rest is logged here.
+  case state.lost {
+    True -> Nil
+    False -> note_stop(state, None, restart_log.Unknown)
+  }
   report(OwnerLost, shutdown(state, supervision.term_ms, supervision.kill_ms))
 }
 
@@ -3782,6 +3839,38 @@ fn reap_start(state: State) -> Nil {
   report(StartupReaped, reap_finish(record_lost(state, supervised), result))
 }
 
+/// One line in the daemon log for a kernel that stopped or was replaced.
+/// `new` is the kernel that takes its place; None for a stop with no
+/// replacement, such as a release an idle sweep made.
+pub fn note_stop(
+  state: State,
+  new: Option(String),
+  cause: restart_log.Cause,
+) -> Nil {
+  restart_log.log(line_for(state, new, cause))
+}
+
+fn line_for(
+  state: State,
+  new: Option(String),
+  cause: restart_log.Cause,
+) -> String {
+  restart_log.describe(
+    state.session,
+    Some(state.kernel),
+    new,
+    cause,
+    uptime_ms(state),
+  )
+}
+
+fn uptime_ms(state: State) -> Option(Int) {
+  case state.opened_at {
+    Some(opened) -> Some(state.clock.now() - opened)
+    None -> None
+  }
+}
+
 /// A kernel found gone keeps, in the link, the jobs that ended with it. A
 /// group the stop had to signal was still running when the kernel died.
 /// Test supports drive this directly.
@@ -3804,15 +3893,25 @@ pub fn record_lost(state: State, supervised: Supervised) -> State {
         })
         |> dict.from_list
       let state = owns(state, signaled)
-      link_lose(state, death_note(state))
+      let note = death_note(state)
+      link_lose(state, note)
+      gone_line(state, note)
       state
     }
     True, _ -> {
-      link_lose(state, death_note(state))
+      let note = death_note(state)
+      link_lose(state, note)
+      gone_line(state, note)
       state
     }
     False, _ -> state
   }
+}
+
+/// The kernel was found gone rather than stopped: the exit status or the
+/// signal its own log names explains it.
+fn gone_line(state: State, note: Option(String)) -> Nil {
+  note_stop(state, None, restart_log.cause_of_death(state.exit_status, note))
 }
 
 /// The kernel is gone for good: its durable link and run directory go too.

@@ -25,6 +25,7 @@ import albedo/history/history
 import albedo/http/http_history
 import albedo/kernel as python
 import albedo/kernel/link
+import albedo/kernel/restart_log
 import albedo/kernel/state_file
 import albedo/model_loop/loop
 import albedo/observation/active_output
@@ -493,14 +494,16 @@ pub type Message {
   Idle(Subject(Report))
   /// An automatic release keeps a kernel whose save missed names; the sweep
   /// sends a lossy one while the kernel budget is pressed, as closing an
-  /// agent always does.
-  Release(Subject(Bool), automatic: Bool)
+  /// agent always does. `budget` says the kernel budget asked for it, rather
+  /// than the session's own rest timer.
+  Release(Subject(Bool), automatic: Bool, budget: Bool)
   ReleaseResting
   Released(
     runtime.Session,
     Result(python.Saved, String),
     Option(Subject(Bool)),
     automatic: Bool,
+    budget: Bool,
   )
   Deleted(Result(Nil, String), Subject(Result(Nil, String)))
   CloseAgent(Subject(Result(Nil, String)))
@@ -1724,6 +1727,15 @@ fn restart_now(
   let jobs =
     option.map(observed, fn(observed) { observed.running_jobs })
     |> option.unwrap([])
+  // `/kernel restart`: the line names the kernel that goes, with no
+  // replacement yet; the next boot is the session's own open.
+  restart_log.log(restart_log.describe(
+    state.info.id,
+    option.then(old, kernel_instance),
+    None,
+    restart_log.User,
+    None,
+  ))
   let _ = option.map(old, session_namespace.forget)
   discard_state(state.home, state.info.id)
   let #(state, cells) = session_namespace.restarted(state, jobs, by)
@@ -2183,7 +2195,7 @@ fn handle(
         True ->
           case restable(state, id, token), state.kernel {
             True, Some(kernel) ->
-              actor.continue(release_kernel(state, kernel, None, True))
+              actor.continue(release_kernel(state, kernel, None, True, False))
             // Work still running or a transition: look again.
             _, _ -> {
               rest_later(state.self, id, token)
@@ -2203,7 +2215,7 @@ fn handle(
           let _ = albedo_clock.send_after(state.self, 1000, IdleKernel(token))
           actor.continue(state)
         }
-        True, False -> begin_release(state, None, True)
+        True, False -> begin_release(state, None, True, False)
       }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
@@ -3381,9 +3393,10 @@ fn handle(
         }
         _, _ -> answer(state, reply, False)
       }
-    Release(reply, automatic) -> begin_release(state, Some(reply), automatic)
-    ReleaseResting -> begin_release(state, None, True)
-    Released(kernel, saved, reply, automatic) -> {
+    Release(reply, automatic, budget) ->
+      begin_release(state, Some(reply), automatic, budget)
+    ReleaseResting -> begin_release(state, None, True, False)
+    Released(kernel, saved, reply, automatic, budget) -> {
       let parked = option.unwrap(state.releasing, [])
       case session_namespace.may_release(saved, automatic:) {
         False -> {
@@ -3396,6 +3409,7 @@ fn handle(
         }
         True -> {
           session_namespace.log_release(state.info.id, kernel, automatic)
+          kernel_stop_line(state, kernel, budget)
           session_namespace.forget(kernel)
           // Reset and any subsequent Open are sent by this actor, in that order.
           runtime.reset_session_async(state.host, state.info.id)
@@ -3524,6 +3538,8 @@ fn handle(
         }
         None -> Nil
       }
+      // The runtime's delete stops the kernel and writes its line; the
+      // session only reports the outcome.
       let #(host, id, self) = #(state.host, state.info.id, state.self)
       let _ =
         process.spawn_unlinked(fn() {
@@ -3560,6 +3576,7 @@ fn handle(
           let _ = active_output.flush_text(state.active_output)
           interrupt_kernel(state)
           kill(run.pid)
+          stop_line(state, restart_log.User)
           forget(state)
         }
         None -> close_idle(state)
@@ -3880,6 +3897,8 @@ fn finish_idle_work(
           {
             Some(False) -> answer(state, reply, False)
             _ -> {
+              // Unloading drops an idle kernel too, as a rest release would.
+              stop_line(state, restart_log.Idle)
               forget(state)
               process.send(reply, True)
               actor.stop()
@@ -3966,7 +3985,24 @@ fn occupied(state: State) -> Bool {
 /// the other moment they are worth saving.
 fn close_idle(state: State) -> Nil {
   let _ = save_on_close(state)
+  stop_line(state, restart_log.User)
   forget(state)
+}
+
+/// One restart-log line for the kernel this session is about to drop, when it
+/// holds one.
+fn stop_line(state: State, cause: restart_log.Cause) -> Nil {
+  case state.kernel {
+    Some(kernel) ->
+      restart_log.log(restart_log.describe(
+        state.info.id,
+        kernel_instance(kernel),
+        None,
+        cause,
+        None,
+      ))
+    None -> Nil
+  }
 }
 
 /// The save of the kernel's variables before the session stops, if it has one.
@@ -6446,6 +6482,8 @@ fn apply_pending_workspace(state: State) -> Result(State, #(State, String)) {
       case pending.desired == state.info.cwd {
         True -> finish_workspace(state, pending, False)
         False -> {
+          // The new workspace never keeps the old namespace; the reset's
+          // delete stops the kernel and writes its line.
           let #(host, id, self) = #(state.host, state.info.id, state.self)
           let _ =
             process.spawn_unlinked(fn() {
@@ -6992,13 +7030,15 @@ fn begin_release(
   state: State,
   reply: Option(Subject(Bool)),
   automatic: Bool,
+  budget: Bool,
 ) -> actor.Next(State, Message) {
   let settled = !uses_kernel_transition(state) && state.booting == None
   case state.kernel, turn.running(state.activity) {
     // Only published facts: unknown work retains the kernel without calling its owner.
     Some(kernel), None ->
       case settled && runtime.live_work(kernel) == Ok(0) {
-        True -> actor.continue(release_kernel(state, kernel, reply, automatic))
+        True ->
+          actor.continue(release_kernel(state, kernel, reply, automatic, budget))
         False -> release_answer(state, reply, False)
       }
     // A resting session that never opened a kernel still drops the request
@@ -7017,6 +7057,7 @@ fn release_kernel(
   kernel: runtime.Session,
   reply: Option(Subject(Bool)),
   automatic: Bool,
+  budget: Bool,
 ) -> State {
   let #(home, id, self) = #(state.home, state.info.id, state.self)
   let _ =
@@ -7030,10 +7071,35 @@ fn release_kernel(
           }),
           reply,
           automatic,
+          budget,
         ),
       )
     })
   session_state.State(..state, releasing: Some([]))
+}
+
+/// One restart-log line for a kernel this session stopped or let go. The
+/// session does not keep how long its kernel ran, so the line says the cause
+/// and the instance it knew, and leaves uptime unknown.
+fn kernel_stop_line(
+  state: State,
+  kernel: runtime.Session,
+  budget: Bool,
+) -> Nil {
+  restart_log.log(restart_log.describe(
+    state.info.id,
+    kernel_instance(kernel),
+    None,
+    case budget {
+      True -> restart_log.Budget
+      False -> restart_log.Idle
+    },
+    None,
+  ))
+}
+
+fn kernel_instance(kernel: runtime.Session) -> Option(String) {
+  python.instance(kernel.kernel)
 }
 
 /// The prepared request a client reads at rest. A released session holds none

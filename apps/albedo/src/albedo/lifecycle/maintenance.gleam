@@ -7,6 +7,7 @@ import albedo/attachments/media_uploads
 import albedo/attachments/pastes
 import albedo/history/conversation
 import albedo/kernel as python
+import albedo/kernel/restart_log
 import albedo/kernel/state_file
 import albedo/lifecycle/reaper
 import albedo/runtime
@@ -24,7 +25,7 @@ import albedo_sdk/store
 import gleam/int
 import gleam/io
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -191,12 +192,15 @@ fn release_idle(
     False -> sweep.idle_ms
   }
   let limits = reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms)
+  // Every release asks a loaded session's actor, which writes the restart log
+  // line itself; a kernel with no actor is logged here.
   let release = fn(victim: reaper.Candidate, automatic: Bool) {
     case list.key_find(workers, victim.pid) {
       Ok(worker) ->
         actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
           _,
           automatic:,
+          budget: True,
         ))
         == Ok(True)
       Error(_) -> False
@@ -268,6 +272,12 @@ fn relieve(
       }
     _ -> #(over, [])
   }
+}
+
+/// The kernel's instance id, as the restart log names it, from its driver's
+/// last published facts: no call, so a wedged kernel cannot block the sweep.
+fn instance(kernel: runtime.Session) -> Option(String) {
+  python.instance(kernel.kernel)
 }
 
 fn sum_kb(candidates: List(reaper.Candidate)) -> Int {
@@ -342,6 +352,13 @@ fn release_unowned(
       let saved = session_namespace.save_state(sweep.home, id, kernel)
       case session_namespace.may_release(saved, automatic: True) {
         True -> {
+          restart_log.log(restart_log.describe(
+            id,
+            instance(kernel),
+            None,
+            restart_log.Budget,
+            None,
+          ))
           runtime.forget_session(sweep.host, id)
           #(acc.0 - kilobytes(kernel), acc.1)
         }
@@ -360,6 +377,13 @@ fn release_unowned(
             <> id
             <> "'s reattached kernel with state it could not save; its next restore names what was lost",
           )
+          restart_log.log(restart_log.describe(
+            id,
+            instance(kernel),
+            None,
+            restart_log.Budget,
+            None,
+          ))
           runtime.forget_session(sweep.host, id)
           over - kilobytes(kernel)
         }

@@ -7,6 +7,7 @@ import albedo/kernel as python
 import albedo/kernel/cell_media
 import albedo/kernel/link
 import albedo/kernel/resources as kernel_resources
+import albedo/kernel/restart_log
 import albedo/observation/bus
 import albedo/refusal
 import albedo/runtime/admission
@@ -456,6 +457,13 @@ pub fn stopped(
 ) -> runtime_state.State {
   case dict.get(state.stopping, id) |> result.try(dict.get(_, generation)) {
     Ok(runtime_state.Stopping(_, action, reconciles, cleanup, credit)) -> {
+      // Read before the stop clears it: a deleted session's line names the
+      // instance the runtime still held. A session whose kernel the runtime
+      // does not hold writes nothing here: it never had one to stop.
+      let held = case action {
+        runtime_state.DeleteKernel(_) -> dict.get(state.sessions, id)
+        _ -> Error(Nil)
+      }
       let pending =
         dict.get(state.stopping, id)
         |> result.unwrap(dict.new())
@@ -547,7 +555,22 @@ pub fn stopped(
               io.println_error("kernel cleanup " <> id <> ": " <> reason)
             Ok(_) -> Nil
           }
-        runtime_state.DeleteKernel(reply) -> process.send(reply, outcome)
+        runtime_state.DeleteKernel(reply) -> {
+          // A deleted session's kernel goes with it; the line names the
+          // instance the runtime still held, when it held one.
+          case held {
+            Ok(session) ->
+              restart_log.log(restart_log.describe(
+                id,
+                instance(session),
+                None,
+                restart_log.User,
+                None,
+              ))
+            Error(_) -> Nil
+          }
+          process.send(reply, outcome)
+        }
         runtime_state.ResetKernel(reply) | runtime_state.ForgetKernel(reply) -> {
           case outcome {
             Error(reason) ->
@@ -572,6 +595,13 @@ pub fn stopped(
     }
     _ -> state
   }
+}
+
+/// A held session's kernel instance id. A stopped or halted driver is read
+/// from the facts it last published, never asked, so this cannot wait inside
+/// the runtime.
+fn instance(session: runtime_state.Session) -> Option(String) {
+  python.instance(session.kernel)
 }
 
 fn release_credit(pool: admission.Pool, credit: Option(Reference)) -> Nil {

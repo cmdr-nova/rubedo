@@ -59,7 +59,9 @@ pub fn start(
       Capture -> string.inspect(session.capture(session))
       Unload -> string.inspect(actor.call(session, 30_000, session.Unload))
       Release ->
-        string.inspect(actor.call(session, 40_000, session.Release(_, False)))
+        string.inspect(
+          actor.call(session, 40_000, session.Release(_, False, True)),
+        )
       Awaited -> {
         let observe = actor.call(session, 5000, session.ReadAwaited)
         string.inspect(observe())
