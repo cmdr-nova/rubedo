@@ -339,7 +339,7 @@ fn inherit_nodes(
   checkpoint: Int,
   source_seqs: List(Int),
   branch_seqs: List(Int),
-  nodes: List(graph_sql.ForkNodesRow),
+  nodes: List(graph_sql.VoicedNodeRow),
 ) -> Result(Nil, String) {
   use seq_map <- result.try(
     list.strict_zip(source_seqs, branch_seqs)

@@ -7,21 +7,6 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_lcm/graph/sql/frontier.sql
-pub type FrontierRow {
-  FrontierRow(
-    id: Int,
-    depth: Int,
-    first_seq: Int,
-    last_seq: Int,
-    summary: String,
-    cut_off: Int,
-    written_by: Option(Int),
-    voice: String,
-  )
-}
-
-/// Shared return type for queries in this directory:
 ///   src/albedo_lcm/graph/sql/child_nodes.sql
 ///   src/albedo_lcm/graph/sql/read_node.sql
 ///   src/albedo_lcm/graph/sql/search_nodes.sql
@@ -38,25 +23,20 @@ pub type NodeRow {
   )
 }
 
-fn frontier_row_decoder() -> decode.Decoder(FrontierRow) {
-  use id <- decode.field(0, decode.int)
-  use depth <- decode.field(1, decode.int)
-  use first_seq <- decode.field(2, decode.int)
-  use last_seq <- decode.field(3, decode.int)
-  use summary <- decode.field(4, decode.string)
-  use cut_off <- decode.field(5, decode.int)
-  use written_by <- decode.field(6, decode.optional(decode.int))
-  use voice <- decode.field(7, decode.string)
-  decode.success(FrontierRow(
-    id:,
-    depth:,
-    first_seq:,
-    last_seq:,
-    summary:,
-    cut_off:,
-    written_by:,
-    voice:,
-  ))
+/// Shared return type for queries in this directory:
+///   src/albedo_lcm/graph/sql/fork_nodes.sql
+///   src/albedo_lcm/graph/sql/frontier.sql
+pub type VoicedNodeRow {
+  VoicedNodeRow(
+    id: Int,
+    depth: Int,
+    first_seq: Int,
+    last_seq: Int,
+    summary: String,
+    cut_off: Int,
+    written_by: Option(Int),
+    voice: String,
+  )
 }
 
 fn node_row_decoder() -> decode.Decoder(NodeRow) {
@@ -75,6 +55,27 @@ fn node_row_decoder() -> decode.Decoder(NodeRow) {
     summary:,
     cut_off:,
     written_by:,
+  ))
+}
+
+fn voiced_node_row_decoder() -> decode.Decoder(VoicedNodeRow) {
+  use id <- decode.field(0, decode.int)
+  use depth <- decode.field(1, decode.int)
+  use first_seq <- decode.field(2, decode.int)
+  use last_seq <- decode.field(3, decode.int)
+  use summary <- decode.field(4, decode.string)
+  use cut_off <- decode.field(5, decode.int)
+  use written_by <- decode.field(6, decode.optional(decode.int))
+  use voice <- decode.field(7, decode.string)
+  decode.success(VoicedNodeRow(
+    id:,
+    depth:,
+    first_seq:,
+    last_seq:,
+    summary:,
+    cut_off:,
+    written_by:,
+    voice:,
   ))
 }
 
@@ -263,49 +264,16 @@ pub fn fork_edges(
 }
 
 /// Generated from src/albedo_lcm/graph/sql/fork_nodes.sql
-pub type ForkNodesRow {
-  ForkNodesRow(
-    id: Int,
-    depth: Int,
-    first_seq: Int,
-    last_seq: Int,
-    summary: String,
-    cut_off: Int,
-    written_by: Option(Int),
-    voice: String,
-  )
-}
-
-/// Generated from src/albedo_lcm/graph/sql/fork_nodes.sql
 pub fn fork_nodes(
   db db: sqlight.Connection,
   session session: String,
   checkpoint checkpoint: Int,
-) -> Result(List(ForkNodesRow), String) {
+) -> Result(List(VoicedNodeRow), String) {
   albedo_sqlite.rows(
     "SELECT id, depth, first_seq, last_seq, summary, cut_off, written_by, voice FROM lcm_compaction_node WHERE session = @session AND last_seq <= @checkpoint ORDER BY id",
     on: db,
     with: [sqlight.text(session), sqlight.int(checkpoint)],
-    expecting: {
-      use id <- decode.field(0, decode.int)
-      use depth <- decode.field(1, decode.int)
-      use first_seq <- decode.field(2, decode.int)
-      use last_seq <- decode.field(3, decode.int)
-      use summary <- decode.field(4, decode.string)
-      use cut_off <- decode.field(5, decode.int)
-      use written_by <- decode.field(6, decode.optional(decode.int))
-      use voice <- decode.field(7, decode.string)
-      decode.success(ForkNodesRow(
-        id:,
-        depth:,
-        first_seq:,
-        last_seq:,
-        summary:,
-        cut_off:,
-        written_by:,
-        voice:,
-      ))
-    },
+    expecting: voiced_node_row_decoder(),
   )
 }
 
@@ -351,12 +319,12 @@ pub fn fork_pending(
 pub fn frontier(
   db db: sqlight.Connection,
   session session: String,
-) -> Result(List(FrontierRow), String) {
+) -> Result(List(VoicedNodeRow), String) {
   albedo_sqlite.rows(
     "SELECT n.id, n.depth, n.first_seq, n.last_seq, n.summary, n.cut_off, n.written_by, n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child = n.id WHERE n.session = @session AND e.child IS NULL ORDER BY n.first_seq, n.id",
     on: db,
     with: [sqlight.text(session)],
-    expecting: frontier_row_decoder(),
+    expecting: voiced_node_row_decoder(),
   )
 }
 
