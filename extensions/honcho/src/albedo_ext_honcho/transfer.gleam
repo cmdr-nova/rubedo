@@ -8,6 +8,8 @@ pub fn adapter() -> transfer.Adapter {
   let declared =
     transfer.declare("honcho", [], [
       transfer.Excluded("honcho_bindings", local),
+      transfer.Excluded("honcho_discord_jobs", local),
+      transfer.Excluded("honcho_owner_epochs", local),
       transfer.Excluded("honcho_outbox", local),
       transfer.Excluded("honcho_boundaries", local),
       transfer.Excluded("honcho_receipts", local),

@@ -5,6 +5,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from _honcho_support import Honcho
+from discord_fake_support import FakeDiscord
 from harness import (
     Albedo,
     Provider,
@@ -32,10 +33,12 @@ class HonchoTests(unittest.TestCase):
         )
         self.addCleanup(self.provider.close)
 
-    def configure(self, app, *, enabled=True):
+    def configure(self, app, *, enabled=True, discord=None):
+        if discord is not None:
+            app.env["ALBEDO_DISCORD_API"] = discord.api_url
         app.write_extensions(
             {
-                "enabled": {"honcho": enabled},
+                "enabled": {"honcho": enabled, "discord": discord is not None},
                 "network": {
                     "proxies": {"test": self.proxy.url},
                     "services": {"honcho": "test"},
@@ -243,3 +246,132 @@ class HonchoTests(unittest.TestCase):
                 [row["content"] for row in self.honcho.messages],
                 ["Before opt-out.", "Understood.", "After opt-in.", "Understood."],
             )
+
+    def test_discord_recall_is_scoped_to_its_sender_and_reply_channel(self):
+        discord = FakeDiscord()
+        self.addCleanup(discord.stop)
+        ana = discord.add_user("100000000000000010", "ana")
+        bob = discord.add_user("100000000000000020", "bob")
+        guild, channel = "200000000000000001", "300000000000000001"
+        discord.add_guild(guild, "Lab", channels=[{"id": channel, "name": "general"}])
+        dm = discord.dm_channel(ana["id"])
+        with Albedo(
+            self.provider,
+            prepare=lambda app: self.configure(app, discord=discord),
+            protocol="responses",
+        ) as app:
+            session = app.session()
+            with app.api(
+                "/extensions/discord/bots",
+                {
+                    "session_id": session,
+                    "name": "helper",
+                    "token": discord.token,
+                    "owner_id": ana["id"],
+                },
+            ) as response:
+                route = "/extensions/discord/bots/" + json.load(response)["id"]
+            app.api(
+                route + "/channels/" + channel,
+                {
+                    "delivery": "turn",
+                    "mentions_only": False,
+                    "guild_id": guild,
+                    "guild_name": "Lab",
+                    "channel_name": None,
+                },
+                method="PUT",
+            ).close()
+            discord.wait_for_gateway()
+
+            cases = [
+                (dm, ana, "private orchard"),
+                (channel, ana, "public apple"),
+                (channel, bob, "public pear"),
+            ]
+            discord.post(discord.dm_channel(bob["id"]), "unapproved DM", author=bob)
+            for audience, author, memory in cases:
+                discord.post(audience, memory, author=author)
+            wait_until(
+                lambda: len(self.honcho.messages) >= 3, 30, "Discord memory sync"
+            )
+            messages = {m["content"]: m["peer_id"] for m in self.honcho.messages}
+            self.assertEqual(set(messages), {memory for _, _, memory in cases})
+            self.assertEqual(len(set(messages.values())), 3)
+            self.assertNotIn("person", messages.values())
+            wait_until(
+                lambda: "public pear" in json.dumps(self.provider.requests),
+                30,
+                "last Discord turn did not reach the model",
+            )
+            app.idle(session)
+
+            self.select(app, session, False)
+            disabled = discord.post(channel, "!recall disabled question", author=ana)
+            discord.post(channel, "disabled barrier", author=ana)
+            wait_until(
+                lambda: "disabled barrier" in json.dumps(self.provider.requests),
+                30,
+                "disabled Discord turn",
+            )
+            app.idle(session)
+            self.select(app, session, None)
+            discord.redeliver_message(disabled)
+
+            other_bot = discord.add_user("100000000000000033", "neighbor", bot=True)
+            foreign = discord.post(
+                channel, "<@100000000000000033> !recall foreign question", author=ana
+            )
+            discord.post(
+                channel,
+                "**Honcho recall**\nforeign answer",
+                author=other_bot,
+                reply_to=foreign,
+            )
+
+            # An ambiguous write with no remote receipt must not hold up recall.
+            self.honcho.fail_next_write.set()
+            discord.post(dm, "Unconfirmed write", author=ana)
+            wait_until(
+                lambda: not self.honcho.fail_next_write.is_set(),
+                30,
+                "no ambiguous Discord write",
+            )
+            for n, (audience, author, memory) in enumerate(cases, 1):
+                prompt = f"recall marker {n}"
+                source = discord.post(audience, "!recall " + prompt, author=author)
+                reply = discord.wait_for_sent(n, timeout=30)[-1]
+                self.assertEqual(reply["channel_id"], audience)
+                self.assertEqual(reply["message_reference"]["message_id"], source)
+                self.assertEqual(
+                    reply["content"], "**Honcho recall**\nRemembered: " + memory
+                )
+                self.assertIn((messages[memory], prompt), self.honcho.chats)
+
+            app.idle(session)
+            self.replies.append(
+                python(
+                    'print("HistoryProbe", [r.content for r in await discord.history("general")])'
+                )
+            )
+            app.prompt(session, "Check what the bot can read from general.").close()
+            app.idle(session)
+            transcript = app.history(session)
+            results = json.dumps(
+                [row for row in transcript["items"] if row["kind"] == "tool_result"]
+            )
+            self.assertIn("public apple", results)
+            self.assertIn("public pear", results)
+            shared = json.dumps([self.provider.requests, transcript])
+            self.assertNotIn("Remembered:", shared)
+            self.assertNotIn("recall marker", shared)
+            self.assertNotIn("foreign question", shared)
+            self.assertNotIn("foreign answer", shared)
+            self.assertFalse(
+                any(q == "disabled question" for _, q in self.honcho.chats)
+            )
+            # A tool call from the shared session has no Discord audience.
+            self.replies.append(python('print(await honcho.ask("Owner probe"))'))
+            app.prompt(session, "Run the memory probe").close()
+            app.idle(session)
+            self.assertNotIn(("person", "Owner probe"), self.honcho.chats)

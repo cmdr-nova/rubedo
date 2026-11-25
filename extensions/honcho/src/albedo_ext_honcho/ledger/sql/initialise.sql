@@ -36,3 +36,19 @@ CREATE TABLE IF NOT EXISTS honcho_fork_runs (
   first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL, delta INTEGER NOT NULL,
   PRIMARY KEY (session,first_seq)
 );
+CREATE TABLE IF NOT EXISTS honcho_discord_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  bot TEXT NOT NULL, epoch TEXT NOT NULL, channel TEXT NOT NULL, author TEXT NOT NULL, message TEXT NOT NULL,
+  grant_token TEXT NOT NULL, target TEXT NOT NULL, content TEXT NOT NULL,
+  recall INTEGER NOT NULL, created TEXT,
+  attempted INTEGER NOT NULL DEFAULT 0,
+  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(bot,channel,message)
+);
+CREATE INDEX IF NOT EXISTS honcho_discord_pending ON honcho_discord_jobs(session,id);
+CREATE INDEX IF NOT EXISTS honcho_discord_due ON honcho_discord_jobs(session,next_attempt,id);
+CREATE TABLE IF NOT EXISTS honcho_owner_epochs (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  epoch TEXT NOT NULL
+);

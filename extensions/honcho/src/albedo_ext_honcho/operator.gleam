@@ -64,6 +64,7 @@ pub fn clients() -> extension.Plugin {
 
 pub fn service(
   manager: worker.Manager,
+  attachment: ledger.Lookup,
   enabled_by_default: fn() -> Bool,
 ) -> extension.Started {
   extension.StartedService(
@@ -81,7 +82,7 @@ pub fn service(
         found == None,
         Error(api.Failure(404, "not_found", "Unknown session")),
       )
-      let access = ledger.Access(daemon.storage, enabled_by_default)
+      let access = ledger.Access(daemon.storage, enabled_by_default, attachment)
       use _ <- result.try(case req.method {
         http.Get -> api.empty_body(req)
         http.Post -> {

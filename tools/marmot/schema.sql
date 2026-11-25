@@ -120,6 +120,17 @@ CREATE TABLE discord_cursors (
  last_seen TEXT NOT NULL,
  PRIMARY KEY(bot,channel_id)
 );
+CREATE TABLE discord_memory_epochs (
+  session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  epoch TEXT NOT NULL
+);
+CREATE TABLE discord_memory_routes (
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  bot TEXT NOT NULL, bot_user TEXT NOT NULL, recall INTEGER NOT NULL,
+  channel TEXT NOT NULL, message TEXT NOT NULL, author TEXT NOT NULL,
+  parent TEXT, dm INTEGER NOT NULL, mentioned INTEGER NOT NULL, epoch TEXT NOT NULL,
+  PRIMARY KEY(bot,channel,message)
+);
 CREATE TABLE discord_message_refs (
  bot TEXT NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
  channel_id TEXT NOT NULL,
@@ -161,6 +172,16 @@ CREATE TABLE honcho_boundaries (
   session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL
 );
+CREATE TABLE honcho_discord_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  bot TEXT NOT NULL, epoch TEXT NOT NULL, channel TEXT NOT NULL, author TEXT NOT NULL, message TEXT NOT NULL,
+  grant_token TEXT NOT NULL, target TEXT NOT NULL, content TEXT NOT NULL,
+  recall INTEGER NOT NULL, created TEXT,
+  attempted INTEGER NOT NULL DEFAULT 0,
+  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(bot,channel,message)
+);
 CREATE TABLE honcho_fork_runs (
   session TEXT NOT NULL REFERENCES honcho_forks(session) ON DELETE CASCADE,
   first_seq INTEGER NOT NULL, last_seq INTEGER NOT NULL, delta INTEGER NOT NULL,
@@ -178,6 +199,10 @@ CREATE TABLE honcho_outbox (
   attempted INTEGER NOT NULL DEFAULT 0,
   copy_remote TEXT NOT NULL DEFAULT '', copy_source TEXT NOT NULL DEFAULT '', copy_receipt TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(session,seq,part)
+);
+CREATE TABLE honcho_owner_epochs (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  epoch TEXT NOT NULL
 );
 CREATE TABLE honcho_receipts (
   session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
@@ -503,7 +528,11 @@ CREATE INDEX cells_session ON cells(session);
 CREATE INDEX checklist_items_session
   ON checklist_items(session, done, id);
 CREATE INDEX continuation_markers_session ON continuation_markers(session,seq);
+CREATE INDEX discord_memory_recalled ON discord_memory_routes(channel,message,bot_user) WHERE recall=1;
+CREATE INDEX discord_memory_routes_session ON discord_memory_routes(session);
 CREATE INDEX effective_extension_default ON session_effective_extension_grants(name,default_enabled);
+CREATE INDEX honcho_discord_due ON honcho_discord_jobs(session,next_attempt,id);
+CREATE INDEX honcho_discord_pending ON honcho_discord_jobs(session,id);
 CREATE INDEX honcho_due ON honcho_bindings(next_attempt);
 CREATE INDEX images_text_data ON images(hash) WHERE typeof(data)='text';
 CREATE INDEX input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL;
@@ -569,6 +598,20 @@ CREATE INDEX work_cwd_id ON work(cwd,id);
 CREATE INDEX work_parent ON work(parent);
 CREATE INDEX work_session ON work(session);
 CREATE INDEX workspace_links_grp ON workspace_links(grp);
+CREATE TRIGGER discord_memory_attached AFTER INSERT ON discord_bots
+BEGIN
+  INSERT OR IGNORE INTO discord_memory_epochs(session,epoch)
+  VALUES(NEW.session,lower(hex(randomblob(16))));
+END;
+CREATE TRIGGER discord_memory_detached AFTER DELETE ON discord_bots
+BEGIN
+  UPDATE discord_memory_epochs SET epoch=lower(hex(randomblob(16))) WHERE session=OLD.session;
+END;
+CREATE TRIGGER discord_memory_token_changed
+AFTER UPDATE OF token ON discord_bots WHEN OLD.token<>NEW.token
+BEGIN
+  UPDATE discord_memory_epochs SET epoch=lower(hex(randomblob(16))) WHERE session=NEW.session;
+END;
 CREATE TRIGGER effective_extension_default_off
 AFTER UPDATE OF default_enabled ON session_effective_extension_grants
 WHEN NEW.default_enabled=0 AND NOT EXISTS (

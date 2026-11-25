@@ -15,6 +15,7 @@ import json
 import mimetypes
 import os
 import random
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -104,8 +105,27 @@ def split_content(text: str, limit: int = MAX_CONTENT) -> list[str]:
     return parts
 
 
+MEMORY_REPLY = "**Honcho recall**\n"
+RECALL_COMMAND = re.compile(r"^(?:<@!?(\d+)>\s*)?!recall(?:\s|$)")
+
+
+def recall_address(content: str) -> str | None:
+    """An empty address means a command without a bot mention."""
+    match = RECALL_COMMAND.match(content.lstrip())
+    return (match.group(1) or "") if match else None
+
+
 def is_conversational(raw: dict[str, Any]) -> bool:
-    return raw.get("type", 0) in CONVERSATIONAL_MESSAGE_TYPES
+    if raw.get("type", 0) not in CONVERSATIONAL_MESSAGE_TYPES:
+        return False
+    author = raw.get("author") or {}
+    if not author.get("bot") or not raw.get("message_reference"):
+        return True
+    # The label survives deletion of the source and works across bot installs.
+    if (raw.get("content") or "").startswith(MEMORY_REPLY):
+        return False
+    referenced = raw.get("referenced_message") or {}
+    return recall_address(referenced.get("content") or "") not in ("", author.get("id"))
 
 
 def user_view(user: dict[str, Any]) -> dict[str, Any]:
@@ -567,7 +587,7 @@ class Bot:
             for thread in data.get("threads") or []:
                 cache.put_channel(str(data["guild_id"]), thread)
         elif name == "MESSAGE_CREATE":
-            if is_conversational(data):
+            if self.gateway_message(data):
                 message = self.normalize(data)
                 user_id = message["author"]["id"]
                 if not self.user or user_id != str(self.user["id"]):
@@ -729,7 +749,17 @@ class Bot:
         self, channel_id: str, query: dict[str, Any]
     ) -> list[dict[str, Any]]:
         raw = await self.fetch_raw(channel_id, query)
-        return [self.normalize(m) for m in raw if is_conversational(m)]
+        return [
+            self.normalize(m)
+            for m in raw
+            if is_conversational(m) and recall_address(m.get("content") or "") is None
+        ]
+
+    def gateway_message(self, message: dict[str, Any]) -> bool:
+        target = recall_address(message.get("content") or "")
+        return is_conversational(message) and (
+            not target or (self.user is not None and target == self.user["id"])
+        )
 
     async def fetch_after(self, channel_id: str, cursor: str) -> list[dict[str, Any]]:
         """Up to CATCH_UP_LIMIT conversational messages newer than `cursor`.
@@ -747,7 +777,7 @@ class Bot:
             )
             if not raw:
                 break
-            found += [self.normalize(m) for m in raw if is_conversational(m)]
+            found += [self.normalize(m) for m in raw if self.gateway_message(m)]
             cursor = str(raw[-1]["id"])
             if len(found) >= CATCH_UP_LIMIT:
                 break
@@ -761,19 +791,22 @@ class Bot:
         content: str,
         reply_to: str | None,
         files: list[str] | None = None,
+        *,
+        require_reply: bool = False,
     ) -> SentMessages:
         ids: list[str] = []
-        parts = split_content(content)
+        prefix = MEMORY_REPLY if require_reply else ""
+        parts = split_content(content, MAX_CONTENT - len(prefix))
         for index, part in enumerate(parts):
             attached = files if files and index == len(parts) - 1 else None
             body: dict[str, Any] = {
-                "content": part,
+                "content": prefix + part,
                 "allowed_mentions": ALLOWED_MENTIONS,
             }
-            if reply_to and index == 0:
+            if reply_to and (index == 0 or require_reply):
                 body["message_reference"] = {
                     "message_id": reply_to,
-                    "fail_if_not_exists": False,
+                    "fail_if_not_exists": require_reply,
                 }
             sent = await self.rest.call(
                 "POST", f"/channels/{channel_id}/messages", body, attached
@@ -787,6 +820,7 @@ class Bot:
             req["content"],
             req.get("reply_to"),
             req.get("files"),
+            require_reply=req.get("require_reply") is True,
         )
 
     async def op_dm(self, req: dict[str, Any]) -> SentMessages:

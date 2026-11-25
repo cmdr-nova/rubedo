@@ -16,8 +16,10 @@ class Honcho:
         self._rows = {}
         self._joined = {}
         self._peers = set()
+        self.chats = []
         self._representation = ""
         self.lose_next_receipt = False
+        self.fail_next_write = threading.Event()
         self._lock = threading.Lock()
         owner = self
 
@@ -58,7 +60,7 @@ class Honcho:
             self._peers.add(body["id"])
             return 200, {"id": body["id"]}
         if path == f"{workspace}/sessions":
-            if set(body["peers"]) != self._peers:
+            if not body["peers"] or not set(body["peers"]) <= self._peers:
                 return 422, {}
             self._joined[body["id"]] = {
                 peer: datetime.fromisoformat(membership["joined_at"])
@@ -70,8 +72,18 @@ class Honcho:
             return 200, {"id": body["id"]}
         if path == f"{workspace}/peers/person/representation" and body["search_query"]:
             return 200, {"representation": self._representation}
-        if path == f"{workspace}/peers/person/chat" and body["query"]:
-            return 200, {"content": self._representation}
+        chat = re.fullmatch(rf"{workspace}/peers/([a-zA-Z0-9_-]+)/chat", path)
+        if chat and body["query"] and chat[1] in self._peers:
+            peer = chat[1]
+            self.chats.append((peer, body["query"]))
+            if peer == "person":
+                return 200, {"content": self._representation}
+            # A peer lookup can see every message that peer authored, even
+            # across sessions. Accidental reuse across audiences is observable.
+            contents = [
+                row["content"] for row in self.messages if row["peer_id"] == peer
+            ]
+            return 200, {"content": "Remembered: " + ", ".join(contents)}
 
         match = re.fullmatch(
             rf"{workspace}/sessions/([a-zA-Z0-9_-]+)/messages(/list)?", path
@@ -90,6 +102,9 @@ class Honcho:
         self.attempted.set()
         if self.offline.is_set():
             return 429, {}
+        if self.fail_next_write.is_set():
+            self.fail_next_write.clear()
+            return 503, {}
         posted = []
         for message in body["messages"]:
             if (

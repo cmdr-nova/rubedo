@@ -8,6 +8,7 @@ import albedo_clock
 import albedo_ext_discord/generated/sql/bots_sql
 import albedo_ext_discord/generated/sql/channels_sql
 import albedo_ext_discord/generated/sql/ledger_sql
+import albedo_ext_discord/generated/sql/memory_sql
 import albedo_sqlite
 
 import albedo_bytes/scalars
@@ -30,6 +31,7 @@ import sqlight
 pub const tables = [
   "discord_bots", "discord_channels", "discord_allowed", "discord_requests",
   "discord_cursors", "discord_channel_refs", "discord_message_refs",
+  "discord_memory_epochs", "discord_memory_routes",
 ]
 
 pub type Bot {
@@ -103,7 +105,12 @@ pub fn initialise(
   use _ <- result.try(inbox.initialise(db))
   storage.query(db, fn(connection) {
     use _ <- result.try(ledger_sql.initialise_schema(db: connection))
-    refs_sql.initialise_schema(db: connection)
+    use _ <- result.try(refs_sql.initialise_schema(db: connection))
+    use _ <- result.try(memory_sql.initialise(connection))
+    // A fresh install runs before the host creates sessions. Only existing
+    // bots need an epoch backfilled from a previous database.
+    use sessions <- result.try(memory_sql.untracked_bots(connection))
+    list.try_each(sessions, memory_sql.seed_epoch(connection, _))
   })
 }
 

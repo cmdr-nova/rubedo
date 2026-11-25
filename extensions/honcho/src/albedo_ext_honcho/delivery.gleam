@@ -2,6 +2,7 @@
 //// history and starts without a delivery grant on the receiving daemon.
 
 import albedo_ext_honcho/config
+import albedo_ext_honcho/discord
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/operator
 import albedo_ext_honcho/transfer
@@ -53,10 +54,13 @@ pub fn plugins() -> List(extension.Plugin) {
 
 pub fn start(
   host: extension.Startup,
+  manager: worker.Manager,
+  attachment: ledger.Lookup,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
   enabled_by_default: fn() -> Bool,
   recall: fn(hook.Context, hook.Event) -> hook.Verdict,
 ) -> Result(List(extension.Started), String) {
-  let manager = worker.new()
   use _ <- result.map(
     supervisor_owner.start(
       storage.owner(host.storage),
@@ -66,7 +70,9 @@ pub fn start(
           supervision.worker(fn() {
             worker.start(
               manager,
-              ledger.Access(host.storage, enabled_by_default),
+              ledger.Access(host.storage, enabled_by_default, attachment),
+              allowed,
+              reply,
             )
           })
           |> supervision.timeout(0),
@@ -79,11 +85,11 @@ pub fn start(
     ),
   )
   [
-    operator.service(manager, enabled_by_default),
+    operator.service(manager, attachment, enabled_by_default),
     extension.StartedManaged(fn(prep) {
       let opening =
         ledger.opening(
-          ledger.Access(prep.storage, enabled_by_default),
+          ledger.Access(prep.storage, enabled_by_default, attachment),
           prep.session,
         )
       let session = prep.session
@@ -109,7 +115,7 @@ pub fn start(
         Ok(o) ->
           Some(fn(db) {
             use _ <- result.map(ledger.bind(
-              ledger.Access(db, enabled_by_default),
+              ledger.Access(db, enabled_by_default, attachment),
               session,
               o,
               False,

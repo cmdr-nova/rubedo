@@ -125,6 +125,31 @@ enrollment. The
 [HTTP client](../extensions/honcho/src/albedo_ext_honcho/client.gleam) sends the
 question to the human peer's chat endpoint.
 
+## Discord senders and audiences
+
+A Discord-connected session can receive messages from many people and channels.
+When Honcho is enabled for that session, each accepted human message goes to a
+peer scoped to the bot, its current credentials, the exact channel or DM, and
+the author's Discord user ID. A thread has its own channel ID. A display-name
+change preserves the peer. The same person speaking in a DM and a server channel
+has separate memories in each.
+
+Send `!recall What did I say about release timing?` in Discord to ask about your
+messages in that audience. The bot replies to the requesting message in the same
+channel. Recall uses the messages Honcho has acknowledged. If one send is
+waiting for a receipt, later questions can still be answered. Anyone who can
+read that channel can read the answer. Discord admission still applies,
+including DM approval, channel selection, and mentions-only settings. The shared
+session's model does not receive the native recall command or its answer.
+
+While a bot is attached, Honcho suspends ordinary transcript export, operator
+peer recall, and the session's `honcho.ask` route. This keeps the operator's
+memory out of new shared turns. Attaching a bot keeps the session’s existing
+transcript, including any memory notes already present. Start with a fresh
+Albedo session when introducing a new audience. After removing the bot, use
+`/honcho bind` to resume ordinary memory from a new transcript boundary. See the
+[Discord extension](discord.md) for bot setup and channel permissions.
+
 ## Related pages
 
 - [Outbound network routes](network.md)

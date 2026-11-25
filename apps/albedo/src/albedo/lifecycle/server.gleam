@@ -1055,7 +1055,8 @@ pub fn main() -> Nil {
   // Capture the shipment identity before code paths move into the home cache.
   let _ = startup.measure("build digest", build_identity.build_digest)
   startup.measure("preserve code", fn() { boot_code.prepare(home) })
-  let installed = startup.measure("extension declarations", extensions.defaults)
+  let installed =
+    startup.measure("extension declarations", extensions.runtime_defaults)
   // Before anything opens storage: a home a newer build upgraded past what
   // this one can read is refused, unwritten.
   case registry.check_storage(home, installed.extensions) {

@@ -7,9 +7,12 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_discord/generated/sql/ingest_sql
 import albedo_ext_discord/generated/sql/ledger_sql
+import albedo_ext_discord/generated/sql/memory_sql
 import albedo_ext_discord/ledger
 import albedo_ext_discord/media_refs
+import albedo_ext_discord/memory
 import albedo_ext_discord/refs
+import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
 import albedo_sdk/mail
@@ -19,6 +22,7 @@ import albedo_sqlite
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
+import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -188,7 +192,7 @@ pub fn ingest_reaction(
       use recipient <- result.try(recipient(connection, bot))
       case recipient {
         None -> Ok(False)
-        Some(ingest_sql.RecipientRow(session, owner, stored_self)) -> {
+        Some(ingest_sql.RecipientRow(session, owner, stored_self, _)) -> {
           let self_id = option.or(self_id, stored_self)
           use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
           use delivery <- result.try(reaction_delivery(
@@ -331,15 +335,34 @@ pub fn ingest(
   message: Message,
   debounce_ms: Int,
 ) -> Result(Bool, String) {
-  storage.query(db, fn(connection) {
-    storage.transaction(connection, fn() {
+  with_memory(db, inbox, bot, self_id, message, debounce_ms, None, None)
+}
+
+pub fn with_memory(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  message: Message,
+  debounce_ms: Int,
+  memory: Option(memory.Hooks),
+  token: Option(String),
+) -> Result(Bool, String) {
+  use #(posted, session) <- result.map(
+    storage.query(db, fn(connection) {
+      use <- storage.transaction(connection)
       use found <- result.try(recipient(connection, bot))
       case found {
-        None -> Ok(False)
-        Some(ingest_sql.RecipientRow(session, owner, stored_self)) -> {
+        None -> Ok(#(ignored, ""))
+        Some(ingest_sql.RecipientRow(session, owner, stored_self, stored_token)) -> {
+          use <- bool.guard(
+            option.is_some(token) && token != Some(stored_token),
+            Ok(#(ignored, "")),
+          )
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
-          case message.is_dm {
+          let question = recall_question(message.content, self_id)
+          use posted <- result.map(case message.is_dm {
             True ->
               direct(
                 db,
@@ -351,6 +374,8 @@ pub fn ingest(
                 own,
                 message,
                 debounce_ms,
+                memory,
+                question,
               )
             False ->
               guild(
@@ -362,12 +387,27 @@ pub fn ingest(
                 own,
                 message,
                 debounce_ms,
+                memory,
+                question,
               )
-          }
+          })
+          #(posted, session)
         }
       }
-    })
-  })
+    }),
+  )
+  case posted.captured, memory {
+    True, Some(hooks) -> {
+      let _ =
+        albedo_protect.guarded(fn() {
+          hooks.wake(session)
+          Ok(Nil)
+        })
+      Nil
+    }
+    _, _ -> Nil
+  }
+  posted.letter
 }
 
 pub fn typing(
@@ -381,7 +421,7 @@ pub fn typing(
     storage.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
       case found {
-        Some(ingest_sql.RecipientRow(session, _, _)) ->
+        Some(ingest_sql.RecipientRow(session, _, _, _)) ->
           inbox.defer_events_in(
             connection,
             session,
@@ -397,6 +437,12 @@ pub fn typing(
 fn burst_group(bot: String, channel: String, author: String) -> String {
   "discord-burst:" <> bot <> ":" <> channel <> ":" <> author
 }
+
+type Accepted {
+  Accepted(letter: Bool, captured: Bool)
+}
+
+const ignored = Accepted(False, False)
 
 fn recipient(
   connection: sqlight.Connection,
@@ -416,7 +462,9 @@ fn direct(
   own: Bool,
   message: Message,
   debounce_ms: Int,
-) -> Result(Bool, String) {
+  hooks: Option(memory.Hooks),
+  question: Option(String),
+) -> Result(Accepted, String) {
   use allowed <- result.try(ledger.whitelisted(
     connection,
     bot,
@@ -431,7 +479,7 @@ fn direct(
         channel: message.channel_id,
         message: message.id,
       )
-      |> result.replace(False)
+      |> result.replace(ignored)
     False, True -> {
       use _ <- result.try(ledger_sql.upsert_cursor(
         db: connection,
@@ -439,7 +487,9 @@ fn direct(
         channel: message.channel_id,
         message: message.id,
       ))
-      store_letter(
+      approved(
+        question,
+        hooks,
         db,
         connection,
         inbox,
@@ -458,7 +508,7 @@ fn direct(
         message.author.username,
         message.content,
       )
-      |> result.replace(False)
+      |> result.replace(ignored)
   }
 }
 
@@ -471,7 +521,9 @@ fn guild(
   own: Bool,
   message: Message,
   debounce_ms: Int,
-) -> Result(Bool, String) {
+  hooks: Option(memory.Hooks),
+  question: Option(String),
+) -> Result(Accepted, String) {
   use config <- result.try(ledger.channel_config(
     connection,
     bot,
@@ -479,7 +531,7 @@ fn guild(
     message.parent_id,
   ))
   case config {
-    None -> Ok(False)
+    None -> Ok(ignored)
     Some(config) -> {
       use _ <- result.try(ledger_sql.upsert_cursor(
         db: connection,
@@ -488,13 +540,15 @@ fn guild(
         message: message.id,
       ))
       case own || { config.mentions_only && !message.mentions_me } {
-        True -> Ok(False)
+        True -> Ok(ignored)
         False -> {
           let delivery = case config.delivery {
             "tool" -> mail_value.Steer
             _ -> mail_value.AfterTurn
           }
-          store_letter(
+          approved(
+            question,
+            hooks,
             db,
             connection,
             inbox,
@@ -507,6 +561,138 @@ fn guild(
         }
       }
     }
+  }
+}
+
+/// Run the optional consumer after Discord has accepted the original event.
+/// A failing consumer rolls back its own writes while the ordinary letter
+/// and channel cursor can still commit.
+fn approved(
+  question: Option(String),
+  hooks: Option(memory.Hooks),
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  session: String,
+  delivery: mail_value.Delivery,
+  message: Message,
+  debounce_ms: Int,
+) -> Result(Accepted, String) {
+  use posted <- result.try(case question {
+    None ->
+      store_letter(
+        db,
+        conn,
+        inbox,
+        bot,
+        session,
+        delivery,
+        message,
+        debounce_ms,
+      )
+    Some(q) if q != "" && !message.author.bot ->
+      // Consume the command even if Honcho is unavailable or disabled.
+      // Replaying this ID after a later opt-in must not authorize its text.
+      record_route(conn, bot, message, True)
+    Some(_) -> Ok(False)
+  })
+  let letter = option.is_none(question) && posted
+  case hooks, posted, message.author.bot {
+    Some(hooks), True, False -> {
+      let captured =
+        storage.transaction(conn, fn() {
+          use active <- result.try(
+            albedo_protect.guarded(fn() {
+              hooks.capture(
+                db,
+                conn,
+                hooks.enabled(),
+                memory.Event(
+                  session:,
+                  bot:,
+                  author: message.author.id,
+                  channel: message.channel_id,
+                  message: message.id,
+                  content: message.content,
+                  question:,
+                  created_at: message.timestamp,
+                ),
+              )
+            }),
+          )
+          use <- bool.guard(!active, Ok(False))
+          case question {
+            Some(_) -> Ok(True)
+            None -> record_route(conn, bot, message, False)
+          }
+        })
+      case captured {
+        Error(_) -> {
+          io.println_error(
+            "discord: memory capture failed for message " <> message.id,
+          )
+          Ok(Accepted(letter, False))
+        }
+        Ok(fresh) -> Ok(Accepted(letter, fresh))
+      }
+    }
+    _, _, _ -> Ok(Accepted(letter, False))
+  }
+}
+
+fn record_route(
+  conn: sqlight.Connection,
+  bot: String,
+  message: Message,
+  recall: Bool,
+) -> Result(Bool, String) {
+  use rows <- result.map(memory_sql.remember_route(
+    db: conn,
+    bot: bot,
+    channel: message.channel_id,
+    message: message.id,
+    author: message.author.id,
+    parent: message.parent_id,
+    dm: flag(message.is_dm),
+    mentioned: flag(message.mentions_me),
+    recall: flag(recall),
+  ))
+  rows != []
+}
+
+fn flag(enabled: Bool) -> Int {
+  case enabled {
+    True -> 1
+    False -> 0
+  }
+}
+
+pub fn recall_question(
+  content: String,
+  self_id: Option(String),
+) -> Option(String) {
+  let text = string.trim(content)
+  let text = case self_id {
+    None -> text
+    Some(id) -> {
+      let mention = "<@" <> id
+      let nickname_mention = "<@!" <> id
+      case string.split_once(text, ">") {
+        Ok(#(prefix, rest)) if prefix == mention || prefix == nickname_mention ->
+          string.trim_start(rest)
+        _ -> text
+      }
+    }
+  }
+  case string.split_once(text, "!recall") {
+    Ok(#("", "")) -> Some("")
+    Ok(#("", rest)) ->
+      case string.trim_start(rest) == rest {
+        True -> None
+        False -> Some(string.trim(rest))
+      }
+    _ -> None
   }
 }
 

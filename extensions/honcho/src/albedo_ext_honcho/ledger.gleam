@@ -6,6 +6,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_honcho/config.{type Destination}
 import albedo_ext_honcho/forks
+import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_sdk/conversation_text
 import albedo_sdk/follow
@@ -24,6 +25,8 @@ import gleam/result
 import sqlight
 
 pub const tables = [
+  "honcho_discord_jobs",
+  "honcho_owner_epochs",
   "honcho_bindings",
   "honcho_outbox",
   "honcho_boundaries",
@@ -43,6 +46,8 @@ pub fn forget(
   conn: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
+  use _ <- result.try(discord_sql.forget_epoch(conn, session))
+  use _ <- result.try(discord_sql.forget_jobs(conn, session))
   use _ <- result.try(sql.forget(conn, session))
   use _ <- result.try(sql.forget_fork(conn, session))
   sql.forget_boundary(conn, session)
@@ -87,8 +92,36 @@ pub fn imported(
 }
 
 /// Read the current daemon default at the same boundary as the session grant.
+pub type Lookup =
+  fn(sqlight.Connection, String) -> Result(#(Option(String), String), String)
+
 pub type Access {
-  Access(storage: storage.Storage, enabled_by_default: fn() -> Bool)
+  Access(
+    storage: storage.Storage,
+    enabled_by_default: fn() -> Bool,
+    attachment: Lookup,
+  )
+}
+
+fn owner_epoch(
+  access: Access,
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(String, String) {
+  use #(bot, epoch) <- result.try(access.attachment(conn, session))
+  case bot {
+    Some(_) -> Error("Owner memory is disabled while a Discord bot is attached")
+    None -> Ok(epoch)
+  }
+}
+
+fn bound_epoch(
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(String, String) {
+  discord_sql.owner_epoch(conn, session)
+  |> albedo_sqlite.optional_first
+  |> result.map(option.unwrap(_, ""))
 }
 
 pub fn with_default(
@@ -103,22 +136,24 @@ pub fn with_default(
 }
 
 pub type Opening {
-  Opening(token: String, upper: Int, dest: Destination)
+  Opening(token: String, upper: Int, dest: Destination, epoch: String)
 }
 
 /// Preparing takes a snapshot but does not enroll or wake the worker. Only
 /// a callback on a published contribution may use this opening.
 pub fn opening(access: Access, session: String) -> Result(Opening, String) {
   use dest <- result.try(config.load())
-  use token <- result.try(
+  use #(token, epoch) <- result.try(
     with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
-      selection.acquire_effective_grant_in(
+      use epoch <- result.try(owner_epoch(access, conn, session))
+      use token <- result.map(selection.acquire_effective_grant_in(
         access.storage,
         conn,
         session,
         enabled,
-      )
+      ))
+      #(token, epoch)
     }),
   )
   use token <- result.try(option.to_result(
@@ -126,7 +161,7 @@ pub fn opening(access: Access, session: String) -> Result(Opening, String) {
     "Enable Honcho for this session or in the daemon defaults",
   ))
   use snapshot <- result.map(history.snapshot(access.storage, session))
-  Opening(token, snapshot.upper, dest)
+  Opening(token, snapshot.upper, dest, epoch)
 }
 
 fn standing(
@@ -142,7 +177,13 @@ fn standing(
 }
 
 pub fn dest(row: sql.BindingRow) -> Destination {
-  config.Destination(row.endpoint, row.workspace, row.human, row.assistant)
+  config.Destination(
+    row.endpoint,
+    row.workspace,
+    row.human,
+    row.assistant,
+    config.Operator,
+  )
 }
 
 pub fn bind(
@@ -169,6 +210,23 @@ pub fn bind(
     token != Some(opening.token),
     Error("Session enrollment has changed"),
   )
+  use epoch <- result.try(owner_epoch(access, conn, session))
+  use <- bool.guard(
+    epoch != opening.epoch,
+    Error("Discord attachment changed during enrollment"),
+  )
+  use previous <- result.try(bound_epoch(conn, session))
+  use <- bool.lazy_guard(previous != epoch, fn() {
+    use <- bool.guard(
+      !explicit,
+      Error("Use /honcho bind to enroll after detaching Discord"),
+    )
+    use _ <- result.try(sql.forget(conn, session))
+    use _ <- result.try(sql.forget_fork(conn, session))
+    use _ <- result.try(sql.set_boundary(conn, session, opening.upper, 1))
+    use _ <- result.try(discord_sql.remember_epoch(conn, session, epoch))
+    insert(conn, session, opening, None, True)
+  })
   use old <- result.try(
     sql.binding(conn, session) |> albedo_sqlite.optional_first,
   )
@@ -251,6 +309,16 @@ fn inspect_in(
   session: String,
   config: Destination,
 ) -> Result(Inspection, String) {
+  use #(bot, epoch) <- result.try(access.attachment(conn, session))
+  use <- bool.guard(
+    bot != None,
+    Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),
+  )
+  use previous <- result.try(bound_epoch(conn, session))
+  use <- bool.guard(
+    previous != epoch,
+    Ok(Inactive("Use /honcho bind to enroll after detaching Discord")),
+  )
   use status <- result.try(sessions.standing_in(access.storage, conn, session))
   use <- bool.guard(
     status != Some(session_info.Standing(False, False)),

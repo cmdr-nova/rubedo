@@ -3,6 +3,7 @@
 //// bot sees. Channels and messages are named as `refs` numbers them (a
 //// snowflake is still accepted).
 
+import albedo_ext_discord/generated/sql/memory_sql
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
@@ -508,7 +509,38 @@ fn history(
         None,
         None,
       ))
-      list.try_map(messages, history_row(connection, bot.id, channel.ref, _))
+      use rows <- result.map(
+        list.try_map(messages, fn(message) {
+          case
+            ingest.recall_question(
+              message.content,
+              option.or(bot.user_id, bot.application_id),
+            ),
+            message.reply_to,
+            message.author.bot
+          {
+            Some(_), _, _ -> Ok(None)
+            None, Some(source), True -> {
+              use hidden <- result.try(memory_sql.private_reply(
+                db: connection,
+                channel: message.channel_id,
+                source: source,
+                author: message.author.id,
+              ))
+              case hidden {
+                [] ->
+                  history_row(connection, bot.id, channel.ref, message)
+                  |> result.map(Some)
+                _ -> Ok(None)
+              }
+            }
+            _, _, _ ->
+              history_row(connection, bot.id, channel.ref, message)
+              |> result.map(Some)
+          }
+        }),
+      )
+      option.values(rows)
     })
   })
   |> stored_text

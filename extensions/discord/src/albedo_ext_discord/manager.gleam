@@ -9,10 +9,12 @@
 //// fresh at startup, so a restarted manager answers the same handle and no
 //// other code can find it.
 
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_discord/config
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
+import albedo_ext_discord/memory
 import albedo_ext_discord/port
 import albedo_http/route
 import albedo_process/actor_call
@@ -61,6 +63,13 @@ pub opaque type Message {
   Reconcile(reply: Subject(Nil))
   Line(bot: String, generation: Int, line: String)
   Down(process.Down)
+  MemoryReply(
+    session: String,
+    bot: String,
+    channel: String,
+    message: String,
+    reply: Subject(Result(port.Bot, String)),
+  )
   Lookup(bot: String, reply: Subject(#(Option(port.Bot), Status)))
   Snapshot(reply: Subject(Dict(String, Status)))
 }
@@ -91,6 +100,7 @@ type State {
     debounce_ms: Int,
     /// Starts a bot process: `port.open` outside tests.
     open: port.Opener,
+    memory: Option(memory.Hooks),
     self: Subject(Message),
     bots: Dict(String, Live),
     generation: Int,
@@ -130,6 +140,18 @@ pub fn start(
   start_with(manager, db, inbox, invalidate, enabled, port.open)
 }
 
+/// Starts the gateway with a consumer for approved external messages.
+pub fn start_with_memory(
+  manager: Manager,
+  db: storage.Storage,
+  inbox: input.Inbox,
+  invalidate: Invalidate,
+  enabled: fn() -> Bool,
+  memory: Option(memory.Hooks),
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  initialise(manager, db, inbox, invalidate, enabled, port.open, memory)
+}
+
 /// `start`, with bot processes started by `open`.
 pub fn start_with(
   manager: Manager,
@@ -138,6 +160,18 @@ pub fn start_with(
   invalidate: Invalidate,
   enabled: fn() -> Bool,
   open: port.Opener,
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  initialise(manager, db, inbox, invalidate, enabled, open, None)
+}
+
+fn initialise(
+  manager: Manager,
+  db: storage.Storage,
+  inbox: input.Inbox,
+  invalidate: Invalidate,
+  enabled: fn() -> Bool,
+  open: port.Opener,
+  memory: Option(memory.Hooks),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
@@ -149,6 +183,7 @@ pub fn start_with(
         enabled,
         config.debounce_ms(),
         open,
+        memory,
         self,
         dict.new(),
         0,
@@ -215,6 +250,42 @@ pub fn request(
   }
 }
 
+/// Resolve the live helper only after confirming this reply is still allowed.
+pub fn memory_reply(
+  manager: Manager,
+  session: String,
+  bot: String,
+  channel: String,
+  message: String,
+  answer: String,
+) -> Result(Nil, String) {
+  use part <- list.try_each(scalars.chunks(answer, 2000))
+  use helper <- result.try(
+    actor_call.try_call(subject(manager), request_timeout, MemoryReply(
+      session,
+      bot,
+      channel,
+      message,
+      _,
+    ))
+    |> result.replace_error("Discord manager is unavailable")
+    |> result.flatten,
+  )
+  port.call(
+    helper,
+    [
+      #("op", json.string("send")),
+      #("channel_id", json.string(channel)),
+      #("content", json.string(part)),
+      #("reply_to", json.string(message)),
+      #("require_reply", json.bool(True)),
+      #("files", json.array([], json.string)),
+    ],
+    request_timeout,
+  )
+  |> result.replace(Nil)
+}
+
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Tick -> {
@@ -231,6 +302,35 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         Ok(live) -> #(live.bot, live.status)
         Error(_) -> #(None, unknown())
       })
+      actor.continue(state)
+    }
+    MemoryReply(session, bot, channel, msg, reply) -> {
+      let permitted = case dict.get(state.bots, bot), state.enabled() {
+        Ok(Live(
+          bot: Some(helper),
+          token: token,
+          status: Status(state: "online", ..),
+          ..,
+        )),
+          True
+        -> {
+          use current <- result.try(
+            storage.reading(state.db, memory.reply_token(
+              _,
+              session,
+              bot,
+              channel,
+              msg,
+            )),
+          )
+          case current == token {
+            True -> Ok(helper)
+            False -> Error("Discord bot credentials changed")
+          }
+        }
+        _, _ -> Error("Discord bot is unavailable")
+      }
+      process.send(reply, permitted)
       actor.continue(state)
     }
     Snapshot(reply) -> {
@@ -559,13 +659,15 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     Ok(Seen(message)) -> {
       let self_id = option.map(live.status.user, fn(user) { user.id })
       case
-        ingest.ingest(
+        ingest.with_memory(
           state.db,
           state.inbox,
           bot,
           self_id,
           message,
           state.debounce_ms,
+          state.memory,
+          Some(live.token),
         )
       {
         Ok(True) -> Nil

@@ -16,6 +16,7 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
     ..transfer.declare(
       "discord",
       [
+        Table("discord_memory_epochs", 1, transfer.session_scope),
         Table("discord_bots", 1, transfer.session_scope),
         Table("discord_channels", 1, transfer_sql.bot_scope),
         Table("discord_allowed", 1, transfer_sql.bot_scope),
@@ -23,6 +24,7 @@ pub fn adapter(gateway: manager.Manager) -> transfer.Adapter {
         Table("discord_cursors", 1, transfer_sql.bot_scope),
         Table("discord_channel_refs", 1, transfer_sql.bot_scope),
         Table("discord_message_refs", 1, transfer_sql.bot_scope),
+        Table("discord_memory_routes", 1, transfer.session_scope),
       ],
       [],
     ),

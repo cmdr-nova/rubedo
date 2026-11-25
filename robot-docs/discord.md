@@ -29,6 +29,12 @@ filters messages that do not mention the bot. The owner and allowed users can
 send DMs. Other DM senders create requests rather than inbox inputs. Reactions
 use the same delivery choices and additional filtering.
 
+With Honcho enabled, a participant can send `!recall <question>` to ask about
+their own messages in the current DM, channel, or thread. The bot replies
+directly to that message. The sending user and channel determine which memories
+are available. See
+[Honcho's Discord memory guide](honcho.md#discord-senders-and-audiences).
+
 ### Message bursts
 
 Before starting a turn for Discord messages, the session waits for a quiet

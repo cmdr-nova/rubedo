@@ -1,6 +1,7 @@
 import albedo_ext_discord/config
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
+import albedo_ext_discord/memory
 import albedo_ext_discord/owner
 import albedo_ext_discord/rpc
 import albedo_ext_discord/service
@@ -13,19 +14,36 @@ import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
+import gleam/option.{type Option, None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
 import gleam/string
 
 pub fn extension() -> extension.Extension {
+  configured(fn(host) {
+    start_manager(host, manager.new(), None, fn(_) { Nil })
+  })
+}
+
+pub fn with_memory(
+  gateway: manager.Manager,
+  capture: memory.Capture,
+  wake: fn(String) -> Nil,
+) -> extension.Extension {
+  configured(fn(host) { start_manager(host, gateway, Some(capture), wake) })
+}
+
+fn configured(
+  start: fn(extension.Startup) -> Result(List(extension.Started), String),
+) -> extension.Extension {
   extension.Extension(
     "discord",
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
     [],
     [
       extension.SettingsPlugin(settings.declaration(config.section())),
-      extension.StartupPlugin(start_manager),
+      extension.StartupPlugin(start),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
@@ -107,9 +125,19 @@ const instructions =
 /// Gateway login and the first reconciliation are independent of readiness.
 fn start_manager(
   host: extension.Startup,
+  gateway: manager.Manager,
+  capture: Option(memory.Capture),
+  wake: fn(String) -> Nil,
 ) -> Result(List(extension.Started), String) {
   let db = host.storage
-  let gateway = manager.new()
+  let memory =
+    option.map(capture, fn(capture) {
+      memory.Hooks(
+        capture,
+        fn() { host.selection.enabled_by_default("honcho") },
+        wake,
+      )
+    })
   use _ <- result.map(
     owner.start(
       storage.owner(db),
@@ -118,9 +146,14 @@ fn start_manager(
         |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
-            manager.start(gateway, db, host.inbox, host.invalidate, fn() {
-              host.selection.enabled_by_default("discord")
-            })
+            manager.start_with_memory(
+              gateway,
+              db,
+              host.inbox,
+              host.invalidate,
+              fn() { host.selection.enabled_by_default("discord") },
+              memory,
+            )
           })
           |> supervision.timeout(0),
         )

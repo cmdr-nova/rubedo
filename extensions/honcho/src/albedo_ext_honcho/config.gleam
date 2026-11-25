@@ -4,10 +4,16 @@
 import albedo_sdk/credentials
 import albedo_sdk/profiles
 import albedo_sdk/settings
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/option
 import gleam/result
 import gleam/string
+
+pub type Audience {
+  Operator
+  Discord
+}
 
 pub type Destination {
   Destination(
@@ -15,6 +21,7 @@ pub type Destination {
     workspace: String,
     human: String,
     assistant: String,
+    audience: Audience,
   )
 }
 
@@ -51,6 +58,7 @@ fn section() -> settings.Section(Destination) {
       option.unwrap(workspace, ""),
       option.unwrap(human, ""),
       assistant,
+      Operator,
     ))
   }
   settings.section(
@@ -72,6 +80,15 @@ pub fn declaration() -> settings.Declaration {
   settings.declaration(section())
 }
 
+/// Discord derives both peers from the authorized conversation.
+pub fn discord() -> Result(Destination, String) {
+  use dest <- result.try(settings.load_section(section()))
+  case dest.workspace {
+    "" -> Error("Set honcho.workspace to enroll Discord")
+    _ -> Ok(dest)
+  }
+}
+
 pub fn load() -> Result(Destination, String) {
   use dest <- result.try(settings.load_section(section()))
   case dest.workspace, dest.human {
@@ -81,7 +98,19 @@ pub fn load() -> Result(Destination, String) {
   }
 }
 
+fn reserved_peer(id: String) -> Bool {
+  case id {
+    "discord-human-" <> suffix | "discord-assistant-" <> suffix ->
+      string.byte_size(suffix) == 64
+    _ -> False
+  }
+}
+
 fn validate(dest: Destination) -> Result(Destination, String) {
+  use <- bool.guard(
+    reserved_peer(dest.human) || reserved_peer(dest.assistant),
+    Error("Use operator peer IDs outside the Discord memory namespace"),
+  )
   case
     profiles.valid_key_endpoint(dest.endpoint),
     dest.workspace == "" || valid_id(dest.workspace),
@@ -134,8 +163,13 @@ pub fn api_key(dest: Destination) -> Result(String, String) {
     )
     |> result.replace_error(missing),
   )
-  use current <- result.try(load())
-  case current == dest, key != "" && profiles.valid_api_key(key) {
+  use current <- result.try(discord())
+  let valid = case dest.audience {
+    Operator -> current == dest
+    Discord ->
+      current.endpoint == dest.endpoint && current.workspace == dest.workspace
+  }
+  case valid, key != "" && profiles.valid_api_key(key) {
     False, _ -> Error("Honcho destination changed")
     True, True -> Ok(key)
     True, False -> Error(missing)

@@ -4,7 +4,9 @@
 import albedo_clock
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
+import albedo_ext_honcho/discord
 import albedo_ext_honcho/forks
+import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_process/actor_call
@@ -26,10 +28,15 @@ pub opaque type Manager {
 pub type Message {
   Start
   Wake(session: String)
+  DiscordWake(session: String)
 }
 
 pub fn new() -> Manager {
   Manager(process.new_name("albedo_honcho_delivery"))
+}
+
+pub fn wake_discord(manager: Manager, session: String) -> Nil {
+  send(manager, DiscordWake(session))
 }
 
 pub fn send(manager: Manager, message: Message) -> Nil {
@@ -39,6 +46,8 @@ pub fn send(manager: Manager, message: Message) -> Nil {
 pub fn start(
   manager: Manager,
   access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
 ) -> Result(actor.Started(process.Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Start)
@@ -49,8 +58,14 @@ pub fn start(
     let #(self, timers) = state
     let timers = case message {
       Start -> {
-        case storage.reading(access.storage, sql.sessions) {
-          Ok(ids) -> list.each(ids, fn(id) { process.send(self, Wake(id)) })
+        let jobs =
+          storage.reading(access.storage, fn(conn) {
+            use owner <- result.try(sql.sessions(conn))
+            use incoming <- result.map(discord_sql.sessions(conn))
+            list.append(list.map(owner, Wake), list.map(incoming, DiscordWake))
+          })
+        case jobs {
+          Ok(jobs) -> list.each(jobs, process.send(self, _))
           Error(_) -> {
             let _ = albedo_clock.send_after(self, 5000, Start)
             Nil
@@ -58,34 +73,22 @@ pub fn start(
         }
         timers
       }
-      Wake(session) -> {
-        let timers = case dict.get(timers, session) {
-          Ok(timer) -> {
-            let _ = process.cancel_timer(timer)
-            dict.delete(timers, session)
-          }
-          Error(_) -> timers
-        }
-        case run_one(access, session) {
-          Ok(More) -> {
-            process.send(self, Wake(session))
-            timers
-          }
-          Ok(Later(ms)) ->
-            dict.insert(
-              timers,
-              session,
-              albedo_clock.send_after(self, ms, Wake(session)),
-            )
-          Error(_) ->
-            dict.insert(
-              timers,
-              session,
-              albedo_clock.send_after(self, 5000, Wake(session)),
-            )
-          Ok(Idle) -> timers
-        }
-      }
+      Wake(session) ->
+        schedule(self, timers, message, run_owner(access, session))
+      DiscordWake(session) ->
+        schedule(
+          self,
+          timers,
+          message,
+          discord.step(allowed, access, session, reply)
+            |> result.map(fn(step) {
+              case step {
+                discord.More -> More
+                discord.Later(delay) -> Later(delay)
+                discord.Empty -> Idle
+              }
+            }),
+        )
     }
     actor.continue(#(self, timers))
   })
@@ -100,7 +103,40 @@ type Next {
 
 const unconfirmed = "Unconfirmed write. Checking Honcho for its receipt."
 
-fn run_one(access: ledger.Access, session: String) -> Result(Next, String) {
+fn schedule(
+  self: process.Subject(Message),
+  timers: dict.Dict(Message, process.Timer),
+  message: Message,
+  step: Result(Next, String),
+) -> dict.Dict(Message, process.Timer) {
+  let timers = case dict.get(timers, message) {
+    Ok(timer) -> {
+      let _ = process.cancel_timer(timer)
+      dict.delete(timers, message)
+    }
+    Error(_) -> timers
+  }
+  case step {
+    Ok(More) -> {
+      process.send(self, message)
+      timers
+    }
+    Ok(Idle) -> timers
+    _ -> {
+      let delay = case step {
+        Ok(Later(ms)) -> ms
+        _ -> 5000
+      }
+      dict.insert(
+        timers,
+        message,
+        albedo_clock.send_after(self, delay, message),
+      )
+    }
+  }
+}
+
+fn run_owner(access: ledger.Access, session: String) -> Result(Next, String) {
   use checked <- result.try(ledger.inspection(access, session))
   case checked {
     ledger.Inactive(_) -> Ok(Idle)

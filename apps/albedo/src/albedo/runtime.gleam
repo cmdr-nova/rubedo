@@ -228,7 +228,7 @@ pub fn observe_loaded(
 pub fn start(database: String) -> Result(Runtime, actor.StartError) {
   start_with_config(
     database,
-    startup.measure("extension declarations", extensions.defaults),
+    startup.measure("extension declarations", extensions.runtime_defaults),
   )
 }
 
