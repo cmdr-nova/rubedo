@@ -288,6 +288,19 @@ pub fn span(
   )
 }
 
+/// Generated from src/albedo/storage/transcript_rows/sql/sparse_candidate_sessions.sql
+pub fn sparse_candidate_sessions(
+  db db: sqlight.Connection,
+  query query: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT DISTINCT session FROM transcript NOT INDEXED WHERE seq IN ( SELECT rowid FROM transcript_text WHERE transcript_text MATCH (@query || '') UNION ALL SELECT seq FROM transcript_text_pending )",
+    on: db,
+    with: [sqlight.text(query)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
 /// Generated from src/albedo/storage/transcript_rows/sql/uploads.sql
 pub fn uploads(
   db db: sqlight.Connection,

@@ -249,8 +249,11 @@ fn window_hit(
   }
 }
 
-/// Each trigram is quoted for the index's query syntax, and the session
-/// index is smaller than the rows it would otherwise look up one by one.
+/// Up to this many candidate rows, look up their rowids directly. For denser
+/// matches, scanning the smaller covering session index avoids table reads.
+const sparse_candidate_rows = 4096
+
+/// Each trigram is quoted for the index's query syntax.
 fn candidates(
   db: sqlight.Connection,
   trigrams: List(String),
@@ -267,6 +270,9 @@ fn candidates(
     candidate_limit: limit + 1,
   ))
   case count {
+    [count] if count <= limit && count <= sparse_candidate_rows ->
+      transcript_rows_sql.sparse_candidate_sessions(db:, query:)
+      |> result.map(Some)
     [count] if count <= limit ->
       transcript_rows_sql.candidate_sessions(db:, query:)
       |> result.map(Some)
