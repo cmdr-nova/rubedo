@@ -32,14 +32,15 @@ use
 [production storage setup](../apps/albedo/test/albedo/manual/marmot_schema.gleam)
 to apply core, kernel, and extension migrations. The private bootstrap VM
 supplies current owner-local SQL for fixed script and column-addition bindings,
-with includes expanded. Marmot parses column batches before startup and the
-existing guard applies them on the migration's connection. Refresh infers query
-types against that database and validates the whole workspace before publishing
-bindings and the snapshot. Use refresh or `--schema PATH` when the snapshot is
-missing. The [commit gate](../test/quick.sh) checks schema and binding drift
-first. When those checks pass, the same bootstrap VM seeds sessions and
-exercises each registered transfer filter through the production exporter.
-Schema refresh ends the VM after schema capture and skips that probe.
+with includes expanded. Marmot’s `bootstrap-manifest` command reads those
+sources and writes the JSON manifest of scripts and column batches. At startup
+the existing guard applies each batch on its migration’s connection. Refresh
+infers query types against that database and validates the whole workspace
+before publishing bindings and the snapshot. Use refresh or `--schema PATH` when
+the snapshot is missing. The [commit gate](../test/quick.sh) checks schema and
+binding drift first. When those checks pass, the same bootstrap VM seeds
+sessions and exercises each registered transfer filter through the production
+exporter. Schema refresh ends the VM after schema capture and skips that probe.
 
 If a schema change needs a new migration function, generate its binding and wire
 it into startup before refreshing. The refresh compiles the daemon before it

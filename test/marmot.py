@@ -8,7 +8,6 @@ from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 import fcntl
-import json
 from functools import cache, partial
 import os
 from pathlib import Path
@@ -31,15 +30,23 @@ def bootstrap(
     home: Path, groups: SchemaGroups
 ) -> Generator[tuple[Path, Callable[[], None]], None, None]:
     home.mkdir()
-    scripts = {
-        relative.as_posix(): body
-        for files in groups.values()
-        for relative, (_, content) in files.items()
-        if (body := script_body(content)) is not None
-    }
-    (home / "marmot-bootstrap.json").write_text(
-        json.dumps({"scripts": scripts, "additions": bootstrap_additions(groups)})
-    )
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        work = Path(directory)
+        paths = []
+        for files in groups.values():
+            for relative, (_, content) in files.items():
+                target = work / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                paths.append(relative)
+        with (home / "marmot-bootstrap.json").open("wb") as manifest:
+            subprocess.run(
+                [generator(), "bootstrap-manifest", *paths],
+                cwd=work,
+                stdin=subprocess.DEVNULL,
+                stdout=manifest,
+                check=True,
+            )
     # Extension startup can refresh the catalogues on an empty home.
     (home / "extensions.json").write_text(
         '{"models":{"refreshHours":0},"modelFacts":{"url":null}}\n'
@@ -87,38 +94,6 @@ def bootstrap(
                 print(line, end="")
         if status := process.wait():
             raise subprocess.CalledProcessError(status, command)
-
-
-def bootstrap_additions(
-    groups: SchemaGroups,
-) -> dict[str, tuple[str, list[tuple[str, str]]]]:
-    sources = {
-        relative: content
-        for files in groups.values()
-        for relative, (_, content) in files.items()
-        if content.lstrip().partition("\n")[0] == "-- albedo: add-columns"
-    }
-    if not sources:
-        return {}
-    with tempfile.TemporaryDirectory(prefix="albedo-marmot-additions-") as directory:
-        work = Path(directory)
-        for relative, content in sources.items():
-            target = work / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content)
-        parsed = subprocess.run(
-            [generator(), "bootstrap-additions", *sources],
-            cwd=work,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            text=True,
-            check=True,
-        )
-    result: dict[str, tuple[str, list[tuple[str, str]]]] = {}
-    for record in parsed.stdout.removesuffix("\n").split("\n"):
-        path, table, column, sql = record.split("\0")
-        result.setdefault(path, (table, []))[1].append((column, sql))
-    return result
 
 
 def schema_sql(database: Path) -> str:

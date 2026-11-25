@@ -1329,7 +1329,15 @@
 
 --- a/src/marmot.gleam
 +++ b/src/marmot.gleam
-@@ -19,6 +19,8 @@
+@@ -11,6 +11,7 @@
+ //// CLI I/O (args, env, file reading/writing, stderr, exit codes).
+
+ import argv
++import gleam/dynamic
+ import gleam/dict
+ import gleam/int
+ import gleam/io
+@@ -19,6 +20,8 @@
  import gleam/order
  import gleam/result
  import gleam/string
@@ -1338,15 +1346,15 @@
  import marmot/internal/codegen
  import marmot/internal/error
  import marmot/internal/project
-@@ -35,6 +37,7 @@
+@@ -35,6 +38,7 @@
    case args {
      [] -> run_generate(args)
      ["help", ..] | ["--help", ..] | ["-h", ..] -> run_help()
-+    ["bootstrap-additions", ..paths] -> bootstrap_additions(paths)
++    ["bootstrap-manifest", ..paths] -> bootstrap_manifest(paths)
      ["migrate", ..rest] -> run_migrate(rest)
      ["seed", ..rest] -> run_seed(rest)
      ["reset", ..rest] -> run_reset(rest)
-@@ -87,6 +90,15 @@
+@@ -87,6 +91,15 @@
 
  fn run_generate(args: List(String)) -> Nil {
    with_database_targets(args, fn(config, targets) {
@@ -1362,7 +1370,7 @@
      // Build resolved configs for each target
      let target_configs =
        list.map(targets, fn(target) {
-@@ -718,23 +730,6 @@
+@@ -718,23 +731,6 @@
  }
 
  fn generate_all(db: sqlight.Connection, config: project.Config) -> Nil {
@@ -1386,7 +1394,7 @@
    let sql_dirs = case
      project.find_sql_directories_result("src", config.sql_dir)
    {
-@@ -782,20 +777,8 @@
+@@ -782,20 +778,8 @@
          False -> Nil
        }
 
@@ -1408,7 +1416,7 @@
        )
      }
    }
-@@ -811,22 +794,19 @@
+@@ -811,22 +795,19 @@
      option.None -> warn_subdirectories(sql_dir)
      option.Some(_) -> Nil
    }
@@ -1438,16 +1446,12 @@
          Error(err) -> {
            io.println_error(error.to_string(err))
            False
-@@ -943,8 +923,434 @@
+@@ -943,8 +924,452 @@
      }
    })
 
 +  use _ <- result.try(validate_directives(content, file_path))
-   let trimmed = string.trim(content)
-+  let #(native_errors, trimmed) = case string.split_once(trimmed, "\n") {
-+    Ok(#("-- albedo: native errors", sql)) -> #(True, sql)
-+    _ -> #(False, trimmed)
-+  }
++  let #(native_errors, trimmed) = source_body(content)
 +  use query <- result.map(case string.split_once(trimmed, "\n") {
 +    Ok(#(marker, script)) if marker == "-- albedo: script" ->
 +      process_script(name, file_path, script)
@@ -1775,32 +1779,54 @@
 +  }
 +}
 +
-+// Supply current batches to the isolated bootstrap VM. Normal generation
-+// additionally validates their DDL against a populated representative table.
-+fn bootstrap_additions(paths: List(String)) -> Nil {
-+  let batches =
-+    list.try_map(paths, fn(path) {
-+      use source <- result.try(
-+        simplifile.read(path)
-+        |> result.map_error(fn(error) {
-+          io.println_error(
-+            "error: " <> path <> ": " <> simplifile.describe_error(error),
-+          )
-+        }),
-+      )
-+      use _ <- result.try(validate_directives(source, path))
-+      case string.split_once(string.trim(source), "\n") {
-+        Ok(#("-- albedo: add-columns", sql)) -> {
-+          use #(table, columns) <- result.map(parse_additions(path, sql))
-+          list.map(columns, fn(column) {
-+            string.join([path, table, column.0, column.1], "\u{0}")
-+          })
-+        }
-+        _ -> invalid_additions(path)
++fn source_body(content: String) -> #(Bool, String) {
+   let trimmed = string.trim(content)
++  case string.split_once(trimmed, "\n") {
++    Ok(#("-- albedo: native errors", sql)) -> #(True, sql)
++    _ -> #(False, trimmed)
++  }
++}
++
++// OTP encodes binaries as strings, lists as arrays, and maps as objects.
++type JsonOutput
++
++@external(erlang, "json", "encode")
++fn encode_json(value: dynamic.Dynamic) -> JsonOutput
++
++@external(erlang, "io", "put_chars")
++fn write_json(output: JsonOutput) -> Nil
++
++fn bootstrap_manifest(paths: List(String)) -> Nil {
++  let manifest = list.try_fold(paths, #([], []), fn(entries, path) {
++    use source <- result.try(simplifile.read(path) |> result.map_error(fn(error) {
++      io.println_error("error: " <> path <> ": " <> simplifile.describe_error(error))
++    }))
++    use _ <- result.try(validate_directives(source, path))
++    let #(_, body) = source_body(source)
++    let #(scripts, batches) = entries
++    let key = dynamic.string(path)
++    case string.split_once(body, "\n") {
++      Ok(#("-- albedo: script", sql)) -> {
++        use _ <- result.map(process_script("", path, sql))
++        #([#(key, dynamic.string(sql)), ..scripts], batches)
 +      }
-+    })
-+  case batches {
-+    Ok(records) -> records |> list.flatten |> list.each(io.println)
++      Ok(#("-- albedo: add-columns", sql)) -> {
++        use #(table, columns) <- result.map(parse_additions(path, sql))
++        let columns = list.map(columns, fn(column) {
++          dynamic.list([dynamic.string(column.0), dynamic.string(column.1)])
++        })
++        let batch = dynamic.list([dynamic.string(table), dynamic.list(columns)])
++        #(scripts, [#(key, batch), ..batches])
++      }
++      _ -> Ok(entries)
++    }
++  })
++  case manifest {
++    Ok(#(scripts, batches)) ->
++      dynamic.properties([
++        #(dynamic.string("scripts"), dynamic.properties(scripts)),
++        #(dynamic.string("additions"), dynamic.properties(batches)),
++      ]) |> encode_json |> write_json
 +    Error(Nil) -> halt(1)
 +  }
 +}
@@ -1873,7 +1899,7 @@
    use custom_type_name <- result.try(
      sqlite.parse_returns_annotation(sql)
      |> result.map_error(fn(err) {
-@@ -966,23 +1372,80 @@
+@@ -966,23 +1391,80 @@
        Nil
      }),
    )
@@ -1962,12 +1988,10 @@
  }
 
  pub fn validate_sql(trimmed: String, file_path: String) -> Result(String, Nil) {
-@@ -1039,6 +1502,24 @@
-       |> string.drop_end(1)
-       |> string.trim
+@@ -1041,6 +1523,24 @@
    }
-+}
-+
+ }
+
 +fn strip_final_line_comments(line: String) -> String {
 +  // Keep the slot markers when removing comments after the final semicolon.
 +  line
@@ -1984,10 +2008,12 @@
 +    |> string.join(query.identifier_slot)
 +  })
 +  |> string.join(query.predicate_slot)
- }
-
++}
++
  fn trim_trailing_comment_lines(sql: String) -> String {
-@@ -1056,7 +1537,7 @@
+   let lines =
+     sql
+@@ -1056,7 +1556,7 @@
    case lines {
      [] -> ""
      [line, ..rest] ->
@@ -1996,7 +2022,7 @@
        |> list.reverse
        |> string.join("\n")
    }
-@@ -1098,12 +1579,14 @@
+@@ -1098,12 +1598,14 @@
 
  pub fn check_generated_parameter_names(
    parameters: List(query.Parameter),
