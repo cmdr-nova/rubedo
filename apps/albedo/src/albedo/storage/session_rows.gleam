@@ -80,19 +80,6 @@ pub fn list_visible(db: sqlight.Connection) -> Result(List(Info), String) {
   |> result.map(list.map(_, to_info))
 }
 
-/// Visible session counts and latest assistant activity, by workspace path.
-pub fn workspaces(
-  db: sqlight.Connection,
-) -> Result(List(#(String, #(Int, Option(Int)))), String) {
-  session_rows_sql.workspaces(
-    db:,
-    importing: session_info.stage_name(session_info.Importing),
-  )
-  |> result.map(
-    list.map(_, fn(row) { #(row.location, #(row.use_count, row.activity_at)) }),
-  )
-}
-
 /// `info` with a missing session as the error `session not found`. A
 /// session a transfer is still importing is not found until it activates.
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {

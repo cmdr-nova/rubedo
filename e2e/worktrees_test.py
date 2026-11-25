@@ -192,7 +192,7 @@ class WorktreesTests(unittest.TestCase):
         )
         self.assertIn("filed in the main checkout", after["after"])
 
-    def test_removed_worktree_sessions_stay_out_of_the_filtered_listing(self):
+    def test_removed_worktrees_stay_out_of_filtered_sessions_and_recents(self):
         made = self.cell(
             "import json\n"
             "wt = await worktrees.create('listing-tree')\n"
@@ -226,12 +226,22 @@ class WorktreesTests(unittest.TestCase):
         self.assertEqual({inside, self.parent} & listed("pinned=true"), {inside})
         self.assertEqual({inside, self.parent} & listed("pinned=false"), {self.parent})
 
+        def recents(params):
+            with self.app.api(f"/workspaces?limit=200{params}") as response:
+                return {item["location"] for item in json.load(response)["items"]}
+
+        self.assertIn(made["workspace"], recents(""))
+        self.assertNotIn(made["workspace"], recents("&worktree=false"))
+        self.assertIn(self.repo, recents("&worktree=false"))
+
         removed = self.cell(
             "import json, os\n"
             "removed = await worktrees.remove('listing-tree')\n"
             "print(json.dumps(dict(removed=removed, exists=os.path.isdir(wt.path))))\n"
         )
         self.assertEqual(removed, {"removed": True, "exists": False})
+        self.assertNotIn(made["workspace"], recents("&worktree=false"))
+        self.assertIn(made["workspace"], recents("&worktree=true"))
         self.assertEqual({inside, self.parent} & listed("worktree=true"), {inside})
         self.assertEqual(
             {inside, self.parent} & listed("worktree=false"), {self.parent}

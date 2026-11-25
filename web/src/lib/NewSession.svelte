@@ -115,10 +115,6 @@
 
   $effect(() => {
     dialog?.showModal();
-    recentWorkspaces().then(
-      (found) => (recent = found),
-      () => {},
-    );
     knownHosts().then(
       (found) => {
         hosts = found.map((host) => host.target);
@@ -146,6 +142,18 @@
         fallback = found.fallback ?? found.profiles[0]?.id ?? null;
       })
       .catch((error) => (problem = String((error as Error).message ?? error)));
+  });
+
+  $effect(() => {
+    const request = new AbortController();
+    recent = [];
+    recentWorkspaces(sessions.defaults.worktree, request.signal).then(
+      (found) => {
+        if (!request.signal.aborted) recent = found;
+      },
+      () => {},
+    );
+    return () => request.abort();
   });
 
   // where

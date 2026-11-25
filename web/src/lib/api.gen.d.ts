@@ -9802,6 +9802,8 @@ export interface operations {
                 location?: components["schemas"]["Workspace"];
                 /** @description `preview` adds repository facts and a tree; `files` lists the directory's files after its directories, each item with `kind`, `size` and `ignored`. */
                 include?: "preview" | "files" | "preview,files" | "files,preview";
+                /** @description Filters recent workspaces only, without location. True includes only managed worktrees, including removed checkouts; false excludes them. */
+                worktree?: boolean;
                 limit?: components["parameters"]["Limit"];
                 next?: components["parameters"]["Next"];
             };

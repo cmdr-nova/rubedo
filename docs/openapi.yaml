@@ -4594,6 +4594,14 @@ paths:
               - files
               - preview,files
               - files,preview
+        - name: worktree
+          in: query
+          required: false
+          description:
+            Filters recent workspaces only, without location. True includes only
+            managed worktrees, including removed checkouts; false excludes them.
+          schema:
+            type: boolean
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: client

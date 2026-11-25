@@ -1,6 +1,7 @@
 import albedo_sqlite
 import albedo_sqlite/template
 import gleam/dynamic/decode
+import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
@@ -112,6 +113,34 @@ pub const visible_stage_predicate = "AND s.stage!=?"
 
 /// Generated from src/albedo/session/session_collection/sql/workspace_predicate.sql
 pub const workspace_predicate = "AND s.cwd=?"
+
+/// Generated from src/albedo/session/session_collection/sql/workspaces.sql
+pub type WorkspacesRow {
+  WorkspacesRow(location: String, use_count: Int, activity_at: Option(Int))
+}
+
+/// Generated from src/albedo/session/session_collection/sql/workspaces.sql
+pub fn workspaces(
+  db db: sqlight.Connection,
+  predicates predicates: List(template.Predicate),
+  importing importing: String,
+) -> Result(List(WorkspacesRow), String) {
+  albedo_sqlite.rows(
+    template.predicates(
+      "SELECT s.cwd AS location, CAST(COUNT(*) AS INTEGER) AS use_count, CAST(MAX(s.last_assistant_at) AS INTEGER) AS activity_at FROM sessions s WHERE 1",
+      " AND s.stage != @importing GROUP BY s.cwd ORDER BY s.cwd",
+      predicates,
+    ),
+    on: db,
+    with: template.bindings(predicates, then: [sqlight.text(importing)]),
+    expecting: {
+      use location <- decode.field(0, decode.string)
+      use use_count <- decode.field(1, decode.int)
+      use activity_at <- decode.field(2, decode.optional(decode.int))
+      decode.success(WorkspacesRow(location:, use_count:, activity_at:))
+    },
+  )
+}
 
 /// Generated from src/albedo/session/session_collection/sql/worktree_predicate.sql
 pub const worktree_predicate =

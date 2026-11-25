@@ -5526,8 +5526,11 @@ type GetWorkspacesParams struct {
 
 	// Include `preview` adds repository facts and a tree; `files` lists the directory's files after its directories, each item with `kind`, `size` and `ignored`.
 	Include *string `form:"include,omitempty" json:"include,omitempty"`
-	Limit   *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next    *Next   `form:"next,omitempty" json:"next,omitempty"`
+
+	// Worktree Filters recent workspaces only, without location. True includes only managed worktrees, including removed checkouts; false excludes them.
+	Worktree *bool  `form:"worktree,omitempty" json:"worktree,omitempty"`
+	Limit    *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+	Next     *Next  `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // PatchAccountJSONRequestBody defines body for PatchAccount for application/json ContentType.
@@ -21256,6 +21259,18 @@ func NewGetWorkspacesRequest(server string, params *GetWorkspacesParams) (*http.
 		if params.Include != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include", *params.Include, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Worktree != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "worktree", *params.Worktree, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

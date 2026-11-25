@@ -830,8 +830,13 @@ export type RecentWorkspace = components['schemas']['RecentWorkspace'];
 
 export type Directory = components['schemas']['WorkspaceDirectory'];
 
-export function recentWorkspaces(): Promise<RecentWorkspace[]> {
-  return get<Page<RecentWorkspace>>('/workspaces?limit=200').then(
+export function recentWorkspaces(
+  worktree: boolean | undefined,
+  signal: AbortSignal,
+): Promise<RecentWorkspace[]> {
+  const query = new URLSearchParams({ limit: '200' });
+  if (worktree !== undefined) query.set('worktree', String(worktree));
+  return get<Page<RecentWorkspace>>(`/workspaces?${query}`, signal).then(
     (page) => page.items,
   );
 }

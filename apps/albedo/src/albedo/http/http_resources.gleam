@@ -7,6 +7,7 @@ import albedo/http/http_wire
 import albedo/refusal
 import albedo/runtime
 import albedo/session/registry.{type Config, type Message}
+import albedo/session/session_collection
 import albedo/session/session_lookup
 import albedo/session/session_provider
 import albedo/storage/storage_report
@@ -263,7 +264,13 @@ pub fn workspaces(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(
-      http_api.json_parameters(req, ["location", "include", "limit", "next"]),
+      http_api.json_parameters(req, [
+        "location",
+        "include",
+        "worktree",
+        "limit",
+        "next",
+      ]),
     )
     use limit <- result.try(http_api.limit_parameter(parameters, 50))
     case list.key_find(parameters, "location") {
@@ -272,8 +279,16 @@ pub fn workspaces(
           Error(_) -> Ok(Nil)
           _ -> Error(sdk_http_api.invalid("include requires location"))
         })
+        use worktree <- result.try(http_api.boolean_parameter(
+          parameters,
+          "worktree",
+        ))
+        use host <- result.try(
+          registry.host(registry) |> result.map_error(refusal.failure),
+        )
         use workspaces <- result.try(
-          registry.workspaces(registry) |> result.map_error(refusal.unavailable),
+          session_collection.workspaces(runtime.ledger(host), worktree)
+          |> result.map_error(refusal.unavailable),
         )
         let revision = etag.strong(string.inspect(workspaces))
         use offset <- result.try(http_api.page_offset(
@@ -302,11 +317,11 @@ pub fn workspaces(
               "items",
               json.array(shown, fn(entry) {
                 json.object([
-                  #("location", json.string(entry.0)),
-                  #("use_count", json.int(entry.1.0)),
+                  #("location", json.string(entry.location)),
+                  #("use_count", json.int(entry.use_count)),
                   #(
                     "activity_at",
-                    json.nullable(entry.1.1, fn(seconds) {
+                    json.nullable(entry.activity_at, fn(seconds) {
                       http_wire.timestamp(seconds * 1000)
                     }),
                   ),
@@ -318,6 +333,13 @@ pub fn workspaces(
         ))
       }
       Ok(at) -> {
+        use _ <- result.try(case list.key_find(parameters, "worktree") {
+          Error(_) -> Ok(Nil)
+          _ ->
+            Error(sdk_http_api.invalid(
+              "worktree only filters recent workspaces",
+            ))
+        })
         use #(preview, files) <- result.try(
           workspace_include(list.key_find(parameters, "include")),
         )

@@ -91,6 +91,10 @@ into view. Otherwise the shared list serves the query. Do not filter a list in
 the client by a field the summary does not carry, since the list holds only the
 newest sessions.
 
+[New session](../web/src/lib/NewSession.svelte) uses only the saved worktree
+filter when asking for [recent workspaces](workspaces.md#browsing). It does not
+filter directories you browse or paths you enter.
+
 ## Streams and artifacts
 
 [`stream.ts`](../web/src/lib/stream.ts) validates batches for session and

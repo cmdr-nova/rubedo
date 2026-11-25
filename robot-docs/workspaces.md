@@ -243,6 +243,11 @@ different case. See [downgrades](migrations.md#downgrades).
 
 ## Browsing
 
+Without a `location`, `GET /workspaces` lists workspace paths from session
+history. Its optional `worktree` filter uses the same
+[managed checkout rule](worktrees.md#filter-sessions-by-worktree) as the session
+list, before paging. With `location`, the endpoint browses directories instead.
+
 [`folders.directory`](../apps/albedo/src/albedo/workspace/folders.gleam) returns
 a directory listing for the folder picker. The same module owns file reads and
 existence checks. Remote locations use the location and SSH handling in that

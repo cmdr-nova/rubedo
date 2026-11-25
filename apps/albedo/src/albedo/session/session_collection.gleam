@@ -101,6 +101,35 @@ pub fn ids(
   })
 }
 
+pub fn workspaces(
+  ledger: store.Store,
+  worktree: Option(Bool),
+) -> Result(List(session_collection_sql.WorkspacesRow), String) {
+  store.reading(ledger, fn(db) {
+    session_collection_sql.workspaces(
+      db:,
+      predicates: worktree_predicates(worktree),
+      importing: session_info.stage_name(session_info.Importing),
+    )
+  })
+}
+
+fn worktree_predicates(wanted: Option(Bool)) -> List(Predicate) {
+  case wanted {
+    None -> []
+    Some(wanted) -> {
+      let prefix = sqlight.text(worktree.base_dir() <> "/")
+      [
+        #(session_collection_sql.worktree_predicate, [
+          prefix,
+          prefix,
+          sqlight.bool(wanted),
+        ]),
+      ]
+    }
+  }
+}
+
 // Optional predicates are composed here so an indexed parent or ID filter
 // can drive the query directly. Parameter-guarded ORs force a session scan.
 fn filter_in(
@@ -150,17 +179,6 @@ fn filter_in(
       ids(values),
     ])
   }
-  let worktrees = case filter.worktree {
-    None -> #("", [])
-    Some(wanted) -> {
-      let prefix = sqlight.text(worktree.base_dir() <> "/")
-      #(session_collection_sql.worktree_predicate, [
-        prefix,
-        prefix,
-        sqlight.bool(wanted),
-      ])
-    }
-  }
   let clauses = [
     #(session_collection_sql.visible_stage_predicate, [
       sqlight.text(session_info.stage_name(session_info.Importing)),
@@ -184,7 +202,6 @@ fn filter_in(
       sqlight.bool,
     ),
     value_clause(filter.acp, session_collection_sql.acp_predicate, sqlight.bool),
-    worktrees,
     value_clause(
       filter.pinned,
       session_collection_sql.pinned_predicate,
@@ -193,7 +210,11 @@ fn filter_in(
     include,
     exclude,
   ]
-  Ok(#(list.filter(clauses, fn(clause) { clause.0 != "" }), group))
+  Ok(#(
+    list.filter(clauses, fn(clause) { clause.0 != "" })
+      |> list.append(worktree_predicates(filter.worktree)),
+    group,
+  ))
 }
 
 fn select_in(
