@@ -7,12 +7,13 @@ import albedo_model/refusal
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 
 /// An HTTP failure with an Anthropic error body.
 pub fn http(status: Int, body: String) -> Error {
   let said = refusal.parse_said(body)
   types.Refused(
-    refusal.named(status, reason(said.names)),
+    refusal.named(status, classify(said)),
     Some(status),
     option.unwrap(said.message, body),
   )
@@ -22,10 +23,29 @@ pub fn http(status: Int, body: String) -> Error {
 pub fn event(value: Dynamic) -> Error {
   let said = refusal.event_said(value)
   types.Refused(
-    option.unwrap(reason(said.names), types.Failed),
+    option.unwrap(classify(said), types.Failed),
     None,
     option.unwrap(said.message, "Anthropic stream error"),
   )
+}
+
+fn classify(said: refusal.Said) -> Option(Refusal) {
+  case reason(said.names) {
+    Some(types.Rejected) | None ->
+      case too_long(said.message) {
+        True -> Some(types.ContextTooLong)
+        False -> reason(said.names)
+      }
+    other -> other
+  }
+}
+
+/// Anthropic returns 400 `invalid_request_error` for prompts past the model's
+/// context window (`prompt is too long: N tokens > M maximum`).
+fn too_long(message: Option(String)) -> Bool {
+  let message = string.lowercase(option.unwrap(message, ""))
+  string.contains(message, "prompt is too long")
+  || string.contains(message, "exceed context limit")
 }
 
 fn reason(names: List(String)) -> Option(Refusal) {
