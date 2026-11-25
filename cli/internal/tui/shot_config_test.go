@@ -150,6 +150,7 @@ func init() {
 		tuishots.State{Name: "terminal", View: configShot(nil, downs(34)...)},
 		tuishots.State{Name: "terminal-saving", View: configShot(nil, downs(34, right)...)},
 		tuishots.State{Name: "terminal-pretty", View: withNames(namesPretty, configShot(nil, downs(34)...))},
+		tuishots.State{Name: "terminal-session-filter", View: configShot(nil, downs(36)...)},
 	)
 }
 

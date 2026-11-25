@@ -34,6 +34,18 @@ func init() {
 			m.SetSessions([]daemon.Session{{ID: "pin", Title: "Only live session"}}, nil)
 			m.OpenArchive()
 		})},
+		tuishots.State{Name: "filtered", View: sessionsShot(func(m *SessionViewer) {
+			m.Filter = []daemon.FilterChip{{Token: "-is:worktree"}, {Token: "is:pinned", Typed: true}}
+		})},
+		tuishots.State{Name: "filtered-suggest", View: sessionsShot(func(m *SessionViewer) {
+			m.Filter = []daemon.FilterChip{{Token: "-is:worktree"}}
+			m.SearchInput.SetValue("auth is:")
+			m.SearchInput.CursorEnd()
+		})},
+		tuishots.State{Name: "filter-menu", View: sessionsShot(func(m *SessionViewer) {
+			m.Filter = []daemon.FilterChip{{Token: "-is:worktree"}, {Token: "is:pinned", Typed: true}}
+			m.filterMenu = true
+		})},
 		tuishots.State{Name: "notice", View: sessionsShot(func(m *SessionViewer) {
 			m.notice = "could not rename: the daemon refused the name"
 		})},
@@ -138,6 +150,6 @@ func sessionsShot(setup func(*SessionViewer), keys ...tea.Msg) func(width, heigh
 		for _, key := range keys {
 			m, _ = m.Update(key)
 		}
-		return m.View()
+		return m.filterOverlay(m.View())
 	}
 }

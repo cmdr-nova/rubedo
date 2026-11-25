@@ -97,6 +97,28 @@ func UseInk(detected Ink) {
 	DefaultStyles.Selected = lipgloss.NewStyle().Background(lipgloss.Color(detected.surface))
 }
 
+func Chip(text string, emphasized bool) string {
+	style, bg := DefaultStyles.Faint, CurrentInk.codeBg
+	if emphasized {
+		style, bg = DefaultStyles.Prompt.Bold(true), CurrentInk.surface
+	}
+	if bg == "" {
+		return style.Render("[" + text + "]")
+	}
+	return style.Background(lipgloss.Color(bg)).Render(" " + text + " ")
+}
+
+func PopoverStyle() lipgloss.Style {
+	style := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(DefaultStyles.Decor.GetForeground())
+	if CurrentInk.bg != "" {
+		bg := lipgloss.Color(CurrentInk.bg)
+		return style.Background(bg).BorderBackground(bg)
+	}
+	return style
+}
+
 // NewTextInput is a text input in the theme: plain text and prompt whether
 // focused or not, and a reverse-video cursor that holds still, so an idle
 // input never wakes the program to blink.

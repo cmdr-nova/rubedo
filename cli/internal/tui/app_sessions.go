@@ -174,8 +174,47 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+// sessionFilter is the filter the start screen lists under: the saved one,
+// each field replaced by the tokens typed in the search, and those typed tokens.
+func (m *Workspace) sessionFilter() (filter, typed daemon.SessionFilter) {
+	_, inline := daemon.ParseSessionQuery(m.SessionPicker.SearchInput.Value())
+	typed = m.SessionPicker.TypedFilter().Over(inline)
+	return prefs.sessionFilter().Over(typed), typed
+}
+
+// relistForFilter lists again when typing has changed what the list is under.
+func (m *Workspace) relistForFilter() tea.Cmd {
+	if m.SessionPicker.ArchiveView {
+		return nil
+	}
+	if filter, _ := m.sessionFilter(); filter.Equal(m.listedFilter) {
+		return nil
+	}
+	m.SessionGen++
+	return m.loadSessionsCmd(m.SessionGen)
+}
+
+// SessionsUnderSavedFilter is the start screen's first listing: the sessions
+// under the saved filter. It is whole when the filter asks nothing or the
+// daemon cannot say.
+func SessionsUnderSavedFilter(ctx context.Context, conn *daemon.Connection, whole []daemon.Session) []daemon.Session {
+	filter := prefs.sessionFilter()
+	if filter.Equal(daemon.SessionFilter{}) {
+		return whole
+	}
+	listed, err := daemon.ListSessionsUnder(ctx, conn, filter, true)
+	if err != nil {
+		return whole
+	}
+	return listed
+}
+
 func (m *Workspace) loadSessionsCmd(gen int, notices ...string) tea.Cmd {
 	m.listingSessions = true
+	filter, typed := m.sessionFilter()
+	keepPins := typed.Worktree == nil
+	m.SessionPicker.Filter = filter.Chips(typed)
+	m.listedFilter = filter
 	conn := m.Conn
 	notice := ""
 	if len(notices) > 0 {
@@ -185,7 +224,7 @@ func (m *Workspace) loadSessionsCmd(gen int, notices ...string) tea.Cmd {
 		if conn == nil {
 			return sessionsLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		sessions, err := daemon.ListSessions(context.Background(), conn)
+		sessions, err := daemon.ListSessionsUnder(context.Background(), conn, filter, keepPins)
 		return sessionsLoadedMsg{Sessions: sessions, Err: err, Gen: gen, Notice: notice}
 	}
 }

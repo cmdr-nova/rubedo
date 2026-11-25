@@ -14,6 +14,21 @@ import (
 // kept in tui.json on this machine, not in the daemon's settings
 type terminalPrefs struct {
 	Names nameStyle
+	// SessionFilter is the tokens the session list starts from; nil is the
+	// default, and an empty one filters nothing.
+	SessionFilter *string
+}
+
+const defaultSessionFilter = "-is:worktree"
+
+// sessionFilter is the filter the session list starts from.
+func (p terminalPrefs) sessionFilter() daemon.SessionFilter {
+	tokens := defaultSessionFilter
+	if p.SessionFilter != nil {
+		tokens = *p.SessionFilter
+	}
+	_, filter := daemon.ParseSessionQuery(tokens)
+	return filter
 }
 
 type nameStyle int
@@ -43,6 +58,8 @@ const configTerminal daemon.SettingCategory = "terminal"
 const (
 	prefsFile       = "tui.json"
 	prefsModelNames = "model names"
+	prefsDisplayKey = "display"
+	prefsSessionKey = "sessions"
 )
 
 func prefsPath() string { return filepath.Join(config.HomeDir(), prefsFile) }
@@ -64,7 +81,12 @@ func readPrefFields() map[string]json.RawMessage {
 func prefsFrom(fields map[string]json.RawMessage) terminalPrefs {
 	var names string
 	_ = json.Unmarshal(fields["modelNames"], &names)
-	return terminalPrefs{Names: parseNameStyle(nameStyleNames[:], names)}
+	p := terminalPrefs{Names: parseNameStyle(nameStyleNames[:], names)}
+	var filter *string
+	if json.Unmarshal(fields["sessionFilter"], &filter) == nil {
+		p.SessionFilter = filter
+	}
+	return p
 }
 
 // keeps keys it doesn't know, because other versions share the file
@@ -76,6 +98,10 @@ func savePrefs(p terminalPrefs) error {
 	delete(fields, "modelNames")
 	if p.Names != namesIDs {
 		fields["modelNames"], _ = json.Marshal(p.Names.String())
+	}
+	delete(fields, "sessionFilter")
+	if p.SessionFilter != nil {
+		fields["sessionFilter"], _ = json.Marshal(*p.SessionFilter)
 	}
 	data, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
@@ -105,26 +131,42 @@ func terminalSection() daemon.ExtensionSettingsSection {
 	if prefs.Names != namesIDs {
 		saved.Map = map[string]string{prefsModelNames: nameStyleExamples[prefs.Names]}
 	}
+	var savedFilter daemon.SettingValue
+	savedFilter.Text = prefs.SessionFilter
 	return daemon.ExtensionSettingsSection{
 		Name:        prefsFile,
 		Label:       "Display",
 		Category:    configTerminal,
 		Description: "Saved in " + prefsFile + " under the albedo home, for this terminal client only.",
 		Fields: []daemon.ExtensionSetting{{
-			Key:         "display",
+			Key:         prefsDisplayKey,
 			Label:       "Names",
 			Description: "Model and reasoning levels by the ids the daemon uses, or by the catalog's names, in lowercase or as written.",
 			Kind:        daemon.SettingChoices,
 			Rows:        []protocol.DeclaredSettingRow{{Name: prefsModelNames, Unset: nameStyleExamples[namesIDs]}},
 			Options:     nameStyleExamples[1:],
 			Saved:       saved,
+		}, {
+			Key:         prefsSessionKey,
+			Label:       "Session filter",
+			Description: "Tokens the session list starts from, such as -is:worktree. Leave empty to disable the default filter. Press Ctrl+X to restore -is:worktree.",
+			Kind:        daemon.SettingText,
+			AllowEmpty:  true,
+			Default:     daemon.SettingValue{Text: new(defaultSessionFilter)},
+			Saved:       savedFilter,
 		}},
 	}
 }
 
-func savePicks(value json.RawMessage) (terminalPrefs, error) {
+func saveTerminalPref(key string, value json.RawMessage) (terminalPrefs, error) {
+	p := prefs
+	if key == prefsSessionKey {
+		p.SessionFilter = nil
+		_ = json.Unmarshal(value, &p.SessionFilter)
+		return p, savePrefs(p)
+	}
 	var picks map[string]string
 	_ = json.Unmarshal(value, &picks)
-	p := terminalPrefs{Names: parseNameStyle(nameStyleExamples[:], picks[prefsModelNames])}
+	p.Names = parseNameStyle(nameStyleExamples[:], picks[prefsModelNames])
 	return p, savePrefs(p)
 }

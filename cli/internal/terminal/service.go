@@ -84,7 +84,11 @@ func Confirmed(answer string) bool {
 
 func (t *Service) Open(ctx context.Context, prepared app.PreparedOpen) error {
 	final, err := t.runApp(ctx, prepared, func(settings daemon.Settings) *tui.Workspace {
-		return tui.NewWorkspace(prepared.Connection, tui.Bootstrap{Sessions: prepared.Sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, t.OpenBrowser)
+		sessions := prepared.Sessions
+		if prepared.Selected == nil {
+			sessions = tui.SessionsUnderSavedFilter(ctx, prepared.Connection, prepared.Sessions)
+		}
+		return tui.NewWorkspace(prepared.Connection, tui.Bootstrap{Sessions: sessions, Settings: settings}, prepared.Selected, prepared.Workspace, prepared.LoginRequired, t.OpenBrowser)
 	})
 	if err != nil {
 		return err

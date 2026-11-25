@@ -35,6 +35,8 @@ type PickerModel struct {
 	Width       int
 	Height      int
 	WithSearch  bool
+	// Text is the part of the search that matches items; all of it when nil.
+	Text func(search string) string
 }
 
 func NewPickerModel(title string, items []PickerItem, withSearch bool, initialSelection string) PickerModel {
@@ -82,7 +84,11 @@ func (m *PickerModel) applyFilter() {
 	if ok {
 		old = item.ID
 	}
-	words := pickersearch.Words(m.SearchInput.Value())
+	search := m.SearchInput.Value()
+	if m.Text != nil {
+		search = m.Text(search)
+	}
+	words := pickersearch.Words(search)
 	m.Filtered = nil
 	for _, item := range m.Items {
 		if _, _, matched := pickersearch.Match(words, item.Label, item.Detail, item.ID); matched {

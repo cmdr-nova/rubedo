@@ -343,7 +343,7 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 				saved, err := daemon.PatchUI(context.Background(), m.Conn, daemon.UIPreferencesPatch{AssistantName: &name, ETag: m.UI.ETag})
 				return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, UI: &saved, Err: err, Gen: gen}
 			}
-			saved, err := savePicks(value)
+			saved, err := saveTerminalPref(key, value)
 			return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, Prefs: &saved, Err: err, Gen: gen}
 		}
 	}

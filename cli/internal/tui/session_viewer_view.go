@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,15 +127,115 @@ func (m *SessionViewer) Page() terminalui.Page {
 	m.ensure()
 	width := cmp.Or(m.Width, 80)
 	now := m.clock()
-	f := terminalui.Page{
+	filter := chrome.PromptLead() + m.SearchInput.View()
+	if chips := m.filterChips(); chips != "" {
+		filter += "\n" + chips
+	}
+	return terminalui.Page{
 		Title:       chrome.Located(m.brandName(), sessionText(m.workspacePlace())),
-		Filter:      chrome.PromptLead() + m.SearchInput.View(),
+		Filter:      filter,
 		List:        func(w, h int) []string { return m.column(w, h, now) },
 		Detail:      func(w, h int) []string { return m.preview(w, h, now) },
 		DetailWidth: halfPane,
 		Footer:      m.footer(width, now),
 	}
-	return f
+}
+
+// filterChips is the active listing filter below the search line.
+func (m *SessionViewer) filterChips() string {
+	if m.ArchiveView || len(m.Filter) == 0 {
+		return ""
+	}
+	chips := make([]string, len(m.Filter))
+	for i, chip := range m.Filter {
+		chips[i] = chrome.Chip(chip.Token, chip.Typed)
+	}
+	return " " + strings.Join(chips, " ")
+}
+
+// filterOverlay composites the filter menu or typeahead over the rendered page.
+func (m *SessionViewer) filterOverlay(base string) string {
+	if m.ArchiveView {
+		return base
+	}
+	if m.filterMenu {
+		return m.floatPopup(base, daemon.SessionFilterOptions(), 0, true)
+	}
+	if start, _, items := m.suggestions(); len(items) > 0 {
+		return m.floatPopup(base, items, start, false)
+	}
+	return base
+}
+
+func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion, start int, menu bool) string {
+	width, height := cmp.Or(m.Width, 80), cmp.Or(m.Height, 24)
+	y := 2
+	if height >= 12 {
+		y++
+	}
+	if len(m.Filter) > 0 {
+		y++
+	}
+	if len(items) == 0 || width < 18 || height-y < 3 {
+		return base
+	}
+	maxTok, maxDesc := 0, 0
+	for _, item := range items {
+		maxTok = max(maxTok, ansi.StringWidth(item.Token))
+		maxDesc = max(maxDesc, ansi.StringWidth(item.Description))
+	}
+	capacity := min(len(items), height-y-2)
+	selected := max(0, min(m.suggestIdx, len(items)-1))
+	first := min(max(0, selected-capacity/2), len(items)-capacity)
+	visible := items[first : first+capacity]
+	selected -= first
+	hintText := "tab"
+	if menu {
+		hintText = "space"
+	}
+	inner := min(width-4, maxTok+2+maxDesc+len(hintText)+6)
+	rows := make([]string, len(visible))
+	for i, item := range visible {
+		token := item.Token
+		if menu && slices.ContainsFunc(m.Filter, func(chip daemon.FilterChip) bool {
+			return chip.Token == item.Token
+		}) {
+			token = chrome.DefaultStyles.Prompt.Bold(true).Render(item.Token)
+		}
+		pad := strings.Repeat(" ", maxTok-ansi.StringWidth(item.Token)+2)
+		row := token + pad + chrome.DefaultStyles.Faint.Render(item.Description)
+		if i == selected {
+			hint := ""
+			maxLabel := max(1, inner-4)
+			if inner >= 22 {
+				hint = chrome.DefaultStyles.Faint.Render(hintText) + " "
+				maxLabel = max(1, inner-4-ansi.StringWidth(hint))
+			}
+			label := ansi.Truncate(row, maxLabel, "…")
+			gap := strings.Repeat(" ", max(1, inner-2-ansi.StringWidth(label)-ansi.StringWidth(hint)))
+			rows[i] = chrome.SelectedLine(chrome.SelectBar()+" "+label+gap+hint, inner)
+		} else {
+			text := "  " + ansi.Truncate(row, max(1, inner-4), "…")
+			if padRight := inner - ansi.StringWidth(text); padRight > 0 {
+				text += strings.Repeat(" ", padRight)
+			}
+			rows[i] = text
+		}
+	}
+	popup := chrome.PopoverStyle().Render(strings.Join(rows, "\n"))
+	xOff := 0
+	if runes := []rune(m.SearchInput.Value()); start > 0 && start <= len(runes) {
+		xOff = ansi.StringWidth(string(runes[:start]))
+	}
+	margin := 1
+	if width >= terminalui.SideWidth {
+		margin = 2
+	}
+	x := max(1, min(margin+ansi.StringWidth(chrome.PromptLead())+xOff, width-lipgloss.Width(popup)-1))
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(base),
+		lipgloss.NewLayer(popup).X(x).Y(y).Z(1),
+	).Render()
 }
 
 // brandName is the title's brand: the archive says so.
@@ -175,10 +276,13 @@ func (m SessionViewer) hints() []chrome.Hint {
 	if m.HasActive {
 		esc = "back"
 	}
-	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+	if m.filterMenu {
+		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
 	}
-	return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+s", Does: "pin"}, {Key: "ctrl+a", Does: "archive"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
+		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+	}
+	return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+s", Does: "pin"}, {Key: "ctrl+a", Does: "archive"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
 }
 
 // counts is how many sessions the list holds, and how many of them today.

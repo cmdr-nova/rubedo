@@ -515,6 +515,7 @@ type ExtensionSetting struct {
 	Rows                    []protocol.DeclaredSettingRow
 	Options                 []string
 	OptionsFrom             string
+	AllowEmpty              bool
 }
 
 // ExtensionSettingsSection is one declared section of the extension_settings

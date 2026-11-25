@@ -42,8 +42,13 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		header = append(header, "")
 	}
 	if p.Filter != "" && height > len(header)+1 {
-		header = append(header, inset+p.Filter)
-		if height >= 9 {
+		for _, line := range strings.Split(p.Filter, "\n") {
+			if height <= len(header)+1 {
+				break
+			}
+			header = append(header, inset+line)
+		}
+		if height >= 9 && height > len(header)+1 {
 			header = append(header, "")
 		}
 	}

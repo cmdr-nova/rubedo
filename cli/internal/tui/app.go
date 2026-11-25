@@ -110,6 +110,8 @@ type Workspace struct {
 	nested bool
 	// listingSessions says a session listing is in flight.
 	listingSessions bool
+	// listedFilter is the filter the last listing was asked under.
+	listedFilter daemon.SessionFilter
 	// refreshingSession says a session read is in flight, and SessionFactsGen
 	// dates the reply. A read asked for meanwhile is read once more when the
 	// answer arrives.
@@ -157,6 +159,9 @@ func NewWorkspace(conn *daemon.Connection, bootstrap Bootstrap, initialSession *
 		current, _ := m.session(id)
 		return sessionPreviewCmd(conn, id, current.ETag)
 	}
+	baseFilter := prefs.sessionFilter()
+	m.SessionPicker.Filter = baseFilter.Chips(daemon.SessionFilter{})
+	m.listedFilter = baseFilter
 	m.SettingsETags = maps.Clone(bootstrap.Settings.ETags)
 	m.applySessionList(bootstrap.Sessions)
 	m.ApplyUI(bootstrap.Settings.UI)
@@ -582,7 +587,20 @@ func (m *Workspace) mount() {
 		}
 	}}
 	sessions := terminalclient.BindPage(&m.SessionPicker)
-	sessions.Page = m.sessionsPage
+	input := sessions.Input
+	sessions.Input = func(msg tea.Msg) tea.Cmd {
+		cmd := input(msg)
+		switch msg.(type) {
+		case tea.KeyPressMsg, tea.PasteMsg:
+			cmd = tea.Batch(cmd, m.relistForFilter())
+		}
+		return cmd
+	}
+	sessions.Page = nil
+	sessions.Draw = func() string {
+		base := m.sessionsPage().Render(m.Width, m.Height, pageTheme())
+		return m.SessionPicker.filterOverlay(base)
+	}
 	m.Client = terminalclient.New(m, [terminalclient.RouteCount]terminalclient.Screen{
 		terminalclient.Chat:         chat,
 		terminalclient.Sessions:     sessions,

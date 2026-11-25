@@ -94,7 +94,7 @@ func (f *configForm) problem() string {
 	}
 	if f.Setting.Kind == daemon.SettingText {
 		switch {
-		case text == "":
+		case text == "" && !f.Setting.AllowEmpty:
 			return "enter a value"
 		case len(text) > daemon.SettingTextLimit:
 			return fmt.Sprintf("at most %d bytes; this is %d", daemon.SettingTextLimit, len(text))
