@@ -18,6 +18,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import sqlight
 
 /// Loads this module, whose code names the constructors a submission's attached
@@ -365,6 +366,26 @@ pub type Display {
     title_text: Option(String),
     files: List(FileMetadata),
   )
+}
+
+/// The submitter's own text. ACP resources can add model-only content and
+/// older editor displays cannot separate it from what the person typed.
+pub fn human_text(
+  operation: Option(String),
+  source: DisplaySource,
+  original: Option(String),
+) -> Option(String) {
+  let text = case operation, source, original {
+    Some(_), DisplayChat, Some(text) | Some(_), DisplayAcp, Some(text) ->
+      Some(text)
+    _, _, _ -> None
+  }
+  option.then(text, fn(value) {
+    case string.trim(value) {
+      "" -> None
+      _ -> Some(value)
+    }
+  })
 }
 
 /// The transcript offset is absent for continuations, which append no row.

@@ -625,7 +625,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
   list.each(["s", "t"], fn(session) {
     hook.ask(
       composition.hooks(composed, session, "/w/" <> session),
-      hook.Prompted(""),
+      hook.Prompted("", None),
     ).verdict
     |> should.equal(hook.proceed)
     let wanted = fn(name, tables, sessions) {
@@ -703,7 +703,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
       )
     let hooks = composition.hooks(composed, "s", "/tmp")
     list.map(hooks, fn(item) { item.0 }) |> should.equal(["first", "second"])
-    let answer = hook.ask(hooks, hook.Prompted(""))
+    let answer = hook.ask(hooks, hook.Prompted("", None))
     answer.verdict.block |> should.equal(Some("first"))
     answer.by |> should.equal("first")
     composition.close(composed)

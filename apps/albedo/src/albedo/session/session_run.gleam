@@ -636,6 +636,7 @@ pub fn start(
       isolated,
       False,
       restart,
+      session_submission.human_prompt(state.active_submissions),
     )
   let pid =
     process.spawn_unlinked(fn() {

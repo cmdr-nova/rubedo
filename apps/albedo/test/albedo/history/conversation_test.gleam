@@ -5,6 +5,8 @@ import albedo/generated/sql/storage/migrations/conversation_columns_sql
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/family
+import albedo/session/session_submission
+import albedo/session/turn
 import albedo/storage/core_store
 import albedo/storage/migrations/session_titles
 import albedo/storage/session_rows
@@ -228,6 +230,45 @@ pub fn transcript_timestamps_migrate_without_invention_and_roundtrip_test() -> N
   conversation.read_range(ledger, range) |> should.equal(Ok(page))
   runtime.stop(restarted)
   scratch.remove_database(path)
+}
+
+pub fn human_prompt_excludes_generated_submissions_test() -> Nil {
+  let human =
+    turn.Submission(
+      "/skill (daemon annotation)",
+      "expanded instructions",
+      "client",
+      turn.Chat,
+      [],
+      Some("submitted"),
+      Some("submitted"),
+      Some("/skill"),
+      [],
+      None,
+    )
+  let schedule =
+    turn.Submission(
+      "scheduled",
+      "scheduled",
+      "schedule",
+      turn.Chat,
+      [],
+      Some("scheduled"),
+      None,
+      None,
+      [],
+      None,
+    )
+  let command =
+    turn.Submission(
+      ..human,
+      display: "extension output",
+      operation_id: Some("command"),
+      submission_id: Some("command"),
+      title_text: None,
+    )
+  let submissions = [schedule, human, command]
+  session_submission.human_prompt(submissions) |> should.equal(Some("/skill"))
 }
 
 /// A transfer's staging session stays hidden until activation and remains

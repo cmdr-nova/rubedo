@@ -14,6 +14,7 @@ import albedo_sdk/transcript
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 
 pub fn input(submission: Submission) -> types.Input {
   // The kernel posts its notices already framed as notices.
@@ -70,6 +71,23 @@ fn display_source(source: turn.Source) -> operations.DisplaySource {
     turn.Shell(_) -> operations.DisplayShell
     turn.Continue -> operations.DisplayContinue
     turn.Acp -> operations.DisplayAcp
+  }
+}
+
+/// The opening submissions' original human text in admission order.
+pub fn human_prompt(submissions: List(Submission)) -> option.Option(String) {
+  let texts =
+    list.filter_map(submissions, fn(submission) {
+      operations.human_text(
+        submission.operation_id,
+        display_source(submission.source),
+        submission.title_text,
+      )
+      |> option.to_result(Nil)
+    })
+  case texts {
+    [] -> None
+    _ -> Some(string.join(texts, "\n\n"))
   }
 }
 

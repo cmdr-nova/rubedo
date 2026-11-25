@@ -39,7 +39,9 @@ fn fire(
   event: hook.Event,
 ) -> hook.Verdict {
   let #(name, subject, fields) = case event {
-    hook.Prompted(text) -> #("UserPromptSubmit", "", [#("prompt", quote(text))])
+    hook.Prompted(text, _) -> #("UserPromptSubmit", "", [
+      #("prompt", quote(text)),
+    ])
     hook.Calling(call) -> #("PreToolUse", tool(call.name), tool_fields(call))
     hook.Called(call, output, ..) -> #("PostToolUse", tool(call.name), [
       #("tool_response", raw(output)),

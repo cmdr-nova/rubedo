@@ -22,7 +22,7 @@ pub type Context {
 
 pub type Event {
   /// A user message is about to start a turn.
-  Prompted(text: String)
+  Prompted(text: String, human: Option(String))
   /// A tool call is about to run.
   Calling(call: Call)
   /// It finished; a refused call's `output` is its refusal.

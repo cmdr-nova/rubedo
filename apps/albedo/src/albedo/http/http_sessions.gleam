@@ -1009,7 +1009,7 @@ fn prepare_input(
         images,
         Some(input_id),
         Some(input_id),
-        None,
+        Some(text),
         attached,
         None,
       ))
@@ -1105,7 +1105,7 @@ fn prepare_input(
         [],
         Some(input_id),
         Some(input_id),
-        None,
+        Some(skills.activation_display(activation)),
         [],
         Some(skills.activation_loaded(activation)),
       ))

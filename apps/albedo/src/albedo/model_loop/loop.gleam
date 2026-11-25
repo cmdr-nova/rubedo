@@ -161,6 +161,8 @@ pub type Loop {
     /// second refusal ends it.
     overflowed: Bool,
     restart: Option(turn.Latch),
+    /// Original human text admitted for this turn.
+    human_prompt: Option(String),
   )
 }
 
@@ -1280,7 +1282,7 @@ fn prompted(
     -> {
       use hook.Answer(verdict, _, given) <- result.try(hooked(
         state,
-        hook.Prompted(text),
+        hook.Prompted(text, state.human_prompt),
       ))
       case verdict.block {
         Some(reason) -> {
