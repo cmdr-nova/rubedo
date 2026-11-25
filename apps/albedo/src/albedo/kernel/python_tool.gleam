@@ -12,7 +12,9 @@ import albedo_sdk/extension
 import albedo_sdk/history as conversation
 import albedo_sdk/host
 import albedo_sdk/python_repair
+import gleam/bool
 import gleam/dynamic/decode
+import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
@@ -105,13 +107,22 @@ fn invoke(
   context: extension.Context,
   arguments: String,
 ) -> Result(extension.Output, extension.Failure) {
+  let bad_timeout =
+    decode.one_of(
+      decode.map(decode.string, fn(s) { json.to_string(json.string(s)) }),
+      [
+        decode.map(decode.float, float.to_string),
+        decode.map(decode.bool, fn(b) { string.lowercase(bool.to_string(b)) }),
+        decode.map(decode.dynamic, string.inspect),
+      ],
+    )
   let decoder = {
     use code <- decode.field("code", decode.string)
     use timeout <- decode.optional_field(
       "timeout_ms",
       Ok(default_timeout_ms),
       decode.one_of(decode.map(decode.int, Ok), [
-        decode.map(decode.dynamic, fn(_) { Error(Nil) }),
+        decode.map(bad_timeout, Error),
       ]),
     )
     decode.success(#(code, timeout))
@@ -127,6 +138,8 @@ fn invoke(
         )
         |> result.map_error(extension.Fatal),
       )
+      let rerun_note =
+        "; the code is saved, rerun it with await cells.run('" <> id <> "')"
       let ran = case timeout {
         Ok(timeout_ms) ->
           python.execute_saved(
@@ -142,9 +155,22 @@ fn invoke(
             },
             True,
           )
-        Error(Nil) ->
+          |> result.map_error(fn(error) {
+            case error {
+              python.Invalid(message) ->
+                case string.byte_size(code) <= 1_048_576 {
+                  True -> python.Invalid(message <> rerun_note)
+                  False -> python.Invalid(message)
+                }
+              other -> other
+            }
+          })
+        Error(bad) ->
           Error(python.Invalid(
-            "timeout_ms must be an integer from 1 to 3600000; the code is saved, rerun it with cells.run(cell_id)",
+            "timeout_ms "
+            <> bad
+            <> " must be an integer from 1 to 3600000"
+            <> rerun_note,
           ))
       }
       let outcome = result.map(ran, fn(ran) { ran.0 })

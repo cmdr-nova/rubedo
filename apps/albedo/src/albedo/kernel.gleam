@@ -185,10 +185,27 @@ fn run(
   save: Option(String),
 ) -> Result(#(Outcome, Option(String)), Error) {
   let size = string.byte_size(code)
-  case timeout_ms < 1 || timeout_ms > 3_600_000 || size > 1_048_576 {
+  let size_error = case size > 1_048_576 {
     True ->
-      Error(Invalid("cell must be <= 1 MiB; timeout must be 1..3600000 ms"))
-    False -> {
+      Some(
+        "cell is "
+        <> int.to_string(size)
+        <> " bytes (max 1048576 bytes, 1 MiB); cells.run cannot rerun a cell over 1 MiB",
+      )
+    False -> None
+  }
+  let timeout_error = case timeout_ms < 1 || timeout_ms > 3_600_000 {
+    True ->
+      Some(
+        "timeout_ms "
+        <> int.to_string(timeout_ms)
+        <> " must be an integer from 1 to 3600000",
+      )
+    False -> None
+  }
+  case option.values([size_error, timeout_error]) {
+    [_, ..] as errors -> Error(Invalid(string.join(errors, "; ")))
+    [] -> {
       let command =
         wire.encode(wire.Execute(
           id:,

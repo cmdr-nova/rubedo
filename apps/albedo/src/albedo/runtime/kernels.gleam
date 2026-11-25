@@ -257,9 +257,20 @@ pub fn begin_stop(
     _ -> True
   }
   let run = fn() {
-    use _ <- result.try(
-      list.try_each(failed_cleanups, fn(cleanup) { cleanup() }),
+    use lost_retired <- result.try(
+      list.try_fold(failed_cleanups, False, fn(lost, cleanup) {
+        case cleanup() {
+          Ok(Nil) -> Ok(lost)
+          Error("kernel lost before its processes could be supervised") ->
+            Ok(True)
+          Error(reason) -> Error(reason)
+        }
+      }),
     )
+    use _ <- result.try(case lost_retired {
+      True -> python.stop_recorded(owner, id)
+      False -> Ok(Nil)
+    })
     use _ <- result.try(case current {
       Some(session) if detach -> {
         python.detach(session.kernel)
@@ -350,6 +361,21 @@ pub fn reconcile_generation(
   reconcile_held(state, id, Some(generation), known, after)
 }
 
+fn stop_live_driver(kernel: python.Kernel) -> Result(Nil, String) {
+  case python.alive(kernel) {
+    True ->
+      case python.stop(kernel) {
+        Ok(_) -> Ok(Nil)
+        Error(reason) ->
+          case python.alive(kernel) {
+            True -> Error(reason)
+            False -> Ok(Nil)
+          }
+      }
+    False -> Ok(Nil)
+  }
+}
+
 fn reconcile_held(
   state: runtime_state.State,
   id: String,
@@ -365,7 +391,7 @@ fn reconcile_held(
     runtime_state.RetireKernel,
     fn() {
       let known_stopped = case known {
-        Some(session) -> python.stop(session.kernel)
+        Some(session) -> stop_live_driver(session.kernel)
         None -> Ok(Nil)
       }
       let stopped = python.stop_recorded(owner, id)
@@ -505,8 +531,14 @@ pub fn stopped(
         }
       }
       case action {
-        runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) ->
+        runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) -> {
+          case outcome {
+            Error(reason) ->
+              io.println_error("kernel release " <> id <> ": " <> reason)
+            Ok(_) -> Nil
+          }
           admission.complete(ticket, fn() { Nil })
+        }
         runtime_state.RetireKernel ->
           case outcome {
             Error(reason) ->
