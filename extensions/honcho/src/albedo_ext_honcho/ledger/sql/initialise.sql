@@ -1,0 +1,27 @@
+-- albedo: script
+CREATE TABLE IF NOT EXISTS honcho_bindings (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  grant_token TEXT NOT NULL, endpoint TEXT NOT NULL, workspace TEXT NOT NULL,
+  human TEXT NOT NULL, assistant TEXT NOT NULL, remote TEXT NOT NULL,
+  cursor INTEGER NOT NULL, start_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL, backfill_cursor INTEGER NOT NULL DEFAULT -1,
+  revision INTEGER NOT NULL DEFAULT 0, blocked TEXT NOT NULL DEFAULT '', last_delivery INTEGER NOT NULL DEFAULT 0,
+  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS honcho_outbox (
+  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, part INTEGER NOT NULL, peer TEXT NOT NULL,
+  source_key TEXT NOT NULL, content TEXT NOT NULL, created TEXT,
+  attempted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(session,seq,part)
+);
+CREATE INDEX IF NOT EXISTS honcho_due ON honcho_bindings(next_attempt);
+CREATE TABLE IF NOT EXISTS honcho_boundaries (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS honcho_receipts (
+  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, part INTEGER NOT NULL, source_key TEXT NOT NULL, receipt TEXT NOT NULL,
+  PRIMARY KEY (session,seq,part)
+);

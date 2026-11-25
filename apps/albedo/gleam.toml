@@ -49,6 +49,7 @@ albedo_ext_files = { path = "../../extensions/files" }
 albedo_ext_git = { path = "../../extensions/git" }
 albedo_ext_github_copilot = { path = "../../extensions/github_copilot" }
 albedo_ext_google_ai_studio = { path = "../../extensions/google_ai_studio" }
+albedo_ext_honcho = { path = "../../extensions/honcho" }
 albedo_ext_hooks = { path = "../../extensions/hooks" }
 albedo_ext_imagegen = { path = "../../extensions/imagegen" }
 albedo_ext_instructions = { path = "../../extensions/instructions" }

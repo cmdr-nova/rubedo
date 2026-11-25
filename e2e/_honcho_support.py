@@ -1,0 +1,93 @@
+"""The v3 endpoints used by the Honcho extension, served over loopback."""
+
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+
+class Honcho:
+    def __init__(self):
+        self.messages = []
+        self.offline = threading.Event()
+        self.attempted = threading.Event()
+        self._rows = {}
+        self._peers = set()
+        self.lose_next_receipt = False
+        self._lock = threading.Lock()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                path = urlsplit(self.path).path
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.headers.get("Authorization") != "Bearer fixture-key":
+                    status, answer = 401, {}
+                else:
+                    with owner._lock:
+                        status, answer = owner._route(path, body)
+                payload = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+    def _route(self, path, body):
+        workspace = "/v3/workspaces/fixture"
+        if path == "/v3/workspaces" and body["id"] == "fixture":
+            return 200, {"id": body["id"]}
+        if path == f"{workspace}/peers":
+            self._peers.add(body["id"])
+            return 200, {"id": body["id"]}
+        if path == f"{workspace}/sessions":
+            if set(body["peers"]) != self._peers:
+                return 422, {}
+            self._rows.setdefault(body["id"], [])
+            return 200, {"id": body["id"]}
+        match = re.fullmatch(
+            rf"{workspace}/sessions/([a-zA-Z0-9_-]+)/messages(/list)?", path
+        )
+        if not match or match[1] not in self._rows:
+            return 404, {}
+        rows = self._rows[match[1]]
+        if match[2]:
+            metadata = body["filters"]["metadata"]
+            items = [
+                row
+                for row in rows
+                if all(row["metadata"].get(k) == v for k, v in metadata.items())
+            ]
+            return 200, {"items": items[:2], "total": len(items)}
+        self.attempted.set()
+        if self.offline.is_set():
+            return 429, {}
+        posted = []
+        for message in body["messages"]:
+            if (
+                message["peer_id"] not in self._peers
+                or len(message["content"]) > 25_000
+            ):
+                return 422, {}
+            row = {**message, "id": str(len(self.messages) + 1)}
+            rows.append(row)
+            self.messages.append(row)
+            posted.append(row)
+        if self.lose_next_receipt:
+            self.lose_next_receipt = False
+            return 503, {}
+        return 201, posted

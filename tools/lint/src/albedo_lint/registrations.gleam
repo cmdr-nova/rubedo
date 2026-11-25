@@ -52,6 +52,8 @@ const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
 const discord_manager = "extensions/discord/src/albedo_ext_discord/manager.gleam"
 
+const honcho_worker = "extensions/honcho/src/albedo_ext_honcho/worker.gleam"
+
 const photon_manager = "extensions/photon/src/albedo_ext_photon/manager.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
@@ -78,6 +80,18 @@ pub const reviewed = [
     "persistent_term:get",
     Setting,
     "fixed SQL overrides populated once by the isolated schema bootstrap VM",
+  ),
+  Allowed(
+    honcho_worker,
+    "gleam/otp/actor.named",
+    HandleName,
+    "the supervisor restarts the delivery worker under its fresh per-store name",
+  ),
+  Allowed(
+    honcho_worker,
+    "gleam/erlang/process.named_subject",
+    HandleName,
+    "published session callbacks wake the worker after supervisor restarts",
   ),
   Allowed(
     photon_manager,

@@ -89,6 +89,7 @@ and the [repository agent instructions](../AGENTS.md).
 - [Web client](web.md): browser state and the local web server.
 - [ACP](acp.md): editor attachment, prompts, output, and MCP overlays.
 - [Webhooks](webhooks.md): signed intake and session delivery.
+- [Honcho](honcho.md): conversation sync.
 - [Photon iMessage](photon.md): direct texts, replies and recovery.
 - [Discord](discord.md): bot configuration, messages, and delivery.
 - [Computer use](cua.md): the CUA binding and driver lifecycle.

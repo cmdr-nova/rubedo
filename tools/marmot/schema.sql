@@ -149,6 +149,30 @@ CREATE TABLE family_remote (
  host TEXT NOT NULL,
  PRIMARY KEY(session,member)
 ) WITHOUT ROWID;
+CREATE TABLE honcho_bindings (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  grant_token TEXT NOT NULL, endpoint TEXT NOT NULL, workspace TEXT NOT NULL,
+  human TEXT NOT NULL, assistant TEXT NOT NULL, remote TEXT NOT NULL,
+  cursor INTEGER NOT NULL, start_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL, backfill_cursor INTEGER NOT NULL DEFAULT -1,
+  revision INTEGER NOT NULL DEFAULT 0, blocked TEXT NOT NULL DEFAULT '', last_delivery INTEGER NOT NULL DEFAULT 0,
+  next_attempt INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE honcho_boundaries (
+  session TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  floor_seq INTEGER NOT NULL, require_bind INTEGER NOT NULL
+);
+CREATE TABLE honcho_outbox (
+  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, part INTEGER NOT NULL, peer TEXT NOT NULL,
+  source_key TEXT NOT NULL, content TEXT NOT NULL, created TEXT,
+  attempted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(session,seq,part)
+);
+CREATE TABLE honcho_receipts (
+  session TEXT NOT NULL REFERENCES honcho_bindings(session) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, part INTEGER NOT NULL, source_key TEXT NOT NULL, receipt TEXT NOT NULL,
+  PRIMARY KEY (session,seq,part)
+);
 CREATE TABLE image_copies(source TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,profile TEXT NOT NULL,mime_type TEXT,hash TEXT,data BLOB,failure TEXT,retry_at INTEGER,PRIMARY KEY(source,profile));
 CREATE TABLE image_thumbnails(hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,edge INTEGER NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(hash,edge));
 CREATE TABLE images(hash TEXT PRIMARY KEY,data BLOB NOT NULL);
@@ -461,6 +485,7 @@ CREATE INDEX cells_session ON cells(session);
 CREATE INDEX checklist_items_session
   ON checklist_items(session, done, id);
 CREATE INDEX continuation_markers_session ON continuation_markers(session,seq);
+CREATE INDEX honcho_due ON honcho_bindings(next_attempt);
 CREATE INDEX images_text_data ON images(hash) WHERE typeof(data)='text';
 CREATE INDEX input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL;
 CREATE INDEX input_turns_session ON input_turns(session);

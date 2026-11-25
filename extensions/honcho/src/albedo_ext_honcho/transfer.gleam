@@ -1,0 +1,18 @@
+import albedo_ext_honcho/ledger
+import albedo_sdk/transfer
+import gleam/list
+
+const local = "Destination bindings and delivery records belong to their daemon"
+
+pub fn adapter() -> transfer.Adapter {
+  let declared =
+    transfer.declare("honcho", [], [
+      transfer.Excluded("honcho_bindings", local),
+      transfer.Excluded("honcho_outbox", local),
+      transfer.Excluded("honcho_boundaries", local),
+      transfer.Excluded("honcho_receipts", local),
+    ])
+  transfer.Adapter(..declared, activate: fn(context: transfer.Activation, conn) {
+    list.try_each(context.sessions, ledger.imported(conn, _))
+  })
+}

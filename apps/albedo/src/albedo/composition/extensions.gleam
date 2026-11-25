@@ -18,6 +18,7 @@ import albedo_ext_files
 import albedo_ext_git
 import albedo_ext_github_copilot
 import albedo_ext_google_ai_studio
+import albedo_ext_honcho
 import albedo_ext_hooks
 import albedo_ext_imagegen
 import albedo_ext_instructions
@@ -133,6 +134,7 @@ pub fn declared() -> Config {
       albedo_ext_webhooks.extension(),
       albedo_ext_discord.extension(),
       albedo_ext_photon.extension(),
+      albedo_ext_honcho.extension(),
       albedo_ext_hooks.extension(),
       albedo_ext_warm.extension(),
       albedo_ext_exa.extension(),

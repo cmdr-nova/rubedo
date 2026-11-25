@@ -279,7 +279,10 @@ class RewindStoredStateTest(IntegrationScenario):
         "submission_events",
         "continuation_markers",
         "provider_requests",
+        "honcho_outbox",
     }
+    # Remote acknowledgements survive a local rewind.
+    RETAINED = {"honcho_receipts"}
     # `seq` there counts something else, such as a kernel link's frames.
     UNRELATED = {"kernel_calls", "kernel_stages", "kernel_outbox", "pending_inputs"}
 
@@ -342,7 +345,7 @@ class RewindStoredStateTest(IntegrationScenario):
         with self.database(app) as db:
             positioned = self.positioned_tables(db)
             self.assertEqual(
-                positioned - self.TRIMMED - self.UNRELATED,
+                positioned - self.TRIMMED - self.RETAINED - self.UNRELATED,
                 set(),
                 "a table keyed by session and seq needs a rule in history.remove_tail",
             )

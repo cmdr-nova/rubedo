@@ -1,0 +1,1 @@
+INSERT INTO honcho_boundaries(session,floor_seq,require_bind) VALUES(@session,@floor_seq,@require_bind) ON CONFLICT(session) DO UPDATE SET floor_seq=excluded.floor_seq,require_bind=excluded.require_bind

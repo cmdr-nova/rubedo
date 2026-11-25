@@ -1,0 +1,299 @@
+//// Honcho's v3 REST protocol. Each message has an Albedo source key in its
+//// metadata. A successful lookup can reconcile a lost write receipt; an
+//// empty lookup alone cannot prove an earlier request never committed.
+
+import albedo_clock
+import albedo_ext_honcho/config.{type Destination}
+import albedo_http
+import albedo_sdk/network
+import albedo_sdk/network_context
+import gleam/bit_array
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+
+pub type Failure {
+  Retry(String)
+  Refused(String)
+  Unknown(String)
+}
+
+type Request {
+  Query(check: fn() -> Result(Nil, String))
+  CreateMessage(claim: fn() -> Result(Nil, String))
+}
+
+const normal_ms = 10_000
+
+fn failed(request: Request, reason: String) -> Failure {
+  case request {
+    Query(_) -> Retry(reason)
+    CreateMessage(_) -> Unknown(reason)
+  }
+}
+
+fn post(
+  dest: Destination,
+  path: String,
+  body: json.Json,
+  decoder: decode.Decoder(a),
+  request: Request,
+  ms: Int,
+) -> Result(a, Failure) {
+  use key <- result.try(config.api_key(dest) |> result.map_error(Refused))
+  let deadline = albedo_clock.monotonic_ms() + ms
+  use route <- result.try(
+    network.resolve(network.Extension("honcho")) |> result.map_error(Refused),
+  )
+  let guard = case request {
+    CreateMessage(claim) | Query(claim) -> Some(claim)
+  }
+  use conn <- result.try(
+    albedo_http.open_once(
+      albedo_http.Options(
+        ..network_context.connection_options(),
+        route:,
+        guard:,
+      ),
+      dest.endpoint <> "/v3/workspaces" <> path,
+      [
+        #("authorization", "Bearer " <> key),
+        #("accept", "application/json"),
+        #("content-type", "application/json"),
+      ],
+      json.to_string_tree(body),
+      int.min(ms, 3000),
+    )
+    |> result.map_error(fn(error) {
+      case error {
+        albedo_http.RequestRefused(reason) -> Refused(reason)
+        _ -> failed(request, "Honcho request did not complete")
+      }
+    }),
+  )
+  use <- albedo_http.with_connection_discard_errors(conn)
+  use head <- result.try(
+    albedo_http.receive_until(conn, deadline)
+    |> result.replace_error(failed(request, "Missing Honcho response")),
+  )
+  case head {
+    albedo_http.Headers(code, _, final) if code >= 200 && code < 300 -> {
+      use bytes <- result.try(
+        case final {
+          True -> Ok(<<>>)
+          False -> read_body(conn, deadline, 1_048_576, [])
+        }
+        |> result.replace_error(failed(
+          request,
+          "Incomplete or oversized Honcho response",
+        )),
+      )
+      use text <- result.try(
+        bit_array.to_string(bytes)
+        |> result.replace_error(failed(
+          request,
+          "Invalid Honcho response encoding",
+        )),
+      )
+      json.parse(text, decoder)
+      |> result.replace_error(failed(
+        request,
+        "Unexpected Honcho response format",
+      ))
+    }
+    albedo_http.Headers(code, _, _) -> {
+      let status = "Honcho returned HTTP " <> int.to_string(code)
+      case code {
+        429 -> Error(Retry(status))
+        408 | 425 -> Error(failed(request, status))
+        n if n >= 500 -> Error(failed(request, status))
+        _ -> Error(Refused(status))
+      }
+    }
+    _ -> Error(failed(request, "Missing Honcho response headers"))
+  }
+}
+
+fn read_body(
+  conn: albedo_http.Connection,
+  deadline: Int,
+  remaining: Int,
+  chunks: List(BitArray),
+) -> Result(BitArray, Nil) {
+  case albedo_http.receive_until(conn, deadline) {
+    Ok(albedo_http.Data(bytes, final)) -> {
+      let left = remaining - bit_array.byte_size(bytes)
+      case left, final {
+        n, _ if n < 0 -> Error(Nil)
+        _, True -> Ok(bit_array.concat(list.reverse([bytes, ..chunks])))
+        _, False -> read_body(conn, deadline, left, [bytes, ..chunks])
+      }
+    }
+    _ -> Error(Nil)
+  }
+}
+
+fn workspace(dest: Destination) -> String {
+  "/" <> dest.workspace
+}
+
+fn session(dest: Destination, id: String) -> String {
+  workspace(dest) <> "/sessions/" <> id
+}
+
+fn id_body(id: String) -> json.Json {
+  json.object([#("id", json.string(id))])
+}
+
+fn identity(
+  dest: Destination,
+  path: String,
+  body: json.Json,
+  id: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(Nil, Failure) {
+  use got <- result.try(post(
+    dest,
+    path,
+    body,
+    decode.at(["id"], decode.string),
+    Query(check),
+    normal_ms,
+  ))
+  case got == id {
+    True -> Ok(Nil)
+    False -> Error(Refused("Honcho returned a different resource ID"))
+  }
+}
+
+pub fn ensure(
+  dest: Destination,
+  remote_session: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(Nil, Failure) {
+  case config.valid_id(remote_session) {
+    False -> Error(Refused("Invalid Honcho session ID"))
+    True -> {
+      use _ <- result.try(identity(
+        dest,
+        "",
+        id_body(dest.workspace),
+        dest.workspace,
+        check,
+      ))
+      let peers = workspace(dest) <> "/peers"
+      use _ <- result.try(identity(
+        dest,
+        peers,
+        id_body(dest.human),
+        dest.human,
+        check,
+      ))
+      use _ <- result.try(identity(
+        dest,
+        peers,
+        id_body(dest.assistant),
+        dest.assistant,
+        check,
+      ))
+      // Queued and backfilled messages keep their original timestamps.
+      let membership = fn(observe) {
+        json.object([
+          #("observe_me", json.bool(observe)),
+          #("joined_at", json.string("1970-01-01T00:00:00Z")),
+        ])
+      }
+      let members =
+        json.object([
+          #(dest.human, membership(True)),
+          #(dest.assistant, membership(False)),
+        ])
+      identity(
+        dest,
+        workspace(dest) <> "/sessions",
+        json.object([
+          #("id", json.string(remote_session)),
+          #("peers", members),
+        ]),
+        remote_session,
+        check,
+      )
+    }
+  }
+}
+
+fn source_metadata(key: String) -> json.Json {
+  json.object([#("albedo_source", json.string(key))])
+}
+
+fn receipt() -> decode.Decoder(#(String, String)) {
+  use id <- decode.field("id", decode.string)
+  use source <- decode.field(
+    "metadata",
+    decode.at(["albedo_source"], decode.string),
+  )
+  decode.success(#(id, source))
+}
+
+pub fn find(
+  dest: Destination,
+  remote_session: String,
+  source_key: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(Option(String), Failure) {
+  let body =
+    json.object([
+      #("filters", json.object([#("metadata", source_metadata(source_key))])),
+    ])
+  use matches <- result.try(post(
+    dest,
+    session(dest, remote_session) <> "/messages/list?size=2",
+    body,
+    decode.at(["items"], decode.list(receipt())),
+    Query(check),
+    normal_ms,
+  ))
+  case matches {
+    [] -> Ok(None)
+    [#(id, key)] if key == source_key && id != "" -> Ok(Some(id))
+    _ -> Error(Refused("Honcho returned conflicting source receipts"))
+  }
+}
+
+pub fn create(
+  dest: Destination,
+  remote_session: String,
+  peer: String,
+  source_key: String,
+  content: String,
+  timestamp: Option(String),
+  claim: fn() -> Result(Nil, String),
+) -> Result(String, Failure) {
+  let fields = [
+    #("peer_id", json.string(peer)),
+    #("content", json.string(content)),
+    #("metadata", source_metadata(source_key)),
+  ]
+  let message =
+    json.object(case timestamp {
+      None -> fields
+      Some(stamp) -> [#("created_at", json.string(stamp)), ..fields]
+    })
+  use receipts <- result.try(post(
+    dest,
+    session(dest, remote_session) <> "/messages",
+    json.object([
+      #("messages", json.array([message], fn(item) { item })),
+    ]),
+    decode.list(receipt()),
+    CreateMessage(claim),
+    normal_ms,
+  ))
+  case receipts {
+    [#(id, key)] if id != "" && key == source_key -> Ok(id)
+    _ -> Error(Unknown("Honcho did not acknowledge the submitted source"))
+  }
+}

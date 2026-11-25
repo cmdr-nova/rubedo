@@ -1413,5 +1413,6 @@ when changing selection, discovery, or resource lifetime.
 - [Change guidance](contributing.md)
 - [Compaction](compaction.md)
 - [Plugins](plugins.md)
+- [Honcho](honcho.md)
 - [Persisted settings](settings.md)
 - [Workspace packages](workspace-packages.md)

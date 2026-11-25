@@ -1,0 +1,306 @@
+//// One writer sends a session's oldest pending part, then yields to the
+//// next mailbox message. Only the durable attempt marker crosses a crash.
+
+import albedo_clock
+import albedo_ext_honcho/client
+import albedo_ext_honcho/config
+import albedo_ext_honcho/generated/sql/ledger_sql as sql
+import albedo_ext_honcho/ledger
+import albedo_process/actor_call
+import albedo_sdk/storage
+import albedo_sqlite
+import gleam/bool
+import gleam/dict
+import gleam/erlang/process
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/otp/actor
+import gleam/result
+import sqlight
+
+pub opaque type Manager {
+  Manager(name: process.Name(Message))
+}
+
+pub type Message {
+  Start
+  Wake(session: String)
+}
+
+pub fn new() -> Manager {
+  Manager(process.new_name("albedo_honcho_delivery"))
+}
+
+pub fn send(manager: Manager, message: Message) -> Nil {
+  actor_call.try_send(process.named_subject(manager.name), message)
+}
+
+pub fn start(
+  manager: Manager,
+  db: storage.Storage,
+) -> Result(actor.Started(process.Subject(Message)), actor.StartError) {
+  actor.new_with_initialiser(5000, fn(self) {
+    process.send(self, Start)
+    Ok(actor.initialised(#(self, dict.new())) |> actor.returning(self))
+  })
+  |> actor.named(manager.name)
+  |> actor.on_message(fn(state, message) {
+    let #(self, timers) = state
+    let timers = case message {
+      Start -> {
+        case storage.reading(db, sql.sessions) {
+          Ok(ids) -> list.each(ids, fn(id) { process.send(self, Wake(id)) })
+          Error(_) -> {
+            let _ = albedo_clock.send_after(self, 5000, Start)
+            Nil
+          }
+        }
+        timers
+      }
+      Wake(session) -> {
+        let timers = case dict.get(timers, session) {
+          Ok(timer) -> {
+            let _ = process.cancel_timer(timer)
+            dict.delete(timers, session)
+          }
+          Error(_) -> timers
+        }
+        case run_one(db, session) {
+          Ok(More) -> {
+            process.send(self, Wake(session))
+            timers
+          }
+          Ok(Later(ms)) ->
+            dict.insert(
+              timers,
+              session,
+              albedo_clock.send_after(self, ms, Wake(session)),
+            )
+          Error(_) ->
+            dict.insert(
+              timers,
+              session,
+              albedo_clock.send_after(self, 5000, Wake(session)),
+            )
+          Ok(Idle) -> timers
+        }
+      }
+    }
+    actor.continue(#(self, timers))
+  })
+  |> actor.start
+}
+
+type Next {
+  More
+  Idle
+  Later(ms: Int)
+}
+
+const unconfirmed = "Unconfirmed write. Checking Honcho for its receipt."
+
+fn run_one(db: storage.Storage, session: String) -> Result(Next, String) {
+  use checked <- result.try(ledger.inspection(db, session))
+  case checked {
+    ledger.Inactive(_) -> Ok(Idle)
+    ledger.Active(row) -> run_active(db, row)
+  }
+}
+
+fn run_active(
+  db: storage.Storage,
+  row: sql.BindingRow,
+) -> Result(Next, String) {
+  use <- bool.guard(row.blocked != "" && row.blocked != unconfirmed, Ok(Idle))
+  let delay = row.next_attempt - albedo_clock.system_ms()
+  use <- bool.guard(delay > 0, Ok(Later(delay)))
+  let session = row.session
+  use pending <- result.try(
+    storage.reading(db, sql.pending(_, session)) |> albedo_sqlite.optional_first,
+  )
+  case pending {
+    None ->
+      ledger.capture(db, row)
+      |> result.map(fn(more) {
+        case more {
+          True -> More
+          False -> Idle
+        }
+      })
+    Some(message) -> {
+      case send_one(db, row, message) {
+        Ok(_) -> Ok(More)
+        Error(failure) -> settle_failure(db, row, message, failure)
+      }
+    }
+  }
+}
+
+/// Guard settlement with the same source identity as the request: a rewind
+/// or a new binding can replace the head while the HTTP call is in flight.
+fn settle_failure(
+  db: storage.Storage,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+  failure: client.Failure,
+) -> Result(Next, String) {
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use head <- result.try(
+    sql.pending(conn, row.session) |> albedo_sqlite.optional_first,
+  )
+  case head {
+    Some(head) if head.source_key == message.source_key ->
+      case failure {
+        client.Unknown(_) if message.attempted == 0 && head.attempted == 1 ->
+          Ok(More)
+        client.Unknown(_) if head.attempted == 1 -> {
+          use _ <- result.map(sql.unconfirmed(
+            conn,
+            unconfirmed,
+            albedo_clock.system_ms() + 60_000,
+            row.session,
+            row.grant_token,
+          ))
+          Later(60_000)
+        }
+        client.Retry(_) | client.Unknown(_) -> {
+          let delay = backoff(row.failures)
+          use _ <- result.map(sql.defer(
+            conn,
+            albedo_clock.system_ms() + delay,
+            row.session,
+            row.grant_token,
+          ))
+          Later(delay)
+        }
+        client.Refused(reason) -> block_failure(conn, row, reason)
+      }
+    _ -> Ok(More)
+  }
+}
+
+fn block_failure(
+  conn: sqlight.Connection,
+  row: sql.BindingRow,
+  reason: String,
+) -> Result(Next, String) {
+  use _ <- result.map(sql.block(conn, reason, row.session, row.grant_token))
+  Idle
+}
+
+fn backoff(failures: Int) -> Int {
+  case failures {
+    0 -> 5000
+    1 -> 15_000
+    2 -> 30_000
+    3 -> 60_000
+    4 -> 120_000
+    _ -> 300_000
+  }
+}
+
+fn claim(
+  db: storage.Storage,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+  attempted: Int,
+) -> Result(Nil, String) {
+  use d <- result.try(config.load())
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use current <- result.try(ledger.current_in(db, conn, row.session, d))
+  use pending <- result.try(
+    sql.pending(conn, row.session) |> albedo_sqlite.optional_first,
+  )
+  use <- bool.guard(
+    current.grant_token != row.grant_token
+      || current.remote != row.remote
+      || pending != Some(message),
+    Error("The Honcho delivery changed"),
+  )
+  sql.attempt(conn, attempted, row.session, message.source_key)
+}
+
+fn send_one(
+  db: storage.Storage,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+) -> Result(Nil, client.Failure) {
+  let d = ledger.dest(row)
+  let check = fn() { claim(db, row, message, message.attempted) }
+  let sent = case message.attempted {
+    0 -> {
+      // The first successful send proves the destination already exists.
+      use _ <- result.try(case row.last_delivery {
+        0 -> client.ensure(d, row.remote, check)
+        _ -> Ok(Nil)
+      })
+      case
+        client.create(
+          d,
+          row.remote,
+          message.peer,
+          message.source_key,
+          message.content,
+          message.created,
+          fn() { claim(db, row, message, 1) },
+        )
+      {
+        Ok(id) -> Ok(id)
+        Error(client.Unknown(reason)) -> Error(client.Unknown(reason))
+        Error(failure) -> {
+          // These outcomes are definite failures, so the next attempt can
+          // create the same source part again.
+          use _ <- result.try(
+            storage.writing(db, sql.attempt(
+              _,
+              0,
+              row.session,
+              message.source_key,
+            ))
+            |> result.map_error(client.Retry),
+          )
+          Error(failure)
+        }
+      }
+    }
+    _ -> {
+      use found <- result.try(client.find(
+        d,
+        row.remote,
+        message.source_key,
+        check,
+      ))
+      option.to_result(found, client.Unknown(unconfirmed))
+    }
+  }
+  use receipt <- result.try(sent)
+  let saved = {
+    use conn <- storage.writing(db)
+    use <- storage.transaction(conn)
+    use head <- result.try(
+      sql.pending(conn, row.session) |> albedo_sqlite.optional_first,
+    )
+    use <- bool.guard(
+      option.map(head, fn(p) { p.source_key }) != Some(message.source_key),
+      Ok(Nil),
+    )
+    use _ <- result.try(sql.record_receipt(
+      conn,
+      row.session,
+      message.seq,
+      message.part,
+      message.source_key,
+      receipt,
+    ))
+    use _ <- result.try(sql.remove(conn, row.session, message.source_key))
+    sql.record_success(
+      conn,
+      albedo_clock.system_ms(),
+      row.session,
+      row.grant_token,
+    )
+  }
+  result.map_error(saved, client.Retry)
+}

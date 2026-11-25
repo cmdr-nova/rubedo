@@ -1,0 +1,290 @@
+//// A binding belongs to one destination and one uninterrupted local grant.
+//// The worker compares both again when claiming each outbound write.
+
+import albedo_bytes/ids
+import albedo_bytes/scalars
+import albedo_clock
+import albedo_ext_honcho/config.{type Destination}
+import albedo_ext_honcho/generated/sql/ledger_sql as sql
+import albedo_sdk/conversation_text
+import albedo_sdk/follow
+import albedo_sdk/history
+import albedo_sdk/selection
+import albedo_sdk/session_info
+import albedo_sdk/sessions
+import albedo_sdk/storage
+import albedo_sqlite
+import gleam/bool
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import sqlight
+
+pub const tables = [
+  "honcho_bindings",
+  "honcho_outbox",
+  "honcho_boundaries",
+  "honcho_receipts",
+]
+
+pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
+  storage.writing(db, sql.initialise)
+}
+
+pub fn forget(
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(sql.forget(conn, session))
+  sql.forget_boundary(conn, session)
+}
+
+pub fn follow(
+  conn: sqlight.Connection,
+  change: follow.Change,
+) -> Result(Nil, String) {
+  case change {
+    follow.Truncated(session, keep) -> {
+      use pending <- result.try(
+        sql.pending(conn, session) |> albedo_sqlite.optional_first,
+      )
+      use _ <- result.try(case pending {
+        Some(first) if first.seq > keep -> sql.unblock(conn, session)
+        _ -> Ok(Nil)
+      })
+      use _ <- result.try(sql.truncate_outbox(conn, session, keep))
+      sql.rewound(conn, session)
+    }
+    follow.Forked(_, branch, _, _, copies) ->
+      sql.set_boundary(conn, branch, list.fold(copies, 0, int.max), 0)
+    _ -> Ok(Nil)
+  }
+}
+
+pub fn imported(
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  sql.set_boundary(conn, session, 0, 1)
+}
+
+pub type Opening {
+  Opening(token: String, upper: Int, dest: Destination)
+}
+
+/// Preparing takes a snapshot but does not enroll or wake the worker. Only
+/// a callback on a published contribution may use this opening.
+pub fn opening(
+  db: storage.Storage,
+  session: String,
+) -> Result(Opening, String) {
+  use dest <- result.try(config.load())
+  use token <- result.try(
+    storage.writing(db, fn(conn) {
+      use <- storage.transaction(conn)
+      selection.acquire_grant_in(db, conn, session)
+    }),
+  )
+  use token <- result.try(option.to_result(
+    token,
+    "Enable Honcho explicitly for this session",
+  ))
+  use snapshot <- result.map(history.snapshot(db, session))
+  Opening(token, snapshot.upper, dest)
+}
+
+fn standing(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use standing <- result.try(sessions.standing_in(db, conn, session))
+  case standing {
+    Some(session_info.Standing(False, False)) -> Ok(Nil)
+    _ -> Error("Session has moved, is importing, or is unavailable")
+  }
+}
+
+pub fn dest(row: sql.BindingRow) -> Destination {
+  config.Destination(row.endpoint, row.workspace, row.human, row.assistant)
+}
+
+pub fn bind(
+  db: storage.Storage,
+  session: String,
+  opening: Opening,
+) -> Result(Nil, String) {
+  use now <- result.try(config.load())
+  use <- bool.guard(now != opening.dest, Error("Honcho destination changed"))
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(standing(db, conn, session))
+  use token <- result.try(selection.grant_in(db, conn, session))
+  use <- bool.guard(
+    token != Some(opening.token),
+    Error("Session enrollment has changed"),
+  )
+  use old <- result.try(
+    sql.binding(conn, session) |> albedo_sqlite.optional_first,
+  )
+  case old {
+    Some(row) if row.grant_token == opening.token ->
+      case dest(row) == now {
+        True -> Ok(Nil)
+        False -> Error("Honcho destination changed")
+      }
+    _ -> insert(conn, session, opening, old)
+  }
+}
+
+fn insert(
+  conn: sqlight.Connection,
+  session: String,
+  opening: Opening,
+  old: Option(sql.BindingRow),
+) -> Result(Nil, String) {
+  use boundary <- result.try(
+    sql.boundary(conn, session) |> albedo_sqlite.optional_first,
+  )
+  use <- bool.guard(
+    option.map(boundary, fn(b) { b.require_bind }) == Some(1),
+    Error("Delivery is disabled for imported sessions"),
+  )
+  let floor = case old, boundary {
+    Some(_), _ -> opening.upper
+    _, Some(b) -> b.floor_seq
+    _, None -> 0
+  }
+  use _ <- result.try(sql.set_boundary(conn, session, floor, 0))
+  case old {
+    Some(row)
+      if row.endpoint == opening.dest.endpoint
+      && row.workspace == opening.dest.workspace
+      && row.human == opening.dest.human
+      && row.assistant == opening.dest.assistant
+    -> {
+      // This remote session still contains acknowledged messages. Keep their
+      // receipts while releasing all work from the revoked grant.
+      use _ <- result.try(sql.clear_outbox(conn, session))
+      sql.regrant(conn, opening.token, opening.upper, session)
+    }
+    _ -> {
+      use _ <- result.try(sql.forget(conn, session))
+      let d = opening.dest
+      sql.bind(
+        conn,
+        session,
+        opening.token,
+        d.endpoint,
+        d.workspace,
+        d.human,
+        d.assistant,
+        ids.random_hex(16),
+        int.max(floor, opening.upper),
+        floor,
+      )
+    }
+  }
+}
+
+pub type Inspection {
+  Active(sql.BindingRow)
+  Inactive(String)
+}
+
+fn inspect_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  config: Destination,
+) -> Result(Inspection, String) {
+  use status <- result.try(sessions.standing_in(db, conn, session))
+  use <- bool.guard(
+    status != Some(session_info.Standing(False, False)),
+    Ok(Inactive("Session has moved, is importing, or is unavailable")),
+  )
+  use rows <- result.try(sql.binding(conn, session))
+  case rows {
+    [] -> Ok(Inactive("Honcho session has no binding"))
+    [row, ..] -> {
+      use grant <- result.map(selection.grant_in(db, conn, session))
+      case grant == Some(row.grant_token), dest(row) == config {
+        False, _ -> Inactive("Honcho session enrollment was revoked")
+        _, False -> Inactive("Honcho destination changed")
+        True, True -> Active(row)
+      }
+    }
+  }
+}
+
+fn required(check: Inspection) -> Result(sql.BindingRow, String) {
+  case check {
+    Active(row) -> Ok(row)
+    Inactive(reason) -> Error(reason)
+  }
+}
+
+pub fn inspection(
+  db: storage.Storage,
+  session: String,
+) -> Result(Inspection, String) {
+  case config.load() {
+    Error(reason) -> Ok(Inactive(reason))
+    Ok(d) -> storage.reading(db, inspect_in(db, _, session, d))
+  }
+}
+
+pub fn current_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  config: Destination,
+) -> Result(sql.BindingRow, String) {
+  inspect_in(db, conn, session, config) |> result.try(required)
+}
+
+/// Scan a bounded page outside the writer. A rewind or concurrent rebind
+/// invalidates the read before its messages or cursor can commit.
+pub fn capture(
+  db: storage.Storage,
+  row: sql.BindingRow,
+) -> Result(Bool, String) {
+  use snapshot <- result.try(history.snapshot(db, row.session))
+  use <- bool.guard(row.cursor >= snapshot.upper, Ok(False))
+  use page <- result.try(history.conversation_page(db, snapshot, row.cursor, 32))
+  let messages =
+    list.map(page.messages, fn(m) { #(m, scalars.chunks(m.text, 25_000)) })
+  use d <- result.try(config.load())
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use current <- result.try(current_in(db, conn, row.session, d))
+  use <- bool.guard(current != row, Ok(True))
+  use _ <- result.try(
+    list.try_each(messages, fn(split) {
+      let #(message, chunks) = split
+      let peer = case message.speaker {
+        conversation_text.Human -> row.human
+        conversation_text.Assistant -> row.assistant
+      }
+      let prefix = row.remote <> "-" <> int.to_string(message.seq) <> "-"
+      let timestamp = option.map(message.timestamp, albedo_clock.format_rfc3339)
+      list.try_fold(chunks, 0, fn(part, chunk) {
+        use _ <- result.map(sql.enqueue(
+          conn,
+          row.session,
+          message.seq,
+          part,
+          peer,
+          prefix <> int.to_string(part),
+          chunk,
+          timestamp,
+        ))
+        part + 1
+      })
+      |> result.replace(Nil)
+    }),
+  )
+  use _ <- result.try(sql.advance(conn, page.through, row.session))
+  Ok(True)
+}
