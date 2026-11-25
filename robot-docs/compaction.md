@@ -69,10 +69,16 @@ observation says so. A request that still overflows comes back as a
 and resends it. The refusal covers a body past the provider's byte limit as well
 as a prompt past the window: Google's
 `The message size (N bytes) exceeds 30.000MB limit.` (Claude behind Vertex and
-Antigravity) and Anthropic's `request_too_large` read as `ContextTooLong`, since
-a session of screenshots reaches those limits long before its window. That
+Antigravity, which Antigravity also enforces locally at 30,000,000 bytes before
+sending), Anthropic's `request_too_large`, and Anthropic's 400
+`invalid_request_error` (`prompt is too long: ...`) read as `ContextTooLong`,
+since a session of screenshots reaches those limits long before its window. That
 compaction never replays the refused request to summarize it, since the summary
-would be refused the same.
+would be refused the same. If the request carried images and compaction either
+could not run or kept half or more of the sent image bytes (such as screenshots
+remaining in the verbatim tail), the retry also sheds older images in the
+request (replacing them with an omission note) while keeping the durable
+transcript untouched.
 
 ## Strategies
 

@@ -36,10 +36,17 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/string_tree
 
 /// a 100 MB request carrying a 75 MiB WAV inline went through. nothing is
 /// published, so clips keep 64 MiB of it.
 const clip_budget = 67_108_864
+
+/// Claude on Cloud Code Assist caps request bodies at 30.000 MB.
+const claude_body_limit = 30_000_000
+
+/// Leave room for text and tool declarations inside Claude's 30.000 MB cap.
+const claude_clip_budget = 25_165_824
 
 pub type Access {
   Access(token: String, project: String, email: String)
@@ -299,6 +306,23 @@ fn upstream(
             [],
             replay,
           ))
+          use _ <- result.try(case catalog.family(model) {
+            family.Claude -> {
+              let bytes = string_tree.byte_size(exchange.body)
+              case bytes > claude_body_limit {
+                True ->
+                  Error(types.Refused(
+                    types.ContextTooLong,
+                    None,
+                    "The message size ("
+                      <> int.to_string(bytes)
+                      <> " bytes) exceeds 30.000MB limit.",
+                  ))
+                False -> Ok(Nil)
+              }
+            }
+            family.Gemini | family.GptOss -> Ok(Nil)
+          })
           send_exchange(exchange, stream.reducer(resolved_model), on_event)
         }
         // Earlier turns of another effort tier replay their signatures to
@@ -321,7 +345,11 @@ fn upstream(
     // The Google account's email; blank credentials report no account.
     fn(access) { access.access.email },
     case catalog.family(model) {
-      family.Claude -> types.anthropic_images
+      family.Claude ->
+        types.ImageLimits(
+          ..types.anthropic_images,
+          clip_budget: claude_clip_budget,
+        )
       family.Gemini ->
         types.ImageLimits(
           types.max_image_edge,
