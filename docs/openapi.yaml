@@ -6264,6 +6264,89 @@ paths:
         - $ref: '#/components/parameters/IfMatch'
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
+  /extensions/honcho/sessions/{session_id}:
+    get:
+      operationId: readHonchoSession
+      summary: Read Honcho enrollment and delivery status
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '200':
+          description: Delivery status and operator actions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HonchoSession'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+    post:
+      operationId: changeHonchoSession
+      summary: Change Honcho delivery for this session
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [bind, backfill, retry, resend]
+              required: [action]
+              additionalProperties: false
+      responses:
+        '200':
+          description: Delivery status and operator actions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HonchoSession'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
   /extensions/links/groups:
     get:
       operationId: getLinkGroup
@@ -12935,6 +13018,60 @@ components:
           quarantine,
           availability,
         ]
+      additionalProperties: false
+    HonchoSession:
+      type: object
+      properties:
+        status:
+          type: object
+          properties:
+            enrolled:
+              type: boolean
+            pending:
+              $ref: '#/components/schemas/Counter'
+            endpoint:
+              type: [string, 'null']
+              maxLength: 4096
+            human_peer:
+              type: [string, 'null']
+              maxLength: 4096
+            assistant_peer:
+              type: [string, 'null']
+              maxLength: 4096
+            workspace:
+              type: [string, 'null']
+              maxLength: 4096
+            remote_session:
+              type: [string, 'null']
+              maxLength: 4096
+            next_attempt_ms:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 9007199254740991
+            last_delivery_ms:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 9007199254740991
+            paused:
+              type: string
+              maxLength: 4096
+          required:
+            [
+              enrolled,
+              pending,
+              endpoint,
+              human_peer,
+              assistant_peer,
+              next_attempt_ms,
+              workspace,
+              remote_session,
+              last_delivery_ms,
+              paused,
+            ]
+          additionalProperties: false
+        page:
+          $ref: '#/components/schemas/PageDescriptor'
+      required: [status, page]
       additionalProperties: false
     QueueCollection:
       type: object

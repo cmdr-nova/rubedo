@@ -1,0 +1,308 @@
+//// The session's Honcho controls and their declarative slash-command page.
+
+import albedo_clock
+import albedo_ext_honcho/config
+import albedo_ext_honcho/generated/sql/ledger_sql as sql
+import albedo_ext_honcho/ledger
+import albedo_ext_honcho/worker
+import albedo_sdk/client_api as client
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
+import albedo_sdk/service
+import albedo_sdk/sessions
+import albedo_sdk/storage
+import albedo_sqlite
+import gleam/bool
+import gleam/dynamic/decode
+import gleam/http
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+
+const path = "/extensions/honcho/sessions/{session_id}"
+
+const actions = ["bind", "backfill", "retry", "resend"]
+
+pub fn commands() -> extension.Plugin {
+  extension.CommandPlugin([
+    command.resource(
+      "/honcho",
+      "Inspect or change this session's Honcho enrollment and delivery.",
+      [command.Argument("action", "Session operation", False, actions)],
+    ),
+  ])
+}
+
+fn operation(method: http.Method, binding: client.Binding) -> client.Operation {
+  let name = case method {
+    http.Get -> "readHonchoSession"
+    _ -> "changeHonchoSession"
+  }
+  client.Operation(..client.operation_defaults(name, method, path, 200), path: [
+    #("session_id", binding),
+  ])
+}
+
+pub fn clients() -> extension.Plugin {
+  let session = client.Session("/id")
+  extension.ClientPlugin([
+    client.Command("/honcho", client.Read, [], operation(http.Get, session)),
+    client.Command(
+      "/honcho",
+      client.Mutation,
+      [client.choice_field("action", True, actions)],
+      client.Operation(..operation(http.Post, session), body: [
+        #("/action", client.Form("/action")),
+      ]),
+    ),
+  ])
+}
+
+pub fn service(manager: worker.Manager) -> extension.Started {
+  extension.StartedService(
+    service.json(4096, fn(daemon, parts, req) {
+      use _ <- result.try(api.parameters(req, []))
+      use session <- result.try(case parts {
+        ["sessions", id] -> Ok(id)
+        _ -> Error(api.Failure(404, "not_found", "Unknown Honcho resource"))
+      })
+      use found <- result.try(
+        sessions.find(daemon.storage, session)
+        |> result.map_error(api.Failure(503, "storage_unavailable", _)),
+      )
+      use <- bool.guard(
+        found == None,
+        Error(api.Failure(404, "not_found", "Unknown session")),
+      )
+      use _ <- result.try(case req.method {
+        http.Get -> api.empty_body(req)
+        http.Post -> {
+          use action <- result.try(api.body(
+            req,
+            ["action"],
+            decode.field("action", decode.string, decode.success),
+          ))
+          use <- bool.guard(
+            !list.contains(actions, action),
+            Error(api.Failure(400, "invalid_action", "Unknown Honcho action")),
+          )
+          change(manager, daemon.storage, session, action)
+          |> result.map_error(api.Failure(409, "honcho_conflict", _))
+        }
+        _ -> Error(api.Failure(405, "method_not_allowed", "Use GET or POST"))
+      })
+      status(daemon.storage, session)
+      |> result.map(api.reply(200, _))
+      |> result.map_error(api.Failure(503, "storage_unavailable", _))
+    }),
+  )
+}
+
+fn change(
+  manager: worker.Manager,
+  db: storage.Storage,
+  session: String,
+  action: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(case action {
+    "bind" -> {
+      use o <- result.try(ledger.opening(db, session))
+      ledger.bind(db, session, o, True)
+    }
+    "backfill" | "retry" | "resend" -> {
+      use d <- result.try(config.load())
+      use conn <- storage.writing(db)
+      use <- storage.transaction(conn)
+      use row <- result.try(ledger.current_in(db, conn, session, d))
+      case action {
+        "backfill" -> sql.backfill(conn, session)
+        "retry" -> sql.unblock(conn, session)
+        _ ->
+          case row.blocked {
+            "" -> Ok(Nil)
+            _ -> {
+              use pending <- result.try(
+                sql.pending(conn, session) |> albedo_sqlite.optional_first,
+              )
+              use _ <- result.try(case pending {
+                Some(p) -> sql.attempt(conn, 0, session, p.source_key)
+                None -> Ok(Nil)
+              })
+              sql.unblock(conn, session)
+            }
+          }
+      }
+    }
+    _ -> Error("Expected status, bind, backfill, retry, or resend")
+  })
+  worker.send(manager, worker.Wake(session))
+  Ok(Nil)
+}
+
+fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
+  use inspection <- result.try(ledger.inspection(db, session))
+  use conn <- storage.reading(db)
+  use pending <- result.try(
+    sql.count_pending(conn, session) |> albedo_sqlite.first("No pending count"),
+  )
+  use row <- result.try(
+    sql.binding(conn, session) |> albedo_sqlite.optional_first,
+  )
+  let #(enrolled, reason) = case inspection {
+    ledger.Active(_) -> #(True, "")
+    ledger.Inactive(reason) -> #(False, reason)
+  }
+  let paused = case reason, row {
+    "", Some(b) -> b.blocked
+    _, _ -> reason
+  }
+  let details =
+    json.object([
+      #("enrolled", json.bool(enrolled)),
+      #("pending", json.int(pending)),
+      #(
+        "endpoint",
+        json.nullable(option.map(row, fn(b) { b.endpoint }), json.string),
+      ),
+      #(
+        "human_peer",
+        json.nullable(option.map(row, fn(b) { b.human }), json.string),
+      ),
+      #(
+        "assistant_peer",
+        json.nullable(option.map(row, fn(b) { b.assistant }), json.string),
+      ),
+      #(
+        "next_attempt_ms",
+        json.nullable(
+          option.then(row, fn(b) {
+            case b.next_attempt {
+              0 -> None
+              t -> Some(t)
+            }
+          }),
+          json.int,
+        ),
+      ),
+      #(
+        "workspace",
+        json.nullable(option.map(row, fn(b) { b.workspace }), json.string),
+      ),
+      #(
+        "remote_session",
+        json.nullable(option.map(row, fn(b) { b.remote }), json.string),
+      ),
+      #(
+        "last_delivery_ms",
+        json.nullable(
+          option.then(row, fn(b) {
+            case b.last_delivery {
+              0 -> None
+              t -> Some(t)
+            }
+          }),
+          json.int,
+        ),
+      ),
+      #("paused", json.string(paused)),
+    ])
+  let binding = client.Literal(json.string(session))
+  use controls <- result.map(
+    client.actions(
+      list.map(actions, fn(action) {
+        let confirmation = case action {
+          "resend" ->
+            Some(
+              "Resend the pending message? Honcho may already have received it.",
+            )
+          "backfill" ->
+            Some("Send earlier eligible messages in this session to Honcho?")
+          _ -> None
+        }
+        client.Action(
+          action,
+          action,
+          "",
+          confirmation,
+          [],
+          client.Operation(..operation(http.Post, binding), body: [
+            #("/action", client.Literal(json.string(action))),
+          ]),
+        )
+      }),
+    ),
+  )
+  let summary =
+    case enrolled {
+      True -> "Enrolled"
+      False -> "Not enrolled"
+    }
+    <> " · "
+    <> int.to_string(pending)
+    <> " pending"
+  let rows = case row {
+    None -> []
+    Some(b) ->
+      [
+        Some(client.PageRow(
+          "destination",
+          "Workspace: " <> b.workspace,
+          None,
+          "plain",
+          Some("Endpoint: " <> b.endpoint),
+          json.null(),
+        )),
+        Some(status_row("remote", "Remote session", b.remote)),
+        Some(status_row("peers", "Peers", b.human <> " / " <> b.assistant)),
+        timestamp_row("delivered", "Last delivery", b.last_delivery),
+        timestamp_row("retry", "Next attempt", b.next_attempt),
+      ]
+      |> list.filter_map(option.to_result(_, Nil))
+  }
+  let rows = case paused {
+    "" -> rows
+    _ -> [
+      client.PageRow(
+        "paused",
+        "Delivery paused",
+        None,
+        "warning",
+        Some(paused),
+        json.null(),
+      ),
+      ..rows
+    ]
+  }
+  json.object([
+    #("status", details),
+    #(
+      "page",
+      client.page(client.Page(
+        "Honcho",
+        summary,
+        "No destination bound",
+        None,
+        controls,
+        rows,
+      )),
+    ),
+  ])
+}
+
+fn status_row(id: String, title: String, value: String) -> client.PageRow {
+  client.PageRow(id, title <> ": " <> value, None, "plain", None, json.null())
+}
+
+fn timestamp_row(
+  id: String,
+  title: String,
+  value: Int,
+) -> option.Option(client.PageRow) {
+  case value {
+    0 -> None
+    _ -> Some(status_row(id, title, albedo_clock.format_rfc3339(value)))
+  }
+}

@@ -1746,6 +1746,24 @@ export interface paths {
         patch: operations["patchSchedule"];
         trace?: never;
     };
+    "/extensions/honcho/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Honcho enrollment and delivery status */
+        get: operations["readHonchoSession"];
+        put?: never;
+        /** Change Honcho delivery for this session */
+        post: operations["changeHonchoSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/links/groups": {
         parameters: {
             query?: never;
@@ -3969,6 +3987,21 @@ export interface components {
             availability: {
                 [key: string]: boolean;
             };
+        };
+        HonchoSession: {
+            status: {
+                enrolled: boolean;
+                pending: components["schemas"]["Counter"];
+                endpoint: string | null;
+                human_peer: string | null;
+                assistant_peer: string | null;
+                workspace: string | null;
+                remote_session: string | null;
+                next_attempt_ms: number | null;
+                last_delivery_ms: number | null;
+                paused: string;
+            };
+            page: components["schemas"]["PageDescriptor"];
         };
         /**
          * @example {
@@ -11016,6 +11049,74 @@ export interface operations {
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    readHonchoSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delivery status and operator actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HonchoSession"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    changeHonchoSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "bind" | "backfill" | "retry" | "resend";
+                };
+            };
+        };
+        responses: {
+            /** @description Delivery status and operator actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HonchoSession"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
         };
     };

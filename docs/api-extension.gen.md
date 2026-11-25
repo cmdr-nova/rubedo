@@ -120,6 +120,18 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+## readHonchoSession
+
+`GET /extensions/honcho/sessions/{session_id}`
+
+Recovery: `safe-read`.
+
+## changeHonchoSession
+
+`POST /extensions/honcho/sessions/{session_id}`
+
+Recovery: `no-automatic-replay`.
+
 ## getLinkGroup
 
 `GET /extensions/links/groups`

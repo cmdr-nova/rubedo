@@ -69,6 +69,10 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "deleteDiscordRequest":
 		return RecoveryPolicy("no-automatic-replay")
+	case "readHonchoSession":
+		return RecoveryPolicy("safe-read")
+	case "changeHonchoSession":
+		return RecoveryPolicy("no-automatic-replay")
 	case "getLinkGroup":
 		return RecoveryPolicy("safe-read")
 	case "mergeLinkGroups":

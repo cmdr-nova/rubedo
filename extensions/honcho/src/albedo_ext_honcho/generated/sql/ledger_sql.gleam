@@ -17,6 +17,19 @@ pub fn advance(
   )
 }
 
+/// Generated from src/albedo_ext_honcho/ledger/sql/advance_backfill.sql
+pub fn advance_backfill(
+  db db: sqlight.Connection,
+  through through: Int,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_bindings SET backfill_cursor=@through WHERE session=@session",
+    on: db,
+    with: [sqlight.int(through), sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_honcho/ledger/sql/attempt.sql
 pub fn attempt(
   db db: sqlight.Connection,
@@ -28,6 +41,18 @@ pub fn attempt(
     "UPDATE honcho_outbox SET attempted=@attempted WHERE session=@session AND source_key=@key",
     on: db,
     with: [sqlight.int(attempted), sqlight.text(session), sqlight.text(key)],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/backfill.sql
+pub fn backfill(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE honcho_bindings SET backfill_cursor=floor_seq WHERE session=@session AND backfill_cursor=-1",
+    on: db,
+    with: [sqlight.text(session)],
   )
 }
 
@@ -177,6 +202,19 @@ pub fn clear_outbox(
     "DELETE FROM honcho_outbox WHERE session=@session",
     on: db,
     with: [sqlight.text(session)],
+  )
+}
+
+/// Generated from src/albedo_ext_honcho/ledger/sql/count_pending.sql
+pub fn count_pending(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT COUNT(*) AS pending FROM honcho_outbox WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 

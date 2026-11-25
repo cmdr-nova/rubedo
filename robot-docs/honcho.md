@@ -28,33 +28,58 @@ the key when making a request. The
 owns field validation. See [settings](settings.md) for daemon settings and
 credentials.
 
+Older ordinary chat and skill submissions lack a separately saved original text.
+Backfill skips these human messages. It can still send their assistant replies.
+
 ## Enroll a session
 
-Configure the destination, choose Honcho explicitly in the session's extension
-selection, and reload the session to allow export. When that composition enters
-service, Albedo binds a remote session and records the current end of the
-transcript. Subsequent committed human and assistant messages are eligible for
-delivery. Reverting the session to inherited selection or disabling Honcho
-revokes enrollment. Re-enabling starts at the new transcript boundary.
+Set `enabled.honcho` to `true` as shown above and restart the daemon to mount
+the operator service. Choose Honcho explicitly in the session's extension
+selection and reload the session to allow export. When the selected composition
+enters service, the
+[delivery extension](../extensions/honcho/src/albedo_ext_honcho/delivery.gleam)
+binds a new remote session and records the current end of the transcript.
+Opening a tool menu or preparing a candidate that the runtime rejects cannot
+enroll a session. Reload after configuring a destination if the session was
+already running.
+
+Open the `/honcho` page to choose an action, or specify it directly, for example
+`/honcho backfill`. The
+[operator service](../extensions/honcho/src/albedo_ext_honcho/operator.gleam)
+serves `GET /extensions/honcho/sessions/{session_id}` and accepts `POST` on that
+path with an `action` field. The page shows the binding, pending message count,
+last delivery, next retry, and any reason delivery paused. Disabling the
+extension or returning its session choice to inheritance revokes the local
+grant. Requests already sent can still complete. Re-enabling starts from the new
+transcript boundary and drops any old pending deliveries. A destination change
+pauses capture until you run `/honcho bind`. Binding the new destination starts
+a fresh remote session.
 
 ## Delivery and recovery
 
 The [worker](../extensions/honcho/src/albedo_ext_honcho/worker.gleam) wakes at
 turn start, turn end, and daemon startup. It reads committed conversation text
-in pages and saves each eligible message and its scan position in one
+in pages, then saves each eligible message and its scan position in one
 transaction. Each part carries its original timestamp when known and a source
-key for receipt lookup. Long messages split at 25,000 Unicode scalars.
+key for receipt lookup. Long messages split at 25,000 Unicode scalars. A worker
+handles one part at a time. It waits outside the database while contacting
+Honcho.
 
-A temporary failure schedules another attempt. If a connection breaks during
-delivery, the worker searches Honcho for a receipt with the same source key.
-Delivery waits until the receipt appears. A destination change pauses delivery.
-To start at a new destination, disable Honcho for the session, reload it, then
-explicitly enable it and reload again.
+A definite temporary failure schedules another attempt. If a connection breaks
+while a message is being sent, the worker searches Honcho for a receipt with the
+same source key. Missing receipts are checked again. Use `/honcho retry` after
+fixing a configuration or credentials error to resume delivery or check a
+receipt. Use `/honcho resend` only when you intend to authorize a new send of
+the paused part: the original may still arrive.
 
-A fork starts a fresh remote session. Rewinding drops unsent parts beyond the
-retained position. Deletion removes the local binding and queued data. Moving a
-session stops the source daemon's delivery and leaves the imported session
-unenrolled.
+`/honcho backfill` includes the transcript before initial enrollment. The
+backfill has its own durable cursor. Repeating the command resumes the same
+interval. A fork omits the prefix copied from its source, including during
+backfill. Rewinding drops unsent parts beyond the retained position. Previously
+transmitted data remains in Honcho. Local deletion removes the binding and its
+queued data. Moving a session leaves its binding with the source daemon, which
+stops sending to it. Run `/honcho bind` on the target to enroll the moved
+session from its current position.
 
 ## Related pages
 

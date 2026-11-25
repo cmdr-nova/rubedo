@@ -1612,6 +1612,23 @@ type HistoryPage struct {
 // HistoryRead The requested view determines the item type. Empty pages are valid for either view.
 type HistoryRead = json.RawMessage
 
+// HonchoSession defines model for HonchoSession.
+type HonchoSession struct {
+	Page   PageDescriptor `json:"page"`
+	Status struct {
+		AssistantPeer  *string `json:"assistant_peer" nullable:"true"`
+		Endpoint       *string `json:"endpoint" nullable:"true"`
+		Enrolled       bool    `json:"enrolled"`
+		HumanPeer      *string `json:"human_peer" nullable:"true"`
+		LastDeliveryMs *int64  `json:"last_delivery_ms" nullable:"true"`
+		NextAttemptMs  *int64  `json:"next_attempt_ms" nullable:"true"`
+		Paused         string  `json:"paused"`
+		Pending        Counter `json:"pending"`
+		RemoteSession  *string `json:"remote_session" nullable:"true"`
+		Workspace      *string `json:"workspace" nullable:"true"`
+	} `json:"status"`
+}
+
 // Hook defines model for Hook.
 type Hook struct {
 	ConfigurationResource HookConfigurationResource `json:"configuration_resource"`
@@ -4910,6 +4927,11 @@ type DeleteDiscordBotParams struct {
 	Revision int64 `form:"revision" json:"revision"`
 }
 
+// ChangeHonchoSessionJSONBody defines parameters for ChangeHonchoSession.
+type ChangeHonchoSessionJSONBody struct {
+	Action string `json:"action"`
+}
+
 // UnlinkWorkspaceParams defines parameters for UnlinkWorkspace.
 type UnlinkWorkspaceParams struct {
 	Workspace Workspace `form:"workspace" json:"workspace"`
@@ -5540,6 +5562,9 @@ type PutDiscordChannelJSONRequestBody = DiscordChannelSetting
 // PutDiscordDMJSONRequestBody defines body for PutDiscordDM for application/json ContentType.
 type PutDiscordDMJSONRequestBody = DiscordAllow
 
+// ChangeHonchoSessionJSONRequestBody defines body for ChangeHonchoSession for application/json ContentType.
+type ChangeHonchoSessionJSONRequestBody ChangeHonchoSessionJSONBody
+
 // MergeLinkGroupsJSONRequestBody defines body for MergeLinkGroups for application/json ContentType.
 type MergeLinkGroupsJSONRequestBody = LinkMerge
 
@@ -6108,6 +6133,25 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /extensions/discord/bots/{bot_id}/requests/{user_id} (the `DeleteDiscordRequest` operationId).
 	DeleteDiscordRequest(ctx context.Context, botID ID, userID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadHonchoSession Read Honcho enrollment and delivery status
+	//
+	// Corresponds with GET /extensions/honcho/sessions/{session_id} (the `ReadHonchoSession` operationId).
+	ReadHonchoSession(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeHonchoSessionWithBody Change Honcho delivery for this session
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /extensions/honcho/sessions/{session_id} (the `ChangeHonchoSession` operationId).
+	ChangeHonchoSessionWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeHonchoSession Change Honcho delivery for this session
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /extensions/honcho/sessions/{session_id} (the `ChangeHonchoSession` operationId).
+	ChangeHonchoSession(ctx context.Context, sessionID ID, body ChangeHonchoSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UnlinkWorkspace Remove a member from the observed group
 	//
@@ -8349,6 +8393,55 @@ func (c *Client) ListDiscordGuilds(ctx context.Context, botID ID, reqEditors ...
 // Corresponds with DELETE /extensions/discord/bots/{bot_id}/requests/{user_id} (the `DeleteDiscordRequest` operationId).
 func (c *Client) DeleteDiscordRequest(ctx context.Context, botID ID, userID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteDiscordRequestRequest(c.Server, botID, userID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadHonchoSession Read Honcho enrollment and delivery status
+//
+// Corresponds with GET /extensions/honcho/sessions/{session_id} (the `ReadHonchoSession` operationId).
+func (c *Client) ReadHonchoSession(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadHonchoSessionRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeHonchoSessionWithBody Change Honcho delivery for this session
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /extensions/honcho/sessions/{session_id} (the `ChangeHonchoSession` operationId).
+func (c *Client) ChangeHonchoSessionWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeHonchoSessionRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeHonchoSession Change Honcho delivery for this session
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /extensions/honcho/sessions/{session_id} (the `ChangeHonchoSession` operationId).
+func (c *Client) ChangeHonchoSession(ctx context.Context, sessionID ID, body ChangeHonchoSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeHonchoSessionRequest(c.Server, sessionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13163,6 +13256,87 @@ func NewDeleteDiscordRequestRequest(server string, botID ID, userID ID) (*http.R
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewReadHonchoSessionRequest constructs an http.Request for the ReadHonchoSession method
+func NewReadHonchoSessionRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/honcho/sessions/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewChangeHonchoSessionRequest calls the generic ChangeHonchoSession builder with application/json body
+func NewChangeHonchoSessionRequest(server string, sessionID ID, body ChangeHonchoSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChangeHonchoSessionRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewChangeHonchoSessionRequestWithBody constructs an http.Request for the ChangeHonchoSession method, with any body, and a specified content type
+func NewChangeHonchoSessionRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/honcho/sessions/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

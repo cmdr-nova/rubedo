@@ -13,6 +13,7 @@ import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
+import albedo_sdk/transcript
 import albedo_sqlite
 import gleam/bool
 import gleam/int
@@ -114,9 +115,13 @@ pub fn bind(
   db: storage.Storage,
   session: String,
   opening: Opening,
+  explicit: Bool,
 ) -> Result(Nil, String) {
   use now <- result.try(config.load())
-  use <- bool.guard(now != opening.dest, Error("Honcho destination changed"))
+  use <- bool.guard(
+    now != opening.dest,
+    Error("Honcho destination changed; use /honcho bind"),
+  )
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
   use _ <- result.try(standing(db, conn, session))
@@ -130,11 +135,12 @@ pub fn bind(
   )
   case old {
     Some(row) if row.grant_token == opening.token ->
-      case dest(row) == now {
-        True -> Ok(Nil)
-        False -> Error("Honcho destination changed")
+      case dest(row) == now, explicit {
+        True, _ -> Ok(Nil)
+        False, False -> Error("Honcho destination changed; use /honcho bind")
+        False, True -> insert(conn, session, opening, old, explicit)
       }
-    _ -> insert(conn, session, opening, old)
+    _ -> insert(conn, session, opening, old, explicit)
   }
 }
 
@@ -143,16 +149,18 @@ fn insert(
   session: String,
   opening: Opening,
   old: Option(sql.BindingRow),
+  explicit: Bool,
 ) -> Result(Nil, String) {
   use boundary <- result.try(
     sql.boundary(conn, session) |> albedo_sqlite.optional_first,
   )
   use <- bool.guard(
-    option.map(boundary, fn(b) { b.require_bind }) == Some(1),
-    Error("Delivery is disabled for imported sessions"),
+    !explicit && option.map(boundary, fn(b) { b.require_bind }) == Some(1),
+    Error("Use /honcho bind to enroll this imported session"),
   )
   let floor = case old, boundary {
     Some(_), _ -> opening.upper
+    _, Some(b) if b.require_bind == 1 -> opening.upper
     _, Some(b) -> b.floor_seq
     _, None -> 0
   }
@@ -211,7 +219,7 @@ fn inspect_in(
       use grant <- result.map(selection.grant_in(db, conn, session))
       case grant == Some(row.grant_token), dest(row) == config {
         False, _ -> Inactive("Honcho session enrollment was revoked")
-        _, False -> Inactive("Honcho destination changed")
+        _, False -> Inactive("Honcho destination changed; use /honcho bind")
         True, True -> Active(row)
       }
     }
@@ -251,8 +259,19 @@ pub fn capture(
   row: sql.BindingRow,
 ) -> Result(Bool, String) {
   use snapshot <- result.try(history.snapshot(db, row.session))
-  use <- bool.guard(row.cursor >= snapshot.upper, Ok(False))
-  use page <- result.try(history.conversation_page(db, snapshot, row.cursor, 32))
+  let historical =
+    row.backfill_cursor >= 0 && row.backfill_cursor < row.start_seq
+  let #(after, upper) = case historical {
+    True -> #(row.backfill_cursor, int.min(row.start_seq, snapshot.upper))
+    False -> #(row.cursor, snapshot.upper)
+  }
+  use <- bool.guard(!historical && after >= upper, Ok(False))
+  use page <- result.try(history.conversation_page(
+    db,
+    transcript.Snapshot(..snapshot, upper:),
+    after,
+    32,
+  ))
   let messages =
     list.map(page.messages, fn(m) { #(m, scalars.chunks(m.text, 25_000)) })
   use d <- result.try(config.load())
@@ -285,6 +304,17 @@ pub fn capture(
       |> result.replace(Nil)
     }),
   )
-  use _ <- result.try(sql.advance(conn, page.through, row.session))
+  use _ <- result.try(case historical {
+    True ->
+      sql.advance_backfill(
+        conn,
+        case page.through >= upper {
+          True -> row.start_seq
+          False -> page.through
+        },
+        row.session,
+      )
+    False -> sql.advance(conn, page.through, row.session)
+  })
   Ok(True)
 }

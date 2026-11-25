@@ -2,6 +2,7 @@
 //// history and starts without a delivery grant on the receiving daemon.
 
 import albedo_ext_honcho/ledger
+import albedo_ext_honcho/operator
 import albedo_ext_honcho/transfer
 import albedo_ext_honcho/worker
 import albedo_sdk/extension
@@ -21,6 +22,8 @@ pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
 
 pub fn plugins() -> List(extension.Plugin) {
   [
+    operator.commands(),
+    operator.clients(),
     extension.StartupPlugin(start),
     extension.CleanPlugin(ledger.forget),
     extension.FollowPlugin(ledger.follow),
@@ -47,6 +50,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
     ),
   )
   [
+    operator.service(manager),
     extension.StartedManaged(fn(prep) {
       let opening = ledger.opening(prep.storage, prep.session)
       let session = prep.session
@@ -60,7 +64,7 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
       let published = case opening {
         Ok(o) ->
           Some(fn(db) {
-            use _ <- result.map(ledger.bind(db, session, o))
+            use _ <- result.map(ledger.bind(db, session, o, False))
             worker.send(manager, worker.Wake(session))
           })
         Error(_) -> None
