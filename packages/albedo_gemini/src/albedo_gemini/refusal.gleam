@@ -26,10 +26,15 @@ pub fn http(status: Int, body: String) -> Error {
 /// Google's frontend refuses a body over its byte limit as `The message size
 /// (N bytes) exceeds 30.000MB limit.`, a 400 `FAILED_PRECONDITION` that
 /// Claude behind Vertex and Cloud Code Assist meets long before its window.
+/// Gemini's own 400 names the token window instead: `The input token count
+/// exceeds the maximum number of tokens allowed N.`
 fn oversized(message: Option(String)) -> Bool {
   let message = string.lowercase(option.unwrap(message, ""))
-  string.contains(message, "message size")
-  && string.contains(message, "exceeds")
+  string.contains(message, "exceeds")
+  && {
+    string.contains(message, "message size")
+    || string.contains(message, "token count")
+  }
 }
 
 /// An `error` object inside a stream chunk.
