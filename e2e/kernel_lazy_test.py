@@ -62,13 +62,14 @@ class KernelLazyTests(unittest.TestCase):
         self.cells = {}
         self.follow = {}
         self.call_id = None
+        self.cell_timeout_ms = None
 
         def script(request):
             last = request["input"][-1]
             prompt = prompt_text(request)
             if last.get("role") == "user" and not is_note(last):
                 if prompt in self.cells:
-                    reply = python(self.cells[prompt])
+                    reply = python(self.cells[prompt], timeout_ms=self.cell_timeout_ms)
                     reply.call_id = self.call_id
                     return reply
                 if prompt.startswith("wait for the model"):
@@ -325,6 +326,9 @@ class KernelLazyTests(unittest.TestCase):
         session = app.session()
         place = app.workspace / "place"
         place.mkdir()
+        # Time scale 100 shrinks the 60 s default cell timeout to 600 ms,
+        # racing two Python subprocess spawns plus the 300 ms sleep below.
+        self.cell_timeout_ms = 3_600_000
         self.call_id = "fixture-" + "provider-state-" * 200
         self.cells["work"] = (
             f"import os\nanswer = 7\nos.chdir({str(place)!r})\n"
