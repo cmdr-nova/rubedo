@@ -28,7 +28,7 @@ def setup(api: PythonApi) -> dict[str, object]:
     require_images = getattr(api, "require_images", None)
 
     def view_code(
-        path: str,
+        path: str | os.PathLike[str],
         start_line: int = 1,
         end_line: int | None = None,
         *,
@@ -48,7 +48,7 @@ def setup(api: PythonApi) -> dict[str, object]:
             end = f", {end_line}" if end_line is not None else ""
             width = f", columns={columns}" if columns != 79 else ""
             offset = f", start_row={row}" if row != 1 else ""
-            return f"view_code({path!r}, {line}{end}{width}{offset})"
+            return f"view_code({os.fspath(path)!r}, {line}{end}{width}{offset})"
 
         async def run() -> Text:
             renderer, target = _renderer(attach, require_images), _existing(path)
@@ -61,7 +61,7 @@ def setup(api: PythonApi) -> dict[str, object]:
                 renderer,
                 attach,
                 target,
-                path,
+                os.fspath(path),
                 start_line,
                 end_line,
                 columns,
@@ -73,7 +73,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         return Search("view_code", run, "images")
 
     def view_diff(
-        path: str = ".",
+        path: str | os.PathLike[str] = ".",
         start_line: int = 1,
         *,
         staged: bool = False,
@@ -93,7 +93,7 @@ def setup(api: PythonApi) -> dict[str, object]:
             index = ", staged=True" if staged else ""
             width = f", columns={columns}" if columns != 80 else ""
             offset = f", start_row={row}" if row != 1 else ""
-            return f"view_diff({path!r}, {line}{index}{width}{offset})"
+            return f"view_diff({os.fspath(path)!r}, {line}{index}{width}{offset})"
 
         async def run() -> Text:
             renderer, target = _renderer(attach, require_images), _existing(path)
@@ -101,11 +101,12 @@ def setup(api: PythonApi) -> dict[str, object]:
             where = target if target.is_dir() else target.parent
             with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
                 diff = Path(scratch) / "changes.diff"
-                if not staged and _jj_without_git(where):
+                jj_root = None if staged else _jj_root(where)
+                if jj_root is not None:
                     jj_diff = [
                         "jj",
                         "-R",
-                        str(where),
+                        str(jj_root),
                         "diff",
                         "--git",
                         "--no-pager",
@@ -139,14 +140,15 @@ def setup(api: PythonApi) -> dict[str, object]:
                     )
                 status, output, _ = await _run(command)
                 if status != 0:
+                    tool = "jj" if jj_root is not None else "git"
                     raise RuntimeError(
-                        f"git diff failed: {output.strip()[-400:] or f'exit {status}'}"
+                        f"{tool} diff failed: {output.strip()[-400:] or f'exit {status}'}"
                     )
                 if diff.stat().st_size == 0:
                     return Text(
-                        f"no {'staged' if staged else 'uncommitted'} changes under {path}"
+                        f"no {'staged' if staged else 'uncommitted'} changes under {os.fspath(path)}"
                     )
-                label = f"diff of {path}" + (" (staged)" if staged else "")
+                label = f"diff of {os.fspath(path)}" + (" (staged)" if staged else "")
                 return await _render(
                     renderer,
                     attach,
@@ -165,13 +167,14 @@ def setup(api: PythonApi) -> dict[str, object]:
     return {"view_code": view_code, "view_diff": view_diff}
 
 
-def _jj_without_git(start: Path) -> bool:
-    for directory in (start, *start.parents):
+def _jj_root(start: Path) -> Path | None:
+    resolved = start.resolve()
+    for directory in (resolved, *resolved.parents):
         if (directory / ".git").exists():
-            return False
+            return None
         if (directory / ".jj").is_dir():
-            return True
-    return False
+            return directory
+    return None
 
 
 def _check_range(
@@ -205,7 +208,7 @@ def _renderer(
     return renderer
 
 
-def _existing(path: str) -> Path:
+def _existing(path: str | os.PathLike[str]) -> Path:
     target = Path(path).expanduser()
     if not target.exists():
         raise FileNotFoundError(_missing(target, path))
