@@ -5,6 +5,11 @@
   import { busy } from './live.svelte';
   import { layout } from './layout.svelte';
   import LiveFace from './LiveFace.svelte';
+  import FilterChips from './FilterChips.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+  import { FilterInput } from './filter-input.svelte';
+  import FilterSuggest from './FilterSuggest.svelte';
+  import { SessionSearch } from './session-search.svelte';
   import { sessions } from './sessions.svelte';
 
   // The phone's way to pick a session: the few you come back to as tiles
@@ -14,6 +19,7 @@
   let { onnew, onselect }: { onnew?: () => void; onselect?: () => void } =
     $props();
   let query = $state('');
+  let input = $state<HTMLInputElement>();
 
   function select(session: Session) {
     boards.openSession(session);
@@ -22,12 +28,22 @@
 
   const TILES = 6;
   const OFTEN = 3;
+  const filter = new FilterInput({
+    query: () => query,
+    setQuery: (value) => (query = value),
+    input: () => input,
+    defaults: () => sessions.defaults,
+  });
+  const result = new SessionSearch(() => filter.activeTyped);
   const shown = $derived(
-    sessions.list.filter((session) => !session.preferences.archived),
+    result.items.filter(
+      (session) => filter.effective.archived || !session.preferences.archived,
+    ),
   );
+
   const found = $derived(
-    query
-      ? rank(shown, query, (session) => [
+    query || filter.hasTyped
+      ? rank(shown, filter.parsed.text, (session) => [
           session.name,
           place(session.workspace),
         ])
@@ -49,9 +65,11 @@
 
 <div class="sessions">
   <div class="scroll">
-    {#if query}
+    {#if query || filter.hasTyped}
       {#each found as session (session.id)}{@render row(session)}{/each}
-      {#if !found.length}<p class="none">nothing matches (・_・ )</p>{/if}
+      {#if !found.length && !result.loading}<p class="none">
+          nothing matches (・_・ )
+        </p>{/if}
     {:else}
       {#if tiles.length}
         <div class="tiles">
@@ -80,8 +98,26 @@
     {/if}
   </div>
 
+  {#if filter.suggestions || filter.chips.length}
+    <div class="filter-bar">
+      {#if filter.suggestions}
+        <FilterSuggest
+          items={filter.suggestions.items}
+          active={filter.activeIndex}
+          up
+          onhover={(index) => filter.setActive(index)}
+          onpick={(token) => void filter.pick(token)}
+        />
+      {/if}
+      <FilterChips
+        chips={filter.chips}
+        ontoggle={(chip) => void filter.flip(chip)}
+      />
+    </div>
+  {/if}
+
   <div class="bottom">
-    <label class="search">
+    <div class="search">
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
         ><circle
           cx="7"
@@ -98,16 +134,26 @@
         /></svg
       >
       <input
+        bind:this={input}
         bind:value={query}
         placeholder="search"
         aria-label="search sessions"
         spellcheck="false"
         autocomplete="off"
         enterkeyhint="go"
-        onkeydown={(event) =>
-          event.key === 'Enter' && found[0] && select(found[0])}
+        oninput={filter.syncCursor}
+        onclick={filter.syncCursor}
+        onkeyup={filter.syncCursor}
+        onkeydown={(event) => {
+          if (
+            filter.handleKey(event, { arrows: true, enter: true, escape: true })
+          )
+            return;
+          if (event.key === 'Enter' && found[0]) select(found[0]);
+        }}
       />
-    </label>
+      <FilterMenu {filter} up />
+    </div>
     {#if onnew}
       <button class="new" aria-label="new session" onclick={onnew}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
@@ -260,6 +306,13 @@
     color: var(--muted);
     font-size: calc(var(--type-lg) * var(--ui-scale));
     text-align: center;
+  }
+  .filter-bar {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 12px 2px;
   }
   /* The search sits on its own step of tone, so it never reads as one more row. */
   .bottom {

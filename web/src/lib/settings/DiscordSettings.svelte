@@ -94,7 +94,7 @@
     try {
       const [list, roots] = await Promise.all([
         listDiscordBots(),
-        listSessions(),
+        listSessions().then((page) => page.items),
       ]);
       bots = list;
       sessions = roots;

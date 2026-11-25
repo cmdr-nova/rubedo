@@ -16,7 +16,12 @@
 
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import FilterChips from './FilterChips.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+  import { FilterInput } from './filter-input.svelte';
+  import FilterSuggest from './FilterSuggest.svelte';
   import { keepFocus } from './popover';
+  import type { SessionFilter } from './session-filter';
   import SearchCard from './SearchCard.svelte';
 
   // Opens and closes without animation: it is used many times a day and
@@ -26,23 +31,47 @@
     search,
     onclose,
     start = '',
+    filterDefaults,
+    searching = false,
+    onquery,
   }: {
     placeholder: string;
     search: (query: string) => Item[];
     onclose: () => void;
     start?: string;
+    /** When given, the palette shows session filter chips and token completions. */
+    filterDefaults?: SessionFilter;
+    searching?: boolean;
+    /** Hears each query and active filter as they change. */
+    onquery?: (query: string, filter: SessionFilter) => void;
   } = $props();
 
   let query = $state(untrack(() => start));
   let active = $state(0);
   let list = $state<HTMLElement>();
+  let input = $state<HTMLInputElement>();
   const items = $derived(search(query));
+
+  const filter = new FilterInput({
+    query: () => query,
+    setQuery: (value) => (query = value),
+    input: () => input,
+    defaults: () => filterDefaults,
+    offset: () => {
+      if (!filterDefaults) return null;
+      const trimmed = query.trimStart();
+      if (trimmed.startsWith('>')) return null;
+      return query.length - trimmed.length + (trimmed.startsWith('@') ? 1 : 0);
+    },
+  });
   onDestroy(keepFocus());
 
   $effect(() => {
     query;
     active = 0;
   });
+
+  $effect(() => onquery?.(query, filter.activeTyped));
 
   $effect(() => {
     list
@@ -57,6 +86,8 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    if (filter.handleKey(event, { arrows: true, enter: true, escape: true }))
+      return;
     const step =
       { ArrowDown: 1, ArrowUp: -1 }[event.key] ??
       (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
@@ -66,7 +97,15 @@
     } else if (event.key === 'Enter') {
       event.preventDefault();
       choose(items[active]);
-    } else if (event.key === 'Escape') {
+    }
+  }
+
+  function dismiss(event: KeyboardEvent) {
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      !(event.target instanceof Element && event.target.closest('.menu-pane'))
+    ) {
       event.preventDefault();
       onclose();
     }
@@ -83,17 +122,44 @@
     role="dialog"
     aria-label="Command palette"
     aria-modal="true"
+    tabindex="-1"
+    onkeydown={dismiss}
   >
     <SearchCard
       bind:query
       bind:list
+      bind:input
       {placeholder}
       ariaControls="palette-list"
       ariaActivedescendant={items[active] ? `palette-${active}` : undefined}
       autofocus
       large
+      oncursor={filter.syncCursor}
       onkeydown={keydown}
     >
+      {#snippet headEnd()}
+        {#if filter.slice !== null}
+          <FilterMenu {filter} />
+        {/if}
+      {/snippet}
+      {#snippet belowHead()}
+        {#if filter.chips.length || filter.suggestions}
+          <div class="palette-filters">
+            <FilterChips
+              chips={filter.chips}
+              ontoggle={(chip) => void filter.flip(chip)}
+            />
+            {#if filter.suggestions}
+              <FilterSuggest
+                items={filter.suggestions.items}
+                active={filter.activeIndex}
+                onhover={(index) => filter.setActive(index)}
+                onpick={(token) => void filter.pick(token)}
+              />
+            {/if}
+          </div>
+        {/if}
+      {/snippet}
       {#each items as item, index (item.key)}
         <button
           type="button"
@@ -113,7 +179,7 @@
           {#if item.hint}<kbd>{item.hint}</kbd>{/if}
         </button>
       {:else}
-        <p class="none">nothing matches</p>
+        <p class="none">{searching ? 'searching…' : 'nothing matches'}</p>
       {/each}
     </SearchCard>
   </div>
@@ -169,6 +235,13 @@
     font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .palette-filters {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px 9px 2px;
   }
   .none {
     margin: 10px;

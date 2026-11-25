@@ -119,7 +119,7 @@ test('inactive-board children and older roots stay observed without mounted chat
     export class ApiError extends Error {
       constructor(status) { super(String(status)); this.status = status; }
     }
-    export const listSessions = async () => globalThis.__sessionAttention.roots();
+    export const listSessions = async () => ({ items: globalThis.__sessionAttention.roots(), next: null });
     export const getSession = (id) => globalThis.__sessionAttention.read(id);
     export const configureSession = async () => {};
   `),
@@ -140,6 +140,11 @@ test('inactive-board children and older roots stay observed without mounted chat
     './tiles/tree',
     moduleURL('export const paneTrail = () => null;'),
   );
+  imports.set(
+    './prefs.svelte',
+    moduleURL("export const prefs = { sessionFilter: '' };"),
+  );
+  await load('session-filter.ts');
   await load('moods.ts');
   await load('live.svelte.ts');
   await load('attention.ts');

@@ -123,6 +123,8 @@ interface Saved {
   focusOnHover: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
+  /** The session filter tokens every list and search starts from, such as `-is:worktree`. */
+  sessionFilter: string;
   /** Whether zen mode's desk sits left of its chat rather than right. */
   deskLeft: boolean;
   /** Whether windows have 24px title bars, a chat's chips moved under its composer. */
@@ -248,6 +250,8 @@ export function readPalette(value: unknown, mode: Mode): Palette {
   };
 }
 
+const DEFAULT_SESSION_FILTER = '-is:worktree';
+
 function load(): Saved {
   const fallback: Saved = {
     theme: 'system',
@@ -256,6 +260,7 @@ function load(): Saved {
     tiledBoards: false,
     focusOnHover: false,
     sidebarRight: false,
+    sessionFilter: DEFAULT_SESSION_FILTER,
     deskLeft: false,
     compactBars: false,
     compactComposer: false,
@@ -286,6 +291,10 @@ function load(): Saved {
         tiledBoards: saved.tiledBoards === true,
         focusOnHover: saved.focusOnHover === true,
         sidebarRight: saved.sidebarRight === true,
+        sessionFilter:
+          typeof saved.sessionFilter === 'string'
+            ? saved.sessionFilter
+            : DEFAULT_SESSION_FILTER,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
         compactComposer: saved.compactComposer === true,
@@ -340,6 +349,7 @@ class Prefs {
   tiledBoards = $state(this.#saved.tiledBoards);
   focusOnHover = $state(this.#saved.focusOnHover);
   sidebarRight = $state(this.#saved.sidebarRight);
+  sessionFilter = $state(this.#saved.sessionFilter);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
   compactComposer = $state(this.#saved.compactComposer);
@@ -395,6 +405,7 @@ class Prefs {
           tiledBoards: this.tiledBoards,
           focusOnHover: this.focusOnHover,
           sidebarRight: this.sidebarRight,
+          sessionFilter: this.sessionFilter,
           deskLeft: this.deskLeft,
           compactBars: this.compactBars,
           compactComposer: this.compactComposer,

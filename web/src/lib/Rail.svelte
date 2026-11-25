@@ -8,6 +8,11 @@
   import { busy } from './live.svelte';
   import LiveFace from './LiveFace.svelte';
   import { tick } from 'svelte';
+  import FilterChips from './FilterChips.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+  import { FilterInput } from './filter-input.svelte';
+  import FilterSuggest from './FilterSuggest.svelte';
+  import { SessionSearch } from './session-search.svelte';
   import { sessions } from './sessions.svelte';
 
   let {
@@ -16,12 +21,30 @@
   }: { search?: HTMLInputElement; onnew?: () => void } = $props();
   let query = $state('');
 
+  const filter = new FilterInput({
+    query: () => query,
+    setQuery: (value) => (query = value),
+    input: () => search,
+    defaults: () => sessions.defaults,
+  });
+  const result = new SessionSearch(() => filter.activeTyped);
   const found = $derived(
-    sessions.list.filter(
+    result.items.filter(
       (session) =>
-        !query || matches(query, session.name, place(session.workspace)),
+        !filter.parsed.text ||
+        matches(filter.parsed.text, session.name, place(session.workspace)),
     ),
   );
+
+  function handleSearchKey(event: KeyboardEvent) {
+    if (filter.handleKey(event, { arrows: true, enter: true, escape: true }))
+      return;
+    if (event.key === 'Escape') {
+      if (query) query = '';
+      else filter.clear();
+      search?.blur();
+    }
+  }
   const visible = $derived(
     found.filter((session) => !session.preferences.archived),
   );
@@ -74,8 +97,10 @@
   let dragging = $state<string | null>(null);
   let over = $state<{ id: string; after: boolean } | null>(null);
 
+  const reorderable = $derived(new Set(sessions.pins.map((pin) => pin.id)));
+
   function pointed(event: DragEvent, session: Session) {
-    if (!dragging || dragging === session.id || !session.preferences.pinned)
+    if (!dragging || dragging === session.id || !reorderable.has(session.id))
       return;
     event.preventDefault();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -96,7 +121,7 @@
   async function nudge(event: KeyboardEvent, session: Session) {
     if (
       !event.altKey ||
-      !session.preferences.pinned ||
+      !reorderable.has(session.id) ||
       (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')
     )
       return;
@@ -114,9 +139,21 @@
     }
   }
 
+  // The end of the list asks the daemon for more when it scrolls into view.
+  function reaching(node: HTMLElement) {
+    const watcher = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void result.load();
+    });
+    watcher.observe(node);
+    return { destroy: () => watcher.disconnect() };
+  }
+
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (visible[0]) boards.openSession(visible[0]);
+    const first =
+      visible[0] ??
+      (query || filter.effective.archived ? archived[0] : undefined);
+    if (first) boards.openSession(first);
   }
 
   // An open session's window is shown and selected, and pulses once, so it
@@ -137,53 +174,74 @@
 </script>
 
 <aside>
-  <div class="top">
-    <form class="search" onsubmit={submit}>
-      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-        ><circle
-          cx="7"
-          cy="7"
-          r="4.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><path
-          d="M10.5 10.5L14 14"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-        /></svg
-      >
-      <input
-        bind:this={search}
-        bind:value={query}
-        placeholder="filter sessions"
-        aria-label="Filter sessions"
-        spellcheck="false"
-        onkeydown={(event) =>
-          event.key === 'Escape' && ((query = ''), search?.blur())}
-      />
-      <kbd>/</kbd>
-    </form>
-    {#if onnew}
-      <button
-        class="new"
-        aria-label="new session"
-        title="new session (S)"
-        onclick={onnew}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-          ><path
-            d="M8 3.5v9M3.5 8h9"
+  <div class="search-wrap">
+    <div class="top">
+      <form class="search" onsubmit={submit}>
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+          ><circle
+            cx="7"
+            cy="7"
+            r="4.5"
+            fill="none"
             stroke="currentColor"
-            stroke-width="1.5"
+            stroke-width="1.4"
+          /><path
+            d="M10.5 10.5L14 14"
+            stroke="currentColor"
+            stroke-width="1.4"
             stroke-linecap="round"
           /></svg
         >
-        <kbd>S</kbd>
-      </button>
+        <input
+          bind:this={search}
+          bind:value={query}
+          placeholder="filter sessions"
+          aria-label="Filter sessions"
+          spellcheck="false"
+          oninput={filter.syncCursor}
+          onclick={filter.syncCursor}
+          onkeyup={filter.syncCursor}
+          onkeydown={handleSearchKey}
+        />
+        <kbd>/</kbd>
+        <FilterMenu {filter} />
+      </form>
+      {#if onnew}
+        <button
+          class="new"
+          aria-label="new session"
+          title="new session (S)"
+          onclick={onnew}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+            ><path
+              d="M8 3.5v9M3.5 8h9"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            /></svg
+          >
+          <kbd>S</kbd>
+        </button>
+      {/if}
+    </div>
+    {#if filter.suggestions}
+      <FilterSuggest
+        items={filter.suggestions.items}
+        active={filter.activeIndex}
+        onhover={(index) => filter.setActive(index)}
+        onpick={(token) => void filter.pick(token)}
+      />
     {/if}
   </div>
+  {#if filter.chips.length}
+    <div class="chips-wrap">
+      <FilterChips
+        chips={filter.chips}
+        ontoggle={(chip) => void filter.flip(chip)}
+      />
+    </div>
+  {/if}
 
   <nav>
     {#each sections as section (section.label)}
@@ -197,13 +255,16 @@
     {#if archived.length}
       <button
         class="fold"
-        aria-expanded={showArchived || !!query}
+        aria-expanded={showArchived || !!query || !!filter.effective.archived}
         onclick={() => (showArchived = !showArchived)}
       >
-        <span class="chev" class:down={showArchived || !!query}>›</span
+        <span
+          class="chev"
+          class:down={showArchived || !!query || !!filter.effective.archived}
+          >›</span
         >archived<span class="count">{archived.length}</span>
       </button>
-      {#if showArchived || query}
+      {#if showArchived || query || filter.effective.archived}
         <div class="rows">
           {#each archived as session (session.id)}{@render row(session)}{/each}
         </div>
@@ -212,12 +273,17 @@
     {#if sessions.problem}<p class="none" role="alert">
         {sessions.problem}
       </p>{/if}
-    {#if sessions.loaded && visible.length === 0}
+    {#if sessions.loaded && !result.loading && visible.length === 0 && (!(query || filter.effective.archived) || archived.length === 0)}
       <p class="none">
-        {query ? 'nothing matches (・_・ )' : 'no sessions yet (・ω・)ﾉ'}
+        {query || filter.hasTyped
+          ? 'nothing matches (・_・ )'
+          : 'no sessions yet (・ω・)ﾉ'}
       </p>
     {:else if !sessions.loaded && sessions.link === 'connecting'}
       {#each { length: 6 } as _}<div class="ghost"></div>{/each}
+    {/if}
+    {#if result.more}
+      {#key result.items.length}<div class="more" use:reaching></div>{/key}
     {/if}
   </nav>
 </aside>
@@ -231,9 +297,11 @@
     class:dragging={dragging === session.id}
     class:before={over?.id === session.id && !over.after}
     class:after={over?.id === session.id && over.after}
-    draggable={session.preferences.pinned}
+    draggable={reorderable.has(session.id)}
     role="presentation"
-    ondragstart={() => (dragging = session.id)}
+    ondragstart={() => {
+      if (reorderable.has(session.id)) dragging = session.id;
+    }}
     ondragover={(event) => pointed(event, session)}
     ondrop={dropped}
     ondragend={() => (dragging = over = null)}
@@ -246,7 +314,7 @@
         ? `moved to ${session.moved.workspace}`
         : session.move_pending
           ? `${homePath(session.workspace)}\nmoving to ${session.move_pending.host} · checklist pending`
-          : homePath(session.workspace)}{session.preferences.pinned
+          : homePath(session.workspace)}{reorderable.has(session.id)
         ? '\nmove: drag, or Alt + ↑ ↓'
         : ''}"
     >
@@ -304,6 +372,7 @@
 
 <style>
   aside {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -311,6 +380,9 @@
     background: var(--rail);
   }
   /* The filter, and beside it a new session. */
+  .search-wrap {
+    position: relative;
+  }
   .top {
     display: flex;
     gap: 6px;
@@ -367,6 +439,12 @@
   }
   .new kbd {
     background: color-mix(in oklab, var(--text) 12%, transparent);
+  }
+  .chips-wrap {
+    margin: -2px 10px 8px;
+  }
+  .more {
+    height: 1px;
   }
   nav {
     flex: 1;

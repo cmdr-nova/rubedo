@@ -66,7 +66,10 @@
 
   async function load() {
     try {
-      const [list, roots] = await Promise.all([listHooks(), listSessions()]);
+      const [list, roots] = await Promise.all([
+        listHooks(),
+        listSessions().then((page) => page.items),
+      ]);
       hooks = list;
       sessions = roots;
       off = false;

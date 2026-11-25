@@ -8,6 +8,7 @@
   let {
     query = $bindable(''),
     list = $bindable(),
+    input = $bindable(),
     placeholder = '',
     ariaLabel,
     ariaControls,
@@ -15,12 +16,16 @@
     autofocus = false,
     large = false,
     onkeydown,
+    oncursor,
     head,
+    headEnd,
+    belowHead,
     children,
     foot,
   }: {
     query?: string;
     list?: HTMLElement;
+    input?: HTMLInputElement;
     placeholder?: string;
     ariaLabel?: string;
     ariaControls?: string;
@@ -29,13 +34,14 @@
     /** Slightly taller header & 14px radius for the standalone command palette. */
     large?: boolean;
     onkeydown?: (event: KeyboardEvent) => void;
+    oncursor?: () => void;
     /** Custom header content (e.g. NewSession's directory breadcrumb bar) instead of the search input. */
     head?: Snippet;
+    headEnd?: Snippet;
+    belowHead?: Snippet;
     children: Snippet;
     foot?: Snippet;
   } = $props();
-
-  let input = $state<HTMLInputElement>();
 
   onMount(() => {
     if (autofocus) {
@@ -51,45 +57,53 @@
       {@render head()}
     </div>
   {:else}
-    <label class="head">
-      <!-- svelte-ignore a11y_autofocus -->
-      <input
-        bind:this={input}
-        bind:value={query}
-        {autofocus}
-        {onkeydown}
-        type="text"
-        {placeholder}
-        spellcheck="false"
-        autocomplete="off"
-        aria-label={ariaLabel || placeholder}
-        aria-controls={ariaControls}
-        aria-activedescendant={ariaActivedescendant}
-      />
-      <svg
-        class="prompt"
-        viewBox="0 0 16 16"
-        width="13.5"
-        height="13.5"
-        aria-hidden="true"
-      >
-        <circle
-          cx="7"
-          cy="7"
-          r="4.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
+    <div class="head">
+      <label class="search-field" class:leadingIcon={headEnd}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          bind:this={input}
+          bind:value={query}
+          {autofocus}
+          {onkeydown}
+          oninput={oncursor}
+          onclick={oncursor}
+          onkeyup={oncursor}
+          type="text"
+          {placeholder}
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={ariaLabel || placeholder}
+          aria-controls={ariaControls}
+          aria-activedescendant={ariaActivedescendant}
         />
-        <path
-          d="M10.5 10.5L14 14"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-      </svg>
-    </label>
+        <svg
+          class="prompt"
+          viewBox="0 0 16 16"
+          width="13.5"
+          height="13.5"
+          aria-hidden="true"
+        >
+          <circle
+            cx="7"
+            cy="7"
+            r="4.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          />
+          <path
+            d="M10.5 10.5L14 14"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+        </svg>
+      </label>
+      {@render headEnd?.()}
+    </div>
   {/if}
+
+  {@render belowHead?.()}
 
   <div
     class="list nowheel holds-wheel"
@@ -123,6 +137,7 @@
     height: auto;
     max-height: 420px;
     padding-top: 7px;
+    overflow: visible;
     border-radius: 14px;
     box-shadow: var(--shadow-lg);
   }
@@ -140,6 +155,7 @@
     transition: box-shadow 120ms ease;
   }
   .large .head {
+    z-index: 7;
     margin: 0 7px 3px;
     padding: 9px 13px;
     border-radius: 9px;
@@ -147,6 +163,16 @@
   .head:focus-within {
     box-shadow: inset 0 0 0 1.5px
       color-mix(in oklab, var(--surface) 45%, var(--accent) 55%);
+  }
+  .search-field {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: inherit;
+    min-width: 0;
+  }
+  .leadingIcon .prompt {
+    order: -1;
   }
   .prompt {
     flex: none;

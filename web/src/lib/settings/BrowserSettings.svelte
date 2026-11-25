@@ -700,6 +700,25 @@
           bind:checked={prefs.sidebarRight}
         />
       </label>
+      <div class="toggle choice">
+        <span>
+          <label class="label" for="session-filter"
+            >default session filter</label
+          >
+          <span class="note"
+            >what every session list and search starts from, in this browser. a
+            query that names the same field replaces it. try -is:worktree or
+            -is:archived, or leave it empty.</span
+          >
+        </span>
+        <input
+          id="session-filter"
+          class="text-field"
+          bind:value={prefs.sessionFilter}
+          placeholder="-is:worktree"
+          spellcheck="false"
+        />
+      </div>
       <label class="toggle">
         <span>
           <span class="label">zen desk on the left</span>

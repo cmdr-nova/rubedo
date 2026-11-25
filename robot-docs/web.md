@@ -65,6 +65,32 @@ outside the session list when a chat opens. If the client learns about the
 session while that lookup is pending, the open uses the record the client
 already holds.
 
+## Session filters
+
+A session query in the sidebar, the app palette, or the phone picker may carry
+filter tokens: `is:worktree`, `is:pinned`, `is:archived`, each negated with a
+leading `-`, and `wt` for `worktree`.
+[`parseQuery`](../web/src/lib/session-filter.ts) takes them out and leaves the
+text, which the client matches itself.
+[`FilterMenu`](../web/src/lib/FilterMenu.svelte) opens a dropdown from the
+funnel at the end of each search field. It opens upward from the phone picker.
+[`FilterChips`](../web/src/lib/FilterChips.svelte) shows active tokens
+separately from the search text. Click a chip to flip a default or clear an
+override. [`FilterSuggest`](../web/src/lib/FilterSuggest.svelte) offers token
+completions. The tokens become the daemon's `worktree`, `pinned`, and `archived`
+list parameters. See [HTTP sessions](../docs/http-sessions.md).
+
+The `sessionFilter` browser preference holds default tokens, `-is:worktree`
+unless changed. [The session store](../web/src/lib/sessions.svelte.ts) lists
+under them, and while the default only leaves worktrees out, adds the pinned
+sessions it would drop so a pin never disappears. A typed token replaces the
+default for its field. When that makes the filter differ from the default,
+[`SessionSearch`](../web/src/lib/session-search.svelte.ts) asks the daemon for
+it, fifty at a time, and the sidebar asks for the next page as its end scrolls
+into view. Otherwise the shared list serves the query. Do not filter a list in
+the client by a field the summary does not carry, since the list holds only the
+newest sessions.
+
 ## Streams and artifacts
 
 [`stream.ts`](../web/src/lib/stream.ts) validates batches for session and

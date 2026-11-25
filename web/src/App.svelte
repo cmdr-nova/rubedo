@@ -25,6 +25,12 @@
   import { layout } from './lib/layout.svelte';
   import Phone from './lib/Phone.svelte';
   import Rail from './lib/Rail.svelte';
+  import {
+    overriding,
+    parseQuery,
+    type SessionFilter,
+  } from './lib/session-filter';
+  import { SessionSearch } from './lib/session-search.svelte';
   import { sessions } from './lib/sessions.svelte';
   import { mcp } from './lib/settings/mcp.svelte';
   import { settingsNav } from './lib/settingsNav.svelte';
@@ -45,6 +51,15 @@
   const RAIL_KEY = 'albedo.rail';
   let railOpen = $state(localStorage.getItem(RAIL_KEY) !== 'closed');
   let paletteOpen = $state(false);
+  let paletteQuery = $state('');
+  let paletteFilter = $state<SessionFilter>({});
+  const paletteSessions = new SessionSearch(() => {
+    if (!paletteOpen) return {};
+    const query = paletteQuery.trimStart();
+    return query[0] === '>'
+      ? {}
+      : overriding(paletteFilter, parseQuery(query.replace(/^@/, '')).filter);
+  });
   /** What the palette opens with typed: `>` from ⌘⇧P, for commands only. */
   let paletteStart = $state('');
   let settingsOpen = $state(false);
@@ -536,9 +551,16 @@
   }
 
   function sessionItems(query: string): Item[] {
+    const { text, filter } = parseQuery(query);
+    const effective = overriding(
+      sessions.defaults,
+      overriding(paletteFilter, filter),
+    );
     return rank(
-      sessions.list.filter((session) => !session.preferences.archived),
-      query,
+      paletteSessions.items.filter(
+        (session) => effective.archived || !session.preferences.archived,
+      ),
+      text,
       (session) => [
         session.name,
         place(session.workspace),
@@ -599,7 +621,8 @@
 
   /** The palette's search: everything, or after `>` only commands, after `@` only sessions, as in VS Code's quick open. */
   function searchPalette(query: string): Item[] {
-    const [mark, rest] = [query[0], query.slice(1).trimStart()];
+    const trimmed = query.trimStart();
+    const [mark, rest] = [trimmed[0], trimmed.slice(1).trimStart()];
     if (mark === '>') return commandItems(rest);
     if (mark === '@') return sessionItems(rest);
     const found = sessionItems(query);
@@ -1231,7 +1254,19 @@
     placeholder="open a session or run a command… (> commands, @ sessions)"
     search={searchPalette}
     start={paletteStart}
-    onclose={() => ((paletteOpen = false), (paletteStart = ''))}
+    filterDefaults={sessions.defaults}
+    searching={paletteSessions.loading &&
+      !paletteQuery.trimStart().startsWith('>')}
+    onquery={(query, filter) => (
+      (paletteQuery = query),
+      (paletteFilter = filter)
+    )}
+    onclose={() => (
+      (paletteOpen = false),
+      (paletteStart = ''),
+      (paletteQuery = ''),
+      (paletteFilter = {})
+    )}
   />
 {/if}
 

@@ -2,6 +2,7 @@
 // daemon with its token by `albedo web` (or by Vite in development).
 
 import type { components } from './api.gen';
+import type { SessionFilter } from './session-filter';
 type SettingsRevisionObserver = (group: string, etag: string) => void;
 const settingsRevisionObservers = new Set<SettingsRevisionObserver>();
 
@@ -106,14 +107,28 @@ function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 // Older sessions may lack either time; activity falls back to creation.
-export function listSessions(signal?: AbortSignal): Promise<Session[]> {
-  return get<Page<Session>>('/sessions?scope=roots&limit=200', signal).then(
-    (page) =>
-      page.items.map((session) => ({
-        ...session,
-        activity_at: session.activity_at ?? session.created_at,
-      })),
-  );
+export function listSessions(
+  signal?: AbortSignal,
+  options: {
+    filter?: SessionFilter;
+    limit?: number;
+    next?: string | null;
+  } = {},
+): Promise<Page<Session>> {
+  const query = new URLSearchParams({
+    scope: 'roots',
+    limit: String(options.limit ?? 200),
+  });
+  for (const [name, value] of Object.entries(options.filter ?? {}))
+    if (value !== undefined) query.set(name, String(value));
+  if (options.next) query.set('next', options.next);
+  return get<Page<Session>>(`/sessions?${query}`, signal).then((page) => ({
+    next: page.next,
+    items: page.items.map((session) => ({
+      ...session,
+      activity_at: session.activity_at ?? session.created_at,
+    })),
+  }));
 }
 
 export type ContentPart = HistoryEntry['content'][number];
@@ -441,7 +456,7 @@ async function globalExtensionChoices(
   const settings = await fetch('/api/settings/extensions', { signal });
   if (!settings.ok) throw await failure(settings);
   const inventory = await listGlobalExtensions(signal);
-  const [session] = await listSessions(signal);
+  const [session] = (await listSessions(signal)).items;
   const described = new Map<string, CatalogCandidate['extension']>();
   if (session)
     for (const candidate of await sessionCatalog(session.id, signal).catch(

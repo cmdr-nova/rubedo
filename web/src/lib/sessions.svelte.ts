@@ -14,6 +14,8 @@ import { followSessions, type CollectionEvent } from './stream';
 import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
 import { chatName } from './settings/chat-name.svelte';
+import { prefs } from './prefs.svelte';
+import { filterKey, parseQuery } from './session-filter';
 import { boards } from './boards.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -30,6 +32,8 @@ class Sessions {
   link = $state<Link>('connecting');
   loaded = $state(false);
   streaming = $state(false);
+  /** Incremented when collection membership or preferences refresh (not live activity ticks). */
+  revision = $state(0);
   /** Why the last pin or archive was refused, until the next one. */
   problem = $state('');
   // Agents a window shows: they are not in the list, which holds only the
@@ -40,6 +44,8 @@ class Sessions {
     string,
     { usage: Usage | null; entries: HistoryEntry[] }
   >();
+  /** The filter every list starts from: the tokens of the `sessionFilter` preference. */
+  defaults = $derived(parseQuery(prefs.sessionFilter).filter);
   byId = $derived(
     new Map([
       ...this.agents,
@@ -73,6 +79,13 @@ class Sessions {
     );
     notifications.start();
     $effect.root(() => {
+      let applied: string | undefined;
+      $effect(() => {
+        const filter = filterKey(this.defaults);
+        if (applied !== undefined && applied !== filter)
+          untrack(() => this.#later(250));
+        applied = filter;
+      });
       $effect(() => {
         if (!this.loaded) return;
         const ids = boards.tabs.flatMap((tab) => boards.sessionIds(tab.id));
@@ -106,6 +119,7 @@ class Sessions {
     this.list = this.list.map(apply);
     const agent = this.agents.get(saved.id);
     if (agent) this.agents = new Map(this.agents).set(saved.id, apply(agent));
+    this.revision++;
   }
 
   async refresh() {
@@ -113,7 +127,7 @@ class Sessions {
     this.#inflight?.abort();
     const controller = (this.#inflight = new AbortController());
     try {
-      const next = await listSessions(controller.signal);
+      const next = await this.#read(controller.signal);
       const listed = new Set(next.map((session) => session.id));
       const ids = new Set(
         boards.tabs.flatMap((tab) => boards.sessionIds(tab.id)),
@@ -138,6 +152,7 @@ class Sessions {
       notifications.prune([...next, ...this.agents.values()]);
       this.link = 'online';
       this.loaded = true;
+      this.revision++;
     } catch (error) {
       if (controller.signal.aborted) return;
       this.link =
@@ -153,6 +168,32 @@ class Sessions {
           : POLL_MS.polling;
       this.#timer = setTimeout(() => this.refresh(), delay);
     }
+  }
+
+  /** The sessions under the default filter, and the pinned ones it would leave out. */
+  async #read(signal: AbortSignal): Promise<Session[]> {
+    const filter = this.defaults;
+    // Pins stay while the default does no more than leave worktrees out.
+    const keepsPins =
+      filter.worktree === false &&
+      filter.pinned === undefined &&
+      !filter.archived;
+    const [page, pinned] = await Promise.all([
+      listSessions(signal, { filter }),
+      keepsPins
+        ? listSessions(signal, {
+            filter: {
+              pinned: true,
+              ...(filter.archived === false ? { archived: false } : {}),
+            },
+          })
+        : null,
+    ]);
+    const listed = new Set(page.items.map((session) => session.id));
+    return [
+      ...page.items,
+      ...(pinned?.items ?? []).filter((session) => !listed.has(session.id)),
+    ];
   }
 
   #resume() {
@@ -280,8 +321,14 @@ class Sessions {
     this.problem = '';
     const etag = this.byId.get(id)?.configuration_etag;
     this.list = this.list.map(show);
+    this.revision++;
     try {
-      const saved = await configureSession(id, { preferences }, etag ?? '');
+      const validator = etag ?? (await getSession(id)).configuration_etag;
+      const saved = await configureSession(
+        id,
+        { preferences },
+        validator ?? '',
+      );
       const settled = Date.now();
       for (const sid of touched) this.#savedAt.set(sid, settled);
       this.applyConfiguration(saved);
@@ -290,6 +337,7 @@ class Sessions {
         const old = previous.get(session.id);
         return old ? { ...session, preferences: old } : session;
       });
+      this.revision++;
       this.problem = error instanceof Error ? error.message : 'could not save';
     }
   }
