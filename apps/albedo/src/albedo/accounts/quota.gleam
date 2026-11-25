@@ -430,7 +430,9 @@ pub fn record(
       })
   }
   let outcome =
-    store.query(database, fn(db) { list.try_each(rows, insert(db, _)) })
+    store.query(database, fn(db) {
+      store.transaction(db, fn() { list.try_each(rows, insert(db, _)) })
+    })
   case outcome {
     Ok(_) -> Nil
     Error(message) -> io.println_error("quota sample write failed: " <> message)

@@ -54,8 +54,9 @@ and
 ## Readings
 
 `record` stores one row per reported limit, or an error row with an empty limit
-ID when a report has no limits. Every returned report then runs its source's
-`heal`. Antigravity's
+ID when a report has no limits. All rows from one poll commit together. If a
+limit cannot be stored, the writer rolls back the poll. Every returned report
+then runs its source's `heal`. Antigravity's
 [`quota_source`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
 heal updates account limit marks, including for reports with an error or no
 limits. Claude's heal marks a sign-in until the latest reset of a window at 100

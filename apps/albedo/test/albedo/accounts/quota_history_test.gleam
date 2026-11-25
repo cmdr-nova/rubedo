@@ -8,6 +8,7 @@
 
 import albedo/accounts/quota
 import albedo/runtime
+import albedo/support/store_fixture
 import albedo_property
 import albedo_sdk/store
 import albedo_sdk/usage_feed
@@ -76,6 +77,34 @@ pub fn history_and_latest_match_a_scan_of_what_was_recorded_test_() -> albedo_pr
   assert list.sort(list.map(latest, row_of), compare_rows)
     == list.sort(latest_of(rows), compare_rows)
   runtime.stop(host)
+}
+
+pub fn a_failed_limit_rolls_back_the_whole_poll_test() -> Nil {
+  let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
+  let database = runtime.ledger(host)
+  let assert Ok(_) = quota.initialise(database)
+  let assert Ok(_) =
+    store_fixture.write(
+      database,
+      "CREATE TRIGGER reject_limit BEFORE INSERT ON quota_sample
+     WHEN NEW.limit_id = 'second' BEGIN SELECT RAISE(ABORT, 'failed limit'); END",
+      [],
+    )
+  let limits =
+    list.map(["first", "second"], fn(id) {
+      usage_feed.Limit(id, id, Some(50.0), None, None, None, None, "ok")
+    })
+  quota.record(
+    database,
+    usage_feed.Target("provider", "account", json.null()),
+    None,
+    limits,
+    None,
+    1000,
+  )
+  let rows = quota.history(database, quota.Everything, 0, 10)
+  runtime.stop(host)
+  assert rows == Ok([])
 }
 
 pub fn a_history_filter_names_all_three_or_none_test() -> Nil {
