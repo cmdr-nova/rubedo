@@ -214,3 +214,26 @@ pub fn summaries(
     expecting: session_summary_row_decoder(),
   )
 }
+
+/// Generated from src/albedo/storage/session_rows/sql/workspaces.sql
+pub type WorkspacesRow {
+  WorkspacesRow(location: String, use_count: Int, activity_at: Option(Int))
+}
+
+/// Generated from src/albedo/storage/session_rows/sql/workspaces.sql
+pub fn workspaces(
+  db db: sqlight.Connection,
+  importing importing: String,
+) -> Result(List(WorkspacesRow), String) {
+  albedo_sqlite.rows(
+    "SELECT cwd AS location, CAST(COUNT(*) AS INTEGER) AS use_count, CAST(MAX(last_assistant_at) AS INTEGER) AS activity_at FROM sessions WHERE stage != @importing GROUP BY cwd ORDER BY cwd",
+    on: db,
+    with: [sqlight.text(importing)],
+    expecting: {
+      use location <- decode.field(0, decode.string)
+      use use_count <- decode.field(1, decode.int)
+      use activity_at <- decode.field(2, decode.optional(decode.int))
+      decode.success(WorkspacesRow(location:, use_count:, activity_at:))
+    },
+  )
+}

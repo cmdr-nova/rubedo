@@ -272,27 +272,9 @@ pub fn workspaces(
           Error(_) -> Ok(Nil)
           _ -> Error(sdk_http_api.invalid("include requires location"))
         })
-        use sessions <- result.try(
-          registry.list(registry) |> result.map_error(refusal.unavailable),
+        use workspaces <- result.try(
+          registry.workspaces(registry) |> result.map_error(refusal.unavailable),
         )
-        let workspaces =
-          list.fold(sessions, dict.new(), fn(workspaces, info) {
-            dict.upsert(workspaces, info.cwd, fn(prior) {
-              case prior {
-                None -> #(1, info.last_assistant_at)
-                Some(#(count, at)) -> #(
-                  count + 1,
-                  case at, info.last_assistant_at {
-                    Some(old), Some(next) -> Some(int.max(old, next))
-                    None, next -> next
-                    old, _ -> old
-                  },
-                )
-              }
-            })
-          })
-          |> dict.to_list
-          |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
         let revision = etag.strong(string.inspect(workspaces))
         use offset <- result.try(http_api.page_offset(
           config.token,

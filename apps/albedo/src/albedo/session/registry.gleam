@@ -2182,6 +2182,13 @@ pub fn list(
   conversation.list(runtime.ledger(host))
 }
 
+pub fn workspaces(
+  registry: Subject(Message),
+) -> Result(List(#(String, #(Int, Option(Int)))), String) {
+  use host <- result.try(host(registry) |> result.map_error(refusal.explain))
+  store.reading(runtime.ledger(host), session_rows.workspaces)
+}
+
 pub fn logins(registry: Subject(Message)) -> Result(List(oauth.Login), String) {
   use host <- result.try(host(registry) |> result.map_error(refusal.explain))
   Ok(runtime.logins(host))
