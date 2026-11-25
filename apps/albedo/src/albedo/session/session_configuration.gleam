@@ -1,6 +1,7 @@
 //// Durable editable session state. Callers validate runtime policy before
 //// committing a candidate on the shared store connection.
 
+import albedo/generated/sql/composition/selection_sql
 import albedo/generated/sql/session/session_configuration_sql
 import albedo_bytes/scalars
 import albedo_sqlite
@@ -295,10 +296,16 @@ pub fn commit_in(
           |> refusal.storage
         })
         use _ <- result.try({
-          session_configuration_sql.clear_extension_choices(
-            db: db,
-            session: candidate.id,
-          )
+          current.selection.extensions
+          |> dict.keys
+          |> list.filter(fn(name) {
+            !list.any(edit.choices, fn(choice) {
+              choice.kind == "extensions" && choice.candidate == name
+            })
+          })
+          |> list.try_each(fn(name) {
+            selection_sql.record(db: db, session: candidate.id, name: name)
+          })
           |> refusal.storage
         })
         use _ <- result.try(
@@ -309,7 +316,7 @@ pub fn commit_in(
             }
             case choice.kind {
               "extensions" ->
-                session_configuration_sql.insert_extension_choice(
+                selection_sql.set_extension_enabled(
                   db: db,
                   session: candidate.id,
                   name: choice.candidate,

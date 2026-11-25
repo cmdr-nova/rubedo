@@ -160,6 +160,8 @@ pub const fields = [
 pub const functions = [
   #("albedo_sdk/history", "sessions", Sessions),
   #("albedo_sdk/search", "candidates", Sessions),
+  #("albedo_sdk/selection", "grant_in", Selection),
+  #("albedo_sdk/selection", "acquire_grant_in", Selection),
   #("albedo_sdk/search", "candidates", History),
   #("albedo_sdk/family", "children", Sessions),
   #("albedo_sdk/family", "get", Sessions),
@@ -211,6 +213,8 @@ pub const functions = [
 /// host hands extensions that reach one session's letters, named by their
 /// field: `daemon/mail` checks them.
 pub const session_functions = [
+  #("albedo_sdk/selection", "grant_in", Sessions),
+  #("albedo_sdk/selection", "acquire_grant_in", Sessions),
   #("albedo_sdk/history", "get", History),
   #("albedo_sdk/history", "find", History),
   #("albedo_sdk/history", "acp_marker", History),

@@ -63,6 +63,10 @@ pub fn adapter() -> transfer.Adapter {
       ],
       [
         transfer.Excluded(
+          "session_extension_grants",
+          "explicit selections acquire fresh delivery grants on each daemon",
+        ),
+        transfer.Excluded(
           "migrations",
           "daemon-wide markers of upgrades this home applied",
         ),

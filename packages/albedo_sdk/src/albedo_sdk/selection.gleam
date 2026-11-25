@@ -4,7 +4,12 @@
 //// `extensions.json` and each session's choices; an extension never reads
 //// those itself.
 
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/storage
+import albedo_sqlite
+import gleam/option.{type Option}
+import gleam/result
+import sqlight
 
 pub type Selection {
   Selection(
@@ -21,4 +26,48 @@ pub type Selection {
     /// session.
     raise_cap: fn(String, Bool) -> Result(Nil, String),
   )
+}
+
+/// The identity of this extension's current explicit session opt-in. A
+/// disable or return to inheritance revokes it atomically with the choice.
+pub fn grant_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Option(String), String) {
+  use _ <- result.try(storage.permit(db, "albedo_sdk/selection", "grant_in"))
+  use _ <- result.try(storage.permit_session(
+    db,
+    "albedo_sdk/selection",
+    "grant_in",
+    session,
+  ))
+  extension_sql.grant(conn, session, storage.extension(db))
+  |> albedo_sqlite.optional_first
+}
+
+/// Start using the current explicit opt-in. A global default by itself
+/// never grants permission to export a conversation.
+pub fn acquire_grant_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+) -> Result(Option(String), String) {
+  use _ <- result.try(storage.permit(
+    db,
+    "albedo_sdk/selection",
+    "acquire_grant_in",
+  ))
+  use _ <- result.try(storage.permit_session(
+    db,
+    "albedo_sdk/selection",
+    "acquire_grant_in",
+    session,
+  ))
+  use _ <- result.try(extension_sql.acquire_grant(
+    conn,
+    session,
+    storage.extension(db),
+  ))
+  grant_in(db, conn, session)
 }

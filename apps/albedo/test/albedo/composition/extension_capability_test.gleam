@@ -902,6 +902,18 @@ fn function_calls(world: World) -> List(Call) {
   // A snapshot that names the session, past every row it holds.
   let forged = fn(session) { transcript.Snapshot(session, 1_000_000, 0) }
   [
+    listed(
+      "albedo_sdk/selection.grant_in",
+      [capability.Selection],
+      Some(capability.Sessions),
+      fn(h, s) { in_connection(h, sdk_selection.grant_in(h, _, s)) },
+    ),
+    listed(
+      "albedo_sdk/selection.acquire_grant_in",
+      [capability.Selection],
+      Some(capability.Sessions),
+      fn(h, s) { in_connection(h, sdk_selection.acquire_grant_in(h, _, s)) },
+    ),
     // Discovery: answers another session's ID, or whether one works there.
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
       outcome(history.sessions(h, "", False, False))

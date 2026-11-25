@@ -901,6 +901,13 @@ moving the SQL behind the handle, or by reading or changing the core table
 through a typed core or SDK operation, adding one where none answers. See
 [Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match.
 
+An extension that exports a session can bind to its own explicit selection with
+`selection.acquire_grant_in` and recheck it with `selection.grant_in`. Both
+require `Selection`; reading another session's grant also requires `Sessions`.
+The opaque token changes after a disable or return to inheritance. The SDK owns
+the grant table and revokes tokens in the same transaction as the choice. Global
+defaults confer no explicit grant.
+
 ## Extension capabilities
 
 Some context fields carry authority beyond an extension's own session data:
