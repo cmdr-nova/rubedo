@@ -6,6 +6,7 @@
 
 import albedo_process
 import albedo_sqlite
+import albedo_sqlite/generated/sql/readers_sql
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -199,11 +200,11 @@ fn open(
 fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
   actor.new_with_initialiser(60_000, fn(subject) {
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
-    case sqlight.exec("PRAGMA query_only=ON; PRAGMA cache_size=-128", db) {
+    case readers_sql.configure(db:) {
       Ok(_) -> Ok(actor.initialised(db) |> actor.returning(subject))
       Error(error) -> {
         let _ = albedo_sqlite.close(db)
-        Error(error.message)
+        Error(error)
       }
     }
   })

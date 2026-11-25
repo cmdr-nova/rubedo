@@ -1,9 +1,72 @@
-//// What a SQLite connection reports about itself that sqlight does not
-//// expose, and a close that is complete when it returns. A
-//// `sqlight.Connection` is esqlite's connection, so the binding reads it
-//// directly.
+//// Executes statements on a supplied SQLite connection and manages its
+//// native lifetime. A `sqlight.Connection` is esqlite's connection.
 
+import gleam/dynamic/decode
+import gleam/list
+import gleam/option.{type Option}
+import gleam/result
 import sqlight
+
+/// Runs one statement and decodes its rows on the caller's connection.
+pub fn rows(
+  sql: String,
+  on connection: sqlight.Connection,
+  with arguments: List(sqlight.Value),
+  expecting decoder: decode.Decoder(row),
+) -> Result(List(row), String) {
+  rows_native(sql, on: connection, with: arguments, expecting: decoder)
+  |> result.map_error(fn(error) { error.message })
+}
+
+pub fn rows_native(
+  sql: String,
+  on connection: sqlight.Connection,
+  with arguments: List(sqlight.Value),
+  expecting decoder: decode.Decoder(row),
+) -> Result(List(row), sqlight.Error) {
+  sqlight.query(sql, on: connection, with: arguments, expecting: decoder)
+}
+
+/// Runs a parameterized statement for its effect, discarding any rows.
+pub fn run(
+  sql: String,
+  on connection: sqlight.Connection,
+  with arguments: List(sqlight.Value),
+) -> Result(Nil, String) {
+  run_native(sql, on: connection, with: arguments)
+  |> result.map_error(fn(error) { error.message })
+}
+
+pub fn run_native(
+  sql: String,
+  on connection: sqlight.Connection,
+  with arguments: List(sqlight.Value),
+) -> Result(Nil, sqlight.Error) {
+  rows_native(
+    sql,
+    on: connection,
+    with: arguments,
+    expecting: decode.success(Nil),
+  )
+  |> result.replace(Nil)
+}
+
+/// Executes an ordered SQL script on the caller's connection. SQLite stops
+/// at the first error. The script runs inside any transaction already open.
+pub fn exec(
+  sql: String,
+  on connection: sqlight.Connection,
+) -> Result(Nil, String) {
+  exec_native(sql, on: connection)
+  |> result.map_error(fn(error) { error.message })
+}
+
+pub fn exec_native(
+  sql: String,
+  on connection: sqlight.Connection,
+) -> Result(Nil, sqlight.Error) {
+  sqlight.exec(sql, on: connection)
+}
 
 /// Whether `connection` is outside every transaction and savepoint, SQLite's
 /// autocommit mode.
@@ -84,3 +147,20 @@ type Statistic {
 
 @external(erlang, "erlang", "statistics")
 fn statistics(item: Statistic) -> #(Int, Int, Int)
+
+/// Takes the first row, using missing when the query found no rows.
+pub fn first(
+  rows: Result(List(row), error),
+  missing missing: error,
+) -> Result(row, error) {
+  use rows <- result.try(rows)
+  list.first(rows) |> result.replace_error(missing)
+}
+
+/// Takes the first row if present. A failed query remains an error.
+pub fn optional_first(
+  rows: Result(List(row), error),
+) -> Result(Option(row), error) {
+  use rows <- result.map(rows)
+  list.first(rows) |> option.from_result
+}

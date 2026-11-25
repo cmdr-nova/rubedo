@@ -8,6 +8,7 @@
 
 import albedo_clock
 import albedo_sqlite
+import albedo_sqlite/generated/sql/checkpoint_sql
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -167,15 +168,10 @@ pub fn start(
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
     use db <- result.try(sqlight.open(uri) |> result.map_error(string.inspect))
-    case
-      sqlight.exec(
-        "PRAGMA synchronous=FULL; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=0; PRAGMA cache_size=-128",
-        db,
-      )
-    {
+    case checkpoint_sql.configure(db:) {
       Error(error) -> {
         let _ = albedo_sqlite.close(db)
-        Error(error.message)
+        Error(error)
       }
       Ok(_) -> {
         let _ = albedo_clock.send_after(self, tick_ms, Tick)
@@ -266,14 +262,7 @@ fn tick(state: State) -> State {
 }
 
 fn data_version(db: sqlight.Connection) -> Int {
-  case
-    sqlight.query(
-      "PRAGMA data_version",
-      db,
-      [],
-      decode.field(0, decode.int, decode.success),
-    )
-  {
+  case checkpoint_sql.data_version(db:) {
     Ok([version]) -> version
     _ -> -1
   }
@@ -283,16 +272,11 @@ fn data_version(db: sqlight.Connection) -> Int {
 /// reader or writer lock, so a pinned reader leaves frames for a later tick
 /// instead of blocking commits.
 fn backfill(db: sqlight.Connection) -> Bool {
-  let counts = {
-    use log <- decode.field(1, decode.int)
-    use done <- decode.field(2, decode.int)
-    decode.success(log == done)
-  }
-  case sqlight.query("PRAGMA wal_checkpoint(PASSIVE)", db, [], counts) {
-    Ok([complete]) -> complete
+  case checkpoint_sql.backfill(db:) {
+    Ok([row]) -> row.log == row.checkpointed
     Ok(_) -> False
     Error(error) -> {
-      io.println_error("albedo_sqlite checkpoint: " <> error.message)
+      io.println_error("albedo_sqlite checkpoint: " <> error)
       False
     }
   }

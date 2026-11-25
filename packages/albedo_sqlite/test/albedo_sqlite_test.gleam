@@ -7,7 +7,9 @@
 
 import albedo_sqlite
 import albedo_sqlite/checkpoint
+import albedo_sqlite/generated/sql/schema_sql
 import albedo_sqlite/readers
+import albedo_sqlite/schema
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -15,6 +17,7 @@ import gleam/erlang/charlist
 import gleam/erlang/process
 import gleam/int
 import gleam/list
+import gleam/option.{None}
 import gleeunit
 import sqlight
 
@@ -33,6 +36,76 @@ pub fn autocommit_ends_inside_a_transaction_test() -> Nil {
   let assert Ok(Nil) = sqlight.exec("COMMIT", connection)
   let assert True = albedo_sqlite.autocommit(connection)
   let assert Ok(Nil) = albedo_sqlite.close(connection)
+  Nil
+}
+
+pub fn native_schema_reads_ignore_main_and_temp_pragma_collisions_test() -> Nil {
+  let assert Ok(db) = sqlight.open(":memory:")
+  let names = [
+    "pragma_table_info", "pragma_index_list", "pragma_index_info",
+    "pragma_foreign_key_list", "pragma_database_list",
+  ]
+  list.each(names, fn(name) {
+    let assert Ok(Nil) = sqlight.exec("CREATE TABLE " <> name <> "(fake)", db)
+    let assert Ok(Nil) =
+      sqlight.exec("CREATE TEMP TABLE " <> name <> "(fake)", db)
+  })
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "CREATE TABLE \"old \"\" name\"(Existing INTEGER PRIMARY KEY, note REFERENCES \"old \"\" name\");"
+        <> "CREATE UNIQUE INDEX \"quoted ' index\" ON \"old \"\" name\"(lower(note));"
+        <> "CREATE TABLE empty_indexes(value);",
+      db,
+    )
+  let name = "old \" name"
+  assert schema.column_names(db:, table_name: name) == Ok(["Existing", "note"])
+  assert schema.column_names(db:, table_name: "missing") == Ok([])
+  assert schema.main_database_path(db) == Ok("")
+  assert schema_sql.indexes(db:, name: "empty_indexes") == Ok([])
+  assert schema_sql.indexes(db:, name: "missing") == Ok([])
+  assert schema_sql.index_columns(db:, name: "missing") == Ok([])
+  let assert Ok([index]) = schema_sql.indexes(db:, name:)
+  assert index.name == "quoted ' index"
+  let assert Ok([column]) = schema_sql.index_columns(db:, name: index.name)
+  assert column.name == None
+  let assert Ok([key]) = schema_sql.foreign_keys(db:, name:)
+  assert key.parent == name
+  assert key.source == "note"
+  assert key.target == None
+  assert schema_sql.foreign_keys(db:, name: "missing") == Ok([])
+  assert schema.add_columns(on: db, table: name, additions: [
+      #("EXISTING", "SELECT never_execute_this_statement()"),
+      #(
+        "Backfilled",
+        "ALTER TABLE \"old \"\" name\" ADD COLUMN Backfilled INTEGER",
+      ),
+    ])
+    == Ok(["Backfilled"])
+  assert schema.column_names(db:, table_name: name)
+    == Ok(["Existing", "note", "Backfilled"])
+  let assert Ok(Nil) =
+    sqlight.exec("CREATE TEMP TABLE empty_indexes(temp_value)", db)
+  assert schema.column_names(db:, table_name: "empty_indexes")
+    == Ok(["temp_value"])
+  let assert Ok(Nil) = albedo_sqlite.close(db)
+  Nil
+}
+
+pub fn batch_add_columns_skips_generated_columns_test() -> Nil {
+  let assert Ok(db) = sqlight.open(":memory:")
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "CREATE TABLE example(base INTEGER, Derived INTEGER AS (base + 1) STORED)",
+      db,
+    )
+  assert schema.add_columns(on: db, table: "example", additions: [
+      #("derived", "ALTER TABLE example ADD COLUMN derived INTEGER"),
+      #("extra", "ALTER TABLE example ADD COLUMN extra INTEGER"),
+    ])
+    == Ok(["extra"])
+  assert schema.column_names(db:, table_name: "example")
+    == Ok(["base", "extra"])
+  let assert Ok(Nil) = albedo_sqlite.close(db)
   Nil
 }
 
