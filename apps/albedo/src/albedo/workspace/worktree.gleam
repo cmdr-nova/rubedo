@@ -482,6 +482,7 @@ pub fn remove(
       })
     }),
   )
+  bus.invalidate(["/sessions"], [], True)
   Ok(True)
 }
 
@@ -607,6 +608,10 @@ fn record(
       ))
       follow.apply(followers, db, follow.WorktreeCreated)
     })
+  })
+  |> result.map(fn(nil) {
+    bus.invalidate(["/sessions"], [], True)
+    nil
   })
 }
 

@@ -71,6 +71,8 @@ fn collection_filter(
   )
   use archived <- result.try(http_api.boolean_parameter(parameters, "archived"))
   use acp <- result.try(http_api.boolean_parameter(parameters, "acp"))
+  use worktree <- result.try(http_api.boolean_parameter(parameters, "worktree"))
+  use pinned <- result.try(http_api.boolean_parameter(parameters, "pinned"))
   use needs_reload <- result.try(http_api.boolean_parameter(
     parameters,
     "needs_reload",
@@ -90,6 +92,8 @@ fn collection_filter(
       value("search"),
       archived,
       acp,
+      worktree,
+      pinned,
       sort == "frequent",
       case needs_reload {
         Some(True) -> Some(pending)
@@ -126,6 +130,8 @@ pub fn read(
         "search",
         "archived",
         "acp",
+        "worktree",
+        "pinned",
         "needs_reload",
         "sort",
         "limit",

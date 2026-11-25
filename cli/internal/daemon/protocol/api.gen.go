@@ -5169,10 +5169,16 @@ type ListSessionsParams struct {
 	NeedsReload *bool      `form:"needs_reload,omitempty" json:"needs_reload,omitempty"`
 
 	// Acp true lists only ACP-owned sessions, false only the others. Combine with workspace for an exact canonical workspace match.
-	Acp   *bool   `form:"acp,omitempty" json:"acp,omitempty"`
-	Sort  *string `form:"sort,omitempty" json:"sort,omitempty"`
-	Limit *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next  *Next   `form:"next,omitempty" json:"next,omitempty"`
+	Acp *bool `form:"acp,omitempty" json:"acp,omitempty"`
+
+	// Worktree true lists only sessions whose workspace is a managed worktree, inside one, or its checkout; false only the others.
+	Worktree *bool `form:"worktree,omitempty" json:"worktree,omitempty"`
+
+	// Pinned true lists only pinned sessions, false only the others.
+	Pinned *bool   `form:"pinned,omitempty" json:"pinned,omitempty"`
+	Sort   *string `form:"sort,omitempty" json:"sort,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Next   *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // DeleteSessionParams defines parameters for DeleteSession.
@@ -16277,6 +16283,30 @@ func NewListSessionsRequest(server string, params *ListSessionsParams) (*http.Re
 		if params.Acp != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "acp", *params.Acp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Worktree != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "worktree", *params.Worktree, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Pinned != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "pinned", *params.Pinned, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

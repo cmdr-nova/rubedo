@@ -26,6 +26,8 @@ pub type Filter {
     search: Option(String),
     archived: Option(Bool),
     acp: Option(Bool),
+    worktree: Option(Bool),
+    pinned: Option(Bool),
     frequent: Bool,
     include_ids: Option(List(String)),
     exclude_ids: List(String),
@@ -167,19 +169,19 @@ fn filter_in(
     value_clause(
       filter.archived,
       session_collection_sql.archived_predicate,
-      fn(value) {
-        sqlight.int(case value {
-          True -> 1
-          False -> 0
-        })
-      },
+      sqlight.bool,
     ),
-    value_clause(filter.acp, session_collection_sql.acp_predicate, fn(value) {
-      sqlight.int(case value {
-        True -> 1
-        False -> 0
-      })
-    }),
+    value_clause(filter.acp, session_collection_sql.acp_predicate, sqlight.bool),
+    value_clause(
+      filter.worktree,
+      session_collection_sql.worktree_predicate,
+      sqlight.bool,
+    ),
+    value_clause(
+      filter.pinned,
+      session_collection_sql.pinned_predicate,
+      sqlight.bool,
+    ),
     include,
     exclude,
   ]

@@ -1,0 +1,137 @@
+//// The worktree filter of `session/session_collection`, against a model of the
+//// rule in docs/openapi.yaml: a session is in a worktree when its workspace is
+//// a checkout's workspace, the checkout, or a directory inside the checkout.
+//// The pinned filter combines with it.
+////
+//// The defects are a prefix match that takes a sibling checkout for a
+//// directory inside one (`/wt/ab` is not inside `/wt/a`), a false filter that
+//// is not the complement of the true one, and a pinned filter that ignores or
+//// replaces the worktree one.
+
+import albedo/session/registry
+import albedo/session/session_collection.{type Filter}
+import albedo/storage/core_store
+import albedo/support/store_fixture
+import albedo_property
+import albedo_sdk/store
+import gleam/int
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
+import qcheck.{type Generator}
+import sqlight
+
+fn directory() -> Generator(String) {
+  qcheck.generic_list(
+    qcheck.from_generators(qcheck.return("a"), [
+      qcheck.return("ab"),
+      qcheck.return("b"),
+    ]),
+    qcheck.bounded_int(1, 3),
+  )
+  |> qcheck.map(fn(parts) { "/wt/" <> string.join(parts, "/") })
+}
+
+fn inside(workspace: String, checkout: #(String, String)) -> Bool {
+  workspace == checkout.0
+  || workspace == checkout.1
+  || string.starts_with(workspace, checkout.1 <> "/")
+}
+
+fn filter(
+  worktree: option.Option(Bool),
+  pinned: option.Option(Bool),
+) -> Filter {
+  session_collection.Filter(
+    roots: False,
+    parent: None,
+    family: None,
+    workspace: None,
+    search: None,
+    archived: None,
+    acp: None,
+    worktree:,
+    pinned:,
+    frequent: False,
+    include_ids: None,
+    exclude_ids: [],
+  )
+}
+
+pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = registry.initialise_core(ledger)
+  let result = {
+    use #(checkouts, workspaces) <- albedo_property.run(
+      100,
+      qcheck.tuple2(
+        qcheck.generic_list(
+          qcheck.tuple2(directory(), directory()),
+          qcheck.bounded_int(0, 3),
+        ),
+        qcheck.generic_list(
+          qcheck.tuple2(directory(), qcheck.bool()),
+          qcheck.bounded_int(1, 8),
+        ),
+      ),
+    )
+    let assert Ok(Nil) =
+      store_fixture.write(ledger, "DELETE FROM worktrees", [])
+    let assert Ok(Nil) = store_fixture.write(ledger, "DELETE FROM sessions", [])
+    list.index_map(checkouts, fn(checkout, index) {
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,created_at) VALUES(?,?,?,?,'/repo','/origin','git',1)",
+          [
+            sqlight.text("wt" <> int.to_string(index)),
+            sqlight.text("wt"),
+            sqlight.text(checkout.1),
+            sqlight.text(checkout.0),
+          ],
+        )
+    })
+    list.index_map(workspaces, fn(workspace, index) {
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at,pinned) VALUES(?,?,'test','chat',1,1,?)",
+          [
+            sqlight.text("s" <> int.to_string(index)),
+            sqlight.text(workspace.0),
+            sqlight.bool(workspace.1),
+          ],
+        )
+    })
+    let sessions =
+      list.index_map(workspaces, fn(workspace, index) {
+        #("s" <> int.to_string(index), workspace.0, workspace.1)
+      })
+    let listed = fn(worktree, pinned) {
+      let assert Ok(ids) =
+        session_collection.ids(ledger, filter(worktree, pinned))
+      list.sort(ids, string.compare)
+    }
+    let expected = fn(worktree, pinned) {
+      sessions
+      |> list.filter(fn(session) {
+        let in_worktree = list.any(checkouts, inside(session.1, _))
+        option.map(worktree, fn(wanted) { in_worktree == wanted })
+        |> option.unwrap(True)
+        && option.map(pinned, fn(wanted) { session.2 == wanted })
+        |> option.unwrap(True)
+      })
+      |> list.map(fn(session) { session.0 })
+      |> list.sort(string.compare)
+    }
+    let choices = [None, Some(True), Some(False)]
+    list.each(choices, fn(worktree) {
+      list.each(choices, fn(pinned) {
+        assert listed(worktree, pinned) == expected(worktree, pinned)
+      })
+    })
+  }
+  store.close(ledger)
+  result
+}

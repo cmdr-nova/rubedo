@@ -93,6 +93,9 @@ pub const include_predicate = "AND s.id IN (SELECT value FROM json_each(?))"
 /// Generated from src/albedo/session/session_collection/sql/parent_predicate.sql
 pub const parent_predicate = "AND f.parent=?"
 
+/// Generated from src/albedo/session/session_collection/sql/pinned_predicate.sql
+pub const pinned_predicate = "AND s.pinned=?"
+
 /// Generated from src/albedo/session/session_collection/sql/recent_cursor.sql
 pub const recent_cursor =
   "AND (COALESCE(s.activity_at,0)<? OR (COALESCE(s.activity_at,0)=? AND s.id>?))"
@@ -109,3 +112,7 @@ pub const visible_stage_predicate = "AND s.stage!=?"
 
 /// Generated from src/albedo/session/session_collection/sql/workspace_predicate.sql
 pub const workspace_predicate = "AND s.cwd=?"
+
+/// Generated from src/albedo/session/session_collection/sql/worktree_predicate.sql
+pub const worktree_predicate =
+  "AND EXISTS (\n  SELECT 1 FROM worktrees\n  WHERE workspace = s.cwd OR path = s.cwd OR instr(s.cwd, path || '/') = 1\n) = ?"

@@ -1700,6 +1700,20 @@ paths:
             with workspace for an exact canonical workspace match.
           schema:
             type: boolean
+        - name: worktree
+          in: query
+          required: false
+          description:
+            true lists only sessions whose workspace is a managed worktree,
+            inside one, or its checkout; false only the others.
+          schema:
+            type: boolean
+        - name: pinned
+          in: query
+          required: false
+          description: true lists only pinned sessions, false only the others.
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false

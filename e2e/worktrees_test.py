@@ -192,6 +192,40 @@ class WorktreesTests(unittest.TestCase):
         )
         self.assertIn("filed in the main checkout", after["after"])
 
+    def test_a_root_session_in_a_worktree_can_be_left_out_of_a_listing(self):
+        made = self.cell(
+            "import json\n"
+            "wt = await worktrees.create('listing-tree')\n"
+            "print(json.dumps(dict(workspace=wt.workspace)))\n"
+        )
+        inside = self.app.session(made["workspace"])
+        route = f"/sessions/{inside}/configuration"
+        with self.app.api(route) as response:
+            response.read()
+            etag = response.headers["ETag"]
+        with self.app.api(
+            route,
+            {"preferences": {"pinned": True}},
+            method="PATCH",
+            headers={
+                "If-Match": etag,
+                "Content-Type": "application/merge-patch+json",
+            },
+        ):
+            pass
+
+        def listed(params):
+            query = f"/sessions?scope=roots&limit=200&{params}"
+            with self.app.api(query) as response:
+                return {item["id"] for item in json.load(response)["items"]}
+
+        self.assertEqual({inside, self.parent} & listed("worktree=true"), {inside})
+        self.assertEqual(
+            {inside, self.parent} & listed("worktree=false"), {self.parent}
+        )
+        self.assertEqual({inside, self.parent} & listed("pinned=true"), {inside})
+        self.assertEqual({inside, self.parent} & listed("pinned=false"), {self.parent})
+
     def test_spawn_true_makes_a_worktree_and_close_keeps_it(self):
         marker = "worktree child probe " + operation_id()
         self.child_probe_script(marker, "await mail.submit('parent', 'done')")

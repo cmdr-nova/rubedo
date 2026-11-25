@@ -91,6 +91,16 @@ for the agent. The agent's workspace then points into that checkout. See the
 [worktrees extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
 and [agents](agent-sessions.md).
 
+## Filter sessions by worktree
+
+A session is in a worktree when its workspace is a checkout's `workspace`, the
+checkout `path`, or a directory inside it. The
+[`worktree` predicate](../apps/albedo/src/albedo/session/session_collection/sql/worktree_predicate.sql)
+applies that rule to `GET /sessions?worktree=`. `true` lists only those sessions
+and `false` only the others. The filter reads the `worktrees` table, so a
+session whose checkout record is gone lists with the others. Clients choose
+whether to send it; the daemon never applies it to a listing that did not ask.
+
 ## Managed context
 
 For a session associated with a worktree, the

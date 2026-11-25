@@ -116,6 +116,8 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
       search: None,
       archived: None,
       acp: None,
+      worktree: None,
+      pinned: None,
       frequent: False,
       include_ids: None,
       exclude_ids: [],
