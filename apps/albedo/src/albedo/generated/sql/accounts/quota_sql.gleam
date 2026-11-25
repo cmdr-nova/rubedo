@@ -1,17 +1,13 @@
 import albedo_sqlite
 import albedo_sqlite/marmot_script
+import albedo_sqlite/template
 import gleam/dynamic/decode
 import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo/accounts/quota/sql/all_samples.sql
+///   src/albedo/accounts/quota/sql/history.sql
 ///   src/albedo/accounts/quota/sql/latest.sql
-///   src/albedo/accounts/quota/sql/limit_samples.sql
-///   src/albedo/accounts/quota/sql/limit_samples_before.sql
-///   src/albedo/accounts/quota/sql/limit_samples_between.sql
-///   src/albedo/accounts/quota/sql/limit_samples_since.sql
-///   src/albedo/accounts/quota/sql/samples_before.sql
 pub type SampleRow {
   SampleRow(
     id: Int,
@@ -67,18 +63,8 @@ fn sample_row_decoder() -> decode.Decoder(SampleRow) {
   ))
 }
 
-/// Generated from src/albedo/accounts/quota/sql/all_samples.sql
-pub fn all_samples(
-  db db: sqlight.Connection,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [sqlight.int(page_size)],
-    expecting: sample_row_decoder(),
-  )
-}
+/// Generated from src/albedo/accounts/quota/sql/before_filter.sql
+pub const before_filter = "AND id < ?"
 
 /// Generated from src/albedo/accounts/quota/sql/create_quota_samples.sql
 pub fn create_quota_samples(db db: sqlight.Connection) -> Result(Nil, String) {
@@ -88,6 +74,24 @@ pub fn create_quota_samples(db db: sqlight.Connection) -> Result(Nil, String) {
       "CREATE TABLE IF NOT EXISTS quota_sample (\n id INTEGER PRIMARY KEY AUTOINCREMENT,\n account TEXT NOT NULL,\n provider TEXT NOT NULL,\n plan TEXT,\n limit_id TEXT NOT NULL DEFAULT '',\n label TEXT NOT NULL DEFAULT '',\n used_percent REAL,\n window_label TEXT,\n window_seconds INTEGER,\n resets_at INTEGER,\n scope TEXT,\n status TEXT NOT NULL DEFAULT '',\n error TEXT,\n observed_at INTEGER NOT NULL,\n source TEXT NOT NULL DEFAULT 'poll'\n);\nCREATE INDEX IF NOT EXISTS quota_sample_latest\n ON quota_sample(account, provider, limit_id, id);",
     ),
     on: db,
+  )
+}
+
+/// Generated from src/albedo/accounts/quota/sql/history.sql
+pub fn history(
+  db db: sqlight.Connection,
+  predicates predicates: List(template.Predicate),
+  page_size page_size: Int,
+) -> Result(List(SampleRow), String) {
+  albedo_sqlite.rows(
+    template.predicates(
+      "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE 1",
+      " ORDER BY id DESC LIMIT @page_size",
+      predicates,
+    ),
+    on: db,
+    with: template.bindings(predicates, then: [sqlight.int(page_size)]),
+    expecting: sample_row_decoder(),
   )
 }
 
@@ -139,108 +143,8 @@ pub fn latest(db db: sqlight.Connection) -> Result(List(SampleRow), String) {
   )
 }
 
-/// Generated from src/albedo/accounts/quota/sql/limit_samples.sql
-pub fn limit_samples(
-  db db: sqlight.Connection,
-  account account: String,
-  provider provider: String,
-  limit_id limit_id: String,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE account = @account AND provider = @provider AND limit_id = @limit_id ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [
-      sqlight.text(account),
-      sqlight.text(provider),
-      sqlight.text(limit_id),
-      sqlight.int(page_size),
-    ],
-    expecting: sample_row_decoder(),
-  )
-}
+/// Generated from src/albedo/accounts/quota/sql/since_filter.sql
+pub const since_filter = "AND observed_at >= ?"
 
-/// Generated from src/albedo/accounts/quota/sql/limit_samples_before.sql
-pub fn limit_samples_before(
-  db db: sqlight.Connection,
-  account account: String,
-  provider provider: String,
-  limit_id limit_id: String,
-  before before: Int,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE account = @account AND provider = @provider AND limit_id = @limit_id AND id < @before ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [
-      sqlight.text(account),
-      sqlight.text(provider),
-      sqlight.text(limit_id),
-      sqlight.int(before),
-      sqlight.int(page_size),
-    ],
-    expecting: sample_row_decoder(),
-  )
-}
-
-/// Generated from src/albedo/accounts/quota/sql/limit_samples_between.sql
-pub fn limit_samples_between(
-  db db: sqlight.Connection,
-  account account: String,
-  provider provider: String,
-  limit_id limit_id: String,
-  since since: Int,
-  before before: Int,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE account = @account AND provider = @provider AND limit_id = @limit_id AND observed_at >= @since AND id < @before ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [
-      sqlight.text(account),
-      sqlight.text(provider),
-      sqlight.text(limit_id),
-      sqlight.int(since),
-      sqlight.int(before),
-      sqlight.int(page_size),
-    ],
-    expecting: sample_row_decoder(),
-  )
-}
-
-/// Generated from src/albedo/accounts/quota/sql/limit_samples_since.sql
-pub fn limit_samples_since(
-  db db: sqlight.Connection,
-  account account: String,
-  provider provider: String,
-  limit_id limit_id: String,
-  since since: Int,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE account = @account AND provider = @provider AND limit_id = @limit_id AND observed_at >= @since ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [
-      sqlight.text(account),
-      sqlight.text(provider),
-      sqlight.text(limit_id),
-      sqlight.int(since),
-      sqlight.int(page_size),
-    ],
-    expecting: sample_row_decoder(),
-  )
-}
-
-/// Generated from src/albedo/accounts/quota/sql/samples_before.sql
-pub fn samples_before(
-  db db: sqlight.Connection,
-  before before: Int,
-  page_size page_size: Int,
-) -> Result(List(SampleRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, account, provider, plan, limit_id, label, used_percent, window_label, window_seconds, resets_at, scope, status, error, observed_at, source FROM quota_sample WHERE id < @before ORDER BY id DESC LIMIT @page_size",
-    on: db,
-    with: [sqlight.int(before), sqlight.int(page_size)],
-    expecting: sample_row_decoder(),
-  )
-}
+/// Generated from src/albedo/accounts/quota/sql/trail_filter.sql
+pub const trail_filter = "AND account = ? AND provider = ? AND limit_id = ?"

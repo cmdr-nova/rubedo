@@ -542,47 +542,29 @@ pub fn history(
   before: Int,
   limit: Int,
 ) -> Result(List(Sample), String) {
-  let query = case filter, before <= 0 {
-    Everything, True -> quota_sql.all_samples(db: _, page_size: limit)
-    Everything, False -> quota_sql.samples_before(
-      db: _,
-      before:,
-      page_size: limit,
-    )
-    Trail(provider, account, limit_id, None), True -> quota_sql.limit_samples(
-      db: _,
-      provider:,
-      account:,
-      limit_id:,
-      page_size: limit,
-    )
-    Trail(provider, account, limit_id, None), False -> quota_sql.limit_samples_before(
-      db: _,
-      provider:,
-      account:,
-      limit_id:,
-      before:,
-      page_size: limit,
-    )
-    Trail(provider, account, limit_id, Some(since)), True -> quota_sql.limit_samples_since(
-      db: _,
-      provider:,
-      account:,
-      limit_id:,
-      since:,
-      page_size: limit,
-    )
-    Trail(provider, account, limit_id, Some(since)), False -> quota_sql.limit_samples_between(
-      db: _,
-      provider:,
-      account:,
-      limit_id:,
-      since:,
-      before:,
-      page_size: limit,
-    )
+  let predicates = case filter {
+    Everything -> []
+    Trail(provider, account, limit_id, since) -> {
+      let trail = #(quota_sql.trail_filter, [
+        sqlight.text(account),
+        sqlight.text(provider),
+        sqlight.text(limit_id),
+      ])
+      case since {
+        None -> [trail]
+        Some(ms) -> [trail, #(quota_sql.since_filter, [sqlight.int(ms)])]
+      }
+    }
   }
-  store.reading(database, query)
+  let predicates = case before > 0 {
+    True -> [#(quota_sql.before_filter, [sqlight.int(before)]), ..predicates]
+    False -> predicates
+  }
+  store.reading(database, quota_sql.history(
+    db: _,
+    predicates:,
+    page_size: limit,
+  ))
 }
 
 fn key_of(target: Target) -> String {
