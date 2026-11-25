@@ -14,6 +14,7 @@ tracked file. It prints each violation and exits 1 when there is one.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import subprocess
 import sys
@@ -114,25 +115,31 @@ def line(text: str, offset: int) -> int:
 
 
 def tracked() -> list[str]:
+    patterns = [
+        "*.gleam",
+        "*.go",
+        "*.py",
+        "*.rs",
+        "tools/photon/*.mjs",
+        "web/*.mjs",
+        "web/*.js",
+        "web/*.ts",
+    ]
+    git = subprocess.run(
+        ["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True
+    )
+    if git.returncode == 0:
+        return git.stdout.splitlines()
+    # A jj workspace without .git: the working copy's tracked files, filtered
+    # by the same pathspecs.
     out = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "*.gleam",
-            "*.go",
-            "*.py",
-            "*.rs",
-            "tools/photon/*.mjs",
-            "web/*.mjs",
-            "web/*.js",
-            "web/*.ts",
-        ],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
+        ["jj", "file", "list"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout
-    return out.splitlines()
+    return [
+        path
+        for path in out.splitlines()
+        if any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+    ]
 
 
 def main(argv: list[str]) -> int:
