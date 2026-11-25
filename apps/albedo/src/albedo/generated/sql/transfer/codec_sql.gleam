@@ -2,9 +2,9 @@
 pub fn cell_bytes(column column: String) -> String {
   "CASE typeof("
   <> column
-  <> ") WHEN 'null' THEN 1 WHEN 'integer' THEN 9 WHEN 'real' THEN 9 ELSE 5 + length(CAST("
+  <> ") WHEN 'null' THEN 1 WHEN 'integer' THEN 9 WHEN 'real' THEN 9 ELSE 5 + octet_length("
   <> column
-  <> " AS BLOB)) END"
+  <> ") END"
 }
 
 /// Generated from src/albedo/transfer/codec/sql/copy_scope.sql
