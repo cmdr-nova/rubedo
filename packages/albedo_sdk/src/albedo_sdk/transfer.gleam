@@ -1,5 +1,6 @@
 //// Versioned owner declarations and bounded transfer segments.
 
+import albedo_sdk/generated/sql/transfer_sql
 import albedo_sdk/input
 import albedo_sdk/storage
 import gleam/option.{type Option, None}
@@ -14,6 +15,9 @@ import sqlight
 pub type Table {
   Table(name: String, version: Int, filter_sql: String)
 }
+
+/// Select rows whose session is included in the transfer.
+pub const session_scope = transfer_sql.session_scope
 
 /// A table no transfer carries, and why. Every table the daemon creates is
 /// either some owner's `Table` or some owner's `Excluded`, which

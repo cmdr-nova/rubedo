@@ -8,10 +8,11 @@
 //// not know (robot-docs/migrations.md, "Downgrades").
 
 import albedo_file
+import albedo_sdk/generated/sql/migration_sql
 import albedo_sdk/store
 import albedo_sqlite
+import albedo_sqlite/generated/sql/backup_sql
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
@@ -55,15 +56,8 @@ pub fn apply(
 /// on first use. Idempotent, so a migration that runs at every startup
 /// records itself at every startup.
 pub fn record(db: sqlight.Connection, name: String) -> Result(Nil, String) {
-  use _ <- result.try(store.exec(
-    db,
-    "CREATE TABLE IF NOT EXISTS breaking_migrations(name TEXT PRIMARY KEY,recorded_at INTEGER NOT NULL)",
-  ))
-  store.run(
-    db,
-    "INSERT OR IGNORE INTO breaking_migrations(name,recorded_at) VALUES(?,unixepoch())",
-    [sqlight.text(name)],
-  )
+  use _ <- result.try(migration_sql.create_breaking_migrations(db:))
+  migration_sql.record_breaking_migration(db:, name:)
 }
 
 /// The breaking migrations `database` records whose names are not in
@@ -152,9 +146,9 @@ pub fn back_up(
     alone(backup_timeout_ms, fn() {
       use db <- result.try(open(database, "?mode=rw"))
       let done = {
-        use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
+        use _ <- result.try(migration_sql.configure_busy_timeout(db:))
         use _ <- result.try(
-          store.run(db, "VACUUM INTO ?", [sqlight.text(partial)])
+          backup_sql.vacuum_into(db:, path: partial)
           |> result.map_error(fn(error) { "backup failed: " <> error }),
         )
         use _ <- result.try(private(partial, 0o600))
@@ -296,22 +290,11 @@ fn read_only(database: String) -> Result(String, String) {
 }
 
 fn read_record(db: sqlight.Connection) -> Result(List(String), String) {
-  use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
-  use tables <- result.try(store.rows(
-    db,
-    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='breaking_migrations'",
-    [],
-    decode.success(Nil),
-  ))
+  use _ <- result.try(migration_sql.configure_busy_timeout(db:))
+  use tables <- result.try(migration_sql.breaking_migration_table_exists(db:))
   case tables {
     [] -> Ok([])
-    _ ->
-      store.rows(
-        db,
-        "SELECT name FROM breaking_migrations ORDER BY name",
-        [],
-        decode.field(0, decode.string, decode.success),
-      )
+    _ -> migration_sql.list_breaking_migrations(db:)
   }
 }
 

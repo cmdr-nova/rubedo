@@ -13,6 +13,7 @@ import albedo_sdk/compaction
 import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
 import albedo_sdk/follow
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/hosts
@@ -45,7 +46,6 @@ import albedo_sdk/worktree
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request
@@ -1072,6 +1072,24 @@ pub fn storage_initialise(
   fn(setup: Setup) { initialise(setup.storage) }
 }
 
+/// Installs an extension's schema using its generated connection callback.
+pub fn schema_initialise(
+  initialise: fn(sqlight.Connection) -> Result(Nil, String),
+) -> fn(Setup) -> Result(Nil, String) {
+  fn(setup: Setup) { storage.query(setup.storage, initialise) }
+}
+
+/// Registers a Marmot column batch whose added names need no backfill.
+pub fn column_migration(
+  name: String,
+  compatibility: migration.Compatibility,
+  apply: fn(sqlight.Connection) -> Result(List(String), String),
+) -> Migration {
+  SchemaMigration(name, compatibility, fn(db) {
+    apply(db) |> result.replace(Nil)
+  })
+}
+
 /// Move every session's own choice of the extension named `former` to
 /// `name`, for an extension that was renamed. A session that already chose
 /// `name` keeps that choice, and its choice of `former` is dropped. Answers
@@ -1084,17 +1102,15 @@ pub fn rename_session_choices(
 ) -> Result(Int, String) {
   storage.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use renamed <- result.try(store.rows(
-        db,
-        "UPDATE OR IGNORE session_extensions SET name=?2 WHERE name=?1 RETURNING session",
-        [sqlight.text(former), sqlight.text(name)],
-        decode.field(0, decode.string, decode.success),
+      use renamed <- result.try(extension_sql.rename_session_choices(
+        db:,
+        new_name: name,
+        former:,
       ))
-      use _ <- result.try(
-        store.run(db, "DELETE FROM session_extensions WHERE name=?", [
-          sqlight.text(former),
-        ]),
-      )
+      use _ <- result.try(extension_sql.delete_former_session_choices(
+        db:,
+        former:,
+      ))
       Ok(list.length(renamed))
     })
   })
@@ -1680,14 +1696,10 @@ pub fn install(
   let ledger = storage.ledger(host.storage)
   use #(installed, rejected) <- result.map(
     store.initialise(ledger, fn() {
-      use _ <- result.try(
-        store.query(ledger, fn(db) {
-          store.exec(
-            db,
-            "CREATE TABLE IF NOT EXISTS session_extensions(session TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),PRIMARY KEY(session,name));",
-          )
-        }),
-      )
+      use _ <- result.try(store.query(
+        ledger,
+        extension_sql.create_session_extensions,
+      ))
       let #(installed, unnamed) = distinctly_named(installed, reserved)
       let #(installed, unstarted) = started(installed, ledger, host.inbox)
       let #(installed, unmet) = satisfied(installed)
