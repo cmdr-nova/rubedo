@@ -61,12 +61,12 @@ pub type KnownRowsRow {
 /// Generated from src/albedo_ext_snapcompact/extension/sql/known_rows.sql
 pub fn known_rows(
   db db: sqlight.Connection,
-  key key: String,
+  keys keys: String,
 ) -> Result(List(KnownRowsRow), String) {
   albedo_sqlite.rows(
-    "SELECT key AS key,hash,width,height,bytes FROM snapcompact_frames WHERE key=@key",
+    "SELECT key AS key,hash,width,height,bytes FROM snapcompact_frames WHERE key IN (SELECT value FROM json_each(@keys))",
     on: db,
-    with: [sqlight.text(key)],
+    with: [sqlight.text(keys)],
     expecting: {
       use key <- decode.field(0, decode.string)
       use hash <- decode.field(1, decode.string)

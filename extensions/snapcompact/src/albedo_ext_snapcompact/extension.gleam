@@ -33,7 +33,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 const default_trigger_percent = 80
 
@@ -1052,10 +1051,14 @@ fn frames(
   chunks: List(String),
 ) -> Result(List(types.Image), String) {
   let keyed = list.map(chunks, fn(chunk) { #(chunk_key(shape, chunk), chunk) })
+  let keys =
+    list.map(keyed, fn(kv) { kv.0 })
+    |> json.array(json.string)
+    |> json.to_string
   let known =
-    storage.query(scope, fn(db) {
-      known_rows(db, list.map(keyed, fn(kv) { kv.0 }))
-    })
+    storage.reading(scope, extension_sql.known_rows(db: _, keys: keys))
+    |> result.unwrap([])
+    |> rows_by_key
   let missing = list.filter(keyed, fn(kv) { !dict.has_key(known, kv.0) })
   use rendered <- result.try(case missing {
     [] -> Ok([])
@@ -1076,25 +1079,28 @@ fn frames(
       )
     })
   // A failed cache write only costs a re-render next request.
-  let _ =
-    storage.query(scope, fn(db) {
-      list.each(fresh, fn(cached) {
-        let #(row, data) = cached
-        let _ =
-          extension_sql.frames(
-            db: db,
-            key: Some(row.key),
-            hash: row.hash,
-            data: data,
-            width: row.width,
-            height: row.height,
-            bytes: row.bytes,
-            created_at: albedo_clock.system_ms(),
-          )
+  let _ = case fresh {
+    [] -> Nil
+    _ ->
+      storage.query(scope, fn(db) {
+        list.each(fresh, fn(cached) {
+          let #(row, data) = cached
+          let _ =
+            extension_sql.frames(
+              db: db,
+              key: Some(row.key),
+              hash: row.hash,
+              data: data,
+              width: row.width,
+              height: row.height,
+              bytes: row.bytes,
+              created_at: albedo_clock.system_ms(),
+            )
+          Nil
+        })
         Nil
       })
-      Nil
-    })
+  }
   let rows =
     dict.merge(known, rows_by_key(list.map(fresh, fn(cached) { cached.0 })))
   use kv <- list.try_map(keyed)
@@ -1122,18 +1128,6 @@ fn chunk_key(shape: Shape, chunk: String) -> String {
   )
 }
 
-fn known_rows(
-  db: sqlight.Connection,
-  keys: List(String),
-) -> Dict(String, FrameRow) {
-  keys
-  |> list.filter_map(fn(key) {
-    extension_sql.known_rows(db: db, key: key)
-    |> albedo_sqlite.first(missing: "frame row missing")
-  })
-  |> rows_by_key
-}
-
 fn frame_image(
   scope: storage.Storage,
   row: FrameRow,
@@ -1143,18 +1137,16 @@ fn frame_image(
     row.hash,
     // Padded base64 length derived from the decoded byte count.
     { row.bytes + 2 } / 3 * 4,
-    fn() { storage.query(scope, fn(db) { read_data(db, row.key) }) },
+    fn() {
+      storage.reading(scope, extension_sql.read_data(db: _, key: row.key))
+      |> result.replace_error(Nil)
+      |> albedo_sqlite.first(missing: Nil)
+    },
     row.width,
     row.height,
     row.bytes,
   )
   |> result.map_error(fn(error) { string.inspect(error) })
-}
-
-fn read_data(db: sqlight.Connection, key: String) -> Result(String, Nil) {
-  extension_sql.read_data(db: db, key: key)
-  |> result.replace_error(Nil)
-  |> albedo_sqlite.first(missing: Nil)
 }
 
 fn archive_inputs(
