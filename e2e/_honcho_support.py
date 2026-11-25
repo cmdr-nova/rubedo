@@ -1,5 +1,6 @@
 """The v3 endpoints used by the Honcho extension, served over loopback."""
 
+from datetime import datetime, timezone
 import json
 import re
 import threading
@@ -13,7 +14,9 @@ class Honcho:
         self.offline = threading.Event()
         self.attempted = threading.Event()
         self._rows = {}
+        self._joined = {}
         self._peers = set()
+        self._representation = ""
         self.lose_next_receipt = False
         self._lock = threading.Lock()
         owner = self
@@ -57,8 +60,19 @@ class Honcho:
         if path == f"{workspace}/sessions":
             if set(body["peers"]) != self._peers:
                 return 422, {}
+            self._joined[body["id"]] = {
+                peer: datetime.fromisoformat(membership["joined_at"])
+                if membership.get("joined_at")
+                else datetime.now(timezone.utc)
+                for peer, membership in body["peers"].items()
+            }
             self._rows.setdefault(body["id"], [])
             return 200, {"id": body["id"]}
+        if path == f"{workspace}/peers/person/representation" and body["search_query"]:
+            return 200, {"representation": self._representation}
+        if path == f"{workspace}/peers/person/chat" and body["query"]:
+            return 200, {"content": self._representation}
+
         match = re.fullmatch(
             rf"{workspace}/sessions/([a-zA-Z0-9_-]+)/messages(/list)?", path
         )
@@ -87,6 +101,13 @@ class Honcho:
             rows.append(row)
             self.messages.append(row)
             posted.append(row)
+            if (
+                row["peer_id"] == "person"
+                and row["content"] == "I prefer narrow diffs."
+                and datetime.fromisoformat(row["created_at"])
+                >= self._joined[match[1]]["person"]
+            ):
+                self._representation = "Prefers narrow diffs."
         if self.lose_next_receipt:
             self.lose_next_receipt = False
             return 503, {}

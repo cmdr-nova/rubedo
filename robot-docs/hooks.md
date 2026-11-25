@@ -102,4 +102,5 @@ their registered process groups are outside this guarantee.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Agents](agent-sessions.md)
+- [Honcho](honcho.md)
 - [Plugins](plugins.md)

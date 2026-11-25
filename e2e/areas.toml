@@ -2,6 +2,7 @@
 # An unmapped daemon change uses the smoke set in e2e/e2e_select.py.
 [areas]
 "extensions/honcho/*" = ["honcho_test.py"]
+"python/albedo_plugins/honcho.py" = ["honcho_test.py"]
 "extensions/photon/*" = ["photon_test.py"]
 "tools/photon/*" = ["photon_test.py"]
 "e2e/fixtures/photon/*" = ["photon_test.py"]

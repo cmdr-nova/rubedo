@@ -2,6 +2,7 @@
 //// metadata. A successful lookup can reconcile a lost write receipt; an
 //// empty lookup alone cannot prove an earlier request never committed.
 
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_ext_honcho/config.{type Destination}
 import albedo_http
@@ -14,11 +15,18 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 
 pub type Failure {
   Retry(String)
   Refused(String)
   Unknown(String)
+}
+
+pub fn describe(error: Failure) -> String {
+  case error {
+    Retry(reason) | Refused(reason) | Unknown(reason) -> reason
+  }
 }
 
 type Request {
@@ -144,6 +152,10 @@ fn session(dest: Destination, id: String) -> String {
   workspace(dest) <> "/sessions/" <> id
 }
 
+fn human(dest: Destination) -> String {
+  workspace(dest) <> "/peers/" <> dest.human
+}
+
 fn id_body(id: String) -> json.Json {
   json.object([#("id", json.string(id))])
 }
@@ -221,6 +233,50 @@ pub fn ensure(
         remote_session,
         check,
       )
+    }
+  }
+}
+
+pub fn representation(
+  dest: Destination,
+  query: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(String, Failure) {
+  let body =
+    json.object([
+      #("search_query", json.string(scalars.take(query, 10_000))),
+      #("max_conclusions", json.int(8)),
+    ])
+  post(
+    dest,
+    human(dest) <> "/representation",
+    body,
+    decode.at(["representation"], decode.string),
+    Query(check),
+    1500,
+  )
+  |> result.map(scalars.take(_, 4000))
+}
+
+pub fn chat(
+  dest: Destination,
+  query: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(String, Failure) {
+  case string.trim(query) == "" || scalars.length(query) > 10_000 {
+    True ->
+      Error(Refused("Honcho chat requires a query of 1 to 10000 characters"))
+    False -> {
+      let body = json.object([#("query", json.string(query))])
+      post(
+        dest,
+        human(dest) <> "/chat",
+        body,
+        decode.at(["content"], decode.string),
+        Query(check),
+        60_000,
+      )
+      |> result.map(scalars.take(_, 16_000))
     }
   }
 }

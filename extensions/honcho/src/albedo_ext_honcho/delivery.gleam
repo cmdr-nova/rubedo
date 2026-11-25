@@ -1,11 +1,15 @@
 //// Honcho enrollment belongs to the local daemon. A move keeps the remote
 //// history and starts without a delivery grant on the receiving daemon.
 
+import albedo_ext_honcho/config
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/operator
 import albedo_ext_honcho/transfer
 import albedo_ext_honcho/worker
+import albedo_process/within
 import albedo_sdk/extension
+import albedo_sdk/hook
+import albedo_sdk/network_context
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
 import gleam/option.{None, Some}
@@ -20,18 +24,40 @@ pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
   ledger.initialise(db)
 }
 
-pub fn plugins() -> List(extension.Plugin) {
+pub fn destination(
+  db: storage.Storage,
+  session: String,
+) -> Result(#(config.Destination, fn() -> Result(Nil, String)), String) {
+  use row <- result.map(ledger.current(db, session))
+  let check = fn() {
+    use current <- result.try(ledger.current(db, session))
+    case
+      current.remote == row.remote && current.grant_token == row.grant_token
+    {
+      True -> Ok(Nil)
+      False -> Error("Honcho enrollment changed during the request")
+    }
+  }
+  #(ledger.dest(row), check)
+}
+
+pub fn plugins(
+  recall: fn(hook.Context, hook.Event) -> hook.Verdict,
+) -> List(extension.Plugin) {
   [
     operator.commands(),
     operator.clients(),
-    extension.StartupPlugin(start),
+    extension.StartupPlugin(fn(host) { start(host, recall) }),
     extension.CleanPlugin(ledger.forget),
     extension.FollowPlugin(ledger.follow),
     extension.TransferPlugin(transfer.adapter()),
   ]
 }
 
-fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
+fn start(
+  host: extension.Startup,
+  recall: fn(hook.Context, hook.Event) -> hook.Verdict,
+) -> Result(List(extension.Started), String) {
   let manager = worker.new()
   use _ <- result.map(
     supervisor_owner.start(
@@ -61,6 +87,17 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
           _ -> Nil
         }
       }
+      let ask = fn(context: hook.Context, event) {
+        case event {
+          hook.Prompted(_, Some(_)) ->
+            within.run(
+              2000,
+              network_context.carried(fn() { recall(context, event) }),
+            )
+            |> result.unwrap(hook.proceed)
+          _ -> hook.proceed
+        }
+      }
       let published = case opening {
         Ok(o) ->
           Some(fn(db) {
@@ -69,7 +106,14 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
           })
         Error(_) -> None
       }
-      Ok(extension.Managed(..extension.empty(), observe:, published:))
+      Ok(
+        extension.Managed(
+          ..extension.empty(),
+          observe:,
+          hook: Some(ask),
+          published:,
+        ),
+      )
     }),
   ]
 }

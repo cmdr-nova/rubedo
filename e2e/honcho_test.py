@@ -1,10 +1,19 @@
-"""Exercise the selected Honcho extension through a daemon restart."""
+"""Exercise the selected Honcho extension through a restart and a second session."""
 
+import json
 import unittest
 from urllib.parse import urlsplit
 
 from _honcho_support import Honcho
-from harness import Albedo, Provider, exclusive, text, wait_until
+from harness import (
+    Albedo,
+    Provider,
+    conversation,
+    exclusive,
+    python,
+    text,
+    wait_until,
+)
 from network_support import TunnelProxy
 
 
@@ -16,7 +25,10 @@ class HonchoTests(unittest.TestCase):
         port = urlsplit(self.honcho.url).port
         self.proxy = TunnelProxy(targets={"honcho.invalid": ("127.0.0.1", port)})
         self.addCleanup(self.proxy.close)
-        self.provider = Provider(lambda _: text("Understood."))
+        self.replies = []
+        self.provider = Provider(
+            lambda _: self.replies.pop(0) if self.replies else text("Understood.")
+        )
         self.addCleanup(self.provider.close)
 
     def configure(self, app):
@@ -56,7 +68,7 @@ class HonchoTests(unittest.TestCase):
         app.api(f"/sessions/{session}/reload", {"target": "session"}).close()
         return session
 
-    def test_committed_conversation_survives_restart(self):
+    def test_committed_conversation_survives_restart_and_informs_another_session(self):
         self.honcho.offline.set()
         self.honcho.lose_next_receipt = True
         with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
@@ -75,4 +87,26 @@ class HonchoTests(unittest.TestCase):
             self.assertEqual(
                 [(m["peer_id"], m["content"]) for m in self.honcho.messages],
                 [("person", "I prefer narrow diffs."), ("albedo", "Understood.")],
+            )
+            second = self.enroll(app)
+            before = len(self.provider.requests)
+            self.replies.append(python('print(await honcho.ask("What do I prefer?"))'))
+            app.prompt(second, "What kind of diffs do I prefer?").close()
+            app.idle(second)
+            request = self.provider.requests[before]["request"]
+            self.assertIn("Prefers narrow diffs.", json.dumps(conversation(request)))
+            tool_results = [
+                entry
+                for entry in app.history(second)["items"]
+                if entry["kind"] == "tool_result"
+            ]
+            self.assertIn("Prefers narrow diffs.", json.dumps(tool_results))
+            wait_until(
+                lambda: len(self.honcho.messages) >= 4,
+                30,
+                "second session did not sync",
+            )
+            self.assertEqual(
+                [m["content"] for m in self.honcho.messages[2:]],
+                ["What kind of diffs do I prefer?", "Understood."],
             )

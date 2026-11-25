@@ -252,6 +252,13 @@ pub fn current_in(
   inspect_in(db, conn, session, config) |> result.try(required)
 }
 
+pub fn current(
+  db: storage.Storage,
+  session: String,
+) -> Result(sql.BindingRow, String) {
+  inspection(db, session) |> result.try(required)
+}
+
 /// Scan a bounded page outside the writer. A rewind or concurrent rebind
 /// invalidates the read before its messages or cursor can commit.
 pub fn capture(

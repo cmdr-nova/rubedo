@@ -1,8 +1,9 @@
 # Honcho
 
-The [Honcho extension](../extensions/honcho/src/albedo_ext_honcho.gleam)
-delivers enrolled conversations to the configured Honcho workspace. Albedo
-installs the extension with its default selection off.
+The [Honcho extension](../extensions/honcho/src/albedo_ext_honcho.gleam) looks
+up memories when a person prompts an enrolled Albedo session. It also delivers
+the conversation to the configured Honcho workspace. Albedo installs the
+extension with its default selection off.
 
 ## Configure the destination
 
@@ -52,8 +53,8 @@ last delivery, next retry, and any reason delivery paused. Disabling the
 extension or returning its session choice to inheritance revokes the local
 grant. Requests already sent can still complete. Re-enabling starts from the new
 transcript boundary and drops any old pending deliveries. A destination change
-pauses capture until you run `/honcho bind`. Binding the new destination starts
-a fresh remote session.
+pauses capture and recall until you run `/honcho bind`. Binding the new
+destination starts a fresh remote session.
 
 ## Delivery and recovery
 
@@ -81,8 +82,24 @@ queued data. Moving a session leaves its binding with the source daemon, which
 stops sending to it. Run `/honcho bind` on the target to enroll the moved
 session from its current position.
 
+## Recall
+
+The [prompt hook](hooks.md) queries the human peer's representation using the
+human submission from the opening turn inputs. A successful lookup adds up to
+4,000 Unicode scalar values to the model's context. Albedo saves that text as a
+note attributed to the extension. An empty or failed lookup lets the turn
+continue.
+
+For a question about previous conversations, use
+`await honcho.ask("What did we decide about tests?")` in a Python cell. The
+[kernel binding](../python/albedo_plugins/honcho.py) calls the same session's
+enrollment. The
+[HTTP client](../extensions/honcho/src/albedo_ext_honcho/client.gleam) sends the
+question to the human peer's chat endpoint.
+
 ## Related pages
 
 - [Outbound network routes](network.md)
+- [Hooks](hooks.md)
 - [Extensions](extensions.md)
 - [All topics](README.md)
