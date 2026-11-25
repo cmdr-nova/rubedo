@@ -167,7 +167,8 @@ fn project(
   context: compaction.Context,
   history: List(types.Input),
 ) -> Result(compaction.View, String) {
-  use compaction.Prior(folds, rest) <- result.try(context.prior(history))
+  use prior <- result.try(context.prior(history))
+  let compaction.Prior(folds, rest, _) = prior
   let carries_folds = folds != []
   let history = list.append(folds, rest)
   use own <- result.try(owned(context.storage, Some(context.session)))
@@ -252,8 +253,15 @@ fn project(
               False,
               config.tail_percent,
             )
+          let rows =
+            list.append(
+              compaction.unsourced(folds),
+              compaction.prior_rows(context.sizing, prior),
+            )
+          let remaining_rows =
+            list.drop(rows, list.length(history) - list.length(remaining))
           let #(evicted, _) =
-            compaction.split_sized_tail(remaining, budget, context.sizing)
+            compaction.split_sized_rows(remaining_rows, budget, context.sizing)
           evicted != []
         }
       }
@@ -289,7 +297,9 @@ fn compact(
 ) -> Result(Bool, String) {
   let compaction.Context(session:, model:, source:, force:, summarize:, ..) =
     context
-  use compaction.Prior(folds, rest) <- result.try(context.prior(history))
+  use prior <- result.try(context.prior(history))
+  let prior_rows = compaction.prior_rows(context.sizing, prior)
+  let compaction.Prior(folds, rest, _) = prior
   let history = list.append(folds, rest)
   use compaction.Capacity(capacity, _) <- result.try(option.to_result(
     compaction.effective_window(config.context_window_tokens, context, history),
@@ -303,24 +313,24 @@ fn compact(
   })
   use own <- result.try(owned(context.storage, Some(session)))
   use saved <- result.try(load_state(own, session))
-  let #(previous_summary, evicted, rest) = case resume(saved, source, history) {
-    #(Some(Resumed(state, evicted, tail)), _) -> #(
-      Some(state.summary),
-      evicted,
-      tail,
-    )
-    #(None, _) -> #(None, [], history)
+  let #(previous_summary, evicted) = case resume(saved, source, history) {
+    #(Some(Resumed(state, evicted, _)), _) -> #(Some(state.summary), evicted)
+    #(None, _) -> #(None, [])
   }
+  let rows = list.append(compaction.unsourced(folds), prior_rows)
+  let remaining_rows = list.drop(rows, list.length(evicted))
   // Forced, the tail is a share of what the history itself holds.
   let tail_budget =
     compaction.tail_budget(
       capacity,
-      size.total_tokens(size.total(context.sizing.inputs(history))),
+      size.total_tokens(size.total(context.sizing.rows(rows))),
       force,
       config.tail_percent,
     )
-  let #(newly_evicted, tail) =
-    compaction.split_sized_tail(rest, tail_budget, context.sizing)
+  let #(newly_evicted_rows, tail_rows) =
+    compaction.split_sized_rows(remaining_rows, tail_budget, context.sizing)
+  let newly_evicted = compaction.row_inputs(newly_evicted_rows)
+  let tail = compaction.row_inputs(tail_rows)
   use _ <- result.try(compaction.require(
     history != [],
     "cannot compact an empty conversation",
@@ -330,8 +340,8 @@ fn compact(
     "cannot compact further without splitting the newest conversation/tool unit",
   ))
   let chunks =
-    compaction.chunk_sized(
-      newly_evicted,
+    compaction.chunk_sized_rows(
+      newly_evicted_rows,
       int.max(1000, capacity / 2),
       context.sizing,
     )

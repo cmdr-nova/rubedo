@@ -8,6 +8,7 @@ import albedo_sdk/image_codec
 import albedo_sdk/note
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -188,6 +189,19 @@ pub type Context {
   )
 }
 
+/// One input and its durable occurrence, if it came from the transcript.
+pub type Row {
+  Row(input: types.Input, source: Option(transcript.SourceRef))
+}
+
+pub fn unsourced(inputs: List(types.Input)) -> List(Row) {
+  list.map(inputs, Row(_, None))
+}
+
+pub fn row_inputs(rows: List(Row)) -> List(types.Input) {
+  list.map(rows, fn(row) { row.input })
+}
+
 /// How big a session's requests and history rows are, in provider tokens.
 pub type Sizing {
   Sizing(
@@ -196,9 +210,10 @@ pub type Sizing {
     /// has a count endpoint, else what reported usage measured plus an
     /// estimate of what it does not cover.
     request: fn(List(types.Input)) -> size.Total,
-    /// Each of `inputs`: measured from the reported usage of the calls that
-    /// wrote and first sent it, else estimated.
-    inputs: fn(List(types.Input)) -> List(size.Size),
+    /// Rows are measured by their durable occurrence when billed, else estimated.
+    rows: fn(List(Row)) -> List(size.Size),
+    /// The original request history in order, before any strategy or layer.
+    history: fn() -> List(Row),
     /// An image of this width and height, before any is rendered: estimated.
     image: fn(Int, Int) -> size.Size,
   )
@@ -211,21 +226,48 @@ pub fn estimated_sizing(
   instructions: String,
   tools: List(types.Tool),
 ) -> Sizing {
+  let estimate = fn(inputs) {
+    list.map(inputs, fn(input) { size.estimate(route, [input]) })
+  }
   Sizing(
     fn(inputs) {
       size.total([size.estimate_request(route, instructions, tools, inputs)])
     },
-    fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
+    fn(rows) { estimate(row_inputs(rows)) },
+    fn() { [] },
     fn(width, height) { size.estimate_image(route, width, height) },
   )
+}
+
+/// Rows returned by a prior strategy have only the sources the strategy can
+/// attest to. The original history keeps its sources when no fold applies.
+pub fn prior_rows(sizing: Sizing, prior: Prior) -> List(Row) {
+  case prior.rest_offset {
+    Some(offset) if offset >= 0 -> {
+      let rows = list.drop(sizing.history(), offset)
+      case row_inputs(rows) == prior.rest {
+        True -> rows
+        False -> unsourced(prior.rest)
+      }
+    }
+    _ -> unsourced(prior.rest)
+  }
+}
+
+/// Inputs without a durable occurrence are estimated.
+pub fn size_inputs(
+  sizing: Sizing,
+  inputs: List(types.Input),
+) -> List(size.Size) {
+  sizing.rows(unsourced(inputs))
 }
 
 /// The rows as they were written, for a caller with no provider to convert
 /// them for.
 pub fn unprojected(
-  rows: List(#(Option(String), types.Input)),
-) -> Result(List(types.Input), String) {
-  Ok(list.map(rows, fn(row) { row.1 }))
+  rows: List(transcript.SourcedEntry),
+) -> Result(List(Row), String) {
+  Ok(list.map(rows, fn(row) { Row(row.entry.input, Some(row.source)) }))
 }
 
 /// Whether the request may carry images. It reads the limits the request is
@@ -239,7 +281,12 @@ pub fn reads_images(context: Context) -> Bool {
 /// history they do not cover. Without stored folds, `folds` is empty and
 /// `rest` is the history unchanged.
 pub type Prior {
-  Prior(folds: List(types.Input), rest: List(types.Input))
+  Prior(
+    folds: List(types.Input),
+    rest: List(types.Input),
+    /// Offset when `rest` is the untouched suffix of the input history.
+    rest_offset: Option(Int),
+  )
 }
 
 /// Supplies stored folds for one session's history. The extension that owns
@@ -273,7 +320,7 @@ pub type ScopedFolds {
 /// through, so another provider's or protocol's output arrives in a shape
 /// this one accepts.
 pub type Project =
-  fn(List(#(Option(String), types.Input))) -> Result(List(types.Input), String)
+  fn(List(transcript.SourcedEntry)) -> Result(List(Row), String)
 
 /// `Ok(Nil)` when `condition` holds, else `Error(message)`: the guard every
 /// strategy and retrieval tool states as a boolean with one error string.
@@ -387,7 +434,7 @@ pub fn fits_prompt(context: Context, capacity: Int) -> Result(Nil, String) {
 
 /// The history a strategy sees when no fold provider is enabled.
 pub fn no_prior(history: List(types.Input)) -> Result(Prior, String) {
-  Ok(Prior([], history))
+  Ok(Prior([], history, Some(0)))
 }
 
 /// Applies providers in order; each later one sees only what earlier ones
@@ -399,14 +446,18 @@ pub fn compose_prior(
   project: Project,
 ) -> fn(List(types.Input)) -> Result(Prior, String) {
   fn(history) {
-    list.try_fold(providers, Prior([], history), fn(prior, provider) {
+    list.try_fold(providers, Prior([], history, Some(0)), fn(prior, provider) {
       use next <- result.try(provider.apply(
         ledger,
         session,
         project,
         prior.rest,
       ))
-      Ok(Prior(list.append(prior.folds, next.folds), next.rest))
+      let offset = case prior.rest_offset, next.rest_offset {
+        Some(before), Some(after) -> Some(before + after)
+        _, _ -> None
+      }
+      Ok(Prior(list.append(prior.folds, next.folds), next.rest, offset))
     })
   }
 }
@@ -856,9 +907,19 @@ pub fn split_sized_tail(
   budget: Int,
   sizing: Sizing,
 ) -> #(List(types.Input), List(types.Input)) {
+  let #(evicted, kept) = split_sized_rows(unsourced(history), budget, sizing)
+  #(row_inputs(evicted), row_inputs(kept))
+}
+
+/// Splits known rows into an evicted prefix and a verbatim tail.
+pub fn split_sized_rows(
+  history: List(Row),
+  budget: Int,
+  sizing: Sizing,
+) -> #(List(Row), List(Row)) {
   let kept =
-    list.zip(history, sizing.inputs(history))
-    |> split_starts(fn(row) { is_user(row.0) })
+    list.zip(history, sizing.rows(history))
+    |> split_starts(fn(item) { is_user(item.0.input) })
     |> list.reverse
     |> keep_tail(1, Some(budget), fn(unit) {
       list.fold(unit, 0, fn(sum, row) { sum + size.tokens(row.1) })
@@ -875,8 +936,17 @@ pub fn chunk_sized(
   budget: Int,
   sizing: Sizing,
 ) -> List(List(types.Input)) {
-  list.zip(items, sizing.inputs(items))
-  |> list.map(fn(row) { #([row.0], size.tokens(row.1)) })
+  chunk_sized_rows(unsourced(items), budget, sizing)
+}
+
+/// Groups known rows into chunks under the token budget.
+pub fn chunk_sized_rows(
+  rows: List(Row),
+  budget: Int,
+  sizing: Sizing,
+) -> List(List(types.Input)) {
+  list.zip(rows, sizing.rows(rows))
+  |> list.map(fn(item) { #([item.0.input], size.tokens(item.1)) })
   |> chunk_units(budget)
 }
 

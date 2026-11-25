@@ -5,7 +5,6 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo/storage/requests/sql/by_ids.sql
 ///   src/albedo/storage/requests/sql/cache_loss.sql
 ///   src/albedo/storage/requests/sql/last_turn.sql
 ///   src/albedo/storage/requests/sql/page.sql
@@ -152,20 +151,6 @@ pub fn attach_request(
       sqlight.int(id),
       sqlight.text(session),
     ],
-  )
-}
-
-/// Generated from src/albedo/storage/requests/sql/by_ids.sql
-pub fn by_ids(
-  db db: sqlight.Connection,
-  session session: String,
-  ids ids: String,
-) -> Result(List(RequestRow), String) {
-  albedo_sqlite.rows(
-    "SELECT id, session, seq, kind, profile, provider, account, model, started_ms, finished_ms AS finished_ms, outcome, status, error, input_tokens, cached_input_tokens, cache_creation_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, head_hash, inputs, replaced, projection_hash, strategy, cache_marks, run_id, input_chain, first_event_ms, streamed_events, streamed_thinking_bytes, streamed_output_bytes, first_byte_ms, total_tokens, response_id, model_version, trace_id, effort, cost FROM provider_requests WHERE session = @session AND id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))",
-    on: db,
-    with: [sqlight.text(session), sqlight.text(ids)],
-    expecting: request_row_decoder(),
   )
 }
 
@@ -364,6 +349,53 @@ pub fn linked_rows(
       use produced_by <- decode.field(1, decode.optional(decode.int))
       use first_sent_by <- decode.field(2, decode.optional(decode.int))
       decode.success(LinkedRowsRow(seq:, produced_by:, first_sent_by:))
+    },
+  )
+}
+
+/// Generated from src/albedo/storage/requests/sql/metering_by_ids.sql
+pub type MeteringByIdsRow {
+  MeteringByIdsRow(
+    id: Int,
+    model: String,
+    head_hash: String,
+    replaced: Option(Int),
+    projection_hash: Option(String),
+    strategy: Option(String),
+    input_tokens: Option(Int),
+    output_tokens: Option(Int),
+  )
+}
+
+/// Generated from src/albedo/storage/requests/sql/metering_by_ids.sql
+pub fn metering_by_ids(
+  db db: sqlight.Connection,
+  session session: String,
+  ids ids: String,
+) -> Result(List(MeteringByIdsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id, model, head_hash, replaced, projection_hash, strategy, input_tokens, output_tokens FROM provider_requests WHERE session = @session AND id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)))",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(ids)],
+    expecting: {
+      use id <- decode.field(0, decode.int)
+      use model <- decode.field(1, decode.string)
+      use head_hash <- decode.field(2, decode.string)
+      use replaced <- decode.field(3, decode.optional(decode.int))
+      use projection_hash <- decode.field(4, decode.optional(decode.string))
+      use strategy <- decode.field(5, decode.optional(decode.string))
+      use input_tokens <- decode.field(6, decode.optional(decode.int))
+      use output_tokens <- decode.field(7, decode.optional(decode.int))
+      decode.success(MeteringByIdsRow(
+        id:,
+        model:,
+        head_hash:,
+        replaced:,
+        projection_hash:,
+        strategy:,
+        input_tokens:,
+        output_tokens:,
+      ))
     },
   )
 }

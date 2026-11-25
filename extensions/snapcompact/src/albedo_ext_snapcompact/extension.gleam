@@ -415,11 +415,11 @@ fn stored_prior(
   case
     option.then(saved, fn(archive) {
       compaction.resume(history, archive.cut)
-      |> result.map(fn(split) { #(archive, split.1) })
+      |> result.map(fn(split) { #(archive, split.0, split.1) })
       |> option.from_result
     })
   {
-    Some(#(archive, rest)) -> {
+    Some(#(archive, evicted, rest)) -> {
       let pages = paginate_cells(archive.text, fold_page_cells)
       let total = int.to_string(list.length(pages))
       let folds =
@@ -433,7 +433,7 @@ fn stored_prior(
             <> string.replace(page, newline_cell, "\n"),
           )
         })
-      Ok(compaction.Prior(folds, rest))
+      Ok(compaction.Prior(folds, rest, Some(list.length(evicted))))
     }
     _ -> compaction.no_prior(history)
   }
@@ -523,7 +523,7 @@ type Survey {
     folded: List(types.Input),
     previous: Option(Archive),
     evicted: List(types.Input),
-    rest: List(types.Input),
+    rest: List(compaction.Row),
     current: List(types.Input),
     status: String,
     shape: Shape,
@@ -542,7 +542,9 @@ fn survey(
 ) -> Result(Survey, String) {
   // Other strategies' folds are already summaries: they stay as text ahead
   // of the archive, so the frame budget only ever drops raw rows.
-  use compaction.Prior(folds, folded) <- result.try(context.prior(history))
+  use prior <- result.try(context.prior(history))
+  let rows = compaction.prior_rows(context.sizing, prior)
+  let compaction.Prior(folds, folded, _) = prior
   use saved <- result.try(load_archive(context.storage, context.session))
   // An archive this history no longer matches is ignored until the next
   // compaction replaces it.
@@ -585,7 +587,7 @@ fn survey(
     folded:,
     previous:,
     evicted:,
-    rest:,
+    rest: list.drop(rows, list.length(folded) - list.length(rest)),
     current:,
     status:,
     shape:,
@@ -611,7 +613,7 @@ fn visual_project(
 ) -> Result(compaction.View, String) {
   use survey <- result.try(survey(config, context, history))
   let #(newly_evicted, _) =
-    compaction.split_sized_tail(survey.rest, survey.tail_budget, context.sizing)
+    compaction.split_sized_rows(survey.rest, survey.tail_budget, context.sizing)
   Ok(compaction.View(
     list.append(survey.folds, survey.current),
     observation(
@@ -637,7 +639,7 @@ fn visual_compact(
 ) -> Result(Bool, String) {
   use survey <- result.try(survey(config, context, history))
   case
-    compaction.split_sized_tail(survey.rest, survey.tail_budget, context.sizing)
+    compaction.split_sized_rows(survey.rest, survey.tail_budget, context.sizing)
   {
     #([], _) -> Ok(False)
     #(newly_evicted, _) -> {
@@ -647,7 +649,7 @@ fn visual_compact(
           survey.limit,
           survey.previous,
           survey.evicted,
-          newly_evicted,
+          compaction.row_inputs(newly_evicted),
         )
       use _ <- result.try(save_archive(
         context.storage,

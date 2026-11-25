@@ -174,7 +174,20 @@ pub fn sized(
   context: compaction.Context,
   inputs: List(types.Input),
 ) -> List(#(types.Input, Int)) {
-  list.zip(inputs, list.map(context.sizing.inputs(inputs), size.tokens))
+  list.zip(
+    inputs,
+    list.map(compaction.size_inputs(context.sizing, inputs), size.tokens),
+  )
+}
+
+/// Prices a durable selection, preserving each occurrence even when text repeats.
+pub fn sized_sources(
+  context: compaction.Context,
+  rows: List(transcript.SourcedEntry),
+) -> List(#(transcript.SourcedEntry, Int)) {
+  let occurrences =
+    list.map(rows, fn(row) { compaction.Row(row.entry.input, Some(row.source)) })
+  list.zip(rows, list.map(context.sizing.rows(occurrences), size.tokens))
 }
 
 fn weight(sized: List(#(a, Int))) -> Int {
@@ -194,11 +207,11 @@ pub fn request_size(
 /// tokens would evict.
 pub fn foldable_tokens(
   context: compaction.Context,
-  inputs: List(types.Input),
+  rows: List(compaction.Row),
   budget: Int,
 ) -> Int {
-  let steps =
-    compaction.split_steps(sized(context, inputs), fn(item) { item.0 })
+  let sized = list.zip(rows, list.map(context.sizing.rows(rows), size.tokens))
+  let steps = compaction.split_steps(sized, fn(item) { item.0.input })
   let kept =
     steps
     |> list.reverse
@@ -226,7 +239,9 @@ pub fn project(
   use #(prior, rows) <- result.try(case frontier {
     [] ->
       context.prior(history)
-      |> result.map(fn(prior) { #(prior, prior.rest) })
+      |> result.map(fn(prior) {
+        #(prior, compaction.prior_rows(context.sizing, prior))
+      })
     _ -> Ok(#(split(frontier, history, uncovered), uncovered.tail))
   })
   let current = list.append(prior.folds, prior.rest)
@@ -391,11 +406,8 @@ pub fn before_tail(
   rows: List(transcript.SourcedEntry),
   budget: Int,
 ) -> List(transcript.SourcedEntry) {
-  let sizes =
-    sized(context, list.map(rows, fn(row) { row.entry.input }))
-    |> list.map(fn(item) { item.1 })
   let turns =
-    compaction.split_steps(list.zip(rows, sizes), fn(item) {
+    compaction.split_steps(sized_sources(context, rows), fn(item) {
       { item.0 }.entry.input
     })
   let kept =
@@ -575,7 +587,7 @@ pub fn measure(context: compaction.Context) -> Measure {
             option.to_result(summary.1, Nil) |> result.try(dict.get(outputs, _))
           {
             Ok(tokens) -> [size.Measured(tokens, size.ReportedUsage)]
-            Error(Nil) -> context.sizing.inputs(shown(summary))
+            Error(Nil) -> compaction.size_inputs(context.sizing, shown(summary))
           }
         })
         |> size.total
@@ -613,7 +625,7 @@ pub fn seed(
   history: List(types.Input),
   snapshot: conversation.Snapshot,
 ) -> Result(Bool, String) {
-  use compaction.Prior(folds, rest) <- result.try(context.prior(history))
+  use compaction.Prior(folds, rest, _) <- result.try(context.prior(history))
   use <- bool.guard(folds == [], Ok(False))
   use cut <- result.try(conversation.latest_user_seq(
     context.storage,
@@ -631,13 +643,11 @@ pub fn seed(
         cut,
         snapshot.upper,
         [],
-        fn(rows, item) {
-          transcript.Continue([#(item.entry.provider, item.entry.input), ..rows])
-        },
+        fn(rows, item) { transcript.Continue([item, ..rows]) },
       )
       |> result.try(fn(rows) { context.project(list.reverse(rows)) })
       |> result.map(fn(projected) {
-        case projected == rest {
+        case compaction.row_inputs(projected) == rest {
           True -> Some(cut)
           False -> None
         }
@@ -679,7 +689,7 @@ pub type Saved {
 /// the graph covers alone, so a new message changes nothing before the tail
 /// and the request stays append-only until the next fold.
 pub type Uncovered {
-  Uncovered(tail: List(types.Input), task: Option(#(Int, types.Input)))
+  Uncovered(tail: List(compaction.Row), task: Option(#(Int, types.Input)))
 }
 
 pub fn saved(context: compaction.Context) -> Result(Saved, String) {
@@ -729,13 +739,13 @@ fn uncovered_of(
 ) -> Result(Uncovered, String) {
   let rows = fn(first, last) {
     conversation.fold_sources(handle, snapshot, first, last, [], fn(rows, item) {
-      transcript.Continue([#(item.entry.provider, item.entry.input), ..rows])
+      transcript.Continue([item, ..rows])
     })
     |> result.try(fn(rows) { project(list.reverse(rows)) })
   }
   use tail <- result.try(rows(covered + 1, snapshot.upper))
   let continues = case tail {
-    [first, ..] -> !compaction.is_user(first)
+    [first, ..] -> !compaction.is_user(first.input)
     [] -> True
   }
   use task <- result.try(case stats.covered_user {
@@ -744,7 +754,7 @@ fn uncovered_of(
       |> result.map(fn(inputs) {
         list.first(inputs)
         |> option.from_result
-        |> option.map(fn(input) { #(seq, input) })
+        |> option.map(fn(row) { #(seq, row.input) })
       })
     _ -> Ok(None)
   })
@@ -790,7 +800,7 @@ fn projection(
   history: List(types.Input),
   uncovered: Uncovered,
 ) -> List(types.Input) {
-  let compaction.Prior(folds, rest) = split(frontier, history, uncovered)
+  let compaction.Prior(folds, rest, _) = split(frontier, history, uncovered)
   list.append(folds, rest)
 }
 
@@ -804,7 +814,7 @@ fn split(
   uncovered: Uncovered,
 ) -> compaction.Prior {
   case frontier, uncovered.task {
-    [], _ -> compaction.Prior([], history)
+    [], _ -> compaction.Prior([], history, Some(0))
     nodes, Some(#(seq, task)) -> {
       let #(before, after) =
         list.split_while(nodes, fn(node) { node.last_seq < seq })
@@ -814,10 +824,16 @@ fn split(
           [task],
           list.map(after, node_input),
         ]),
-        uncovered.tail,
+        compaction.row_inputs(uncovered.tail),
+        None,
       )
     }
-    nodes, None -> compaction.Prior(list.map(nodes, node_input), uncovered.tail)
+    nodes, None ->
+      compaction.Prior(
+        list.map(nodes, node_input),
+        compaction.row_inputs(uncovered.tail),
+        None,
+      )
   }
 }
 
@@ -928,9 +944,8 @@ fn separate_leaf(
   // The rows go out as the request's provider reads them, the way a
   // turn's history does: another provider's output is converted first.
   use inputs <- result.try(
-    context.project(
-      list.map(eligible, fn(item) { #(item.entry.provider, item.entry.input) }),
-    ),
+    context.project(eligible)
+    |> result.map(compaction.row_inputs),
   )
   summary(context, remembered, inputs, leaf_instructions, source_text)
 }

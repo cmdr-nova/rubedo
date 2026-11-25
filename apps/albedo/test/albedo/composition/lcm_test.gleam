@@ -5,6 +5,7 @@ import albedo/session/family as core_family
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import albedo_sqlite
 
 import albedo/composition/extensions
@@ -56,17 +57,14 @@ fn route() -> size.Route {
 /// with no history, is no request a provider reported: it is estimated.
 fn reported_sizing(tokens: Int) -> compaction.Sizing {
   let route = route()
-  compaction.Sizing(
-    fn(inputs) {
-      case inputs {
-        [] ->
-          size.total([size.Estimated(python_pinned(), size.correction(route))])
-        _ -> size.total([size.Measured(tokens, size.ReportedUsage)])
-      }
-    },
-    fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
-    fn(width, height) { size.estimate_image(route, width, height) },
-  )
+  let sizing = compaction.estimated_sizing(route, "", [])
+  compaction.Sizing(..sizing, request: fn(inputs) {
+    case inputs {
+      [] ->
+        size.total([size.Estimated(python_pinned(), size.correction(route))])
+      _ -> size.total([size.Measured(tokens, size.ReportedUsage)])
+    }
+  })
 }
 
 fn host_with(
@@ -619,7 +617,13 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
       history,
       True,
       fn(_) { Nil },
-      fn(rows) { Ok(list.map(rows, fn(_) { types.Assistant("converted") })) },
+      fn(rows) {
+        Ok(
+          list.map(rows, fn(_) {
+            compaction.Row(types.Assistant("converted"), None)
+          }),
+        )
+      },
       fn() { False },
       None,
     )
@@ -828,9 +832,13 @@ fn archive() -> extension.Extension {
     [
       extension.FoldPlugin(
         compaction.ScopedFolds("archive", ["archive"], fn(_, _, _, history) {
-          let assert Ok(#(_, rest)) =
+          let assert Ok(#(evicted, rest)) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
-          Ok(compaction.Prior([types.User("[archive pages]")], rest))
+          Ok(compaction.Prior(
+            [types.User("[archive pages]")],
+            rest,
+            Some(list.length(evicted)),
+          ))
         }),
       ),
     ],
@@ -897,12 +905,11 @@ fn mismatched_archive() -> extension.Extension {
         compaction.ScopedFolds("archive", ["archive"], fn(_, _, _, history) {
           let assert Ok(#(_, [_, ..rest])) =
             compaction.resume(history, compaction.cut_of(list.take(history, 4)))
-          Ok(
-            compaction.Prior([types.User("[archive pages]")], [
-              types.User("rewritten"),
-              ..rest
-            ]),
-          )
+          Ok(compaction.Prior(
+            [types.User("[archive pages]")],
+            [types.User("rewritten"), ..rest],
+            None,
+          ))
         }),
       ),
     ],
@@ -951,12 +958,17 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
   save(host, history)
   let assert Ok(_) = compact(host, session, fn(_) { Ok("folded") }, history)
   // A conversion that is not one input per row, as a protocol switch makes.
-  let project = fn(rows: List(#(option.Option(String), types.Input))) {
+  let project = fn(rows: List(transcript.SourcedEntry)) {
     Ok(
       list.flat_map(rows, fn(row) {
-        case row.1 {
-          types.Assistant(text) -> [types.Assistant("converted " <> text)]
-          input -> [input, input]
+        case row.entry.input {
+          types.Assistant(text) -> [
+            compaction.Row(
+              types.Assistant("converted " <> text),
+              Some(row.source),
+            ),
+          ]
+          input -> compaction.unsourced([input, input])
         }
       }),
     )

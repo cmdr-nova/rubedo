@@ -1390,16 +1390,16 @@ fn prepare(
     fn(rows) {
       rows
       |> list.reverse
-      |> list.map(fn(row) {
-        transcript.Entry(row.1, None, row.0, None, None, None, False)
+      |> list.map(fn(row: transcript.SourcedEntry) {
+        transcript.Entry(..row.entry, source: Some(row.source))
       })
-      |> projection.for_model(
+      |> projection.entries_for_model(
         state.profile,
         state.upstream.protocol,
         replay_repair,
       )
       // The projection answers newest first, as the session keeps history.
-      |> result.map(list.reverse)
+      |> result.map(fn(entries) { sizing_history(list.reverse(entries)) })
     },
     fn() { cached(state) },
     Some(sizing(state, original_entries)),
@@ -1454,37 +1454,61 @@ fn sizing(
         },
       )
     },
-    inputs: fn(inputs) { row_sizes(state, route, original_entries, inputs) },
+    rows: fn(rows) {
+      row_sizes(runtime.ledger(state.host), state.session, route, rows)
+    },
+    history: fn() { sizing_history(original_entries) },
     image: fn(width, height) { size.estimate_image(route, width, height) },
   )
 }
 
-/// Each of `inputs` as reported usage priced the row it came from, else
-/// estimated.
-fn row_sizes(
-  state: Loop,
-  route: size.Route,
-  entries: List(transcript.Entry),
-  inputs: List(types.Input),
-) -> List(size.Size) {
-  let seqs =
-    entries
-    |> list.filter_map(fn(entry) {
+/// Projection can split one durable row into several inputs. Its reported
+/// tokens cannot price any one of the parts.
+fn sizing_history(entries: List(transcript.Entry)) -> List(compaction.Row) {
+  let counts =
+    list.fold(entries, dict.new(), fn(counts, entry) {
       case entry.source {
-        Some(transcript.SourceRef(session, seq)) if session == state.session ->
-          Ok(#(entry.input, seq))
-        _ -> Error(Nil)
+        Some(source) ->
+          dict.upsert(counts, source, fn(count) { option.unwrap(count, 0) + 1 })
+        None -> counts
       }
     })
-    |> dict.from_list
-  let asked = list.filter_map(inputs, fn(input) { dict.get(seqs, input) })
-  let costs =
-    requests.row_costs(runtime.ledger(state.host), state.session, asked)
-    |> result.unwrap(dict.new())
-  list.map(inputs, fn(input) {
-    case dict.get(seqs, input) |> result.try(dict.get(costs, _)) {
+  list.map(entries, fn(entry) {
+    let source = case entry.source {
+      Some(source) ->
+        case dict.get(counts, source) {
+          Ok(1) -> Some(source)
+          _ -> None
+        }
+      None -> None
+    }
+    compaction.Row(entry.input, source)
+  })
+}
+
+/// Each of `inputs` as reported usage priced the row it came from, else
+/// estimated.
+pub fn row_sizes(
+  ledger: store.Store,
+  session: String,
+  route: size.Route,
+  rows: List(compaction.Row),
+) -> List(size.Size) {
+  let source_seq = fn(row: compaction.Row) {
+    case row.source {
+      Some(transcript.SourceRef(origin, seq)) if origin == session -> Ok(seq)
+      _ -> Error(Nil)
+    }
+  }
+  let asked = list.filter_map(rows, source_seq)
+  let costs = case asked {
+    [] -> dict.new()
+    _ -> requests.row_costs(ledger, session, asked) |> result.unwrap(dict.new())
+  }
+  list.map(rows, fn(row) {
+    case source_seq(row) |> result.try(dict.get(costs, _)) {
       Ok(tokens) -> size.Measured(tokens, size.ReportedUsage)
-      Error(Nil) -> size.estimate(route, [input])
+      Error(Nil) -> size.estimate(route, [row.input])
     }
   })
 }

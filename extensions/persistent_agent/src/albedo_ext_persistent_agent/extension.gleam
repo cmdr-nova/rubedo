@@ -306,7 +306,7 @@ fn project(
 /// What a request shows under the saved graph: its inputs, how many lead
 /// with memories, and the rows a fold could still take.
 type View {
-  View(inputs: List(types.Input), folds: Int, rows: List(types.Input))
+  View(inputs: List(types.Input), folds: Int, rows: List(compaction.Row))
 }
 
 fn view(
@@ -322,14 +322,14 @@ fn view(
       View(
         list.append(prior.folds, prior.rest),
         list.length(prior.folds),
-        prior.rest,
+        compaction.prior_rows(context.sizing, prior),
       )
     }
     frontier -> {
       use uncovered <- result.try(lcm.shown(context, state))
       use remembered <- result.map(recollection(context, frontier, uncovered))
       View(
-        list.append(remembered, uncovered.tail),
+        list.append(remembered, compaction.row_inputs(uncovered.tail)),
         list.length(remembered),
         uncovered.tail,
       )
@@ -363,7 +363,7 @@ fn recollection(
 
 fn bridge(uncovered: lcm.Uncovered) -> List(types.Input) {
   let opens_with_user = case uncovered.tail {
-    [first, ..] -> compaction.is_user(first)
+    [first, ..] -> compaction.is_user(first.input)
     [] -> True
   }
   case opens_with_user, uncovered.task {
@@ -527,7 +527,7 @@ fn waits(
 ) -> Bool {
   use <- bool.guard(context.force, False)
   let tokens =
-    lcm.sized(context, list.map(rest, fn(row) { row.entry.input }))
+    lcm.sized_sources(context, rest)
     |> list.fold(0, fn(total, item) { total + item.1 })
   tokens < config.chunk_tokens
 }
@@ -587,9 +587,8 @@ fn remember(
     Ok(_) -> replayed
     Error(_) -> {
       use inputs <- result.try(
-        context.project(
-          list.map(rows, fn(row) { #(row.entry.provider, row.entry.input) }),
-        ),
+        context.project(rows)
+        |> result.map(compaction.row_inputs),
       )
       lcm.summary_with(
         context,

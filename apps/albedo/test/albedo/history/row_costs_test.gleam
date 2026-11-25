@@ -4,13 +4,19 @@
 //// something else, so its rows go unpriced rather than wrongly priced. An
 //// end-to-end run cannot read these per-row prices, so they are pinned here.
 
+import albedo/model_loop/loop
 import albedo/runtime
 import albedo/session/session_fixture
 import albedo/storage/requests
+import albedo_model as types
+import albedo_model/size
+import albedo_sdk/compaction
 import albedo_sdk/store
+import albedo_sdk/transcript
 import albedo_sqlite
 import gleam/dict
 import gleam/dynamic/decode
+import gleam/option.{None, Some}
 import sqlight
 
 fn call(
@@ -74,5 +80,22 @@ pub fn rows_are_priced_only_across_calls_of_one_projection_test() -> Nil {
   assert dict.get(costs, result) == Ok(150 - 100 - 10)
   assert dict.get(costs, second_reply) == Ok(5)
   assert dict.get(costs, after) == Error(Nil)
+  let text = types.Assistant("the same message")
+  let earlier = compaction.Row(text, Some(transcript.SourceRef("costs", reply)))
+  let later =
+    compaction.Row(text, Some(transcript.SourceRef("costs", second_reply)))
+  let copy = compaction.Row(text, None)
+  let foreign = compaction.Row(text, Some(transcript.SourceRef("other", reply)))
+  let route = size.Route("", "model", size.by_bytes)
+  let estimate = size.estimate(route, [text])
+  assert loop.row_sizes(ledger, "costs", route, [earlier, later, copy, foreign])
+    == [
+      size.Measured(10, size.ReportedUsage),
+      size.Measured(5, size.ReportedUsage),
+      estimate,
+      estimate,
+    ]
+  assert loop.row_sizes(ledger, "costs", route, [later])
+    == [size.Measured(5, size.ReportedUsage)]
   runtime.stop(host)
 }

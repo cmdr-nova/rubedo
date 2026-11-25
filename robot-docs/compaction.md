@@ -37,8 +37,10 @@ their input chain, nothing when the reply reported no usage), and that a request
 continues it only while it starts with the same inputs.
 [The loop](../apps/albedo/src/albedo/model_loop/loop.gleam) keeps the value
 between steps and rebuilds it from the request ledger after a restart. Rows are
-priced from the reported usage of the calls that wrote and first sent them
-(`requests.row_costs`), else estimated. The
+priced by their source session and sequence from the reported usage of the calls
+that wrote and first sent them (`requests.row_costs`). Inputs without a known
+source use estimates, including synthesized inputs with the same content as a
+transcript row and one-to-many provider projections. The
 [link lookup](../apps/albedo/src/albedo/storage/requests/sql/linked_rows.sql)
 reads the requested rows once and then finds the other transcript rows that
 share their provider requests.
@@ -79,6 +81,26 @@ Anthropic's `request_too_large`, and Anthropic's 400 `invalid_request_error`
 screenshots reaches those limits long before its window. That compaction never
 replays the refused request to summarize it, since the summary would be refused
 the same.
+
+## Row sizing in extensions
+
+Use `context.sizing.rows(rows)` when each `compaction.Row` carries the origin of
+the occurrence it represents. Use
+`compaction.size_inputs(context.sizing, inputs)` for bare inputs, including
+summaries and notes created by the strategy. This replaces
+`context.sizing.inputs(inputs)`.
+
+A stored-fold provider returns `compaction.Prior(folds, rest, rest_offset)`. Set
+`rest_offset` to `Some(list.length(evicted))` if the provider removes `evicted`
+and returns the untouched suffix. Use `None` if the provider rewrites or
+reorders that history. Use `compaction.no_prior(history)` when it applies no
+folds. A strategy can get that suffix's sourced rows from
+`compaction.prior_rows(context.sizing, prior)`.
+
+The `compaction.Project` callback receives `transcript.SourcedEntry` values and
+returns `compaction.Row` values. Preserve a source when one projected input
+represents the source occurrence. Give a merged or split input `None` for its
+source when one occurrence cannot price it.
 
 ## Strategies
 

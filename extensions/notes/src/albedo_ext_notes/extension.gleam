@@ -347,7 +347,7 @@ fn describe(
   let detail = case failure, saved {
     Some(reason), _ -> "; notes refresh failed: " <> reason
     None, Some(Saved(_, text)) -> {
-      let notes = size.total(sizing.inputs([handoff(text)]))
+      let notes = size.total(compaction.size_inputs(sizing, [handoff(text)]))
       "; notes: "
       <> int.to_string(size.total_tokens(notes))
       <> " tokens, "

@@ -852,9 +852,7 @@ pub fn row_costs(
       })
       |> list.unique
     let ids = json.array(ids, json.int) |> json.to_string
-    use calls <- result.map(
-      requests_sql.by_ids(db:, session:, ids:) |> request_rows,
-    )
+    use calls <- result.map(requests_sql.metering_by_ids(db:, session:, ids:))
     let calls = list.map(calls, fn(call) { #(call.id, call) }) |> dict.from_list
     dict.merge(reply_costs(rows, calls), sent_costs(rows, calls))
   })
@@ -863,10 +861,13 @@ pub fn row_costs(
 type Linked =
   requests_sql.LinkedRowsRow
 
+type Metering =
+  requests_sql.MeteringByIdsRow
+
 /// Each call's output on the last row it wrote, 0 on its other rows.
 fn reply_costs(
   rows: List(Linked),
-  calls: dict.Dict(Int, Row),
+  calls: dict.Dict(Int, Metering),
 ) -> dict.Dict(Int, Int) {
   rows
   |> list.filter_map(fn(row) {
@@ -877,7 +878,8 @@ fn reply_costs(
   |> list.flat_map(fn(batch) {
     let #(call, seqs) = batch
     case dict.get(calls, call) {
-      Ok(Row(output_tokens: Some(output), ..)) -> priced(seqs, output)
+      Ok(requests_sql.MeteringByIdsRow(output_tokens: Some(output), ..)) ->
+        priced(seqs, output)
       _ -> []
     }
   })
@@ -888,7 +890,7 @@ fn reply_costs(
 /// first sent that no call wrote, 0 on the others.
 fn sent_costs(
   rows: List(Linked),
-  calls: dict.Dict(Int, Row),
+  calls: dict.Dict(Int, Metering),
 ) -> dict.Dict(Int, Int) {
   rows
   |> list.filter_map(fn(row) {
@@ -928,7 +930,7 @@ fn sent_costs(
 
 /// The input `current` added over `previous` beyond its replayed output,
 /// when both carried the same prefix shape.
-fn growth(previous: Row, current: Row) -> Option(Int) {
+fn growth(previous: Metering, current: Metering) -> Option(Int) {
   let same =
     previous.model == current.model
     && previous.head_hash == current.head_hash
