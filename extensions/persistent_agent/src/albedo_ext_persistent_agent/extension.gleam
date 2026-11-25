@@ -840,11 +840,11 @@ fn merge(
 /// that finishes is kept even when another fails, and the fold then fails
 /// with the first failure, so a retry rewrites only what is left.
 fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
-  use frontier <- result.try(graph.frontier(context.storage, context.session))
-  use voices <- result.try(graph.frontier_voices(
+  use voiced_frontier <- result.try(graph.frontier_with_voices(
     context.storage,
     context.session,
   ))
+  let frontier = list.map(voiced_frontier, fn(entry) { entry.0 })
   use spans <- result.try(graph.spans(
     context.storage,
     context.session,
@@ -859,9 +859,9 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     context.session,
   ))
   use chosen <- result.try(
-    frontier
-    |> list.index_map(fn(node, index) { #(node, index) })
-    |> list.filter(fn(entry) { reformable(entry.0, voices, spans, since) })
+    voiced_frontier
+    |> list.index_map(fn(entry, index) { #(entry.0, entry.1, index) })
+    |> list.filter(fn(entry) { reformable(entry.0, entry.1, spans, since) })
     |> list.try_map(fn(entry) {
       conversation.fold_sources(
         context.storage,
@@ -871,7 +871,7 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
         [],
         fn(rows, item) { transcript.Continue([item, ..rows]) },
       )
-      |> result.map(fn(rows) { #(entry.0, entry.1, list.reverse(rows)) })
+      |> result.map(fn(rows) { #(entry.0, entry.2, list.reverse(rows)) })
     }),
   )
   case chosen {
@@ -926,14 +926,14 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
 /// another strategy's archive.
 fn reformable(
   node: graph.Node,
-  voices: Dict(Int, String),
+  voice: String,
   spans: Dict(Int, #(Int, Int)),
   since: Int,
 ) -> Bool {
   use <- bool.guard(node.depth != 0, False)
   use <- bool.guard(node.summary == lcm.archived_pointer, False)
   use <- bool.guard(node.cut_off, True)
-  use <- bool.guard(dict.get(voices, node.id) != Ok(graph.spec_voice), False)
+  use <- bool.guard(voice != graph.spec_voice, False)
   let recent = case dict.get(spans, node.id) {
     Ok(#(_, last)) -> last >= since
     Error(_) -> False

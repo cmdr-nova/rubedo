@@ -22,7 +22,6 @@ import albedo_model/size
 import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension
-import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
@@ -306,8 +305,10 @@ pub fn legacy_graph_upgrade_rolls_back_and_backfills_cutoffs_once_test() -> Nil 
   let assert Ok(frontier) = graph.frontier(lcm_storage(ledger), "lcm-test")
   list.map(frontier, fn(node) { node.written_by })
   |> should.equal([None, None, None])
-  let assert Ok(voices) = graph.frontier_voices(lcm_storage(ledger), "lcm-test")
-  dict.values(voices) |> should.equal(["spec", "spec", "spec"])
+  let assert Ok(entries) =
+    graph.frontier_with_voices(lcm_storage(ledger), "lcm-test")
+  list.map(entries, fn(entry) { entry.1 })
+  |> should.equal(["spec", "spec", "spec"])
   // Once the column exists, the text decides nothing.
   let assert Ok(_) =
     graph.save_leaves(lcm_storage(ledger), "lcm-test", [

@@ -38,7 +38,10 @@ continues it only while it starts with the same inputs.
 [The loop](../apps/albedo/src/albedo/model_loop/loop.gleam) keeps the value
 between steps and rebuilds it from the request ledger after a restart. Rows are
 priced from the reported usage of the calls that wrote and first sent them
-(`requests.row_costs`), else estimated.
+(`requests.row_costs`), else estimated. The
+[link lookup](../apps/albedo/src/albedo/storage/requests/sql/linked_rows.sql)
+reads the requested rows once and then finds the other transcript rows that
+share their provider requests.
 [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
 that estimates: a crude length measure, with clips priced by their route
 (`size.Route.clips`, see [media](media.md)), times a correction each response
@@ -149,6 +152,11 @@ tables belong to `lcm-memory`, which initializes them and removes the graph when
 a session is deleted. `coding-lcm` and `persistent-agent` declare its owner, so
 the graph's functions run under its storage handle whichever strategy calls
 them. `persistent-agent` initializes and cleans up its own failed-merge records.
+
+`lcm.grep` walks summary pages in node order within the session and matches
+Unicode text in Gleam. It looks up the first frontier node covering each
+returned source row. Pages with several source hits share a scan of the
+frontier. See [graph search](../packages/albedo_lcm/src/albedo_lcm/graph.gleam).
 
 `persistent-agent` consolidates memories while they take more than
 `memoryTokens` and stops once they fit it. Six tenths of `memoryTokens` only

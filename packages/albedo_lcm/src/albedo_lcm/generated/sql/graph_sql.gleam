@@ -7,10 +7,25 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_lcm/graph/sql/child_nodes.sql
 ///   src/albedo_lcm/graph/sql/frontier.sql
+pub type FrontierRow {
+  FrontierRow(
+    id: Int,
+    depth: Int,
+    first_seq: Int,
+    last_seq: Int,
+    summary: String,
+    cut_off: Int,
+    written_by: Option(Int),
+    voice: String,
+  )
+}
+
+/// Shared return type for queries in this directory:
+///   src/albedo_lcm/graph/sql/child_nodes.sql
 ///   src/albedo_lcm/graph/sql/read_node.sql
 ///   src/albedo_lcm/graph/sql/search_nodes.sql
+///   src/albedo_lcm/graph/sql/search_scoped_nodes.sql
 pub type NodeRow {
   NodeRow(
     id: Int,
@@ -21,6 +36,27 @@ pub type NodeRow {
     cut_off: Int,
     written_by: Option(Int),
   )
+}
+
+fn frontier_row_decoder() -> decode.Decoder(FrontierRow) {
+  use id <- decode.field(0, decode.int)
+  use depth <- decode.field(1, decode.int)
+  use first_seq <- decode.field(2, decode.int)
+  use last_seq <- decode.field(3, decode.int)
+  use summary <- decode.field(4, decode.string)
+  use cut_off <- decode.field(5, decode.int)
+  use written_by <- decode.field(6, decode.optional(decode.int))
+  use voice <- decode.field(7, decode.string)
+  decode.success(FrontierRow(
+    id:,
+    depth:,
+    first_seq:,
+    last_seq:,
+    summary:,
+    cut_off:,
+    written_by:,
+    voice:,
+  ))
 }
 
 fn node_row_decoder() -> decode.Decoder(NodeRow) {
@@ -103,6 +139,29 @@ pub fn covering_node(
     on: db,
     with: [sqlight.text(session), sqlight.int(seq)],
     expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_lcm/graph/sql/covering_nodes.sql
+pub type CoveringNodesRow {
+  CoveringNodesRow(seq: Int, node: Option(Int))
+}
+
+/// Generated from src/albedo_lcm/graph/sql/covering_nodes.sql
+pub fn covering_nodes(
+  db db: sqlight.Connection,
+  seqs seqs: String,
+  session session: String,
+) -> Result(List(CoveringNodesRow), String) {
+  albedo_sqlite.rows(
+    "WITH requested AS ( SELECT CAST(value AS INTEGER) AS seq FROM json_each(@seqs) ), frontier AS MATERIALIZED ( SELECT n.id, n.first_seq, n.last_seq FROM lcm_compaction_node n WHERE n.session = @session AND n.first_seq <= (SELECT max(seq) FROM requested) AND n.last_seq >= (SELECT min(seq) FROM requested) AND NOT EXISTS ( SELECT 1 FROM lcm_compaction_edge e WHERE e.child = n.id ) ) SELECT seq, ( SELECT id FROM frontier WHERE first_seq <= requested.seq AND last_seq >= requested.seq ORDER BY first_seq, id LIMIT 1 ) AS node FROM requested",
+    on: db,
+    with: [sqlight.text(seqs), sqlight.text(session)],
+    expecting: {
+      use seq <- decode.field(0, decode.int)
+      use node <- decode.field(1, decode.optional(decode.int))
+      decode.success(CoveringNodesRow(seq:, node:))
+    },
   )
 }
 
@@ -292,34 +351,12 @@ pub fn fork_pending(
 pub fn frontier(
   db db: sqlight.Connection,
   session session: String,
-) -> Result(List(NodeRow), String) {
+) -> Result(List(FrontierRow), String) {
   albedo_sqlite.rows(
-    "SELECT n.id, n.depth, n.first_seq, n.last_seq, n.summary, n.cut_off, n.written_by FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child = n.id WHERE n.session = @session AND e.child IS NULL ORDER BY n.first_seq, n.id",
+    "SELECT n.id, n.depth, n.first_seq, n.last_seq, n.summary, n.cut_off, n.written_by, n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child = n.id WHERE n.session = @session AND e.child IS NULL ORDER BY n.first_seq, n.id",
     on: db,
     with: [sqlight.text(session)],
-    expecting: node_row_decoder(),
-  )
-}
-
-/// Generated from src/albedo_lcm/graph/sql/frontier_voices.sql
-pub type FrontierVoicesRow {
-  FrontierVoicesRow(id: Int, voice: String)
-}
-
-/// Generated from src/albedo_lcm/graph/sql/frontier_voices.sql
-pub fn frontier_voices(
-  db db: sqlight.Connection,
-  session session: String,
-) -> Result(List(FrontierVoicesRow), String) {
-  albedo_sqlite.rows(
-    "SELECT n.id, n.voice FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child = n.id WHERE n.session = @session AND e.child IS NULL",
-    on: db,
-    with: [sqlight.text(session)],
-    expecting: {
-      use id <- decode.field(0, decode.int)
-      use voice <- decode.field(1, decode.string)
-      decode.success(FrontierVoicesRow(id:, voice:))
-    },
+    expecting: frontier_row_decoder(),
   )
 }
 
@@ -595,23 +632,37 @@ pub fn rewind_state(
 /// Generated from src/albedo_lcm/graph/sql/search_nodes.sql
 pub fn search_nodes(
   db db: sqlight.Connection,
-  predicates predicates: List(template.Predicate),
   session session: String,
   after_id after_id: Int,
   upper_id upper_id: Int,
 ) -> Result(List(NodeRow), String) {
   albedo_sqlite.rows(
-    template.predicates(
-      "SELECT id, depth, first_seq, last_seq, summary, cut_off, written_by FROM lcm_compaction_node WHERE 1",
-      " AND session = @session AND id > @after_id AND id <= @upper_id ORDER BY id LIMIT 128",
-      predicates,
-    ),
+    "SELECT id, depth, first_seq, last_seq, summary, cut_off, written_by FROM lcm_compaction_node WHERE session = @session AND id > @after_id AND id <= @upper_id ORDER BY id LIMIT 128",
     on: db,
-    with: template.bindings(predicates, then: [
+    with: [sqlight.text(session), sqlight.int(after_id), sqlight.int(upper_id)],
+    expecting: node_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo_lcm/graph/sql/search_scoped_nodes.sql
+pub fn search_scoped_nodes(
+  db db: sqlight.Connection,
+  session session: String,
+  first_seq first_seq: Int,
+  last_seq last_seq: Int,
+  after_id after_id: Int,
+  upper_id upper_id: Int,
+) -> Result(List(NodeRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id, depth, first_seq, last_seq, summary, cut_off, written_by FROM lcm_compaction_node INDEXED BY lcm_compaction_node_session WHERE session = @session AND first_seq >= @first_seq AND last_seq <= @last_seq AND id > @after_id AND id <= @upper_id ORDER BY id LIMIT 128",
+    on: db,
+    with: [
       sqlight.text(session),
+      sqlight.int(first_seq),
+      sqlight.int(last_seq),
       sqlight.int(after_id),
       sqlight.int(upper_id),
-    ]),
+    ],
     expecting: node_row_decoder(),
   )
 }

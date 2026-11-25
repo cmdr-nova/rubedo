@@ -188,9 +188,33 @@ pub fn frontier(
   caller: storage.Storage,
   session: String,
 ) -> Result(List(Node), String) {
+  frontier_with_voices(caller, session)
+  |> result.map(list.map(_, fn(entry) { entry.0 }))
+}
+
+/// Read each frontier node and its voice together for memory reform.
+pub fn frontier_with_voices(
+  caller: storage.Storage,
+  session: String,
+) -> Result(List(#(Node, String)), String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.reading(ledger, graph_sql.frontier(_, session:))
-  |> result.map(list.map(_, node_from_row))
+  |> result.map(
+    list.map(_, fn(row) {
+      #(
+        Node(
+          row.id,
+          row.depth,
+          row.first_seq,
+          row.last_seq,
+          row.summary,
+          row.cut_off != 0,
+          row.written_by,
+        ),
+        row.voice,
+      )
+    }),
+  )
 }
 
 pub fn node(
@@ -619,13 +643,19 @@ pub fn search_page(
     |> result.map(only_row),
   )
   let read_page = fn(db, after, upper) {
-    graph_sql.search_nodes(
-      db,
-      predicates:,
-      session:,
-      after_id: after,
-      upper_id: upper,
-    )
+    case scope {
+      None ->
+        graph_sql.search_nodes(db, session:, after_id: after, upper_id: upper)
+      Some(node) ->
+        graph_sql.search_scoped_nodes(
+          db,
+          session:,
+          first_seq: node.first_seq,
+          last_seq: node.last_seq,
+          after_id: after,
+          upper_id: upper,
+        )
+    }
     |> result.map(list.map(_, node_from_row))
   }
   search_node_pages(
@@ -698,13 +728,33 @@ pub fn covering_nodes(
 ) -> Result(Dict(Int, Int), String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.snapshot(ledger, fn(db) {
-    list.try_fold(seqs, dict.new(), fn(found, seq) {
-      use rows <- result.try(graph_sql.covering_node(db, session:, seq:))
-      Ok(case rows {
-        [id] -> dict.insert(found, seq, id)
-        _ -> found
-      })
-    })
+    case seqs {
+      // Several hits share a scan of the frontier. With only one or two
+      // hits the ordered lookup can stop early.
+      [_, _, _, ..] -> {
+        let seqs_json =
+          "[" <> string.join(list.map(seqs, int.to_string), ",") <> "]"
+        use rows <- result.map(graph_sql.covering_nodes(
+          db,
+          session:,
+          seqs: seqs_json,
+        ))
+        list.fold(rows, dict.new(), fn(found, row) {
+          case row.node {
+            Some(id) -> dict.insert(found, row.seq, id)
+            None -> found
+          }
+        })
+      }
+      _ ->
+        list.try_fold(seqs, dict.new(), fn(found, seq) {
+          use rows <- result.try(graph_sql.covering_node(db, session:, seq:))
+          Ok(case rows {
+            [id] -> dict.insert(found, seq, id)
+            _ -> found
+          })
+        })
+    }
   })
 }
 
@@ -832,17 +882,6 @@ pub fn reform(
     session:,
     id:,
   ))
-}
-
-/// Each frontier node's voice.
-pub fn frontier_voices(
-  caller: storage.Storage,
-  session: String,
-) -> Result(Dict(Int, String), String) {
-  use ledger <- result.try(owned(caller, Some(session)))
-  storage.reading(ledger, graph_sql.frontier_voices(_, session:))
-  |> result.map(list.map(_, fn(row) { #(row.id, row.voice) }))
-  |> result.map(dict.from_list)
 }
 
 /// When the first and the last source row of each node were written, in
