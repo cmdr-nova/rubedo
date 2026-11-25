@@ -6,6 +6,12 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
+///   src/albedo/storage/mail/sql/bounce_closed.sql
+pub type BouncedRow {
+  BouncedRow(id: String, sender: Option(String), kind: String, preview: String)
+}
+
+/// Shared return type for queries in this directory:
 ///   src/albedo/storage/mail/sql/filed_delivered.sql
 ///   src/albedo/storage/mail/sql/filed_pending.sql
 ///   src/albedo/storage/mail/sql/queued_statuses.sql
@@ -43,6 +49,14 @@ pub type WaitingRow {
     attempts: Int,
     last_error: Option(String),
   )
+}
+
+fn bounced_row_decoder() -> decode.Decoder(BouncedRow) {
+  use id <- decode.field(0, decode.string)
+  use sender <- decode.field(1, decode.optional(decode.string))
+  use kind <- decode.field(2, decode.string)
+  use preview <- decode.field(3, decode.string)
+  decode.success(BouncedRow(id:, sender:, kind:, preview:))
 }
 
 fn status_row_decoder() -> decode.Decoder(StatusRow) {
@@ -208,6 +222,33 @@ pub fn backfill_positions(db db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
+/// Generated from src/albedo/storage/mail/sql/bounce_closed.sql
+pub fn bounce_closed(
+  db db: sqlight.Connection,
+  now now: Option(Int),
+  recipient recipient: String,
+) -> Result(List(BouncedRow), String) {
+  albedo_sqlite.rows(
+    "UPDATE mail SET dropped_at = @now, payload = NULL, held_until = NULL, last_error = 'recipient closed' WHERE recipient = @recipient AND delivered_at IS NULL AND dropped_at IS NULL AND kind IN ('message', 'task', 'request') RETURNING id, sender, kind, CAST(substr(body, 1, 200) AS TEXT) AS preview",
+    on: db,
+    with: [sqlight.nullable(sqlight.int, now), sqlight.text(recipient)],
+    expecting: bounced_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/closed_label.sql
+pub fn closed_label(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT COALESCE(NULLIF(f.name, ''), NULLIF(s.name, ''), s.title) AS label FROM sessions s LEFT JOIN session_family f ON f.session = s.id WHERE s.id = @session AND (f.closed_at IS NOT NULL OR s.peer_closed_at IS NOT NULL) LIMIT 1",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
 /// Generated from src/albedo/storage/mail/sql/closed_receive.sql
 pub fn closed_receive(
   db db: sqlight.Connection,
@@ -215,7 +256,7 @@ pub fn closed_receive(
   ids ids: String,
 ) -> Result(List(Int), String) {
   albedo_sqlite.rows(
-    "SELECT CAST(1 AS INTEGER) AS closed FROM session_family WHERE session = @recipient AND closed_at IS NOT NULL AND EXISTS ( SELECT 1 FROM mail WHERE recipient = @recipient AND payload IS NULL AND id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) )",
+    "SELECT CAST(1 AS INTEGER) AS closed FROM sessions s LEFT JOIN session_family f ON f.session = s.id WHERE s.id = @recipient AND (f.closed_at IS NOT NULL OR s.peer_closed_at IS NOT NULL) AND EXISTS ( SELECT 1 FROM mail WHERE recipient = @recipient AND kind IN ('task', 'request', 'message', 'result', 'unreviewed', 'webhook', 'event', 'job') AND id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) )",
     on: db,
     with: [sqlight.text(recipient), sqlight.text(ids)],
     expecting: decode.field(0, decode.int, decode.success),
@@ -531,6 +572,20 @@ pub fn install_indexes(db db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
+/// Generated from src/albedo/storage/mail/sql/is_child_of.sql
+pub fn is_child_of(
+  db db: sqlight.Connection,
+  session session: String,
+  parent parent: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(1 AS INTEGER) AS is_child FROM session_family WHERE session = @session AND parent = @parent LIMIT 1",
+    on: db,
+    with: [sqlight.text(session), sqlight.text(parent)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo/storage/mail/sql/latest_request.sql
 pub type LatestRequestRow {
   LatestRequestRow(id: String, preview: String, created_at: Int)
@@ -729,7 +784,7 @@ pub fn receive(
 /// Generated from src/albedo/storage/mail/sql/recipients.sql
 pub fn recipients(db db: sqlight.Connection) -> Result(List(String), String) {
   albedo_sqlite.rows(
-    "SELECT recipient AS recipient FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL AND deliver IN ('steer', 'wait', 'alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage = 'importing') AND NOT (kind IN ('task', 'request', 'message', 'result', 'unreviewed', 'webhook', 'event', 'job') AND EXISTS ( SELECT 1 FROM session_family WHERE session_family.session = mail.recipient AND session_family.closed_at IS NOT NULL )) GROUP BY recipient ORDER BY MIN(created_at)",
+    "SELECT recipient AS recipient FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL AND deliver IN ('steer', 'wait', 'alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage = 'importing') AND NOT (kind IN ('task', 'request', 'message', 'result', 'unreviewed', 'webhook', 'event', 'job') AND ( EXISTS ( SELECT 1 FROM session_family WHERE session_family.session = mail.recipient AND session_family.closed_at IS NOT NULL ) OR EXISTS ( SELECT 1 FROM sessions WHERE sessions.id = mail.recipient AND sessions.peer_closed_at IS NOT NULL ) )) GROUP BY recipient ORDER BY MIN(created_at)",
     on: db,
     with: [],
     expecting: decode.field(0, decode.string, decode.success),
@@ -805,6 +860,19 @@ pub fn reply_times(
       use answered <- decode.field(1, decode.optional(decode.int))
       decode.success(ReplyTimesRow(asked:, answered:))
     },
+  )
+}
+
+/// Generated from src/albedo/storage/mail/sql/session_label.sql
+pub fn session_label(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT COALESCE(NULLIF(f.name, ''), NULLIF(s.name, ''), s.title) AS label FROM sessions s LEFT JOIN session_family f ON f.session = s.id WHERE s.id = @session LIMIT 1",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 

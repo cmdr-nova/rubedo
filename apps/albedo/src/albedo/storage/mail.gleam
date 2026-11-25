@@ -148,6 +148,7 @@ fn read_kind(
 
 /// Store a letter. It is not delivered yet: the caller hands it to the
 /// recipient's mailbox, and the dispatcher retries if that does not land.
+/// Refuses a closed child or peer recipient.
 pub fn post(
   db: store.Store,
   id: String,
@@ -160,7 +161,9 @@ pub fn post(
   use _ <- result.try(check(body, sender, recipient))
   let letter =
     Letter(id, recipient, sender, sender_name, kind, body, usage.now())
-  store.query(db, fn(connection) { insert(connection, letter) })
+  store.query(db, fn(connection) {
+    store.transaction(connection, fn() { insert(connection, letter) })
+  })
   |> result.try(posted(_, letter))
 }
 
@@ -405,13 +408,155 @@ pub fn check(
 }
 
 /// Store a letter inside the caller's transaction, read the way its kind is
-/// by default: False when the recipient's inbox is full. Producers with their
-/// own records (a webhook's raw body) write both in one transaction.
+/// by default: False when the recipient's inbox is full. Refuses a closed child
+/// or peer recipient.
 pub fn insert(
   connection: sqlight.Connection,
   letter: Letter,
 ) -> Result(Bool, String) {
+  use _ <- result.try(reject_closed_in(connection, letter.recipient))
   put(connection, letter, stored(letter.kind))
+}
+
+fn closed_label_in(
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Option(String), String) {
+  mail_sql.closed_label(db: connection, session:)
+  |> result.map(fn(found) { list.first(found) |> option.from_result })
+}
+
+fn session_label_in(
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(String, String) {
+  mail_sql.session_label(db: connection, session:)
+  |> result.map(fn(found) { list.first(found) |> result.unwrap(session) })
+}
+
+fn closed_error(session: String, label: String) -> String {
+  case label != "" && label != session {
+    True ->
+      "cannot send mail: session '"
+      <> label
+      <> "' ("
+      <> session
+      <> ") is closed"
+    False -> "cannot send mail: session '" <> session <> "' is closed"
+  }
+}
+
+fn reject_closed_in(
+  connection: sqlight.Connection,
+  recipient: String,
+) -> Result(Nil, String) {
+  use closed <- result.try(closed_label_in(connection, recipient))
+  case closed {
+    Some(label) -> Error(closed_error(recipient, label))
+    None -> Ok(Nil)
+  }
+}
+
+fn is_child_of(
+  connection: sqlight.Connection,
+  session: String,
+  parent: String,
+) -> Result(Bool, String) {
+  mail_sql.is_child_of(db: connection, session:, parent:)
+  |> result.map(fn(rows) { rows != [] })
+}
+
+/// Drops waiting `message`, `task`, and `request` letters to a newly closed
+/// recipient inside the closing transaction and notifies each local open
+/// sender with a bounce message.
+pub fn bounce_closed_in(
+  connection: sqlight.Connection,
+  recipient: String,
+) -> Result(Nil, String) {
+  let now = usage.now()
+  use dropped <- result.try(mail_sql.bounce_closed(
+    db: connection,
+    now: Some(now),
+    recipient:,
+  ))
+  case dropped {
+    [] -> Ok(Nil)
+    rows -> {
+      store.after_commit(connection, fn() { mailbox_tell(recipient) })
+      use label <- result.try(session_label_in(connection, recipient))
+      let sender_name = case label {
+        "" -> recipient
+        _ -> label
+      }
+      let target = case label != "" && label != recipient {
+        True -> label <> " (" <> recipient <> ")"
+        False -> recipient
+      }
+      list.try_each(rows, fn(row: mail_sql.BouncedRow) {
+        notify_bounced_sender(
+          connection,
+          recipient,
+          sender_name,
+          target,
+          now,
+          #(row.id, row.sender, row.kind, row.preview),
+        )
+      })
+    }
+  }
+}
+
+fn notify_bounced_sender(
+  connection: sqlight.Connection,
+  recipient: String,
+  sender_name: String,
+  target: String,
+  now: Int,
+  row: #(String, Option(String), String, String),
+) -> Result(Nil, String) {
+  let #(letter_id, sender, kind, preview) = row
+  use sender_id <- result.try(case sender {
+    Some(id) if id != recipient -> Ok(Some(id))
+    _ -> Ok(None)
+  })
+  use sender_id <- result.try(case sender_id {
+    None -> Ok(None)
+    Some(id) ->
+      closed_label_in(connection, id)
+      |> result.map(fn(closed) {
+        case closed {
+          Some(_) -> None
+          None -> Some(id)
+        }
+      })
+  })
+  case sender_id {
+    None -> Ok(Nil)
+    Some(id) -> {
+      use child_sender <- result.try(is_child_of(connection, id, recipient))
+      let from = case child_sender {
+        True -> None
+        False -> Some(recipient)
+      }
+      let summary = case string.trim(preview) {
+        "" -> ""
+        snippet -> ": " <> snippet
+      }
+      let body =
+        "not delivered: "
+        <> target
+        <> " closed before reading your "
+        <> kind
+        <> " ("
+        <> letter_id
+        <> ")"
+        <> summary
+      let notice =
+        Letter(new_id(), id, from, sender_name, mail_value.Message, body, now)
+      put(connection, notice, stored(mail_value.Message))
+      |> result.replace(Nil)
+    }
+  }
 }
 
 /// How a row is kept beside its letter: the line the queue shows, the whole

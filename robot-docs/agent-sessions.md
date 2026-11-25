@@ -139,11 +139,14 @@ through the session browser because deletion loses the child's work.
 [session lifecycle](sessions.md).
 
 `Agent.close()` marks the family member closed before cleaning up, so new mail
-cannot enter during shutdown. It returns `True` after the kernel and its jobs
-stop. The session saves its namespace before shutdown and keeps the transcript,
-files, and worktree. Saving or shutdown failures raise an error while the family
-member remains closed. A timeout can leave cleanup pending. Repeat close to
-reconcile cleanup, including recorded kernels with no session worker. See
+cannot enter during shutdown (subsequent sends are rejected with `MailError`
+naming the closed session) and any queued `task`, `request`, or `message`
+letters are dropped with a notice letter back to each local open sender. It
+returns `True` after the kernel and its jobs stop. The session saves its
+namespace before shutdown and keeps the transcript, files, and worktree. Saving
+or shutdown failures raise an error while the family member remains closed. A
+timeout can leave cleanup pending. Repeat close to reconcile cleanup, including
+recorded kernels with no session worker. See
 [`registry.run_agent_plan`](../apps/albedo/src/albedo/session/registry.gleam)
 and [`session.close_agent`](../apps/albedo/src/albedo/session.gleam).
 

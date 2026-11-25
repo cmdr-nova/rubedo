@@ -11,7 +11,7 @@ import albedo_sdk/session_info
 import albedo_sdk/settings
 import albedo_sdk/store
 import gleam/dynamic/decode
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleeunit/should
 
 pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> Nil {
@@ -48,16 +48,20 @@ pub fn close_before_mail_commit_rolls_back_turn_and_preserves_letter_test() -> N
         family.Limits(settings.Limited(12), settings.Limited(3)),
       )
     })
-  let assert Ok(_) =
-    mail.post(
-      ledger,
-      "closed-letter",
-      "child",
-      Some("parent"),
-      "parent",
-      mail_value.Task,
-      "task",
-    )
+  let assert Ok(True) =
+    store.query(ledger, mail.put(
+      _,
+      mail_value.Letter(
+        "closed-letter",
+        "child",
+        None,
+        "github",
+        mail_value.Webhook,
+        "push",
+        1,
+      ),
+      mail.stored(mail_value.Webhook),
+    ))
   let assert Ok(open_letter) =
     mail.post(
       ledger,

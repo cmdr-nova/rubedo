@@ -180,10 +180,16 @@ always taken. A new turn whose bounds stop short of any row that starts a turn
 takes the first such row too. The rest wait in the inbox for the next step or
 turn, so a session's memory does not grow with its queue.
 
-A closed agent leaves the letters it was sent, from agents and from outside, and
-the notices of its finished jobs and cells in its inbox, and reads none of them:
-a job that finishes after the close does not wake it to keep working. It still
-reads a person's input and the daemon's notes.
+Sending an agent letter (`mail.post` / `mail.insert`, including `mail.submit`
+and `mail.request`) to a closed child or peer is rejected, naming the closed
+session. When [`family.close`](../apps/albedo/src/albedo/session/family.gleam)
+closes a session, queued `task`, `request`, and `message` letters waiting in its
+inbox are dropped and a bounce notice letter (`message`) is sent back to each
+local open sender (`mail.bounce_closed_in`). A closed agent leaves any remaining
+unread rows (such as letters already sent from outside, answers, and the notices
+of its finished jobs and cells) in its inbox, and reads none of them: a job that
+finishes after the close does not wake it to keep working. It still reads a
+person's input and the daemon's notes.
 
 ## Telling the session
 

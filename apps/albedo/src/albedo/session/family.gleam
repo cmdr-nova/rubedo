@@ -16,6 +16,7 @@ import albedo_sdk/session_identity.{
 import albedo_sqlite
 
 import albedo/refusal.{type Refusal}
+import albedo/storage/mail
 import albedo/storage/operations
 import albedo/usage/usage
 import albedo_sdk/settings
@@ -373,6 +374,7 @@ pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
             closed_at: Some(usage.now()),
             session: session,
           ))
+          use _ <- result.try(mail.bounce_closed_in(connection, session))
           changed_in(connection, session)
         }
         None -> {
@@ -382,7 +384,10 @@ pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
             id: session,
           ))
           case closed {
-            [_] -> changed_in(connection, session)
+            [_] -> {
+              use _ <- result.try(mail.bounce_closed_in(connection, session))
+              changed_in(connection, session)
+            }
             _ -> Ok(Nil)
           }
         }
