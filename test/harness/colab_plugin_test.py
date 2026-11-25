@@ -406,7 +406,7 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         bodies = (
             ({"assignments": "not-a-list"}, "assignments"),
             ({"noAssignments": []}, "assignments"),
-            ({"assignments": [{"endpoint": "e", "shape": 1}]}, "assignments[0].shape"),
+            ({"assignments": [{"endpoint": "e", "shape": 99}]}, "assignments[0].shape"),
             ({"assignments": [42]}, "assignments[0]"),
             ({"assignments": [{"name": "no-id"}]}, "assignments[0].endpoint"),
             ([{"endpoint": "e", "status": {}}], "assignments[0].status"),

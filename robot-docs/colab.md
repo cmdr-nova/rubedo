@@ -20,11 +20,14 @@ builds those models lazily on the first assignment parse, so loading the plugin
 at kernel startup does not pay for Pydantic's import or model build. Keep the
 models behind that first parse: a kernel that never uses Colab must not carry
 them. Valid server fields keep their current names and aliases. `endpoint` wins
-over its `id` alias, and an empty `endpoint` falls back to `id`. Missing
-`variant`, `shape`, and `status` keep their defaults of `GPU`, `standard`, and
-`active`. `runtimeProxyInfo` supplies `url`, `token`, and
-`tokenExpiresInSeconds`. Unknown fields are ignored by the models and kept only
-in `ColabInstance.raw`, which holds the original payload.
+over its `id` alias, and an empty `endpoint` falls back to `id`. `machineShape`
+aliases `shape` and takes precedence when both are present. Integer enum values
+from Colab's assignment API normalize to strings: `variant` maps `0` to `CPU`,
+`1` to `GPU`, and `2` to `TPU`, and `machineShape`/`shape` maps `0` to
+`standard` and `1` to `highmem`. Missing `variant`, `shape`, and `status` keep
+their defaults of `GPU`, `standard`, and `active`. `runtimeProxyInfo` supplies
+`url`, `token`, and `tokenExpiresInSeconds`. Unknown fields are ignored by the
+models and kept only in `ColabInstance.raw`, which holds the original payload.
 
 Callers should treat a malformed payload as a failed request, not as an empty
 listing. `instances` accepts an object with an `assignments` list or a bare

@@ -118,6 +118,9 @@ class ColabStatus(Record):
     __repr__ = __str__
 
 
+_VARIANTS = {0: "CPU", 1: "GPU", 2: "TPU"}
+_SHAPES = {0: "standard", 1: "highmem"}
+
 _models_lock = threading.Lock()
 # `(assignment, assignments, list adapter, ValidationError)` once built.
 _models_cache: tuple[Any, Any, Any, type[Exception]] | None = None
@@ -145,6 +148,7 @@ def _assignment_models() -> tuple[Any, Any, Any, type[Exception]]:
             SecretStr,
             TypeAdapter,
             ValidationError,
+            field_validator,
         )
 
         class _RuntimeProxyInfo(BaseModel):
@@ -167,12 +171,35 @@ def _assignment_models() -> tuple[Any, Any, Any, type[Exception]]:
             name: str | None = None
             variant: str = "GPU"
             accelerator: str | None = None
-            shape: str = "standard"
+            shape: str = Field(
+                default="standard",
+                validation_alias=AliasChoices("machineShape", "shape"),
+            )
             status: str = "active"
             runtime_proxy_info: _RuntimeProxyInfo | None = Field(
                 default=None,
                 validation_alias=AliasChoices("runtimeProxyInfo", "runtime_proxy_info"),
             )
+
+            @field_validator("variant", mode="before")
+            @classmethod
+            def _normalize_variant(cls, value: object) -> object:
+                if isinstance(value, int) and not isinstance(value, bool):
+                    if value in _VARIANTS:
+                        return _VARIANTS[value]
+                    raise ValueError(
+                        "variant enum must be 0 (CPU), 1 (GPU), or 2 (TPU)"
+                    )
+                return value
+
+            @field_validator("shape", mode="before")
+            @classmethod
+            def _normalize_shape(cls, value: object) -> object:
+                if isinstance(value, int) and not isinstance(value, bool):
+                    if value in _SHAPES:
+                        return _SHAPES[value]
+                    raise ValueError("shape enum must be 0 (standard) or 1 (highmem)")
+                return value
 
         class _AssignmentsPayload(BaseModel):
             model_config = ConfigDict(extra="ignore", populate_by_name=True)
@@ -462,7 +489,8 @@ async def launch(
     assignment.setdefault("variant", kind)
     if accelerator:
         assignment.setdefault("accelerator", accelerator)
-    assignment.setdefault("shape", chosen)
+    if "machineShape" not in assignment:
+        assignment.setdefault("shape", chosen)
     if name:
         assignment.setdefault("name", name)
     return _parse_instance(assignment)
