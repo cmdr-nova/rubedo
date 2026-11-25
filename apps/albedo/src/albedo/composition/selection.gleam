@@ -12,6 +12,7 @@ import albedo/workspace/worktree
 import albedo_protect
 import albedo_sdk/context_limits
 import albedo_sdk/extension
+import albedo_sdk/extension/grants
 import albedo_sdk/page
 import albedo_sdk/selection as sdk_selection
 import albedo_sdk/settings
@@ -365,7 +366,7 @@ pub fn record(
 ) -> Result(Nil, String) {
   case change {
     SetSession(name, value) -> set_enabled(ledger, session, name, value)
-    SetGlobal(name, value) -> save_choices("enabled", [#(name, Some(value))])
+    SetGlobal(name, value) -> save_defaults(ledger, [#(name, value)])
     Inherit(name) ->
       store.writing(ledger, selection_sql.record(
         db: _,
@@ -424,14 +425,31 @@ pub fn record_selected(
     SetSession(..), True ->
       set_selection_with(ledger, session, previous, selected, #(name, True))
     SetGlobal(..), True ->
-      save_choices(
-        "enabled",
+      save_defaults(
+        ledger,
         installed
           |> list.filter(is_compaction)
-          |> list.map(fn(other) { #(other.name, Some(other.name == name)) }),
+          |> list.map(fn(other) { #(other.name, other.name == name) }),
       )
     _, _ -> record(ledger, session, change)
   }
+}
+
+fn save_defaults(
+  ledger: store.Store,
+  changes: List(#(String, Bool)),
+) -> Result(Nil, String) {
+  use conn <- store.writing(ledger)
+  use <- store.transaction(conn)
+  use _ <- result.try(
+    list.try_each(changes, fn(change) {
+      grants.set_default(conn, change.0, change.1)
+    }),
+  )
+  save_choices(
+    "enabled",
+    list.map(changes, fn(change) { #(change.0, Some(change.1)) }),
+  )
 }
 
 fn save_choices(
@@ -728,9 +746,23 @@ pub fn enabled(
   default_enabled: List(String),
   session: String,
 ) -> Result(List(extension.Extension), String) {
+  let defaults = resolved_defaults(installed, default_enabled)
+  use changed <- result.try(
+    store.reading(ledger, fn(conn) {
+      grants.needs_reconciliation(conn, list.contains(defaults, _))
+    }),
+  )
+  use defaults <- result.try(case changed {
+    False -> Ok(defaults)
+    True ->
+      store.writing(ledger, fn(conn) {
+        let current = resolved_defaults(installed, default_enabled)
+        use _ <- result.map(grants.reconcile(conn, list.contains(current, _)))
+        current
+      })
+  })
   use overrides <- result.try(overrides(storage.host(ledger), session))
-  let selected =
-    select(installed, resolved_defaults(installed, default_enabled), overrides)
+  let selected = select(installed, defaults, overrides)
   use _ <- result.try(validate_selection(selected))
   Ok(selected)
 }

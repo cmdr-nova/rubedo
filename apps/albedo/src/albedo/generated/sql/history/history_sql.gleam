@@ -121,13 +121,13 @@ pub fn copy_continuation_markers(
 /// Generated from src/albedo/history/history/sql/copy_extension_selection.sql
 pub fn copy_extension_selection(
   db db: sqlight.Connection,
-  param param: String,
-  session session: String,
+  branch branch: String,
+  source source: String,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "INSERT INTO session_extensions(session,name,enabled) SELECT ?,name,enabled FROM session_extensions WHERE session=?",
+    "INSERT INTO session_extensions(session,name,enabled) SELECT @branch,name,enabled FROM session_extensions WHERE session=@source",
     on: db,
-    with: [sqlight.text(param), sqlight.text(session)],
+    with: [sqlight.text(branch), sqlight.text(source)],
   )
 }
 

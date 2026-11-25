@@ -162,6 +162,9 @@ pub const functions = [
   #("albedo_sdk/search", "candidates", Sessions),
   #("albedo_sdk/selection", "grant_in", Selection),
   #("albedo_sdk/selection", "acquire_grant_in", Selection),
+  #("albedo_sdk/selection", "with_effective_default", Selection),
+  #("albedo_sdk/selection", "effective_grant_in", Selection),
+  #("albedo_sdk/selection", "acquire_effective_grant_in", Selection),
   #("albedo_sdk/search", "candidates", History),
   #("albedo_sdk/family", "children", Sessions),
   #("albedo_sdk/family", "get", Sessions),
@@ -215,6 +218,8 @@ pub const functions = [
 pub const session_functions = [
   #("albedo_sdk/selection", "grant_in", Sessions),
   #("albedo_sdk/selection", "acquire_grant_in", Sessions),
+  #("albedo_sdk/selection", "effective_grant_in", Sessions),
+  #("albedo_sdk/selection", "acquire_effective_grant_in", Sessions),
   #("albedo_sdk/history", "get", History),
   #("albedo_sdk/history", "find", History),
   #("albedo_sdk/history", "acp_marker", History),

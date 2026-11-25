@@ -196,6 +196,7 @@ fn patch(
     [],
     fn(_) { Ok(dict.new()) },
     fn(current, _) { Ok(current) },
+    fn(_, publish) { publish() },
     [],
     None,
     key_environment.empty(),

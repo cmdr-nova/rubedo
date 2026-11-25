@@ -34,27 +34,31 @@ Backfill skips these human messages. It can still send their assistant replies.
 
 ## Enroll a session
 
-Set `enabled.honcho` to `true` as shown above and restart the daemon to mount
-the operator service. Choose Honcho explicitly in the session's extension
-selection and reload the session to allow export. When the selected composition
-enters service, the
+Set `enabled.honcho` to `true` as shown above and restart the daemon. Sessions
+inherit the default for both sync and recall. To keep a session private, turn
+Honcho off in its extension selection. To enable Honcho for one session while
+the default is off, turn it on in that session. Reload a running session after
+changing its selection. Choose inheritance to follow the daemon default again.
+
+When the selected composition enters service, the
 [delivery extension](../extensions/honcho/src/albedo_ext_honcho/delivery.gleam)
 binds a new remote session and records the current end of the transcript.
 Opening a tool menu or preparing a candidate that the runtime rejects cannot
 enroll a session. Reload after configuring a destination if the session was
 already running.
 
-Open the `/honcho` page to choose an action, or specify it directly, for example
-`/honcho backfill`. The
+When the daemon default enables Honcho, open the `/honcho` page to choose an
+action, or specify it directly, for example `/honcho backfill`. The
 [operator service](../extensions/honcho/src/albedo_ext_honcho/operator.gleam)
 serves `GET /extensions/honcho/sessions/{session_id}` and accepts `POST` on that
 path with an `action` field. The page shows the binding, pending message count,
 last delivery, next retry, fork copy state, and any reason delivery paused.
-Disabling the extension or returning its session choice to inheritance revokes
-the local grant. Requests already sent can still complete. Re-enabling starts
-from the new transcript boundary and drops any old pending deliveries. A
-destination change pauses capture and recall until you run `/honcho bind`.
-Binding the new destination starts a fresh remote session.
+
+Disabling Honcho for a session revokes its local grant. Requests already sent
+can still complete. Re-enabling starts from the new transcript boundary and
+drops any old pending deliveries. A destination change pauses capture and recall
+until you run `/honcho bind`. Binding the new destination starts a fresh remote
+session.
 
 ## Delivery and recovery
 

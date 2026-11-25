@@ -908,6 +908,15 @@ The opaque token changes after a disable or return to inheritance. The SDK owns
 the grant table and revokes tokens in the same transaction as the choice. Global
 defaults confer no explicit grant.
 
+Use `effective_grant_in` and `acquire_effective_grant_in` for deliveries
+authorized by the daemon default or an explicit choice. Call them inside
+`selection.with_effective_default`, passing it the
+`Selection.enabled_by_default` lookup. It observes the setting on the writer and
+commits any revocations before your callback starts its transaction. A session
+choice takes precedence. Equivalent enabled choices keep the same token.
+Disabling the effective selection revokes it, so an earlier delivery cannot
+reuse it after re-enrollment.
+
 ## Extension capabilities
 
 Some context fields carry authority beyond an extension's own session data:

@@ -11,6 +11,7 @@ import albedo_ext_rolling/extension as rolling_extension
 import albedo_ext_snapcompact/extension as snapcompact
 import albedo_process/lock
 import albedo_protect
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/settings
 import albedo_sdk/store
 import gleam/dict.{type Dict}
@@ -150,6 +151,8 @@ pub fn verify() -> Nil {
 // HTTP settings writes have a different owner and never construct SetGlobal.
 fn verify_global_choices() -> Nil {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) =
+    store.writing(ledger, extension_sql.create_session_extensions)
   write("{\"enabled\":{\"other\":true},\"unrelated\":{\"keep\":true}}")
   selection.record(ledger, "unused", selection.SetGlobal("skills", True))
   |> should.equal(Ok(Nil))

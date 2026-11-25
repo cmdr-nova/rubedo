@@ -25,12 +25,12 @@ pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
 }
 
 pub fn destination(
-  db: storage.Storage,
+  access: ledger.Access,
   session: String,
 ) -> Result(#(config.Destination, fn() -> Result(Nil, String)), String) {
-  use row <- result.map(ledger.current(db, session))
+  use row <- result.map(ledger.current(access, session))
   let check = fn() {
-    use current <- result.try(ledger.current(db, session))
+    use current <- result.try(ledger.current(access, session))
     case
       current.remote == row.remote && current.grant_token == row.grant_token
     {
@@ -41,21 +41,19 @@ pub fn destination(
   #(ledger.dest(row), check)
 }
 
-pub fn plugins(
-  recall: fn(hook.Context, hook.Event) -> hook.Verdict,
-) -> List(extension.Plugin) {
+pub fn plugins() -> List(extension.Plugin) {
   [
     operator.commands(),
     operator.clients(),
-    extension.StartupPlugin(fn(host) { start(host, recall) }),
     extension.CleanPlugin(ledger.forget),
     extension.FollowPlugin(ledger.follow),
     extension.TransferPlugin(transfer.adapter()),
   ]
 }
 
-fn start(
+pub fn start(
   host: extension.Startup,
+  enabled_by_default: fn() -> Bool,
   recall: fn(hook.Context, hook.Event) -> hook.Verdict,
 ) -> Result(List(extension.Started), String) {
   let manager = worker.new()
@@ -65,7 +63,12 @@ fn start(
       fn() {
         supervisor.new(supervisor.OneForOne)
         |> supervisor.add(
-          supervision.worker(fn() { worker.start(manager, host.storage) })
+          supervision.worker(fn() {
+            worker.start(
+              manager,
+              ledger.Access(host.storage, enabled_by_default),
+            )
+          })
           |> supervision.timeout(0),
         )
         |> supervisor.start
@@ -76,9 +79,13 @@ fn start(
     ),
   )
   [
-    operator.service(manager),
+    operator.service(manager, enabled_by_default),
     extension.StartedManaged(fn(prep) {
-      let opening = ledger.opening(prep.storage, prep.session)
+      let opening =
+        ledger.opening(
+          ledger.Access(prep.storage, enabled_by_default),
+          prep.session,
+        )
       let session = prep.session
       let observe = fn(session: extension.Session, event) {
         case event {
@@ -101,7 +108,12 @@ fn start(
       let published = case opening {
         Ok(o) ->
           Some(fn(db) {
-            use _ <- result.map(ledger.bind(db, session, o, False))
+            use _ <- result.map(ledger.bind(
+              ledger.Access(db, enabled_by_default),
+              session,
+              o,
+              False,
+            ))
             worker.send(manager, worker.Wake(session))
           })
         Error(_) -> None

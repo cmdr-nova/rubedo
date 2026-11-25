@@ -12,6 +12,7 @@ import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
+import albedo_sdk/extension/grants
 import albedo_sdk/follow
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/hook
@@ -1706,10 +1707,12 @@ pub fn install(
   let ledger = storage.ledger(host.storage)
   use #(installed, rejected) <- result.map(
     store.initialise(ledger, fn() {
-      use _ <- result.try(store.query(
-        ledger,
-        extension_sql.create_session_extensions,
-      ))
+      use _ <- result.try(
+        store.query(ledger, fn(conn) {
+          use _ <- result.try(extension_sql.create_session_extensions(conn))
+          grants.reconcile(conn, host.selection.enabled_by_default)
+        }),
+      )
       let #(installed, unnamed) = distinctly_named(installed, reserved)
       let #(installed, unstarted) = started(installed, ledger, host.inbox)
       let #(installed, unmet) = satisfied(installed)

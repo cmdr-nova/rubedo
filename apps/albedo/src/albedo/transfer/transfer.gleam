@@ -63,6 +63,10 @@ pub fn adapter() -> transfer.Adapter {
       ],
       [
         transfer.Excluded(
+          "session_effective_extension_grants",
+          "effective delivery grants belong to the daemon that observed the selection",
+        ),
+        transfer.Excluded(
           "session_extension_grants",
           "explicit selections acquire fresh delivery grants on each daemon",
         ),

@@ -253,6 +253,7 @@ fn patch_with(
     [],
     resolve,
     defaults,
+    fn(_, publish) { publish() },
     [],
     mcp,
     key_environment.empty(),

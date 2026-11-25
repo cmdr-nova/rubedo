@@ -280,6 +280,7 @@ fn patch(
     [],
     fn(_) { panic as "unused resolver" },
     fn(_, _) { panic as "unused defaults" },
+    fn(_, publish) { publish() },
     [],
     None,
     key_environment.empty(),

@@ -86,28 +86,46 @@ pub fn imported(
   sql.set_boundary(conn, session, 0, 1)
 }
 
+/// Read the current daemon default at the same boundary as the session grant.
+pub type Access {
+  Access(storage: storage.Storage, enabled_by_default: fn() -> Bool)
+}
+
+pub fn with_default(
+  access: Access,
+  run: fn(sqlight.Connection, Bool) -> Result(a, String),
+) -> Result(a, String) {
+  selection.with_effective_default(
+    access.storage,
+    access.enabled_by_default,
+    run,
+  )
+}
+
 pub type Opening {
   Opening(token: String, upper: Int, dest: Destination)
 }
 
 /// Preparing takes a snapshot but does not enroll or wake the worker. Only
 /// a callback on a published contribution may use this opening.
-pub fn opening(
-  db: storage.Storage,
-  session: String,
-) -> Result(Opening, String) {
+pub fn opening(access: Access, session: String) -> Result(Opening, String) {
   use dest <- result.try(config.load())
   use token <- result.try(
-    storage.writing(db, fn(conn) {
+    with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
-      selection.acquire_grant_in(db, conn, session)
+      selection.acquire_effective_grant_in(
+        access.storage,
+        conn,
+        session,
+        enabled,
+      )
     }),
   )
   use token <- result.try(option.to_result(
     token,
-    "Enable Honcho explicitly for this session",
+    "Enable Honcho for this session or in the daemon defaults",
   ))
-  use snapshot <- result.map(history.snapshot(db, session))
+  use snapshot <- result.map(history.snapshot(access.storage, session))
   Opening(token, snapshot.upper, dest)
 }
 
@@ -128,7 +146,7 @@ pub fn dest(row: sql.BindingRow) -> Destination {
 }
 
 pub fn bind(
-  db: storage.Storage,
+  access: Access,
   session: String,
   opening: Opening,
   explicit: Bool,
@@ -138,10 +156,15 @@ pub fn bind(
     now != opening.dest,
     Error("Honcho destination changed; use /honcho bind"),
   )
-  use conn <- storage.writing(db)
+  use conn, enabled <- with_default(access)
   use <- storage.transaction(conn)
-  use _ <- result.try(standing(db, conn, session))
-  use token <- result.try(selection.grant_in(db, conn, session))
+  use _ <- result.try(standing(access.storage, conn, session))
+  use token <- result.try(selection.effective_grant_in(
+    access.storage,
+    conn,
+    session,
+    enabled,
+  ))
   use <- bool.guard(
     token != Some(opening.token),
     Error("Session enrollment has changed"),
@@ -222,12 +245,13 @@ pub type Inspection {
 }
 
 fn inspect_in(
-  db: storage.Storage,
+  access: Access,
+  enabled: Bool,
   conn: sqlight.Connection,
   session: String,
   config: Destination,
 ) -> Result(Inspection, String) {
-  use status <- result.try(sessions.standing_in(db, conn, session))
+  use status <- result.try(sessions.standing_in(access.storage, conn, session))
   use <- bool.guard(
     status != Some(session_info.Standing(False, False)),
     Ok(Inactive("Session has moved, is importing, or is unavailable")),
@@ -236,7 +260,12 @@ fn inspect_in(
   case rows {
     [] -> Ok(Inactive("Honcho session has no binding"))
     [row, ..] -> {
-      use grant <- result.map(selection.grant_in(db, conn, session))
+      use grant <- result.map(selection.effective_grant_in(
+        access.storage,
+        conn,
+        session,
+        enabled,
+      ))
       case grant == Some(row.grant_token), dest(row) == config {
         False, _ -> Inactive("Honcho session enrollment was revoked")
         _, False -> Inactive("Honcho destination changed; use /honcho bind")
@@ -254,38 +283,39 @@ fn required(check: Inspection) -> Result(sql.BindingRow, String) {
 }
 
 pub fn inspection(
-  db: storage.Storage,
+  access: Access,
   session: String,
 ) -> Result(Inspection, String) {
   case config.load() {
     Error(reason) -> Ok(Inactive(reason))
-    Ok(d) -> storage.reading(db, inspect_in(db, _, session, d))
+    Ok(d) ->
+      with_default(access, fn(conn, enabled) {
+        inspect_in(access, enabled, conn, session, d)
+      })
   }
 }
 
 pub fn current_in(
-  db: storage.Storage,
+  access: Access,
+  enabled: Bool,
   conn: sqlight.Connection,
   session: String,
   config: Destination,
 ) -> Result(sql.BindingRow, String) {
-  inspect_in(db, conn, session, config) |> result.try(required)
+  inspect_in(access, enabled, conn, session, config) |> result.try(required)
 }
 
 pub fn current(
-  db: storage.Storage,
+  access: Access,
   session: String,
 ) -> Result(sql.BindingRow, String) {
-  inspection(db, session) |> result.try(required)
+  inspection(access, session) |> result.try(required)
 }
 
 /// Scan a bounded page outside the writer. A rewind or concurrent rebind
 /// invalidates the read before its messages or cursor can commit.
-pub fn capture(
-  db: storage.Storage,
-  row: sql.BindingRow,
-) -> Result(Bool, String) {
-  use snapshot <- result.try(history.snapshot(db, row.session))
+pub fn capture(access: Access, row: sql.BindingRow) -> Result(Bool, String) {
+  use snapshot <- result.try(history.snapshot(access.storage, row.session))
   let historical =
     row.backfill_cursor >= 0 && row.backfill_cursor < row.start_seq
   let #(after, upper) = case historical {
@@ -294,7 +324,7 @@ pub fn capture(
   }
   use <- bool.guard(!historical && after >= upper, Ok(False))
   use page <- result.try(history.conversation_page(
-    db,
+    access.storage,
     transcript.Snapshot(..snapshot, upper:),
     after,
     32,
@@ -302,9 +332,9 @@ pub fn capture(
   let messages =
     list.map(page.messages, fn(m) { #(m, scalars.chunks(m.text, 25_000)) })
   use d <- result.try(config.load())
-  use conn <- storage.writing(db)
+  use conn, enabled <- with_default(access)
   use <- storage.transaction(conn)
-  use current <- result.try(current_in(db, conn, row.session, d))
+  use current <- result.try(current_in(access, enabled, conn, row.session, d))
   use <- bool.guard(current != row, Ok(True))
   use _ <- result.try(
     list.try_each(messages, fn(split) {

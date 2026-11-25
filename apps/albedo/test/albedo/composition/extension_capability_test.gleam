@@ -914,6 +914,34 @@ fn function_calls(world: World) -> List(Call) {
       Some(capability.Sessions),
       fn(h, s) { in_connection(h, sdk_selection.acquire_grant_in(h, _, s)) },
     ),
+    listed(
+      "albedo_sdk/selection.with_effective_default",
+      [capability.Selection],
+      None,
+      fn(h, _) {
+        outcome(
+          sdk_selection.with_effective_default(h, fn() { True }, fn(_, _) {
+            Ok(Nil)
+          }),
+        )
+      },
+    ),
+    listed(
+      "albedo_sdk/selection.effective_grant_in",
+      [capability.Selection],
+      Some(capability.Sessions),
+      fn(h, s) {
+        in_connection(h, sdk_selection.effective_grant_in(h, _, s, True))
+      },
+    ),
+    listed(
+      "albedo_sdk/selection.acquire_effective_grant_in",
+      [capability.Selection],
+      Some(capability.Sessions),
+      fn(h, s) {
+        in_connection(h, sdk_selection.acquire_effective_grant_in(h, _, s, True))
+      },
+    ),
     // Discovery: answers another session's ID, or whether one works there.
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
       outcome(history.sessions(h, "", False, False))

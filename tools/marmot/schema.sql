@@ -353,6 +353,13 @@ CREATE TABLE schedules (
  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE session_creation(session_id TEXT PRIMARY KEY,submitted TEXT,resolved TEXT,decided_at INTEGER,deleted_at INTEGER);
+CREATE TABLE session_effective_extension_grants (
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token TEXT NOT NULL,
+  default_enabled INTEGER NOT NULL CHECK(default_enabled IN (0,1)),
+  PRIMARY KEY (session,name)
+);
 CREATE TABLE session_extension_grants (
   session TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -496,6 +503,7 @@ CREATE INDEX cells_session ON cells(session);
 CREATE INDEX checklist_items_session
   ON checklist_items(session, done, id);
 CREATE INDEX continuation_markers_session ON continuation_markers(session,seq);
+CREATE INDEX effective_extension_default ON session_effective_extension_grants(name,default_enabled);
 CREATE INDEX honcho_due ON honcho_bindings(next_attempt);
 CREATE INDEX images_text_data ON images(hash) WHERE typeof(data)='text';
 CREATE INDEX input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL;
@@ -561,6 +569,29 @@ CREATE INDEX work_cwd_id ON work(cwd,id);
 CREATE INDEX work_parent ON work(parent);
 CREATE INDEX work_session ON work(session);
 CREATE INDEX workspace_links_grp ON workspace_links(grp);
+CREATE TRIGGER effective_extension_default_off
+AFTER UPDATE OF default_enabled ON session_effective_extension_grants
+WHEN NEW.default_enabled=0 AND NOT EXISTS (
+  SELECT 1 FROM session_extensions WHERE session=NEW.session AND name=NEW.name AND enabled=1
+)
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;
+CREATE TRIGGER effective_extension_disable_insert
+AFTER INSERT ON session_extensions WHEN NEW.enabled=0
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;
+CREATE TRIGGER effective_extension_disable_update
+AFTER UPDATE OF enabled ON session_extensions WHEN NEW.enabled=0
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;
+CREATE TRIGGER effective_extension_inherit
+AFTER DELETE ON session_extensions
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=OLD.session AND name=OLD.name AND default_enabled=0;
+END;
 CREATE TRIGGER kernel_records_update INSTEAD OF UPDATE ON kernel_records BEGIN
       UPDATE kernel_links SET pid=NEW.pid,pgid=NEW.pgid,leader=NEW.leader,epoch=NEW.epoch,out_seq=NEW.out_seq,groups=NEW.groups WHERE kernel=OLD.kernel;
       UPDATE kernel_stages SET pid=NEW.pid,pgid=NEW.pgid,leader=NEW.leader,epoch=NEW.epoch,out_seq=NEW.out_seq,groups=NEW.groups WHERE kernel=OLD.kernel;

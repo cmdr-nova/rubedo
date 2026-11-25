@@ -4,6 +4,7 @@
 //// `extensions.json` and each session's choices; an extension never reads
 //// those itself.
 
+import albedo_sdk/extension/grants
 import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/storage
 import albedo_sqlite
@@ -35,13 +36,7 @@ pub fn grant_in(
   conn: sqlight.Connection,
   session: String,
 ) -> Result(Option(String), String) {
-  use _ <- result.try(storage.permit(db, "albedo_sdk/selection", "grant_in"))
-  use _ <- result.try(storage.permit_session(
-    db,
-    "albedo_sdk/selection",
-    "grant_in",
-    session,
-  ))
+  use _ <- result.try(permit_grant(db, "grant_in", session))
   extension_sql.grant(conn, session, storage.extension(db))
   |> albedo_sqlite.optional_first
 }
@@ -53,21 +48,101 @@ pub fn acquire_grant_in(
   conn: sqlight.Connection,
   session: String,
 ) -> Result(Option(String), String) {
-  use _ <- result.try(storage.permit(
-    db,
-    "albedo_sdk/selection",
-    "acquire_grant_in",
-  ))
-  use _ <- result.try(storage.permit_session(
-    db,
-    "albedo_sdk/selection",
-    "acquire_grant_in",
-    session,
-  ))
+  use _ <- result.try(permit_grant(db, "acquire_grant_in", session))
   use _ <- result.try(extension_sql.acquire_grant(
     conn,
     session,
     storage.extension(db),
   ))
   grant_in(db, conn, session)
+}
+
+/// Check the daemon default on the writer. If a live edit turned the extension
+/// off, retire inherited grants before running the caller's operation. A refused
+/// network send or a transaction the caller rolls back cannot revive them.
+pub fn with_effective_default(
+  db: storage.Storage,
+  read_default: fn() -> Bool,
+  run: fn(sqlight.Connection, Bool) -> Result(a, String),
+) -> Result(a, String) {
+  use _ <- result.try(storage.permit(
+    db,
+    "albedo_sdk/selection",
+    "with_effective_default",
+  ))
+  use conn <- storage.writing(db)
+  let enabled = read_default()
+  use _ <- result.try(grants.observe(conn, storage.extension(db), enabled))
+  run(conn, enabled)
+}
+
+/// Read the token for the current selection. The caller supplies the
+/// daemon's resolved default on a writer and a session override takes precedence.
+pub fn effective_grant_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  enabled_by_default: Bool,
+) -> Result(Option(String), String) {
+  use _ <- result.try(permit_grant(db, "effective_grant_in", session))
+  use _ <- result.try(grants.observe(
+    conn,
+    storage.extension(db),
+    enabled_by_default,
+  ))
+  current_token(db, conn, session, enabled_by_default)
+}
+
+fn current_token(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  enabled_by_default: Bool,
+) -> Result(Option(String), String) {
+  extension_sql.effective_grant(
+    db: conn,
+    name: storage.extension(db),
+    session:,
+    enabled: enabled_int(enabled_by_default),
+  )
+  |> albedo_sqlite.optional_first
+}
+
+/// Acquire a token for this extension while its effective selection is on.
+/// This preserves delivery state when an override and its default agree.
+pub fn acquire_effective_grant_in(
+  db: storage.Storage,
+  conn: sqlight.Connection,
+  session: String,
+  enabled_by_default: Bool,
+) -> Result(Option(String), String) {
+  use _ <- result.try(permit_grant(db, "acquire_effective_grant_in", session))
+  use _ <- result.try(grants.observe(
+    conn,
+    storage.extension(db),
+    enabled_by_default,
+  ))
+  use _ <- result.try(extension_sql.acquire_effective_grant(
+    db: conn,
+    name: storage.extension(db),
+    session:,
+    enabled: enabled_int(enabled_by_default),
+  ))
+  current_token(db, conn, session, enabled_by_default)
+}
+
+fn permit_grant(
+  db: storage.Storage,
+  function: String,
+  session: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(storage.permit(db, "albedo_sdk/selection", function))
+  storage.permit_session(db, "albedo_sdk/selection", function, session)
+}
+
+fn enabled_int(enabled: Bool) -> Int {
+  case enabled {
+    True -> 1
+    False -> 0
+  }
 }

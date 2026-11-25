@@ -16,9 +16,11 @@ import albedo_bytes/scalars
 import albedo_json
 import albedo_sdk/auth_accounts
 import albedo_sdk/extension
+import albedo_sdk/extension/grants
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/oauth
 import albedo_sdk/oauth_flows
+import albedo_sdk/store
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree
@@ -117,7 +119,7 @@ pub fn settings(
             |> result.map_error(refusal.unavailable)
           False -> Ok(None)
         })
-        use changed <- result.try(
+        let patch_group = fn(commit_defaults) {
           settings.patch_group(
             config.home,
             group,
@@ -148,12 +150,44 @@ pub fn settings(
                 }
               })
             },
+            commit_defaults,
             core_settings.all(runtime.installed(host)),
             extension.mcp_servers(runtime.installed(host)),
             runtime.key_environment(host),
           )
-          |> result.map_error(http_api.native_failure),
-        )
+        }
+        use changed <- result.try({
+          case group {
+            // Serialize the writer before taking the settings lock. A delivery
+            // may read the current default while checking its grant on that writer.
+            "extensions" ->
+              store.query(runtime.ledger(host), fn(conn) {
+                patch_group(fn(choices, publish) {
+                  let enabled =
+                    selection.defaults_with(
+                      runtime.installed(host),
+                      runtime.base_defaults(host),
+                      choices,
+                    )
+                  let refused = fn(_) {
+                    #(
+                      503,
+                      "settings_unavailable",
+                      "extension grants could not be updated",
+                    )
+                  }
+                  use <- store.transaction_with(conn, refused)
+                  use _ <- result.try(
+                    grants.reconcile(conn, list.contains(enabled, _))
+                    |> result.map_error(refused),
+                  )
+                  publish()
+                })
+              })
+            _ -> patch_group(fn(_, publish) { publish() })
+          }
+          |> result.map_error(http_api.native_failure)
+        })
         use fields <- result.try(sdk_http_api.fields(changed))
         let warnings = case group {
           "providers" -> follow_renames(registry, host, patch)

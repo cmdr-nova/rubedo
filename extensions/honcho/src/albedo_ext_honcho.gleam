@@ -3,6 +3,7 @@
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
+import albedo_ext_honcho/ledger
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/hook
@@ -10,7 +11,6 @@ import albedo_sdk/host
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
-import gleam/list
 import gleam/option.{Some}
 import gleam/result
 import gleam/string
@@ -22,30 +22,50 @@ pub fn extension() -> extension.Extension {
     "honcho",
     "Recall and sync conversation memory with Honcho.",
     [],
-    list.append(
-      [
-        extension.SettingsPlugin(config.declaration()),
-        extension.ToolPlugin(
-          "Use await honcho.ask(question) for questions about the user's remembered preferences or earlier conversations. Catch HonchoError if the lookup fails.",
-          [],
-          ["honcho"],
-          [#("honcho", ask)],
-        ),
-      ],
-      delivery.plugins(recall),
-    ),
+    [
+      extension.SettingsPlugin(config.declaration()),
+      extension.StartupPlugin(start),
+      ..delivery.plugins()
+    ],
     fn(setup) { delivery.initialise(setup.storage) },
     tables: delivery.tables,
     uses:,
   )
 }
 
-fn recall(context: hook.Context, event: hook.Event) -> hook.Verdict {
+fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
+  let selection = host.selection
+  let enabled_by_default = fn() { selection.enabled_by_default("honcho") }
+  use started <- result.map(
+    delivery.start(host, enabled_by_default, fn(ctx, event) {
+      recall(enabled_by_default, ctx, event)
+    }),
+  )
+  [
+    extension.StartedTool(
+      "Use await honcho.ask(question) for questions about the user's remembered preferences or earlier conversations. Catch HonchoError if the lookup fails.",
+      [],
+      ["honcho"],
+      [
+        #("honcho", fn(ctx, method, args) {
+          ask(enabled_by_default, ctx, method, args)
+        }),
+      ],
+    ),
+    ..started
+  ]
+}
+
+fn recall(
+  enabled_by_default: fn() -> Bool,
+  context: hook.Context,
+  event: hook.Event,
+) -> hook.Verdict {
   case event {
     hook.Prompted(_, Some(query)) -> {
       let answer = {
         use #(destination, check) <- result.try(delivery.destination(
-          context.storage,
+          ledger.Access(context.storage, enabled_by_default),
           context.session,
         ))
         client.representation(destination, query, check)
@@ -61,6 +81,7 @@ fn recall(context: hook.Context, event: hook.Event) -> hook.Verdict {
 }
 
 fn ask(
+  enabled_by_default: fn() -> Bool,
   context: host.Context,
   method: String,
   args: dynamic.Dynamic,
@@ -74,7 +95,7 @@ fn ask(
       "honcho.ask", "" -> Error("expected a nonempty question")
       "honcho.ask", question -> {
         use #(destination, check) <- result.try(delivery.destination(
-          context.storage,
+          ledger.Access(context.storage, enabled_by_default),
           context.session,
         ))
         client.chat(destination, question, check)

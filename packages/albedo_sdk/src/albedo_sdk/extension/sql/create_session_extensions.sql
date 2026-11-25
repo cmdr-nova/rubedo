@@ -21,3 +21,37 @@ AFTER UPDATE OF enabled ON session_extensions WHEN NEW.enabled=0
 BEGIN
   DELETE FROM session_extension_grants WHERE session=NEW.session AND name=NEW.name;
 END;
+
+-- Preserve delivery across equivalent explicit and inherited choices. The
+-- last observed default determines what removing an override means.
+CREATE TABLE IF NOT EXISTS session_effective_extension_grants (
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token TEXT NOT NULL,
+  default_enabled INTEGER NOT NULL CHECK(default_enabled IN (0,1)),
+  PRIMARY KEY (session,name)
+);
+CREATE INDEX IF NOT EXISTS effective_extension_default ON session_effective_extension_grants(name,default_enabled);
+CREATE TRIGGER IF NOT EXISTS effective_extension_disable_insert
+AFTER INSERT ON session_extensions WHEN NEW.enabled=0
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;
+CREATE TRIGGER IF NOT EXISTS effective_extension_disable_update
+AFTER UPDATE OF enabled ON session_extensions WHEN NEW.enabled=0
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;
+CREATE TRIGGER IF NOT EXISTS effective_extension_inherit
+AFTER DELETE ON session_extensions
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=OLD.session AND name=OLD.name AND default_enabled=0;
+END;
+CREATE TRIGGER IF NOT EXISTS effective_extension_default_off
+AFTER UPDATE OF default_enabled ON session_effective_extension_grants
+WHEN NEW.default_enabled=0 AND NOT EXISTS (
+  SELECT 1 FROM session_extensions WHERE session=NEW.session AND name=NEW.name AND enabled=1
+)
+BEGIN
+  DELETE FROM session_effective_extension_grants WHERE session=NEW.session AND name=NEW.name;
+END;

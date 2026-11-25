@@ -38,7 +38,7 @@ pub fn send(manager: Manager, message: Message) -> Nil {
 
 pub fn start(
   manager: Manager,
-  db: storage.Storage,
+  access: ledger.Access,
 ) -> Result(actor.Started(process.Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Start)
@@ -49,7 +49,7 @@ pub fn start(
     let #(self, timers) = state
     let timers = case message {
       Start -> {
-        case storage.reading(db, sql.sessions) {
+        case storage.reading(access.storage, sql.sessions) {
           Ok(ids) -> list.each(ids, fn(id) { process.send(self, Wake(id)) })
           Error(_) -> {
             let _ = albedo_clock.send_after(self, 5000, Start)
@@ -66,7 +66,7 @@ pub fn start(
           }
           Error(_) -> timers
         }
-        case run_one(db, session) {
+        case run_one(access, session) {
           Ok(More) -> {
             process.send(self, Wake(session))
             timers
@@ -100,29 +100,43 @@ type Next {
 
 const unconfirmed = "Unconfirmed write. Checking Honcho for its receipt."
 
-fn run_one(db: storage.Storage, session: String) -> Result(Next, String) {
-  use checked <- result.try(ledger.inspection(db, session))
+fn run_one(access: ledger.Access, session: String) -> Result(Next, String) {
+  use checked <- result.try(ledger.inspection(access, session))
   case checked {
     ledger.Inactive(_) -> Ok(Idle)
-    ledger.Active(row) -> run_active(db, row)
+    ledger.Active(row) -> run_active(access, row)
   }
 }
 
 fn run_active(
-  db: storage.Storage,
+  access: ledger.Access,
   row: sql.BindingRow,
 ) -> Result(Next, String) {
   use <- bool.guard(row.blocked != "" && row.blocked != unconfirmed, Ok(Idle))
   let delay = row.next_attempt - albedo_clock.system_ms()
   use <- bool.guard(delay > 0, Ok(Later(delay)))
-  use <- bool.lazy_guard(row.clone_requested == 0, fn() { run_pending(db, row) })
+  use <- bool.lazy_guard(row.clone_requested == 0, fn() {
+    run_pending(access, row)
+  })
   use step <- result.try(
-    storage.writing(db, fn(conn) {
+    ledger.with_default(access, fn(conn, enabled) {
       use <- storage.transaction(conn)
       let d = ledger.dest(row)
-      use current <- result.try(ledger.current_in(db, conn, row.session, d))
+      use current <- result.try(ledger.current_in(
+        access,
+        enabled,
+        conn,
+        row.session,
+        d,
+      ))
       use step <- result.try(
-        forks.prepare(conn, current, ledger.current_in(db, conn, _, d)),
+        forks.prepare(conn, current, ledger.current_in(
+          access,
+          enabled,
+          conn,
+          _,
+          d,
+        )),
       )
       case step {
         forks.Block(reason) ->
@@ -135,21 +149,22 @@ fn run_active(
   case step {
     forks.Wait -> Ok(Later(2000))
     forks.Block(_) -> Ok(Idle)
-    forks.Ready -> run_pending(db, row)
+    forks.Ready -> run_pending(access, row)
   }
 }
 
 fn run_pending(
-  db: storage.Storage,
+  access: ledger.Access,
   row: sql.BindingRow,
 ) -> Result(Next, String) {
   let session = row.session
   use pending <- result.try(
-    storage.reading(db, sql.pending(_, session)) |> albedo_sqlite.optional_first,
+    storage.reading(access.storage, sql.pending(_, session))
+    |> albedo_sqlite.optional_first,
   )
   case pending {
     None ->
-      ledger.capture(db, row)
+      ledger.capture(access, row)
       |> result.map(fn(more) {
         case more {
           True -> More
@@ -157,9 +172,9 @@ fn run_pending(
         }
       })
     Some(message) -> {
-      case send_one(db, row, message) {
+      case send_one(access, row, message) {
         Ok(_) -> Ok(More)
-        Error(failure) -> settle_failure(db, row, message, failure)
+        Error(failure) -> settle_failure(access, row, message, failure)
       }
     }
   }
@@ -168,12 +183,12 @@ fn run_pending(
 /// Guard settlement with the same source identity as the request: a rewind
 /// or a new binding can replace the head while the HTTP call is in flight.
 fn settle_failure(
-  db: storage.Storage,
+  access: ledger.Access,
   row: sql.BindingRow,
   message: sql.PendingRow,
   failure: client.Failure,
 ) -> Result(Next, String) {
-  use conn <- storage.writing(db)
+  use conn <- storage.writing(access.storage)
   use <- storage.transaction(conn)
   use head <- result.try(
     sql.pending(conn, row.session) |> albedo_sqlite.optional_first,
@@ -242,15 +257,21 @@ fn backoff(failures: Int) -> Int {
 }
 
 fn claim(
-  db: storage.Storage,
+  access: ledger.Access,
   row: sql.BindingRow,
   message: sql.PendingRow,
   attempted: Int,
 ) -> Result(Nil, String) {
   use d <- result.try(config.load())
-  use conn <- storage.writing(db)
+  use conn, enabled <- ledger.with_default(access)
   use <- storage.transaction(conn)
-  use current <- result.try(ledger.current_in(db, conn, row.session, d))
+  use current <- result.try(ledger.current_in(
+    access,
+    enabled,
+    conn,
+    row.session,
+    d,
+  ))
   use pending <- result.try(
     sql.pending(conn, row.session) |> albedo_sqlite.optional_first,
   )
@@ -262,18 +283,19 @@ fn claim(
   )
   use _ <- result.try(case message.copy_remote, current.clone_requested {
     "", 0 -> Ok(Nil)
-    _, _ -> forks.check(conn, message, ledger.current_in(db, conn, _, d))
+    _, _ ->
+      forks.check(conn, message, ledger.current_in(access, enabled, conn, _, d))
   })
   sql.attempt(conn, attempted, row.session, message.source_key)
 }
 
 fn send_one(
-  db: storage.Storage,
+  access: ledger.Access,
   row: sql.BindingRow,
   message: sql.PendingRow,
 ) -> Result(Nil, client.Failure) {
   let d = ledger.dest(row)
-  let check = fn() { claim(db, row, message, message.attempted) }
+  let check = fn() { claim(access, row, message, message.attempted) }
   let sent = case message.attempted {
     0 -> {
       // The first successful send proves the destination already exists.
@@ -301,7 +323,7 @@ fn send_one(
           content,
           created,
           message.copy_remote != "",
-          fn() { claim(db, row, message, 1) },
+          fn() { claim(access, row, message, 1) },
         )
       {
         Ok(id) -> Ok(id)
@@ -310,7 +332,7 @@ fn send_one(
           // These outcomes are definite failures, so the next attempt can
           // create the same source part again.
           use _ <- result.try(
-            storage.writing(db, sql.attempt(
+            storage.writing(access.storage, sql.attempt(
               _,
               0,
               row.session,
@@ -334,7 +356,7 @@ fn send_one(
   }
   use receipt <- result.try(sent)
   let saved = {
-    use conn <- storage.writing(db)
+    use conn <- storage.writing(access.storage)
     use <- storage.transaction(conn)
     use head <- result.try(
       sql.pending(conn, row.session) |> albedo_sqlite.optional_first,

@@ -589,8 +589,8 @@ fn copy_selection(
   ))
   history_sql.copy_extension_selection(
     db: db,
-    param: branch_id,
-    session: source_id,
+    branch: branch_id,
+    source: source_id,
   )
 }
 

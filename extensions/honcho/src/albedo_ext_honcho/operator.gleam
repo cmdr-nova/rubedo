@@ -62,7 +62,10 @@ pub fn clients() -> extension.Plugin {
   ])
 }
 
-pub fn service(manager: worker.Manager) -> extension.Started {
+pub fn service(
+  manager: worker.Manager,
+  enabled_by_default: fn() -> Bool,
+) -> extension.Started {
   extension.StartedService(
     service.json(4096, fn(daemon, parts, req) {
       use _ <- result.try(api.parameters(req, []))
@@ -78,6 +81,7 @@ pub fn service(manager: worker.Manager) -> extension.Started {
         found == None,
         Error(api.Failure(404, "not_found", "Unknown session")),
       )
+      let access = ledger.Access(daemon.storage, enabled_by_default)
       use _ <- result.try(case req.method {
         http.Get -> api.empty_body(req)
         http.Post -> {
@@ -90,12 +94,12 @@ pub fn service(manager: worker.Manager) -> extension.Started {
             !list.contains(actions, action),
             Error(api.Failure(400, "invalid_action", "Unknown Honcho action")),
           )
-          change(manager, daemon.storage, session, action)
+          change(manager, access, session, action)
           |> result.map_error(api.Failure(409, "honcho_conflict", _))
         }
         _ -> Error(api.Failure(405, "method_not_allowed", "Use GET or POST"))
       })
-      status(daemon.storage, session)
+      status(access, session)
       |> result.map(api.reply(200, _))
       |> result.map_error(api.Failure(503, "storage_unavailable", _))
     }),
@@ -104,23 +108,30 @@ pub fn service(manager: worker.Manager) -> extension.Started {
 
 fn change(
   manager: worker.Manager,
-  db: storage.Storage,
+  access: ledger.Access,
   session: String,
   action: String,
 ) -> Result(Nil, String) {
   use _ <- result.try(case action {
     "bind" -> {
-      use o <- result.try(ledger.opening(db, session))
-      ledger.bind(db, session, o, True)
+      use o <- result.try(ledger.opening(access, session))
+      ledger.bind(access, session, o, True)
     }
     "clone" | "cancel-clone" | "backfill" | "retry" | "resend" -> {
       use d <- result.try(config.load())
-      use conn <- storage.writing(db)
+      use conn, enabled <- ledger.with_default(access)
       use <- storage.transaction(conn)
-      use row <- result.try(ledger.current_in(db, conn, session, d))
+      use row <- result.try(ledger.current_in(access, enabled, conn, session, d))
       case action {
         "cancel-clone" -> forks.cancel(conn, session)
-        "clone" -> forks.request(conn, row, ledger.current_in(db, conn, _, d))
+        "clone" ->
+          forks.request(conn, row, ledger.current_in(
+            access,
+            enabled,
+            conn,
+            _,
+            d,
+          ))
         "backfill" -> sql.backfill(conn, session)
         "retry" -> sql.unblock(conn, session)
         _ ->
@@ -148,9 +159,9 @@ fn change(
   Ok(Nil)
 }
 
-fn status(db: storage.Storage, session: String) -> Result(json.Json, String) {
-  use inspection <- result.try(ledger.inspection(db, session))
-  use conn <- storage.reading(db)
+fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
+  use inspection <- result.try(ledger.inspection(access, session))
+  use conn <- storage.reading(access.storage)
   use fork <- result.try(
     sql.fork_status(conn, session) |> albedo_sqlite.optional_first,
   )
