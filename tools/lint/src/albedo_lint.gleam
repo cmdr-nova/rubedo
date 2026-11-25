@@ -21,6 +21,7 @@ import argv
 import gleam/io
 import gleam/list
 import glinter
+import glinter/rule
 
 pub fn main() -> Nil {
   let arguments = argv.load().arguments
@@ -29,6 +30,18 @@ pub fn main() -> Nil {
     True -> erlang_registrations_main(root)
     False -> {
       use index <- index.scoped(root)
+      case table_ownership.sql_source_errors(index) {
+        [] -> Nil
+        findings -> {
+          list.each(findings, fn(finding) {
+            let #(path, error) = finding
+            io.println_error(
+              path <> ": albedo_table_ownership: " <> rule.error_message(error),
+            )
+          })
+          halt(1)
+        }
+      }
       glinter.run(extra_rules: [
         text_scalars.rule(index),
         text_decisions.rule(index),
@@ -40,6 +53,7 @@ pub fn main() -> Nil {
         package_external.rule(index),
         extension_raw_store.rule(index),
         table_ownership.rule(index),
+        table_ownership.runtime_sql_rule(index),
         extension_capability.rule(index),
       ])
     }

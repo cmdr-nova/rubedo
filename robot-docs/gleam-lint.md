@@ -197,15 +197,14 @@ reads extension modules and the modules of the shared libraries
 (`layout.libraries`). It flags an import of `albedo_sdk/store`. It also flags
 the host-only functions of `albedo_sdk/storage`: `new`, `host`, `grant`,
 `declare`, `bind`, `ledger`, which returns the shared store, and `core`, which
-returns the operations over core's tables. It flags the SDK readers that take a
-raw connection and read a session's stored data, which its `host_readers`
-constant lists: the kernel's `journal.traces_in` and `session_hashes`. The SDK
-has none left: its readers of core's tables take the handle, and core's own raw
-readers live in core `albedo/*` modules, which extension code cannot import. No
-capability check covers a connection. It finds them all qualified under any
-alias, imported unqualified, or referenced as a value. It flags `owned_by` from
-that module outside a shared library, the only code that declares the owner of
-its tables ([shared library tables](extensions.md#shared-library-tables)).
+returns the operations over core's tables. The rule's
+[`host_readers` list](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
+identifies readers that access session data through a raw connection. SDK
+readers of core tables take the scoped handle. No capability check covers a
+connection. It finds them all qualified under any alias, imported unqualified,
+or referenced as a value. It flags `owned_by` from that module outside a shared
+library, the only code that declares the owner of its tables
+([shared library tables](extensions.md#shared-library-tables)).
 
 [`albedo_table_ownership`](../tools/lint/src/albedo_lint/rules/table_ownership.gleam)
 reads string literals in `src/`. It flags SQL that names a table another
@@ -237,14 +236,13 @@ tables, such as `session_extensions` and `breaking_migrations`, stay open to it.
 `tables` lists only tables the extension creates, so declaring a core table
 there cannot make extension SQL name it. The rule flags each `tables` entry that
 no `CREATE TABLE` in a module under the extension's directory makes. Extensions
-that share a directory share its created tables. Two entries are allowed
-explicitly, each with its reason in the rule's `adopted` list: `links` declares
-`workspace_links`, whose schema core
+that share a directory share its created tables. The rule's `adopted` list
+allows `links` to declare `workspace_links`, whose schema core
 [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) owns because
 core reads link groups for memory and work, while the links extension
-initialises the table and is its only writer. `rolling` declares
-`rolling_compaction_observation`, a table it created in earlier releases, so
-that its migration may drop it.
+initialises the table and is its only writer. Rolling may drop the historical
+`rolling_compaction_observation` table from older homes. The rule allows only
+that drop, and the table stays out of Rolling's `tables` declaration.
 
 A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
 skips `--` and `/* */` comments. It reads `"quoted"`, `` `backtick` ``, and
@@ -264,14 +262,17 @@ including a `FROM` list, a `JOIN`, a subquery, and an `EXISTS`.
 a table without using it, so a `REFERENCES` target needs no declaration. An
 unqualified name that a statement reads is not a table when that statement's
 `WITH` clause defines it, as `name AS (` or `name(columns) AS (`. A write target
-or a schema-qualified name is always a table. String literals in the list passed
-to a `forget_session` call, and the table passed to an `add_columns` call, count
-as written tables too, whether the call is qualified under any module alias or
-imported unqualified under another name. The declaration check does not read a
-fragment that does not start like a statement. The check for another extension's
-created table reads each string literal on its own, fragments included. Neither
-reads a computed table name or the table after `ON` in a trigger or index.
+or a schema-qualified name is always a table. The declaration check does not
+read a fragment that does not start like a statement. The check for another
+extension's created table reads each string literal on its own, fragments
+included. Neither reads a computed table name or the table after `ON` in a
+trigger or index.
 
+The `albedo_runtime_marmot` rule rejects embedded SQL and raw SQLite execution
+references in first-party runtime modules. Generated modules, test fixtures,
+tooling, and the shared execution implementation are outside its scope.
+
+The lint checks owner-local SQL source files directly, even before generation.
 Neither rule has a baseline: every extension module is checked. Fix a finding in
 the code rather than exempting it. The rule tests in
 [storage_rules_test.gleam](../tools/lint/test/albedo_lint/storage_rules_test.gleam)

@@ -196,7 +196,9 @@ class TableOwnershipTests(unittest.TestCase):
                 "test/harness/t_test.gleam": 'pub const q = "SELECT id FROM cells"\n',
             }
         )
-        self.assertEqual(found, [])
+        self.assertEqual(
+            [item for item in found if item[0] == "albedo_table_ownership"], []
+        )
 
 
 if __name__ == "__main__":

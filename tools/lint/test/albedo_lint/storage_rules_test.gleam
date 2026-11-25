@@ -6,7 +6,7 @@
 import albedo_lint/index
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/table_ownership
-import albedo_lint/sql.{Read, Write}
+import albedo_lint/sql.{Drop, Read, Write}
 import argv
 import glance
 import gleam/int
@@ -36,96 +36,183 @@ pub fn run(root: String) {
     "name = \"albedo_models_dev\"\n",
   )
 
+  let sql_root = root <> "/query-sources"
+  write(
+    sql_root,
+    "src/albedo_ext_alpha/ledger/sql/schema.sql",
+    "CREATE TABLE alpha_private (id INTEGER);",
+  )
+  write(
+    sql_root,
+    "src/albedo_ext_alpha/ledger.gleam",
+    "pub const tables = [\"alpha_private\"]",
+  )
+  write(
+    sql_root,
+    "src/albedo_ext_alpha/ledger/sql/read.sql",
+    "SELECT * FROM alpha_private;",
+  )
+  let wrong_owner = "src/albedo_ext_beta/ledger/sql/read.sql"
+  write(sql_root, wrong_owner, "SELECT * FROM alpha_private;")
+  let retired = "src/albedo_ext_rolling/migrations/observation/sql/"
+  write(
+    sql_root,
+    retired <> "drop.sql",
+    "DROP TABLE IF EXISTS rolling_compaction_observation;",
+  )
+  write(
+    sql_root,
+    retired <> "read.sql",
+    "SELECT * FROM rolling_compaction_observation;",
+  )
+  index.scoped(sql_root, fn(index) {
+    let errors = table_ownership.sql_source_errors(index)
+    assert !list.any(errors, fn(finding) { finding.0 == retired <> "drop.sql" })
+    assert list.any(errors, fn(finding) { finding.0 == retired <> "read.sql" })
+
+    assert list.any(errors, fn(finding) {
+      finding.0 == wrong_owner
+      && rule.error_message(finding.1)
+      == "alpha_private belongs to the alpha extension"
+    })
+    assert !list.any(errors, fn(finding) {
+      finding.0 == "src/albedo_ext_alpha/ledger/sql/read.sql"
+    })
+  })
+
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "pub fn controls() { [\"commit;\", \"-- done\\ncommit\", \"vacuum into 'backup'\", \"vacuum into ?\", \"/* backup */ vacuum\", \"savepoint inner\", \"-- done\\nrelease inner\", \"release savepoint inner\"] }",
+    8,
+  )
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "pub fn labels() { [\"commit\", \"vacuum\", \"vacuum cleaner\", \"release notes\", \"release the lock after the request\"] }",
+    0,
+  )
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "pub fn load() { \"SELECT id FROM sessions\" }",
+    1,
+  )
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "import albedo_sqlite as db\nimport albedo_sqlite.{run_native as raw}\npub fn raw_script() { db.exec }\npub fn raw_run() { raw }",
+    2,
+  )
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "import albedo_sqlite/schema\nimport albedo_sqlite/statement.{prepare as raw_prepare}\npub fn raw_alter() { schema.add_columns }\npub fn raw_statement() { raw_prepare }",
+    2,
+  )
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/generated/sql/probe.gleam",
+    "import albedo_sqlite\npub fn load(db) { albedo_sqlite.exec(\"PRAGMA query_only=ON\", db) }",
+    0,
+  )
+
   // SQL text: common table expressions, trigger `UPDATE OF`, and prose.
-  let assert ["items", "other"] =
-    table_ownership.tables_named(
+  let assert [#("items", Read), #("other", Read)] =
+    sql.statement_uses(
       "WITH recent AS (SELECT id FROM items) SELECT * FROM recent JOIN other ON 1",
     )
-  let assert ["link_revision_clock"] =
-    table_ownership.tables_named(
+  let assert [#("workspace_links", Write), #("link_revision_clock", Write)] =
+    sql.statement_uses(
       "CREATE TRIGGER t AFTER UPDATE OF grp ON workspace_links BEGIN UPDATE link_revision_clock SET value=1; END",
     )
-  let assert [] = table_ownership.tables_named("could not read from disk")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("BEGIN; DELETE FROM sessions; COMMIT;")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("CREATE INDEX IF NOT EXISTS main.begin ON sessions(id)")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses(
+      "CREATE TRIGGER begin AFTER INSERT ON sessions BEGIN SELECT 1; END;",
+    )
+  let assert [] = sql.statement_uses("could not read from disk")
   // A foreign key links to a core table without using it.
-  let assert ["alpha_items"] =
-    table_ownership.tables_named(
+  let assert [#("alpha_items", Write)] =
+    sql.statement_uses(
       "CREATE TABLE alpha_items(session TEXT REFERENCES sessions(id))",
     )
-  let assert ["items"] =
-    table_ownership.tables_named("CREATE TABLE IF NOT EXISTS items(id)")
+  let assert [#("items", Write)] =
+    sql.statement_uses("CREATE TABLE IF NOT EXISTS items(id)")
 
   // Quoted identifiers name tables in every SQLite quoting style.
-  let assert ["sessions"] =
-    table_ownership.tables_named("SELECT id FROM \"sessions\"")
-  let assert ["sessions"] =
-    table_ownership.tables_named("SELECT id FROM `sessions` WHERE 1")
-  let assert ["sessions"] =
-    table_ownership.tables_named("DELETE FROM [sessions] WHERE id = ?")
-  let assert ["odd name"] =
-    table_ownership.tables_named("UPDATE \"Odd Name\" SET a = 1")
+  let assert [#("sessions", Read)] =
+    sql.statement_uses("SELECT id FROM \"sessions\"")
+  let assert [#("sessions", Read)] =
+    sql.statement_uses("SELECT id FROM `sessions` WHERE 1")
+  let assert [#("sessions", Write)] =
+    sql.statement_uses("DELETE FROM [sessions] WHERE id = ?")
+  let assert [#("odd name", Write)] =
+    sql.statement_uses("UPDATE \"Odd Name\" SET a = 1")
   // Every source of a comma-separated FROM list, aliased or not.
-  let assert ["own", "sessions"] =
-    table_ownership.tables_named("SELECT * FROM own, sessions")
-  let assert ["own", "sessions", "mail"] =
-    table_ownership.tables_named(
+  let assert [#("own", Read), #("sessions", Read)] =
+    sql.statement_uses("SELECT * FROM own, sessions")
+  let assert [#("own", Read), #("sessions", Read), #("mail", Read)] =
+    sql.statement_uses(
       "SELECT * FROM own AS o, sessions s, \"mail\" WHERE o.id = s.id",
     )
-  let assert ["sessions", "mail"] =
-    table_ownership.tables_named(
-      "SELECT * FROM (SELECT 1) AS a, sessions JOIN mail ON 1",
-    )
-  let assert ["json_each", "sessions"] =
-    table_ownership.tables_named(
-      "SELECT * FROM json_each(?) AS j, sessions WHERE 1",
-    )
+  let assert [#("sessions", Read), #("mail", Read)] =
+    sql.statement_uses("SELECT * FROM (SELECT 1) AS a, sessions JOIN mail ON 1")
+  let assert [#("json_each", Read), #("sessions", Read)] =
+    sql.statement_uses("SELECT * FROM json_each(?) AS j, sessions WHERE 1")
   // A statement may start with a comment, and a comment names nothing.
-  let assert ["own"] = table_ownership.tables_named("/* x */ SELECT * FROM own")
-  let assert ["own"] =
-    table_ownership.tables_named(
+  let assert [#("own", Read)] = sql.statement_uses("/* x */ SELECT * FROM own")
+  let assert [#("own", Read)] =
+    sql.statement_uses(
       "-- from ghost\nSELECT * FROM own /* JOIN ghost */ -- , ghost",
     )
-  let assert [] = table_ownership.tables_named("/* SELECT * FROM own */")
+  let assert [] = sql.statement_uses("/* SELECT * FROM own */")
   // A string literal is text, not SQL.
-  let assert ["own"] =
-    table_ownership.tables_named("SELECT 'from ghost' FROM own")
-  let assert ["own"] =
-    table_ownership.tables_named(
+  let assert [#("own", Read)] =
+    sql.statement_uses("SELECT 'from ghost' FROM own")
+  let assert [#("own", Read)] =
+    sql.statement_uses(
       "SELECT 'it''s from ghost' FROM own WHERE a = 'join ghost'",
     )
   // Schema-qualified names name the table.
-  let assert ["items", "sessions"] =
-    table_ownership.tables_named(
+  let assert [#("items", Read), #("sessions", Read)] =
+    sql.statement_uses(
       "SELECT * FROM main.items JOIN \"main\".\"sessions\" ON 1",
     )
-  let assert ["items"] =
-    table_ownership.tables_named("INSERT OR REPLACE INTO temp.items VALUES (1)")
+  let assert [#("items", Write)] =
+    sql.statement_uses("INSERT OR REPLACE INTO temp.items VALUES (1)")
   // Comparisons and upserts are not table keywords.
-  let assert ["own"] =
-    table_ownership.tables_named(
-      "SELECT * FROM own WHERE a IS NOT DISTINCT FROM b",
-    )
-  let assert ["own"] =
-    table_ownership.tables_named(
+  let assert [#("own", Read)] =
+    sql.statement_uses("SELECT * FROM own WHERE a IS NOT DISTINCT FROM b")
+  let assert [#("own", Write)] =
+    sql.statement_uses(
       "INSERT INTO own(id) VALUES (?) ON CONFLICT(id) DO UPDATE SET id = 1",
     )
 
   // A common table expression is local to its WITH clause's statement.
-  let assert ["sessions"] =
-    table_ownership.tables_named("SELECT * FROM sessions AS (s)")
+  let assert [#("sessions", Read)] =
+    sql.statement_uses("SELECT * FROM sessions AS (s)")
   let assert [] =
-    table_ownership.tables_named(
-      "WITH recent(id) AS (SELECT 1) SELECT * FROM recent",
-    )
-  let assert ["own"] =
-    table_ownership.tables_named(
+    sql.statement_uses("WITH recent(id) AS (SELECT 1) SELECT * FROM recent")
+  let assert [#("own", Read)] =
+    sql.statement_uses(
       "WITH RECURSIVE a AS (SELECT 1), b(x, y) AS MATERIALIZED (SELECT * FROM own) SELECT * FROM a JOIN b ON 1",
     )
-  let assert ["recent"] =
-    table_ownership.tables_named(
+  let assert [#("recent", Read)] =
+    sql.statement_uses(
       "WITH recent AS (SELECT 1) SELECT * FROM recent; SELECT * FROM recent",
     )
-  let assert ["recent"] =
-    table_ownership.tables_named("SELECT x AS (y) FROM recent")
+  let assert [#("recent", Read)] =
+    sql.statement_uses("SELECT x AS (y) FROM recent")
 
   // A statement writes the target of INSERT, REPLACE, UPDATE, DELETE, and
   // CREATE, ALTER, or DROP TABLE, and reads every other source.
@@ -145,7 +232,7 @@ pub fn run(root: String) {
     sql.statement_uses("REPLACE INTO \"sessions\" VALUES (1)")
   let assert [#("sessions", Write)] =
     sql.statement_uses("ALTER TABLE sessions ADD COLUMN a TEXT")
-  let assert [#("sessions", Write)] =
+  let assert [#("sessions", Drop)] =
     sql.statement_uses("DROP TABLE IF EXISTS sessions")
   let assert [#("own", Write), #("sessions", Read)] =
     sql.statement_uses(
@@ -223,7 +310,7 @@ pub fn run(root: String) {
     root,
     table_ownership.rule,
     "alpha/ledger.gleam",
-    "pub fn clean(db, s) { storage.forget_session(db, [\"alpha_notes\", \"other\"], s) }\npub fn grow(db) { storage.add_columns(db, \"ghost\", []) }",
+    "pub fn clean(db, s) { storage.run(db, \"DELETE FROM alpha_notes; DELETE FROM other\", []) }\npub fn grow(db) { storage.exec(db, \"ALTER TABLE ghost ADD COLUMN added TEXT\") }",
     2,
   )
   check(
@@ -260,7 +347,7 @@ pub fn run(root: String) {
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
-    "pub fn clean(db, s) { storage.forget_session(db, [\"sessions\"], s) }\npub fn grow(db) { storage.add_columns(db, \"session_family\", []) }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
+    "pub fn clean(db, s) { storage.run(db, \"DELETE FROM sessions\", []) }\npub fn grow(db) { storage.exec(db, \"ALTER TABLE session_family ADD COLUMN added TEXT\") }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
     3,
   )
   // A WITH name or a quoted name does not hide a core table.
@@ -270,21 +357,6 @@ pub fn run(root: String) {
     "delta/ledger.gleam",
     "pub fn go(db) { storage.run(db, \"WITH sessions AS (SELECT 1) DELETE FROM main.sessions\", []) }\npub fn drop(db) { storage.run(db, \"DELETE FROM 'session_family'\", []) }",
     2,
-  )
-  // The storage helpers name tables under any name they are imported as.
-  check(
-    root,
-    table_ownership.rule,
-    "delta/ledger.gleam",
-    "import albedo_sdk/storage.{add_columns as grow, forget_session as forget}\npub fn g(db) { grow(db, \"sessions\", []) }\npub fn f(db, s) { forget(db, [\"session_family\"], s) }",
-    2,
-  )
-  check(
-    root,
-    table_ownership.rule,
-    "delta/ledger.gleam",
-    "import albedo_sdk/storage as s\npub fn g(db) { s.add_columns(db, \"sessions\", []) }",
-    1,
   )
   check(
     root,
@@ -336,7 +408,7 @@ pub fn run(root: String) {
     root,
     table_ownership.rule,
     "src/albedo/session/reads.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM sessions\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM sessions\", [], d) }",
     0,
   )
 
@@ -351,7 +423,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows JOIN core_text ON 1\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM core_rows JOIN core_text ON 1\", [], d) }",
     2,
   )
   check_with(
@@ -359,7 +431,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
-    "import albedo_sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
+    "pub fn clean(db, s) { sqlite.run(db, \"DELETE FROM core_rows\", []) }\npub fn g(db) { sqlite.exec(db, \"ALTER TABLE core_rows ADD COLUMN added TEXT\") }\npub fn set(db) { sqlite.run(db, \"UPDATE core_rows SET a = 1\", []) }",
     3,
   )
   // Core's schema is found however it is spelled: a quoted name, a line
@@ -373,7 +445,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [spelled],
     "src/albedo_sdk/rows.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\", [], d) }",
     3,
   )
   // A table name kept in a string constant is read through the chain.
@@ -382,7 +454,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
-    "const table = \"core_rows\"\npub fn read(db) { store.rows(db, \"SELECT * FROM \" <> table, [], d) }",
+    "const table = \"core_rows\"\npub fn read(db) { sqlite.rows(db, \"SELECT * FROM \" <> table, [], d) }",
     1,
   )
   // A constant built from another constant is read as well.
@@ -391,7 +463,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [core],
     "src/albedo_sdk/rows.gleam",
-    "const table = \"core_rows\"\nconst from = \"FROM \" <> table\npub fn again(db) { store.rows(db, \"SELECT * \" <> from, [], d) }",
+    "const table = \"core_rows\"\nconst from = \"FROM \" <> table\npub fn again(db) { sqlite.rows(db, \"SELECT * \" <> from, [], d) }",
     1,
   )
   // The check follows the SDK's module names into a workspace package.
@@ -400,7 +472,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [core, #("packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")],
     "packages/albedo_sdk/src/albedo_sdk/rows.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM core_rows\", [], d) }",
     1,
   )
   // The SDK's own tables, tables only a test creates, and a core table's
@@ -416,7 +488,7 @@ pub fn run(root: String) {
       ),
     ],
     "src/albedo_sdk/rows.gleam",
-    "const schema = \"CREATE TABLE IF NOT EXISTS sdk_rows(id)\"\npub fn read(db) { store.rows(db, \"SELECT * FROM sdk_rows JOIN test_rows ON 1\", [], d) }\npub fn name() { \"core_rows\" }",
+    "const schema = \"CREATE TABLE IF NOT EXISTS sdk_rows(id)\"\npub fn read(db) { sqlite.rows(db, \"SELECT * FROM sdk_rows JOIN test_rows ON 1\", [], d) }\npub fn name() { \"core_rows\" }",
     0,
   )
 
@@ -475,14 +547,14 @@ pub fn run(root: String) {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/kernel/journal.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
+    "import albedo/kernel/cell_storage.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/history\nimport albedo/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
+    "import albedo_sdk/history\nimport albedo/kernel/cell_storage\npub fn go(db, s) { #(cell_storage.export_image_hashes(db, [\"b\"]), history.get(s, \"b\")) }",
     1,
   )
   // Only the host binds a handle to a session: rebinding one would let it
@@ -562,7 +634,7 @@ pub fn run(root: String) {
     root,
     extension_raw_store.rule,
     "alpha/migrations/revision.gleam",
-    "import albedo_sdk/store\npub fn go(db) { store.add_columns(db, \"alpha_items\", []) }",
+    "import albedo_sdk/store\npub fn go(ledger, run) { store.query(ledger, run) }",
     1,
   )
   check(
@@ -606,7 +678,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [schema],
     "src/albedo/session/reads.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT * FROM sessions, [alpha_items]\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT * FROM sessions, [alpha_items]\", [], d) }",
     1,
   )
   check_with(
@@ -614,7 +686,7 @@ pub fn run(root: String) {
     table_ownership.rule,
     [schema],
     "src/albedo/session/reads.gleam",
-    "pub fn read(db) { store.rows(db, \"SELECT 'from alpha_items' FROM sessions -- join alpha_items\", [], d) }",
+    "pub fn read(db) { sqlite.rows(db, \"SELECT 'from alpha_items' FROM sessions -- join alpha_items\", [], d) }",
     0,
   )
   // A quoted, comma-listed, or commented table is still checked.
@@ -651,7 +723,7 @@ pub fn run(root: String) {
     1,
   )
   let clean =
-    "import albedo_sdk/storage\npub fn clean(db, s) { storage.forget_session(db, [\"rolling_compaction_state\"], s) }"
+    "import albedo_sdk/storage\npub fn clean(db, s) { storage.run(db, \"DELETE FROM rolling_compaction_state\", []) }"
   check_with(
     root,
     table_ownership.rule,

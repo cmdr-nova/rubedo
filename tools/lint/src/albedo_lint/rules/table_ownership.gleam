@@ -36,7 +36,7 @@ const functions = ["json_each", "json_tree"]
 /// A table an extension module's SQL names, where, and whether the SQL
 /// writes it.
 pub type Reference {
-  Reference(table: String, location: glance.Span, written: Bool)
+  Reference(table: String, location: glance.Span, usage: sql.Use)
 }
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -58,14 +58,116 @@ pub fn rule(index: Index) -> rule.Rule {
           list.flat_map(module.constants, fn(constant) {
             check_constant(index, path, constant.definition.value)
           }),
-          declared(index, path, module, source),
+          reference_errors(index, path, references(module, source)),
           owned(index, path, module),
-          core_in_sdk(index, path, module, source),
         ])
       })
       |> list.unique
     },
   )
+}
+
+/// Runtime SQL is checked by the same visitor and tokenizer as ownership.
+pub fn runtime_sql_rule(index: Index) -> rule.Rule {
+  rule.module_rule_from_fn(
+    name: "albedo_runtime_marmot",
+    default_severity: rule.Error,
+    run: fn(module, source) {
+      let paths = index.paths_of(index, source)
+      let runtime =
+        paths
+        |> list.any(fn(path) {
+          layout.is_source(path)
+          && !string.contains(path, "/generated/")
+          && layout.module_of(path) != Ok("albedo_sqlite")
+          && layout.module_of(path) != Ok("albedo_sqlite/schema")
+        })
+      case runtime {
+        False -> []
+        True ->
+          list.append(
+            embedded(module, source, sql.is_statement),
+            raw_execution(
+              module,
+              source,
+              list.any(paths, fn(path) {
+                layout.module_of(path) == Ok("albedo/transfer/codec")
+              }),
+            ),
+          )
+      }
+    },
+  )
+}
+
+fn raw_execution(
+  module: glance.Module,
+  source: String,
+  is_codec: Bool,
+) -> List(rule.RuleError) {
+  let #(qualified, unqualified) =
+    list.fold(module.imports, #(dict.new(), []), fn(names, imported) {
+      let item = imported.definition
+      let operations = case item.module {
+        "albedo_sqlite" -> [
+          "exec",
+          "exec_native",
+          "rows",
+          "rows_native",
+          "run",
+          "run_native",
+        ]
+        "albedo_sqlite/schema" -> ["add_columns"]
+        "albedo_sqlite/statement" if !is_codec -> ["prepare"]
+        "sqlight" -> ["exec", "query"]
+        _ -> []
+      }
+      case operations {
+        [] -> names
+        _ -> {
+          let alias = case item.alias {
+            option.Some(glance.Named(alias)) -> alias
+            option.Some(glance.Discarded(_)) -> ""
+            option.None ->
+              string.split(item.module, "/")
+              |> list.last
+              |> result.unwrap(item.module)
+          }
+          let direct =
+            list.filter_map(item.unqualified_values, fn(value) {
+              case list.contains(operations, value.name) {
+                True -> Ok(option.unwrap(value.alias, value.name))
+                False -> Error(Nil)
+              }
+            })
+          #(
+            dict.insert(names.0, alias, operations),
+            list.append(names.1, direct),
+          )
+        }
+      }
+    })
+  let schema =
+    rule.new(name: "albedo_runtime_marmot")
+    |> rule.with_simple_expression_visitor(visitor: fn(expression, location) {
+      let raw = case expression {
+        glance.FieldAccess(_, glance.Variable(_, module), name) ->
+          list.contains(result.unwrap(dict.get(qualified, module), []), name)
+        glance.Variable(_, name) -> list.contains(unqualified, name)
+        _ -> False
+      }
+      case raw {
+        True -> [
+          rule.error(
+            message: "Call an owner-local Marmot operation instead of raw SQLite execution.",
+            details: "Raw execution belongs to generated bindings and the shared SQLite implementation.",
+            location:,
+          ),
+        ]
+        False -> []
+      }
+    })
+  rule.visit_module(module:, schema:, source:).0 |> list.unique
 }
 
 fn on_expression(
@@ -76,22 +178,76 @@ fn on_expression(
 ) -> List(rule.RuleError) {
   case expression {
     glance.String(_, text) -> {
-      let named = sql.fragment_tables(unescape(text))
-      dict.to_list(index.table_owners(index))
-      |> list.filter(fn(table) { layout.table_owner_of(path) != Ok(table.1) })
-      |> list.filter(fn(table) { list.contains(named, table.0) })
-      |> list.map(fn(table) {
-        rule.error(
-          message: table.0 <> " belongs to the " <> table.1 <> " extension",
-          details: "Go through a function of the "
-            <> table.1
-            <> " extension that owns the table; the daemon only collects extension tables.",
-          location: span,
-        )
-      })
+      foreign_tables(index, path, sql.fragment_tables(unescape(text)), span)
     }
     _ -> []
   }
+}
+
+fn foreign_tables(
+  index: Index,
+  path: String,
+  named: List(String),
+  span: glance.Span,
+) -> List(rule.RuleError) {
+  dict.to_list(index.table_owners(index))
+  |> list.filter(fn(table) { layout.table_owner_of(path) != Ok(table.1) })
+  |> list.filter(fn(table) { list.contains(named, table.0) })
+  |> list.map(fn(table) {
+    rule.error(
+      message: table.0 <> " belongs to the " <> table.1 <> " extension",
+      details: "Go through a function of the "
+        <> table.1
+        <> " extension that owns the table; the daemon only collects extension tables.",
+      location: span,
+    )
+  })
+}
+
+/// Checks owner-local SQL sources even when there is no generated module.
+pub fn sql_source_errors(index: Index) -> List(#(String, rule.RuleError)) {
+  list.flat_map(index.sql_sources(index), fn(file) {
+    let #(path, source) = file
+    let span = glance.Span(0, 0)
+    let source_header = string.trim(source)
+    let fragment =
+      string.starts_with(source_header, "-- albedo: fragment\n")
+      || string.starts_with(
+        source_header,
+        "-- albedo: native errors\n-- albedo: fragment\n",
+      )
+    let uses = sql.fragment_uses(source)
+    let references =
+      uses
+      |> list.filter(fn(found) {
+        // The transfer codec supplies these CTEs to owner-local fragments.
+        !{
+          fragment
+          && found.1 == sql.Read
+          && list.contains(
+            ["transfer_scope", "transfer_workspace", "transfer_images"],
+            found.0,
+          )
+        }
+      })
+      |> list.map(fn(found) { Reference(found.0, span, found.1) })
+    list.append(
+      foreign_tables(index, path, sql.fragment_tables(source), span),
+      reference_errors(index, path, references),
+    )
+    |> list.map(fn(error) { #(path, error) })
+  })
+}
+
+fn reference_errors(
+  index: Index,
+  path: String,
+  references: List(Reference),
+) -> List(rule.RuleError) {
+  list.append(
+    declared(index, path, references),
+    core_in_sdk(index, path, references),
+  )
 }
 
 /// Constants hold SQL too, and a visitor only walks function bodies.
@@ -119,12 +275,11 @@ fn check_constant(
 fn declared(
   index: Index,
   path: String,
-  module: glance.Module,
-  source: String,
+  references: List(Reference),
 ) -> List(rule.RuleError) {
   case layout.table_owner_of(path), layout.library_of(path) {
     Error(_), Ok(library) ->
-      references(module, source)
+      references
       |> list.filter(fn(reference) { !exempt(reference.table) })
       |> list.map(fn(reference) {
         rule.error(
@@ -138,7 +293,12 @@ fn declared(
       })
     Error(_), Error(_) -> []
     Ok(extension), _ ->
-      undeclared(index, extension, module, source)
+      references
+      |> list.filter(fn(reference) {
+        !list.contains(index.declared_by(index, extension), reference.table)
+        && !exempt(reference.table)
+        && !drops_retired_table(extension, reference)
+      })
       |> list.map(fn(reference) {
         rule.error(
           message: reference.table
@@ -156,14 +316,13 @@ fn declared(
 fn core_in_sdk(
   index: Index,
   path: String,
-  module: glance.Module,
-  source: String,
+  references: List(Reference),
 ) -> List(rule.RuleError) {
   case layout.is_sdk(path) {
     False -> []
     True -> {
       let core = index.core_tables_of(index)
-      references(module, source)
+      references
       |> list.filter(fn(reference) { set.contains(core, reference.table) })
       |> list.map(fn(reference) {
         rule.error(
@@ -176,20 +335,6 @@ fn core_in_sdk(
   }
 }
 
-/// The references in `module` to tables `extension` does not declare.
-fn undeclared(
-  index: Index,
-  extension: String,
-  module: glance.Module,
-  source: String,
-) -> List(Reference) {
-  let own = index.declared_by(index, extension)
-  references(module, source)
-  |> list.filter(fn(reference) {
-    !list.contains(own, reference.table) && !exempt(reference.table)
-  })
-}
-
 /// Tables an extension declares in `tables` without creating them, with
 /// the reason each is allowed. Keep this list short and explained.
 const adopted = [
@@ -198,12 +343,14 @@ const adopted = [
     "workspace_links",
     "The SDK's albedo_sdk/links owns the schema because core reads link groups for memory and work; the links extension initialises the table and is its only writer.",
   ),
-  #(
-    "rolling",
-    "rolling_compaction_observation",
-    "a table rolling created in earlier releases; its observation migration drops it, and nothing creates it now.",
-  ),
 ]
+
+/// Rolling still drops its old observation cache when opening an old home.
+fn drops_retired_table(extension: String, reference: Reference) -> Bool {
+  extension == "rolling"
+  && reference.table == "rolling_compaction_observation"
+  && reference.usage == sql.Drop
+}
 
 /// Errors for each table a `pub const tables` list in `path` names that no
 /// module of the extension creates. `tables` lists only the extension's own
@@ -247,142 +394,70 @@ fn exempt(table: String) -> Bool {
   || list.contains(functions, table)
 }
 
-/// The tables a module's SQL names: each string, or chain of strings joined
-/// with `<>`, that starts like a statement, and the literal table names given
-/// to `forget_session` and `add_columns`.
+/// The tables named by a module's embedded SQL statements.
 pub fn references(module: glance.Module, source: String) -> List(Reference) {
-  let renamed = renamed_helpers(module)
+  embedded(module, source, fn(text) { sql.statement_uses(text) != [] })
+  |> list.flat_map(fn(item) {
+    sql.statement_uses(rule.error_details(item))
+    |> list.map(fn(found) {
+      Reference(found.0, rule.error_location(item), found.1)
+    })
+  })
+  |> list.unique
+}
+
+fn embedded(
+  module: glance.Module,
+  source: String,
+  matches: fn(String) -> Bool,
+) -> List(rule.RuleError) {
   let constants = string_constants(module)
+  let visitor = fn(expression, span) {
+    case expression {
+      glance.String(_, _)
+      | glance.BinaryOperator(_, glance.Concatenate, _, _) -> {
+        case chain(expression, constants) {
+          Ok(text) -> {
+            case matches(text) {
+              True -> [
+                rule.error(
+                  message: "Move embedded SQL to its owner-local Marmot source.",
+                  details: text,
+                  location: span,
+                ),
+              ]
+              False -> []
+            }
+          }
+          Error(_) -> []
+        }
+      }
+      _ -> []
+    }
+  }
   let schema =
     rule.new(name: "albedo_table_references")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
-      candidates(expression, span, renamed, constants)
-    })
+    |> rule.with_simple_expression_visitor(visitor:)
   let found =
     list.append(
       rule.visit_module(module:, schema:, source:).0,
       list.flat_map(module.constants, fn(constant) {
         let value = constant.definition.value
-        candidates(value, value.location, renamed, constants)
+        visitor(value, value.location)
       }),
     )
   // A string inside a chain is visited again on its own: keep the chain.
-  let texts =
-    list.filter(found, fn(item) { rule.error_message(item) == "sql" })
-    |> list.filter(fn(item) {
-      !list.any(found, fn(other) {
-        rule.error_message(other) == "sql"
-        && contains(rule.error_location(other), rule.error_location(item))
-      })
+  list.filter(found, fn(item) {
+    !list.any(found, fn(other) {
+      contains(rule.error_location(other), rule.error_location(item))
     })
-  let named =
-    list.filter(found, fn(item) { rule.error_message(item) == "named" })
-  list.append(
-    list.flat_map(texts, fn(item) {
-      sql.statement_uses(rule.error_details(item))
-      |> list.map(fn(found) {
-        Reference(found.0, rule.error_location(item), found.1 == sql.Write)
-      })
-    }),
-    // `forget_session` deletes rows and `add_columns` alters the table.
-    list.map(named, fn(item) {
-      Reference(rule.error_details(item), rule.error_location(item), True)
-    }),
-  )
+  })
   |> list.unique
 }
 
-/// Whether `outer` strictly contains `inner`.
 fn contains(outer: glance.Span, inner: glance.Span) -> Bool {
   outer != inner && outer.start <= inner.start && inner.end <= outer.end
 }
-
-/// What the visitor carries out of an expression: SQL text as a "sql" error
-/// whose details are the text, and literal table names as "named" errors.
-fn candidates(
-  expression: glance.Expression,
-  span: glance.Span,
-  renamed: dict.Dict(String, String),
-  constants: dict.Dict(String, String),
-) -> List(rule.RuleError) {
-  case expression {
-    glance.String(_, _) | glance.BinaryOperator(_, glance.Concatenate, _, _) ->
-      case chain(expression, constants) {
-        Ok(text) -> [rule.error(message: "sql", details: text, location: span)]
-        Error(_) -> []
-      }
-    glance.Call(_, function, arguments) ->
-      case called(function, renamed) {
-        Ok("forget_session") ->
-          list.flat_map(arguments, fn(argument) {
-            case argument {
-              glance.UnlabelledField(glance.List(_, elements, _))
-              | glance.LabelledField(_, _, glance.List(_, elements, _)) ->
-                list.filter_map(elements, literal)
-              _ -> []
-            }
-          })
-        Ok("add_columns") ->
-          case arguments {
-            [_, glance.UnlabelledField(table), ..] ->
-              result.map(literal(table), fn(found) { [found] })
-              |> result.unwrap([])
-            _ -> []
-          }
-        _ -> []
-      }
-      |> list.map(fn(found) {
-        rule.error(message: "named", details: found.0, location: found.1)
-      })
-    _ -> []
-  }
-}
-
-fn literal(
-  expression: glance.Expression,
-) -> Result(#(String, glance.Span), Nil) {
-  case expression {
-    glance.String(location, table) -> Ok(#(unescape(table), location))
-    _ -> Error(Nil)
-  }
-}
-
-/// The name of the function a call calls, qualified under any module alias
-/// or not, through the name an unqualified import gave it.
-fn called(
-  function: glance.Expression,
-  renamed: dict.Dict(String, String),
-) -> Result(String, Nil) {
-  case function {
-    glance.FieldAccess(_, _, label) -> Ok(label)
-    glance.Variable(_, name) ->
-      Ok(dict.get(renamed, name) |> result.unwrap(name))
-    _ -> Error(Nil)
-  }
-}
-
-/// The local names a module gives the storage helpers it imports
-/// unqualified under another name, such as `add_columns as grow`, to the
-/// helpers' own names.
-fn renamed_helpers(module: glance.Module) -> dict.Dict(String, String) {
-  list.flat_map(module.imports, fn(definition) {
-    let imported = definition.definition
-    case list.contains(helper_modules, imported.module) {
-      False -> []
-      True ->
-        list.filter_map(imported.unqualified_values, fn(value) {
-          case value.alias {
-            option.Some(alias) -> Ok(#(alias, value.name))
-            option.None -> Error(Nil)
-          }
-        })
-    }
-  })
-  |> dict.from_list
-}
-
-/// The modules whose `forget_session` and `add_columns` name tables.
-const helper_modules = ["albedo_sdk/storage", "albedo_sdk/store"]
 
 /// The text of a string or `<>` chain, with `?` for each part that is not a
 /// literal; an error when no part is a literal. A part naming one of the
@@ -475,10 +550,4 @@ fn unescaped(text: String, kept: String) -> String {
         Error(_) -> kept
       }
   }
-}
-
-/// The tables SQL text names, without the names its `WITH` clauses define.
-/// Text that does not start like a statement names none.
-pub fn tables_named(text: String) -> List(String) {
-  sql.statement_tables(text)
 }

@@ -5,6 +5,171 @@ migrations have separate owners. The
 [extension runtime](../apps/albedo/src/albedo/runtime.gleam) exposes `migrate`
 for extension data migrations.
 
+## Generate typed queries
+
+Put one query per file in `src/<package_namespace>/<owner>/sql/<function>.sql`
+under its owning Gleam project. A directory becomes a Gleam module under
+`src/<package_namespace>/generated/sql/`. Its module path mirrors the owner path
+and ends in `_sql`. Use named SQLite parameters and check the generated
+parameter and row types against the query, especially nullable joins and
+expressions. Check in the generated modules. An extension keeps its SQL,
+generated modules, schema, and migrations inside its own package and namespace.
+
+Run the [generator](../test/marmot.py) from the repository root. It selects the
+[pinned Marmot package](../tools/marmot/gleam.toml) for the current checkout.
+
+| Change                       | Command                                                  |
+| ---------------------------- | -------------------------------------------------------- |
+| Edit queries in one package  | `nix develop -c python3 test/marmot.py extensions/mail`  |
+| Regenerate the workspace     | `nix develop -c python3 test/marmot.py`                  |
+| Change the production schema | `nix develop -c python3 test/marmot.py --refresh-schema` |
+| Check for drift              | `nix develop -c python3 test/marmot.py --check`          |
+
+Normal generation uses the [schema snapshot](../tools/marmot/schema.sql), so it
+can rebuild missing bindings before the daemon compiles. For a historical
+fixture, `--schema PATH` reads an existing migrated database. Refresh and check
+use
+[production storage setup](../apps/albedo/test/albedo/manual/marmot_schema.gleam)
+to apply core, kernel, and extension migrations. The private bootstrap VM
+supplies current owner-local SQL for fixed script and column-addition bindings,
+with includes expanded. Marmot parses column batches before startup and the
+existing guard applies them on the migration's connection. Refresh infers query
+types against that database and validates the whole workspace before publishing
+bindings and the snapshot. Use refresh or `--schema PATH` when the snapshot is
+missing. The [commit gate](../test/quick.sh) checks schema and binding drift
+first. When those checks pass, the same bootstrap VM seeds sessions and
+exercises each registered transfer filter through the production exporter.
+Schema refresh ends the VM after schema capture and skips that probe.
+
+If a schema change needs a new migration function, generate its binding and wire
+it into startup before refreshing. The refresh compiles the daemon before it
+runs startup. A source-only edit to an existing fixed script or column batch can
+refresh that schema and its dependent query bindings together.
+
+### Result types and execution
+
+The [emitter patch](../tools/marmot/albedo-output.patch) uses Marmot's inferred
+parameters and row decoders. A query with several columns or a named
+`-- returns: Row` returns `Result(List(Row), String)`. An unannotated query with
+one column returns a list of the inferred field type. Use a named return for a
+stable record contract. Statements without rows return `Result(Nil, String)`.
+The [SQLite runtime](../packages/albedo_sqlite/src/albedo_sqlite.gleam) executes
+the query and reports SQLite's error message.
+
+Pass the store's connection to generated functions, or pass the generated
+function as a callback to the existing store API. Keep the transaction,
+snapshot, and migration order that the operation requires.
+
+Albedo supplies the query runtime. Omit `tools.marmot.query_function` from
+package configuration.
+
+When SQLite prepares a statement but Marmot cannot infer its types, add explicit
+types in leading SQL comments. Use
+`-- albedo: columns busy:INTEGER, log:INTEGER, checkpointed:INTEGER` to name and
+type every result column in SQLite's order. Use
+`-- albedo: binds payload:BLOB?, sender:TEXT?` to override only the named binds
+that need it. A trailing `?` accepts NULL. Marmot checks projection width and
+retains its inferred bind order.
+
+### Schema scripts and historical layouts
+
+For a fixed schema or connection script, start the SQL file with
+`-- albedo: script`. The generated function takes the caller's connection,
+executes the script as written, and returns `Result(Nil, String)`. Scripts
+accept no bind parameters and must contain at least one statement. Generation
+rejects unrecognized Albedo directives. During generation and drift checks, the
+workspace driver uses SQLite to split and prepare each statement with `EXPLAIN`
+on a disposable in-memory copy of the current schema or the owner's overlay.
+This catches SQLite prepare-time syntax errors in historical and lifecycle
+scripts. The driver reports unknown functions and columns that SQLite detects
+during preparation. Use a historical schema overlay when the script needs a
+retired layout. When a preceding migration step supplies a table, put
+`-- albedo: requires table temp.example` immediately before the statement that
+needs it. This permits only SQLite's missing-table error for that name.
+Validation permits already-present objects such as indexes. An existing index
+can make SQLite skip the body of `CREATE INDEX IF NOT EXISTS`. The fresh storage
+bootstrap exercises initializers before those indexes exist. Each script starts
+from a fresh copy of its schema. The driver applies ordinary table DDL to the
+disposable copy so later statements can resolve staging tables. It prepares data
+changes and `CREATE TABLE AS SELECT` without running them. Verify historical
+dependencies and effects in migration tests. Follow the
+[database access rule](contributing.md#use-marmot-for-database-access) when
+migrating runtime-selected tables or operations that depend on SQLite error
+codes.
+
+For a batch of conditional column additions, put `-- albedo: add-columns` on the
+first line. Write one semicolon-terminated `ALTER TABLE … ADD COLUMN …` per line
+for the same table. This also covers a single conditional addition. Generation
+checks the statements in order on a disposable SQLite table with one row, the
+batch's columns absent, and the other columns available. It skips evaluation of
+data-dependent CHECK constraints on the synthetic row. The check leaves the
+schema snapshot alone. The generated function takes the caller's connection and
+returns `Result(List(String), String)`, with the newly added column names in
+statement order. At runtime the shared
+[schema guard](../packages/albedo_sqlite/src/albedo_sqlite/schema.gleam) reads
+the table once with `PRAGMA table_xinfo` and skips existing columns, including
+generated columns, under SQLite's ASCII case rules. Keep the batch and dependent
+backfills in the caller's transaction.
+
+If a query uses a retired table or column, put the minimal historical DDL in
+`schema.overlay.sql` beside its owner's `sql/` directory. Generation applies the
+overlay to a private copy of the schema, including during drift checks. Choose
+the historical binding only after inspecting the live schema. Keep overlays out
+of the schema snapshot and runtime migrations.
+
+### Shared and dynamic SQL
+
+To reuse literal SQL within an owner, put it in a `name.sql.inc` file in the
+same `sql/` directory as its callers. Put `-- albedo: include name.sql.inc` on
+its own line where the text belongs. Generation expands it before SQLite
+prepares the query, so bind order comes from the expanded SQL. Include files
+contain SQL text without generator directives or further includes.
+
+Put SQL fragments in owner-local files starting with `-- albedo: fragment`. A
+filtered row query can use one `/* albedo: predicates */` slot before its fixed
+binds. Use named or anonymous fixed binds after the slot. Explicit `?NNN` binds
+can collide with inserted predicates. Supply only the required generated
+fragments, in binding order, to retain indexable predicates. For a runtime table
+name, put a representative table between `/* albedo: identifier */` and
+`/* albedo: end identifier */`. Marmot prepares the representative query. The
+generated function accepts a
+[validated SQLite identifier](../packages/albedo_sqlite/src/albedo_sqlite/identifier.gleam).
+For schema metadata, use direct `PRAGMA` reads. Tables can shadow the
+table-valued forms even in the temporary schema. In a direct PRAGMA identifier
+slot, the generated function quotes the supplied name as a SQLite identifier,
+including any embedded double quotes. Use a representative object to check the
+result shape during generation. A package can provide that object in its scratch
+schema overlay.
+
+For transfer SQL that needs several pieces of SQL text, put
+`-- albedo: slots name, condition` immediately after `-- albedo: fragment`. Use
+`{{name}}` and `{{condition}}` in the body. Marmot checks that the declared
+names match the placeholders and generates a labelled builder. Pass names and
+values through the transfer codec's identifier and binding paths before
+composing the statement. Transfer row streaming still steps a prepared statement
+on the caller's connection through the
+[SQLite driver binding](../packages/albedo_sqlite/src/albedo_sqlite/statement.gleam).
+
+Use `-- albedo: write-template` for a write whose SQL structure depends on the
+installed schema. Before the `-- albedo: slots` line, give each slot an example
+with `-- albedo: example name: SQL`. Marmot analyzes the example statement and
+generates a write with labelled slot arguments and typed SQLite bindings. Supply
+slot text only from generated fragments and allowlisted schema identifiers. Keep
+values in the fixed bind arguments, outside the slots.
+
+Use `-- albedo: native errors` as the first line when the caller branches on a
+SQLite code. This emits a `sqlight.Error` result. Put the script marker on the
+next line for a native-error script. Other generated operations return the
+SQLite error message. The emitter uses `albedo_sqlite.run_native` for a
+parameterized statement with no returned rows when the native error contract is
+requested. The string-error effect path uses the same implementation.
+
+Albedo runs generated schema scripts through its own migration phases. Marmot's
+standalone migration runner opens a separate connection and records successful
+files in `schema_migrations`. Albedo checks known breaking names and takes
+backups before it opens the store. Keep migration declarations and execution
+with the owning core, kernel, or extension migration.
+
 ## Startup order
 
 [server.main](../apps/albedo/src/albedo/lifecycle/server.gleam) checks the
@@ -43,7 +208,11 @@ schema changes belong with their owner. See [extensions](extensions.md) and
 ## Compatibility and interruption
 
 [session_prompts.run](../apps/albedo/src/albedo/storage/migrations/session_prompts.gleam)
-moves older session prompt columns into the prompt table.
+moves older session prompt columns into the prompt table. Each 16-session page
+copies eligible prompts and clears the populated legacy columns in one
+transaction. A single guarded update clears each affected session row, including
+homes with only some of the legacy columns. The migration drops those columns
+after all pages commit.
 [session_context_blocks.run](../apps/albedo/src/albedo/storage/migrations/session_context_blocks.gleam)
 rewrites saved prompt contexts from rendered inputs to JSON name and body
 blocks.
@@ -187,6 +356,11 @@ than 30 days as an old backup that `albedo storage prune --backups` may remove,
 and count newer ones as recent backups. They never list `.partial` files, which
 startup removes. Keep the two name rules in step when adding a new kind of
 backup.
+
+[Session byte accounting](../apps/albedo/src/albedo/storage/session_bytes.gleam)
+serves both the daemon and offline reports on their existing SQLite snapshots.
+The offline report checks required columns and supports older layouts with
+missing tables or pinned context stored on the session row.
 
 To roll back across a breaking migration, stop the daemon, put the copy in place
 of `albedo.sqlite`, and remove `albedo.sqlite-wal` and `albedo.sqlite-shm`.

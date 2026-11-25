@@ -36,6 +36,7 @@ type Facts {
     paths: Dict(String, List(String)),
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
+    sql_sources: List(#(String, String)),
     /// The tables core creates: those a first-party source outside the SDK
     /// and every extension creates.
     core_tables: Set(String),
@@ -107,13 +108,30 @@ fn build(root: String) -> Index {
       gleam_files(prefix <> "test"),
       package_files(prefix),
     ])
-    |> list.filter_map(fn(file) {
-      case simplifile.read(file) {
-        Ok(source) ->
-          Ok(#(string.drop_start(file, string.length(prefix)), source))
-        Error(_) -> Error(Nil)
-      }
+    |> read_sources(prefix)
+  let sql_sources =
+    [
+      prefix <> "src",
+      ..list.map(workspace_packages(prefix), fn(package) {
+        prefix <> package <> "/src"
+      })
+    ]
+    |> list.flat_map(fn(directory) {
+      simplifile.get_files(directory)
+      |> result.unwrap([])
+      |> list.filter(fn(path) {
+        string.ends_with(path, ".sql") || string.ends_with(path, ".sql.inc")
+      })
     })
+    |> read_sources(prefix)
+    |> expand_sql_includes
+  let schemas =
+    list.append(
+      list.filter(files, fn(file) {
+        !string.contains(file.0, "/generated/sql/")
+      }),
+      sql_sources,
+    )
   let parsed = extension_modules(files)
   let table = capability_table_of(files, parsed)
   let references =
@@ -141,8 +159,9 @@ fn build(root: String) -> Index {
           ..result.unwrap(dict.get(paths, file.1), [])
         ])
       }),
-      table_owners: owned_tables(files),
-      core_tables: core_tables(files),
+      table_owners: owned_tables(schemas),
+      sql_sources:,
+      core_tables: core_tables(schemas),
       native_owners: owned_natives(prefix),
       declared: table_declarations(files),
       extensions: constructors(parsed),
@@ -559,6 +578,57 @@ pub fn path_of(index: Index, source: String) -> String {
 /// Every path whose file has this source text.
 pub fn paths_of(index: Index, source: String) -> List(String) {
   dict.get(facts(index).paths, source) |> result.unwrap([])
+}
+
+pub fn sql_sources(index: Index) -> List(#(String, String)) {
+  facts(index).sql_sources
+}
+
+fn expand_sql_includes(
+  sources: List(#(String, String)),
+) -> List(#(String, String)) {
+  let by_path = dict.from_list(sources)
+  list.map(sources, fn(file) {
+    let #(path, source) = file
+    let directory =
+      string.split(path, "/")
+      |> list.reverse
+      |> list.drop(1)
+      |> list.reverse
+      |> string.join("/")
+    let expanded =
+      string.split(source, "\n")
+      |> list.map(fn(line) {
+        let directive = string.trim(line)
+        case string.split_once(directive, "-- albedo: include ") {
+          Ok(#("", name)) -> {
+            case
+              string.ends_with(name, ".sql.inc") && !string.contains(name, "/")
+            {
+              True ->
+                dict.get(by_path, directory <> "/" <> name)
+                |> result.unwrap(line)
+              False -> line
+            }
+          }
+          _ -> line
+        }
+      })
+      |> string.join("\n")
+    #(path, expanded)
+  })
+}
+
+fn read_sources(
+  files: List(String),
+  prefix: String,
+) -> List(#(String, String)) {
+  list.filter_map(files, fn(file) {
+    simplifile.read(file)
+    |> result.map(fn(source) {
+      #(string.drop_start(file, string.length(prefix)), source)
+    })
+  })
 }
 
 fn gleam_files(directory: String) -> List(String) {

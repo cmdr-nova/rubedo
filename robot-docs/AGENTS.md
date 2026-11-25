@@ -4,6 +4,15 @@ These instructions apply to this directory. Read the repository's
 [agent instructions](../AGENTS.md) and the [wiki index](README.md) first. The
 audience is models and engineers using or changing Albedo.
 
+## Use Marmot for database access
+
+Use Marmot for application SQL, query callers, and query orchestration. Reject
+inline SQL, handwritten binders and row decoders, and wrappers that only call
+another query or translate its result. Keep extension SQL and generated bindings
+in the extension that owns them. Follow the
+[database access rule](contributing.md#use-marmot-for-database-access) when
+changing code or documenting examples.
+
 ## Verify before writing
 
 Read the implementation that owns the behavior, including relevant callers and

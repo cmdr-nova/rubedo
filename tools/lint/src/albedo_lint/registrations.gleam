@@ -74,6 +74,12 @@ const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
   Allowed(
+    "packages/albedo_sqlite/src/albedo_sqlite/marmot_script.gleam",
+    "persistent_term:get",
+    Setting,
+    "fixed SQL overrides populated once by the isolated schema bootstrap VM",
+  ),
+  Allowed(
     photon_manager,
     "gleam/otp/actor.named",
     HandleName,

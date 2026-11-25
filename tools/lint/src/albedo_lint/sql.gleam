@@ -10,8 +10,8 @@
 //// SQLite reads it; anywhere else a string literal is text. An unqualified
 //// name a statement reads is not a table when the statement's `WITH` clause
 //// defines it; a write target or a schema-qualified name always is. A
-//// foreign key's `REFERENCES` target and the table after `ON` in a trigger
-//// or index are not read.
+//// foreign key's `REFERENCES` target is not read. A CREATE INDEX or CREATE
+//// TRIGGER header names its target table as a write.
 
 import gleam/list
 import gleam/string
@@ -37,8 +37,10 @@ pub type Use {
   /// The statement only reads the table.
   Read
   /// The statement inserts, replaces, updates, or deletes rows of the
-  /// table, or creates, alters, or drops it.
+  /// table, or creates or alters it.
   Write
+  /// The statement drops the table.
+  Drop
 }
 
 /// The first words of text that reads as a statement.
@@ -64,20 +66,15 @@ const word_characters =
 
 const digits = "0123456789"
 
-/// The tables `text` names, in order and without repeats, when its first
-/// token starts a statement. Prose and fragments that do not start like a
-/// statement name none.
-pub fn statement_tables(text: String) -> List(String) {
-  statement_uses(text) |> names
-}
-
-/// The tables `text` names and how it uses each, in order and without
-/// repeats, when its first token starts a statement. A table a statement
-/// both reads and writes appears once for each use.
+/// Table uses in SQL text whose first tokens identify a statement or
+/// transaction control command. Ignore surrounding prose in runtime strings.
 pub fn statement_uses(text: String) -> List(#(String, Use)) {
-  case tokens(text) {
-    [Word(first), ..] as all ->
-      case list.contains(statement_starts, first) {
+  let all = tokens(text)
+  case all {
+    [Word(first), ..] ->
+      case
+        list.contains(statement_starts, first) || control_statement(text, all)
+      {
         True -> uses_in(all)
         False -> []
       }
@@ -85,13 +82,82 @@ pub fn statement_uses(text: String) -> List(#(String, Use)) {
   }
 }
 
-/// The tables `text` names wherever it starts, for fragments of SQL.
-pub fn fragment_tables(text: String) -> List(String) {
-  uses_in(tokens(text)) |> names
+/// A statement, including parameterless SQLite control or scalar reads.
+pub fn is_statement(text: String) -> Bool {
+  let all = tokens(text)
+  case control_statement(text, all), all {
+    True, _ -> True
+    _, [Word("pragma"), Word(_), ..] -> True
+    _, [Word("select"), Other, ..]
+    | _, [Word("select"), Literal(_), ..]
+    | _, [Word("select"), Word(_), Punct("("), ..]
+    -> True
+    _, [Word("update"), ..] as statement ->
+      list.contains(statement, Word("set")) && uses_in(statement) != []
+    _, _ -> statement_uses(text) != []
+  }
 }
 
-fn names(uses: List(#(String, Use))) -> List(String) {
-  list.map(uses, fn(found) { found.0 }) |> list.unique
+// Short control commands overlap ordinary labels and prose. A comment,
+// terminator, or uppercase keyword supplies evidence for ambiguous forms.
+fn control_statement(text: String, all: List(Token)) -> Bool {
+  let trimmed = string.trim(text)
+  let marked =
+    string.starts_with(trimmed, "--")
+    || string.starts_with(trimmed, "/*")
+    || list.contains(all, Punct(";"))
+  let first = list.take_while(all, fn(token) { token != Punct(";") })
+  case first {
+    [Word(command)]
+      if command == "begin"
+      || command == "commit"
+      || command == "rollback"
+      || command == "vacuum"
+    -> marked || trimmed == string.uppercase(command)
+    [Word(command), Word("transaction")]
+      if command == "begin" || command == "commit" || command == "rollback"
+    -> True
+    [Word("begin"), Word(mode), ..]
+      if mode == "deferred" || mode == "immediate" || mode == "exclusive"
+    -> True
+    [Word("savepoint"), name] -> control_name(name)
+    [Word("release"), Word("savepoint"), name] -> control_name(name)
+    [Word("release"), Word(_)] ->
+      marked || string.starts_with(trimmed, "RELEASE ")
+    [Word("release"), Quoted(_)] | [Word("release"), Literal(_)] -> True
+    [Word("vacuum"), Word("main")]
+    | [Word("vacuum"), Word("temp")]
+    | [Word("vacuum"), Quoted(_)] -> True
+    [Word("vacuum"), Word("into"), target] -> vacuum_target(target)
+    [Word("vacuum"), name, Word("into"), target] ->
+      control_name(name) && vacuum_target(target)
+    [Word("vacuum"), Word(_)] ->
+      marked || string.starts_with(trimmed, "VACUUM ")
+    _ -> False
+  }
+}
+
+fn control_name(token: Token) -> Bool {
+  case token {
+    Word(_) | Quoted(_) | Literal(_) -> True
+    _ -> False
+  }
+}
+
+fn vacuum_target(token: Token) -> Bool {
+  case token {
+    Quoted(_) | Literal(_) | Other -> True
+    _ -> False
+  }
+}
+
+/// The tables `text` names wherever it starts, for fragments of SQL.
+pub fn fragment_tables(text: String) -> List(String) {
+  fragment_uses(text) |> list.map(fn(found) { found.0 }) |> list.unique
+}
+
+pub fn fragment_uses(text: String) -> List(#(String, Use)) {
+  uses_in(tokens(text))
 }
 
 /// A table a statement names: how it uses it, and whether a schema
@@ -104,7 +170,7 @@ fn uses_in(all: List(Token)) -> List(#(String, Use)) {
   statements(all, [], [])
   |> list.flat_map(fn(statement) {
     let local = common_names(statement)
-    sources(statement, Other, [])
+    sources(statement, Other, ddl_targets(statement))
     // Only an unqualified read resolves to a name the statement's `WITH`
     // defines. A write target or a schema-qualified name is a table.
     |> list.filter(fn(found) {
@@ -250,11 +316,41 @@ fn sources(
         Word("join") -> one(rest) |> used(Read)
         Word("into") -> one(rest) |> used(Write)
         Word("update") -> one(past_conflict(rest)) |> used(Write)
+        Word("table") if previous == Word("drop") ->
+          one(past_exists(rest)) |> used(Drop)
         Word("table") -> one(past_exists(rest)) |> used(Write)
         _ -> []
       }
       sources(rest, token, list.append(list.reverse(named), found))
     }
+  }
+}
+
+fn ddl_targets(statement: List(Token)) -> List(Named) {
+  case statement {
+    [Word("create"), ..header] -> {
+      let header = case header {
+        [Word(option), ..rest]
+          if option == "temp" || option == "temporary" || option == "unique"
+        -> rest
+        _ -> header
+      }
+      case header {
+        [Word(kind), ..rest] if kind == "index" || kind == "trigger" -> {
+          let after_name = case past_exists(rest) {
+            [_, Punct("."), _, ..body] -> body
+            [_, ..body] -> body
+            [] -> []
+          }
+          case list.drop_while(after_name, fn(token) { token != Word("on") }) {
+            [Word("on"), ..target] -> one(target) |> used(Write)
+            _ -> []
+          }
+        }
+        _ -> []
+      }
+    }
+    _ -> []
   }
 }
 

@@ -3,6 +3,19 @@
 These project rules guide implementation changes. The linked feature pages
 describe current behavior and its limits.
 
+## Use Marmot for database access
+
+Define each query in a Marmot SQL source beside its owning feature. Use its
+generated operation directly. Put reusable execution behavior in the shared
+store or generator. Do not embed SQL in application code, handwrite query
+callers, or build per-feature query orchestration. Keep each extension's SQL,
+generated bindings, schema, and migrations in its own package.
+
+Preserve the transaction or snapshot required by the operation. When generation
+cannot express a required operation, address the gap in the shared tooling and
+verify the database behavior. Track existing raw paths as unfinished migration
+work. See [Generate typed queries](migrations.md#generate-typed-queries).
+
 ## Choose the owning layer
 
 Core modules under `apps/albedo/src/albedo` are grouped by subsystem. The
@@ -201,7 +214,7 @@ its own actor deadlocks. See [commands](commands.md) and
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam).
 
 Use
-[`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)
+[`store.reading` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)
 for pure observations. Keep mutations and read-modify-write work on the writer
 through `query`. Use `query_then` when an actor must remain responsive while a
 write commits. Publish the result after commit, not after enqueueing.

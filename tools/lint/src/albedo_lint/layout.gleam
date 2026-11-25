@@ -56,10 +56,15 @@ pub fn module_of(path: String) -> Result(String, Nil) {
     _ -> Error(Nil)
   })
   let joined = string.join(within, "/")
-  case string.ends_with(joined, ".gleam"), string.ends_with(joined, ".erl") {
-    True, _ -> Ok(string.drop_end(joined, 6))
-    _, True -> Ok(string.drop_end(joined, 4))
-    _, _ -> Error(Nil)
+  case
+    string.ends_with(joined, ".gleam"),
+    string.ends_with(joined, ".erl") || string.ends_with(joined, ".sql"),
+    string.ends_with(joined, ".sql.inc")
+  {
+    True, _, _ -> Ok(string.drop_end(joined, 6))
+    _, True, _ -> Ok(string.drop_end(joined, 4))
+    _, _, True -> Ok(string.drop_end(joined, 8))
+    _, _, _ -> Error(Nil)
   }
 }
 
