@@ -321,7 +321,7 @@ class ViewJjWorkspaceTest(unittest.TestCase):
                 capture_output=True,
             )
             subprocess.run(
-                ["jj", "workspace", "add", str(wt_repo)],
+                ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],
                 cwd=main_repo,
                 check=True,
                 capture_output=True,

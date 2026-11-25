@@ -160,10 +160,18 @@ class NixShellTests(unittest.TestCase):
         }
         (main / "flake.lock").write_text(json.dumps(lock))
         (main / ".gitignore").write_text("/build\n")
-        self.jj("git", "init", cwd=main)
+        self.jj("git", "init", "--colocate", cwd=main)
         self.jj("commit", "-m", "flake", cwd=main)
         workspace = self.app.workspace / "ws"
-        self.jj("workspace", "add", "--name", "ws", str(workspace), cwd=main)
+        self.jj(
+            "workspace",
+            "add",
+            "--no-colocate",
+            "--name",
+            "ws",
+            str(workspace),
+            cwd=main,
+        )
         self.assertFalse((workspace / ".git").exists())
         (workspace / "build").mkdir()
         (workspace / "build" / "output").write_bytes(b"\0" * 1_000_000)
