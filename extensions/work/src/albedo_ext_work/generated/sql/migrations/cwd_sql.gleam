@@ -23,7 +23,7 @@ pub fn create_work_cwd_index(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_work/migrations/cwd/sql/create_work_cwd_index.sql",
-      "CREATE INDEX IF NOT EXISTS work_cwd_id ON work(cwd,id)",
+      "CREATE INDEX IF NOT EXISTS work_cwd_id ON work(cwd,id);\nCREATE INDEX IF NOT EXISTS work_active_cwd_id ON work(cwd,id) WHERE status='active';",
     ),
     on: db,
   )

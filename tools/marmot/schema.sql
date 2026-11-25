@@ -504,6 +504,7 @@ CREATE INDEX webhook_hooks_session ON webhook_hooks(session);
 CREATE INDEX webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
 CREATE INDEX webhook_received ON webhook_deliveries(received_at,id);
 CREATE INDEX webhook_session_received ON webhook_deliveries(session,received_at,id);
+CREATE INDEX work_active_cwd_id ON work(cwd,id) WHERE status='active';
 CREATE INDEX work_cwd_id ON work(cwd,id);
 CREATE INDEX work_parent ON work(parent);
 CREATE INDEX work_session ON work(session);

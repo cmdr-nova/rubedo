@@ -74,6 +74,7 @@ class MigrationsTest(unittest.TestCase):
                     previous_titles.extend(
                         db.execute("SELECT title,id FROM paperclips")
                     )
+                    db.execute("DROP INDEX work_active_cwd_id")
                     db.execute("DROP INDEX work_cwd_id")
                     db.execute("ALTER TABLE work DROP COLUMN cwd")
                     db.execute("ALTER TABLE paperclips DROP COLUMN title")
