@@ -380,9 +380,8 @@ fn restored_usage(
       Error(Nil),
     )
     let chain =
-      requests.input_chain(
-        option.unwrap(request.instructions, ""),
-        request.tools,
+      requests.input_chain_from_head(
+        prefix.head_hash,
         list.take(request.input, before.inputs),
       )
     use <- bool.guard(previous.input_chain != Some(chain), Error(Nil))
@@ -465,11 +464,13 @@ fn converse(
     state.progress_delta,
   )
   let answer = fn(request: types.Request) {
+    let prefix = request_prefix(request, prefix_original, prepared.observation)
     call(
       call_context(state),
       requests.Turn,
       request,
-      request_prefix(request, prefix_original, prepared.observation),
+      prefix,
+      requests.input_chain_from_head(prefix.head_hash, request.input),
       publish,
       fn(event) {
         case
@@ -971,6 +972,12 @@ fn auxiliary_turn(
     kind,
     request,
     prefix,
+    // An extension may supply prefix metadata for a different request.
+    requests.input_chain(
+      option.unwrap(request.instructions, ""),
+      request.tools,
+      request.input,
+    ),
     // Auxiliary calls do not publish stream events.
     fn(_event) { True },
     fn(_event) { types.Continue },
@@ -1586,6 +1593,7 @@ fn call(
   kind: requests.Kind,
   request: types.Request,
   prefix: requests.Prefix,
+  input_chain: String,
   publish: fn(view.Event) -> Bool,
   on_event: fn(types.Event) -> types.Control,
   progress_event: fn(Int, types.Event) -> types.Control,
@@ -1594,12 +1602,6 @@ fn call(
   first: Int,
   accepted_timeouts accepted_timeouts: Int,
 ) -> Result(Attempt(Called), types.Error) {
-  let input_chain =
-    requests.input_chain(
-      option.unwrap(request.instructions, ""),
-      request.tools,
-      request.input,
-    )
   retry_stream(
     fn(attempt) {
       let started_event = case kind {
@@ -2319,17 +2321,19 @@ fn summarize(
   let summary_request =
     types.Request(..summary_request, max_output_tokens: Some(max_output_tokens))
   state.report_compacting(compaction.CallStarted)
+  let prefix =
+    requests.direct_prefix(
+      option.unwrap(summary_request.instructions, ""),
+      summary_request.tools,
+      summary_request.input,
+    )
   let outcome =
     call(
       call_context(state),
       requests.Summarizer,
       summary_request,
-      // The summarizer's history is exactly what it says; nothing replaced.
-      requests.direct_prefix(
-        option.unwrap(summary_request.instructions, ""),
-        summary_request.tools,
-        summary_request.input,
-      ),
+      prefix,
+      requests.input_chain_from_head(prefix.head_hash, summary_request.input),
       state.publish,
       fn(_) { types.Continue },
       fn(_, _) { types.Continue },

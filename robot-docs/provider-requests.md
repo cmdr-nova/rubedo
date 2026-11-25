@@ -32,6 +32,11 @@ of the replacement. `direct_prefix` describes calls outside session projection
 without a replacement identity. These hashes help compare requests without
 storing their bodies. They do not prove a provider cache hit.
 
+`input_chain_from_head` starts the chain with the bytes of the hex head hash.
+The model loop reuses the prepared head when it describes the same instructions
+and tools. Calls given separate prefix metadata derive the chain from the
+request they send.
+
 ## Reading requests and usage
 
 [`page`](../apps/albedo/src/albedo/storage/requests.gleam) reads session rows

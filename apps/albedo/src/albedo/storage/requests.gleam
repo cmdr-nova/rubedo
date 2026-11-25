@@ -181,8 +181,16 @@ pub fn input_chain(
   tools: List(types.Tool),
   inputs: List(types.Input),
 ) -> String {
+  input_chain_from_head(head_hash(instructions, tools), inputs)
+}
+
+/// Compute the input chain for the same request whose head was already hashed.
+pub fn input_chain_from_head(
+  head: String,
+  inputs: List(types.Input),
+) -> String {
   let total = list.length(inputs)
-  let start = bit_array.from_string(head_hash(instructions, tools))
+  let start = bit_array.from_string(head)
   let #(_, marks) =
     list.index_fold(inputs, #(start, []), fn(state, input, index) {
       let #(running, marks) = state
