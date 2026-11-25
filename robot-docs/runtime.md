@@ -12,6 +12,14 @@ and starts the runtime actor. The initializer has a 60-second deadline. If
 installation fails, it closes the store. Extensions that fail installation can
 be quarantined. The runtime records and reports them.
 
+A managed contribution may supply `published` to record small local changes when
+its composition enters service. The
+[runtime publication callback](../apps/albedo/src/albedo/composition/composition.gleam)
+receives the extension's storage handle bound to this session. The runtime calls
+it after choosing the surviving composition and before it releases waiting
+commands and kernel work. Rejected candidates receive no publication callback. A
+callback failure is reported and leaves the accepted composition in place.
+
 A runtime session belongs to the store that created it. `execute` and `invoke`
 reject a session owned by another runtime. The runtime exposes installed and
 quarantined extensions and the underlying ledger through its public functions.

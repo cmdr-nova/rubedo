@@ -401,6 +401,7 @@ fn reconcile_application(
 ) -> runtime_state.State {
   let loaded = dict.get(state.compositions, id) |> option.from_result
   let candidate = application.candidate
+  composition.published(candidate.composition, id)
   let state =
     runtime_state.State(
       ..state,
@@ -502,6 +503,7 @@ fn published(
 ) -> runtime_state.State {
   admission.release_generation(state.admission, generation)
   kernels.close_cached_at(state, id)
+  composition.published(fresh.composition, id)
   // The reload's own discovery supersedes any retained observation.
   let state =
     runtime_state.State(

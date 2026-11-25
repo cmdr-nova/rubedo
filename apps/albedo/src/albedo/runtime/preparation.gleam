@@ -362,6 +362,7 @@ pub fn composed(
         Ok(cached) -> {
           admission.release_generation(state.admission, generation)
           kernels.close_cached_at(state, id)
+          composition.published(cached.composition, id)
           let state =
             runtime_state.State(
               ..state,

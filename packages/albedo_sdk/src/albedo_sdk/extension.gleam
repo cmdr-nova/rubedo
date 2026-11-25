@@ -157,6 +157,10 @@ pub type Managed {
     /// published. Refusal closes the entire candidate, including contributions
     /// already adopted. A contribution without resources answers `Ok(Nil)`.
     adopt: fn() -> Result(Nil, String),
+    /// Called once when an accepted composition becomes available, before
+    /// session work can use it. Persist small local state only. The handle
+    /// is built for this session and extension at publication.
+    published: Option(fn(storage.Storage) -> Result(Nil, String)),
   )
 }
 
@@ -2132,6 +2136,7 @@ pub fn empty() -> Managed {
     None,
     fn() { Nil },
     fn() { Ok(Nil) },
+    None,
   )
 }
 
