@@ -30,8 +30,6 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
  last_error TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS webhook_event_key ON webhook_deliveries(hook,event_key) WHERE event_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(session);
 CREATE TABLE IF NOT EXISTS webhook_upgrades (
  name TEXT PRIMARY KEY,
  done_at INTEGER NOT NULL

@@ -498,10 +498,8 @@ CREATE INDEX transcript_uploads ON transcript(session,seq) WHERE row_class='user
 CREATE INDEX transcript_users ON transcript(session,seq) WHERE row_class IN ('user','image_fit');
 CREATE INDEX webhook_delivered_before ON webhook_deliveries(hook,id) WHERE delivered_at IS NOT NULL;
 CREATE INDEX webhook_deliveries_hook ON webhook_deliveries(hook,id);
-CREATE INDEX webhook_deliveries_session ON webhook_deliveries(session);
 CREATE UNIQUE INDEX webhook_event_key ON webhook_deliveries(hook,event_key) WHERE event_key IS NOT NULL;
 CREATE INDEX webhook_hooks_session ON webhook_hooks(session);
-CREATE INDEX webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
 CREATE INDEX webhook_received ON webhook_deliveries(received_at,id);
 CREATE INDEX webhook_session_received ON webhook_deliveries(session,received_at,id);
 CREATE INDEX work_active_cwd_id ON work(cwd,id) WHERE status='active';
