@@ -38,13 +38,15 @@ daemon fetches the latest stable `uv` release for the remote platform and sends
 it over SSH. This supports x86-64 and ARM64 hosts on Linux and macOS. The remote
 `uv` creates the kernel environment and installs the locked dependencies.
 
-Albedo uses the host's `python3` if it is Python 3.11 or newer. Otherwise `uv`
-downloads Python 3.11 on the remote host. Later visits reuse the prepared
-environment without looking up a new `uv` release. When a daemon update changes
-the kernel code or its dependency lockfile, Albedo prepares a separate
-environment for the replacement kernel. Reconnecting to a running kernel or
-stopping it uses helpers already present on the host. If the replacement cannot
-be prepared, the existing kernel and its jobs can continue.
+Albedo uses the host's `python3` (checking `PATH`, Nix system/profile paths, and
+existing Nix store `python3` paths on NixOS) if it is Python 3.11 or newer. On
+NixOS hosts without a matching Python, Albedo tries realizing `nixpkgs#python3`
+via `nix` before falling back to `uv` downloading Python 3.11. Later visits
+reuse the prepared environment without looking up a new `uv` release. When a
+daemon update changes the kernel code or its dependency lockfile, Albedo
+prepares a separate environment for the replacement kernel. Reconnecting to a
+running kernel or stopping it uses helpers already present on the host. If the
+replacement cannot be prepared, the existing kernel and its jobs can continue.
 
 Albedo never answers a passphrase, a second factor, or a host key question for
 you. When a host needs one, Albedo says the host needs you to sign in. The

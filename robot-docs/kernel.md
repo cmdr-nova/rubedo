@@ -35,11 +35,17 @@ project already supports, including 3.15 where the pinned `dill` source build
 applies.
 
 [SSH staging](../python/albedo_ssh.py) selects the remote host's Python when it
-meets the project's minimum. To prepare a new environment, Albedo
+meets the project's minimum. When no explicit interpreter is requested, it
+checks `python3` on `PATH`, `/run/current-system/sw/bin/python3`,
+`/nix/var/nix/profiles/default/bin/python3`, and on NixOS hosts without
+`python3` on `PATH` any matching `/nix/store/*-python3-3.*/bin/python3`. To
+prepare a new environment, Albedo
 [fetches the latest stable `uv` release](../python/albedo_uv.py) for the target
-platform and copies it over SSH. If the host interpreter is missing or too old,
-the remote `uv` installs Python at the project's minimum major and minor
-version. [Environment preparation](../python/albedo_remote_env.py) runs
+platform and copies it over SSH. If no usable host interpreter is found, NixOS
+hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first (avoiding
+`stub-ld` failures on generic Linux builds), and otherwise the remote `uv`
+installs Python at the project's minimum major and minor version.
+[Environment preparation](../python/albedo_remote_env.py) runs
 `uv sync --locked` for either interpreter, and its startup check requires both
 `dill` and `pydantic` to load from the prepared environment, so a stale or
 partly installed environment is rebuilt rather than reused. A prepared

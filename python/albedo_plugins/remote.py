@@ -15,7 +15,7 @@ to command mode -- only rem.run() -- and says so at connect.
 
 from __future__ import annotations
 
-from albedo_output import JobOutput
+from albedo_output import JobOutput, plain
 
 import asyncio
 import base64
@@ -42,12 +42,13 @@ import albedo_shell
 import albedo_ssh
 from albedo_plugins import hook
 from albedo_plugins.files import refuse_listing
-from albedo_plugins.run import NOTICE_RETRY, notice, notices
+from albedo_plugins.run import NOTICE_RETRY, JobFailed, PendingText, notice, notices
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
 HANDSHAKE_TIMEOUT = 60  # seconds for the remote kernel to say ready
 INVOKE_TIMEOUT = 3600  # anti-wedge bound; the cell deadline is the real limit
 COMMAND_TIMEOUT = 120  # degraded-mode command default
+WRITE_BYTES_PER_SECOND = 128 * 1024  # conservative floor for upload deadlines
 MAX_FRAME = 8 * 1024 * 1024  # control-frame ceiling, as in the kernel
 STDERR_TAIL = 65536  # bytes of ssh diagnostics kept for failures
 # one byte past the clip limit. an oversized file comes back over it.
@@ -248,10 +249,28 @@ in_login_shell = albedo_ssh.in_login_shell
 ssh_base = albedo_ssh.base
 
 
+def _transfer_timeout(size: int) -> float:
+    """Scale an upload deadline with payload size while keeping small runs bounded."""
+    return min(
+        float(INVOKE_TIMEOUT),
+        COMMAND_TIMEOUT + max(0, size) / WRITE_BYTES_PER_SECOND,
+    )
+
+
 async def ssh_run(
-    target: str, script: str, *, timeout: float, stdin: bytes | None = None
+    target: str,
+    script: str,
+    *,
+    timeout: float | None = None,
+    stdin: bytes | None = None,
 ) -> tuple[int | None, bytes, str]:
     """One command over the control connection; its exit code is data."""
+    effective = (
+        _transfer_timeout(len(stdin) if stdin is not None else 0)
+        if timeout is None
+        else timeout
+    )
+    check_timeout(effective)
     process = await asyncio.create_subprocess_exec(
         *ssh_base(target),
         target,
@@ -264,11 +283,14 @@ async def ssh_run(
         env=ssh_env(target),
     )
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(stdin), timeout)
+        stdout, stderr = await asyncio.wait_for(process.communicate(stdin), effective)
     except asyncio.TimeoutError:
-        process.kill()
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(Exception):
+            await process.wait()
         raise RemoteTimeout(
-            f"ssh command did not finish in {timeout:g}s: {script}"
+            f"ssh command did not finish in {effective:g}s: {script}"
         ) from None
     return process.returncode, stdout, stderr.decode(errors="replace")
 
@@ -1151,11 +1173,13 @@ class RemoteConnection:
         path: str,
         content: str | bytes | bytearray | memoryview,
         *,
-        timeout: float = COMMAND_TIMEOUT,
+        timeout: float | None = None,
     ) -> None:
         """Replace a remote file, text or binary. The content travels on
         stdin, never in the command line, which a host caps (128 KiB per
         argument on Linux). A `files.read` listing is refused."""
+        if timeout is not None:
+            check_timeout(timeout)
         if isinstance(content, str):
             refuse_listing(content)
         data = content.encode() if isinstance(content, str) else bytes(content)
@@ -1165,7 +1189,8 @@ class RemoteConnection:
             text = given["content"]
             body = data if text == shown else str(text).encode()
             remote = _remote_path(self, str(given["file_path"]))
-            await self._ssh(f"cat > {shlex.quote(remote)}", timeout, body)
+            effective = _transfer_timeout(len(body)) if timeout is None else timeout
+            await self._ssh(f"cat > {shlex.quote(remote)}", effective, body)
 
         arguments: dict[str, object] = {
             "file_path": path,
@@ -1582,6 +1607,24 @@ class FallbackJob(JobOutput):
             if self._task.done():
                 self._owe_unread()
         return self
+
+    @property
+    def pipeline(self) -> str:
+        """The command line this job ran, matching `Job.pipeline`."""
+        return self.command
+
+    def text(self, check: bool = True) -> PendingText:
+        """Wait for the command and return its whole output as plain text:
+        escape codes dropped, a redrawn line at its last draw. Nonzero
+        exits and timeouts raise JobFailed unless check=False."""
+        return PendingText(lambda: self._text(check))
+
+    async def _text(self, check: bool) -> Text:
+        await self
+        output = plain(self.read())
+        if check and (self.exit_code != 0 or self.timed_out):
+            raise JobFailed(cast(Any, self), output)
+        return Text(output)
 
     def poll(self) -> int | None:
         if self.exit_code is not None:
