@@ -433,16 +433,6 @@ fn converse(
   inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Option(String), Failure) {
-  converse_with(state, id, inputs, step, None)
-}
-
-fn converse_with(
-  state: Loop,
-  id: String,
-  inputs: List(transcript.Entry),
-  step: Int,
-  image_budget: Option(Int),
-) -> Result(Option(String), Failure) {
   use inputs <- result.try(plain(fit_history(state, inputs)))
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
@@ -457,14 +447,6 @@ fn converse_with(
   }
   let state = warn_small(state, prepared.observation)
   let history_entries = match_entries(original_entries, history)
-  let history_entries = case image_budget {
-    None -> history_entries
-    Some(budget) ->
-      case request_images_bytes(history) >= budget {
-        True -> shed_older_images(history_entries, budget)
-        False -> history_entries
-      }
-  }
   let request = request(state, request_prompt(state), history_entries)
   let prefix_original = request_entries(original_entries, state.upstream.images)
   state.record_context(
@@ -521,7 +503,7 @@ fn converse_with(
     })
   }
   let first = answer(request)
-  use <- overflowed(state, id, inputs, step, request, first)
+  use <- overflowed(state, id, inputs, step, first)
   use called <- result.try(first)
   use answered <- go_on(state, id, inputs, step, called)
   // A turn that ends with neither a reply nor a call left the user nothing.
@@ -1758,86 +1740,15 @@ fn whole(called: Attempt(a)) -> Result(a, types.Error) {
   }
 }
 
-const max_shed_image_bytes = 16_777_216
-
-fn request_images_bytes(inputs: List(types.Input)) -> Int {
-  list.fold(inputs, 0, fn(total, input) {
-    case input {
-      types.UserImage(_, images) | types.ToolOutput(_, _, images) ->
-        list.fold(images, total, fn(acc, image) {
-          acc + types.image_size(image)
-        })
-      _ -> total
-    }
-  })
-}
-
-/// Keep the newest images within `budget` encoded bytes, replacing older
-/// images with an omission note while leaving the transcript untouched.
-fn shed_older_images(
-  entries: List(transcript.Entry),
-  budget: Int,
-) -> List(transcript.Entry) {
-  entries
-  |> list.reverse
-  |> list.map_fold(0, fn(kept_bytes, entry) {
-    case entry.input {
-      types.UserImage(text, images) -> {
-        let #(kept_bytes, kept, dropped) =
-          shed_from_list(images, kept_bytes, budget)
-        let input = case dropped, kept {
-          0, _ -> entry.input
-          _, [] -> types.User(text <> shed_note(dropped))
-          _, _ -> types.UserImage(text <> shed_note(dropped), kept)
-        }
-        #(kept_bytes, transcript.Entry(..entry, input:))
-      }
-      types.ToolOutput(id, output, images) -> {
-        let #(kept_bytes, kept, dropped) =
-          shed_from_list(images, kept_bytes, budget)
-        let input = case dropped {
-          0 -> entry.input
-          _ -> types.ToolOutput(id, output <> shed_note(dropped), kept)
-        }
-        #(kept_bytes, transcript.Entry(..entry, input:))
-      }
-      _ -> #(kept_bytes, entry)
-    }
-  })
-  |> fn(folded) { list.reverse(folded.1) }
-}
-
-fn shed_from_list(
-  images: List(types.Image),
-  kept_bytes: Int,
-  budget: Int,
-) -> #(Int, List(types.Image), Int) {
-  list.fold(list.reverse(images), #(kept_bytes, [], 0), fn(acc, image) {
-    let #(spent, kept, dropped) = acc
-    let size = types.image_size(image)
-    case spent + size <= budget {
-      True -> #(spent + size, [image, ..kept], dropped)
-      False -> #(spent, kept, dropped + 1)
-    }
-  })
-}
-
-fn shed_note(dropped: Int) -> String {
-  "\n["
-  <> int.to_string(dropped)
-  <> " image(s) omitted: request exceeded provider size limit]"
-}
-
 /// A request the provider refused as too long, for the model's window or its
-/// own size limit, is compacted with the session's strategy (and sheds older
-/// images when images still exceed the provider's size limit) and sent once
-/// more; a second refusal ends the turn with the first.
+/// own size limit, is compacted with the session's strategy and sent once
+/// more; a second refusal, or no strategy to compact with, ends the turn with
+/// the first.
 fn overflowed(
   state: Loop,
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
-  sent: types.Request,
   called: Result(a, Failure),
   otherwise: fn() -> Result(Option(String), Failure),
 ) -> Result(Option(String), Failure) {
@@ -1845,30 +1756,15 @@ fn overflowed(
     Error(ProviderFailed(types.Refused(types.ContextTooLong, ..), _) as failure),
       False
     -> {
-      let sent_image_bytes = request_images_bytes(sent.input)
-      let state = Loop(..state, overflowed: True, reported: None)
-      let retry_budget = case sent_image_bytes > 0 {
-        True -> Some(int.min(sent_image_bytes / 2, max_shed_image_bytes))
-        False -> None
-      }
-      case compact(state, inputs), retry_budget {
-        Ok(Nil), _ -> {
-          let _ =
-            state.publish(view.note(
-              "daemon",
-              "the provider said the request is too long for the model; compacting and sending it again",
-            ))
-          converse_with(state, id, inputs, step, retry_budget)
-        }
-        Error(_), Some(_) -> {
-          let _ =
-            state.publish(view.note(
-              "daemon",
-              "the provider said the request is too long; dropping older images and sending it again",
-            ))
-          converse_with(state, id, inputs, step, retry_budget)
-        }
-        Error(_), None -> Error(failure)
+      let _ =
+        state.publish(view.note(
+          "daemon",
+          "the provider said the request is too long for the model; compacting and sending it again",
+        ))
+      let state = Loop(..state, overflowed: True)
+      case compact(state, inputs) {
+        Ok(Nil) -> converse(Loop(..state, reported: None), id, inputs, step)
+        Error(_) -> Error(failure)
       }
     }
     _, _ -> otherwise()
