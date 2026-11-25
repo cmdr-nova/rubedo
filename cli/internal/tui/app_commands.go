@@ -391,6 +391,8 @@ func (m *Workspace) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 			return tea.Batch(commands...), true
 		}
 		switch msg.Name {
+		case "/personas":
+			return m.openPersonasPage(), true
 		case "/persona":
 			if m.ActiveSession == nil {
 				return nil, true

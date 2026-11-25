@@ -81,6 +81,22 @@ func (m *Workspace) openConfigPage() tea.Cmd {
 	return m.openScreen(AppStateConfigPage, &m.ConfigPage)
 }
 
+// openPersonasPage uses the active workspace, while each row keeps its actual
+// catalog scope (including global fallback). It does not change session intent.
+func (m *Workspace) openPersonasPage() tea.Cmd {
+	if m.State == AppStatePersonasPage {
+		return nil
+	}
+	workspace := m.Workspace
+	if m.ActiveSession != nil {
+		workspace = m.ActiveSession.Workspace
+	}
+	m.personasPageReturn = m.State
+	m.PersonasPage = NewPersonasPageModel(m.Conn, workspace)
+	m.PersonasPage.Graphemes = m.Graphemes
+	return m.openScreen(AppStatePersonasPage, &m.PersonasPage)
+}
+
 func (m *Workspace) openTreePicker(forkOnly bool) tea.Cmd {
 	if m.ActiveSession == nil {
 		return nil

@@ -13,6 +13,7 @@ import (
 type Persona = protocol.PersonaMetadata
 type PersonaDefinition = protocol.PersonaDefinition
 type PersonaExport = protocol.PersonaExport
+type PersonaWrite = protocol.PersonaWrite
 type personaList = protocol.PersonaPage
 type personaImport = protocol.PersonaImport
 
@@ -21,7 +22,10 @@ func personaPath(workspace string) string {
 	return "/extensions/personas/items" + personaScope(workspace)
 }
 func personaItemPath(workspace, id string) string {
-	return "/extensions/personas/items/" + url.PathEscape(id) + personaScope(workspace)
+	return personaItemResource(id) + personaScope(workspace)
+}
+func personaItemResource(id string) string {
+	return "/extensions/personas/items/" + url.PathEscape(id)
 }
 
 func ListPersonas(ctx context.Context, conn *Connection, workspace string) ([]Persona, error) {
@@ -41,20 +45,43 @@ func GetPersona(ctx context.Context, conn *Connection, workspace, id string) (Pe
 }
 func ExportPersona(ctx context.Context, conn *Connection, workspace, id string) (PersonaExport, error) {
 	var result PersonaExport
-	op := operation{Name: "export persona", Method: http.MethodGet, Path: "/extensions/personas/items/" + url.PathEscape(id) + "/export" + personaScope(workspace), Policy: readRecovery}
+	op := operation{Name: "export persona", Method: http.MethodGet, Path: personaItemResource(id) + "/export" + personaScope(workspace), Policy: readRecovery}
 	err := executeRead(ctx, conn, op, func(data []byte) error { return decodeRequired(data, &result) })
 	return result, err
 }
-func ImportPersona(ctx context.Context, conn *Connection, workspace, path, etag string) (PersonaDefinition, string, error) {
-	var result PersonaDefinition
-	var nextETag string
+func personaWriteHeaders(etag string) http.Header {
 	headers := make(http.Header)
 	if etag == "" {
 		headers.Set("If-None-Match", "*")
 	} else {
 		headers.Set("If-Match", etag)
 	}
-	op := operation{Name: "import persona", Method: http.MethodPost, Path: "/extensions/personas/import", Body: personaImport{Workspace: workspace, Path: path}, Headers: headers, Validator: &nextETag, Policy: noRecovery}
+	return headers
+}
+
+// SavePersona creates an exact-scope persona or replaces the inspected revision.
+// A failed save is never retried: the caller must reconcile the observed head.
+func SavePersona(ctx context.Context, conn *Connection, workspace, id, etag string, draft PersonaWrite) (PersonaDefinition, string, error) {
+	var result PersonaDefinition
+	var nextETag string
+	draft.Workspace = workspace
+	if draft.Includes == nil {
+		draft.Includes = []string{}
+	}
+	op := operation{Name: "save persona", Method: http.MethodPut, Path: personaItemResource(id), Body: draft, Headers: personaWriteHeaders(etag), Validator: &nextETag, Policy: noRecovery}
+	err := executeMutation(ctx, conn, op, []int{http.StatusOK}, func(data []byte, _ int) error {
+		if strings.TrimSpace(nextETag) == "" {
+			return fieldError("persona ETag")
+		}
+		return decodeRequired(data, &result)
+	})
+	return result, nextETag, err
+}
+
+func ImportPersona(ctx context.Context, conn *Connection, workspace, path, etag string) (PersonaDefinition, string, error) {
+	var result PersonaDefinition
+	var nextETag string
+	op := operation{Name: "import persona", Method: http.MethodPost, Path: "/extensions/personas/import", Body: personaImport{Workspace: workspace, Path: path}, Headers: personaWriteHeaders(etag), Validator: &nextETag, Policy: noRecovery}
 	err := executeMutation(ctx, conn, op, []int{http.StatusOK}, func(data []byte, _ int) error { return decodeRequired(data, &result) })
 	if err == nil && nextETag == "" {
 		err = fieldError("persona ETag")

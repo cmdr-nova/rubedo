@@ -163,6 +163,15 @@ can appear twice when both scopes have the same ID. Conflict entries carry their
 exact workspace scope. Session summary and configuration carry only metadata or
 null.
 
+## Terminal editing
+
+The [terminal persona catalog](tui.md#persona-catalog-editing) edits existing
+entries through the same conditional PUT as the web editor. It sends the
+selected entry's actual scope, including when a workspace listing falls back to
+a global definition. Its Markdown editor buffer preserves authored body and
+ordered includes. It is not the flattened export format and is not a source file
+import. Saves do not advance file-import baselines.
+
 ## Related pages
 
 - [All topics](README.md)

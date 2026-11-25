@@ -1,13 +1,18 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testwire"
 )
 
 func TestPersonaRequestsUseScopedRoutesAndObservedETags(t *testing.T) {
@@ -94,5 +99,98 @@ func TestPersonaReloadRejectsMalformedWireOutcomes(t *testing.T) {
 				t.Fatal("session reload accepted malformed persona outcome")
 			}
 		})
+	}
+}
+
+// Only the wire boundary can catch sending the catalog lookup workspace rather
+// than the selected definition's scope, or issuing an unconditioned save.
+func TestPersonaSaveUsesExactScopeAndConditionWithoutRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, workspace, observed, code string
+		status                          int
+	}{
+		{name: "create global", status: http.StatusOK},
+		{name: "replace workspace", workspace: "/work/β?a=b&c", observed: `"persona-5"`, status: http.StatusOK},
+		{name: "stale revision", observed: `"persona-2"`, code: "precondition_failed", status: http.StatusPreconditionFailed},
+		{name: "stale authentication", observed: `"persona-5"`, code: "authentication_required", status: http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := "codex/test"
+			draft := PersonaWrite{
+				Workspace: "/not the authoritative scope", Name: "Reviewer", Description: "Checks changes",
+				Model: &model, Body: "Inspect the diff.\r\n", Includes: []string{"baseline.md", "../notes/review.md"},
+			}
+			if tc.observed == "" {
+				draft.Includes = nil
+			}
+			wantPayload := draft
+			wantPayload.Workspace = tc.workspace
+			if wantPayload.Includes == nil {
+				wantPayload.Includes = []string{}
+			}
+			var calls, rediscoveries atomic.Int32
+			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodPut || r.URL.RequestURI() != "/extensions/personas/items/reviewer" {
+					t.Errorf("unexpected route: %s %s", r.Method, r.URL.RequestURI())
+				}
+				wantNone := ""
+				if tc.observed == "" {
+					wantNone = "*"
+				}
+				if r.Header.Get("If-Match") != tc.observed || r.Header.Get("If-None-Match") != wantNone {
+					t.Errorf("incorrect preconditions: If-Match %q, If-None-Match %q", r.Header.Get("If-Match"), r.Header.Get("If-None-Match"))
+				}
+				var sent PersonaWrite
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil || !reflect.DeepEqual(sent, wantPayload) {
+					t.Errorf("payload %+v, want %+v: %v", sent, wantPayload, err)
+				}
+				if tc.status != http.StatusOK {
+					testwire.WriteProblem(w, tc.status, tc.code, "fixture refusal")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("ETag", `"persona-6"`)
+				_ = json.NewEncoder(w).Encode(savedPersonaFixture(tc.workspace))
+			})
+			conn.rediscover = func(context.Context) (ConnectionSnapshot, error) {
+				rediscoveries.Add(1)
+				return ConnectionSnapshot{}, errors.New("unexpected rediscovery")
+			}
+			saved, nextETag, err := SavePersona(t.Context(), conn, tc.workspace, "reviewer", tc.observed, draft)
+			if tc.status == http.StatusOK {
+				if err != nil || nextETag != `"persona-6"` || !reflect.DeepEqual(saved, savedPersonaFixture(tc.workspace)) {
+					t.Fatalf("saved %+v with %q: %v", saved, nextETag, err)
+				}
+			} else if api, ok := errors.AsType[*APIError](err); !ok || api.StatusCode != tc.status || api.Code != tc.code || nextETag != "" {
+				t.Fatalf("expected unretried %d %s refusal, got %v and ETag %q", tc.status, tc.code, err, nextETag)
+			}
+			if calls.Load() != 1 || rediscoveries.Load() != 0 {
+				t.Fatalf("save issued %d requests and %d rediscoveries", calls.Load(), rediscoveries.Load())
+			}
+		})
+	}
+}
+
+// A missing validator intentionally violates the daemon's successful response
+// contract. The caller must reconcile rather than assume it can replace a head.
+func TestPersonaSaveMissingResponseETagIsUncertain(t *testing.T) {
+	conn := uncheckedConnection(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(savedPersonaFixture(""))
+	})
+	_, nextETag, err := SavePersona(t.Context(), conn, "", "reviewer", "", PersonaWrite{Name: "Reviewer", Body: "Inspect the diff."})
+	protocolErr, invalid := errors.AsType[*ProtocolError](err)
+	if _, uncertain := errors.AsType[*UncertainOutcomeError](err); !uncertain || !invalid || protocolErr.Code != "invalid_response" || nextETag != "" {
+		t.Fatalf("save without response ETag yielded %q, %T: %v", nextETag, err, err)
+	}
+}
+
+func savedPersonaFixture(workspace string) PersonaDefinition {
+	body := "Inspect the diff.\r\n"
+	return PersonaDefinition{
+		Workspace: workspace, ID: "reviewer", Revision: 6, Name: "Reviewer", Body: &body,
+		Source: "/work/.albedo/personas/reviewer.md", Includes: []string{"../notes/review.md", "baseline.md"},
+		Instructions: "Notes\n\nBaseline\n\n" + body,
 	}
 }

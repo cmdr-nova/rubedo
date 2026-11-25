@@ -137,7 +137,7 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.Handle != nil {
 			delete(m.pendingCreations, msg.Handle.ID())
 		}
-		if msg.Gen != m.SessionGen {
+		if msg.Gen != m.SessionGen || m.State == AppStatePersonasPage {
 			if msg.Err != nil {
 				m.AddError(msg.Err.Error())
 				return nil, true

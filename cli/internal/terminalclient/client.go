@@ -35,6 +35,7 @@ const (
 	Usage
 	Settings
 	PersonaPicker
+	PersonasPage
 	RouteCount
 )
 

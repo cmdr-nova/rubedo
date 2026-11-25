@@ -39,6 +39,7 @@ const (
 	AppStateQuota            = terminalclient.Quota
 	AppStateUsage            = terminalclient.Usage
 	AppStatePersonaPicker    = terminalclient.PersonaPicker
+	AppStatePersonasPage     = terminalclient.PersonasPage
 )
 
 type pendingSessionIntents struct {
@@ -90,6 +91,7 @@ type Workspace struct {
 	Login            LoginModel
 	Agents           agents.Model
 	PersonaPicker    PickerModel
+	PersonasPage     PersonasPageModel
 	// listedFilter is the filter the last listing was asked under.
 	listedFilter   daemon.SessionFilter
 	Chat           ChatModel
@@ -110,6 +112,7 @@ type Workspace struct {
 	personaGen         int
 	personaSession     daemon.Session
 	personaError       string
+	personasPageReturn AppState
 
 	titleMode   titleMode
 	SettingsGen int
@@ -445,6 +448,11 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 			m.State = AppStateChat
 		}
 		return true, nil
+	case PersonasPageDoneMsg:
+		if m.State == AppStatePersonasPage && msg.Gen == m.PersonasPage.Generation {
+			m.State = m.personasPageReturn
+		}
+		return true, nil
 	case ConfigPageDoneMsg:
 		if !m.restoreSettings() {
 			m.State = AppStateChat
@@ -515,6 +523,14 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 
 	case ChatSideQuestionOpenMsg:
 		if m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID || msg.Generation != m.Chat.Generation {
+			return true, nil
+		}
+		if m.State == AppStatePersonasPage {
+			if !slices.ContainsFunc(m.Sessions, func(session daemon.Session) bool { return session.ID == msg.Session.ID }) {
+				m.Sessions = append(m.Sessions, msg.Session)
+			}
+			m.updateSessionPickerItems()
+			m.AddNotice("The side-question session is ready in /sessions.")
 			return true, nil
 		}
 		return true, m.openSession(msg.Session)
@@ -825,9 +841,10 @@ func (m *Workspace) mount() {
 				return cmd
 			},
 		},
-		terminalclient.Folders: folders,
-		terminalclient.Quota:   terminalclient.BindPage(&m.Quota),
-		terminalclient.Usage:   terminalclient.BindPage(&m.Usage),
+		terminalclient.Folders:      folders,
+		terminalclient.Quota:        terminalclient.BindPage(&m.Quota),
+		terminalclient.Usage:        terminalclient.BindPage(&m.Usage),
+		terminalclient.PersonasPage: terminalclient.BindPage(&m.PersonasPage),
 		terminalclient.PersonaPicker: {
 			Keys:   m.personaPickerKeys,
 			Draw:   m.personaPickerView,

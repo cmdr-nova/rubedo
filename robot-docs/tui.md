@@ -272,6 +272,35 @@ debugging. Other refusals show their reason as it came. The shot gallery's `cd`
 screen covers these states. The rules behind the codes are in
 [moves between versions](workspaces.md#moves-between-versions).
 
+## Persona catalog editing
+
+[`/personas`](../cli/internal/tui/personas_page.go) lists the active workspace's
+catalog, including global fallback entries. Ctrl+G switches between that view
+and global entries alone. Typing filters the list. Enter or Ctrl+E opens the
+selected definition in `$EDITOR`, then `$VISUAL`, then `nano`. Editor commands
+can include quoted arguments. GUI editors must wait for the file to close, for
+example `EDITOR="code --wait"`.
+
+The [editor buffer](../cli/internal/tui/persona_document.go) is Markdown with
+editable `name`, `description`, `model`, `effort`, and `includes` frontmatter.
+The body is the authored instructions, not flattened includes. The ID and scope
+stay with the selected catalog entry. Include paths still resolve against its
+original source on the daemon, not against the temporary editor file.
+
+On returning, Enter saves a catalog revision. Ctrl+E reopens the draft. Escape
+asks before discarding it. An unchanged edit saves nothing. Writes use the ETag
+read before editing and do not retry or overwrite a newer definition. Editor,
+validation, and save errors keep the draft for another edit. Its private
+recovery path is shown above the preview. Successful saves and confirmed
+discards remove the recovery directory. Quitting with an unsaved draft leaves it
+on disk.
+
+Saves change neither source files nor existing sessions' pinned personas. Use
+`/persona` separately to refresh a session's selection. This first terminal flow
+edits existing entries. Create, duplicate, and archive remain available in web
+Settings, and the CLI supports file import and archive. Follow the
+[shared screen rules](tui-contributing.md) when extending this page.
+
 ## Persona selection
 
 Starting a new session discovers personas for its workspace before admission. A
