@@ -56,9 +56,7 @@ func TestReadFlattensHistoryPagesInChronologicalOrder(t *testing.T) {
 		}
 		var texts []string
 		for _, event := range result.Events {
-			if event.Type != daemon.EventCommitted {
-				texts = append(texts, event.Text)
-			}
+			texts = append(texts, event.Text)
 			if !event.Replayed {
 				t.Fatal("history event not marked replayed")
 			}

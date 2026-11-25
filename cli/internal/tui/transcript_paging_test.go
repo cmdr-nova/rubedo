@@ -77,3 +77,38 @@ func TestReplySignoffsSurviveHistoryPagination(t *testing.T) {
 		}
 	})
 }
+
+// A salvaged stop note closes the reply at the note's durable position. Keep
+// that boundary when the reply is restored from the reset or an older page.
+func TestReplayStampsSalvagedSignoff(t *testing.T) {
+	property.Check(t, func(p *rapid.T) {
+		first := rapid.Int64Range(1, 100_000).Draw(p, "first position")
+		stamp := int64(1000)
+		events := []daemon.StreamEvent{
+			{Type: daemon.EventUser, Replayed: true, EntryID: "input", Position: first, Timestamp: &stamp, Text: "prompt"},
+			{Type: daemon.EventMessage, Replayed: true, EntryID: "answer", Position: first + 1, Timestamp: &stamp, Text: "reply"},
+			{Type: daemon.EventNote, Replayed: true, EntryID: "stop", Position: first + 2, Timestamp: &stamp, Origin: "note", Text: "The user stopped this response here."},
+			{Type: daemon.EventMessage, Replayed: true, EntryID: "empty", Position: first + 3, Timestamp: &stamp},
+		}
+		m := newTestChatModel(t, &daemon.Session{ID: "s"})
+		m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset})
+		for _, event := range events {
+			m.handleStreamEvent(event)
+		}
+		paged, _ := replayTranscript(events, m.AgentName)
+		for _, entries := range [][]HistoryEntry{m.History.Entries(), paged} {
+			if len(entries) != 4 || entries[3].Kind != EntryTurnEnd || entries[3].Seq != first+2 {
+				p.Fatalf("restore lost the signoff position: %+v", entries)
+			}
+		}
+		// A wire commit still stamps a live signoff.
+		m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventUser, Text: "another prompt"})
+		m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventMessage, Text: "another reply"})
+		m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventTurnCompleted})
+		m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventCommitted, Seq: first + 4})
+		last := m.History.Entries()[m.History.Len()-1]
+		if last.Kind != EntryTurnEnd || last.Seq != first+4 {
+			p.Fatalf("live commit lost the signoff position: %+v", last)
+		}
+	})
+}

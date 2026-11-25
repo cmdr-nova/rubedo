@@ -406,9 +406,6 @@ func previewItems(ctx context.Context, conn *Connection, id string, entries []pr
 	}
 	items := []PreviewItem{}
 	for _, event := range events {
-		if event.Type == EventCommitted {
-			continue
-		}
 		text := event.Text
 		if event.Type == EventTool {
 			text = event.ToolName + ": " + event.ToolResult

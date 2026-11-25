@@ -87,6 +87,9 @@ editor resumes. A configuration write marks `preparing` for its duration.
 that fails before subscribing, or that never starts within 30 seconds, answers
 the request instead of leaving it open, and a session that ended up `lost` fails
 the load rather than replaying into an observation nobody can reconcile.
+[Stored history](../cli/internal/daemon/history.go) supplies positioned rows to
+[the loader](../cli/internal/acp/load.go). The loader flushes each bounded piece
+before moving on and sends buffered live output after the load response.
 `session/delete` detaches only once the daemon deleted the session, so a refusal
 leaves the editor's session usable.
 

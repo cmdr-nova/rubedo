@@ -150,8 +150,7 @@ func run() error {
 	return nil
 }
 
-// lastRows keeps the newest rows of a transcript, with the committed stamps
-// that follow them, since a stream's tail counts transcript rows.
+// lastRows keeps the newest transcript rows and any intervening events.
 func lastRows(events []daemon.StreamEvent, rows int) []daemon.StreamEvent {
 	if rows <= 0 {
 		return events
@@ -168,7 +167,7 @@ func lastRows(events []daemon.StreamEvent, rows int) []daemon.StreamEvent {
 	return events
 }
 
-// isRow reports whether an event carries a transcript row rather than a stamp.
+// isRow reports whether an event carries a transcript row.
 func isRow(event daemon.StreamEvent) bool {
 	switch event.Type {
 	case daemon.EventUser, daemon.EventMessage, daemon.EventThinking, daemon.EventTool,

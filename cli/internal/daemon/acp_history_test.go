@@ -28,9 +28,10 @@ func TestACPHistoryKeepsCompleteDisplayGroup(t *testing.T) {
 	}
 	var messages []string
 	for _, event := range events {
-		if event.Type == EventThinking || event.Type == EventMessage {
-			messages = append(messages, event.EntryID+":"+event.Text)
+		if !event.Replayed || event.Position != 1 {
+			t.Fatalf("expected a positioned replay row: %+v", event)
 		}
+		messages = append(messages, event.EntryID+":"+event.Text)
 	}
 	if !slices.Equal(messages, []string{"thought:same", "answer:same"}) {
 		t.Fatalf("display entries through capture: %v", messages)

@@ -92,6 +92,9 @@ func (m *ChatModel) forgetProgress(callID string) *daemon.ToolProgress {
 
 func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 	defer m.reseedMood()
+	if evt.Replayed && evt.Position > 0 {
+		defer m.History.Stamp(evt.Position)
+	}
 	if evt.EntryID != "" {
 		if index := m.History.Find(evt.EntryID); index >= 0 {
 			entry := m.History.Entries()[index]

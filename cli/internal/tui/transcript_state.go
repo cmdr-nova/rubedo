@@ -306,15 +306,11 @@ func replayTranscript(events []daemon.StreamEvent, agentName string) ([]HistoryE
 	var entries []HistoryEntry
 	for _, evt := range events {
 		entries = append(entries, state.apply(evt, agentName)...)
-		switch evt.Type {
-		case daemon.EventReset:
+		if evt.Type == daemon.EventReset {
 			entries = nil
-		case daemon.EventCommitted:
-			for i := len(entries) - 1; i >= 0 && entries[i].Seq == 0; i-- {
-				if entries[i].MessageID == "" {
-					entries[i].Seq = evt.Seq
-				}
-			}
+		}
+		if evt.Replayed && evt.Position > 0 {
+			stampTrailingEntries(entries, evt.Position)
 		}
 	}
 	return append(entries, state.settle(agentName)...), state.turn

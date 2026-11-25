@@ -73,8 +73,8 @@ func (c capturedFixture) fixture() perfFixture {
 			Model: c.Session.Model, Effort: c.Session.Effort, Provider: c.Session.Provider,
 			TranscriptCount: c.Session.TranscriptCount, Status: c.Session.Status, Glances: c.Session.Glances,
 		},
-		Stream: c.Tail,
-		Full:   c.Full,
+		Stream: withoutReplayCommits(c.Tail),
+		Full:   withoutReplayCommits(c.Full),
 		Before: c.Session.Before,
 		More:   c.Session.More,
 	}
@@ -142,7 +142,7 @@ func syntheticFixture() perfFixture {
 }
 
 // perfTurnCount is enough turns for the 5k-row hydrate ladder: a turn is
-// about four rows and their committed stamps.
+// about four rows.
 const perfTurnCount = 1400
 
 // perfTurn is one user message and everything the agent answered it with.
@@ -645,7 +645,7 @@ func BenchmarkHydrate(b *testing.B) {
 }
 
 // perfHistory returns the newest rows of the fixture's transcript as the stream
-// delivers them, with the committed stamps that follow each row.
+// delivers them.
 func perfHistory(fixture perfFixture, rows int) []daemon.StreamEvent {
 	full := fixture.Full
 	for i, event := range slices.Backward(full) {
@@ -657,23 +657,14 @@ func perfHistory(fixture perfFixture, rows int) []daemon.StreamEvent {
 			}
 		}
 	}
-	// A captured transcript already carries its committed stamps; the generator
-	// leaves them for the benchmark to add, as the daemon does after a row.
-	stamped := false
-	for _, event := range full {
-		if event.Type == daemon.EventCommitted {
-			stamped = true
-			break
-		}
-	}
-	events := make([]daemon.StreamEvent, 0, len(full)*2)
-	for _, event := range full {
-		events = append(events, event)
-		if !stamped && isRowEvent(event) {
-			events = append(events, daemon.StreamEvent{Type: daemon.EventCommitted, Seq: event.Position, Replayed: true})
-		}
-	}
-	return events
+	return full
+}
+
+// Older captures include synthetic replay commits after positioned rows.
+func withoutReplayCommits(events []daemon.StreamEvent) []daemon.StreamEvent {
+	return slices.DeleteFunc(events, func(event daemon.StreamEvent) bool {
+		return event.Replayed && event.Type == daemon.EventCommitted
+	})
 }
 
 // isRowEvent reports whether an event carries a transcript row, which the

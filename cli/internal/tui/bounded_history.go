@@ -163,9 +163,13 @@ func (h *BoundedHistory) EvictedThrough() int64 {
 
 // Stamp marks the trailing entries no row covered yet as covered by seq.
 func (h *BoundedHistory) Stamp(seq int64) {
-	for i := len(h.entries) - 1; i >= 0 && h.entries[i].Seq == 0; i-- {
-		if h.entries[i].MessageID == "" {
-			h.entries[i].Seq = seq
+	stampTrailingEntries(h.entries, seq)
+}
+
+func stampTrailingEntries(entries []HistoryEntry, seq int64) {
+	for i := len(entries) - 1; i >= 0 && entries[i].Seq == 0; i-- {
+		if entries[i].MessageID == "" {
+			entries[i].Seq = seq
 		}
 	}
 }

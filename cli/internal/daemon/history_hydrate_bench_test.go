@@ -64,7 +64,7 @@ func referenceHistory(entries, oversized int) (http.HandlerFunc, *atomic.Int64) 
 				content = fmt.Sprintf(`{"kind":"reference","reference":{"url":"/sessions/s/history/%s","field":"text","bytes":%d}}`, id, len(body))
 				complete = false
 			}
-			items = append(items, fmt.Sprintf(`{"id":%q,"kind":"assistant","position":%d,"created_at":"2026-10-21T12:00:00Z","turn_type":"user","content_complete":%t,"content":[%s],"checkpoint_id":null,"input_id":null,"turn_id":null,"tool":null}`,
+			items = append(items, fmt.Sprintf(`{"id":%q,"kind":"assistant","phase":"final","position":%d,"created_at":"2026-10-21T12:00:00Z","turn_type":"user","content_complete":%t,"content":[%s],"checkpoint_id":null,"input_id":null,"turn_id":null,"tool":null}`,
 				id, i, complete, content))
 		}
 		_, _ = fmt.Fprintf(w, `{"items":[%s],"older":null,"newer":null,"high_water":%d}`, strings.Join(items, ","), entries)

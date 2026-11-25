@@ -95,16 +95,16 @@ func TestBatchedContentWalkReconstructsAWholePage(t *testing.T) {
 	if requests != 2 {
 		t.Fatalf("a page of two references cost %d content requests, want one walk of two pages", requests)
 	}
-	if len(page.Events) != 6 {
+	if len(page.Events) != 3 {
 		t.Fatalf("history produced %d events: %+v", len(page.Events), page.Events)
 	}
 	if page.Events[0].Type != EventUser || page.Events[0].Text != "inspect this image" || len(page.Events[0].Images) != 1 || page.Events[0].Images[0].Bytes != 3 {
 		t.Fatalf("user entry lost its text or image metadata: %+v", page.Events[0])
 	}
-	if page.Events[2].Type != EventMessage || page.Events[2].Text != "雪月" {
-		t.Fatalf("a field split across pages did not rejoin: %+v", page.Events[2])
+	if page.Events[1].Type != EventMessage || page.Events[1].Text != "雪月" {
+		t.Fatalf("a field split across pages did not rejoin: %+v", page.Events[1])
 	}
-	tool := page.Events[4]
+	tool := page.Events[2]
 	if tool.Type != EventTool || tool.ToolName != "python" || tool.ToolStatus != "completed" || tool.ProgressCallID != "c1" || tool.ToolResult != `{"status":"ok"}` || tool.ToolArgs["x"] == nil {
 		t.Fatalf("tool result kept a reference instead of its arguments: %+v", tool)
 	}

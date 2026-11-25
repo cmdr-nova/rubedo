@@ -44,7 +44,11 @@ face, duration, and a clickable ⧉ that copies the original Markdown. When an
 idle session resumes, the client restores that row from recorded history,
 including the outcome of a stopped response. Loading
 [older history](../cli/internal/tui/chat_history.go) joins a reply across page
-boundaries so its duration and copy action cover the whole reply.
+boundaries so its duration and copy action cover the whole reply. Older pages
+and stream resets use each
+[replayed row's position](../cli/internal/daemon/history.go) to stamp transcript
+entries, including signoffs. Live commit events carry their own stamp and retire
+provisional output.
 
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Shell

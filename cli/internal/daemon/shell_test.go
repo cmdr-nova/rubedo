@@ -24,11 +24,11 @@ func TestShellCommandCommittedHistoryPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err := historyEntryEvents(historyEntry{wire: protocol.HistoryEntry{ID: "entry-id", Position: 42, Kind: "shell_command"}, parts: parts})
+	event, err := historyEntryEvent(historyEntry{wire: protocol.HistoryEntry{ID: "entry-id", Position: 42, Kind: "shell_command"}, parts: parts})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 || events[0].Type != EventShellCommand || events[0].ShellCommand == nil || events[1].Type != EventCommitted {
-		t.Fatalf("history projection: %#v", events)
+	if event.Type != EventShellCommand || event.ShellCommand == nil || event.Position != 42 {
+		t.Fatalf("history projection: %#v", event)
 	}
 }
