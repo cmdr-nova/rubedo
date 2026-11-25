@@ -861,12 +861,24 @@ def captured(job: object) -> Capture:
 
 def end_processes(argv: list[bytes]) -> None:
     """Kill this user's processes whose command line is exactly `argv`."""
-    for entry in Path("/proc").iterdir():
-        try:
-            if (entry / "cmdline").read_bytes().split(b"\0")[:-1] == argv:
-                os.kill(int(entry.name), 9)
-        except (OSError, ValueError):
-            pass
+    if Path("/proc").is_dir():
+        for entry in Path("/proc").iterdir():
+            try:
+                if (entry / "cmdline").read_bytes().split(b"\0")[:-1] == argv:
+                    os.kill(int(entry.name), 9)
+            except (OSError, ValueError):
+                pass
+        return
+    # Darwin has no /proc; ps prints the command line space-joined.
+    want = b" ".join(argv)
+    listing = subprocess.run(
+        ["ps", "-axww", "-o", "pid=", "-o", "command="], capture_output=True
+    )
+    for line in listing.stdout.splitlines():
+        pid, _, cmd = line.strip().partition(b" ")
+        if cmd == want:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pid), 9)
 
 
 # Sizes on each side of the preview window, the whole-read and pipe replay
