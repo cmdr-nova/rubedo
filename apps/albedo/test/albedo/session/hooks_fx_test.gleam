@@ -311,11 +311,23 @@ fn held(
   h.Reply(events, h.Waits(reached, turn))
 }
 
+// Mail wakes the session asynchronously. Wait for this turn to start before
+// waiting for it to finish, since the session is also idle before delivery.
+fn idle_after_first_reply(
+  harness: h.Harness,
+  reached: process.Subject(process.Subject(Nil)),
+) -> Nil {
+  let assert Ok(release) = process.receive(reached, 20_000)
+  process.send(release, Nil)
+  h.idle(harness, 20_000)
+}
+
 pub fn end_turn_on_owed_request_does_not_emit_you_owe_a_reply_test() -> Nil {
+  let reached = process.new_subject()
   let harness =
     h.start(
       [
-        h.python("c1", "await end_turn('deliberate defer')"),
+        held(h.python("c1", "await end_turn('deliberate defer')"), reached),
         h.text("unexpected second step"),
       ],
       agents_extensions(),
@@ -331,7 +343,7 @@ pub fn end_turn_on_owed_request_does_not_emit_you_owe_a_reply_test() -> Nil {
       mail_value.RequestLetter,
       "need an answer",
     )
-  h.idle(harness, 20_000)
+  idle_after_first_reply(harness, reached)
   let seen =
     list.map(h.transcript(harness), h.describe)
     |> string.join("\n")
@@ -385,10 +397,11 @@ pub fn steering_request_during_end_turn_cell_skips_stopping_hook_test() -> Nil {
 }
 
 pub fn crossed_request_neither_nags_nor_forwards_unreviewed_test() -> Nil {
+  let reached = process.new_subject()
   let harness =
     h.start(
       [
-        h.text("moving on without duplicating reply"),
+        held(h.text("moving on without duplicating reply"), reached),
         h.text("unexpected"),
       ],
       agents_extensions(),
@@ -419,7 +432,7 @@ pub fn crossed_request_neither_nags_nor_forwards_unreviewed_test() -> Nil {
       "UPDATE mail SET created_at=1500 WHERE recipient=? AND sender=?",
       [sqlight.text(harness.id), sqlight.text(requester)],
     )
-  h.idle(harness, 20_000)
+  idle_after_first_reply(harness, reached)
   let seen =
     list.map(h.transcript(harness), h.describe)
     |> string.join("\n")
@@ -467,9 +480,7 @@ pub fn child_failure_while_job_runs_still_notifies_parent_test() -> Nil {
       agents_extensions(),
     )
   let ledger = attach_parent_task(harness)
-  let assert Ok(release) = process.receive(reached, 20_000)
-  process.send(release, Nil)
-  h.idle(harness, 20_000)
+  idle_after_first_reply(harness, reached)
   let assert Ok(forwarded) = mail.queued(ledger, "parent-session")
   assert list.any(forwarded, fn(row) {
     case row.letter.kind {
@@ -496,9 +507,7 @@ pub fn child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed_test
       agents_extensions(),
     )
   let ledger = attach_parent_task(harness)
-  let assert Ok(release) = process.receive(reached, 20_000)
-  process.send(release, Nil)
-  h.idle(harness, 20_000)
+  idle_after_first_reply(harness, reached)
   let seen =
     list.map(h.transcript(harness), h.describe)
     |> string.join("\n")
