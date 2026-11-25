@@ -454,15 +454,21 @@ fn attach_parent_task(harness: h.Harness) -> store.Store {
 }
 
 pub fn child_failure_while_job_runs_still_notifies_parent_test() -> Nil {
+  let reached = process.new_subject()
   let harness =
     h.start(
       [
-        h.python("c1", "job = run('sleep', '10')\nawait asyncio.sleep(0.05)"),
+        held(
+          h.python("c1", "job = run('sleep', '10')\nawait asyncio.sleep(0.05)"),
+          reached,
+        ),
         h.Reply([], h.Fails(types.InvalidRequest("terminal failure"))),
       ],
       agents_extensions(),
     )
   let ledger = attach_parent_task(harness)
+  let assert Ok(release) = process.receive(reached, 20_000)
+  process.send(release, Nil)
   h.idle(harness, 20_000)
   let assert Ok(forwarded) = mail.queued(ledger, "parent-session")
   assert list.any(forwarded, fn(row) {
@@ -475,10 +481,14 @@ pub fn child_failure_while_job_runs_still_notifies_parent_test() -> Nil {
 }
 
 pub fn child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed_test() -> Nil {
+  let reached = process.new_subject()
   let harness =
     h.start(
       [
-        h.python("c1", "job = run('sleep', '30')\nawait asyncio.sleep(0.05)"),
+        held(
+          h.python("c1", "job = run('sleep', '30')\nawait asyncio.sleep(0.05)"),
+          reached,
+        ),
         h.python("c2", "await end_turn('waiting for sleep job')"),
         h.python("c3", "await mail.submit('parent', 'done after wake')"),
         h.text("finished"),
@@ -486,6 +496,8 @@ pub fn child_waiting_on_live_job_suppresses_reminders_and_defers_unreviewed_test
       agents_extensions(),
     )
   let ledger = attach_parent_task(harness)
+  let assert Ok(release) = process.receive(reached, 20_000)
+  process.send(release, Nil)
   h.idle(harness, 20_000)
   let seen =
     list.map(h.transcript(harness), h.describe)
