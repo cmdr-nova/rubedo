@@ -1,7 +1,6 @@
 //// What the file system says about a path, typed from OTP's `#file_info{}`
 //// record, and directory listings. Times are POSIX seconds.
 
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/list
@@ -62,19 +61,22 @@ pub fn list(directory: String) -> Result(List(String), Error) {
   }
 }
 
-fn answer(found: Result(Dynamic, Atom)) -> Result(Info, Error) {
+fn answer(found: Result(FileInfo, Atom)) -> Result(Info, Error) {
   case found {
-    Ok(record) ->
+    Ok(record) -> {
+      let #(type_, size, mtime, ctime, mode, major_device, minor_device, inode) =
+        file_info_fields(record)
       Ok(Info(
-        kind: kind(element(3, record)),
-        size: element(2, record),
-        mtime: element(6, record),
-        ctime: element(7, record),
-        mode: element(8, record),
-        major_device: element(10, record),
-        minor_device: element(11, record),
-        inode: element(12, record),
+        kind: kind(type_),
+        size:,
+        mtime:,
+        ctime:,
+        mode:,
+        major_device:,
+        minor_device:,
+        inode:,
       ))
+    }
     Error(reason) -> Error(error(reason))
   }
 }
@@ -96,6 +98,9 @@ fn kind(name: Atom) -> Kind {
   }
 }
 
+/// OTP's `#file_info{}` record.
+type FileInfo
+
 /// `file:read_file_info` options, spelled as OTP's `{time, posix}`.
 type InfoOption {
   Time(TimeFormat)
@@ -109,17 +114,18 @@ type TimeFormat {
 fn read_file_info(
   path: String,
   options: List(InfoOption),
-) -> Result(Dynamic, Atom)
+) -> Result(FileInfo, Atom)
 
 @external(erlang, "file", "read_link_info")
 fn read_link_info(
   path: String,
   options: List(InfoOption),
-) -> Result(Dynamic, Atom)
+) -> Result(FileInfo, Atom)
 
 @external(erlang, "file", "list_dir")
 fn list_dir(directory: String) -> Result(List(Charlist), Atom)
 
-/// A field of the `#file_info{}` record, by 1-based tuple position.
-@external(erlang, "erlang", "element")
-fn element(position: Int, record: Dynamic) -> a
+@external(erlang, "albedo_file_info_ffi", "fields")
+fn file_info_fields(
+  record: FileInfo,
+) -> #(Atom, Int, Int, Int, Int, Int, Int, Int)
