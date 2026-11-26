@@ -380,6 +380,34 @@ class LazyStateTest(unittest.TestCase):
         finally:
             kernel.close()
 
+    def test_an_unread_snapshot_is_the_kernels_own_descriptor(self):
+        # The daemon releases only a quiescent kernel, and a descriptor the
+        # kernel does not name as its own counts as work it holds. A restored
+        # kernel with one unread value was never released again.
+        self.save({"cold": bytes(100000), "warm": 1})
+        held = (
+            "import albedo_cells, albedo_quiescence, os\n"
+            f"_snapshot = os.stat({self.path!r})\n"
+            "_held = {\n"
+            "    fd for fd, device, inode, _ in albedo_quiescence.descriptors() or ()\n"
+            "    if (device, inode) == (_snapshot.st_dev, _snapshot.st_ino)\n"
+            "}\n"
+            "print(bool(_held), _held <= albedo_cells.own_resources()[1])"
+        )
+        kernel = Kernel()
+        try:
+            kernel.send({"type": "restore", "id": "restore", "path": self.path})
+            self.assertEqual(
+                kernel.wait_for(lambda f: f.get("id") == "restore")["status"], "ok"
+            )
+            unread = kernel.execute("print(warm)\n" + held)
+            self.assertEqual(unread["output"].split(), ["1", "True", "True"], unread)
+            # Once every value is read, nothing keeps the snapshot open.
+            read = kernel.execute("print(len(cold))\n" + held)
+            self.assertEqual(read["output"].split(), ["100000", "False", "True"], read)
+        finally:
+            kernel.close()
+
 
 if __name__ == "__main__":
     unittest.main()

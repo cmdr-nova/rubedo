@@ -90,6 +90,10 @@ snapshot's inode through their descriptor. That disk allocation remains until
 the last pending slice is loaded or discarded, or the kernel exits. The slices
 are not reindexed against each new snapshot.
 
+That descriptor is the kernel's own, not work it holds. The kernel names it in
+the resources its [release check](../python/albedo_quiescence.py) ignores, so a
+restored kernel with unread values can still be released.
+
 When the saved writer matches the running interpreter, restore can load
 functions serialized by that interpreter. Across CPython minors, the same
 bytecode can decode as different instructions. A function can appear to restore

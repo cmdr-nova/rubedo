@@ -288,6 +288,14 @@ class LazyNamespace(dict[str, object]):
         self._prepared: Any = None
         self._global_codes: Any = None
 
+    def descriptors(self) -> set[int]:
+        """Descriptors of the snapshots unread values are still read from."""
+        return {
+            entry.file.fileno()
+            for entry in list(self.pending.values())
+            if isinstance(entry, _Slice)
+        }
+
     def __missing__(self, name: str) -> object:
         if self.lock is None:
             raise KeyError(name)

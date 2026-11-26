@@ -2867,10 +2867,14 @@ def reread_output(done: dict[str, object], capture: Capture) -> None:
     done["truncated"] = capture.seen > CELL_PREVIEW
 
 
-def link_resources() -> tuple[set[threading.Thread], set[int]]:
+def own_resources() -> tuple[set[threading.Thread], set[int]]:
+    """Threads and descriptors that are the kernel's own, not work it holds."""
+    threads: set[threading.Thread] = set()
+    descriptors: set[int] = set()
     if isinstance(LINK, albedo_link.SocketLink):
-        return LINK.resources()
-    return set(), set()
+        threads, descriptors = LINK.resources()
+    # A snapshot stays open while values in it are unread.
+    return threads, descriptors | NAMESPACE.descriptors()
 
 
 RECHECK: asyncio.TimerHandle | None = None
@@ -3377,7 +3381,7 @@ def main() -> None:
     # Release eligibility is for the local owner; a remote kernel's stdio link
     # has nobody reading it, and the timer would wake it every second.
     if RUN_DIR is not None:
-        QUIESCENCE = albedo_quiescence.Quiescence(LOOP, RESOURCE_OWNERS, link_resources)
+        QUIESCENCE = albedo_quiescence.Quiescence(LOOP, RESOURCE_OWNERS, own_resources)
         LOOP.call_soon(refresh_work)
     while not task.done():
         try:
