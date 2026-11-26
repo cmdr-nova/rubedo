@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
 import asyncio
 import os
+import select
+import signal
 import subprocess
 import sys
 import time
@@ -314,29 +316,44 @@ class SupervisionTest(unittest.TestCase):
         self.assertEqual(run(stop(job.id)), {"ok": True})
         self.assertFalse(present(job.group.pgid))
 
-    def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored(self):
-        import signal
-        import subprocess
-
+    def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored(
+        self,
+    ) -> None:
         helper = os.path.join(ROOT, "python", "albedo_signal.py")
         code = (
             f"import sys; sys.path.insert(0, {os.path.dirname(helper)!r})\n"
             "import ctypes, runpy, signal, albedo_proc\n"
             "signal.signal(signal.SIGALRM, signal.SIG_IGN)\n"
-            # the helper's alarm, fired sooner: it still has to arm it and
-            # restore the default action, or the sleep outlasts the timeout
-            "signal.alarm = lambda seconds: signal.setitimer(signal.ITIMER_REAL, 0.2)\n"
-            "async def stuck(*args, **kwargs):\n    ctypes.PyDLL(None).sleep(30)\n"
+            # Scale the helper's timer and start it at the native hold so
+            # interpreter startup cannot consume the alarm before the stall.
+            "alarm_seconds = 0\n"
+            "def arm(seconds):\n"
+            "    global alarm_seconds\n"
+            "    alarm_seconds = seconds\n"
+            "signal.alarm = arm\n"
+            "pause = ctypes.PyDLL(None).pause\n"
+            "async def stuck(*args, **kwargs):\n"
+            "    print('ready', flush=True)\n"
+            "    signal.setitimer(signal.ITIMER_REAL, alarm_seconds / 15)\n"
+            "    pause()\n"
             "albedo_proc.terminate = stuck\n"
             "sys.argv = ['helper', '{\"targets\": []}']\n"
             f"runpy.run_path({helper!r}, run_name='__main__')\n"
         )
-        started = time.monotonic()
-        result = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, timeout=5
-        )
-        self.assertEqual(result.returncode, -signal.SIGALRM, result.stderr)
-        self.assertLess(time.monotonic() - started, 5)
+        with subprocess.Popen(
+            [sys.executable, "-c", code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            assert process.stdout is not None
+            try:
+                readable, _, _ = select.select([process.stdout], [], [], 10)
+                self.assertTrue(readable, "helper never reached the native stall")
+                stdout, stderr = process.communicate(timeout=10)
+                self.assertEqual(stdout, b"ready\n", stderr)
+                self.assertEqual(process.returncode, -signal.SIGALRM, stderr)
+            finally:
+                process.kill()
 
     def test_start_token_reads_a_kernel_stat_line(self):
         line = b"1234 (some cmd) S 1 1234 1234 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 3 0 987654 1 2"

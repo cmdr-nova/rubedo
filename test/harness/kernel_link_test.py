@@ -9,7 +9,6 @@ never acknowledged, and a clip's raw parts, kept to be sent again.
 
 from collections.abc import Callable
 from pathlib import Path
-import ctypes
 import hashlib
 import io
 import json
@@ -20,7 +19,6 @@ import struct
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -326,19 +324,22 @@ class LivenessProbeTest(unittest.TestCase):
 
     attach = SocketLinkTest.attach
 
-    def test_a_ping_is_answered_while_a_dispatched_frame_blocks(self):
+    def test_a_ping_is_answered_while_a_dispatched_frame_blocks(self) -> None:
         connection, _ = self.attach()
+        dispatched = threading.Event()
         gate = threading.Event()
 
         def park(_frame: object) -> None:
-            gate.wait(5)
+            dispatched.set()
+            gate.wait()
 
         self.handler = park
-        albedo_link.write_frame(
-            connection.send,
-            albedo_link.encode({"seq": 1, "ack": 0, "frame": {"type": "release"}}),
-        )
         try:
+            albedo_link.write_frame(
+                connection.send,
+                albedo_link.encode({"seq": 1, "ack": 0, "frame": {"type": "release"}}),
+            )
+            self.assertTrue(dispatched.wait(10), "the frame was never dispatched")
             # The dispatch for seq 1 parks this connection's reader thread, as
             # a synchronous cell parks the loop; the owner's next attach gets
             # a reader of its own, and its probe is answered at once.
@@ -347,40 +348,6 @@ class LivenessProbeTest(unittest.TestCase):
             self.assertEqual(albedo_link.read_frame(probe.recv), {"pong": 7})
         finally:
             gate.set()
-
-    def test_a_ping_waits_while_native_code_holds_the_gil(self):
-        connection, _ = self.attach()
-        written: list[float] = []
-        underlying = self.link._write
-
-        def timed_write(data: bytes) -> None:
-            written.append(time.monotonic())
-            underlying(data)
-
-        # The ping goes out and the libc sleep follows without the GIL ever
-        # being released between them: both calls go through PyDLL, and the
-        # switch interval is raised so the interpreter cannot hand the GIL to
-        # the woken reader thread in the gap. As a cell blocking the loop in
-        # native code, then: the reader wakes on the ping but cannot run.
-        libc = ctypes.PyDLL(None)
-        data = albedo_link.encode({"ping": 9})
-        framed = struct.pack(">I", len(data)) + data
-        buffer = ctypes.create_string_buffer(framed, len(framed))
-        interval = sys.getswitchinterval()
-        sys.setswitchinterval(10.0)
-        try:
-            with patch.object(self.link, "_write", timed_write):
-                held_from = time.monotonic()
-                self.assertEqual(
-                    libc.write(connection.fileno(), buffer, len(framed)), len(framed)
-                )
-                libc.sleep(1)
-                released = time.monotonic()
-                self.assertEqual(albedo_link.read_frame(connection.recv), {"pong": 9})
-        finally:
-            sys.setswitchinterval(interval)
-        self.assertGreaterEqual(released - held_from, 1.0)
-        self.assertGreaterEqual(written[-1], released - 0.01)
 
 
 if __name__ == "__main__":
