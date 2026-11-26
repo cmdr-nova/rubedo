@@ -168,6 +168,8 @@ class HonchoTests(unittest.TestCase):
             self.assertNotIn("Prefers narrow diffs.", json.dumps(conversation(request)))
             self.select(app, second, None)
             before = len(self.provider.requests)
+            # Peer chat can spend longer generating its answer than connecting.
+            self.honcho.chat_delay = 4
             self.replies.append(python('print(await honcho.ask("What do I prefer?"))'))
             app.prompt(second, "What kind of diffs do I prefer?").close()
             app.idle(second)
@@ -179,6 +181,7 @@ class HonchoTests(unittest.TestCase):
                 if entry["kind"] == "tool_result"
             ]
             self.assertIn("Prefers narrow diffs.", json.dumps(tool_results))
+            self.honcho.chat_delay = 0
             wait_until(
                 lambda: len(self.honcho.messages) >= 4,
                 30,

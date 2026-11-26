@@ -176,7 +176,10 @@ Two packages hold albedo's outbound HTTP client.
 - [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): a streaming
   HTTP/1.1 client over a socket the calling process owns. `open`, `open_method`,
   and `open_once` take `Options`: `route`, `trust`, and `guard`. `options()` is
-  direct, trusts OTP's store, and checks nothing.
+  direct, trusts OTP's store, and checks nothing. For a fresh POST to a server
+  that may take time to generate its response, `open_once_with_timeouts` sets
+  separate connection and response-header timeouts. Use `receive_until` to
+  enforce one deadline across the headers and body.
   - [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam):
     `send` reads a whole response under the same `Options`. A direct route
     without a guard goes through OTP's httpc, IPv6 first, with verified TLS from

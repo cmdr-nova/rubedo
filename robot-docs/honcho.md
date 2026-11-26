@@ -47,11 +47,15 @@ Backfill skips these human messages. It can still send their assistant replies.
 
 ## Enroll a session
 
-Set `enabled.honcho` to `true` as shown above and restart the daemon. Sessions
-inherit the default for both sync and recall. To keep a session private, turn
-Honcho off in its extension selection. To enable Honcho for one session while
-the default is off, turn it on in that session. Reload a running session after
-changing its selection. Choose inheritance to follow the daemon default again.
+Set `enabled.honcho` to `true` as shown above and restart the daemon. New
+sessions inherit this setting and enroll automatically when they start. Sync
+begins at enrollment. Use `/honcho backfill` only if you also want to send the
+earlier transcript.
+
+To keep a session private, turn Honcho off in its extension selection. To enable
+Honcho for one session while the default is off, turn it on in that session.
+Reload a running session after changing its selection. Choose inheritance to
+follow the daemon default again.
 
 When the selected composition enters service, the
 [delivery extension](../extensions/honcho/src/albedo_ext_honcho/delivery.gleam)
@@ -151,7 +155,9 @@ calling session's enrollment. The
 [HTTP client](../extensions/honcho/src/albedo_ext_honcho/client.gleam) sends the
 question and the `remote_session` shown by `honcho.status()` to the human peer's
 chat endpoint. This gives Honcho the current conversation as context for the
-question. You can also ask about earlier conversations with that peer.
+question. You can also ask about earlier conversations with that peer. Albedo
+allows up to 3 seconds to connect and up to 60 seconds total for the chat
+request, including the time Honcho spends generating the answer.
 
 ## Discord senders and audiences
 

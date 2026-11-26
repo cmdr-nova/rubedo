@@ -35,7 +35,13 @@ type Request {
   CreateMessage(claim: fn() -> Result(Nil, String))
 }
 
-const normal_ms = 10_000
+type Budget {
+  Budget(total_ms: Int, header_ms: Int)
+}
+
+const connect_ms = 3000
+
+const normal = Budget(total_ms: 10_000, header_ms: connect_ms)
 
 fn failed(request: Request, reason: String) -> Failure {
   case request {
@@ -50,10 +56,10 @@ fn post(
   body: json.Json,
   decoder: decode.Decoder(a),
   request: Request,
-  ms: Int,
+  budget: Budget,
 ) -> Result(a, Failure) {
   use key <- result.try(config.api_key(dest) |> result.map_error(Refused))
-  let deadline = albedo_clock.monotonic_ms() + ms
+  let deadline = albedo_clock.monotonic_ms() + budget.total_ms
   use route <- result.try(
     network.resolve(network.Extension("honcho")) |> result.map_error(Refused),
   )
@@ -61,7 +67,7 @@ fn post(
     CreateMessage(claim) | Query(claim) -> Some(claim)
   }
   use conn <- result.try(
-    albedo_http.open_once(
+    albedo_http.open_once_with_timeouts(
       albedo_http.Options(
         ..network_context.connection_options(),
         route:,
@@ -74,11 +80,14 @@ fn post(
         #("content-type", "application/json"),
       ],
       json.to_string_tree(body),
-      int.min(ms, 3000),
+      connect_ms: int.min(budget.total_ms, connect_ms),
+      header_ms: budget.header_ms,
     )
     |> result.map_error(fn(error) {
       case error {
         albedo_http.RequestRefused(reason) -> Refused(reason)
+        albedo_http.TimedOut ->
+          failed(request, "Honcho request timed out during connection setup")
         _ -> failed(request, "Honcho request did not complete")
       }
     }),
@@ -86,7 +95,13 @@ fn post(
   use <- albedo_http.with_connection_discard_errors(conn)
   use head <- result.try(
     albedo_http.receive_until(conn, deadline)
-    |> result.replace_error(failed(request, "Missing Honcho response")),
+    |> result.map_error(fn(error) {
+      case error {
+        albedo_http.TimedOut ->
+          failed(request, "Timed out waiting for Honcho response headers")
+        _ -> failed(request, "Missing Honcho response")
+      }
+    }),
   )
   case head {
     albedo_http.Headers(code, _, final) if code >= 200 && code < 300 -> {
@@ -95,10 +110,7 @@ fn post(
           True -> Ok(<<>>)
           False -> read_body(conn, deadline, 1_048_576, [])
         }
-        |> result.replace_error(failed(
-          request,
-          "Incomplete or oversized Honcho response",
-        )),
+        |> result.map_error(failed(request, _)),
       )
       use text <- result.try(
         bit_array.to_string(bytes)
@@ -131,17 +143,19 @@ fn read_body(
   deadline: Int,
   remaining: Int,
   chunks: List(BitArray),
-) -> Result(BitArray, Nil) {
+) -> Result(BitArray, String) {
   case albedo_http.receive_until(conn, deadline) {
     Ok(albedo_http.Data(bytes, final)) -> {
       let left = remaining - bit_array.byte_size(bytes)
       case left, final {
-        n, _ if n < 0 -> Error(Nil)
+        n, _ if n < 0 -> Error("Oversized Honcho response")
         _, True -> Ok(bit_array.concat(list.reverse([bytes, ..chunks])))
         _, False -> read_body(conn, deadline, left, [bytes, ..chunks])
       }
     }
-    _ -> Error(Nil)
+    Error(albedo_http.TimedOut) ->
+      Error("Timed out reading Honcho response body")
+    _ -> Error("Incomplete Honcho response")
   }
 }
 
@@ -174,7 +188,7 @@ fn identity(
     body,
     decode.at(["id"], decode.string),
     Query(check),
-    normal_ms,
+    normal,
   ))
   case got == id {
     True -> Ok(Nil)
@@ -254,7 +268,7 @@ pub fn representation(
     body,
     decode.at(["representation"], decode.string),
     Query(check),
-    1500,
+    Budget(total_ms: 1500, header_ms: 1500),
   )
   |> result.map(scalars.take(_, 4000))
 }
@@ -284,7 +298,7 @@ pub fn chat(
         body,
         decode.at(["content"], decode.string),
         Query(check),
-        60_000,
+        Budget(total_ms: 60_000, header_ms: 60_000),
       )
       |> result.map(scalars.take(_, 16_000))
     }
@@ -320,7 +334,7 @@ pub fn find(
     body,
     decode.at(["items"], decode.list(receipt())),
     Query(check),
-    normal_ms,
+    normal,
   ))
   case matches {
     [] -> Ok(None)
@@ -352,7 +366,7 @@ pub fn copy_part(
     ]),
     decode.at(["items"], decode.list(item)),
     Query(check),
-    normal_ms,
+    normal,
   ))
   case matches {
     [#(#(found, source), peer, content, stamp)]
@@ -405,7 +419,7 @@ pub fn create(
     ]),
     decode.list(receipt()),
     CreateMessage(claim),
-    normal_ms,
+    normal,
   ))
   case receipts {
     [#(id, key)] if id != "" && key == source_key -> Ok(id)

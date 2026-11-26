@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -17,6 +18,7 @@ class Honcho:
         self._joined = {}
         self._peers = set()
         self.chats = []
+        self.chat_delay = 0
         self._representation = ""
         self.lose_next_receipt = False
         self.fail_next_write = threading.Event()
@@ -32,6 +34,8 @@ class Honcho:
                 else:
                     with owner._lock:
                         status, answer = owner._route(path, body)
+                if path.endswith("/chat") and owner.chat_delay:
+                    time.sleep(owner.chat_delay)
                 payload = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")

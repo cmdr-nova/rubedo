@@ -246,14 +246,35 @@ pub fn open_once(
   body: StringTree,
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
-  use <- valid_request(headers, timeout_ms)
+  open_once_with_timeouts(
+    options,
+    url,
+    headers,
+    body,
+    connect_ms: timeout_ms,
+    header_ms: timeout_ms,
+  )
+}
+
+/// Open a fresh POST with separate budgets for connecting and waiting for
+/// response headers. An absolute response deadline can still bound the full
+/// exchange via `receive_until`.
+pub fn open_once_with_timeouts(
+  options: Options,
+  url: String,
+  headers: List(#(String, String)),
+  body: StringTree,
+  connect_ms connect_ms: Int,
+  header_ms header_ms: Int,
+) -> Result(Connection, Error) {
+  use <- valid_request(headers, int.min(connect_ms, header_ms))
   case parse_url(url, "POST", options) {
     Ok(request) -> {
       let #(headers, body) = encode_body(headers, body)
-      case fresh(request, headers, body, timeout_ms) {
+      case fresh(request, headers, body, connect_ms) {
         Ok(state) -> {
           let ref = reference.new()
-          store(ref, state)
+          store(ref, State(..state, timeout: header_ms))
           Ok(AlbedoHttp(process.self(), ref))
         }
         Error(error) -> Error(error)
@@ -668,9 +689,9 @@ fn key(request: Request) -> pool.Key {
   #(request.transport, request.host, request.port, request.route, request.trust)
 }
 
-/// Wait for the next response headers or body chunk. The open timeout bounds
-/// the wait for headers; a body chunk is awaited for as long as the
-/// connection is alive, which TCP keepalive checks on the same timeout.
+/// Wait for the next response headers or body chunk. The header timeout
+/// defaults to the open timeout. Once headers arrive, a body chunk can wait
+/// as long as the connection is alive.
 pub fn receive(connection: Connection) -> Result(Message, Error) {
   case connection.owner == process.self() {
     False ->
