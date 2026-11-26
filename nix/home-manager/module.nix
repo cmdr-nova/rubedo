@@ -140,14 +140,18 @@
   albedoHome = "${config.home.homeDirectory}/.albedo";
   # The daemon runs user commands, so its PATH keeps the standard system
   # directories after the Nix ones: Nix tools win, and `sw_vers`, `curl`, `ps`
-  # and friends stay reachable by bare name as they are in a login shell.
+  # and friends stay reachable by bare name, as in a login shell. These are
+  # literal directories rather than store paths, so they bypass makeBinPath,
+  # which appends a `bin` component to everything it is given.
   systemServicePath = ["/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin"];
-  defaultServicePath = lib.makeBinPath (
-    [config.home.profileDirectory]
-    ++ lib.optional (config.nix.package != null) config.nix.package
-    ++ ["/run/current-system/sw"]
-    ++ systemServicePath
-  );
+  defaultServicePath =
+    lib.makeBinPath (
+      [config.home.profileDirectory]
+      ++ lib.optional (config.nix.package != null) config.nix.package
+      ++ ["/run/current-system/sw"]
+    )
+    + ":"
+    + (lib.concatStringsSep ":" systemServicePath);
   servicePath =
     if pkgs.stdenv.hostPlatform.isLinux
     then config.systemd.user.sessionVariables.PATH or defaultServicePath

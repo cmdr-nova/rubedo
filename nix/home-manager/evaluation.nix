@@ -166,8 +166,10 @@
       [config.home.profileDirectory]
       ++ lib.optional (config.nix.package != null) config.nix.package
       ++ ["/run/current-system/sw"]
-      ++ ["/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin"]
-    );
+    )
+    + ":"
+    + systemPath;
+  systemPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
   # Each scenario is evaluated once: its checks and the strings check.nix
   # renders all read that one evaluation, and only those forced strings are
   # kept. An evaluation left reachable from a binding stays in memory until the
@@ -305,7 +307,7 @@
         services.albedo.enable = true;
         nix.package = pkgs.nix;
       }).config;
-    expectedNixPath = lib.makeBinPath ([withNix.home.profileDirectory pkgs.nix "/run/current-system/sw"] ++ ["/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin"]);
+    expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix "/run/current-system/sw"] + ":" + systemPath;
   in
     if isLinux
     then lib.elem "\"PATH=${expectedNixPath}\"" withNix.systemd.user.services.${serviceName}.Service.Environment
