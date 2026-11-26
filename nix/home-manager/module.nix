@@ -138,8 +138,15 @@
     })
   staticSettings);
   albedoHome = "${config.home.homeDirectory}/.albedo";
+  # The daemon runs user commands, so its PATH keeps the standard system
+  # directories after the Nix ones: Nix tools win, and `sw_vers`, `curl`, `ps`
+  # and friends stay reachable by bare name as they are in a login shell.
+  systemServicePath = ["/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin"];
   defaultServicePath = lib.makeBinPath (
-    [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package ++ ["/run/current-system/sw"]
+    [config.home.profileDirectory]
+    ++ lib.optional (config.nix.package != null) config.nix.package
+    ++ ["/run/current-system/sw"]
+    ++ systemServicePath
   );
   servicePath =
     if pkgs.stdenv.hostPlatform.isLinux
