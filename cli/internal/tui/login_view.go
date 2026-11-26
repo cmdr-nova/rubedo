@@ -182,7 +182,7 @@ func (m LoginModel) body(width int) []string {
 		return []string{chrome.DefaultStyles.Faint.Render(state)}
 	case StepOAuth:
 		if m.signInOver() {
-			return []string{chrome.DefaultStyles.Muted.Render("The sign-in did not finish; the reason is in the footer.")}
+			return []string{chrome.DefaultStyles.Muted.Render("The sign-in did not finish.")}
 		}
 		lines := []string{chrome.DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…"))}
 		if m.LoginInstructions != "" {
@@ -232,9 +232,9 @@ func (m LoginModel) question() (string, []string) {
 		return "API base URL", nil
 	case StepAPIKey:
 		if m.Draft.Extension == "anthropic-api" {
-			return "bearer token", []string{"the daemon keeps the token in creds.json, not in config.json"}
+			return "bearer token", nil
 		}
-		return "API key", []string{"the daemon keeps a key in creds.json, not in config.json"}
+		return "API key", nil
 	case StepProject:
 		return "Google Cloud project ID", nil
 	case StepLocation:

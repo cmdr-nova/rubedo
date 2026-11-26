@@ -88,7 +88,7 @@ func (m *LoginModel) buildAdvancedPicker() {
 			note = "enter chooses a profile to use this key"
 		}
 		if account.Kind == "service" {
-			note = "service account for tools; its tokens stay in creds.json"
+			note = "service account for tools"
 		}
 		items = append(items, loginItem{
 			ID:      "account:" + strconv.Itoa(index),
@@ -112,7 +112,7 @@ func (m *LoginModel) buildAdvancedPicker() {
 			services = append(services, loginItem{
 				ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionSignIn,
 				facts: signInFacts(login, accounts),
-				note:  "service sign-in for tools; its tokens stay in creds.json",
+				note:  "service sign-in for tools",
 			})
 			continue
 		}
@@ -168,7 +168,7 @@ func (m LoginModel) profileFacts(settings config.Settings, extension string) []l
 	case settings.AccountID != nil:
 		facts = append(facts, loginFact{"account", m.accountLabel(*settings.AccountID)})
 	case hasKey(settings):
-		facts = append(facts, loginFact{"key", "held by the daemon"})
+		facts = append(facts, loginFact{"key", "saved"})
 	case signIn:
 		accounts := m.accountsFor(extension)
 		label := "none saved"
@@ -238,7 +238,7 @@ func (m LoginModel) accountFacts(account daemon.Account) []loginFact {
 		{"used by", joinOr(account.SelectedByProfiles, ", ", "no profile yet")},
 	}
 	if account.Source == "env" {
-		facts = append([]loginFact{{"source", "read-only; re-read for each request"}}, facts...)
+		facts = append([]loginFact{{"source", "daemon environment · read-only"}}, facts...)
 	}
 	if len(account.RotatedByProfiles) > 0 {
 		facts = append(facts, loginFact{"rotates in", strings.Join(account.RotatedByProfiles, ", ")})
@@ -436,7 +436,7 @@ func (m *LoginModel) backToChoose() tea.Cmd {
 func flowDetail(flow string) string {
 	switch flow {
 	case "browser":
-		return "opens the provider's page; the daemon finishes it"
+		return "opens the provider's page; nothing to paste back"
 	case "manual":
 		return "paste the callback URL or code yourself"
 	}

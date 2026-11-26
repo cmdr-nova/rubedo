@@ -552,7 +552,7 @@ func (m LoginModel) accountPane(a daemon.Account, width int) []string {
 	back, all := g.allLimited()
 	switch {
 	case a.Source == "env":
-		lines = append(lines, paneNote("Read from the daemon's environment on every request; change or remove it there.", width)...)
+		lines = append(lines, paneNote("From the daemon's environment; change or remove it there.", width)...)
 	case a.NeedsSignIn:
 		lines = append(lines, paneNote(service+" ended this sign-in. enter signs in again and keeps its place; rotation skips it until then.", width)...)
 	case grouped && all:
@@ -867,7 +867,7 @@ func (m *LoginModel) signInInline(provider, accountID string) tea.Cmd {
 	login, ok := m.signInFor(provider)
 	if !ok {
 		label, _ := m.serviceName(provider)
-		m.Error = "the daemon does not offer a " + label + " sign-in right now"
+		m.Error = label + " sign-in isn't available right now"
 		return nil
 	}
 	m.inline, m.reSignIn = true, accountID

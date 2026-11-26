@@ -208,7 +208,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 		m.LoginID = msg.ID
 		m.LoginETag = msg.ETag
 		if msg.Err != nil {
-			m.Error = chrome.OperationError(msg.Err, "", "Sign-in may have started; check your accounts before starting another. Its outcome cannot be confirmed from this response.")
+			m.Error = chrome.OperationError(msg.Err, "", "Sign-in may have started; check your accounts before starting another.")
 			if m.inline {
 				m.buildChoosePicker()
 			}
@@ -669,7 +669,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 			}
 			val := strings.TrimSpace(m.TextInput.Value())
 			if val != "" && m.LoginID != "" {
-				m.Status = "exchanging authorization code…"
+				m.Status = "signing in…"
 				m.Error = ""
 				m.Generation = nextPageGeneration()
 				m.TextInput.SetValue("")
