@@ -9,6 +9,10 @@ owns the helper process and checks selection and the direct network route.
 
 ## Pairing and readiness
 
+The extension declares a read-only pairing field and an editable automatic reply
+style for both settings clients. The manager reads the style when it sends a
+queued automatic answer. Explicit replies retain their own thread flag.
+
 The [setup helper](../tools/photon/spectrum.mjs) writes `photon.json` in the
 Albedo home. The
 [pairing reader](../extensions/photon/src/albedo_ext_photon/config.gleam) reads
@@ -111,11 +115,11 @@ At successful turn completion the session records its visible final answer in
 the same transaction that finishes the turn. The extension matches the
 daemon-issued inbox letter ID to its received message and queues the answer. The
 manager drains this queue when the paired transport is ready. Text from ordinary
-UI turns does not have this origin. The helper sends a regular chat message with
-a stable client message ID. Both automatic and explicit replies render inline
-Markdown bold, italic, and strikethrough as native iMessage formatting. The
-[formatter](../tools/photon/markdown.mjs) preserves code and leaves other
-Markdown constructs as text.
+UI turns does not have this origin. By default the helper sends a regular chat
+message with a stable client message ID. Both automatic and explicit replies
+render inline Markdown bold, italic, and strikethrough as native iMessage
+formatting. The [formatter](../tools/photon/markdown.mjs) preserves code and
+leaves other Markdown constructs as text.
 
 An agent can also call `await photon.reply(message_ref, text)` with the GUID
 included in the model input. The transcript shows the sender’s caption. The
@@ -132,10 +136,8 @@ reservation in place to prevent a second text.
 `replyTo` set to the incoming message, so Messages shows it under that text. The
 flag changes only how the reply appears. The reservation and the stored receipt
 ignore it, so repeating a reply with a different flag returns the first receipt.
-The automatic answer never threads. It answers the text that started its turn,
-which in a direct chat is normally the newest message, so a thread would only
-add a quote of the question above every answer. Thread an explicit reply when it
-answers an earlier text.
+Set `photon.replyStyle` to `thread` to thread automatic answers under the
+incoming text. The default is `message`.
 
 An agent can use `await photon.react(message_ref, emoji)` to add a Tapback that
 fits the conversation. The

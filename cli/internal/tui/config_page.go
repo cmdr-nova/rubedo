@@ -266,12 +266,12 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 				return m, func() tea.Msg { return m.serviceScreen }
 			}
 		}
-		if ok && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
+		if ok && kind != daemon.SettingInfo && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
 			m.Error, m.Notice = "", ""
 			m.Form = newConfigForm(place)
 		}
 	case key == "ctrl+x":
-		if ok && place.field() && place.setting.Saved.Set() {
+		if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
 			return m.save(place.section.Name, place.setting.Key, nil)
 		}
 	case key == "ctrl+d":
@@ -551,6 +551,9 @@ func configTag(setting daemon.ExtensionSetting) string {
 // holds now.
 func (m ConfigPageModel) settingDetails(section daemon.ExtensionSettingsSection, setting daemon.ExtensionSetting, width int) []string {
 	lines := paneTitle(setting.Label, setting.Description, width)
+	if setting.Kind == daemon.SettingInfo {
+		return append(lines, factRows("value", setting.Saved.String(), width)...)
+	}
 	if section.Problem != "" {
 		lines = append(lines, factRows("problem", section.Problem, width)...)
 	}
@@ -606,10 +609,10 @@ func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
 	case kind == daemon.SettingChoices && place.entry != "":
 		hints = append(hints, chrome.Hint{Key: "←→", Does: "pick"})
-	case !place.inline():
+	case kind != daemon.SettingInfo && !place.inline():
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"})
 	}
-	if ok && place.field() && place.setting.Saved.Set() {
+	if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
 		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "reset"})
 	}
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
@@ -666,6 +669,9 @@ func (m ConfigPageModel) summary() string {
 	if !ok {
 		return ""
 	}
+	if place.setting.Kind == daemon.SettingInfo {
+		return place.setting.Saved.String()
+	}
 	return place.section.Name + " · " + configRule(place.setting)
 }
 
@@ -703,6 +709,9 @@ func (m ConfigPageModel) Page() terminalui.Page {
 		frame.List = func(w, h int) []string { return lv.list(min(w, 76), h) }
 		if place, ok := m.current(); ok {
 			frame.Summary = place.setting.Description
+			if place.setting.Kind == daemon.SettingInfo {
+				frame.Summary = place.setting.Saved.String()
+			}
 		}
 	} else {
 		frame.Summary = m.summary()

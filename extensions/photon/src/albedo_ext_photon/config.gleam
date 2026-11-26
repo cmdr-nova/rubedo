@@ -13,11 +13,68 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+fn section() -> settings.Section(String) {
+  let style =
+    settings.text(
+      "replyStyle",
+      "automatic replies",
+      "Use message for a regular iMessage or thread to reply under the incoming text.",
+      "message",
+    )
+  settings.section(
+    "photon",
+    "Photon",
+    settings.Tools,
+    [
+      settings.Field(
+        "pairing",
+        "pairing",
+        "Use albedo photon setup --phone NUMBER on the daemon host to pair a line. Check the connection with albedo photon status.",
+        settings.Info(fn() {
+          case pairing() {
+            None -> "unpaired"
+            Some(#(pair, line)) -> {
+              let numbers = case line {
+                Some(number) -> pair.recipient <> " → " <> number
+                None -> pair.recipient
+              }
+              numbers <> " · session " <> pair.session
+            }
+          }
+        }),
+      ),
+      settings.field(style),
+    ],
+    {
+      use value <- settings.value(style)
+      decode.success(value)
+    },
+    fn(value) {
+      case value {
+        "message" | "thread" -> Ok(value)
+        _ -> Error("automatic replies must be message or thread")
+      }
+    },
+  )
+}
+
+pub fn declaration() -> settings.Declaration {
+  settings.declaration(section())
+}
+
+pub fn threaded_answers() -> Bool {
+  settings.load_section(section()) == Ok("thread")
+}
+
 pub fn project_file() -> String {
   albedo_file.join(settings.home(), "photon.json")
 }
 
 pub fn pair() -> Option(Pair) {
+  option.map(pairing(), fn(pairing) { pairing.0 })
+}
+
+fn pairing() -> Option(#(Pair, Option(String))) {
   case albedo_file.read_optional(project_file()) {
     Ok(None) ->
       validated(Pair(
@@ -25,6 +82,7 @@ pub fn pair() -> Option(Pair) {
         albedo_env.get("ALBEDO_PHOTON_ADDRESS"),
         albedo_env.get("ALBEDO_PHOTON_RECIPIENT"),
       ))
+      |> option.map(fn(pair) { #(pair, None) })
     Ok(Some(bytes)) -> {
       let decoded = {
         use raw <- result.try(bit_array.to_string(bytes))
@@ -53,7 +111,8 @@ pub fn pair() -> Option(Pair) {
             && e164(recipient)
             && valid_assigned(assigned)
           {
-            True -> Some(Pair(session, "spectrum:" <> project, recipient))
+            True ->
+              Some(#(Pair(session, "spectrum:" <> project, recipient), assigned))
             False -> None
           }
         _ -> None

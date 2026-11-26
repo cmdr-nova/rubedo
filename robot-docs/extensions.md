@@ -91,7 +91,9 @@ register its editable fields with `SettingsPlugin`. The clients match sections
 from `/settings/extension_settings` to globally enabled extensions outside
 quarantine. The section label names the entry under **settings → extensions**.
 The [extension author guide](../docs/extensions.md#read-settings) shows a
-complete field declaration.
+complete field declaration. Use `settings.Info` for a public, read-only value
+computed when clients read settings. Both clients display it and the daemon
+refuses edits, including resets.
 
 For a service sign-in, register a `LoginPlugin` with kind `oauth.Service`. The
 clients match providers and saved service accounts from `/auth` by provider ID.

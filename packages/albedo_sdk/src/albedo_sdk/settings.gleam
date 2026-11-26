@@ -39,6 +39,8 @@ pub type Field {
 /// What a setting accepts. A `None` default means leaving it unset has a
 /// meaning of its own, which the description gives.
 pub type Kind {
+  /// A public value read from the owner when the pane opens.
+  Info(read: fn() -> String)
   /// A whole number from `minimum` to `maximum`.
   Whole(default: Option(Int), minimum: Int, maximum: Int)
   /// Text that is not blank, at most `text_limit` bytes.
@@ -463,6 +465,7 @@ pub fn check_field(
 
 fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
   case kind {
+    Info(_) -> False
     Whole(_, minimum, maximum) -> within(saved, minimum, maximum)
     Text(_) ->
       case decode.run(saved, decode.string) {
@@ -542,6 +545,7 @@ pub fn limit_value(limit: Limit) -> Int {
 /// What `kind` accepts, as the end of a sentence.
 pub fn rule(kind: Kind) -> String {
   case kind {
+    Info(_) -> "read-only"
     Whole(_, minimum, maximum) ->
       "a whole number from "
       <> int.to_string(minimum)

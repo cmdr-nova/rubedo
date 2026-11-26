@@ -34,6 +34,7 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.StartupPlugin(start),
+      extension.SettingsPlugin(config.declaration()),
       extension.ExternalAnswerPlugin(record_answer),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger.forget),

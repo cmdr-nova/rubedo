@@ -2,8 +2,8 @@
 
 Pair your phone with Albedo once, then text its assigned iMessage number. Each
 incoming text goes to the same session. The assistant's final answer comes back
-as a regular message in that conversation, not as a threaded reply. The
-assistant can thread a reply under the text it answers when that makes the
+by default as a regular message in that conversation, not as a threaded reply.
+The assistant can thread a reply under the text it answers when that makes the
 conversation clearer, such as when it answers an earlier text. You can close the
 terminal while the daemon runs. When the session picks up your text for a turn,
 Albedo asks Photon to mark the conversation as read. You can see Read while the
@@ -14,6 +14,14 @@ Send a photo on its own or with a caption. Albedo passes the still image to the
 paired model when it supports image input. On Linux and macOS, Albedo converts
 iPhone HEIC photos to JPEG with the camera orientation applied to the pixels. If
 conversion fails on Linux, resend the photo as JPEG or PNG.
+
+## Check the pairing in Settings
+
+Open **settings → extensions → Photon** in the terminal or web client. The
+pairing shows the phone you send from and the session that receives its texts.
+Set **automatic replies** to `thread` to reply under each incoming text or
+`message` to send regular messages. Use the setup command on the daemon host to
+change the pairing.
 
 ## Use an existing Photon line
 

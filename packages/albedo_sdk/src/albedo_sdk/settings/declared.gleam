@@ -5,7 +5,7 @@
 //// resulting section.
 
 import albedo_sdk/settings.{
-  type Declaration, type Field, Capped, Choices, Pairs, Text, Whole,
+  type Declaration, type Field, Capped, Choices, Info, Pairs, Text, Whole,
 }
 import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
@@ -84,6 +84,7 @@ pub fn project(declared: List(Declared), document: Dynamic) -> Dynamic {
 fn field_value(field: Field, values: Dict(String, Dynamic)) -> Dynamic {
   let saved = dict.get(values, field.key)
   let #(kind, default, minimum, maximum, value) = case field.kind {
+    Info(read) -> #("info", null(), null(), null(), dynamic.string(read()))
     Whole(default, minimum, maximum) -> #(
       "integer",
       optional(default, dynamic.int),
@@ -210,12 +211,16 @@ pub fn patch(
             |> result.unwrap(dict.new()),
           fn(section, entry_change) {
             let #(key, value) = entry_change
-            use _ <- result.try(
+            use field <- result.try(
               list.find(entry.declaration.fields, fn(field) { field.key == key })
               |> result.replace_error(invalid(
                 name <> " declares no setting " <> key,
               )),
             )
+            use _ <- result.try(case field.kind {
+              Info(_) -> Error(invalid(name <> "." <> key <> " is read-only"))
+              _ -> Ok(Nil)
+            })
             Ok(case decode.run(value, decode.optional(decode.dynamic)) {
               Ok(None) -> dict.delete(section, key)
               _ -> dict.insert(section, key, value)

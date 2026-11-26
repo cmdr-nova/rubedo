@@ -322,7 +322,13 @@
               {#each section.fields as field (field.key)}
                 {@const key = id(section, field)}
                 {@const text = drafts[key] ?? saved(field)}
-                {#if field.kind === 'map'}
+                {#if field.kind === 'info'}
+                  <div>
+                    <span class="label">{field.label}</span>
+                    <p>{field.value}</p>
+                    <p class="hint">{field.description}</p>
+                  </div>
+                {:else if field.kind === 'map'}
                   {@const rows = pairDrafts[key] ?? savedPairs(field)}
                   {@const problem = pairProblem(rows)}
                   <div class="pairs" role="group" aria-label={field.label}>
