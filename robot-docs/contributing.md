@@ -148,6 +148,11 @@ callbacks rather than the whole actor state.
 [`session_namespace.watch_kernel`](../apps/albedo/src/albedo/session/session_namespace.gleam)
 demonstrates that pattern.
 
+Do not rebuild a value from a turn's whole history on every request:
+[`result_view.request_entries`](../apps/albedo/src/albedo/kernel/result_view.gleam)
+hands back the tool output views it rendered, and the model loop passes them to
+the next request.
+
 Use
 [`albedo_process/actor_call.try_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam)
 for finite monitored waits. A timeout does not cancel accepted work. Keep inner

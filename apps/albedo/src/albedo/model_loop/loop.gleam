@@ -163,6 +163,9 @@ pub type Loop {
     restart: Option(turn.Latch),
     /// Original human text admitted for this turn.
     human_prompt: Option(String),
+    /// Tool outputs this turn already rendered for a request; each step's
+    /// request reuses them and renders only what the step added.
+    rendered: python_view.Rendered,
   )
 }
 
@@ -449,8 +452,12 @@ fn converse(
   }
   let state = warn_small(state, prepared.observation)
   let history_entries = match_entries(original_entries, history)
+  // Before the request, whose history is a part of these entries: it then
+  // finds every view it needs already rendered.
+  let #(prefix_original, rendered) =
+    request_entries(original_entries, state.upstream.images, state.rendered)
+  let state = Loop(..state, rendered:)
   let request = request(state, request_prompt(state), history_entries)
-  let prefix_original = request_entries(original_entries, state.upstream.images)
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -2125,6 +2132,7 @@ fn request(
     state.prepared,
     state.upstream.images,
     prompt,
+    state.rendered,
     history,
   )
 }
@@ -2148,21 +2156,15 @@ fn readable(
 const text_only =
   "This model reads text only, so no image reaches it: show_image, view_diff and view_code raise, and screenshots come back without the picture. Review changes with `git diff` and read code with files.read instead."
 
+/// `entries` as a model held to `images` reads them, and the tool output
+/// views to reuse for the turn's next request.
 fn request_entries(
   entries: List(transcript.Entry),
   images: types.ImageLimits,
-) -> List(types.Input) {
-  let cells =
-    python_view.cell_calls(list.map(entries, fn(entry) { entry.input }))
-  let stamped =
-    list.map(entries, fn(entry) {
-      python_view.request_entry(
-        entry.input,
-        transcript.model_timestamp(entry),
-        cells,
-      )
-    })
-  list.map(stamped, types.readable_input(images, _))
+  rendered: python_view.Rendered,
+) -> #(List(types.Input), python_view.Rendered) {
+  let #(stamped, rendered) = python_view.request_entries(entries, rendered)
+  #(list.map(stamped, types.readable_input(images, _)), rendered)
 }
 
 fn request_for(
@@ -2171,9 +2173,11 @@ fn request_for(
   kernel: runtime.Prepared,
   images: types.ImageLimits,
   prompt: Prompt,
+  rendered: python_view.Rendered,
   history: List(transcript.Entry),
 ) -> types.Request {
-  let history = list.append(prompt.opening, request_entries(history, images))
+  let #(history, _) = request_entries(history, images, rendered)
+  let history = list.append(prompt.opening, history)
   let #(instructions, history) = readable(images, prompt.instructions, history)
   types.Request(
     model,
@@ -2314,6 +2318,8 @@ pub fn rebuild_observed(
   })
   let history = prepared.inputs
   let prompt = prompt_for(settled(pin, original, history), kernel)
+  let #(prefix_original, rendered) =
+    request_entries(original_entries, upstream.images, python_view.fresh())
   let request =
     request_for(
       model,
@@ -2321,15 +2327,12 @@ pub fn rebuild_observed(
       kernel,
       upstream.images,
       prompt,
+      rendered,
       match_entries(original_entries, history),
     )
   #(
     request,
-    request_prefix(
-      request,
-      request_entries(original_entries, upstream.images),
-      prepared.observation,
-    ),
+    request_prefix(request, prefix_original, prepared.observation),
     prepared.observation,
   )
 }
@@ -2473,6 +2476,7 @@ fn replayed(
     state.prepared,
     state.upstream.images,
     request_prompt(state),
+    state.rendered,
     list.append(
       current,
       stamped_entries([types.User(note.wrap("compaction", instructions))], None),
@@ -2558,6 +2562,7 @@ fn separate(
       state.prepared,
       state.upstream.images,
       Prompt(instructions, 0, []),
+      state.rendered,
       history,
     )
   types.Request(

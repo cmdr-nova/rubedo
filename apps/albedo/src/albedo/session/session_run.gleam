@@ -1,6 +1,7 @@
 //// The worker executes model/tool work; the session actor owns its protocol.
 
 import albedo/history/conversation
+import albedo/kernel/result_view
 import albedo/model_loop/loop
 import albedo/model_loop/repetition
 import albedo/observation/context_snapshot
@@ -637,6 +638,7 @@ pub fn start(
       False,
       restart,
       session_submission.human_prompt(state.active_submissions),
+      result_view.fresh(),
     )
   let pid =
     process.spawn_unlinked(fn() {

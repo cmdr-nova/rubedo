@@ -2,6 +2,7 @@
 //// keeps a turn open: E2E cannot check `allow_empty_reply` resetting alongside
 //// `quieted` in isolation without provider retry plumbing.
 
+import albedo/kernel/result_view
 import albedo/model_loop/loop
 import albedo/model_loop/repetition
 import albedo/observation/events as view
@@ -185,6 +186,7 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       False,
       None,
       Some("start"),
+      result_view.fresh(),
     )
   let initial = [
     transcript.Entry(types.User("start"), Some(1), None, None, None, None, True),
