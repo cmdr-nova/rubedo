@@ -1,4 +1,4 @@
-"""Count TCP payload bytes without changing requests; replay real bonsai SSE bodies."""
+"""Count TCP payload bytes without changing requests; replay recorded or generated SSE."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def request_digests(request):
 
 
 class Recordings:
-    """A scenario's ordered real responses; missing or surplus replies fail the run.
+    """A scenario's ordered SSE responses; missing or surplus replies fail the run.
     With an upstream it records them from there instead of replaying."""
 
     def __init__(self, path: Path, upstream=None):
@@ -141,6 +141,7 @@ class Recordings:
         self.scanner = SecretScanner()
         saved = {} if self.record else json.loads(path.read_text())
         self.responses = saved.get("responses", [])
+        self.synthetic = saved.get("synthetic", False)
         self.recorded_at = saved.get(
             "recorded_at", datetime.now(timezone.utc).isoformat()
         )
@@ -178,11 +179,15 @@ class Recordings:
                         owner.index += 1
                         if not owner.record:
                             response = owner.responses[index]
-                            changes = [
-                                key
-                                for key, value in digests.items()
-                                if response["request_digests"].get(key) != value
-                            ]
+                            changes = (
+                                []
+                                if owner.synthetic
+                                else [
+                                    key
+                                    for key, value in digests.items()
+                                    if response["request_digests"].get(key) != value
+                                ]
+                            )
                             if changes:
                                 owner.stale_turns.append(
                                     {"turn": index + 1, "changed": changes}
@@ -226,7 +231,12 @@ class Recordings:
                     owner.scanner.check(response, label="provider response")
                     body = base64.b64decode(response["body"])
                     owner.requests.append(
-                        {"ordinal": index, "turn": owner.turn, **usage(body)}
+                        {
+                            "ordinal": index,
+                            "turn": owner.turn,
+                            "request_bytes": len(raw),
+                            **usage(body),
+                        }
                     )
                     self.send_response_only(response["status"])
                     for key, value in response["headers"]:

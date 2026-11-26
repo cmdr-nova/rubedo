@@ -1,4 +1,4 @@
-"""Measure common tasks using real bonsai recordings and private snapshot daemons."""
+"""Measure fixed workloads using provider recordings and private snapshot daemons."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from compare import compare, load, print_summary
+from measurement import uss_by_kind
 from scenarios import (
     KERNEL_WARMUP_CELLS,
     KernelReleased,
@@ -190,6 +191,38 @@ def checkpoint_at(run, label, count):
     )
 
 
+def context_metrics(run):
+    """Loop cost per decimal MB of final JSON request body: memory, the BEAM's
+    work per cell (reductions, which host load does not move), and milliseconds
+    per cell."""
+    ready = checkpoint_at(run, "ready", 0)
+    final = next(p for p in run["checkpoints"] if p["label"] == "context")
+    turn = next(t for t in run["turns"] if t["turn"] == 2)
+    request_bytes = run["requests"][-1]["request_bytes"]
+    mb = request_bytes / 1_000_000
+    result = {
+        "steps": final["count"],
+        "final_request_bytes": request_bytes,
+        "peak_beam_blocks_per_mb": turn["peak_beam_blocks"] / mb,
+        "retained_beam_per_mb": (beam_kept(final) - beam_kept(ready)) / mb,
+        "reductions_per_step_per_mb": (final["reductions"] - ready["reductions"])
+        / final["count"]
+        / mb,
+        "wall_ms_per_step": turn["wall_ms"] / final["count"],
+    }
+    before = uss_by_kind(ready["processes"])
+    after = uss_by_kind(final["processes"])
+    if "daemon" in before and "daemon" in after:
+        result["peak_daemon_uss_per_mb"] = turn["peak_daemon_uss"] / mb
+        result["retained_daemon_uss_per_mb"] = (after["daemon"] - before["daemon"]) / mb
+    return result
+
+
+def context_report(runs):
+    rows = [context_metrics(run) for run in runs]
+    return {key: summary([row[key] for row in rows]) for key in rows[0]}
+
+
 def kernel_uss(run, label, count, field="uss"):
     point = checkpoint_at(run, label, count)
     session = next(iter(point["kernels"]))
@@ -315,6 +348,14 @@ def derived(runs):
                     for i in range(len(runs["long"]))
                 ],
             )
+    if "context" in runs:
+        rows = [context_metrics(run) for run in runs["context"]]
+        for field in (
+            "peak_beam_blocks_per_mb",
+            "retained_beam_per_mb",
+            "reductions_per_step_per_mb",
+        ):
+            add("context_" + field, [row[field] for row in rows])
     if "coding" in runs:
         add(
             "kernel_start_daemon_uss",
@@ -571,6 +612,8 @@ def main():
                     result["scenarios"][name]["warmup_retained"] = warmup_retained(
                         raw[name]
                     )
+                if name == "context" and not record and raw[name][0]["checkpoints"]:
+                    result["scenarios"][name]["context"] = context_report(raw[name])
                 if name == "pool" and not record and raw[name][0]["checkpoints"]:
                     result["scenarios"][name]["pool"] = pool_report(raw[name])
                 if raw[name][0]["checkpoints"]:

@@ -98,7 +98,11 @@ def source_snapshot(destination):
     ]
     for name in sorted(set(paths)):
         source = ROOT / name
-        if not name or not source.is_file() or name.startswith("perf/recordings/"):
+        if (
+            not name
+            or not source.is_file()
+            or (name.startswith("perf/recordings/") and source.suffix != ".py")
+        ):
             continue
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -160,11 +160,16 @@ snapshot() ->
     ],
     Owned = maps:from_list([{Id, owned(P)} || {Id, P} <- Sessions]),
     Beam = maps:from_list(erlang:memory()),
+    %% Work done since the VM started. Unlike wall time it does not move with
+    %% how busy the host is, so a difference between two checkpoints counts
+    %% what the workload between them cost.
+    {Reductions, _} = erlang:statistics(exact_reductions),
     json:encode(#{
         beam => Beam#{heap_slack => heap_slack(), owned_binary => owned_binary()},
         sessions => Owned,
         kernels => held(),
-        top => top(12)
+        top => top(12),
+        reductions => Reductions
     }).
 
 %% Bytes of the off-heap binaries some process references, each counted once.

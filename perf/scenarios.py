@@ -18,12 +18,14 @@ import harness  # noqa: E402
 from harness import Albedo, Daemon, operation_id  # noqa: E402
 from measurement import Measurement, Writes, exited, uss_by_kind  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
+from recordings.generate_context import CONTEXT_STEPS  # noqa: E402
 
 NAMES = (
     "boot",
     "chat",
     "coding",
     "long",
+    "context",
     "fan-out",
     "agents",
     "kernel",
@@ -361,14 +363,21 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         tracing = measure and meter and os.environ.get("PERF_TRACE_GC")
         if tracing:
             meter.probe.call_json("trace_start")
+        begun = time.monotonic()
         app.prompt(session, prompt).close()
         app.idle(session, timeout=180)
+        wall_ms = (time.monotonic() - begun) * 1000
         gc_trace = meter.probe.call_json("trace_stop") if tracing else None
         after_wire = recording.proxy.totals()
         delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
         peak = meter.peaks() if measure and meter else None
         client = measured_read(app, api, f"/sessions/{session}?tail=1")
-        item = {"turn": ordinal, **delta, "client_received": client["received"]}
+        item = {
+            "turn": ordinal,
+            **delta,
+            "wall_ms": wall_ms,
+            "client_received": client["received"],
+        }
         if flushed:
             flushed.flush()
         if meter:
@@ -421,7 +430,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
             if name == "boot" and meter:
                 meter.backfilled()
             checkpoint("empty", 0)
-            if name in ("chat", "coding", "long") and meter:
+            if name in ("chat", "coding", "long", "context") and meter:
                 meter.load_code()
             # Named sessions keep title requests out of the recorded workloads.
             if name == "boot":
@@ -513,6 +522,29 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         )
                     finally:
                         discovery.write_text(original)
+            elif name == "context":
+                session = app.session(name="performance fixture")
+                # Keep the loop intact instead of measuring a compaction workload.
+                app.patch_session(session, {"context_window": 1_000_000})
+                turn(session, cell("print('ready')"), 1, measure=False)
+                checkpoint("ready", 0)
+                turn(
+                    session,
+                    f"Run {CONTEXT_STEPS} Python cells, one per model step. "
+                    "Each prints 6144 characters. Then reply done.",
+                    2,
+                )
+                loop_requests = [r for r in recording.requests if r["turn"] == 2]
+                if len(loop_requests) != CONTEXT_STEPS + 1:
+                    raise AssertionError(
+                        f"context loop answered {len(loop_requests)} requests, "
+                        f"expected {CONTEXT_STEPS + 1}"
+                    )
+                if not 1_800_000 <= loop_requests[-1]["request_bytes"] <= 2_500_000:
+                    raise AssertionError(
+                        f"context final request size: {loop_requests[-1]['request_bytes']}"
+                    )
+                checkpoint("context", CONTEXT_STEPS)
             elif name == "fan-out":
                 for i in range(1, 21):
                     turn(app.session(name="performance fixture"), SHORT, i)
@@ -654,7 +686,15 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                     f"{len(recording.requests)} answered"
                 )
             requests = [
-                {key: info[key] for key in ("turn", "prompt_tokens", "cached_tokens")}
+                {
+                    key: info[key]
+                    for key in (
+                        "turn",
+                        "prompt_tokens",
+                        "cached_tokens",
+                        "request_bytes",
+                    )
+                }
                 | {key: row[key] for key in ("sent", "received")}
                 for info, row in zip(recording.requests, provider_rows, strict=True)
             ]

@@ -7,8 +7,14 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from compare import compare, print_summary
+from perf.run import context_metrics
+import hypothesis_profiles  # noqa: F401
+from hypothesis import given, strategies as st
 from measurement import exited_kernels
 from safety import SecretScanner
 from scenarios import (
@@ -21,6 +27,51 @@ from scenarios import (
 
 
 class PerformanceContract(unittest.TestCase):
+    @given(
+        request_mb=st.integers(min_value=1, max_value=10),
+        steps=st.integers(min_value=1, max_value=1000),
+        cost=st.integers(min_value=0, max_value=100_000),
+    )
+    def test_context_cost_uses_final_body_bytes_not_total_wire_bytes(
+        self, request_mb, steps, cost
+    ):
+        def point(label, count, value):
+            return {
+                "label": label,
+                "count": count,
+                "beam": {"total": value + 200, "heap_slack": 200, "binary": 0},
+                "processes": [{"kind": "daemon", "uss": value}],
+                "reductions": value * 5,
+            }
+
+        run = {
+            "checkpoints": [
+                point("ready", 0, 1000),
+                point("context", steps, 1000 + cost),
+            ],
+            "turns": [
+                {
+                    "turn": 2,
+                    "peak_beam_blocks": cost * 2,
+                    "peak_daemon_uss": cost * 3,
+                    "wall_ms": steps * 7,
+                }
+            ],
+            "requests": [
+                {"request_bytes": 50_000, "sent": 1000},
+                {"request_bytes": request_mb * 1_000_000, "sent": 2000},
+            ],
+        }
+        measured = context_metrics(run)
+        self.assertEqual(measured["peak_beam_blocks_per_mb"], cost * 2 / request_mb)
+        self.assertEqual(measured["retained_beam_per_mb"], cost / request_mb)
+        self.assertEqual(measured["peak_daemon_uss_per_mb"], cost * 3 / request_mb)
+        self.assertEqual(measured["retained_daemon_uss_per_mb"], cost / request_mb)
+        self.assertEqual(
+            measured["reductions_per_step_per_mb"], cost * 5 / steps / request_mb
+        )
+        self.assertEqual(measured["wall_ms_per_step"], 7)
+
     def test_pool_memory_requires_both_held_kernels_and_the_sharing_cohort(self):
         processes = [
             {"pid": 1, "kind": "zygote"},

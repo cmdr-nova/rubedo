@@ -62,6 +62,48 @@ periods. A scaled idle experiment represents its configured duration, not an
 equal amount of wall-clock production observation. Read the metric and window
 together before comparing runs.
 
+## Large-context loop
+
+The `context` scenario warms one session's kernel, then runs 300 Python cells in
+one turn. Each cell prints 6144 characters. The final request is about 2 MB,
+spread across many medium tool results. The session window is set to one million
+tokens so compaction does not shorten the loop. Replay fails if the loop uses a
+different number of requests or the final body is outside 1.8 to 2.5 MB.
+[`scenarios.py`](../perf/scenarios.py) owns those checks.
+
+[`recordings/generate_context.py`](../perf/recordings/generate_context.py)
+generates the synthetic SSE recording without an upstream. Regenerate it with
+`python3 perf/recordings/generate_context.py`. Synthetic recordings have no
+original request digests. Their response count and workload size are checked
+instead. The other recordings retain their digest checks.
+
+[`run.py`](../perf/run.py) reports the loop's costs in
+`scenarios.context.context`:
+
+- `peak_beam_blocks_per_mb` and `peak_daemon_uss_per_mb` subtract the warmed
+  pre-turn value from the peak over the whole turn.
+- `retained_beam_per_mb` and `retained_daemon_uss_per_mb` subtract the warmed
+  checkpoint from the settled checkpoint after the turn. BEAM retention uses
+  `beam_kept`, including its heap-slack and unowned-binary exclusions.
+- Each memory cost is divided by the final decompressed JSON request body's
+  decimal megabytes, not cumulative traffic or compressed wire bytes.
+- `reductions_per_step_per_mb` divides the BEAM's reductions between those two
+  checkpoints by the number of cells and by the same megabytes. The
+  [probe](../perf/albedo_perf_probe.erl) reads `exact_reductions` in each
+  snapshot. Reductions count work done, so host load does not move them: five
+  concurrent repetitions agree within 0.1%. Work that grows with history, such
+  as parsing every stored result again for each request, raises it.
+- `wall_ms_per_step` divides prompt-to-idle wall time by the number of cells. It
+  excludes checkpoint settling, inspection, and client history reads, but
+  includes local replay transport and tool execution. It is not provider
+  latency.
+
+The reductions ratio has a blocking ceiling. The allocator-peak and
+retained-BEAM ratios have advisory ceilings until Linux CI records calibrate
+them: the allocator peak sums per-instance maxima and is noisy under
+concurrency. USS ratios and milliseconds per step are diagnostic only. Run
+`--scenario context --runs 5` to reproduce this workload alone.
+
 ## Kernel measurement boundaries
 
 The `kernel` scenario waits for its first resting namespace checkpoint before
@@ -163,11 +205,11 @@ Each metric defaults to `comparison = "regression"`. A metric with
 baseline for reference. Byte metrics use 1% of the baseline. Disk metrics use
 the larger of three times baseline noise and the configured floor. Other metrics
 also include 5% of the baseline in that maximum. The `[required]` table pairs
-the four PR workloads with their five blocking ceilings. All other ceilings and
-historical increases are advisory. Main and manual runs also collect the
-remaining scenarios. To reproduce the PR workload, pass
-`--scenario fan-out --scenario pool --scenario kernel --scenario long` with
-`--runs 5`. Candidate noise never widens its own tolerance.
+each PR workload with its blocking ceilings. All other ceilings and historical
+increases are advisory. Main and manual runs also collect the remaining
+scenarios. To reproduce the PR workload, pass
+`--scenario fan-out --scenario pool --scenario kernel --scenario long --scenario context`
+with `--runs 5`. Candidate noise never widens its own tolerance.
 
 A metric's optional `measurement` tag identifies its workload contract. Missing
 tags mean `legacy`. Different tags skip the historical baseline comparison and
