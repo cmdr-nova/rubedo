@@ -1,0 +1,350 @@
+//// A Honcho sign-in that refreshes itself. The stored credential mirrors the
+//// shape a Hermes `honcho.json` host block uses, so a grant can be copied
+//// across: `apiKey` holds the current access token and `oauth` the rotating
+//// refresh grant. Refresh tokens are single-use, so exchanges run under a
+//// file lock and the rotation is written back before the token is used.
+
+import albedo_clock
+import albedo_file
+import albedo_http/buffered
+import albedo_sdk/credentials
+import albedo_sdk/http
+import albedo_sdk/settings_documents
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+
+/// Refresh this long before the access token expires.
+const skew_seconds = 120
+
+const refresh_wait_ms = 30_000
+
+pub type Grant {
+  Grant(
+    refresh_token: String,
+    expires_at: Int,
+    client_id: String,
+    token_endpoint: String,
+    scope: String,
+    token_type: String,
+  )
+}
+
+pub type Stored {
+  Stored(access: String, grant: Option(Grant))
+}
+
+pub fn decoder() -> decode.Decoder(Stored) {
+  use access <- decode.optional_field("apiKey", "", decode.string)
+  use grant <- decode.optional_field(
+    "oauth",
+    None,
+    decode.optional(grant_decoder()),
+  )
+  decode.success(Stored(access, grant))
+}
+
+fn grant_decoder() -> decode.Decoder(Grant) {
+  use refresh_token <- decode.field("refreshToken", decode.string)
+  use expires_at <- decode.optional_field("expiresAt", 0, decode.int)
+  use client_id <- decode.optional_field("clientId", "", decode.string)
+  use token_endpoint <- decode.optional_field(
+    "tokenEndpoint",
+    "",
+    decode.string,
+  )
+  use scope <- decode.optional_field("scope", "write", decode.string)
+  use token_type <- decode.optional_field("tokenType", "Bearer", decode.string)
+  decode.success(Grant(
+    refresh_token,
+    expires_at,
+    client_id,
+    token_endpoint,
+    scope,
+    token_type,
+  ))
+}
+
+fn now_seconds() -> Int {
+  albedo_clock.system_ms() / 1000
+}
+
+/// Whether `access` can be sent without refreshing at `now` seconds.
+pub fn fresh(access: String, grant: Grant, now: Int) -> Bool {
+  access != "" && grant.expires_at - now > skew_seconds
+}
+
+/// The bearer token to send: the stored access token when it is fresh, a
+/// refreshed one when a grant can renew it, or the stored token unchanged
+/// when no grant is saved.
+pub fn access(
+  home: String,
+  endpoint: String,
+  stored: Stored,
+) -> Result(String, String) {
+  case stored.grant {
+    None -> Ok(stored.access)
+    Some(grant) ->
+      case fresh(stored.access, grant, now_seconds()) {
+        True -> Ok(stored.access)
+        False -> refreshed(home, endpoint, stored)
+      }
+  }
+}
+
+fn refreshed(
+  home: String,
+  endpoint: String,
+  stored: Stored,
+) -> Result(String, String) {
+  let run = fn() { refresh_locked(home, endpoint) }
+  case
+    albedo_file.with_lock(
+      albedo_file.join(home, "honcho-oauth"),
+      albedo_file.Within(refresh_wait_ms),
+      run,
+    )
+  {
+    Ok(answer) -> answer
+    // Another process is refreshing. A token that has not expired yet is
+    // still worth sending; an expired one must wait for the next attempt.
+    Error(Nil) ->
+      case stored.grant {
+        Some(grant) ->
+          case stored.access != "" && grant.expires_at > now_seconds() {
+            True -> Ok(stored.access)
+            False ->
+              Error("Honcho sign-in is still refreshing; try again shortly")
+          }
+        _ -> Error("Honcho sign-in is still refreshing; try again shortly")
+      }
+  }
+}
+
+fn refresh_locked(home: String, endpoint: String) -> Result(String, String) {
+  use stored <- result.try(
+    credentials.service(home, "honcho", decoder())
+    |> result.replace_error("Honcho credential is unavailable"),
+  )
+  case stored.grant {
+    None -> Ok(stored.access)
+    Some(grant) ->
+      case fresh(stored.access, grant, now_seconds()) {
+        // Another process refreshed while this one waited for the lock.
+        True -> Ok(stored.access)
+        False -> exchange(home, endpoint, stored, grant)
+      }
+  }
+}
+
+fn exchange(
+  home: String,
+  endpoint: String,
+  stored: Stored,
+  grant: Grant,
+) -> Result(String, String) {
+  let url = case grant.token_endpoint {
+    "" -> endpoint <> "/oauth/token"
+    saved -> saved
+  }
+  let fields = [
+    #("grant_type", "refresh_token"),
+    #("refresh_token", grant.refresh_token),
+    #("client_id", grant.client_id),
+  ]
+  case http.post_form(url, [], fields, buffered.Timeouts(15_000, 15_000)) {
+    Ok(#(status, body)) if status >= 200 && status < 300 ->
+      case renewed(stored, body, now_seconds()) {
+        Ok(next) -> {
+          persist(home, next)
+          Ok(next.access)
+        }
+        Error(reason) -> Error(reason)
+      }
+    Ok(#(status, body)) ->
+      case credentials.refused(status, body) {
+        True ->
+          Error(
+            "Honcho sign-in was refused; sign in again and update the honcho credentials in creds.json",
+          )
+        False ->
+          transient(
+            stored,
+            grant,
+            "Honcho returned HTTP " <> int.to_string(status),
+          )
+      }
+    Error(reason) -> transient(stored, grant, reason)
+  }
+}
+
+/// A refresh that could not be completed leaves a not-yet-expired token
+/// usable; an expired one reports the failure.
+fn transient(
+  stored: Stored,
+  grant: Grant,
+  reason: String,
+) -> Result(String, String) {
+  case stored.access != "" && grant.expires_at > now_seconds() {
+    True -> Ok(stored.access)
+    False -> Error("Could not refresh the Honcho sign-in: " <> reason)
+  }
+}
+
+/// The credential after a successful token response, keeping the saved
+/// refresh token and grant fields the response does not repeat.
+pub fn renewed(
+  stored: Stored,
+  body: BitArray,
+  now: Int,
+) -> Result(Stored, String) {
+  use grant <- result.try(option.to_result(
+    stored.grant,
+    "Honcho credential has no sign-in to refresh",
+  ))
+  let tokens = {
+    use access <- decode.field("access_token", decode.string)
+    use refresh <- decode.optional_field(
+      "refresh_token",
+      grant.refresh_token,
+      decode.string,
+    )
+    use expires_in <- decode.optional_field("expires_in", 3600, decode.int)
+    use scope <- decode.optional_field("scope", grant.scope, decode.string)
+    use token_type <- decode.optional_field(
+      "token_type",
+      grant.token_type,
+      decode.string,
+    )
+    decode.success(#(access, refresh, expires_in, scope, token_type))
+  }
+  use #(access, refresh, expires_in, scope, token_type) <- result.try(
+    json_tokens(body, tokens),
+  )
+  case access {
+    "" -> Error("Honcho token response had no access token")
+    _ ->
+      Ok(Stored(
+        access,
+        Some(Grant(
+          refresh,
+          now + expires_in,
+          grant.client_id,
+          grant.token_endpoint,
+          scope,
+          token_type,
+        )),
+      ))
+  }
+}
+
+fn json_tokens(
+  body: BitArray,
+  decoder: decode.Decoder(a),
+) -> Result(a, String) {
+  use text <- result.try(
+    bit_array.to_string(body)
+    |> result.replace_error("Honcho token response was not text"),
+  )
+  json.parse(text, decoder)
+  |> result.replace_error("Honcho token response was not the expected shape")
+}
+
+/// The credential as saved under `honcho` in creds.json.
+pub fn encode(stored: Stored) -> Dict(String, Dynamic) {
+  case stored.grant {
+    Some(grant) ->
+      dict.from_list([
+        #("apiKey", dynamic.string(stored.access)),
+        #("oauth", grant_dynamic(grant)),
+      ])
+    None -> dict.from_list([#("apiKey", dynamic.string(stored.access))])
+  }
+}
+
+/// The credential from a completed sign-in's token response. A sign-in
+/// without a refresh token cannot renew itself, so it does not complete.
+pub fn granted(
+  tokens: Dict(String, Dynamic),
+  client_id: String,
+  token_endpoint: String,
+  now: Int,
+) -> Result(Stored, String) {
+  let fields = {
+    use access <- decode.field("access_token", decode.string)
+    use refresh <- decode.field("refresh_token", decode.string)
+    use expires_in <- decode.optional_field("expires_in", 3600, decode.int)
+    use scope <- decode.optional_field("scope", "write", decode.string)
+    use token_type <- decode.optional_field(
+      "token_type",
+      "Bearer",
+      decode.string,
+    )
+    decode.success(#(access, refresh, expires_in, scope, token_type))
+  }
+  use #(access, refresh, expires_in, scope, token_type) <- result.try(
+    decode.run(to_dynamic(tokens), fields)
+    |> result.replace_error(
+      "Honcho sign-in did not return a refreshable credential",
+    ),
+  )
+  case access, refresh {
+    "", _ | _, "" ->
+      Error("Honcho sign-in did not return a refreshable credential")
+    _, _ ->
+      Ok(Stored(
+        access,
+        Some(Grant(
+          refresh,
+          now + expires_in,
+          client_id,
+          token_endpoint,
+          scope,
+          token_type,
+        )),
+      ))
+  }
+}
+
+fn persist(home: String, stored: Stored) -> Nil {
+  let _ =
+    settings_documents.with_lock(home, fn() {
+      use creds <- result.try(settings_documents.read(home, "creds.json"))
+      use document <- result.try(
+        decode.run(creds, decode.dict(decode.string, decode.dynamic))
+        |> result.replace_error("invalid settings"),
+      )
+      use section <- result.try(settings_documents.object(creds, "honcho"))
+      let section = dict.merge(section, encode(stored))
+      let document = dict.insert(document, "honcho", to_dynamic(section))
+      settings_documents.commit_group(
+        home,
+        dict.from_list([#("creds.json", to_dynamic(document))]),
+      )
+    })
+  Nil
+}
+
+fn grant_dynamic(grant: Grant) -> Dynamic {
+  dynamic.properties([
+    #(dynamic.string("refreshToken"), dynamic.string(grant.refresh_token)),
+    #(dynamic.string("expiresAt"), dynamic.int(grant.expires_at)),
+    #(dynamic.string("clientId"), dynamic.string(grant.client_id)),
+    #(dynamic.string("tokenEndpoint"), dynamic.string(grant.token_endpoint)),
+    #(dynamic.string("scope"), dynamic.string(grant.scope)),
+    #(dynamic.string("tokenType"), dynamic.string(grant.token_type)),
+  ])
+}
+
+fn to_dynamic(values: Dict(String, Dynamic)) -> Dynamic {
+  values
+  |> dict.to_list
+  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
+  |> dynamic.properties
+}

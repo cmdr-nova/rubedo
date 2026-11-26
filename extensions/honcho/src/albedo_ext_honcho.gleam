@@ -5,6 +5,7 @@ import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
 import albedo_ext_honcho/discord
 import albedo_ext_honcho/ledger
+import albedo_ext_honcho/sign_in
 import albedo_ext_honcho/worker
 import albedo_sdk/capability
 import albedo_sdk/extension
@@ -91,6 +92,7 @@ fn definition(
     [],
     [
       extension.SettingsPlugin(config.declaration()),
+      extension.LoginResolverPlugin(sign_in.resolve, sign_in.keep),
       extension.StartupPlugin(start),
       ..delivery.plugins()
     ],

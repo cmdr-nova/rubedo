@@ -23,8 +23,18 @@ self-hosted server to use it in place of the default hosted endpoint.
 }
 ```
 
-Store the bearer key under `honcho.apiKey` in `creds.json`. The extension reads
-the key when making a request. The
+Sign in from an Albedo client with the Honcho sign-in, or store a bearer key
+under `honcho.apiKey` in `creds.json` by hand. Sign-in uses Honcho's device
+grant: the client shows a code, you confirm it in your browser, and the daemon
+saves its own grant under `honcho` in `creds.json`. The
+[sign-in module](../extensions/honcho/src/albedo_ext_honcho/sign_in.gleam) names
+that sign-in for the daemon's sign-in service. The
+[OAuth module](../extensions/honcho/src/albedo_ext_honcho/oauth.gleam) refreshes
+the access token before it expires, writes the rotated grant back under the
+settings lock, and reports a refused grant as a paused delivery. Refresh tokens
+are single-use, so give each daemon its own sign-in instead of copying a grant
+another program refreshes, such as the one Hermes keeps in its `honcho.json`.
+The
 [configuration module](../extensions/honcho/src/albedo_ext_honcho/config.gleam)
 owns field validation. See [settings](settings.md) for daemon settings and
 credentials.

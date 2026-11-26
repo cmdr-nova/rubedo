@@ -1,6 +1,7 @@
 //// The destination is the durable identity of an enrollment. Keys stay in
 //// the credential store and are read only when a request is sent.
 
+import albedo_ext_honcho/oauth
 import albedo_sdk/credentials
 import albedo_sdk/profiles
 import albedo_sdk/settings
@@ -89,6 +90,15 @@ pub fn discord() -> Result(Destination, String) {
   }
 }
 
+/// The configured endpoint, or the hosted one when the section cannot be
+/// read. Sign-in starts from this before a destination is configured.
+pub fn endpoint() -> String {
+  case settings.load_section(section()) {
+    Ok(dest) -> dest.endpoint
+    Error(_) -> "https://api.honcho.dev"
+  }
+}
+
 pub fn load() -> Result(Destination, String) {
   use dest <- result.try(settings.load_section(section()))
   case dest.workspace, dest.human {
@@ -151,16 +161,13 @@ fn valid_bytes(bytes: BitArray) -> Bool {
 }
 
 /// A multi-request operation can outlive a configuration change. Check the
-/// destination after loading the key so a queued request for the old account
-/// cannot take the new account's credential.
+/// destination after loading the credential so a queued request for the old
+/// account cannot take the new account's credential. A stored OAuth grant
+/// refreshes its access token here; a static `apiKey` is used as saved.
 pub fn api_key(dest: Destination) -> Result(String, String) {
   let missing = "Set honcho.apiKey in creds.json to a valid bearer key"
-  use key <- result.try(
-    credentials.service(
-      settings.home(),
-      "honcho",
-      decode.at(["apiKey"], decode.string),
-    )
+  use stored <- result.try(
+    credentials.service(settings.home(), "honcho", oauth.decoder())
     |> result.replace_error(missing),
   )
   use current <- result.try(discord())
@@ -169,9 +176,12 @@ pub fn api_key(dest: Destination) -> Result(String, String) {
     Discord ->
       current.endpoint == dest.endpoint && current.workspace == dest.workspace
   }
-  case valid, key != "" && profiles.valid_api_key(key) {
-    False, _ -> Error("Honcho destination changed")
-    True, True -> Ok(key)
-    True, False -> Error(missing)
+  use key <- result.try(case valid {
+    False -> Error("Honcho destination changed")
+    True -> oauth.access(settings.home(), dest.endpoint, stored)
+  })
+  case key != "" && profiles.valid_api_key(key) {
+    True -> Ok(key)
+    False -> Error(missing)
   }
 }
