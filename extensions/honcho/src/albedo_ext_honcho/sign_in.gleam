@@ -2,54 +2,23 @@
 //// `hermes-agent` for every surface, and its authorization server offers a
 //// device grant, so a daemon on another host can sign in: the client shows
 //// a code, the person confirms it in their browser, and the daemon polls
-//// for the grant. The completed credential is kept under `honcho` in
-//// creds.json in the shape the OAuth module refreshes, not as a provider
-//// account.
+//// for the grant. The sign-in is a listed `LoginPlugin`, so the Accounts
+//// pages offer it like other service sign-ins. Its credential is saved as
+//// an account under `honcho`, carrying the fields the OAuth module
+//// refreshes.
 
 import albedo_clock
 import albedo_ext_honcho/config
 import albedo_ext_honcho/oauth as honcho_auth
 import albedo_sdk/oauth
-import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
-import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None}
 import gleam/result
 
 const client_id = "hermes-agent"
 
-/// The sign-in for `provider` when it is Honcho's.
-pub fn resolve(
-  _home: String,
-  provider: String,
-) -> Option(Result(oauth.Login, String)) {
-  case provider {
-    "honcho" -> Some(Ok(login()))
-    _ -> None
-  }
-}
-
-/// creds.json with a completed Honcho sign-in's credential in place of the
-/// saved `honcho` section. Other sections are kept.
-pub fn keep(creds: Dynamic, provider: String, credential: Dynamic) -> Dynamic {
-  case provider {
-    "honcho" -> {
-      let document =
-        decode.run(creds, decode.dict(decode.string, decode.dynamic))
-        |> result.unwrap(dict.new())
-      let section =
-        decode.run(credential, decode.dict(decode.string, decode.dynamic))
-        |> result.unwrap(dict.new())
-      document
-      |> dict.insert("honcho", to_dynamic(section))
-      |> to_dynamic
-    }
-    _ -> creds
-  }
-}
-
-fn login() -> oauth.Login {
+/// The Honcho sign-in offered in client Accounts pages.
+pub fn login() -> oauth.Login {
   oauth.Login(
     "honcho",
     "sign in to honcho",
@@ -100,11 +69,4 @@ fn account(_credential: Dynamic) -> oauth.Account {
     Error(_) -> "conversation memory"
   }
   oauth.account("honcho", "Honcho", detail, False)
-}
-
-fn to_dynamic(values: Dict(String, Dynamic)) -> Dynamic {
-  values
-  |> dict.to_list
-  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
-  |> dynamic.properties
 }

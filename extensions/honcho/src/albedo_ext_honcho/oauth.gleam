@@ -149,6 +149,19 @@ fn exchange(
   stored: Stored,
   grant: Grant,
 ) -> Result(String, String) {
+  use next <- result.map(exchange_tokens(endpoint, stored, grant))
+  persist(home, next)
+  next.access
+}
+
+/// Exchange the grant's refresh token for a new credential, without saving
+/// it. Callers that hold the credential as an account let `credentials.renew`
+/// save the result; the saved-section path persists it itself.
+fn exchange_tokens(
+  endpoint: String,
+  stored: Stored,
+  grant: Grant,
+) -> Result(Stored, String) {
   let url = case grant.token_endpoint {
     "" -> endpoint <> "/oauth/token"
     saved -> saved
@@ -160,27 +173,90 @@ fn exchange(
   ]
   case http.post_form(url, [], fields, buffered.Timeouts(15_000, 15_000)) {
     Ok(#(status, body)) if status >= 200 && status < 300 ->
-      case renewed(stored, body, now_seconds()) {
-        Ok(next) -> {
-          persist(home, next)
-          Ok(next.access)
-        }
-        Error(reason) -> Error(reason)
-      }
+      renewed(stored, body, now_seconds())
     Ok(#(status, body)) ->
       case credentials.refused(status, body) {
-        True ->
-          Error(
-            "Honcho sign-in was refused; sign in again and update the honcho credentials in creds.json",
-          )
+        True -> Error("Honcho sign-in was refused; sign in again")
         False ->
-          transient(
+          transient_stored(
             stored,
             grant,
             "Honcho returned HTTP " <> int.to_string(status),
           )
       }
-    Error(reason) -> transient(stored, grant, reason)
+    Error(reason) -> transient_stored(stored, grant, reason)
+  }
+}
+
+fn transient_stored(
+  stored: Stored,
+  grant: Grant,
+  reason: String,
+) -> Result(Stored, String) {
+  case transient(stored, grant, reason) {
+    Ok(_) -> Ok(stored)
+    Error(reason) -> Error(reason)
+  }
+}
+
+/// The bearer token for a signed-in account, refreshing through
+/// `credentials.renew` when its access token is stale so the rotation is
+/// saved back onto that account.
+pub fn account_access(
+  account: credentials.Stored(Stored),
+  endpoint: String,
+) -> Result(String, String) {
+  let stored = credentials.value(account)
+  case stored.grant {
+    None -> Ok(stored.access)
+    Some(grant) ->
+      case fresh(stored.access, grant, now_seconds()) {
+        True -> Ok(stored.access)
+        False -> {
+          let renewed =
+            credentials.renew(
+              account,
+              decoder(),
+              fn(_) { "honcho" },
+              patch,
+              fn(current) {
+                case current.grant {
+                  None -> Ok(current)
+                  Some(current_grant) ->
+                    case fresh(current.access, current_grant, now_seconds()) {
+                      // Another refresh landed while this one waited.
+                      True -> Ok(current)
+                      False -> exchange_tokens(endpoint, current, current_grant)
+                    }
+                }
+              },
+            )
+          use updated <- result.map(renewed)
+          credentials.value(updated).access
+        }
+      }
+  }
+}
+
+/// The fields `credentials.renew` merges onto a saved account.
+pub fn patch(stored: Stored) -> json.Json {
+  case stored.grant {
+    Some(grant) ->
+      json.object([
+        #("apiKey", json.string(stored.access)),
+        #(
+          "oauth",
+          json.object([
+            #("refreshToken", json.string(grant.refresh_token)),
+            #("expiresAt", json.int(grant.expires_at)),
+            #("clientId", json.string(grant.client_id)),
+            #("tokenEndpoint", json.string(grant.token_endpoint)),
+            #("scope", json.string(grant.scope)),
+            #("tokenType", json.string(grant.token_type)),
+          ]),
+        ),
+      ])
+    None -> json.object([#("apiKey", json.string(stored.access))])
   }
 }
 

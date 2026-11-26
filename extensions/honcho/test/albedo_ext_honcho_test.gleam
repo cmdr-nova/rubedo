@@ -9,6 +9,7 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit
 import sqlight
 
@@ -84,29 +85,39 @@ pub fn oauth_granted_builds_a_refreshable_credential_test() -> Nil {
   Nil
 }
 
-pub fn sign_in_keep_replaces_the_honcho_section_test() -> Nil {
-  let creds =
-    dynamic.properties([
-      #(dynamic.string("other"), dynamic.string("kept")),
-      #(
-        dynamic.string("honcho"),
-        dynamic.properties([
-          #(dynamic.string("apiKey"), dynamic.string("hch-at-old")),
-        ]),
-      ),
-    ])
+pub fn sign_in_is_a_listed_service_login_test() -> Nil {
+  let login = sign_in.login()
+  let assert "honcho" = login.provider
+  let assert "honcho" = login.store
+  // The credential a sign-in saves carries a stable account identity, so
+  // signing in again replaces the same account.
   let credential =
     dynamic.properties([
       #(dynamic.string("apiKey"), dynamic.string("hch-at-new")),
     ])
-  let kept = sign_in.keep(creds, "honcho", credential)
-  let assert Ok(section) =
-    decode.run(kept, decode.at(["honcho", "apiKey"], decode.string))
-  let assert "hch-at-new" = section
-  let assert Ok(other) = decode.run(kept, decode.at(["other"], decode.string))
-  let assert "kept" = other
-  // Other providers are left alone.
-  let assert True = sign_in.keep(creds, "other", credential) == creds
+  let account = login.account(credential)
+  let assert "honcho" = account.id
+  let assert "Honcho" = account.label
+  Nil
+}
+
+pub fn oauth_patch_carries_the_rotated_grant_test() -> Nil {
+  let stored =
+    oauth.Stored(
+      "hch-at-new",
+      Some(oauth.Grant(
+        "hch-rt-new",
+        8600,
+        "hermes-agent",
+        "https://api.honcho.dev/oauth/token",
+        "write",
+        "Bearer",
+      )),
+    )
+  let text = json.to_string(oauth.patch(stored))
+  let assert True = string.contains(text, "hch-at-new")
+  let assert True = string.contains(text, "hch-rt-new")
+  let assert True = string.contains(text, "8600")
   Nil
 }
 

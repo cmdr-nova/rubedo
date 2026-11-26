@@ -162,24 +162,33 @@ fn valid_bytes(bytes: BitArray) -> Bool {
 
 /// A multi-request operation can outlive a configuration change. Check the
 /// destination after loading the credential so a queued request for the old
-/// account cannot take the new account's credential. A stored OAuth grant
-/// refreshes its access token here; a static `apiKey` is used as saved.
+/// account cannot take the new account's credential. A signed-in account is
+/// used first; otherwise the saved `honcho` section of creds.json. A stored
+/// OAuth grant refreshes its access token here; a static `apiKey` is used as
+/// saved.
 pub fn api_key(dest: Destination) -> Result(String, String) {
-  let missing = "Set honcho.apiKey in creds.json to a valid bearer key"
-  use stored <- result.try(
-    credentials.service(settings.home(), "honcho", oauth.decoder())
-    |> result.replace_error(missing),
-  )
+  let missing =
+    "Sign in to Honcho or set honcho.apiKey in creds.json to a valid bearer key"
   use current <- result.try(discord())
   let valid = case dest.audience {
     Operator -> current == dest
     Discord ->
       current.endpoint == dest.endpoint && current.workspace == dest.workspace
   }
-  use key <- result.try(case valid {
+  use _ <- result.try(case valid {
+    True -> Ok(Nil)
     False -> Error("Honcho destination changed")
-    True -> oauth.access(settings.home(), dest.endpoint, stored)
   })
+  let home = settings.home()
+  let key = case credentials.accounts(home, "honcho", oauth.decoder()) {
+    Ok([account, ..]) -> oauth.account_access(account, dest.endpoint)
+    _ ->
+      case credentials.service(home, "honcho", oauth.decoder()) {
+        Ok(stored) -> oauth.access(home, dest.endpoint, stored)
+        Error(_) -> Error(missing)
+      }
+  }
+  use key <- result.try(key)
   case key != "" && profiles.valid_api_key(key) {
     True -> Ok(key)
     False -> Error(missing)

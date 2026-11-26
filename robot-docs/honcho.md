@@ -23,12 +23,13 @@ self-hosted server to use it in place of the default hosted endpoint.
 }
 ```
 
-Sign in from an Albedo client with the Honcho sign-in, or store a bearer key
-under `honcho.apiKey` in `creds.json` by hand. Sign-in uses Honcho's device
-grant: the client shows a code, you confirm it in your browser, and the daemon
-saves its own grant under `honcho` in `creds.json`. The
-[sign-in module](../extensions/honcho/src/albedo_ext_honcho/sign_in.gleam) names
-that sign-in for the daemon's sign-in service. The
+Sign in to Honcho from a client's Accounts page, or store a bearer key under
+`honcho.apiKey` in `creds.json` by hand. Sign-in uses Honcho's device grant: the
+client shows a code, you confirm it in your browser, and the daemon saves its
+own grant as a Honcho account. The
+[sign-in module](../extensions/honcho/src/albedo_ext_honcho/sign_in.gleam)
+declares that sign-in. A saved `honcho` section is still read when no account is
+signed in. The
 [OAuth module](../extensions/honcho/src/albedo_ext_honcho/oauth.gleam) refreshes
 the access token before it expires, writes the rotated grant back under the
 settings lock, and reports a refused grant as a paused delivery. Refresh tokens

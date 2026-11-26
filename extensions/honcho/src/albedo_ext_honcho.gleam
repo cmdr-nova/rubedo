@@ -92,7 +92,7 @@ fn definition(
     [],
     [
       extension.SettingsPlugin(config.declaration()),
-      extension.LoginResolverPlugin(sign_in.resolve, sign_in.keep),
+      extension.LoginPlugin(sign_in.login()),
       extension.StartupPlugin(start),
       ..delivery.plugins()
     ],
