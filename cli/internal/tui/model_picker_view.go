@@ -322,7 +322,7 @@ func (m ModelPickerModel) facts(r modelRow) [][2]string {
 		}
 		facts = append(facts, [2]string{"cap", state})
 	}
-	if compactable(r) {
+	if m.compactable(r) {
 		facts = append(facts, [2]string{"compact", m.compactFact(r)})
 	}
 	if r.model.Output > 0 {
@@ -341,6 +341,8 @@ func (m ModelPickerModel) compactFact(r modelRow) string {
 	switch {
 	case m.editing:
 		return m.edit.View()
+	case r.model.CompactAt == 0 && r.model.Context == 0:
+		return faint.Render("unset")
 	case r.model.CompactAt == 0:
 		return faint.Render("model window")
 	}
@@ -352,7 +354,10 @@ func compactTokensOrEmpty(n int) string {
 	if n == 0 {
 		return ""
 	}
-	return compactTokens(n)
+	if n%1000 == 0 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprint(n)
 }
 
 // newWindowField is the details pane's window input.
@@ -381,6 +386,9 @@ func compactTokens(n int) string {
 
 // summary is the highlighted row's facts on one line, for narrow screens.
 func (m ModelPickerModel) summary(r modelRow) string {
+	if m.editing {
+		return "compact  " + m.edit.View()
+	}
 	if r.typed {
 		return chrome.DefaultStyles.Faint.Render("sent to " + r.profile + " as typed")
 	}
@@ -502,7 +510,7 @@ func (m ModelPickerModel) footer(width int) string {
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
 		hints = append(hints, chrome.Hint{Key: "tab", Does: "cap"})
 	}
-	if r, ok := m.highlighted(); ok && compactable(r) {
+	if r, ok := m.highlighted(); ok && m.compactable(r) {
 		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
 	}
 	hints = append(hints, chrome.Hint{Key: "esc", Does: "back"})

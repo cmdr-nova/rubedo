@@ -2474,7 +2474,7 @@ fn gather(
 
 /// What the catalogs say of `model` as the extension named `provider` serves
 /// it: that extension's catalog first, then the other enabled ones in order,
-/// with any matching `context-limits.json` cap applied as its default window.
+/// with the matching model fact as its default window even if no catalog answers.
 /// Asking the provider first gives a profile without a base url its own
 /// provider's facts for an id an earlier catalog also lists, such as
 /// Antigravity's Claude models.
@@ -2486,21 +2486,20 @@ pub fn model_info(
 ) -> Option(ModelInfo) {
   let #(own, others) =
     list.partition(catalogs(installed), fn(entry) { entry.0 == provider })
-  list.append(own, others)
-  |> list.fold_until(None, fn(_, entry) {
-    case { entry.1 }.lookup(model, endpoint) {
-      Some(info) -> list.Stop(Some(with_context_limit(info, endpoint)))
-      None -> list.Continue(None)
-    }
-  })
-}
-
-fn with_context_limit(info: ModelInfo, endpoint: Option(String)) -> ModelInfo {
+  let catalog =
+    list.find_map(list.append(own, others), fn(entry) {
+      { entry.1 }.lookup(model, endpoint) |> option.to_result(Nil)
+    })
+    |> option.from_result
+  let info = case catalog {
+    Some(info) -> info
+    None -> ModelInfo(..blank_model(model, provider), endpoint:)
+  }
   let target_endpoint = option.or(info.endpoint, endpoint)
   case
     context_limits.lookup_endpoint(info.provider, target_endpoint, info.model)
   {
-    None -> info
+    None -> catalog
     Some(entry) -> {
       let ceiling = case info.max_context_tokens, info.context_tokens {
         Some(max), Some(ctx) -> Some(int.max(max, ctx))
@@ -2512,11 +2511,17 @@ fn with_context_limit(info: ModelInfo, endpoint: Option(String)) -> ModelInfo {
         Some(max) if max > entry.context_tokens -> Some(max)
         _ -> None
       }
-      ModelInfo(
-        ..info,
-        context_tokens: Some(entry.context_tokens),
-        max_context_tokens: max_context,
-        source: info.source <> "; context-limits (" <> entry.id <> ")",
+      let source = case info.source {
+        "" -> ""
+        source -> source <> "; "
+      }
+      Some(
+        ModelInfo(
+          ..info,
+          context_tokens: Some(entry.context_tokens),
+          max_context_tokens: max_context,
+          source: source <> "context-limits (" <> entry.id <> ")",
+        ),
       )
     }
   }

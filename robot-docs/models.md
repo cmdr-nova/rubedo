@@ -65,8 +65,9 @@ and the upstream's image limits and does not look the model up again.
 When a model is missing, the
 [catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
 can infer low, medium, and high reasoning efforts from certain model names. That
-fallback does not supply catalog limits. A failed lookup otherwise returns no
-metadata.
+fallback does not supply catalog limits. When no catalog answers, a matching
+model fact can still supply the default context window. Without either source,
+the window stays unknown unless the user sets a compaction window.
 
 ## Display names
 

@@ -1035,7 +1035,7 @@ fn model_json(
     ),
     #(
       "effective_context_tokens",
-      json.nullable(fact(selection.window), json.int),
+      json.nullable(selection.window(model.id, model.info), json.int),
     ),
     #(
       "max_context_tokens",

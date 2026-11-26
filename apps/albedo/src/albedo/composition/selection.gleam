@@ -253,8 +253,8 @@ pub fn raised_window(info: extension.ModelInfo) -> Option(Int) {
 
 /// The window a session on this model gets: its saved compact-at when that
 /// is below the model's window, the model's window otherwise.
-pub fn window(info: extension.ModelInfo) -> Option(Int) {
-  case compact_at(info.model), raised_window(info) {
+pub fn window(model: String, info: Option(extension.ModelInfo)) -> Option(Int) {
+  case compact_at(model), option.then(info, raised_window) {
     Some(saved), Some(model) -> Some(int.min(saved, model))
     Some(saved), None -> Some(saved)
     None, model -> model

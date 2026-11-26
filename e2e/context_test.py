@@ -400,6 +400,58 @@ class ContextTest(unittest.TestCase):
         self.assertIsNone(unknown["context_window_tokens"])
         self.assertEqual(unknown["compaction"]["status"], "unknown")
 
+        model = "changed-model"
+        metadata = f"/models?provider_profile={self.app.profile}&model={model}"
+        key = self.read(metadata)["items"][0]["cap_key"]
+        with self.app.api("/settings/models") as response:
+            etag = response.headers["ETag"]
+        with self.app.api(
+            "/settings/models",
+            {"compact_at": {key: 300000}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ) as response:
+            response.read()
+        window = f"/sessions/{self.session}/context-window"
+        self.assertEqual(self.read(window)["effective_context_tokens"], 300000)
+        self.assertEqual(
+            self.read(metadata)["items"][0]["effective_context_tokens"], 300000
+        )
+        self.turn("use the saved window")
+        self.assertEqual(self.read(self.route)["context_window_tokens"], 300000)
+
+        facts = self.app.home / "model-facts.json"
+        facts.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "entries": [
+                        {
+                            "id": "local-model",
+                            "match": {
+                                "extension": "openai",
+                                "host": "127.0.0.1",
+                                "model": model,
+                            },
+                            "context": {"tokens": 262144},
+                        }
+                    ],
+                }
+            )
+        )
+        self.addCleanup(facts.unlink, missing_ok=True)
+        self.assertEqual(
+            self.read(metadata)["items"][0]["default_context_tokens"], 262144
+        )
+        self.assertIsNone(
+            self.read(
+                "/models?provider=openai&endpoint=http://other.test&model=" + model
+            )["items"][0]["default_context_tokens"]
+        )
+        self.assertEqual(self.read(window)["effective_context_tokens"], 262144)
+        self.turn("use the endpoint's declared window")
+        self.assertEqual(self.read(self.route)["context_window_tokens"], 262144)
+
 
 class ContextReplayTest(unittest.TestCase):
     def test_inspection_preserves_replay_and_replaces_prior_request_for_both_protocols(

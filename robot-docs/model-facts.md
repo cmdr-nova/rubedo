@@ -97,11 +97,35 @@ A `context` section has `tokens`, a window from 1 to 100,000,000:
 ```
 
 [`extension.model_info`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
-applies the first matching entry to each catalog answer as its default window,
-and appends `context-limits (<id>)` to its source. When the catalog's window is
-larger, it becomes `max_context_tokens`, so `/raise-cap` and the model picker
-can still raise the cap to the provider's ceiling. The shipped table has no
-context entries.
+uses the first matching context entry as the model's default window. For a model
+absent from every catalog, the lookup matches the serving extension, endpoint
+host and requested model ID. A matching entry supplies the window without
+inventing an output limit or input modalities. Its source includes
+`context-limits (<id>)`. When the catalog's window is larger, it becomes
+`max_context_tokens`, so `/raise-cap` and the model picker can still raise the
+cap to the provider's ceiling. The shipped table has no context entries.
+
+To declare a private model's window for every session on its endpoint, add an
+entry to `$ALBEDO_HOME/model-facts.json` on the daemon host:
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "gateway-local-chat",
+      "match": { "extension": "openai", "host": "gateway.example", "model": "local-chat" },
+      "context": { "tokens": 262144 }
+    }
+  ]
+}
+```
+
+Run `/compact-at` without an argument to inspect the effective window. In the
+[TUI model picker](../cli/internal/tui/model_picker.go), Ctrl+E sets a
+compaction window across profiles using that model ID. It also works when the
+model has no known window. An empty field clears the saved choice. A numeric
+`/compact-at` overrides the window for just the current session.
 
 ## Related pages
 

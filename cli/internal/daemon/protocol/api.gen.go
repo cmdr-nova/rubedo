@@ -2354,7 +2354,7 @@ type ModelSettingsChange struct {
 	Resource    ModelSettingsResource `json:"resource"`
 }
 
-// ModelSettingsPatch Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. For compact_at, a token count is the window every session on that model compacts against, as long as it is below the model's window; null clears it. Only raised_caps and compact_at are writable.
+// ModelSettingsPatch Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. For compact_at, a token count sets the compaction window for sessions on that model ID. A known model window caps the saved value. Null clears it. Only raised_caps and compact_at are writable.
 type ModelSettingsPatch struct {
 	CompactAt  PatchField[map[string]*int64] `json:"compact_at,omitempty"`
 	RaisedCaps PatchField[map[string]*bool]  `json:"raised_caps,omitempty"`

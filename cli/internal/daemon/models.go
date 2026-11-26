@@ -106,9 +106,23 @@ type SessionModelMetadata struct {
 	Model         Model
 }
 
+// SessionProfileModel looks up an exact ID, including models absent from the listing.
+func SessionProfileModel(ctx context.Context, conn *Connection, session, profile, id string) (Model, error) {
+	rows, err := listModels(ctx, conn, protocol.ListModelsParams{Session: &session, ProviderProfile: &profile, Model: &id})
+	if err != nil {
+		return Model{}, err
+	}
+	for _, model := range rows {
+		if model.ID == id {
+			return model, nil
+		}
+	}
+	return Model{}, fmt.Errorf("model %q has no metadata", id)
+}
+
 // ModelMetadata reads presentation and capability facts for this session's account.
 func (c *ChatClient) ModelMetadata(ctx context.Context, profile, id string) (SessionModelMetadata, error) {
-	rows, err := listModels(ctx, c.conn, protocol.ListModelsParams{Session: &c.agentID, ProviderProfile: &profile, Model: &id})
+	model, err := SessionProfileModel(ctx, c.conn, c.agentID, profile, id)
 	if err != nil {
 		return SessionModelMetadata{}, err
 	}
@@ -120,12 +134,7 @@ func (c *ChatClient) ModelMetadata(ctx context.Context, profile, id string) (Ses
 	if effort := profiles.Providers[profile].Effort; effort != nil {
 		profileEffort = *effort
 	}
-	for _, model := range rows {
-		if model.ID == id {
-			return SessionModelMetadata{Model: model, ProfileEffort: profileEffort}, nil
-		}
-	}
-	return SessionModelMetadata{}, fmt.Errorf("model %q has no metadata", id)
+	return SessionModelMetadata{Model: model, ProfileEffort: profileEffort}, nil
 }
 func ListModels(ctx context.Context, conn *Connection, provider, endpoint string) ([]Model, error) {
 	params := protocol.ListModelsParams{Provider: &provider}

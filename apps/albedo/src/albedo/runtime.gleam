@@ -2848,7 +2848,7 @@ fn read_media(
   route: String,
 ) -> List(String) {
   case info {
-    None ->
+    None | Some(extension.ModelInfo(input_modalities: [], ..)) ->
       memo.get(media_read(), route)
       |> result.unwrap([])
       |> list.filter(list.contains(media, _))
@@ -2928,9 +2928,21 @@ pub fn clips_held(
   media_copies.held(ledger(runtime), limits, inputs)
 }
 
-fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {
-  use info <- option.then(info)
-  use tokens <- option.map(selection.window(info))
+fn capacity(
+  model: String,
+  info: Option(extension.ModelInfo),
+) -> Option(compaction.Capacity) {
+  use tokens <- option.map(selection.window(model, info))
+  case info {
+    None -> compaction.Capacity(tokens, "compact-at")
+    Some(info) -> catalog_capacity(info, tokens)
+  }
+}
+
+fn catalog_capacity(
+  info: extension.ModelInfo,
+  tokens: Int,
+) -> compaction.Capacity {
   let source = catalogued(info)
   let raised = selection.raised_window(info)
   let source = case raised == info.context_tokens {
@@ -3089,7 +3101,7 @@ fn view_scoped(
           prepared.id,
           model,
           source,
-          capacity(info),
+          capacity(model, info),
           window,
           force,
           summarize,

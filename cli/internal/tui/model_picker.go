@@ -48,6 +48,13 @@ type modelCapsSavedMsg struct {
 
 type ModelPickerCancelMsg struct{}
 
+type modelWindowLoadedMsg struct {
+	err         error
+	profile, id string
+	model       daemon.Model
+	generation  int
+}
+
 type modelCatalogLoadedMsg struct {
 	Err        error
 	Profile    string
@@ -193,7 +200,19 @@ func (m ModelPickerModel) listCmd(c profileCatalog) tea.Cmd {
 			return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Err: errors.New("daemon connection unavailable")}
 		}
 		models, err := daemon.ListSessionProfileModels(ctx, conn, sessionID, c.name)
-		return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Models: models, Err: err}
+		if err != nil {
+			return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Err: err}
+		}
+		for _, seed := range c.models {
+			if slices.ContainsFunc(models, func(model daemon.Model) bool { return model.ID == seed.ID }) {
+				continue
+			}
+			model, lookupErr := daemon.SessionProfileModel(ctx, conn, sessionID, c.name, seed.ID)
+			if lookupErr == nil {
+				models = append(models, model)
+			}
+		}
+		return modelCatalogLoadedMsg{Generation: generation, Profile: c.name, Models: models}
 	}
 }
 
@@ -416,9 +435,22 @@ func raisable(model daemon.Model) bool {
 	return model.MaxContext > model.Context && model.Context > 0
 }
 
-// compactable reports whether a row's model has a window to compact below.
-func compactable(r modelRow) bool {
-	return !r.typed && r.model.Context > 0
+// Wait for the catalog before resolving unlisted IDs individually.
+func (m ModelPickerModel) compactable(r modelRow) bool {
+	return r.model.CapKey != "" || (m.Conn != nil && !m.catalog(r.profile).loading)
+}
+
+func (m ModelPickerModel) editWindow(r modelRow) (ModelPickerModel, tea.Cmd) {
+	if r.model.CapKey == "" {
+		return m, func() tea.Msg {
+			model, err := daemon.SessionProfileModel(m.readCtx, m.Conn, m.SessionID, r.profile, r.model.ID)
+			return modelWindowLoadedMsg{model: model, err: err, profile: r.profile, id: r.model.ID, generation: m.Generation}
+		}
+	}
+	m.editing, m.Error = true, ""
+	m.edit.SetValue(compactTokensOrEmpty(r.model.CompactAt))
+	m.edit.CursorEnd()
+	return m, nil
 }
 
 // window is the context a row would switch with.
@@ -438,6 +470,24 @@ func (m *ModelPickerModel) move(by int) {
 
 func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 	switch msg := msg.(type) {
+	case modelWindowLoadedMsg:
+		r, ok := m.highlighted()
+		if msg.generation != m.Generation || !ok || msg.profile != r.profile || msg.id != r.model.ID || r.model.CapKey != "" || m.confirm.Asking() {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.Error = msg.err.Error()
+			return m, nil
+		}
+		i := slices.IndexFunc(m.catalogs, func(c profileCatalog) bool { return c.name == r.profile })
+		m.catalogs = slices.Clone(m.catalogs)
+		c := &m.catalogs[i]
+		c.models = slices.DeleteFunc(slices.Clone(c.models), func(model daemon.Model) bool { return model.ID == msg.id })
+		c.models = append(c.models, msg.model)
+		r.typed, r.model = false, msg.model
+		m.refilter(false)
+		m.cursor = max(0, slices.IndexFunc(m.rows, func(row modelRow) bool { return row.key() == r.key() }))
+		return m.editWindow(r)
 	case modelCatalogLoadedMsg:
 		if msg.Generation != m.Generation {
 			return m, nil
@@ -538,11 +588,8 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 				return m, nil
 			}
 		case "ctrl+e":
-			if r, ok := m.highlighted(); ok && compactable(r) {
-				m.editing, m.Error = true, ""
-				m.edit.SetValue(compactTokensOrEmpty(r.model.CompactAt))
-				m.edit.CursorEnd()
-				return m, nil
+			if r, ok := m.highlighted(); ok && m.compactable(r) {
+				return m.editWindow(r)
 			}
 		case "left", "right":
 			// Arrows edit a typed search until you move into the list.
@@ -604,7 +651,7 @@ func (m ModelPickerModel) parseWindow(r modelRow) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if limit := m.window(r); int(tokens) > limit {
+	if limit := m.window(r); limit > 0 && int(tokens) > limit {
 		return 0, errors.New("past the model's " + compactTokens(limit) + " window")
 	}
 	return int(tokens), nil

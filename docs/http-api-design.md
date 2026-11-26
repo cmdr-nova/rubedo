@@ -337,8 +337,9 @@ replacement or an explicit removal in the same patch.
 
 Per-model raised-cap and compact-at choices affect subsequent prepared requests.
 Clients use the returned `cap_key` rather than constructing one. A compact-at
-choice can lower a model window, not raise it. Existing requests retain their
-captured settings.
+choice supplies the compaction window when the model has no known window. A
+known model window caps the saved value. Existing requests retain their captured
+settings.
 
 Capability selection uses candidate IDs and the observed catalog revision. The
 daemon resolves IDs to persisted preference keys. This prevents stale discovery
