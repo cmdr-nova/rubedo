@@ -77,6 +77,10 @@ old descriptor, but those writes are no longer in the named log files. Output to
 a terminal or a different destination is unchanged. `albedo daemon status` keeps
 its existing output and does not rotate the log.
 
+Inspection tools search backwards in 64 KiB blocks for the current daemon's
+`inspect: node` announcement. They do not load the whole log, even if that
+announcement is older than the retained tail of a typical short run.
+
 ## Daemon service
 
 ### External declarations

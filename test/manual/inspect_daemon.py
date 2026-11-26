@@ -14,21 +14,22 @@ $ALBEDO_HOME (default ~/.albedo) says which daemon.
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+from inspect_support import inspection_node  # noqa: E402
 
 HOME = Path(os.environ.get("ALBEDO_HOME", Path.home() / ".albedo"))
 
 
 def node() -> str:
     pid = json.loads((HOME / "daemon.json").read_text())["pid"]
-    log = (HOME / "daemon.log").read_text(errors="replace")
-    found = re.findall(rf"inspect: node (albedo_{pid}@\S+)", log)
-    if not found:
-        sys.exit(f"daemon {pid} is not inspectable; restart it with ALBEDO_INSPECT=1")
-    return found[-1]
+    try:
+        return inspection_node(HOME, pid)
+    except ValueError as error:
+        sys.exit(str(error))
 
 
 def expression(argv: list[str]) -> tuple[str, int]:

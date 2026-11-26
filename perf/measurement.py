@@ -21,7 +21,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "test"), str(ROOT / "test/manual")]
 from manual.agent_density import linux_home, processes  # noqa: E402
-from inspect_support import Inspection  # noqa: E402
+from inspect_support import Inspection, inspection_node  # noqa: E402
 
 
 def tree(app, others=False):
@@ -339,8 +339,7 @@ class Probe:
     def __init__(self, app):
         source = Path(__file__).with_name("albedo_perf_probe.erl")
         Inspection(app, source)  # compiles the probe into app.root
-        log = (app.home / "daemon.log").read_text(errors="replace")
-        node = re.findall(rf"inspect: node (albedo_{app.daemon._pid}@[^\s]+)", log)[-1]
+        node = inspection_node(app.home, app.daemon._pid)
         cookie = (app.home / "inspect.cookie").read_text().strip()
         beam = json.dumps(str(app.root / "albedo_perf_probe.beam"))
         loop = (

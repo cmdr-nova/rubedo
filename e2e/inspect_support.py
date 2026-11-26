@@ -1,9 +1,31 @@
 """Bounded Erlang inspection transport shared by isolated daemon scenarios."""
 
 import json
+import os
 import re
 import subprocess
 import uuid
+
+
+def inspection_node(home, pid):
+    """Find the newest matching announcement, scanning backwards in bounded blocks."""
+    pattern = re.compile(rf"inspect: node (albedo_{pid}@[^\s]+)")
+    with (home / "daemon.log").open("rb") as log:
+        end = log.seek(0, os.SEEK_END)
+        suffix = b""
+        while end:
+            start = max(0, end - 65536)
+            log.seek(start)
+            block = log.read(end - start) + suffix
+            # An announcement can straddle a block boundary, but is a short line.
+            matches = pattern.findall(block.decode(errors="replace"))
+            if matches:
+                return matches[-1]
+            suffix = block[:4096]
+            end = start
+    raise ValueError(
+        f"daemon {pid} did not announce an inspection node; enable ALBEDO_INSPECT before boot"
+    )
 
 
 class Inspection:
@@ -24,14 +46,8 @@ class Inspection:
 
     def evaluate(self, expression, *, timeout=40):
         app = self.app
-        log = (app.home / "daemon.log").read_text(errors="replace")
-        nodes = re.findall(rf"inspect: node (albedo_{app.daemon._pid}@[^\s]+)", log)
-        if not nodes:
-            raise AssertionError(
-                "daemon did not announce an inspection node; enable ALBEDO_INSPECT before boot"
-            )
+        node = inspection_node(app.home, app.daemon._pid)
         cookie = (app.home / "inspect.cookie").read_text().strip()
-        node = nodes[-1]
         prefix = (
             f"Node = '{node}', "
             "Call = fun(Module, Function, Arguments) -> "
