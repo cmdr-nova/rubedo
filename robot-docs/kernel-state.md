@@ -37,22 +37,72 @@ components, not a promise about the total file size.
 
 ## Restore and trust
 
-[`load_state`](../python/albedo_state.py) restores path entries and modules,
-kernel state, serialized values, and definition source. It retries values
-deferred by an `AttributeError` after replaying definitions. It reports failures
-and prior skips. If the saved working directory still exists, restore changes to
-it.
+[`load_state`](../python/albedo_state.py) restores path entries, kernel state,
+and definition source eagerly. For a matching writer, namespace values stay in
+the snapshot until their names are used. Saved modules import on first use. The
+outer pickle is scanned into file offsets without retaining value bytes. The
+open snapshot descriptor keeps those offsets valid after a checkpoint replaces
+the path. The `restored` report lists available names, and `lazy` lists names
+not loaded yet. If the indexed reader fails, restore retries the ordinary pickle
+reader and keeps its value bytes pending in memory. The kernel log records that
+fallback. If the saved working directory still exists, restore changes to it.
+
+Before a cell runs, the kernel scans its compiled code and nested code objects
+for names read or deleted. It loads those pending names first. A cell that
+mentions `globals`, `locals`, `vars`, or `dir` loads every pending name. A
+namespace lookup also loads a missing pending name, including reads by older
+functions, `eval` or `exec`, threads, and `__main__`. Loading is serialized by a
+reentrant lock, so concurrent readers get one object. Namespace membership,
+length, iteration, and key views include pending names without loading them.
+Values and items load their values.
+
+A binding written by a cell replaces its pending entry. CPython global stores
+and deletes bypass dict-subclass methods, so code scanning also loads pending
+targets of `STORE_GLOBAL` and `DELETE_GLOBAL`. This scan runs for cells and
+their nested code, replayed definitions, and functions or classes loaded from
+disk. After each cell and before a checkpoint, any live binding wins over
+pending bytes. There is no profile or trace hook. A dynamically compiled string
+that declares a global and deletes it before any read is not covered by that
+scan.
+
+Named references load their dependencies first. Definition replay keeps saved
+classes pending rather than replacing them with fresh classes. Their replayed
+source supplies a fallback if the serialized class cannot load. Functions with
+captured source use the replayed function and its live globals. Captured module
+imports retain their source without importing eagerly when every bound name is a
+pending module. Decorators and default arguments can load names they use during
+replay.
+
+A first-use failure raises `RestoreError` with the name and reason. That pending
+entry is removed, so later reads do not retry it. The next snapshot lists the
+failure in `skipped`. Restore still reports definition failures and prior skips.
+An untouched value is copied into the next snapshot in bounded chunks, without
+unpickling or re-pickling it. Serializer reads of a pending function global use
+the same named-reference encoding as other shared values, rather than loading
+the global while saving. If the streaming writer fails, save reads pending
+slices into bytes and retries the ordinary pickle writer. Neither fallback
+unpickles pending namespace values. The kernel log records the save fallback.
+These paths preserve state if CPython's private pickle internals change, but use
+more memory than the indexed and streaming paths.
+
+After a checkpoint replaces the path, still-pending slices retain the old
+snapshot's inode through their descriptor. That disk allocation remains until
+the last pending slice is loaded or discarded, or the kernel exits. The slices
+are not reindexed against each new snapshot.
 
 When the saved writer matches the running interpreter, restore can load
 functions serialized by that interpreter. Across CPython minors, the same
 bytecode can decode as different instructions. A function can appear to restore
 successfully and then crash the kernel on its first call.
 
-For a different or unknown writer, restore reads portable data and recompiles
-captured definitions from source with the running interpreter. A lambda with
-only a serialized code object cannot be recovered this way. Restore reports its
-name so the session can recreate it from the original cell. If the outer
-snapshot itself requires an unsupported constructor, restore reports an error.
+For a different or unknown writer, restore eagerly reads portable data and
+recompiles captured definitions from source with the running interpreter. A
+lambda with only a serialized code object cannot be recovered this way. Restore
+reports its name so the session can recreate it from the original cell. If the
+outer snapshot itself requires an unsupported constructor, restore reports an
+error. This path creates no lazy entries. Its next checkpoint writes the current
+writer tag, so later restores can be lazy without mixing interpreter-specific
+blobs.
 
 Before reading a different or unknown writer’s state, the kernel copies the
 original bytes into the session’s `<session>.state.originals/` directory. The
@@ -78,6 +128,10 @@ from an older snapshot without that field appears without a parent.
 writing when the path and kernel change counter match and the file's
 modification time and size still match. This is an optimization, not a content
 integrity check. The kernel refuses a snapshot while cells are active or queued.
+A successful matching-writer restore also seeds this unchanged check, so a
+snapshot before any work reuses the original file. A portable restore does not
+seed it, because its next snapshot must write the current interpreter's
+encoding.
 
 Idle resting sessions also checkpoint their kernel namespace in the background
 `checkpoint_idle_ms` (2 s) after a turn settles (`CheckpointKernel` in

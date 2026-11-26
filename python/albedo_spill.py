@@ -271,7 +271,7 @@ def relieve(namespace: dict[str, object], injected: set[str]) -> str:
     held = sorted(
         (
             (size_of(value), name)
-            for name, value in list(namespace.items())
+            for name, value in list(dict.items(namespace))
             if not name.startswith("_")
             and name not in injected
             and not isinstance(

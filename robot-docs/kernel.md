@@ -373,7 +373,9 @@ own timer thread cannot run while native code holds the GIL. Ten seconds past
 the deadline the driver interrupts the cell. A cell the driver answered as
 backgrounded itself gets no such grace. If the cell still runs two seconds after
 the interrupt, the driver ends the kernel and its jobs. The next cell starts a
-fresh kernel and restores the variables last saved to disk.
+fresh kernel and restores the variables last saved to disk. For a matching
+Python writer, those names are available immediately but their values load on
+first use. See [lazy namespace restore](kernel-state.md#restore-and-trust).
 
 ## Session layer
 

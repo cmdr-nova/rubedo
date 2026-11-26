@@ -147,7 +147,7 @@ def _cannot_delete_tool(name: str) -> str:
     return f"cannot delete kernel tool {name!r}"
 
 
-class Namespace(dict[str, object]):
+class Namespace(albedo_state.LazyNamespace):
     """The cell global namespace; tool bindings stay locked once plugins load."""
 
     def __init__(self, initial: dict[str, object]) -> None:
@@ -157,7 +157,10 @@ class Namespace(dict[str, object]):
     def __setitem__(self, key: str, value: object) -> None:
         if key in self.protected and value is not dict.get(self, key):
             raise albedo_shell.Refused(_cannot_assign_tool(key))
-        super().__setitem__(key, value)
+        if not self.pending and not self.failures:
+            dict.__setitem__(self, key, value)
+        else:
+            super().__setitem__(key, value)
 
     def __delitem__(self, key: str) -> None:
         if key in self.protected:
@@ -167,12 +170,17 @@ class Namespace(dict[str, object]):
     def pop(self, key: object, *default: object) -> object:
         if isinstance(key, str) and key in self.protected:
             raise albedo_shell.Refused(_cannot_delete_tool(key))
-        return super().pop(cast(str, key), *default)
+        name = cast(str, key)
+        if name in self.pending:
+            self[name]
+        return super().pop(name, *default)
 
     def popitem(self) -> tuple[str, object]:
         for key in reversed(list(self)):
             if key not in self.protected:
-                return key, super().pop(key)
+                value = self[key]
+                del self[key]
+                return key, value
         raise KeyError("popitem(): dictionary is empty")
 
     def setdefault(self, key: str, default: object = None) -> object:
@@ -192,7 +200,7 @@ class Namespace(dict[str, object]):
     def clear(self) -> None:
         for key in list(self):
             if key not in self.protected and key not in INJECTED:
-                super().__delitem__(key)
+                del self[key]
 
 
 NAMESPACE = Namespace({"__name__": "__main__"})
@@ -1504,6 +1512,9 @@ async def evaluate(
         # Only a trailing expression has a value; a cell with an await runs
         # as a coroutine, which is not one.
         value: object = None
+        NAMESPACE.prepare(prefix)
+        if suffix is not None:
+            NAMESPACE.prepare(suffix)
         ran = cast(object, eval(prefix, NAMESPACE))
         if inspect.isawaitable(ran):
             _ = await cast(Awaitable[object], ran)
@@ -1532,6 +1543,7 @@ async def evaluate(
             setattr(error, "_albedo_cell_id", cell_id)
         raise
     finally:
+        NAMESPACE.reconcile()
         ACTIVE_CAPTURES.discard(cell_id)
 
 
@@ -1839,7 +1851,9 @@ def snapshot(path: str) -> dict[str, object]:
         return SAVED.report
     changes = CHANGES
     kernel = save_kernel(path)
-    state = albedo_state.save_state(path, NAMESPACE, DEFINITIONS, INJECTED, kernel)
+    state = albedo_state.save_state(
+        path, NAMESPACE, DEFINITIONS, INJECTED, kernel, record_death
+    )
     state["output_lost"] = kernel["lost"]
     written = file_id(path)
     SAVED = (
@@ -1861,15 +1875,27 @@ def file_id(path: str) -> tuple[int, int] | None:
 def state_reply(
     message: albedo_api.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
+    global SAVED
     if state is None:
         path = message["path"]
         state = (
             snapshot(path)
             if message["type"] == "snapshot"
             else albedo_state.load_state(
-                path, NAMESPACE, DEFINITIONS, restore_kernel, message.get("originals")
+                path,
+                NAMESPACE,
+                DEFINITIONS,
+                restore_kernel,
+                message.get("originals"),
+                record_death,
             )
         )
+        if "lazy" in state and "error" not in state:
+            identity = file_id(path)
+            if identity is not None:
+                report = dict(state)
+                report["saved"] = report.pop("restored", [])
+                SAVED = SavedSnapshot(path, CHANGES, identity, report)
     return {
         "type": "done",
         "id": message["id"],

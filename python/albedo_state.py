@@ -13,7 +13,7 @@ import pickle
 import sys
 import tempfile
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, KeysView
 from typing import Any, BinaryIO, Literal, Protocol, cast
 
 # Saved state is the session's own namespace, written by this kernel into the
@@ -87,16 +87,15 @@ def dumps_within(
     copy, and an instance would no longer be an instance of its class's name.
     """
     sink = _Bounded(limit)
-    if not shared:
-        serialiser.dump(value, sink)
-        return sink.getvalue()
     # dill's Pickler, or pickle's: a subclass hooks persistent_id either way.
     base: Any = getattr(serialiser, "Pickler")
     root = id(value)
 
     class Referring(base):
         def persistent_id(self, obj: object) -> object:
-            name = shared.get(id(obj)) if id(obj) != root else None
+            if isinstance(obj, _SavingName):
+                return ("albedo-name", obj.name)
+            name = (shared or {}).get(id(obj)) if id(obj) != root else None
             return None if name is None else ("albedo-name", name)
 
     Referring(sink).dump(value)
@@ -117,9 +116,10 @@ def loads_shared(
     class Resolving(base):
         def persistent_load(self, pid: object) -> object:
             if isinstance(pid, tuple) and len(pid) == 2 and pid[0] == "albedo-name":
-                if pid[1] in namespace:
+                try:
                     return namespace[pid[1]]
-                raise MissingName(pid[1])
+                except KeyError:
+                    raise MissingName(pid[1]) from None
             raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
 
     return Resolving(io.BytesIO(data)).load()
@@ -153,33 +153,375 @@ def preserve_original(path: str, file: BinaryIO, archive: str) -> str:
     return digest.hexdigest()
 
 
+class _Backing:
+    def __init__(self, file: BinaryIO) -> None:
+        self.fd = os.dup(file.fileno())
+
+    def fileno(self) -> int:
+        return self.fd
+
+    def __del__(self) -> None:
+        os.close(self.fd)
+
+
+class _Slice:
+    """One serialized value in an opened snapshot, retained across replacement."""
+
+    def __init__(self, file: _Backing, offset: int, size: int) -> None:
+        self.file, self.offset, self.size = file, offset, size
+
+    def read(self) -> bytes:
+        data = os.pread(self.file.fileno(), self.size, self.offset)
+        if len(data) != self.size:
+            raise EOFError("saved value was truncated")
+        return data
+
+
+# These pure-Python codecs change only the handling of bytes in `names`.
+# The file remains an ordinary pickle, readable by older kernels.
+_IndexBase: Any = getattr(pickle, "_Unpickler", object)
+_StreamBase: Any = getattr(pickle, "_Pickler", object)
+
+
+class _IndexedUnpickler(_IndexBase):
+    dispatch: Any = getattr(_IndexBase, "dispatch", {}).copy()
+
+    def __init__(self, file: BinaryIO) -> None:
+        self.file = os.fdopen(os.dup(file.fileno()), "rb")
+        self.file.seek(file.tell())
+        self.backing = _Backing(self.file)
+        try:
+            super().__init__(self.file)
+        except BaseException:
+            self.file.close()
+            raise
+        self.names: object = None
+
+    def load(self) -> object:
+        try:
+            return super().load()
+        finally:
+            self.file.close()
+
+    def load_empty_dictionary(self) -> None:
+        is_names = len(self.metastack) == 1 and self.stack[-1:] == ["names"]
+        super().load_empty_dictionary()
+        if is_names:
+            self.names = self.stack[-1]
+
+    def _bytes(self, width: int) -> None:
+        size = int.from_bytes(self.read(width), "little")
+        container = self.metastack[-1][-1] if self.metastack else None
+        if len(self.stack) >= 2 and self.stack[-2] is self.names:
+            container = self.names
+        if container is not self.names or self.names is None:
+            self.append(self.read(size))
+            return
+        frame = self._unframer.current_frame
+        if frame is not None and frame.tell() < len(frame.getbuffer()):
+            offset = self.file.tell() - len(frame.getbuffer()) + frame.tell()
+            if frame.tell() + size > len(frame.getbuffer()):
+                raise pickle.UnpicklingError("saved value crosses a pickle frame")
+            frame.seek(size, 1)
+        else:
+            offset = self.file.tell()
+            self.file.seek(size, 1)
+        self.append(_Slice(self.backing, offset, size))
+
+    def load_short_binbytes(self) -> None:
+        self._bytes(1)
+
+    def load_binbytes(self) -> None:
+        self._bytes(4)
+
+    def load_binbytes8(self) -> None:
+        self._bytes(8)
+
+    dispatch[pickle.EMPTY_DICT[0]] = load_empty_dictionary
+    dispatch[pickle.SHORT_BINBYTES[0]] = load_short_binbytes
+    dispatch[pickle.BINBYTES[0]] = load_binbytes
+    dispatch[pickle.BINBYTES8[0]] = load_binbytes8
+
+
+class _StreamingPickler(_StreamBase):
+    dispatch: Any = getattr(_StreamBase, "dispatch", {}).copy()
+
+    def save_slice(self, value: _Slice) -> None:
+        self.framer.commit_frame(force=True)
+        self.framer.file_write(pickle.BINBYTES + value.size.to_bytes(4, "little"))
+        offset, remaining = value.offset, value.size
+        while remaining:
+            chunk = os.pread(value.file.fileno(), min(256 * 1024, remaining), offset)
+            if not chunk:
+                raise EOFError("saved value was truncated")
+            self.framer.file_write(chunk)
+            offset += len(chunk)
+            remaining -= len(chunk)
+        self.memoize(value)
+
+    dispatch[_Slice] = save_slice
+
+
+class _SavingName:
+    """A pending global read by dill while saving, encoded as an albedo-name reference."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class RestoreError(RuntimeError):
+    """A saved name could not be loaded at its first use."""
+
+
+class LazyNamespace(dict[str, object]):
+    """A namespace whose missing names can still live in a snapshot."""
+
+    def __init__(self, initial: dict[str, object] | None = None) -> None:
+        super().__init__(initial or {})
+        self.pending: dict[str, _Slice | bytes | str] = {}
+        self.failures: dict[str, str] = {}
+        self.replayed: dict[str, object] = {}
+        self.loading: set[str] = set()
+        self.lock: Any = None
+        self.saving: Any = None
+        self.serialiser: _Serialiser | None = None
+        self._prepared: Any = None
+        self._global_codes: Any = None
+
+    def __missing__(self, name: str) -> object:
+        if self.lock is None:
+            raise KeyError(name)
+        with self.lock:
+            if dict.__contains__(self, name):
+                return dict.__getitem__(self, name)
+            if name not in self.pending:
+                raise KeyError(name)
+            if (
+                self.saving is not None
+                and getattr(self.saving, "active", False)
+                and not self.loading
+                and sys._getframe(1).f_globals.get("__name__")
+                in {"dill.detect", "dill._dill"}
+            ):
+                return _SavingName(name)
+            if name in self.loading:
+                if name in self.replayed:
+                    return self.replayed[name]
+                raise RestoreError(
+                    f"could not restore {name!r}: cyclic saved reference"
+                )
+            self.loading.add(name)
+            entry = self.pending[name]
+            try:
+                if isinstance(entry, str):
+                    value = importlib.import_module(entry)
+                else:
+                    blob = entry.read() if isinstance(entry, _Slice) else entry
+                    assert self.serialiser is not None
+                    value = loads_shared(self.serialiser, blob, self)
+            except BaseException as error:
+                if name in self.replayed:
+                    value = self.replayed[name]
+                else:
+                    reason = f"{type(error).__name__}: {error}"[:200]
+                    self.failures[name] = reason
+                    raise RestoreError(
+                        f"could not restore {name!r}: {reason}"
+                    ) from error
+            finally:
+                self.loading.remove(name)
+                self.pending.pop(name, None)
+            if not dict.__contains__(self, name):
+                dict.__setitem__(self, name, value)
+            self.replayed.pop(name, None)
+            self.prepare_globals(value)
+            return dict.__getitem__(self, name)
+
+    def __setitem__(self, name: str, value: object, /) -> None:
+        if self.lock is None:
+            super().__setitem__(name, value)
+            return
+        with self.lock:
+            self.pending.pop(name, None)
+            self.failures.pop(name, None)
+            self.replayed.pop(name, None)
+            super().__setitem__(name, value)
+            self.prepare_globals(value)
+
+    def __delitem__(self, name: str, /) -> None:
+        if self.lock is None:
+            super().__delitem__(name)
+            return
+        with self.lock:
+            if name in self.pending:
+                self[name]
+            super().__delitem__(name)
+            self.failures.pop(name, None)
+            self.replayed.pop(name, None)
+
+    def __contains__(self, name: object) -> bool:
+        return dict.__contains__(self, name) or name in self.pending
+
+    def keys(self) -> Any:
+        return KeysView(self)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(dict.fromkeys(dict.keys(self)) | dict.fromkeys(self.pending))
+
+    def __len__(self) -> int:
+        return dict.__len__(self) + len(self.pending.keys() - dict.keys(self))
+
+    def items(self):
+        self.materialise()
+        return dict.items(self)
+
+    def values(self):
+        self.materialise()
+        return dict.values(self)
+
+    def copy(self) -> dict[str, object]:
+        self.materialise()
+        return dict.copy(self)
+
+    def __repr__(self) -> str:
+        self.materialise()
+        return dict.__repr__(self)
+
+    def get(self, key: object, default: object = None) -> object:
+        try:
+            return self[cast(str, key)]
+        except KeyError:
+            return default
+
+    def materialise(self) -> None:
+        for name in list(self.pending):
+            self[name]
+
+    def prepare(self, code: types.CodeType) -> None:
+        if not self.pending:
+            return
+        import dis
+
+        prepared = self._prepared.get(code)
+        if prepared is None:
+            names: set[str] = set()
+            reflect = False
+            todo = [code]
+            while todo:
+                current = todo.pop()
+                for instruction in dis.get_instructions(current):
+                    if instruction.opname.startswith(
+                        ("LOAD_", "DELETE_")
+                    ) and instruction.opname not in {"LOAD_CONST", "LOAD_SMALL_INT"}:
+                        name = instruction.argval
+                        if isinstance(name, str):
+                            names.add(name)
+                reflect |= bool(
+                    set(current.co_names) & {"globals", "locals", "vars", "dir"}
+                )
+                todo.extend(
+                    c for c in current.co_consts if isinstance(c, types.CodeType)
+                )
+            prepared = names, reflect
+            self._prepared[code] = prepared
+        names, reflect = prepared
+        self.prepare_global_code(code)
+        for name in list(self.pending) if reflect else names & self.pending.keys():
+            self[name]
+
+    def prepare_global_code(self, code: types.CodeType) -> None:
+        if not self.pending or code in self._global_codes:
+            return
+        import dis
+
+        self._global_codes.add(code)
+        for instruction in dis.get_instructions(code):
+            if instruction.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}:
+                if instruction.argval in self.pending:
+                    self[instruction.argval]
+        for constant in code.co_consts:
+            if isinstance(constant, types.CodeType):
+                self.prepare_global_code(constant)
+
+    def prepare_globals(self, value: object) -> None:
+        if not self.pending:
+            return
+        if isinstance(value, types.FunctionType):
+            self.prepare_global_code(value.__code__)
+        elif isinstance(value, type):
+            for member in vars(value).values():
+                if isinstance(member, (staticmethod, classmethod)):
+                    member = member.__func__
+                if isinstance(member, types.FunctionType):
+                    self.prepare_global_code(member.__code__)
+                elif isinstance(member, property):
+                    for method in (member.fget, member.fset, member.fdel):
+                        if method is not None:
+                            self.prepare_global_code(method.__code__)
+
+    def reconcile(self) -> None:
+        # CPython STORE_GLOBAL writes directly into the dict, bypassing __setitem__.
+        for name in self.pending.keys() & dict.keys(self):
+            self.pending.pop(name, None)
+
+
+def _codec_fallback(
+    log: Callable[[str], None] | None, operation: str, error: BaseException
+) -> None:
+    if log is not None:
+        try:
+            log(
+                f"kernel state {operation} fell back to standard pickle: {type(error).__name__}: {error}"[
+                    :400
+                ]
+            )
+        except Exception:
+            pass
+
+
 def save_state(
     path: str,
     namespace: dict[str, object],
     definitions: dict[str, str],
     injected: set[str],
     kernel: object = None,
+    log: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
     """Serialise values and readable top-level definitions within fixed caps.
     `kernel` is the kernel's own state (retained output, the job book), saved
     as it is and handed back to load_state's `restore_kernel`."""
     serialiser, kind = engine()
-    payload: dict[str, bytes] = {}
+    payload: dict[str, bytes | _Slice] = {}
     modules: dict[str, str] = {}
     skipped: list[dict[str, str]] = []
-    total = 0
+    if isinstance(namespace, LazyNamespace):
+        namespace.reconcile()
+        skipped.extend({"name": n, "reason": r} for n, r in namespace.failures.items())
+        for name, entry in namespace.pending.items():
+            if name.startswith("_") or name in injected:
+                continue
+            if isinstance(entry, str):
+                modules[name] = entry
+            else:
+                payload[name] = entry
+    total = sum(v.size if isinstance(v, _Slice) else len(v) for v in payload.values())
     largest: list[tuple[str, int]] = []
+    largest.extend(
+        (n, v.size if isinstance(v, _Slice) else len(v))
+        for n, v in payload.items()
+        if (v.size if isinstance(v, _Slice) else len(v)) >= 64 * 1024
+    )
     shared = {
         id(value): name
-        for name, value in list(namespace.items())
+        for name, value in list(dict.items(namespace))
         if not name.startswith("_")
         and name not in injected
         and isinstance(value, (types.FunctionType, type))
     }
-    for name in list(namespace.keys()):
+    for name in list(dict.keys(namespace)):
         if name.startswith("_") or name in injected:
             continue
-        value = namespace.get(name, injected)
+        value = dict.get(namespace, name, injected)
         if value is injected:
             continue
         if isinstance(value, types.ModuleType):
@@ -190,7 +532,16 @@ def save_state(
         if replayed and kind == "pickle":
             continue
         try:
-            blob = dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
+            if isinstance(namespace, LazyNamespace) and namespace.saving is not None:
+                namespace.saving.active = True
+            try:
+                blob = dumps_within(serialiser, value, STATE_MAX_VALUE, shared)
+            finally:
+                if (
+                    isinstance(namespace, LazyNamespace)
+                    and namespace.saving is not None
+                ):
+                    namespace.saving.active = False
         except BaseException as error:
             reason = (
                 f"over the {STATE_MAX_VALUE}-byte per-variable cap"
@@ -241,24 +592,32 @@ def save_state(
         )
         try:
             with os.fdopen(handle, "wb") as file:
-                pickle.dump(
-                    {
-                        # Keep this first so restore can select a decoder before loading plugin state.
-                        "writer_python": sys.implementation.cache_tag,
-                        "cwd": cwd,
-                        "path": [
-                            entry
-                            for entry in sys.path
-                            if isinstance(entry, str) and entry not in START_PATH
-                        ],
-                        "modules": modules,
-                        "names": payload,
-                        "definitions": saved_definitions,
-                        "kernel": kernel,
-                        "skipped": skipped,
-                    },
-                    file,
-                )
+                snapshot = {
+                    # Keep this first so restore can select a decoder before loading plugin state.
+                    "writer_python": sys.implementation.cache_tag,
+                    "cwd": cwd,
+                    "path": [
+                        entry
+                        for entry in sys.path
+                        if isinstance(entry, str) and entry not in START_PATH
+                    ],
+                    "modules": modules,
+                    "names": payload,
+                    "definitions": saved_definitions,
+                    "kernel": kernel,
+                    "skipped": skipped,
+                }
+                try:
+                    _StreamingPickler(file).dump(snapshot)
+                except BaseException as error:
+                    _codec_fallback(log, "streamed save", error)
+                    snapshot["names"] = {
+                        name: value.read() if isinstance(value, _Slice) else value
+                        for name, value in payload.items()
+                    }
+                    file.seek(0)
+                    file.truncate()
+                    pickle.dump(snapshot, file)
             os.replace(temporary, path)
         except BaseException:
             os.unlink(temporary)
@@ -346,17 +705,24 @@ def load_state(
     definitions: dict[str, str],
     restore_kernel: Callable[[object], list[str]] | None = None,
     archive: str | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
-    """Restore the added sys.path entries and modules, the kernel's own state,
-    then pickled values (which may refer to it), then replay definitions in
-    their saved order."""
+    """Restore kernel state and definitions, deferring matching-writer values until use."""
     original = None
     try:
         with open(path, "rb") as file:
             writer = snapshot_writer(file)
             compatible = writer is not None and writer == sys.implementation.cache_tag
             if compatible:
-                saved = cast(dict[str, object], pickle.load(file))
+                if isinstance(namespace, LazyNamespace):
+                    try:
+                        saved = cast(dict[str, object], _IndexedUnpickler(file).load())
+                    except BaseException as error:
+                        _codec_fallback(log, "indexed restore", error)
+                        file.seek(0)
+                        saved = cast(dict[str, object], pickle.load(file))
+                else:
+                    saved = cast(dict[str, object], pickle.load(file))
             else:
                 original = preserve_original(path, file, archive or path + ".originals")
                 file.seek(0)
@@ -376,7 +742,11 @@ def load_state(
     for entry in reversed(cast(list[object], saved.get("path", []))):
         if isinstance(entry, str) and entry not in sys.path:
             sys.path.insert(0, entry)
-    for name, module in cast(dict[str, str], saved.get("modules", {})).items():
+    for name, module in (
+        {}
+        if isinstance(namespace, LazyNamespace) and compatible
+        else cast(dict[str, str], saved.get("modules", {}))
+    ).items():
         try:
             namespace[name] = importlib.import_module(module)
         except BaseException as error:
@@ -393,6 +763,16 @@ def load_state(
             output_lost = restore_kernel(saved["kernel"])
         except BaseException as error:
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
+    if isinstance(namespace, LazyNamespace) and compatible:
+        return _restore_lazy(
+            saved,
+            namespace,
+            definitions,
+            serialiser,
+            kind,
+            original,
+            output_lost,
+        )
     incompatible: dict[str, str] = {}
     deferred: list[tuple[str, bytes]] = []
     # The values loaded, by name.
@@ -491,6 +871,105 @@ def load_state(
         "defs": defs,
         "failed": failed,
         # What the save could not keep is as lost as what fails to load.
+        "skipped": saved.get("skipped", []),
+        "engine": kind,
+    }
+    if original is not None:
+        result["original_sha256"] = original
+    if output_lost is not None:
+        result["output_lost"] = output_lost
+    return result
+
+
+def _restore_lazy(
+    saved: dict[str, object],
+    namespace: LazyNamespace,
+    definitions: dict[str, str],
+    serialiser: _Serialiser,
+    kind: str,
+    original: str | None,
+    output_lost: list[str] | None,
+) -> dict[str, object]:
+    import ast
+    import threading
+    import weakref
+
+    namespace.lock = threading.RLock()
+    namespace.saving = threading.local()
+    namespace.serialiser = serialiser
+    namespace._prepared = weakref.WeakKeyDictionary()
+    namespace._global_codes = weakref.WeakSet()
+    namespace.pending.clear()
+    namespace.failures.clear()
+    namespace.replayed.clear()
+    namespace.pending.update(cast(dict[str, _Slice | bytes], saved.get("names", {})))
+    namespace.pending.update(cast(dict[str, str], saved.get("modules", {})))
+    available = set(namespace.pending)
+    failed: list[dict[str, str]] = []
+    defs: list[str] = []
+    for item in cast(list[dict[str, str]], saved.get("definitions", [])):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not isinstance(item.get("source"), str)
+        ):
+            continue
+        name, source = item["name"], item["source"]
+        pending_class = None
+        loaded_classes = {n: v for n, v in dict.items(namespace) if isinstance(v, type)}
+        try:
+            tree = ast.parse(source)
+            statement = tree.body[0] if len(tree.body) == 1 else None
+            if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                bound = {
+                    alias.asname
+                    or (
+                        alias.name.split(".")[0]
+                        if isinstance(statement, ast.Import)
+                        else alias.name
+                    )
+                    for alias in statement.names
+                }
+                defer_import = all(
+                    isinstance(namespace.pending.get(n), str) for n in bound
+                )
+            else:
+                defer_import = False
+            if isinstance(statement, ast.ClassDef):
+                pending_class = namespace.pending.pop(statement.name, None)
+            if not defer_import:
+                code = compile(tree, "<albedo:state>", "exec")
+                namespace.prepare_global_code(code)
+                exec(code, namespace)
+            if pending_class is not None and isinstance(statement, ast.ClassDef):
+                namespace.replayed[statement.name] = namespace[statement.name]
+                dict.__delitem__(namespace, statement.name)
+                namespace.pending[statement.name] = pending_class
+            dict.update(namespace, loaded_classes)
+        except BaseException as error:
+            failed.append(
+                {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
+            )
+            if pending_class is not None:
+                namespace.pending[name] = pending_class
+        else:
+            if source not in definitions.values():
+                key = name
+                while key in definitions:
+                    key += "#2"
+                definitions[key] = source
+            available.add(name)
+            defs.append(name)
+    namespace.reconcile()
+    directory = saved.get("cwd")
+    if isinstance(directory, str) and os.path.isdir(directory):
+        os.chdir(directory)
+    result: dict[str, object] = {
+        "restored": sorted(available - namespace.failures.keys()),
+        "lazy": sorted(namespace.pending),
+        "defs": defs,
+        "failed": failed
+        + [{"name": n, "reason": r} for n, r in namespace.failures.items()],
         "skipped": saved.get("skipped", []),
         "engine": kind,
     }
