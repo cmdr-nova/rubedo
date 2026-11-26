@@ -279,7 +279,7 @@ fn settle_failure(
           ))
           Later(delay)
         }
-        client.Refused(reason) -> {
+        client.Refused(reason) | client.Absent(reason) -> {
           use current <- result.try(
             sql.binding(conn, row.session) |> albedo_sqlite.optional_first,
           )

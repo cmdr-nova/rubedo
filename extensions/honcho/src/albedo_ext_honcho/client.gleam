@@ -22,11 +22,12 @@ pub type Failure {
   Retry(String)
   Refused(String)
   Unknown(String)
+  Absent(String)
 }
 
 pub fn describe(error: Failure) -> String {
   case error {
-    Retry(reason) | Refused(reason) | Unknown(reason) -> reason
+    Retry(reason) | Refused(reason) | Unknown(reason) | Absent(reason) -> reason
   }
 }
 
@@ -128,6 +129,7 @@ fn post(
     albedo_http.Headers(code, _, _) -> {
       let status = "Honcho returned HTTP " <> int.to_string(code)
       case code {
+        404 -> Error(Absent(status))
         429 -> Error(Retry(status))
         408 | 425 -> Error(failed(request, status))
         n if n >= 500 -> Error(failed(request, status))

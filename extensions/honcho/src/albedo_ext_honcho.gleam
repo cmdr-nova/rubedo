@@ -214,7 +214,14 @@ fn ask(
             ledger.Access(context.storage, enabled_by_default, attachment),
             context.session,
             fn(dest, remote, check) {
-              client.chat(dest, remote, question, check)
+              // A session without a delivered turn has no remote session yet.
+              case client.chat(dest, remote, question, check) {
+                Error(client.Absent(_)) -> {
+                  use _ <- result.try(client.ensure(dest, remote, check))
+                  client.chat(dest, remote, question, check)
+                }
+                answer -> answer
+              }
             },
           )
           |> result.map(json.string)
