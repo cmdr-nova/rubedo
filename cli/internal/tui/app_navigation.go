@@ -68,6 +68,9 @@ func (m *Workspace) openExtensionPicker() tea.Cmd {
 		return nil
 	}
 	m.ExtensionPicker = NewExtensionPickerModel(m.Conn, m.ActiveSession.ID)
+	if m.State == AppStateSettings {
+		m.ExtensionPicker.settings = &m.Settings
+	}
 	return m.openScreen(AppStateExtensionPicker, &m.ExtensionPicker)
 }
 

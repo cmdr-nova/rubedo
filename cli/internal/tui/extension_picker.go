@@ -16,6 +16,13 @@ import (
 
 type ExtensionItem = daemon.ExtensionSummary
 
+func extensionTitle(ext ExtensionItem) string {
+	if ext.Title != "" && ext.Title != ext.Name {
+		return ext.Title
+	}
+	return providerName(ext.Name, "")
+}
+
 type ExtensionPickerDoneMsg struct{}
 type ExtensionPickerChangedMsg struct{}
 
@@ -44,6 +51,7 @@ const (
 // this session's own choice side by side. Enter changes the global default;
 // shift+enter changes this session only.
 type ExtensionPickerModel struct {
+	settings   *settingsIndex
 	Conn       *daemon.Connection
 	SessionID  string
 	Extensions []ExtensionItem
@@ -188,7 +196,7 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 		if scope == scopeSession {
 			scopeText = "for this session"
 		}
-		prompt := fmt.Sprintf("Switch memory to %s %s?", providerName(ext.Name, ""), scopeText)
+		prompt := fmt.Sprintf("Switch memory to %s %s?", extensionTitle(ext), scopeText)
 		suffix := ""
 		for _, old := range m.Extensions {
 			chosen := old.GlobalEnabled
@@ -220,11 +228,11 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 	}
 	switch scope {
 	case scopeInherit:
-		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", providerName(ext.Name, "")))
+		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", extensionTitle(ext)))
 	case scopeSession:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], providerName(ext.Name, "")))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext)))
 	default:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], providerName(ext.Name, "")))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext)))
 	}
 }
 
@@ -255,6 +263,9 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 		}
 		m.Error = ""
 		m.setExtensions(msg.Extensions)
+		if m.settings != nil {
+			return m, func() tea.Msg { return refreshSettingsPanesMsg{} }
+		}
 		return m, nil
 
 	case extensionToggledMsg:
@@ -315,11 +326,8 @@ func (m ExtensionPickerModel) Update(msg tea.Msg) (ExtensionPickerModel, tea.Cmd
 				m.askToggle(scopeInherit)
 			}
 		case "ctrl+w":
-			if ext.Name == "webhooks" && ext.Enabled {
-				return m, func() tea.Msg { return ChatOpenWebhooksPageMsg{} }
-			}
-			if ext.Name == "discord" && ext.Enabled {
-				return m, func() tea.Msg { return ChatOpenDiscordPageMsg{} }
+			if _, target := m.settingsAction(ext); target != nil {
+				return m, func() tea.Msg { return target }
 			}
 		case "ctrl+r":
 			m.Loading, m.Error, m.Notice = true, "", ""
@@ -374,8 +382,8 @@ func onOff(on bool) string {
 }
 
 // extensionDetails returns pane facts, with the scope being confirmed first.
-func extensionDetails(ext ExtensionItem, asked string, width int) []string {
-	lines := paneTitle(providerName(ext.Name, ""), ext.Description, width)
+func (m ExtensionPickerModel) extensionDetails(ext ExtensionItem, asked string, width int) []string {
+	lines := paneTitle(extensionTitle(ext), ext.Description, width)
 	if ext.Quarantined != "" {
 		for _, line := range svWrap("quarantined: "+ext.Quarantined, width, 6) {
 			lines = append(lines, chrome.DefaultStyles.Error.Render(line))
@@ -391,7 +399,13 @@ func extensionDetails(ext ExtensionItem, asked string, width int) []string {
 		slices.Reverse(facts)
 	}
 	lines = append(lines, slices.Concat(facts...)...)
-	lines = append(lines, factRows("needs", joinOr(ext.Requires, ", ", "none"), width)...)
+	requires := slices.Clone(ext.Requires)
+	for i, id := range requires {
+		if at := slices.IndexFunc(m.Extensions, func(item ExtensionItem) bool { return item.Name == id }); at >= 0 {
+			requires[i] = extensionTitle(m.Extensions[at])
+		}
+	}
+	lines = append(lines, factRows("needs", joinOr(requires, ", ", "none"), width)...)
 	lines = append(lines, factRows("provides", joinOr(extensionCapabilities(ext), " · ", "not reported"), width)...)
 	if ext.Quarantined != "" {
 		return lines
@@ -422,6 +436,22 @@ func joinOr(items []string, sep, empty string) string {
 	return strings.Join(items, sep)
 }
 
+func (m ExtensionPickerModel) settingsAction(ext ExtensionItem) (string, tea.Msg) {
+	if m.settings != nil {
+		if m.settings.paneFor(ext.Name) != nil {
+			return "settings", settingsDestination("extension/" + ext.Name)
+		}
+	} else if ext.Enabled {
+		switch ext.Name {
+		case "webhooks":
+			return extensionTitle(ext), ChatOpenWebhooksPageMsg{}
+		case "discord":
+			return extensionTitle(ext), ChatOpenDiscordPageMsg{}
+		}
+	}
+	return "", nil
+}
+
 func (m ExtensionPickerModel) footer(width int) string {
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.Footer(width, m.Error)
@@ -437,8 +467,8 @@ func (m ExtensionPickerModel) footer(width int) string {
 	if ext.Overridden {
 		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "follow global"})
 	}
-	if (ext.Name == "webhooks" || ext.Name == "discord") && ext.Enabled {
-		hints = append(hints, chrome.Hint{Key: "ctrl+w", Does: ext.Name})
+	if label, target := m.settingsAction(ext); target != nil {
+		hints = append(hints, chrome.Hint{Key: "ctrl+w", Does: label})
 	}
 	hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 
@@ -486,7 +516,7 @@ func (m ExtensionPickerModel) Page() terminalui.Page {
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/extensions"), right, m.footer(max(1, m.Width)))
 	if ext, ok := m.current(); ok && m.confirm.Asking() {
-		frame.Detail = detailPane(func(width int) []string { return extensionDetails(ext, m.confirm.What, width) })
+		frame.Detail = detailPane(func(width int) []string { return m.extensionDetails(ext, m.confirm.What, width) })
 	}
 	return frame
 }

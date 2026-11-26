@@ -86,15 +86,28 @@ recovery, and [plugins](plugins.md) for contribution types.
 
 ### Settings panes
 
-Extensions declare their settings through `SettingsPlugin`. A declaration's
-section name is its owner's extension ID. The web and terminal clients match
-[declared settings](settings.md) to the enabled extensions in the global
-inventory. A section with editable fields gets a destination and a form in both
-clients. The clients match service providers and saved accounts from `/auth` by
-provider ID and include the account controls in the same pane. A service with
-only account controls gets its own entry. The clients choose placement and
-controls. An extension author adds no client code or UI metadata. See
-[web settings](web.md#settings) and [the terminal client](tui.md).
+For a field editor, give the section the same name as its extension ID and
+register its editable fields with `SettingsPlugin`. The clients match sections
+from `/settings/extension_settings` to globally enabled extensions outside
+quarantine. The section label names the entry under **settings → extensions**.
+The [extension author guide](../docs/extensions.md#read-settings) shows a
+complete field declaration.
+
+For a service sign-in, register a `LoginPlugin` with kind `oauth.Service`. The
+clients match providers and saved service accounts from `/auth` by provider ID.
+Reuse the section name as the provider ID to put the account controls beside the
+fields. A service with only an account gets its own entry. A saved service
+account remains accessible when its provider stops offering sign-in. Model
+accounts belong under **providers**.
+
+The [web pane builder](../web/src/lib/settings/panes.ts) and
+[terminal settings index](../cli/internal/tui/settings_index.go) own navigation
+and controls. Both generate field editors from the declaration. A service with a
+dedicated management screen also shows its declared settings in its pane. For
+example, **Discord** includes message debounce. Its bot manager appears in the
+same web pane and opens from **manage Discord** in the terminal when a session
+is open. See [web settings](web.md#settings) and
+[terminal settings](tui.md#settings).
 
 ## SDK imports and native bindings
 

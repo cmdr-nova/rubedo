@@ -97,10 +97,11 @@ to the screen that owns it. The index matches enabled owners in the global
 inventory to their [declared settings](extensions.md#settings-panes). Declared
 field panes also work from the session picker. Open **extensions** to choose
 one, or type its name directly in the settings index. Inside **extensions**,
-**all settings** searches every declared field. Session-specific choices appear
-when a session is open. Use the shared
-[client conventions](contributing.md#preserve-client-conventions) when naming a
-destination.
+**all settings** searches every declared field. In **manage extensions**, Ctrl+W
+opens the selected extension’s settings when it has a pane. Escape returns to
+the filtered list. Session-specific choices appear when a session is open. Use
+the shared [client conventions](contributing.md#preserve-client-conventions)
+when naming a destination.
 
 ## Terminal preferences
 
@@ -152,7 +153,9 @@ live in one table, `accountServices`; other sign-in services keep the daemon's
 label and detail. Each service section ends with a row that adds an account, and
 a service with two or more accounts numbers them and shows its rotation mode on
 the section rule. With no accounts, no keys, and no setups, the screen shows the
-first-run choices, including **tool sign-ins** when a service is available.
+first-run choices from the daemon’s model sign-ins, followed by **API key or
+endpoint**. In `/accounts`, **tool sign-ins** opens service accounts when a
+service is available.
 
 Enter starts sign-in or renews an account that needs it. The row stays in its
 section while sign-in runs. For a device grant, confirm the displayed code in

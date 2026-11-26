@@ -47,7 +47,7 @@ const labels: Record<string, string> = {
 };
 
 export const providerLabel = (extension: string, declared?: string) =>
-  labels[extension] ?? (declared || extension);
+  Object.hasOwn(labels, extension) ? labels[extension] : declared || extension;
 
 /**
  * The sign-in services the accounts page leads with, in this order: what a
@@ -63,11 +63,6 @@ export const services: { extension: string; label: string; blurb: string }[] = [
     blurb: 'Gemini 4 Carbon, Argon, Hydrogen',
   },
 ];
-
-// Sign-ins name their protocol here; the daemon would refuse a wrong one.
-const signInProtocol: Record<string, 'responses' | 'chat_completions'> = {
-  codex: 'responses',
-};
 
 /** Extensions whose API keys are saved as accounts rather than on the profile. */
 export const keyAccountExtensions = new Set([
@@ -219,7 +214,7 @@ export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
       extension: provider.id,
       name: provider.id,
       login: provider.id,
-      protocol: signInProtocol[provider.id] ?? 'chat_completions',
+      protocol: provider.id === 'codex' ? 'responses' : 'chat_completions',
     }));
   return [...signIns, ...keyForms];
 }

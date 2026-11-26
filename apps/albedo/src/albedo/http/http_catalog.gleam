@@ -5,6 +5,7 @@ import albedo/composition/shelves
 import albedo/kernel/base
 import albedo/runtime
 import albedo/runtime/catalog as session_catalog
+import albedo_bytes/scalars
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/extension
@@ -25,6 +26,7 @@ pub fn global_extensions(
     list.map(runtime.installed(host), fn(item) {
       json.object([
         #("id", json.string(item.name)),
+        #("title", json.string(shelves.title(item))),
         #("description", json.string(item.description)),
         #("requires", json.array(item.requires, json.string)),
         #("enabled", json.bool(dict.has_key(active, item.name))),
@@ -36,6 +38,7 @@ pub fn global_extensions(
     list.map(runtime.quarantined(host), fn(item) {
       json.object([
         #("id", json.string(item.name)),
+        #("title", json.string(scalars.take(item.name, 256))),
         #("description", json.string(item.description)),
         #("requires", json.array([], json.string)),
         #("enabled", json.bool(False)),

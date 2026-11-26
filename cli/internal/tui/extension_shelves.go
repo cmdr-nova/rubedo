@@ -13,11 +13,11 @@ import (
 type extensionShelf struct{ key, name, note string }
 
 var extensionShelves = []extensionShelf{
-	{"memory", "Memory", "one at a time"},
-	{"reach", "Reach", ""},
-	{"channels", "Channels", ""},
-	{"providers", "Providers", ""},
-	{"builtins", "Builtins", ""},
+	{"memory", "memory", "one at a time"},
+	{"reach", "reach", ""},
+	{"channels", "channels", ""},
+	{"providers", "providers", ""},
+	{"builtins", "builtins", ""},
 }
 
 func memoryStrategy(ext ExtensionItem) bool {
@@ -91,7 +91,7 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 			})
 		}
 		for _, ext := range items {
-			row := extensionEntry(ext)
+			row := m.extensionEntry(ext)
 			row.group = shelf.key
 			row.hidden = foldable && !open
 			rows = append(rows, row)
@@ -111,10 +111,10 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 	m.setRows(rows)
 }
 
-func extensionEntry(ext ExtensionItem) listEntry {
-	name := providerName(ext.Name, "")
-	if name == "notes" {
-		name = "+ notes"
+func (m *ExtensionPickerModel) extensionEntry(ext ExtensionItem) listEntry {
+	name := extensionTitle(ext)
+	if ext.Name == "notes" {
+		name = "+ " + name
 	}
 	global, here := stateLead(ext.GlobalEnabled), chrome.DefaultStyles.Faint.Render("·")
 	if memoryStrategy(ext) {
@@ -138,7 +138,7 @@ func extensionEntry(ext ExtensionItem) listEntry {
 			label := markedCell(name, hits, min(17, max(1, width-22)), style)
 			return shelfColumns(label, ext.Summary, global, here, width, false)
 		},
-		detail: func(width int) []string { return extensionDetails(ext, "", width) },
+		detail: func(width int) []string { return m.extensionDetails(ext, "", width) },
 	}
 }
 

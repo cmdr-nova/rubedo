@@ -52,7 +52,7 @@
     settings: ProviderSettings;
     accounts: Account[];
     login: LoginProvider | undefined;
-    catalogs: Record<string, Model[] | null | undefined>;
+    catalogs: ReadonlyMap<string, { models?: Model[] | null }>;
     open: boolean;
     ontoggle: () => void;
     save: (patch: ProviderSettingsPatch) => Promise<boolean>;
@@ -146,8 +146,9 @@
   }
 
   const efforts = (name: string) =>
-    catalogs[name]
-      ?.find((model) => model.id === profile(name).model)
+    catalogs
+      .get(name)
+      ?.models?.find((model) => model.id === profile(name).model)
       ?.efforts.map((effort) => effort.id) ?? null;
 
   async function chooseModel(name: string, model: string) {
@@ -212,12 +213,15 @@
 
   function openAdvanced(name: string) {
     const p = profile(name);
-    advanced[name] = {
-      endpoint: p.endpoint ?? '',
-      protocol: p.protocol,
-      project: p.project ?? '',
-      location: p.location ?? '',
-      key: '',
+    advanced = {
+      ...advanced,
+      [name]: {
+        endpoint: p.endpoint ?? '',
+        protocol: p.protocol,
+        project: p.project ?? '',
+        location: p.location ?? '',
+        key: '',
+      },
     };
   }
 
@@ -264,7 +268,7 @@
     if (
       !copying ||
       !validName(copying.value) ||
-      settings.profiles[copying.value]
+      Object.hasOwn(settings.profiles, copying.value)
     )
       return;
     const p = profile(copying.from);
@@ -321,8 +325,8 @@
   );
   function modelDefaultFor(profile: string, model: string): string | null {
     return (
-      catalogs[profile]?.find((item) => item.id === model)?.default_effort ??
-      null
+      catalogs.get(profile)?.models?.find((item) => item.id === model)
+        ?.default_effort ?? null
     );
   }
 </script>
@@ -384,7 +388,7 @@
       {/if}
       {#each setups as name (name)}
         {@const p = profile(name)}
-        {@const list = catalogs[name]}
+        {@const list = catalogs.get(name)?.models}
         {@const choices = efforts(name)}
         {@const use = accountUse(p)}
         {@const usable = accountsFor(p, accounts)}
@@ -410,7 +414,8 @@
                     class="primary"
                     type="submit"
                     disabled={!validName(renaming.value) ||
-                      !!settings.profiles[renaming.value]}>rename</button
+                      Object.hasOwn(settings.profiles, renaming.value)}
+                    >rename</button
                   >
                   <button type="button" onclick={() => (renaming = null)}
                     >cancel</button
@@ -579,7 +584,7 @@
             }}
           >
             <summary>advanced</summary>
-            {#if advanced[name]}
+            {#if Object.hasOwn(advanced, name)}
               <form
                 class="grid"
                 onsubmit={(event) => {
@@ -674,7 +679,8 @@
                 class="primary"
                 type="submit"
                 disabled={!validName(copying.value) ||
-                  !!settings.profiles[copying.value]}>add setup</button
+                  Object.hasOwn(settings.profiles, copying.value)}
+                >add setup</button
               >
               <button type="button" onclick={() => (copying = null)}
                 >cancel</button

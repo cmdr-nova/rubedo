@@ -1,8 +1,11 @@
 //// Where a client shows an extension, and the one line it shows beside it.
 //// Presentation only: selection, dependencies and quarantine ignore it.
 
+import albedo_bytes/scalars
+import albedo_sdk/extension
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// The shelf a built-in extension sits on, and its one-line description.
 const built_in = [
@@ -59,6 +62,33 @@ const built_in = [
   #("lcm-memory", #("builtins", "reads lcm summaries back")),
   #("snapcompact-memory", #("builtins", "reads the snapcompact archive")),
 ]
+
+/// The settings label names the extension in both its catalog entry and pane.
+/// An extension with only a sign-in or search service can supply its name there.
+pub fn title(item: extension.Extension) -> String {
+  list.find_map(item.plugins, fn(plugin) {
+    case plugin {
+      extension.SettingsPlugin(section) if section.label != "" ->
+        Ok(section.label)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.lazy_or(fn() {
+    list.find_map(item.plugins, fn(plugin) {
+      case plugin {
+        extension.LoginPlugin(login)
+          if login.provider == item.name && login.label != ""
+        -> Ok(login.label)
+        extension.SearchPlugin(search)
+          if search.name == item.name && search.label != ""
+        -> Ok(search.label)
+        _ -> Error(Nil)
+      }
+    })
+  })
+  |> result.unwrap(item.name)
+  |> scalars.take(256)
+}
 
 /// The shelf for `name`: a built-in's own, else one read from what it
 /// contributes (`plugins` as the catalog names them).

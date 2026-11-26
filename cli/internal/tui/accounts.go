@@ -97,28 +97,46 @@ func (m LoginModel) serviceName(extension string) (label, blurb string) {
 	return providerName(extension, ""), ""
 }
 
-// serviceGroups lists every model sign-in service: those in accountServices
-// first in its order, then the rest as the daemon lists them, then any
-// provider holding accounts the daemon no longer offers a sign-in for.
+// offeredModelServices puts the familiar subscriptions first and keeps the
+// daemon's label and detail for extensions that contribute other sign-ins.
+func (m LoginModel) offeredModelServices() []accountService {
+	var services []accountService
+	seen := map[string]bool{}
+	for _, service := range accountServices {
+		if login, ok := m.signInFor(service.Extension); ok && login.Kind != "service" && len(login.Flows) > 0 {
+			services = append(services, service)
+			seen[service.Extension] = true
+		}
+	}
+	start := len(services)
+	for _, login := range m.SignIns {
+		if seen[login.Provider] || login.Kind == "service" || len(login.Flows) == 0 {
+			continue
+		}
+		services = append(services, accountService{Extension: login.Provider, Label: providerName(login.Provider, login.Label), Blurb: login.Detail})
+		seen[login.Provider] = true
+	}
+	slices.SortStableFunc(services[start:], func(a, b accountService) int {
+		return strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
+	})
+	return services
+}
+
+// serviceGroups includes both offered sign-ins and providers that still hold
+// saved accounts after their sign-in goes away.
 func (m LoginModel) serviceGroups() []serviceGroup {
 	var extensions []string
-	for _, s := range accountServices {
-		if login, ok := m.signInFor(s.Extension); ok && login.Kind != "service" {
-			extensions = append(extensions, s.Extension)
-		}
+	for _, service := range m.offeredModelServices() {
+		extensions = append(extensions, service.Extension)
 	}
-	for _, login := range m.SignIns {
-		if login.Kind != "service" && !slices.Contains(extensions, login.Provider) {
-			extensions = append(extensions, login.Provider)
-		}
-	}
+	offered := len(extensions)
 	for _, a := range m.Accounts {
 		if modelAccount(a) && !slices.Contains(extensions, a.Provider) {
 			extensions = append(extensions, a.Provider)
 		}
 	}
 	groups := make([]serviceGroup, 0, len(extensions))
-	for _, extension := range extensions {
+	for i, extension := range extensions {
 		var ids []string
 		byID := map[string]daemon.Account{}
 		for _, a := range m.Accounts {
@@ -128,9 +146,8 @@ func (m LoginModel) serviceGroups() []serviceGroup {
 			}
 		}
 		order, mode := daemon.ServiceRotation(extension, m.Profiles, ids)
-		g := serviceGroup{Extension: extension, Mode: mode}
+		g := serviceGroup{Extension: extension, Mode: mode, HasLogin: i < offered}
 		g.Label, g.Blurb = m.serviceName(extension)
-		_, g.HasLogin = m.signInFor(extension)
 		for _, id := range order {
 			g.Accounts = append(g.Accounts, byID[id])
 		}
@@ -773,7 +790,7 @@ func (m LoginModel) accountsFooter(width int) string {
 		return chrome.StatusRows(width, chrome.DefaultStyles.Faint.Render(cmp.Or(m.listBusy, "saving…")))
 	}
 	if m.accountsEmpty() {
-		hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "sign in"}, {Key: "esc", Does: "later"}}
+		hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "later"}}
 		if m.Error != "" {
 			return chrome.FooterLine(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
 		}
@@ -999,16 +1016,14 @@ func (m *LoginModel) chooseKeyProvider() tea.Cmd {
 
 // firstRunRows are the first run's choices: the sign-in services the daemon
 // offers, then everything else.
-func (m LoginModel) firstRunRows() []accountService {
-	var rows []accountService
-	for _, s := range accountServices {
-		if _, ok := m.signInFor(s.Extension); ok {
-			rows = append(rows, s)
-		}
+func (m LoginModel) firstRunRows() []loginItem {
+	var rows []loginItem
+	for _, service := range m.offeredModelServices() {
+		rows = append(rows, loginItem{ID: rowMore + service.Extension, Label: service.Label, Detail: joinDetail(service.Plans, service.Blurb)})
 	}
-	rows = append(rows, accountService{Extension: rowKeys, Label: "other…", Blurb: "API keys, OpenRouter, Bedrock, any compatible endpoint"})
+	rows = append(rows, loginItem{ID: rowKeys, Label: "API key or endpoint", Detail: keyBlurb})
 	if m.destination == "" && (slices.ContainsFunc(m.SignIns, func(s daemon.SignIn) bool { return s.Kind == "service" }) || slices.ContainsFunc(m.Accounts, func(a daemon.Account) bool { return a.Kind == "service" })) {
-		rows = append(rows, accountService{Extension: sectionTools, Label: sectionTools, Blurb: "accounts used by extensions"})
+		rows = append(rows, loginItem{ID: sectionTools, Label: sectionTools, Detail: "accounts used by extensions"})
 	}
 	return rows
 }
@@ -1016,49 +1031,47 @@ func (m LoginModel) firstRunRows() []accountService {
 // firstRunKey moves through and picks from the first run's choices.
 func (m *LoginModel) firstRunKey(msg tea.KeyPressMsg) tea.Cmd {
 	rows := m.firstRunRows()
+	m.firstCursor = min(m.firstCursor, len(rows)-1)
 	switch msg.String() {
 	case "up", "ctrl+p":
 		m.firstCursor = max(0, m.firstCursor-1)
 	case "down", "ctrl+n":
 		m.firstCursor = min(len(rows)-1, m.firstCursor+1)
 	case "enter":
-		row := rows[min(m.firstCursor, len(rows)-1)]
-		if row.Extension == sectionTools {
+		row := rows[m.firstCursor]
+		if row.ID == sectionTools {
 			m.firstRunTools = true
 			m.destination = toolSignIns
 			return m.backToChoose()
 		}
-		if row.Extension == rowKeys {
-			return m.chooseKeyProvider()
-		}
-		return m.signInInline(row.Extension, "")
+		return m.chooseAccountsRow(row.ID)
 	case "esc", "ctrl+c":
 		return func() tea.Msg { return LoginCancelMsg{} }
 	}
 	return nil
 }
 
-// firstRunList is the first run in the list's place: a line on what works,
-// the sign-ins, and a note on adding more.
-func (m LoginModel) firstRunList(width, _ int) []string {
+// firstRunList keeps the active connection choice visible on short terminals.
+func (m LoginModel) firstRunList(width, height int) []string {
 	width = max(1, width-1)
-	lines := []string{"", "  " + chrome.DefaultStyles.Bold.Render("Sign in to start. Your subscription works; no API key needed."), ""}
-	for i, row := range m.firstRunRows() {
-		detail := row.Blurb
-		if row.Plans != "" {
-			detail = row.Plans + " · " + row.Blurb
-		}
-		name := chrome.Cell(row.Label, 14, false)
-		if i == m.firstCursor {
-			line := chrome.SelectBar() + " " + chrome.DefaultStyles.Prompt.Render("› ") + chrome.DefaultStyles.Bold.Render(name) + chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-19), "…"))
+	lines := []string{"", "  " + chrome.DefaultStyles.Bold.Render("connect a provider"), ""}
+	rows := m.firstRunRows()
+	cursor := min(m.firstCursor, len(rows)-1)
+	selected := len(lines) + cursor
+	nameWidth := 0
+	for _, row := range rows {
+		nameWidth = max(nameWidth, ansi.StringWidth(row.Label))
+	}
+	nameWidth = min(nameWidth+2, max(1, width/2))
+	for i, row := range rows {
+		label := chrome.Cell(row.Label, nameWidth, false)
+		detail := chrome.DefaultStyles.Muted.Render(ansi.Truncate(row.Detail, max(1, width-nameWidth-4), "…"))
+		if i == cursor {
+			line := chrome.SelectBar() + " " + chrome.DefaultStyles.Prompt.Render("› ") + chrome.DefaultStyles.Bold.Render(label) + detail
 			lines = append(lines, chrome.SelectedLine(line, width))
 			continue
 		}
-		lines = append(lines, "    "+name+chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-19), "…")))
+		lines = append(lines, "    "+label+detail)
 	}
-	lines = append(lines, "", "")
-	for _, l := range svWrap("Add more accounts later; albedo switches between them when one hits a limit.", max(1, width-4), 3) {
-		lines = append(lines, "  "+chrome.DefaultStyles.Faint.Render(l))
-	}
-	return inset(lines)
+	return inset(scrollWindow(lines, selected, width, height))
 }

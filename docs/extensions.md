@@ -428,10 +428,10 @@ runs:
 ```gleam
 fn configuration() -> settings.Section(String) {
   let prefix =
-    settings.text("prefix", "Greeting prefix", "Text before a name.", "Hello")
+    settings.text("prefix", "greeting prefix", "Text before a name.", "Hello")
   settings.section(
     "greeting",
-    "Greeting",
+    "greeting",
     settings.Tools,
     [settings.field(prefix)],
     {
@@ -451,7 +451,14 @@ use prefix <- result.try(settings.load_section(configuration()))
 
 The web and terminal clients use the declared label, descriptions, types and
 bounds to build a [settings pane](../robot-docs/extensions.md#settings-panes)
-when this extension is enabled.
+when this extension is enabled globally. Open **settings → extensions →
+greeting** in either client to edit the prefix.
+
+To add a service account alongside those fields, give the `oauth.Service` login
+the same provider ID as the section name. Use the service name for its label.
+For example, [Honcho](../extensions/honcho/src/albedo_ext_honcho.gleam)
+registers both `SettingsPlugin` and `LoginPlugin` under `honcho`. Both clients
+put the account controls beside its workspace and peer fields.
 
 `settings.load_section` validates the saved section and answers the default when
 the section or key is missing. Invalid saved settings answer an error instead of

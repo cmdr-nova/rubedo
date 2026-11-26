@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteMap } from 'svelte/reactivity';
   import SettingsPane from './SettingsPane.svelte';
   import {
     ApiError,
@@ -45,8 +46,8 @@
 
   let base = $state.raw<{ etag: string; value: ProviderSettings } | null>(null);
   let auth = $state.raw<Auth | null>(null);
-  let catalogs = $state<Record<string, Model[] | null | undefined>>({});
-  let opened = $state<Record<string, boolean>>({});
+  const catalogs = new SvelteMap<string, { models?: Model[] | null }>();
+  const opened = new SvelteMap<string, boolean>();
   let problem = $state('');
   let notice = $state('');
   let now = $state(Date.now());
@@ -86,6 +87,7 @@
         readSettingsGroup<ProviderSettings>('providers'),
         readAuth(),
       ]);
+      catalogs.clear();
       base = settings;
       auth = accounts;
     } catch (error) {
@@ -102,6 +104,7 @@
     }
     try {
       base = await readSettingsGroup<ProviderSettings>('providers');
+      catalogs.clear();
     } catch {
       /* keep what is shown */
     }
@@ -121,12 +124,17 @@
         );
         base = { etag: saved.etag, value: saved.value };
         if (saved.warnings.length) notice = saved.warnings.join(' ');
-        for (const name of Object.keys(patch.profiles ?? {}))
-          if (patch.profiles?.[name] && 'endpoint' in patch.profiles[name]!)
-            delete catalogs[name];
+        for (const [name, change] of Object.entries(patch.profiles ?? {}))
+          if (
+            !change ||
+            'endpoint' in change ||
+            'extension' in change ||
+            'api_key' in change
+          )
+            catalogs.delete(name);
         for (const [from, to] of Object.entries(patch.renames ?? {})) {
-          catalogs[to] = catalogs[from];
-          delete catalogs[from];
+          catalogs.delete(from);
+          catalogs.delete(to);
         }
         if (patch.renames || patch.profiles)
           auth = await readAuth().catch(() => auth);
@@ -290,32 +298,27 @@
       : `${serviceLabel(profile.extension)} · ${profile.model}`;
   }
 
-  function fetchModels(name: string) {
-    catalogs[name] = undefined;
-    models(name).then(
-      (list) => (catalogs[name] = list),
-      () => (catalogs[name] = null),
-    );
+  async function fetchModels(name: string) {
+    const request = {};
+    catalogs.set(name, request);
+    const list = await models(name).catch(() => null);
+    if (catalogs.get(name) === request) catalogs.set(name, { models: list });
   }
 
-  function toggle(extension: string, setups: string[]) {
-    opened[extension] = !opened[extension];
-    if (!opened[extension]) return;
-    for (const name of setups)
-      if (catalogs[name] === undefined) fetchModels(name);
+  function toggle(extension: string) {
+    opened.set(extension, !opened.get(extension));
   }
   // A setup made or renamed while its card is open needs its model list.
   $effect(() => {
     for (const [extension, setups] of cards)
-      if (opened[extension])
-        for (const name of setups) if (!(name in catalogs)) fetchModels(name);
+      if (opened.get(extension))
+        for (const name of setups) if (!catalogs.has(name)) fetchModels(name);
   });
 
   function editSetup(name: string) {
     const extension = profiles[name].extension;
     advancedOpen = true;
-    if (!opened[extension])
-      toggle(extension, cards.find(([id]) => id === extension)?.[1] ?? []);
+    if (!opened.get(extension)) toggle(extension);
   }
 </script>
 
@@ -503,21 +506,21 @@
   {#if !base || !auth}<p class="muted">loading accounts…</p>
   {:else if firstRun}
     <div class="first">
-      <h3>sign in with a subscription</h3>
-      <div class="big">
-        {#each services.filter( (service) => loginFor(service.extension) ) as service (service.extension)}
-          <button onclick={() => (adding = { extension: service.extension })}
-            ><ProviderIcon
-              name={iconFor({ extension: service.extension })}
-              label={service.label}
-              size={22}
-            /><span class="text"
-              ><strong>{service.label}</strong><span>{service.blurb}</span
-              ></span
-            ></button
-          >
-        {/each}
-      </div>
+      <h3>connect a provider</h3>
+      {#if unconnected.length}
+        <div class="big">
+          {#each unconnected as extension (extension)}
+            {@const label = serviceLabel(extension)}
+            <button onclick={() => (adding = { extension })}>
+              <ProviderIcon name={iconFor({ extension })} {label} size={22} />
+              <span class="text">
+                <strong>{label}</strong>
+                {#if blurb(extension)}<span>{blurb(extension)}</span>{/if}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       <button
         class="link"
         onclick={() => (connecting = { where: 'keys', preset: null })}
@@ -746,8 +749,8 @@
               {accounts}
               login={loginFor(extension)}
               {catalogs}
-              open={!!opened[extension]}
-              ontoggle={() => toggle(extension, setups)}
+              open={!!opened.get(extension)}
+              ontoggle={() => toggle(extension)}
               {save}
               {reloadAuth}
               onproblem={(text) => (problem = text)}

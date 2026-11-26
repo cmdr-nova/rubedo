@@ -231,8 +231,19 @@ func (m *Workspace) openToolAccount(owner string) tea.Cmd {
 	return cmd
 }
 
+func (m *settingsIndex) paneFor(owner string) *settingsPane {
+	for i := range m.panes {
+		if m.panes[i].owner == owner {
+			return &m.panes[i]
+		}
+	}
+	return nil
+}
+
 func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
-	if m.State != AppStateSettings {
+	owner, isPane := strings.CutPrefix(string(dest), "extension/")
+	fromPicker := m.State == AppStateExtensionPicker && m.ExtensionPicker.settings != nil && isPane
+	if m.State != AppStateSettings && !fromPicker {
 		return nil
 	}
 	var msg tea.Msg
@@ -258,15 +269,14 @@ func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
 	case extensionsSettings:
 		msg = ChatOpenExtensionPickerMsg{}
 	default:
-		index := slices.IndexFunc(m.Settings.panes, func(p settingsPane) bool { return string(dest) == "extension/"+p.owner })
-		if index < 0 {
+		pane := m.Settings.paneFor(owner)
+		if !isPane || pane == nil {
 			return nil
 		}
-		pane := m.Settings.panes[index]
 		if pane.hasAccount && !pane.hasFields && pane.screen == nil {
 			return m.openToolAccount(pane.owner)
 		}
-		if pane.screen == nil || pane.hasAccount {
+		if pane.hasFields || pane.hasAccount {
 			cmd := m.openConfigPage()
 			m.ConfigPage.destination = extensionFields
 			m.ConfigPage.paneOwner, m.ConfigPage.paneLabel = pane.owner, pane.label

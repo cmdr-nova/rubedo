@@ -10206,6 +10206,12 @@ components:
       properties:
         id:
           $ref: '#/components/schemas/ID'
+        title:
+          type: string
+          maxLength: 256
+          description:
+            Display name from the extension's declarations. Absent from older
+            daemons.
         description:
           type: string
         requires:

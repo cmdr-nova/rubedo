@@ -221,9 +221,9 @@
     saving = true;
     saveError = '';
     notice = [];
-    const values: DeclaredSettingsPatch['values'] = {};
+    const values: DeclaredSettingsPatch['values'] = Object.create(null);
     for (const entry of entries)
-      (values[entry.section.name] ??= {})[entry.field.key] =
+      (values[entry.section.name] ??= Object.create(null))[entry.field.key] =
         entry.value as Value;
     try {
       const result = await patchSettingsGroup<DeclaredSettings>(
@@ -376,7 +376,9 @@
                   <div class="choices" role="group" aria-label={field.label}>
                     <span class="label">{field.label}</span>
                     {#each field.rows ?? [] as row (row.name)}
-                      {@const pick = picks[row.name] ?? ''}
+                      {@const pick = Object.hasOwn(picks, row.name)
+                        ? picks[row.name]
+                        : ''}
                       {@const lost = !!pick && !known.includes(pick)}
                       <label>
                         <span>{row.name}</span>

@@ -1,7 +1,8 @@
 # albedo_ext_searxng
 
-Enable `searxng` globally in `/extensions`. Set your instance's base URL in
-`extensions.json`, for example:
+In **settings → extensions → manage extensions**, enable SearXNG globally.
+Return to **extensions**, open **SearXNG**, and set **endpoint** to your
+instance's base URL. To configure the same field in `extensions.json`, use:
 
 ```json
 { "searxng": { "endpoint": "http://localhost:8080" } }

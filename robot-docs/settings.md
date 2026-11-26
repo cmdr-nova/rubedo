@@ -132,6 +132,12 @@ context caps.
 
 ## Session configuration and catalog
 
+The global extension inventory and session catalog report the same display
+title. [Extension shelves](../apps/albedo/src/albedo/composition/shelves.gleam)
+use the declared settings label, then a matching sign-in or search service
+label, then the extension ID. Clients display the title and use the ID for
+selection and dependency checks.
+
 [`session_configuration`](../apps/albedo/src/albedo/session/session_configuration.gleam)
 owns persisted session preferences and selections.
 [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)

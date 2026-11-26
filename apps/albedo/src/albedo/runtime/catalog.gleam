@@ -2,6 +2,7 @@
 
 import albedo/composition/capability_catalog
 import albedo/composition/selection
+import albedo/composition/shelves
 import albedo/generated/sql/runtime/catalog_sql
 import albedo/history/conversation
 import albedo/refusal
@@ -12,6 +13,7 @@ import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree
 import albedo_bytes/digest
+import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_protect
 import albedo_sdk/capabilities
@@ -338,12 +340,17 @@ fn read_snapshot(
     home,
     Some(#(storage.host(inventory.ledger), id)),
   ))
+  let titles =
+    inventory.installed
+    |> list.map(fn(item) { #(item.name, shelves.title(item)) })
+    |> dict.from_list
   let extensions =
     list.map(summaries, fn(summary) {
       Candidate(
         summary.name,
         capability_catalog.Extension,
-        summary.name,
+        dict.get(titles, summary.name)
+          |> result.lazy_unwrap(fn() { scalars.take(summary.name, 256) }),
         summary.description,
         "installed",
         None,

@@ -471,11 +471,12 @@ corresponding daemon-side rules. A client view is not an authorization boundary.
 
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
 shows provider accounts grouped by service: Claude, ChatGPT and Gemini first,
-other sign-in services, then one API keys group. The service names and model
-blurbs live in one table, `services` in
-[`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
-endpoints and protocols stay reachable only under Advanced, which reuses the
-per-provider
+other sign-in services, then one API keys group. On first run, the same provider
+list offers every model sign-in the browser supports and a separate option for
+an API key or endpoint. The service names and model blurbs live in one table,
+`services` in [`providers.ts`](../web/src/lib/settings/providers.ts). Profiles,
+setups, endpoints and protocols stay reachable only under Advanced, which reuses
+the per-provider
 [`ProviderCard.svelte`](../web/src/lib/settings/ProviderCard.svelte) and
 [`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
 not show profile or provider wording outside Advanced.

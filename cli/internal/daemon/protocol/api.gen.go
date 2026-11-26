@@ -1532,6 +1532,9 @@ type GlobalExtension struct {
 	ID          ID   `json:"id"`
 	Quarantined bool `json:"quarantined"`
 	Requires    []ID `json:"requires"`
+
+	// Title Display name from the extension's declarations. Absent from older daemons.
+	Title *string `json:"title,omitempty"`
 }
 
 // HTTPCommand defines model for HTTPCommand.

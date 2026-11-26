@@ -144,6 +144,14 @@
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
   const extension = $derived(contributed.find((pane) => pane.id === selected));
+  const showFields = $derived(
+    selected === 'configuration' || !!extension?.hasFields,
+  );
+  // Keep one editor across panes so its drafts and ETag travel together.
+  let editorOpened = $state(false);
+  $effect(() => {
+    if (showFields) editorOpened = true;
+  });
   const navId = $derived(
     extension || extensionTools.some((p) => p.id === selected)
       ? 'extension-directory'
@@ -385,16 +393,10 @@
           </section>
         {/if}
       {/each}
-      {#if visited.includes('configuration') || visited.some( (id) => id.startsWith('fields/') )}
-        <section
-          hidden={selected !== 'configuration' &&
-            !selected.startsWith('fields/')}
-          aria-label="Extension settings"
-        >
+      {#if editorOpened}
+        <section hidden={!showFields} aria-label="Extension settings">
           <ConfigurationSettings
-            owner={selected.startsWith('fields/')
-              ? extension?.owner
-              : undefined}
+            owner={extension?.owner}
             ondirty={(value) => (configurationDirty = value)}
             onbusy={(value) => (configurationSaving = value)}
           />

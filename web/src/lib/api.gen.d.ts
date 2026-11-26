@@ -2862,6 +2862,8 @@ export interface components {
         /** @description Installed extension and its resolved global default, independent of session overrides. */
         GlobalExtension: {
             id: components["schemas"]["ID"];
+            /** @description Display name from the extension's declarations. Absent from older daemons. */
+            title?: string;
             description: string;
             requires: components["schemas"]["ID"][];
             enabled: boolean;

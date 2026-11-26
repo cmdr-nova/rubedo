@@ -60,11 +60,11 @@
     option?: string;
     endpoint?: string | null;
   }): string {
-    if (key.option !== undefined && key.option in byOption)
+    if (key.option !== undefined && Object.hasOwn(byOption, key.option))
       return byOption[key.option];
     if (key.option?.startsWith('login:')) {
       const id = key.option.slice(6);
-      return byExtension[id] ?? id;
+      return Object.hasOwn(byExtension, id) ? byExtension[id] : id;
     }
     if (key.option && icons.has(key.option)) return key.option;
     if (key.endpoint) {
@@ -76,7 +76,10 @@
         /* not a URL: fall through */
       }
     }
-    if (key.extension) return byExtension[key.extension] ?? key.extension;
+    if (key.extension)
+      return Object.hasOwn(byExtension, key.extension)
+        ? byExtension[key.extension]
+        : key.extension;
     return '';
   }
 </script>

@@ -102,7 +102,10 @@
     return !!item.extension?.plugins.includes('compaction');
   }
   const displayName = (item: CatalogCandidate) =>
-    providerLabel(item.id, item.title);
+    item.title && item.title !== item.id ? item.title : providerLabel(item.id);
+  const titles = $derived(
+    new Map(items.map((item) => [item.id, displayName(item)])),
+  );
   const matches = (item: CatalogCandidate) =>
     `${item.id} ${displayName(item)} ${item.extension?.summary ?? ''} ${item.description}`
       .toLowerCase()
@@ -178,7 +181,7 @@
       scope === 'session'
         ? ' this reloads the session.'
         : ' reload open sessions to apply it.';
-    pending = { name: item.id, scope, choices, question };
+    pending = { name: displayName(item), scope, choices, question };
   }
 
   function followMemory() {
@@ -382,7 +385,7 @@
                   onclick={() => (detail = detail === item.id ? null : item.id)}
                   ><strong
                     >{item.id === 'notes'
-                      ? '+ notes'
+                      ? `+ ${displayName(item)}`
                       : displayName(item)}</strong
                   ><span>{item.extension?.summary ?? item.description}</span
                   ></button
@@ -489,7 +492,11 @@
                             : "off, this session's own choice"}
                       </dd>{/if}
                     {#if selected.dependencies.length}<dt>needs</dt>
-                      <dd>{selected.dependencies.join(', ')}</dd>{/if}
+                      <dd>
+                        {selected.dependencies
+                          .map((id) => titles.get(id) ?? id)
+                          .join(', ')}
+                      </dd>{/if}
                     {#if selected.extension?.tools.length || selected.extension?.python_modules.length}<dt
                       >
                         provides

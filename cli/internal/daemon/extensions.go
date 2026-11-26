@@ -10,7 +10,7 @@ import (
 )
 
 type ExtensionSummary struct {
-	Name, Description, Quarantined, SessionETag, GlobalETag string
+	Name, Title, Description, Quarantined, SessionETag, GlobalETag string
 	// Shelf is where the extension is shown (memory, reach, channels,
 	// providers, builtins); Summary is its one line, or empty.
 	Shelf, Summary                              string
@@ -44,7 +44,7 @@ func ListExtensions(ctx context.Context, conn *Connection, session string) ([]Ex
 		if candidate.Quarantined {
 			quarantine = value(candidate.Diagnostic)
 		}
-		item := ExtensionSummary{Name: candidate.ID, Description: value(candidate.Description), Quarantined: quarantine, Enabled: candidate.EffectiveEnabled, Overridden: candidate.SessionOverride != nil, GlobalEnabled: candidate.GlobalPreference == nil || *candidate.GlobalPreference, Requires: candidate.Dependencies, SessionETag: configuration.ETag, GlobalETag: settings.ETags["extensions"]}
+		item := ExtensionSummary{Name: candidate.ID, Title: candidate.Title, Description: value(candidate.Description), Quarantined: quarantine, Enabled: candidate.EffectiveEnabled, Overridden: candidate.SessionOverride != nil, GlobalEnabled: candidate.GlobalPreference == nil || *candidate.GlobalPreference, Requires: candidate.Dependencies, SessionETag: configuration.ETag, GlobalETag: settings.ETags["extensions"]}
 		if candidate.Extension != nil {
 			item.Context = candidate.Extension.Context
 			item.Tools = candidate.Extension.Tools

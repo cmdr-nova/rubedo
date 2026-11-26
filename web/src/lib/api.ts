@@ -466,7 +466,7 @@ async function globalExtensionChoices(
   const candidates: CatalogCandidate[] = inventory.map((item) => ({
     id: item.id,
     kind: 'extension',
-    title: item.id,
+    title: item.title ?? item.id,
     description: item.description,
     source: '',
     resolved_source: null,

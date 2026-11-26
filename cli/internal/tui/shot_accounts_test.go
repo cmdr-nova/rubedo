@@ -91,7 +91,7 @@ func init() {
 			m.Error = "daemon refused the change: the settings changed while this screen was open"
 		})},
 		tuishots.State{Name: "first-run", View: accountsFirstRun(nil)},
-		tuishots.State{Name: "first-run-other", View: accountsFirstRun(func(m *LoginModel) { m.firstCursor = 3 })},
+		tuishots.State{Name: "first-run-other", View: accountsFirstRun(func(m *LoginModel) { m.firstCursor = len(m.firstRunRows()) - 1 })},
 		tuishots.State{Name: "first-run-error", View: accountsFirstRun(func(m *LoginModel) { m.Error = "daemon connection unavailable" })},
 		tuishots.State{Name: "loading", View: func(width, height int) string {
 			m := NewLoginModel(&daemon.Connection{}, "", nil)
@@ -163,7 +163,7 @@ func accountsFirstRun(setup func(*LoginModel)) func(width, height int) string {
 	return func(width, height int) string {
 		m := NewLoginModel(&daemon.Connection{}, "", nil)
 		m.SetSize(width, height)
-		m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: daemon.SignIns{Logins: accountsSignIns(), Accounts: []daemon.Account{}}, Profiles: &config.Profiles{Providers: map[string]config.Settings{}}})
+		m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: daemon.SignIns{Logins: append(accountsSignIns(), daemon.SignIn{Provider: "github-copilot", Label: "GitHub Copilot", Detail: "GitHub Copilot subscription", Kind: "model", Flows: []string{"browser"}}), Accounts: []daemon.Account{}}, Profiles: &config.Profiles{Providers: map[string]config.Settings{}}})
 		if setup != nil {
 			setup(&m)
 		}

@@ -185,6 +185,27 @@ func TestAccountsRotationKeysWriteTheServiceOrder(t *testing.T) {
 	}
 }
 
+// A fresh installation with just an extension-provided login must offer that
+// provider by its declared name and start the flow with its wire ID.
+func TestFirstRunOffersContributedModelSignIn(t *testing.T) {
+	m := accountsModel(65, 12)
+	m.Accounts, m.Profiles.Providers = nil, nil
+	m.destination = providersSettings
+	m.SignIns = []daemon.SignIn{
+		{Provider: "keys", Label: "Garden AI", Kind: "model", Flows: []string{"manual"}},
+		{Provider: "bot", Label: "Garden Bot", Kind: "service", Flows: []string{"browser"}},
+	}
+	m.buildChoosePicker()
+	view := plainView(m)
+	if !strings.Contains(view, "Garden AI") || strings.Contains(view, "Garden Bot") || !strings.Contains(view, "API key or endpoint") {
+		t.Fatalf("unexpected first-run choices:\n%s", view)
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !m.signingInline() || m.Provider != "keys" || m.LoginFlow != "manual" {
+		t.Fatalf("selected %q with flow %q in step %v", m.Provider, m.LoginFlow, m.Step)
+	}
+}
+
 func TestAccountsInlineSignInAsksNothingAndEscGoesBack(t *testing.T) {
 	m := accountsModel(120, 40)
 	m, _ = m.Update(PickerSelectMsg{ID: "add:claude"})

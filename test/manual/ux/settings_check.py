@@ -33,11 +33,11 @@ async def check(ui: kit.Review) -> None:
 
     async def node(role: str, name: str):
         await frame()
-        return await ui.page.wait_for(
-            role=role,
-            name=name,
-            exact=name != "extensions",
-        )
+        if name == "extensions" and await ui.js(
+            "!!document.querySelector('.settings nav .draft')"
+        ):
+            name = "extensions unsaved changes"
+        return await ui.page.wait_for(role=role, name=name, exact=True)
 
     async def click(name: str) -> None:
         await ui.page.click(await node("button", name))
@@ -98,7 +98,9 @@ async def check(ui: kit.Review) -> None:
         "extension_settings",
         {"values": {"subagents": {"maxOpenChildren": None, "maxDepth": 3}}},
     )
-    await patch("extensions", {"defaults": {"honcho": True}})
+    await patch(
+        "extensions", {"defaults": {"honcho": True, "discord": True, "mcp": True}}
+    )
     # Start closed, then use the same shortcut a person uses.
     if await ui.js("!!document.querySelector('.window-slot[data-type=settings]')"):
         await click("Close window")
@@ -137,7 +139,9 @@ async def check(ui: kit.Review) -> None:
     was = checkbox["checked"]
     # The switch paints its own knob; click its measured center as a pointer does.
     point = await ui.js("""() => {
-      const r = document.querySelector('input[aria-label="compact title bars"]').getBoundingClientRect();
+      const input = document.querySelector('input[aria-label="compact title bars"]');
+      input.scrollIntoView({block: 'nearest'});
+      const r = input.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     }""")
     await ui.click(*point)
@@ -186,6 +190,15 @@ async def check(ui: kit.Review) -> None:
     await node("button", "sign in")
     await node("textbox", "workspace")
     await click("extensions")
+    await click("Discord")
+    await fill("message debounce (ms)", "650")
+    await click("extensions")
+    await click("MCP servers")
+    await node("textbox", "retry")
+    await click("extensions")
+    await click("Discord")
+    assert (await node("textbox", "message debounce (ms)"))["value"] == "650"
+    await click("extensions")
     await click("all settings")
     assert (await node("textbox", "open children"))["value"] == "14"
     await click("Close window")
@@ -194,6 +207,10 @@ async def check(ui: kit.Review) -> None:
     await click("save")
     await saved()
     group = await read("extension_settings")
+    discord = next(s for s in group["sections"] if s["name"] == "discord")
+    assert (
+        next(f for f in discord["fields"] if f["key"] == "debounceMs")["value"] == 650
+    )
     subagents = next(s for s in group["sections"] if s["name"] == "subagents")
     assert (
         next(f for f in subagents["fields"] if f["key"] == "maxOpenChildren")["value"]

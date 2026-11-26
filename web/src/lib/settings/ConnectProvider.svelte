@@ -80,7 +80,7 @@
       !option ||
       !pick.model.trim() ||
       !validName(pick.name) ||
-      settings.profiles[pick.name]
+      Object.hasOwn(settings.profiles, pick.name)
     )
       return;
     flow.busy = true;
@@ -286,11 +286,11 @@
           disabled={flow.busy ||
             !flow.pick.model.trim() ||
             !validName(flow.pick.name) ||
-            !!settings.profiles[flow.pick.name]}
+            Object.hasOwn(settings.profiles, flow.pick.name)}
           >{flow.busy ? 'saving…' : `connect ${flow.option.label}`}</button
         >
-        {#if settings.profiles[flow.pick.name]}<span class="bad small"
-            >{flow.pick.name} is taken</span
+        {#if Object.hasOwn(settings.profiles, flow.pick.name)}<span
+            class="bad small">{flow.pick.name} is taken</span
           >{/if}
       </div>
     </form>

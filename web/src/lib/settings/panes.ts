@@ -12,6 +12,7 @@ export interface Destination {
   description: string;
   owner?: string;
   hasAccount?: boolean;
+  hasFields?: boolean;
   screen?: Component<{ active: boolean; onopen: (id: string) => void }>;
 }
 
@@ -69,18 +70,18 @@ export function settingsPanes(
   for (const owner of inventory) {
     if (!owner.enabled || owner.quarantined) continue;
     const service = services.get(owner.id);
-    if (service) {
-      panes.push({ ...service, id: owner.id, owner: owner.id });
-    } else {
-      const section = byOwner.get(owner.id);
-      if (section?.fields.length)
-        panes.push({
-          id: 'fields/' + owner.id,
-          owner: owner.id,
-          label: section.label,
-          description: section.description,
-        });
-    }
+    const section = byOwner.get(owner.id);
+    const hasFields = !!section?.fields.length;
+    const metadata = service ?? (hasFields ? section : undefined);
+    if (metadata)
+      panes.push({
+        id: service ? owner.id : 'fields/' + owner.id,
+        owner: owner.id,
+        label: metadata.label,
+        description: metadata.description,
+        screen: service?.screen,
+        hasFields,
+      });
   }
   const owners = new Set([
     ...(auth?.providers ?? [])
