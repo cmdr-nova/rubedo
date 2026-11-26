@@ -23,6 +23,8 @@ const timed = [
   "albedo@composition@extension_cache_test",
   "albedo@composition@github_copilot_sign_in_test",
   "albedo@composition@opencode_go_sign_in_test",
+  // Installs a VM-wide sqlight:query/4 trace also used by retrieval benchmarks.
+  "albedo@composition@webhooks_test",
   // Counts the VM's atoms, which other suites may create meanwhile.
   "albedo@accounts@oauth_test",
   // Puts a fake ffmpeg first on PATH.
