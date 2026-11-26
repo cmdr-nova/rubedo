@@ -231,7 +231,7 @@ def show(value: object) -> str:
 
 def send(value: dict[str, object]) -> None:
     global CHANGES
-    if value.get("type") in ("job_start", "job"):
+    if value.get("type") in ("job_start", "job", "jobs"):
         CHANGES += 1
     LINK.send(value)
 

@@ -7,6 +7,7 @@
 
 import albedo/kernel as python
 import albedo/kernel/driver
+import albedo/kernel/environment
 import albedo/kernel/process_probe.{
   type Sample, Halted, Live, Unsampled, Vanished,
 }
@@ -362,4 +363,9 @@ pub fn live_jobs_hold_a_stale_kernel_unless_it_speaks_another_protocol_test() ->
   assert !runtime_state.swaps(Some(python.Modules), jobs(2))
   assert runtime_state.swaps(Some(python.Protocol), jobs(3))
   assert runtime_state.swaps(Some(python.Protocol), jobs(0))
+}
+
+/// Regression: the daemon removed the idle connection limit before launching Python.
+pub fn remote_idle_limit_reaches_python_test() -> Nil {
+  assert !environment.blocked("ALBEDO_REMOTE_IDLE_SECONDS")
 }

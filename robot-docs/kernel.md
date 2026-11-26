@@ -686,6 +686,24 @@ cleanup. An uncertain direct zygote fork cannot trigger cold fallback. Before
 adoption, that fork reports its identity to the driver for startup cleanup and
 records it through the session link.
 
+## Idle remote visits
+
+The [`remote` plugin](../python/albedo_plugins/remote.py) closes a visiting
+`remote.connect()` channel after an hour without calls, pending or unsent
+requests, running remote jobs, or live remote references. Set
+`ALBEDO_REMOTE_IDLE_SECONDS` to change this interval, clamped to one second
+through one week. A live reference keeps remote browser pages and other remote
+objects alive. Local browser and desktop sessions are unchanged. Closing a Colab
+SSH channel does not stop its VM.
+
+A closed connection saves as a small handle containing its target and closure
+reason. Using a restored handle raises `RemoteError` with that reason and asks
+for `remote.connect()` again. Once the channel's tasks and descriptors are gone,
+the existing idle-release rules can save and end the local kernel. A daemon
+restart reattaches published kernels, so their detached grace is not a second
+idle deadline. `reap_orphans` handles abandoned ownership records, not these
+published, reattached kernels.
+
 ## Fresh spare kernels
 
 The [runtime kernel owner](../apps/albedo/src/albedo/runtime/kernels.gleam)

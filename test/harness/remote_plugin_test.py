@@ -144,6 +144,18 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
     async def connect(self, **kwargs):
         return await self.remote.connect(python=sys.executable, **kwargs)
 
+    async def test_an_idle_connection_closes_its_channel_and_reader(self):
+        with patch.dict(os.environ, {"ALBEDO_REMOTE_IDLE_SECONDS": "1"}):
+            connection = await self.connect(modules=["run"])
+        self.addAsyncCleanup(connection.close)
+        assert connection._idle_watch is not None
+        await asyncio.wait_for(asyncio.shield(connection._idle_watch), 10)
+        self.assertTrue(connection.closed)
+        self.assertNotIn(connection, remote.connections)
+        self.assertIsNotNone(connection._process.returncode)
+        with self.assertRaisesRegex(remote.RemoteError, "minutes idle.*connect again"):
+            connection.run("echo", "do not run")
+
     async def test_reader_exits_fail_handshake_and_calls(self):
         frames = [
             [],

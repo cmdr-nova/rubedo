@@ -30,6 +30,8 @@ from typing import Any
 
 from harness import (
     Albedo,
+    alive,
+    wait_until,
     Provider,
     ROOT,
     exclusive,
@@ -371,6 +373,36 @@ class RemoteKernelTests(unittest.TestCase):
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.project = Path(tempfile.mkdtemp(prefix="proj-", dir=self.remote_home))
+
+    @exclusive
+    def test_an_idle_remote_visit_saves_and_releases_its_local_kernel(self):
+        self.app.restart(
+            prepare=lambda app: app.env.update(
+                ALBEDO_REMOTE_IDLE_SECONDS="3",
+                ALBEDO_IDLE_SECONDS="8",
+                ALBEDO_KERNEL_SPARES="0",
+                ALBEDO_KERNEL_ZYGOTE="0",
+            )
+        )
+        session = self.app.session()
+        result = self.cell(
+            session,
+            "import os, sys\n"
+            "rem = await remote.connect('fakehost', python=sys.executable, modules=['run'])\n"
+            "sentinel = 41\nos.getpid()",
+        )
+        kernel = int(result["value"])
+        self.app.restart()
+        wait_until(
+            lambda: not alive(kernel), 30, "idle remote visit kept its kernel alive"
+        )
+        state = self.app.home / "kernels" / f"{session}.state"
+        self.assertTrue(state.exists())
+        restored = self.cell(session, "(sentinel, rem.closed)")
+        self.assertEqual(restored["value"], "(41, True)")
+        closed = self.cell(session, "await rem.read('/unused')")
+        self.assertEqual(closed["status"], "error")
+        self.assertIn("minutes idle; connect again", closed["output"])
 
     def create(self, workspace):
         session = operation_id()

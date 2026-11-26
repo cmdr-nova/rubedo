@@ -125,6 +125,16 @@ def _report_live() -> None:
         pass  # no channel or shutdown; the supervisor keeps the last count
 
 
+def idle_seconds() -> int:
+    """Remote connection idle limit, clamped to one second through one week."""
+    try:
+        return max(
+            1, min(604800, int(os.environ.get("ALBEDO_REMOTE_IDLE_SECONDS", "3600")))
+        )
+    except ValueError:
+        return 3600
+
+
 configured: dict[str, str | None] = {}
 connections: list["RemoteConnection"] = []
 
@@ -618,6 +628,47 @@ class RemoteConnection:
         # say so rather than reporting a job that never ended.
         self.lost: str | None = None
         self.degraded: RemoteBootError | None = None
+        self._idle_seconds = idle_seconds()
+        # connect() stamps this when it starts the idle watch.
+        self._used_at = 0.0
+        self._calls = 0
+        self._idle_watch: asyncio.Task[None] | None = None
+
+    def _require_open(self) -> None:
+        if self.closed:
+            raise RemoteLost(
+                self.lost or f"the connection to {self.host} is closed; connect again"
+            )
+
+    def _idle_delay(self, now: float) -> float:
+        busy = (
+            self._calls
+            or self._pending
+            or self._unsent
+            or self._live
+            or self._refs
+            or any(job._connection is self for job in _fallback_jobs.values())
+        )
+        if busy:
+            self._used_at = now
+        return max(0.0, self._idle_seconds - (now - self._used_at))
+
+    async def _expire_idle(self) -> None:
+        while not self.closed:
+            delay = self._idle_delay(loop.time())
+            if delay > 0:
+                await asyncio.sleep(delay)
+                continue
+            self.lost = (
+                f"the connection to {self.host} was closed after "
+                f"{self._idle_seconds / 60:g} minutes idle; connect again with remote.connect()"
+            )
+            await self.close()
+
+    def __reduce__(self):
+        if not self.closed:
+            raise TypeError("a live remote connection cannot be saved; close it first")
+        return _closed_connection, (self.target, self.lost)
 
     # --- boot ---
 
@@ -705,6 +756,7 @@ class RemoteConnection:
             self._lost()
 
     def _dispatch(self, frame: RemoteMessage) -> None:
+        self._used_at = loop.time()
         if (
             frame["type"] == "invoked"
             or frame["type"] == "introspected"
@@ -752,6 +804,14 @@ class RemoteConnection:
 
     async def _relay(self, frame: RemoteCall) -> None:
         """Answer one remote host-route call against this session's daemon."""
+        self._calls += 1
+        try:
+            await self._relay_call(frame)
+        finally:
+            self._calls -= 1
+            self._used_at = loop.time()
+
+    async def _relay_call(self, frame: RemoteCall) -> None:
         try:
             if frame["method"] == "jobs.completed":
                 value = await self._wake(frame["args"])
@@ -792,7 +852,9 @@ class RemoteConnection:
         )
 
     async def _send(self, frame: dict[str, Any]) -> None:
-        if self.closed or self._stdin is None:
+        self._require_open()
+        self._used_at = loop.time()
+        if self._stdin is None:
             raise RemoteLost(f"the connection to {self.host} is closed")
         data = json.dumps(frame).encode()
         if len(data) > MAX_FRAME:
@@ -807,6 +869,9 @@ class RemoteConnection:
         """The channel died: every pending call and reference learns it once,
         and the jobs nobody here claimed wake the session instead of running
         forever in a supervisor that no longer has a connection."""
+        if self._idle_watch is not None:
+            self._idle_watch.cancel()
+            self._idle_watch = None
         if self._handshake is not None and not self._handshake.done():
             self._handshake.set_exception(
                 RemoteBootError(
@@ -874,6 +939,7 @@ class RemoteConnection:
         outgrow the replay limit, as it does locally, however the two calls'
         bytes cross the channel.
         """
+        self._require_open()
         call_id = secrets.token_hex(16)
         reference = RemoteRef(self, call_id=call_id, label=call._label)
         try:
@@ -933,6 +999,7 @@ class RemoteConnection:
         `placeholder` is the reference the caller already holds; a handle reply
         adopts into it rather than minting a second object.
         """
+        self._require_open()
         frame = self._frame(name, handle, pending, args, kwargs or {})
         call_id = call_id or secrets.token_hex(16)
         frame["id"] = call_id
@@ -1074,6 +1141,7 @@ class RemoteConnection:
 
     async def tools(self) -> dict[str, Any]:
         """What the remote namespace holds, and the live references it kept."""
+        self._require_open()
         if self.degraded is not None:
             return {"names": ["run"], "handles": [], "degraded": str(self.degraded)}
         call_id = secrets.token_hex(16)
@@ -1161,9 +1229,15 @@ class RemoteConnection:
     async def _ssh(
         self, script: str, timeout: float, stdin: bytes | None = None
     ) -> bytes:
-        code, stdout, stderr = await ssh_run(
-            self.host, in_login_shell(script), timeout=timeout, stdin=stdin
-        )
+        self._require_open()
+        self._calls += 1
+        try:
+            code, stdout, stderr = await ssh_run(
+                self.host, in_login_shell(script), timeout=timeout, stdin=stdin
+            )
+        finally:
+            self._calls -= 1
+            self._used_at = loop.time()
         if code != 0:
             raise RemoteError(f"SSH failed ({code}): {stderr.strip()}")
         return stdout
@@ -1204,9 +1278,8 @@ class RemoteConnection:
     @property
     def run(self) -> Any:
         """rem.run: the remote binding in kernel mode, command mode otherwise."""
+        self._require_open()
         if self.degraded is None:
-            if self.closed:
-                raise RemoteLost(f"the connection to {self.host} is closed")
             return _RemoteCall(self, None, "run")
 
         def run(
@@ -1217,6 +1290,7 @@ class RemoteConnection:
             stdin: str | bytes | None = None,
             timeout: float = 300,
         ) -> FallbackJob:
+            self._require_open()
             check_timeout(timeout)
             if not (stdin is None or isinstance(stdin, (str, bytes))):
                 raise TypeError("in ssh command mode stdin is text or bytes")
@@ -1241,8 +1315,7 @@ class RemoteConnection:
         """A shell escape hatch only when the remote kernel could not boot."""
         if self.degraded is None:
             raise AttributeError(SHELL_ONLY_DEGRADED)
-        if self.closed:
-            raise RemoteLost(f"the connection to {self.host} is closed")
+        self._require_open()
 
         def shell(
             script: str,
@@ -1252,6 +1325,7 @@ class RemoteConnection:
             stdin: str | bytes | None = None,
             timeout: float = 300,
         ) -> FallbackJob:
+            self._require_open()
             if not isinstance(script, str):
                 raise ValueError("shell script must be text")
             check_timeout(timeout)
@@ -1284,8 +1358,7 @@ class RemoteConnection:
                 f"{name!r} is unavailable: this connection is degraded to ssh command "
                 f"mode ({self.degraded}); only rem.run(), rem.shell(), rem.read, and rem.write work"
             )
-        if self.closed:
-            raise RemoteLost(f"the connection to {self.host} is closed")
+        self._require_open()
         return _RemoteCall(self, None, name)
 
     def __repr__(self) -> str:
@@ -1298,6 +1371,9 @@ class RemoteConnection:
 
     async def close(self) -> None:
         """End the kernel and its channel: shutdown frame, then the signal ladder."""
+        watch, self._idle_watch = self._idle_watch, None
+        if watch is not None and watch is not asyncio.current_task():
+            watch.cancel()
         if self.closed and self._process is None:
             return
         if self._process is not None and self._process.returncode is None:
@@ -1313,6 +1389,7 @@ class RemoteConnection:
                     await asyncio.wait_for(self._process.wait(), 1.0)
                 except asyncio.TimeoutError:
                     self._process.kill()
+                    await self._process.wait()
         self.closed = True
         self.lost = self.lost or f"the connection to {self.host} was closed"
         self._live.clear()
@@ -1326,6 +1403,10 @@ class RemoteConnection:
         for task in (self._reader, self._drain):
             if task is not None:
                 task.cancel()
+        await asyncio.gather(
+            *(task for task in (self._reader, self._drain) if task is not None),
+            return_exceptions=True,
+        )
         if self in connections:
             connections.remove(self)
 
@@ -1522,6 +1603,7 @@ class FallbackJob(JobOutput):
             self.duration = loop.time() - self.started
             _fallback_live.pop(self.id, None)
             _fallback_jobs.pop(self.id, None)
+            self._connection._used_at = loop.time()
             _report_live()
             self._owe_unread()
         return self
@@ -1739,6 +1821,8 @@ class Remote:
                 "(bash on the host; no remote process supervision)"
             )
         connections.append(connection)
+        connection._used_at = loop.time()
+        connection._idle_watch = loop.create_task(connection._expire_idle())
         return connection
 
     @staticmethod
@@ -1751,6 +1835,15 @@ class Remote:
         """Kernel shutdown: end every connection inside the cleanup deadline."""
         for connection in list(connections):
             await connection.close()
+
+
+def _closed_connection(
+    target: dict[str, str | None], reason: str | None
+) -> RemoteConnection:
+    connection = RemoteConnection(target)
+    connection.closed = True
+    connection.lost = reason
+    return connection
 
 
 remote = Remote()
