@@ -45,6 +45,7 @@ import albedo_ext_remote
 import albedo_ext_rolling
 import albedo_ext_run
 import albedo_ext_schedule
+import albedo_ext_searxng
 import albedo_ext_skills
 import albedo_ext_snapcompact
 import albedo_ext_vertex
@@ -234,6 +235,7 @@ pub fn declared() -> Config {
       albedo_ext_hooks.extension(),
       albedo_ext_warm.extension(),
       albedo_ext_exa.extension(),
+      albedo_ext_searxng.extension(),
       albedo_ext_web_search.extension(),
       albedo_ext_imagegen.extension(),
     ],

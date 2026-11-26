@@ -13,6 +13,7 @@ const built_in = [
   #("notes", #("memory", "notes it rewrites at each fold")),
   #("web-search", #("reach", "search via signed-in providers")),
   #("exa", #("reach", "exa as a search provider")),
+  #("searxng", #("reach", "search your SearXNG instance")),
   #("browser", #("reach", "drive chrome or chromium")),
   #("cua", #("reach", "drive native desktop apps")),
   #("remote", #("reach", "run its kernel on another machine")),

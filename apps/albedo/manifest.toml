@@ -54,6 +54,7 @@ packages = [
   { name = "albedo_ext_rolling", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_rolling", "albedo_sdk", "albedo_sqlite", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/rolling" },
   { name = "albedo_ext_run", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist"], source = "local", path = "../../extensions/run" },
   { name = "albedo_ext_schedule", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "albedo_sqlite", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/schedule" },
+  { name = "albedo_ext_searxng", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_http", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/searxng" },
   { name = "albedo_ext_skills", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "albedo_sqlite", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/skills" },
   { name = "albedo_ext_snapcompact", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_file", "albedo_model", "albedo_rolling", "albedo_sdk", "albedo_sqlite", "gleam_json", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/snapcompact" },
   { name = "albedo_ext_vertex", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_env", "albedo_file", "albedo_gemini", "albedo_http", "albedo_jwt", "albedo_model", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/vertex" },
@@ -157,6 +158,7 @@ albedo_ext_remote = { path = "../../extensions/remote" }
 albedo_ext_rolling = { path = "../../extensions/rolling" }
 albedo_ext_run = { path = "../../extensions/run" }
 albedo_ext_schedule = { path = "../../extensions/schedule" }
+albedo_ext_searxng = { path = "../../extensions/searxng" }
 albedo_ext_skills = { path = "../../extensions/skills" }
 albedo_ext_snapcompact = { path = "../../extensions/snapcompact" }
 albedo_ext_vertex = { path = "../../extensions/vertex" }
