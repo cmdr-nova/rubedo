@@ -1027,6 +1027,51 @@ test('user blocks keep mail sender metadata and do not carry user read receipts'
   assert.equal(transcript.receipt, null);
 });
 
+test('chat can reveal and hide automatic Honcho recall from history and the live stream', async () => {
+  const recalled = entry('note', 3, 3, 'model-one', [
+    {
+      kind: 'text',
+      field: 'text',
+      text: '## Explicit Observations\nremembered preferences',
+    },
+    { kind: 'json', field: 'origin', value: 'honcho' },
+  ]);
+  api.reset([...conversation(), recalled]);
+  const transcript = new Transcript('session');
+  await transcript.load();
+  transcript.attach();
+  stream.emit({
+    generation: 'g1',
+    cursor: 1,
+    events: [
+      {
+        type: 'note',
+        sequence: 1,
+        data: {
+          entry_id: 'live-recall',
+          origin: 'honcho',
+          text: 'more preferences',
+        },
+      },
+    ],
+  });
+  assert.deepEqual(
+    transcript.blocks.map((b) => b.kind),
+    ['user', 'assistant', 'end'],
+  );
+  transcript.showHonchoRecall = true;
+  const notes = () =>
+    transcript.blocks.filter((block) => block.kind === 'note');
+  assert.deepEqual(
+    notes().map((note) => note.text),
+    ['remembered preferences', 'more preferences'],
+  );
+  assert.ok(notes().every((note) => note.title === 'Honcho observations'));
+  transcript.showHonchoRecall = false;
+  assert.deepEqual(notes(), []);
+  transcript.detach();
+});
+
 test('live stream notes render in place, ignore agent progress, and deduplicate by entry_id', async () => {
   api.reset(conversation());
   const transcript = new Transcript('session');

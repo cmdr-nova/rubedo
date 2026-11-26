@@ -341,6 +341,9 @@
     () => prefs.collapseTraces,
     sideQuestions,
   );
+  $effect(() => {
+    transcript.showHonchoRecall = prefs.showHonchoRecall;
+  });
   // The stream's phase is fresher than the session list's; the list answers until the stream does.
   const view = $derived(
     session && transcript.phase
@@ -1843,9 +1846,9 @@
               </p>
             {:else if group.kind === 'note'}
               {@const text = group.text.trim()}
-              {#if folds(text)}
+              {#if group.title || folds(text)}
                 <details class="note" data-block={group.key}>
-                  <summary>{firstSentence(text)}</summary>
+                  <summary>{group.title ?? firstSentence(text)}</summary>
                   <p>{text}</p>
                 </details>
               {:else}

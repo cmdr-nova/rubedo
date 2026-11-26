@@ -727,6 +727,19 @@
       </label>
       <label class="toggle">
         <span>
+          <span class="label">Honcho observations</span>
+          <span class="note"
+            >show the memories Honcho supplied for each reply.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          bind:checked={prefs.showHonchoRecall}
+        />
+      </label>
+      <label class="toggle">
+        <span>
           <span class="label">compact title bars</span>
           <span class="note"
             >windows and tabs get a thin bar. a chat's artifacts, jobs and the

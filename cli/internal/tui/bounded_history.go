@@ -37,6 +37,7 @@ type HistoryEntry struct {
 	MailKind            string
 	SenderSessionID     string
 	ShellExpandedOutput string
+	NoteOrigin          string
 	Speaker             string
 	Mood                mood
 	Text                string

@@ -123,7 +123,7 @@ func (t *transcriptState) apply(evt daemon.StreamEvent, agentName string) []Hist
 			entry.Kind = EntryThinking
 		case daemon.EventNote:
 			// A stopped response commits its note with its text.
-			entry.Kind, entry.Speaker = EntryNote, ""
+			entry.Kind, entry.Speaker, entry.NoteOrigin = EntryNote, "", evt.Origin
 		}
 		if evt.Timestamp != nil {
 			entry.Timestamp = *evt.Timestamp
@@ -241,7 +241,7 @@ func (t *transcriptState) apply(evt daemon.StreamEvent, agentName string) []Hist
 	case daemon.EventNote:
 		entries = t.settle(agentName)
 		stamp := eventTime(evt)
-		entries = append(entries, HistoryEntry{Kind: EntryNote, ID: evt.EntryID, Seq: evt.Position, Text: evt.Text, Timestamp: stamp})
+		entries = append(entries, HistoryEntry{Kind: EntryNote, NoteOrigin: evt.Origin, ID: evt.EntryID, Seq: evt.Position, Text: evt.Text, Timestamp: stamp})
 		// Salvaged history records the outcome in a daemon note. Live turns
 		// receive a separate completion event after the note is committed.
 		if evt.Replayed && evt.Origin == "note" {

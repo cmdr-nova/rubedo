@@ -625,8 +625,20 @@ func (r TranscriptRenderer) RenderAfter(before prior, entry HistoryEntry, flags 
 	case EntryTurnEnd:
 		rows = []string{r.signoff(entry)}
 	case EntryNote:
+		text := entry.Text
+		if entry.NoteOrigin == "honcho" {
+			if !flags.Tools {
+				return ""
+			}
+			body := strings.TrimSpace(entry.Text)
+			heading, rest, _ := strings.Cut(body, "\n")
+			if strings.TrimSpace(heading) == "## Explicit Observations" {
+				body = strings.TrimSpace(rest)
+			}
+			text = "Honcho observations\n" + body
+		}
 		// Styling the whole note pads short rows to its longest line.
-		rows = []string{r.foldTall(entry, strings.Join(r.faintRows(entry.Text, width), "\n"))}
+		rows = []string{r.foldTall(entry, strings.Join(r.faintRows(text, width), "\n"))}
 	case EntryError:
 		rows = []string{r.errorRow(entry.Text)}
 	case EntryCompacted:
@@ -759,6 +771,9 @@ func (r TranscriptRenderer) rail(l lane) string {
 // separates it from the entry before, when one belongs, then its rows
 // wrapped beside its rail. head indexes the entry's first row.
 func (r TranscriptRenderer) Block(before []HistoryEntry, entry HistoryEntry, flags DisplayFlags) (rows []string, head int) {
+	if entry.NoteOrigin == "honcho" && !flags.Tools {
+		return nil, 0
+	}
 	return r.frame(before, entry, flags, func(width int) string {
 		return r.RenderAfter(priorOf(before), entry, flags, width)
 	})
@@ -785,6 +800,9 @@ func (r TranscriptRenderer) frame(before []HistoryEntry, first HistoryEntry, fla
 // separator is the blank row that belongs between entry and the one before it,
 // on the lane the two share.
 func (r TranscriptRenderer) separator(before []HistoryEntry, entry HistoryEntry, flags DisplayFlags) (string, bool) {
+	for len(before) > 0 && before[len(before)-1].NoteOrigin == "honcho" && !flags.Tools {
+		before = before[:len(before)-1]
+	}
 	if n := len(before); n > 0 && Separated(&before[n-1], entry, flags) {
 		return strings.TrimRight(r.rail(joint(laneOf(before[n-1]), laneOf(entry))), " "), true
 	}

@@ -84,7 +84,7 @@ export type Block =
       trace?: Trace;
       failed: boolean;
     }
-  | { kind: 'note'; key: string; text: string }
+  | { kind: 'note'; key: string; text: string; title?: string }
   | { kind: 'compaction'; key: string; text: string }
   | ({ kind: 'failure'; key: string } & Failure)
   | {
@@ -172,6 +172,7 @@ interface Live {
 // stream notes stay where they arrived across later turns, and after is null until initial load finishes
 interface LiveNote {
   id: string;
+  origin: string;
   text: string;
   after: number | null;
 }
@@ -679,6 +680,29 @@ export class Transcript {
     this.#collapse = collapse;
   }
 
+  /** Controls recall notes already in the transcript as well as incoming notes. */
+  showHonchoRecall = $state(false);
+
+  #visibleNotes = $derived(
+    this.showHonchoRecall
+      ? this.#notes
+      : this.#notes.filter((note) => note.origin !== 'honcho'),
+  );
+
+  #note(key: string, text: string, origin: unknown): Block {
+    if (origin === 'honcho')
+      return {
+        kind: 'note',
+        key,
+        title: 'Honcho observations',
+        text: text
+          .trim()
+          .replace(/^## Explicit Observations[ \t]*(?:\r?\n|$)/, '')
+          .trimStart(),
+      };
+    return { kind: 'note', key, text };
+  }
+
   trackShell(command: ShellCommand) {
     const previous = this.shellCommands.find((item) => item.id === command.id);
     this.shellCommands = [
@@ -1000,6 +1024,7 @@ export class Transcript {
       ...this.#notes,
       {
         id: id || `note:${this.#notes.length}`,
+        origin,
         text,
         after: this.loading ? null : (this.entries.at(-1)?.position ?? 0),
       },
@@ -1496,16 +1521,22 @@ export class Transcript {
     );
     const begun = new Set<string | null>();
     let noteAt = 0;
-    const notes = this.#notes;
+    const notes = this.#visibleNotes;
     const flushNotes = (beforePosition: number) => {
       while (noteAt < notes.length) {
         const note = notes[noteAt];
         if (note.after === null || note.after >= beforePosition) break;
-        blocks.push({ kind: 'note', key: `note:${note.id}`, text: note.text });
+        blocks.push(this.#note(`note:${note.id}`, note.text, note.origin));
         noteAt++;
       }
     };
     for (const entry of this.entries) {
+      if (
+        !this.showHonchoRecall &&
+        entry.kind === 'note' &&
+        jsonField(entry, 'origin') === 'honcho'
+      )
+        continue;
       // HTTP can see durable output before its stream notification. Keep the
       // live rendition until the read that hands it over to history succeeds.
       if (
@@ -1651,7 +1682,8 @@ export class Transcript {
           break;
         case 'note':
         case 'image_fit':
-          if (text.trim()) blocks.push({ kind: 'note', key: entry.id, text });
+          if (text.trim())
+            blocks.push(this.#note(entry.id, text, jsonField(entry, 'origin')));
           break;
         case 'compaction':
           blocks.push({ kind: 'compaction', key: entry.id, text });
@@ -1710,8 +1742,8 @@ export class Transcript {
     // sign-off above the answer, timed without it.
     if (!this.running && !this.live.some((item) => item.text.trim()))
       blocks.push(...this.#ending(turn));
-    for (const note of this.#notes.slice(notesFrom))
-      blocks.push({ kind: 'note', key: `note:${note.id}`, text: note.text });
+    for (const note of this.#visibleNotes.slice(notesFrom))
+      blocks.push(this.#note(`note:${note.id}`, note.text, note.origin));
     for (const item of this.live) {
       if (!item.text.trim()) continue;
       if (item.kind === 'thinking')

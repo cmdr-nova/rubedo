@@ -137,8 +137,14 @@ ordinary delivery. See the
 The [prompt hook](hooks.md) queries the human peer's representation using the
 human submission from the opening turn inputs. A successful lookup adds up to
 4,000 Unicode scalar values to the model's context. Albedo saves that text as a
-note attributed to the extension. When an observation ends with a statement time
-that repeats the date and minute in its heading, the
+note attributed to the extension. Both chats hide these notes by default. In the
+[web settings](../web/src/lib/settings/BrowserSettings.svelte), open **layout →
+chat windows** and enable **Honcho observations**. Expand a note to read it. In
+the [terminal chat](../cli/internal/tui/transcript.go), toggle verbose mode with
+`/v` to see the same notes. Both controls also apply to earlier turns.
+
+When an observation ends with a statement time that repeats the date and minute
+in its heading, the
 [note formatter](../extensions/honcho/src/albedo_ext_honcho.gleam) omits that
 clause from the new note. A different statement time stays visible. An empty or
 failed lookup lets the turn continue.

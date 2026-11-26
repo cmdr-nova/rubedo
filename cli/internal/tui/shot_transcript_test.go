@@ -49,6 +49,14 @@ func init() {
 				HistoryEntry{Kind: EntryTurnEnd, Mood: moodStopped, ElapsedMs: 900, Timestamp: 8},
 			)
 		}},
+		tuishots.State{Name: "honcho-verbose", View: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.Flags.Tools = true
+				m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventNote, Origin: "honcho", Text: "## Explicit Observations\nPrefers narrow diffs."})
+				m.rebuildSettledLines()
+				m.refreshViewportContent()
+			})
+		}},
 		tuishots.State{Name: "transcript-skills", View: func(w, h int) string {
 			glances := append([]PageGlance{{Title: "skills", Rows: []PageRow{
 				{ID: "research", Text: "research", Badge: "built-in", Tone: ToneMuted},

@@ -107,7 +107,7 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 				entry.Text = evt.Text
 				entry.ElapsedMs = evt.ElapsedMs
 			case daemon.EventNote:
-				entry.Text = evt.Text
+				entry.Text, entry.NoteOrigin = evt.Text, evt.Origin
 			case daemon.EventTool:
 				entry.ToolArgs, entry.ToolResult, entry.ToolTrace, entry.ToolStatus = evt.ToolArgs, evt.ToolResult, evt.ToolTrace, evt.ToolStatus
 			case daemon.EventCompacted:

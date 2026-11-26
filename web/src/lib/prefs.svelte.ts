@@ -139,6 +139,7 @@ interface Saved {
   wrapCode: boolean;
   /** Whether thinking, tools and mid-turn prose start folded. */
   collapseTraces: boolean;
+  showHonchoRecall: boolean;
   /** Whether a busy session's face animates rather than holding still. */
   animateFaces: boolean;
   /** Whether a focused terminal's cursor blinks. */
@@ -268,6 +269,7 @@ function load(): Saved {
     closeNotes: false,
     wrapCode: false,
     collapseTraces: false,
+    showHonchoRecall: false,
     animateFaces: true,
     blinkCursor: true,
     keptBoards: KEPT_BOARDS_DEFAULT,
@@ -302,6 +304,7 @@ function load(): Saved {
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
         collapseTraces: saved.collapseTraces === true,
+        showHonchoRecall: saved.showHonchoRecall === true,
         animateFaces: saved.animateFaces !== false,
         blinkCursor: saved.blinkCursor !== false,
         keptBoards: readKeptBoards(saved.keptBoards),
@@ -357,6 +360,7 @@ class Prefs {
   closeNotes = $state(this.#saved.closeNotes);
   wrapCode = $state(this.#saved.wrapCode);
   collapseTraces = $state(this.#saved.collapseTraces);
+  showHonchoRecall = $state(this.#saved.showHonchoRecall);
   animateFaces = $state(this.#saved.animateFaces);
   blinkCursor = $state(this.#saved.blinkCursor);
   keptBoards = $state(this.#saved.keptBoards);
@@ -413,6 +417,7 @@ class Prefs {
           closeNotes: this.closeNotes,
           wrapCode: this.wrapCode,
           collapseTraces: this.collapseTraces,
+          showHonchoRecall: this.showHonchoRecall,
           animateFaces: this.animateFaces,
           blinkCursor: this.blinkCursor,
           keptBoards: this.keptBoards,
