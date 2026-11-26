@@ -29,20 +29,6 @@ requires a server tool call named `web_search` before it accepts the answer. It
 lists cited sources first, followed by search results in stream order. It keeps
 the first source for each URL and applies the caller's limit.
 
-## Use a SearXNG instance
-
-Enable the
-[SearXNG extension](../extensions/searxng/src/albedo_ext_searxng/extension.gleam)
-globally in `/extensions`. Set `searxng.endpoint` to your instance's base URL in
-`extensions.json`, for example
-`{"searxng": {"endpoint": "http://localhost:8080"}}`. The daemon must be able to
-reach that URL. There is no default instance. Enable `json` in the instance's
-[`search.formats`](https://docs.searxng.org/dev/search_api.html).
-
-Put SearXNG first in `/web-search` to prefer it. Turn off the other providers if
-a failed or empty search should not send the query to another provider. SearXNG
-returns sources without a written answer.
-
 ## Settings service
 
 [`service.gleam`](../extensions/web_search/src/albedo_ext_web_search/service.gleam)
