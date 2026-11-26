@@ -75,7 +75,10 @@ class Honcho:
         chat = re.fullmatch(rf"{workspace}/peers/([a-zA-Z0-9_-]+)/chat", path)
         if chat and body["query"] and chat[1] in self._peers:
             peer = chat[1]
-            self.chats.append((peer, body["query"]))
+            remote = body.get("session_id")
+            self.chats.append((peer, body["query"], remote))
+            if remote is not None and peer not in self._joined.get(remote, {}):
+                return 404, {}
             if peer == "person":
                 return 200, {"content": self._representation}
             # A peer lookup can see every message that peer authored, even

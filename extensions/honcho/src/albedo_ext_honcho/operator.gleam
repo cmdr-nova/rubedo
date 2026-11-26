@@ -165,7 +165,7 @@ type Snapshot {
     details: json.Json,
     enrolled: Bool,
     pending: Int,
-    paused: String,
+    paused: option.Option(String),
     row: option.Option(sql.BindingRow),
     fork: option.Option(String),
   )
@@ -196,13 +196,13 @@ fn snapshot(
   use row <- result.try(
     sql.binding(conn, session) |> albedo_sqlite.optional_first,
   )
-  let #(enrolled, reason) = case inspection {
-    ledger.Active(_) -> #(True, "")
-    ledger.Inactive(reason) -> #(False, reason)
-  }
-  let paused = case reason, row {
-    "", Some(b) -> b.blocked
-    _, _ -> reason
+  let #(enrolled, paused) = case inspection {
+    ledger.Active(binding) ->
+      case binding.blocked {
+        "" -> #(True, None)
+        reason -> #(True, Some(reason))
+      }
+    ledger.Inactive(reason) -> #(False, Some(reason))
   }
   let details =
     json.object([
@@ -253,7 +253,7 @@ fn snapshot(
           json.int,
         ),
       ),
-      #("paused", json.string(paused)),
+      #("paused", json.nullable(paused, json.string)),
     ])
   Ok(Snapshot(details, enrolled, pending, paused, row, fork))
 }
@@ -325,14 +325,14 @@ fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
       |> list.filter_map(option.to_result(_, Nil))
   }
   let rows = case paused {
-    "" -> rows
-    _ -> [
+    None -> rows
+    Some(reason) -> [
       client.PageRow(
         "paused",
         "Delivery paused",
         None,
         "warning",
-        Some(paused),
+        Some(reason),
         json.null(),
       ),
       ..rows

@@ -188,7 +188,7 @@ fn deliver(
   case job.recall, job.attempted {
     1, _ -> {
       use _ <- result.try(client.ensure(dest, remote, check))
-      use answer <- result.try(client.chat(dest, job.content, check))
+      use answer <- result.try(client.chat(dest, remote, job.content, check))
       // Discord's send has no idempotency token. Consume the command before
       // dispatch, so a lost reply receipt cannot publish the answer twice.
       use _ <- result.try(

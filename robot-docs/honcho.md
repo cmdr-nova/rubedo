@@ -82,6 +82,11 @@ key for receipt lookup. Long messages split at 25,000 Unicode scalars. A worker
 handles one part at a time. It waits outside the database while contacting
 Honcho.
 
+In `daemon.log`, `honcho:` marks worker startup and the first acknowledged
+delivery for an operator session binding. A session line also marks the first
+retry in a series, a wait for a missing receipt, or a pause. Open `/honcho` in
+that session for the current delivery state and pause reason.
+
 A definite temporary failure schedules another attempt. If a connection breaks
 while a message is being sent, the worker searches Honcho for a receipt with the
 same source key. Missing receipts are checked again. Use `/honcho retry` after
@@ -127,20 +132,25 @@ ordinary delivery. See the
 The [prompt hook](hooks.md) queries the human peer's representation using the
 human submission from the opening turn inputs. A successful lookup adds up to
 4,000 Unicode scalar values to the model's context. Albedo saves that text as a
-note attributed to the extension. An empty or failed lookup lets the turn
-continue.
+note attributed to the extension. When an observation ends with a statement time
+that repeats the date and minute in its heading, the
+[note formatter](../extensions/honcho/src/albedo_ext_honcho.gleam) omits that
+clause from the new note. A different statement time stays visible. An empty or
+failed lookup lets the turn continue.
 
 Use `await honcho.status()` in a Python cell to check this session's enrollment,
 pending delivery count, last delivery, and pause reason before concluding a
-memory is missing. It reports delivery to Honcho, not whether Honcho has
-finished deriving conclusions from delivered messages.
+memory is missing. The `paused` field is `None` during normal delivery and
+contains the reason when delivery is paused. Honcho can continue deriving
+conclusions after delivery.
 
-For a question about previous conversations, use
-`await honcho.ask("What did we decide about tests?")` in a Python cell. The
-[kernel binding](../python/albedo_plugins/honcho.py) calls the same session's
-enrollment. The
+Use `await honcho.ask("What did I ask you to test in this session?")` in a
+Python cell. The [kernel binding](../python/albedo_plugins/honcho.py) uses the
+calling session's enrollment. The
 [HTTP client](../extensions/honcho/src/albedo_ext_honcho/client.gleam) sends the
-question to the human peer's chat endpoint.
+question and the `remote_session` shown by `honcho.status()` to the human peer's
+chat endpoint. This gives Honcho the current conversation as context for the
+question. You can also ask about earlier conversations with that peer.
 
 ## Discord senders and audiences
 
@@ -152,7 +162,8 @@ change preserves the peer. The same person speaking in a DM and a server channel
 has separate memories in each.
 
 Send `!recall What did I say about release timing?` in Discord to ask about your
-messages in that audience. The bot replies to the requesting message in the same
+messages in that audience. The bot sends the question with the sender's Honcho
+session for that audience and replies to the requesting message in the same
 channel. Recall uses the messages Honcho has acknowledged. If one send is
 waiting for a receipt, later questions can still be answered. Anyone who can
 read that channel can read the answer. Discord admission still applies,

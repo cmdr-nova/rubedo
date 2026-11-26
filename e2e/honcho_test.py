@@ -198,6 +198,16 @@ class HonchoTests(unittest.TestCase):
             ]
             self.assertIn("'workspace': 'fixture'", json.dumps(tool_results))
             self.assertIn("'enrolled': True", json.dumps(tool_results))
+            self.assertIn("'paused': None", json.dumps(tool_results))
+
+            question = "What did the user ask me to test in this session?"
+            for session in (first, second):
+                with app.api(f"/extensions/honcho/sessions/{session}") as response:
+                    remote = json.load(response)["status"]["remote_session"]
+                self.replies.append(python(f"print(await honcho.ask({question!r}))"))
+                app.prompt(session, question).close()
+                app.idle(session)
+                self.assertEqual(self.honcho.chats[-1], ("person", question, remote))
 
     def test_default_off_revokes_queued_work_before_default_on_again(self):
         self.honcho.offline.set()
@@ -356,7 +366,9 @@ class HonchoTests(unittest.TestCase):
                 self.assertEqual(
                     reply["content"], "**Honcho recall**\nRemembered: " + memory
                 )
-                self.assertIn((messages[memory], prompt), self.honcho.chats)
+                peer, query, remote = self.honcho.chats[-1]
+                self.assertEqual((peer, query), (messages[memory], prompt))
+                self.assertIsNotNone(remote)
 
             app.idle(session)
             self.replies.append(
@@ -378,10 +390,10 @@ class HonchoTests(unittest.TestCase):
             self.assertNotIn("foreign question", shared)
             self.assertNotIn("foreign answer", shared)
             self.assertFalse(
-                any(q == "disabled question" for _, q in self.honcho.chats)
+                any(q == "disabled question" for _, q, _ in self.honcho.chats)
             )
             # A tool call from the shared session has no Discord audience.
             self.replies.append(python('print(await honcho.ask("Owner probe"))'))
             app.prompt(session, "Run the memory probe").close()
             app.idle(session)
-            self.assertNotIn(("person", "Owner probe"), self.honcho.chats)
+            self.assertFalse(any(q == "Owner probe" for _, q, _ in self.honcho.chats))

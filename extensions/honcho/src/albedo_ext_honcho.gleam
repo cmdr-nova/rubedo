@@ -1,5 +1,6 @@
 //// Cross-session memory for conversations enrolled with Honcho.
 
+import albedo_bytes/text
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
@@ -16,6 +17,7 @@ import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -125,7 +127,7 @@ fn start(
   )
   [
     extension.StartedTool(
-      "Use await honcho.ask(question) for questions about the user's remembered preferences or earlier conversations. Use await honcho.status() to check this session's enrollment, pending delivery count, last delivery and pause reason before concluding a memory is missing. Catch HonchoError if a lookup fails.",
+      "Use await honcho.ask(question) for questions about this conversation, the user's remembered preferences or earlier conversations. It sends the current Honcho session with the question. Use await honcho.status() to check this session's enrollment, pending delivery count, last delivery and pause reason before concluding a memory is missing. Catch HonchoError if a lookup fails.",
       [],
       ["honcho"],
       [
@@ -138,23 +140,6 @@ fn start(
   ]
 }
 
-/// Recheck after the network response as well: a bot can attach while a
-/// private owner query is in flight.
-fn owner_query(
-  access: ledger.Access,
-  session: String,
-  query: String,
-  lookup: fn(config.Destination, String, fn() -> Result(Nil, String)) ->
-    Result(String, client.Failure),
-) -> Result(String, String) {
-  use #(destination, check) <- result.try(delivery.destination(access, session))
-  use answer <- result.try(
-    lookup(destination, query, check) |> result.map_error(client.describe),
-  )
-  use _ <- result.map(check())
-  answer
-}
-
 fn recall(
   enabled_by_default: fn() -> Bool,
   attachment: ledger.Lookup,
@@ -164,19 +149,41 @@ fn recall(
   case event {
     hook.Prompted(_, Some(query)) -> {
       let answer =
-        owner_query(
+        delivery.owner_query(
           ledger.Access(context.storage, enabled_by_default, attachment),
           context.session,
-          query,
-          client.representation,
+          fn(dest, _, check) { client.representation(dest, query, check) },
         )
       case answer {
-        Ok(text) if text != "" -> hook.Verdict(..hook.proceed, context: [text])
+        Ok(text) if text != "" ->
+          hook.Verdict(..hook.proceed, context: [recall_note(text)])
         _ -> hook.proceed
       }
     }
     _ -> hook.proceed
   }
+}
+
+/// Drops a trailing statement time when the observation header already shows
+/// the same UTC date and minute. Honcho sends these observations as Markdown.
+pub fn recall_note(representation: String) -> String {
+  let header =
+    "^([ \\t]*(?:[0-9]+\\. )?\\[([0-9]{4}-[0-9]{2}-[0-9]{2}) "
+    <> "([0-9]{2}:[0-9]{2}):[0-9]{2}\\] [^\\r\\n]+)"
+  let pattern = header <> " \\(stated on \\2 at \\3\\)([.!?]?[ \\t]*\\r?)$"
+  representation
+  |> string.split("\n")
+  |> list.map(fn(line) {
+    case string.contains(line, " (stated on ") {
+      False -> line
+      True ->
+        case text.captures(line, pattern) {
+          Ok([[observation, _, _, ending]]) -> observation <> ending
+          _ -> line
+        }
+    }
+  })
+  |> string.join("\n")
 }
 
 fn ask(
@@ -203,11 +210,12 @@ fn ask(
       case method, string.trim(query) {
         "honcho.ask", "" -> Error("expected a nonempty question")
         "honcho.ask", question -> {
-          owner_query(
+          delivery.owner_query(
             ledger.Access(context.storage, enabled_by_default, attachment),
             context.session,
-            question,
-            client.chat,
+            fn(dest, remote, check) {
+              client.chat(dest, remote, question, check)
+            },
           )
           |> result.map(json.string)
         }

@@ -13064,7 +13064,7 @@ components:
               minimum: 0
               maximum: 9007199254740991
             paused:
-              type: string
+              type: [string, 'null']
               maxLength: 4096
           required:
             [

@@ -1623,7 +1623,7 @@ type HonchoSession struct {
 		HumanPeer      *string `json:"human_peer" nullable:"true"`
 		LastDeliveryMs *int64  `json:"last_delivery_ms" nullable:"true"`
 		NextAttemptMs  *int64  `json:"next_attempt_ms" nullable:"true"`
-		Paused         string  `json:"paused"`
+		Paused         *string `json:"paused" nullable:"true"`
 		Pending        Counter `json:"pending"`
 		RemoteSession  *string `json:"remote_session" nullable:"true"`
 		Workspace      *string `json:"workspace" nullable:"true"`

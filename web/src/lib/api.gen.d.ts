@@ -4000,7 +4000,7 @@ export interface components {
                 remote_session: string | null;
                 next_attempt_ms: number | null;
                 last_delivery_ms: number | null;
-                paused: string;
+                paused: string | null;
             };
             page: components["schemas"]["PageDescriptor"];
         };

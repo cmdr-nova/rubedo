@@ -1,3 +1,4 @@
+import albedo_ext_honcho
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_ext_honcho/oauth
@@ -207,4 +208,37 @@ pub fn rewind_trims_the_queue_and_preserves_remote_receipts_test() -> Nil {
       decode.at([0], decode.string),
     )
   Nil
+}
+
+pub fn recall_note_elides_only_the_leading_timestamp_minute_test() -> Nil {
+  let stamp = "[2026-11-25 23:31:53]"
+  let repeated = " (stated on 2026-11-25 at 23:31)"
+  let different = " (stated on 2026-11-25 at 03:34)"
+  let next_day = " (stated on 2026-11-26 at 23:31)"
+  let untouched = [
+    stamp <> " discussed a test" <> different,
+    stamp <> " discussed a test" <> next_day,
+    "in a transcript: " <> stamp <> " a test" <> repeated,
+    stamp <> " a test" <> repeated <> " then another",
+  ]
+  let input =
+    string.join(
+      [
+        "## Explicit Observations",
+        stamp <> " a test" <> repeated,
+        "2. " <> stamp <> " a deuxième test" <> repeated <> ".",
+        ..untouched
+      ],
+      "\r\n",
+    )
+  assert albedo_ext_honcho.recall_note(input)
+    == string.join(
+      [
+        "## Explicit Observations",
+        stamp <> " a test",
+        "2. " <> stamp <> " a deuxième test.",
+        ..untouched
+      ],
+      "\r\n",
+    )
 }

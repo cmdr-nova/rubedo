@@ -1,6 +1,7 @@
 //// Honcho enrollment belongs to the local daemon. A move keeps the remote
 //// history and starts without a delivery grant on the receiving daemon.
 
+import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/discord
 import albedo_ext_honcho/ledger
@@ -25,11 +26,15 @@ pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
   ledger.initialise(db)
 }
 
-pub fn destination(
+/// A bot can attach or an enrollment can change during a private lookup.
+/// Check the same binding before sending and before returning the answer.
+pub fn owner_query(
   access: ledger.Access,
   session: String,
-) -> Result(#(config.Destination, fn() -> Result(Nil, String)), String) {
-  use row <- result.map(ledger.current(access, session))
+  lookup: fn(config.Destination, String, fn() -> Result(Nil, String)) ->
+    Result(String, client.Failure),
+) -> Result(String, String) {
+  use row <- result.try(ledger.current(access, session))
   let check = fn() {
     use current <- result.try(ledger.current(access, session))
     case
@@ -39,7 +44,12 @@ pub fn destination(
       False -> Error("Honcho enrollment changed during the request")
     }
   }
-  #(ledger.dest(row), check)
+  use answer <- result.try(
+    lookup(ledger.dest(row), row.remote, check)
+    |> result.map_error(client.describe),
+  )
+  use _ <- result.map(check())
+  answer
 }
 
 pub fn plugins() -> List(extension.Plugin) {

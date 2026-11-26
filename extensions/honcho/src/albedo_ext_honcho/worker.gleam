@@ -15,6 +15,8 @@ import albedo_sqlite
 import gleam/bool
 import gleam/dict
 import gleam/erlang/process
+import gleam/int
+import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
@@ -50,6 +52,7 @@ pub fn start(
   reply: discord.Reply,
 ) -> Result(actor.Started(process.Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
+    io.println_error("honcho: delivery worker started")
     process.send(self, Start)
     Ok(actor.initialised(#(self, dict.new())) |> actor.returning(self))
   })
@@ -184,7 +187,10 @@ fn run_active(
   )
   case step {
     forks.Wait -> Ok(Later(2000))
-    forks.Block(_) -> Ok(Idle)
+    forks.Block(_) -> {
+      report(row.session, "fork copy paused; see /honcho")
+      Ok(Idle)
+    }
     forks.Ready -> run_pending(access, row)
   }
 }
@@ -210,10 +216,29 @@ fn run_pending(
     Some(message) -> {
       case send_one(access, row, message) {
         Ok(_) -> Ok(More)
-        Error(failure) -> settle_failure(access, row, message, failure)
+        Error(failure) -> {
+          use next <- result.map(settle_failure(access, row, message, failure))
+          case next, failure {
+            Idle, _ -> report(session, "delivery paused; see /honcho")
+            Later(_), client.Unknown(_)
+              if message.attempted == 1 && row.blocked != unconfirmed
+            -> report(session, "awaiting confirmation from Honcho")
+            Later(ms), _ if row.failures == 0 && row.blocked != unconfirmed ->
+              report(
+                session,
+                "delivery retry in " <> int.to_string(ms) <> " ms",
+              )
+            _, _ -> Nil
+          }
+          next
+        }
       }
     }
   }
+}
+
+fn report(session: String, event: String) -> Nil {
+  io.println_error("honcho: session " <> session <> ": " <> event)
 }
 
 /// Guard settlement with the same source identity as the request: a rewind
@@ -399,7 +424,7 @@ fn send_one(
     )
     use <- bool.guard(
       option.map(head, fn(p) { p.source_key }) != Some(message.source_key),
-      Ok(Nil),
+      Ok(False),
     )
     use _ <- result.try(sql.record_receipt(
       conn,
@@ -410,12 +435,17 @@ fn send_one(
       receipt,
     ))
     use _ <- result.try(sql.remove(conn, row.session, message.source_key))
-    sql.record_success(
+    use _ <- result.map(sql.record_success(
       conn,
       albedo_clock.system_ms(),
       row.session,
       row.grant_token,
-    )
+    ))
+    True
   }
-  result.map_error(saved, client.Retry)
+  use acknowledged <- result.map(result.map_error(saved, client.Retry))
+  case acknowledged && row.last_delivery == 0 {
+    True -> report(row.session, "first delivery acknowledged")
+    False -> Nil
+  }
 }

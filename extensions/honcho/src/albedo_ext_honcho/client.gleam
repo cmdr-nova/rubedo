@@ -9,6 +9,7 @@ import albedo_http
 import albedo_sdk/network
 import albedo_sdk/network_context
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -260,14 +261,23 @@ pub fn representation(
 
 pub fn chat(
   dest: Destination,
+  remote_session: String,
   query: String,
   check: fn() -> Result(Nil, String),
 ) -> Result(String, Failure) {
+  use <- bool.guard(
+    !config.valid_id(remote_session),
+    Error(Refused("Invalid Honcho session ID")),
+  )
   case string.trim(query) == "" || scalars.length(query) > 10_000 {
     True ->
       Error(Refused("Honcho chat requires a query of 1 to 10000 characters"))
     False -> {
-      let body = json.object([#("query", json.string(query))])
+      let body =
+        json.object([
+          #("query", json.string(query)),
+          #("session_id", json.string(remote_session)),
+        ])
       post(
         dest,
         human(dest) <> "/chat",
