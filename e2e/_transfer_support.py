@@ -304,9 +304,21 @@ def find_segment(manifest, owner, name):
 
 
 def preflight(source, session, target):
+    """What the source says of moving `session` to `target`. A preflight
+    answers within seconds, so one that finds the host's first probe still
+    running says "still connecting"; this asks again, as a client does."""
     query = urllib.parse.urlencode({"session_id": session, "target": target})
-    with source.api("/transfers/preflight?" + query) as response:
-        return json.load(response)
+
+    def ask():
+        with source.api("/transfers/preflight?" + query) as response:
+            return json.load(response)
+
+    def answered():
+        found = ask()
+        reason = found.get("reason") or ""
+        return not reason.startswith("still connecting to ") and found
+
+    return wait_for(answered, 60, lambda: f"the target's probe never finished: {ask()}")
 
 
 def start_move(source, session, transfer, target, profiles=None):

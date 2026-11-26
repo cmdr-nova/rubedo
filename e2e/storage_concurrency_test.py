@@ -247,13 +247,16 @@ class StorageConcurrencyTest(unittest.TestCase):
                 probe.call("pulse")
                 return header_salt() != salt
 
-            wait_until(recycled, 10, "the released snapshot still pins WAL frames")
+            # A recycle takes a checkpointer tick, a backfill of the grown WAL and
+            # one more commit: about 1 s on a quiet machine and up to 6 s measured
+            # under CPU and fsync load, so the wait allows for a busier one.
+            wait_until(recycled, 60, "the released snapshot still pins WAL frames")
             sizes = [pinned_size]
             for _ in range(3):
                 salt = header_salt()
                 probe.call("grow_wal")
                 sizes.append(wal.stat().st_size)
-                wait_until(recycled, 10, "periodic checkpoints did not recycle the WAL")
+                wait_until(recycled, 60, "periodic checkpoints did not recycle the WAL")
             self.assertLess(max(sizes), pinned_size + 5_000_000, sizes)
             print(
                 f"WAL bytes: pinned={pinned_size}, one pulse={pulse_bytes}, "

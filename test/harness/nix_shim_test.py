@@ -220,12 +220,21 @@ class ShimProcessTest(unittest.TestCase):
                 "time.sleep(60)"
             )
             try:
-                with mock.patch.object(albedo_nix, "STEP_TIMEOUT", 0.5):
-                    with self.assertRaises(albedo_nix.NixError):
-                        albedo_nix._step(
-                            [sys.executable, "-c", script], None, "test helper"
-                        )
-                parent, child = map(int, pidfile.read_text().split())
+                # The deadline must outlast the helper starting its child, which
+                # a busy machine stretches past any fixed wait: grow it until
+                # the helper got that far before it was stopped.
+                pids: list[int] = []
+                for deadline in (0.5, 2, 8, 30):
+                    with mock.patch.object(albedo_nix, "STEP_TIMEOUT", deadline):
+                        with self.assertRaises(albedo_nix.NixError):
+                            albedo_nix._step(
+                                [sys.executable, "-c", script], None, "test helper"
+                            )
+                    if pidfile.exists():
+                        pids = [int(pid) for pid in pidfile.read_text().split()]
+                    if len(pids) == 2:
+                        break
+                parent, child = pids
                 for pid in (parent, child):
                     status = subprocess.run(
                         ["ps", "-o", "stat=", "-p", str(pid)],

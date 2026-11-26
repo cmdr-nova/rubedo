@@ -175,13 +175,20 @@ class FallbackTextParityTest(unittest.TestCase):
             with self.assertRaises(JobFailed) as raised:
                 await timed.text()
             self.assertIn("timed out", str(raised.exception))
-            unchecked = self.fallback.shell(
-                "printf 'partial\\n'; sleep 5",
-                timeout=0.3,
-            )
-            text = await unchecked.text(check=False)
+            # The deadline must outlast the remote shell printing its first
+            # line, which a busy machine stretches past any fixed wait: grow it
+            # until the line arrived before the deadline did.
+            text = ""
+            for deadline in (0.3, 1, 3):
+                unchecked = self.fallback.shell(
+                    "printf 'partial\\n'; sleep 5",
+                    timeout=deadline,
+                )
+                text = await unchecked.text(check=False)
+                self.assertIn("deadline exceeded", text)
+                if "partial" in text:
+                    break
             self.assertIn("partial", text)
-            self.assertIn("deadline exceeded", text)
 
         self.loop.run_until_complete(check())
 
