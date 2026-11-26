@@ -238,6 +238,42 @@ in {
       defaultText = lib.literalExpression "config.programs.albedo.package";
       description = "Package providing bin/albedo daemon --serve.";
     };
+    appBundle = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default =
+        if pkgs.stdenv.hostPlatform.isDarwin
+        then pkgs.callPackage ../packages/albedo-app.nix {albedo = service.package;}
+        else null;
+      defaultText =
+        lib.literalExpression ''
+          an Albedo.app built from services.albedo.package on macOS, null elsewhere'';
+      description = "Application bundle carrying the identifier macOS records for the daemon's privacy permissions.";
+    };
+    darwinProgramPath = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = lib.literalExpression "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
+      description = ''
+        Absolute path the macOS LaunchAgent runs. Null runs the bundle from the Nix
+        store, where its path changes on every rebuild and a granted permission is
+        lost. Point it at a stable copy, such as the one nix-darwin links into
+        /Applications/Nix Apps, to keep a grant across updates.
+      '';
+    };
+    daemonProgram = lib.mkOption {
+      type = lib.types.str;
+      internal = true;
+      default =
+        if !pkgs.stdenv.hostPlatform.isDarwin
+        then executable
+        else if service.darwinProgramPath != null
+        then service.darwinProgramPath
+        else "${service.appBundle}/Albedo.app/Contents/MacOS/albedo";
+      defaultText = lib.literalExpression ''
+        services.albedo.darwinProgramPath, else the bundle executable on macOS
+        or bin/albedo elsewhere'';
+      description = "Program the daemon service runs.";
+    };
   };
 
   options.services.albedo.web = {
@@ -379,7 +415,7 @@ in {
         restartTriggers = lib.mkIf (documents != {}) (lib.attrValues staticSettings);
         config = {
           Label = "systems.albedo.daemon";
-          ProgramArguments = [executable "daemon" "--serve"];
+          ProgramArguments = [service.daemonProgram "daemon" "--serve"];
           EnvironmentVariables = environment;
           RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;

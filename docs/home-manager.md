@@ -299,10 +299,12 @@ Imported servers merge into `extensions.json` like other declared settings:
 ## Tools available to the daemon
 
 The daemon and web service PATH defaults to the Home Manager profile, the
-configured Nix package when present, and `/run/current-system/sw/bin` for
-system-installed commands. Install the tools the agent needs through
-`home.packages`. The daemon package provides its own runtime. The service does
-not inherit your interactive shell's PATH, so migrating from
+configured Nix package when present, `/run/current-system/sw/bin` for
+system-installed commands, and the standard system directories `/usr/local/bin`,
+`/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin`. Nix directories come first, so a
+packaged tool still wins over a system one. Install the tools the agent needs
+through `home.packages`. The daemon package provides its own runtime. The
+service does not inherit your interactive shell's PATH, so migrating from
 `albedo daemon install` can change which tools it finds.
 
 For additional tools, extend the native service environment. On Linux, set
@@ -312,6 +314,27 @@ you need. On macOS, override
 `lib.mkForce`. Include your system or Homebrew directories there if needed.
 These replace the service PATH. Keep the home-manager profile so the daemon can
 find its tools.
+
+## macOS permissions and the app bundle
+
+macOS records a privacy permission against the application bundle that owns an
+executable, not against a bare binary. The LaunchAgent runs the daemon from
+`Albedo.app`, a bundle built from `services.albedo.package` that carries the
+identifier `systems.albedo.daemon` and draws no window. Without a bundle, a
+gated operation such as App Management has no app to ask about, so the prompt
+never appears and the operation just fails.
+
+The bundle is in the Nix store, so its path changes on every rebuild and a grant
+made against it is lost on the next update. Install it somewhere stable and
+point the agent there. With nix-darwin:
+
+```nix
+environment.systemApps = [self.packages.${system}.albedo-app];
+services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
+```
+
+Grant the permission once after that. It survives rebuilds because
+`/Applications/Nix Apps/Albedo.app` is relinked to each new store path.
 
 ## Migrate an installed service
 

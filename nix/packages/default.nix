@@ -16,6 +16,7 @@
       inherit tui daemon web render usageCore photon;
       server = config.packages.albedo-server;
     };
+    albedo-app = pkgs.callPackage ./albedo-app.nix {inherit albedo;};
   in {
     packages = {
       inherit chrome-headless-shell render usageCore albedo tg daemon;
@@ -30,6 +31,7 @@
         '';
         meta = daemon.meta // {mainProgram = "albedo-server";};
       };
+      inherit albedo-app;
       albedo-photon = photon;
       albedo-web = web;
       default = albedo;

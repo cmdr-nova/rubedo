@@ -151,7 +151,7 @@
       then "${configuration.xdg.configFile."systemd/user/${serviceName}.service".source}"
       else "${agentDirectory}/${serviceName}.plist";
     path = expectedPath configuration;
-    executable = lib.getExe' configuration.services.albedo.package "albedo";
+    executable = configuration.services.albedo.daemonProgram;
   };
   activationEntries = configuration:
     lib.mapAttrs (_: entry: entry.data) (builtins.intersectAttrs {
@@ -383,10 +383,25 @@
     if isLinux
     then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment
     else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
+  # The daemon runs through the bundle so macOS has an identifier to record a
+  # permission against, and a declared stable path wins over the store path.
+  daemonProgramWorks = let
+    evaluated = evaluate {services.albedo.enable = true;};
+    program = evaluated.config.services.albedo.daemonProgram;
+    stable = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
+    overridden = evaluate {
+      services.albedo.enable = true;
+      services.albedo.darwinProgramPath = lib.mkIf (!isLinux) stable;
+    };
+  in
+    if isLinux
+    then program == lib.getExe' evaluated.config.services.albedo.package "albedo"
+    else lib.hasSuffix "/Albedo.app/Contents/MacOS/albedo" program && overridden.config.services.albedo.daemonProgram == stable;
 in
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
   assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";
   assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
+  assert lib.assertMsg daemonProgramWorks "The daemon did not run its application bundle";
   assert lib.assertMsg (lib.all importHasNoEffect [{integration = {};} {sharedEnabled = false;} {servers = {};}]) "An inactive MCP import changed settings";
   assert lib.assertMsg (lib.all rejectsMcpServers [
     {"bad name".command = "server";}
