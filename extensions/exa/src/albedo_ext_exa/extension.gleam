@@ -21,7 +21,7 @@ import gleam/string
 fn endpoint() -> settings.Setting(String) {
   settings.text(
     "endpoint",
-    "Endpoint",
+    "endpoint",
     "Base URL of the Exa search API; searches POST to its /search.",
     "https://api.exa.ai",
   )
@@ -30,7 +30,7 @@ fn endpoint() -> settings.Setting(String) {
 fn config_section() -> settings.Section(String) {
   settings.section(
     "exa",
-    "Exa web search",
+    "Exa",
     settings.WebSearch,
     [settings.field(endpoint())],
     settings.value(endpoint(), decode.success),

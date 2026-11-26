@@ -63,14 +63,14 @@ pub fn extension() -> extension.Extension {
 }
 
 fn search_settings() -> settings.Section(Option(String)) {
-  web_search.model_settings("claude", "Claude provider")
+  web_search.model_settings("claude", "Claude")
 }
 
 fn login() -> oauth.Login {
   oauth.Login(
     "claude",
-    "add claude account",
-    "claude pro/max",
+    "Claude",
+    "Claude Pro or Max",
     oauth.Model,
     "anthropic",
     oauth.Callback("localhost", 53_692, "/callback", True),

@@ -437,8 +437,7 @@ func (m *Workspace) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 		case "/extensions", "/plugins":
 			return m.openExtensionPicker(), true
 		case "/settings":
-			m.openSettings()
-			return nil, true
+			return m.openSettings(), true
 		case "/config":
 			return m.openConfigPage(), true
 		case "/tree":

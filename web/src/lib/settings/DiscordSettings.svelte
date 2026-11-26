@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingsEmpty from './SettingsEmpty.svelte';
+  import SettingsPane from './SettingsPane.svelte';
   import {
     allowDiscordUser,
     ApiError,
@@ -262,25 +264,17 @@
   };
 </script>
 
-<div class="pane">
-  <p class="muted">
-    A Discord bot brings the channels and direct messages you allow into one
-    session. Make the bot in Discord's developer portal, then add its token
-    here.
-  </p>
+<SettingsPane>
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
 
   {#if !loaded}<p class="muted">Loading bots…</p>
   {:else if off}
-    <div class="empty">
-      <p>
-        <strong>Discord is off.</strong> Turn on the discord extension to connect
-        a bot.
-      </p>
-      {#if onopen}<button onclick={() => onopen('extensions')}
-          >open extensions</button
-        >{/if}
-    </div>
+    <SettingsEmpty
+      title="Discord is off"
+      description="Turn on the Discord extension to connect a bot."
+      action="open extensions"
+      onclick={onopen && (() => onopen('extensions'))}
+    />
   {:else}
     <ul class="cards">
       {#each bots as bot (bot.id)}
@@ -327,13 +321,13 @@
               }}
             >
               <label
-                ><span>Name</span><input
+                ><span>name</span><input
                   bind:value={editing.name}
                   maxlength="64"
                 /></label
               >
               <label
-                ><span>Your Discord user ID</span><input
+                ><span>your Discord user ID</span><input
                   bind:value={editing.owner}
                   inputmode="numeric"
                   spellcheck="false"
@@ -545,7 +539,7 @@
                     /></label
                   >
                   <label class="grow"
-                    ><span>Name <em>(optional)</em></span><input
+                    ><span>name <em>(optional)</em></span><input
                       bind:value={adding.name}
                       maxlength="64"
                     /></label
@@ -561,7 +555,7 @@
           {/if}
         </li>
       {:else}
-        {#if !creating}<li class="empty">No bots yet.</li>{/if}
+        {#if !creating}<li><SettingsEmpty title="no bots yet" /></li>{/if}
       {/each}
     </ul>
 
@@ -575,14 +569,14 @@
         }}
       >
         <label
-          ><span>Name</span><input
+          ><span>name</span><input
             bind:value={creating.name}
             maxlength="64"
             placeholder="e.g. albedo"
           /></label
         >
         <label
-          ><span>Session it belongs to <em>(one bot per session)</em></span>
+          ><span>session it belongs to <em>(one bot per session)</em></span>
           <select bind:value={creating.session}
             >{#each free as session (session.id)}<option value={session.id}
                 >{session.name || session.id.slice(0, 8)}</option
@@ -590,7 +584,7 @@
           >
         </label>
         <label
-          ><span>Bot token</span><input
+          ><span>bot token</span><input
             type="password"
             bind:value={creating.token}
             autocomplete="off"
@@ -599,7 +593,7 @@
         >
         <label
           ><span
-            >Your Discord user ID <em
+            >your Discord user ID <em
               >(Developer Mode, then right-click yourself → Copy User ID)</em
             ></span
           ><input
@@ -642,16 +636,9 @@
       </div>
     {/if}
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale, 1));
-  }
   p,
   h4 {
     margin: 0;
@@ -868,20 +855,6 @@
   }
   .bad {
     border-color: var(--danger);
-  }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-    color: var(--muted);
-    padding: 14px 16px;
-    border: 1px dashed var(--selected);
-    border-radius: 8px;
-    line-height: 1.5;
-  }
-  .empty strong {
-    color: var(--text);
   }
   @media (max-width: 760px) {
     input,

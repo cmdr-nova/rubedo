@@ -92,12 +92,9 @@ func (m LoginModel) serviceName(extension string) (label, blurb string) {
 		return accountServices[i].Label, accountServices[i].Blurb
 	}
 	if login, ok := m.signInFor(extension); ok {
-		if login.Kind == "service" {
-			return toolName(login), login.Detail
-		}
-		return cmp.Or(login.Label, extension), login.Detail
+		return providerName(extension, login.Label), login.Detail
 	}
-	return extension, ""
+	return providerName(extension, ""), ""
 }
 
 // serviceGroups lists every model sign-in service: those in accountServices
@@ -356,16 +353,25 @@ func (m LoginModel) pendingRow(section string) listEntry {
 	}, detail: m.pendingPane}
 }
 
-// toolName is the service name used beside a separate action. The daemon's
-// label can be a full menu action, such as "sign in to honcho".
-func toolName(login daemon.SignIn) string {
-	switch login.Provider {
+// Older daemons sent action phrases as the names of built-in sign-ins.
+func providerName(id, declared string) string {
+	for _, service := range accountServices {
+		if service.Extension == id {
+			return service.Label
+		}
+	}
+	for _, provider := range customProviders {
+		if provider.Extension == id && provider.ID == "add-"+id {
+			return provider.Label
+		}
+	}
+	switch id {
 	case "honcho":
 		return "Honcho"
 	case "colab":
 		return "Google Colab"
 	default:
-		return cmp.Or(login.Label, login.Provider)
+		return cmp.Or(declared, id)
 	}
 }
 
@@ -377,7 +383,7 @@ func (m LoginModel) toolRows() []listEntry {
 		section = ""
 	}
 	for _, a := range m.Accounts {
-		if a.Kind != "service" {
+		if a.Kind != "service" || (m.toolOwner != "" && a.Provider != m.toolOwner) {
 			continue
 		}
 		connected[a.Provider] = true
@@ -398,16 +404,18 @@ func (m LoginModel) toolRows() []listEntry {
 		rows = append(rows, row)
 	}
 	for _, login := range m.SignIns {
-		if login.Kind != "service" {
+		if login.Kind != "service" || (m.toolOwner != "" && login.Provider != m.toolOwner) {
 			continue
 		}
 		if _, pending := m.pendingIn(login.Provider); pending {
 			rows = append(rows, m.pendingRow(section))
 		} else if !connected[login.Provider] {
 			rows = append(rows, listEntry{
-				key: rowTool + login.Provider, section: section, name: toolName(login),
+				key: rowTool + login.Provider, section: section, name: providerName(login.Provider, login.Label),
 				tag: chrome.DefaultStyles.Muted.Render("signed out"), search: []string{login.Provider, login.Detail},
-				detail: func(width int) []string { return paneTitle(toolName(login), login.Detail, width) },
+				detail: func(width int) []string {
+					return paneTitle(providerName(login.Provider, login.Label), login.Detail, width)
+				},
 			})
 		}
 	}
@@ -640,11 +648,7 @@ func (m LoginModel) readyServiceBesides(extension string) string {
 // servicePane is what adding an account to a service says.
 func (m LoginModel) servicePane(g serviceGroup) func(int) []string {
 	return func(width int) []string {
-		title := "Sign in to " + g.Label
-		if len(g.Accounts) > 0 {
-			title = "Add a " + g.Label + " account"
-		}
-		lines := paneTitle(title, g.Blurb, width)
+		lines := paneTitle(g.Label, g.Blurb, width)
 		note := "enter opens " + g.Label + "'s sign-in page in your browser. Nothing else to answer."
 		if len(g.Accounts) > 0 {
 			note = fmt.Sprintf("enter opens %s's sign-in page in your browser. The new account joins the rotation as #%d.", g.Label, len(g.Accounts)+1)

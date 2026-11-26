@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingsEmpty from './SettingsEmpty.svelte';
+  import SettingsPane from './SettingsPane.svelte';
   import { tick } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import {
@@ -142,33 +144,23 @@
   }
 </script>
 
-<div class="pane">
-  <p class="muted">
-    The top provider that is on searches. Each one below is a fallback, asked
-    only when every one above it fails or finds nothing.
-  </p>
+<SettingsPane>
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
   {#if !loaded}<p class="muted">Loading providers…</p>
   {:else if off}
-    <div class="empty">
-      <p>
-        <strong>Web search is off.</strong> Turn on the web-search extension to choose
-        its providers.
-      </p>
-      {#if onopen}<button onclick={() => onopen('extensions')}
-          >open extensions</button
-        >{/if}
-    </div>
+    <SettingsEmpty
+      title="web search is off"
+      description="Turn on the web-search extension to choose its providers."
+      action="open extensions"
+      onclick={onopen && (() => onopen('extensions'))}
+    />
   {:else if !providers.length}
-    <div class="empty">
-      <p>
-        No extension offers web search. Enable a provider's extension (Claude,
-        ChatGPT, Gemini, Perplexity or Exa) to search with it.
-      </p>
-      {#if onopen}<button onclick={() => onopen('extensions')}
-          >open extensions</button
-        >{/if}
-    </div>
+    <SettingsEmpty
+      title="no search providers available"
+      description="Enable a search provider’s extension (Claude, ChatGPT, Gemini, Perplexity or Exa)."
+      action="open extensions"
+      onclick={onopen && (() => onopen('extensions'))}
+    />
   {:else}
     {#if !firstOn}<div class="banner bad" role="status">
         Every provider is off, so web searches fail until one is turned on.
@@ -190,16 +182,7 @@
             >{provider.enabled ? ranks.get(provider.name) : '–'}</span
           >
           <div class="who">
-            <strong>{provider.label}</strong>
-            <span class="role"
-              >{provider.name === firstOn
-                ? 'searches first'
-                : provider.enabled
-                  ? 'fallback'
-                  : 'never asked'}<span class="name"
-                >{` · ${provider.name}`}</span
-              ></span
-            >
+            <strong title={provider.name}>{provider.label}</strong>
           </div>
           <div class="moves">
             <button
@@ -230,23 +213,15 @@
       {/each}
     </ol>
     <p class="hint">
-      Alt+↑ and Alt+↓ move the provider you're on. Which model each one searches
-      with is in {#if onopen}<button
+      Use Alt+↑ or Alt+↓ to reorder. Choose search models in {#if onopen}<button
           class="link"
           onclick={() => onopen('configuration')}>extension settings</button
-        >{:else}extension settings{/if}, under web search.
+        >{:else}extension settings{/if}.
     </p>
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale, 1));
-  }
   p {
     margin: 0;
   }
@@ -279,37 +254,24 @@
   .bad {
     border-color: var(--danger);
   }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 16px;
-    border: 1px dashed var(--selected);
-    border-radius: 8px;
-    color: var(--muted);
-    line-height: 1.5;
-  }
-  .empty strong {
-    color: var(--text);
-  }
   .providers {
     list-style: none;
     margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    border: 1px solid var(--selected);
+    border-radius: 10px;
   }
   li {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: var(--surface);
     min-width: 0;
+  }
+  li + li {
+    border-top: 1px solid var(--selected);
   }
   .rank {
     flex: none;
@@ -317,9 +279,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: 50%;
-    background: var(--open-tint);
-    color: var(--accent);
+    color: var(--muted);
     font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
@@ -329,18 +289,6 @@
     flex-direction: column;
     gap: 3px;
     min-width: 0;
-  }
-  .role {
-    color: var(--muted);
-    font-size: calc(var(--type-sm) * var(--ui-scale));
-  }
-  .name {
-    color: var(--faint);
-  }
-  li.off .rank {
-    background: transparent;
-    color: var(--faint);
-    border: 1px dashed var(--selected);
   }
   li.off strong {
     color: var(--muted);
@@ -376,9 +324,6 @@
     text-underline-offset: 2px;
   }
   @container settings (max-width: 520px) {
-    .name {
-      display: none;
-    }
     li {
       gap: 8px;
       padding: 10px;

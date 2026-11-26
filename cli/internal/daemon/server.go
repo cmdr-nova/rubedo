@@ -51,6 +51,18 @@ func decodeServer(body []byte) (ServerInfo, error) {
 
 }
 
+type GlobalExtension = protocol.GlobalExtension
+
+// GlobalExtensions lists installed extensions and their global enablement,
+// independently of any session override.
+func GlobalExtensions(ctx context.Context, conn *Connection) ([]GlobalExtension, error) {
+	var server protocol.Server
+	err := executeRead(ctx, conn, operation{Name: "read global extensions", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewGetServerRequest(base, &protocol.GetServerParams{Include: new("extensions")})
+	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &server) })
+	return server.ExtensionInventory, err
+}
+
 func ProbeServer(ctx context.Context, conn *Connection) (ServerInfo, error) {
 	if conn == nil {
 		return ServerInfo{}, errors.New("not connected to Albedo")

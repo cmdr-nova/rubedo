@@ -87,8 +87,8 @@ fn route(
 pub fn login() -> oauth.Login {
   oauth.Login(
     "colab",
-    "add google colab account",
-    "google colab gpu runtimes",
+    "Google Colab",
+    "Google Colab GPU runtimes",
     oauth.Service,
     "google-colab",
     oauth.Callback("127.0.0.1", 51_122, "/oauth-callback", False),

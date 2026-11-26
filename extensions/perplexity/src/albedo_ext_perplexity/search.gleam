@@ -29,7 +29,7 @@ const result_limit = 20
 fn endpoint() -> settings.Setting(String) {
   settings.text(
     "searchEndpoint",
-    "Search API endpoint",
+    "search API endpoint",
     "Base URL of the Perplexity Search API; searches POST to its /search.",
     "https://api.perplexity.ai",
   )
@@ -38,7 +38,7 @@ fn endpoint() -> settings.Setting(String) {
 pub fn section() -> settings.Section(String) {
   settings.section(
     "perplexity",
-    "Perplexity web search",
+    "Perplexity",
     settings.WebSearch,
     [settings.field(endpoint())],
     settings.value(endpoint(), decode.success),

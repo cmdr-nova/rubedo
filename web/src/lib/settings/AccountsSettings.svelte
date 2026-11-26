@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsPane from './SettingsPane.svelte';
   import {
     ApiError,
     models,
@@ -25,7 +26,6 @@
     moved,
     rotationModes,
     rotationPatch,
-    serviceLabel,
     serviceRotation,
     signIns,
     signOutConsequence,
@@ -168,6 +168,7 @@
   );
   const loginFor = (extension: string) =>
     modelLogins.find((provider) => provider.id === extension);
+  const serviceLabel = (id: string) => providerLabel(id, loginFor(id)?.label);
   const leading = services.map((service) => service.extension);
   // The main three first, then any other sign-in service by name.
   const known = $derived([
@@ -495,16 +496,14 @@
   </li>
 {/snippet}
 
-<div class="pane">
-  <p class="muted lead">subscriptions, API keys and account rotation.</p>
+<SettingsPane>
   {#if notice}<div class="banner" role="status">{notice}</div>{/if}
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
 
   {#if !base || !auth}<p class="muted">loading accounts…</p>
   {:else if firstRun}
     <div class="first">
-      <h3>sign in to start</h3>
-      <p class="muted">Your subscription works. No API key needed.</p>
+      <h3>sign in with a subscription</h3>
       <div class="big">
         {#each services.filter( (service) => loginFor(service.extension) ) as service (service.extension)}
           <button onclick={() => (adding = { extension: service.extension })}
@@ -522,7 +521,7 @@
       <button
         class="link"
         onclick={() => (connecting = { where: 'keys', preset: null })}
-        >use an API key or endpoint instead</button
+        >add an API key or endpoint</button
       >
     </div>
   {:else}
@@ -674,13 +673,15 @@
         <div class="actions">
           {#each unconnected as extension (extension)}<button
               disabled={!!adding}
+              aria-label={`sign in to ${serviceLabel(extension)}`}
               onclick={() => (adding = { extension })}
               ><ProviderIcon
                 name={iconFor({ extension })}
                 label={serviceLabel(extension)}
                 size={14}
                 bare
-              /> sign in to {serviceLabel(extension)}</button
+              />
+              {serviceLabel(extension)}</button
             >{/each}
           {#if !showKeys}<button
               onclick={() => (connecting = { where: 'keys', preset: null })}
@@ -770,26 +771,15 @@
       </div>
     </details>
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale, 1));
-  }
   p {
     margin: 0;
   }
   .muted {
     color: var(--muted);
     line-height: 1.5;
-  }
-  .lead {
-    margin-top: -16px;
-    margin-bottom: 4px;
   }
   .faint {
     color: var(--faint);

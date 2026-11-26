@@ -112,7 +112,7 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 }
 
 func extensionEntry(ext ExtensionItem) listEntry {
-	name := ext.Name
+	name := providerName(ext.Name, "")
 	if name == "notes" {
 		name = "+ notes"
 	}
@@ -129,7 +129,7 @@ func extensionEntry(ext ExtensionItem) listEntry {
 	}
 	return listEntry{
 		key: ext.Name, name: name, desc: ext.Summary,
-		search: slices.Concat([]string{ext.Description, ext.Shelf}, ext.Plugins, ext.Requires),
+		search: slices.Concat([]string{ext.Name, ext.Description, ext.Shelf}, ext.Plugins, ext.Requires),
 		draw: func(width int, hits []int) string {
 			style := chrome.DefaultStyles.Bold.UnsetBold()
 			if ext.Quarantined != "" {

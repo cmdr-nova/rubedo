@@ -40,7 +40,7 @@ type Saved {
 fn budget() -> settings.Setting(Int) {
   settings.whole(
     "budgetTokens",
-    "Budget",
+    "budget",
     "Tokens the model's notes may take; it rewrites them within this at every compaction.",
     default_budget_tokens,
     1,
@@ -51,7 +51,7 @@ fn budget() -> settings.Setting(Int) {
 fn config_section() -> settings.Section(Config) {
   settings.section(
     "notes",
-    "Compaction notes",
+    "compaction notes",
     settings.Context,
     [settings.field(budget())],
     {

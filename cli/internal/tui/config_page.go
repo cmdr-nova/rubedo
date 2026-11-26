@@ -29,10 +29,12 @@ import (
 // default applies again, and every save carries the group validator last
 // read.
 type ConfigPageModel struct {
-	UI          daemon.UIPreferences
-	Conn        *daemon.Connection
-	Form        *configForm
-	destination settingsDestination
+	serviceScreen        tea.Msg
+	UI                   daemon.UIPreferences
+	Conn                 *daemon.Connection
+	Form                 *configForm
+	destination          settingsDestination
+	paneOwner, paneLabel string
 	// Sections are the group as the daemon last reported it, and the
 	// terminal's own section, in category order; ETag is the validator the
 	// next daemon save has to match.
@@ -43,7 +45,7 @@ type ConfigPageModel struct {
 	pageStatus
 	listView
 	// noticeWarns says the notice is a warning rather than a save that went through.
-	noticeWarns bool
+	hasAccount, noticeWarns bool
 }
 
 // configPlace is what a row stands for: a declared field, or under a map or
@@ -256,6 +258,14 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 	kind := place.setting.Kind
 	switch key := msg.String(); {
 	case key == "enter" || key == "ctrl+e":
+		if row, selected := m.highlighted(); selected {
+			switch row.key {
+			case "account":
+				return m, func() tea.Msg { return openToolAccountMsg{m.paneOwner} }
+			case "service":
+				return m, func() tea.Msg { return m.serviceScreen }
+			}
+		}
 		if ok && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
 			m.Error, m.Notice = "", ""
 			m.Form = newConfigForm(place)
@@ -385,6 +395,12 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 		keep = row.key
 	}
 	var rows []listEntry
+	if m.hasAccount {
+		rows = append(rows, listEntry{key: "account", name: "account", tag: "›", search: []string{"sign in", "sign out"}})
+	}
+	if m.serviceScreen != nil {
+		rows = append(rows, listEntry{key: "service", name: "manage " + m.paneLabel, tag: "›"})
+	}
 	m.places = map[string]configPlace{}
 	for _, section := range m.Sections {
 		dest := extensionFields
@@ -394,7 +410,10 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 		case chatDisplaySection:
 			dest = chatDisplay
 		}
-		if m.destination != "" && m.destination != dest {
+		if (m.paneOwner != "" && section.Name != m.paneOwner) || (m.destination != "" && m.destination != dest) {
+			continue
+		}
+		if len(section.Fields) == 0 && m.paneOwner != "" && section.Problem == "" {
 			continue
 		}
 		if len(section.Fields) == 0 {
@@ -467,6 +486,9 @@ func (m ConfigPageModel) placeEntry(place configPlace) listEntry {
 		name:    setting.Label,
 		search:  []string{setting.Key, section.Name, section.Label, category, setting.Description},
 	}, section)
+	if m.paneOwner != "" {
+		entry.section, entry.group = "", ""
+	}
 	entry.detail = func(width int) []string { return m.settingDetails(section, setting, width) }
 	if !place.field() {
 		entry.parent = configRowKey(section.Name, setting.Key)
@@ -575,6 +597,9 @@ func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
 	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
 	switch kind := place.setting.Kind; {
 	case !ok:
+		if row, selected := m.highlighted(); selected && (row.key == "account" || row.key == "service") {
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "open"})
+		}
 	case place.add:
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "add"})
 	case kind == daemon.SettingMap && place.entry != "":
@@ -663,10 +688,22 @@ func (m ConfigPageModel) Page() terminalui.Page {
 	title := "/config"
 	if m.destination != "" {
 		title = "/settings › " + string(m.destination)
+		if m.paneOwner != "" {
+			title = "/settings › " + m.paneLabel
+		}
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
+	} else if m.paneOwner != "" {
+		frame.Detail = nil
+		if len(lv.rows) < 10 && lv.input.Value() == "" {
+			frame.Filter = ""
+		}
+		frame.List = func(w, h int) []string { return lv.list(min(w, 76), h) }
+		if place, ok := m.current(); ok {
+			frame.Summary = place.setting.Description
+		}
 	} else {
 		frame.Summary = m.summary()
 	}

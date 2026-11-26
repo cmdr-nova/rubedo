@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/terminalui"
 	"albedo/cli/internal/tui/chrome"
-	"slices"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -15,67 +19,130 @@ type settingsDestination string
 const (
 	providersSettings  settingsDestination = "providers"
 	toolSignIns        settingsDestination = "tool sign-ins"
-	mcpServers         settingsDestination = "MCP servers"
-	discordSettings    settingsDestination = "Discord"
-	webhooksSettings   settingsDestination = "webhooks"
-	extensionsSettings settingsDestination = "extensions"
-	extensionFields    settingsDestination = "extension settings"
-	webSearchSettings  settingsDestination = "web search"
+	extensionsSettings settingsDestination = "manage extensions"
+	extensionDirectory settingsDestination = "extensions"
+	extensionFields    settingsDestination = "all settings"
 	terminalDisplay    settingsDestination = "terminal display"
 	chatDisplay        settingsDestination = "chat display"
 )
 
 type settingsIndex struct {
+	panes   []settingsPane
+	problem string
 	listView
-	width int
+	generation  int
+	width       int
+	inDirectory bool
 }
 
 type openSettingsMsg struct{}
 type closeSettingsMsg struct{}
 
-func newSettingsIndex(signIns []daemon.SignIn, hasSession bool) settingsIndex {
+type refreshSettingsPanesMsg struct{}
+
+type settingsPanesMsg struct {
+	err   error
+	panes []settingsPane
+	gen   int
+}
+
+type settingsPane struct {
+	screen                    tea.Msg
+	owner, label, description string
+	hasAccount, hasFields     bool
+}
+
+var servicePanes = map[string]settingsPane{
+	"mcp":        {label: "MCP servers", description: "tool servers available to sessions", screen: ChatOpenCapabilityPageMsg{Kind: "mcp"}},
+	"discord":    {label: "Discord", description: "connect Discord channels and direct messages to a session", screen: ChatOpenDiscordPageMsg{}},
+	"webhooks":   {label: "webhooks", description: "wake sessions with signed events", screen: ChatOpenWebhooksPageMsg{}},
+	"web-search": {label: "web search", description: "choose which services search and in what order", screen: ChatOpenPageMsg{Command: "/web-search"}},
+}
+
+func extensionPanes(inventory []daemon.GlobalExtension, sections []daemon.ExtensionSettingsSection, auth daemon.SignIns, hasSession bool) []settingsPane {
+	declared := make(map[string]daemon.ExtensionSettingsSection, len(sections))
+	for _, section := range sections {
+		declared[section.Name] = section
+	}
+	byOwner := make(map[string]settingsPane)
+	for _, item := range inventory {
+		if !item.Enabled || item.Quarantined {
+			continue
+		}
+		pane, specialized := servicePanes[item.ID]
+		if !specialized || !hasSession {
+			section, ok := declared[item.ID]
+			if !ok || len(section.Fields) == 0 {
+				continue
+			}
+			pane = settingsPane{label: section.Label, description: section.Description}
+		}
+		pane.owner = item.ID
+		pane.hasFields = len(declared[item.ID].Fields) > 0
+		byOwner[item.ID] = pane
+	}
+	addAccount := func(id, label string) {
+		pane, ok := byOwner[id]
+		if !ok {
+			pane = settingsPane{owner: id, label: label, description: "service account"}
+		}
+		pane.hasAccount = true
+		byOwner[id] = pane
+	}
+	for _, login := range auth.Logins {
+		if login.Kind == "service" {
+			addAccount(login.Provider, providerName(login.Provider, login.Label))
+		}
+	}
+	for _, account := range auth.Accounts {
+		if account.Kind == "service" {
+			addAccount(account.Provider, providerName(account.Provider, ""))
+		}
+	}
+	panes := slices.Collect(maps.Values(byOwner))
+	slices.SortFunc(panes, func(a, b settingsPane) int {
+		if order := strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)); order != 0 {
+			return order
+		}
+		return strings.Compare(a.owner, b.owner)
+	})
+	return panes
+}
+
+func newSettingsIndex(hasSession bool) settingsIndex {
 	m := settingsIndex{listView: newListView("find a setting")}
-	m.sectionTitle = func(title string, width int) string { return accountsRule(title, -1, "", width) }
-	m.setDestinations(signIns, hasSession)
+	m.setDestinations(hasSession)
 	return m
 }
 
-func (m *settingsIndex) setDestinations(signIns []daemon.SignIn, hasSession bool) {
-	var tools []string
-	for _, login := range signIns {
-		if login.Kind == "service" {
-			tools = append(tools, toolName(login))
-		}
-	}
-	slices.Sort(tools)
+func (m *settingsIndex) setDestinations(hasSession bool) {
 	var rows []listEntry
-	add := func(section string, dest settingsDestination, description string, includes ...string) {
+	addRow := func(section, key, label, description string, includes ...string) {
 		rows = append(rows, listEntry{
-			key: string(dest), section: section, name: string(dest),
+			key: key, name: label,
+			detail: func(int) []string { return []string{description} },
 			search: append(slices.Clone(includes), section, description),
-			detail: func(width int) []string {
-				lines := paneTitle(string(dest), description, width)
-				for _, example := range includes {
-					lines = append(lines, paneNote(example, width)...)
-				}
-				return lines
-			},
 		})
 	}
-	add("connections", providersSettings, "subscriptions, API keys and account rotation", "Claude", "ChatGPT", "Gemini", "API keys and endpoints")
-	add("connections", toolSignIns, "accounts used by extensions", tools...)
-	if hasSession {
-		add("connections", mcpServers, "tool servers available to sessions", "configured servers", "server sign-ins")
-		add("connections", discordSettings, "bots and channels available to sessions", "bots", "allowed channels")
-		add("connections", webhooksSettings, "external services that can wake a session", "endpoints", "session access")
-		add("agent", extensionsSettings, "choose which extensions are enabled", "daemon defaults", "session overrides")
+	add := func(section string, dest settingsDestination, description string, includes ...string) {
+		addRow(section, string(dest), string(dest), description, includes...)
 	}
-	add("agent", extensionFields, "settings declared by the daemon and its extensions", "context", "agent limits", "tools")
-	if hasSession {
-		add("agent", webSearchSettings, "choose which services search and in what order", "search order", "available services")
+	if !m.inDirectory {
+		add("connections", providersSettings, "subscriptions, API keys and account rotation", "Claude", "ChatGPT", "Gemini", "API keys and endpoints")
+		add("agent", extensionDirectory, "configure an extension or browse all settings")
+		add("preferences", terminalDisplay, "appearance and behavior in this terminal", "model names", "session filter")
+		add("preferences", chatDisplay, "sender labels shared across clients", "assistant name")
 	}
-	add("preferences", terminalDisplay, "appearance and behavior in this terminal", "model names", "session filter")
-	add("preferences", chatDisplay, "sender labels shared across clients", "assistant name")
+	for _, pane := range m.panes {
+		addRow("", "extension/"+pane.owner, pane.label, pane.description, pane.owner)
+		rows[len(rows)-1].hidden = !m.inDirectory
+	}
+	if hasSession {
+		add("", extensionsSettings, "choose which extensions are enabled", "daemon defaults", "session overrides")
+		rows[len(rows)-1].hidden = !m.inDirectory
+	}
+	add("", extensionFields, "search every declared setting, including daemon settings")
+	rows[len(rows)-1].hidden = !m.inDirectory
 	m.setRows(rows)
 }
 
@@ -88,7 +155,12 @@ func (m settingsIndex) Update(msg tea.Msg) (settingsIndex, tea.Cmd) {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
 		case "esc", "ctrl+c":
+			if m.inDirectory {
+				return m, func() tea.Msg { return extensionDirectory }
+			}
 			return m, func() tea.Msg { return closeSettingsMsg{} }
+		case "ctrl+r":
+			return m, func() tea.Msg { return refreshSettingsPanesMsg{} }
 		case "enter":
 			if row, ok := m.highlighted(); ok {
 				return m, func() tea.Msg { return settingsDestination(row.key) }
@@ -105,16 +177,58 @@ func (m settingsIndex) Page() terminalui.Page {
 	if len(m.shown) > 0 {
 		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "enter", Does: "open"})
 	}
+	if m.problem != "" {
+		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "retry"})
+	}
 	footer := chrome.FooterLine(m.width, append(hints, chrome.Hint{Key: "esc", Does: "back"}), "", false)
-	return m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/settings"), "", footer)
+	title := "/settings"
+	if m.inDirectory {
+		title += " › extensions"
+	}
+	page := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), m.problem, footer)
+	page.Detail = nil
+	if row, ok := m.highlighted(); ok {
+		page.Summary = row.detail(m.width)[0]
+	}
+	return page
 }
 
-func (m *Workspace) openSettings() {
+func (m *Workspace) loadSettingsPanes() tea.Cmd {
+	if m.Conn == nil {
+		return nil
+	}
+	m.Settings.generation = nextPageGeneration()
+	conn, gen, hasSession := m.Conn, m.Settings.generation, m.ActiveSession != nil
+	return func() tea.Msg {
+		inventory, err := daemon.GlobalExtensions(context.Background(), conn)
+		if err != nil {
+			return settingsPanesMsg{gen: gen, err: err}
+		}
+		fields, err := daemon.GetExtensionSettings(context.Background(), conn)
+		if err != nil {
+			return settingsPanesMsg{gen: gen, err: err}
+		}
+		auth, err := daemon.SignInList(context.Background(), conn)
+		return settingsPanesMsg{gen: gen, panes: extensionPanes(inventory, fields.Sections, auth, hasSession), err: err}
+	}
+}
+
+func (m *Workspace) openSettings() tea.Cmd {
 	m.settingsReturn = m.State
-	m.Settings = newSettingsIndex(m.signIns, m.ActiveSession != nil)
+	m.Settings = newSettingsIndex(m.ActiveSession != nil)
 	m.Settings.SetSize(m.Width, m.Height)
 	m.State = AppStateSettings
 	m.settingsPath = []AppState{AppStateSettings}
+	return m.loadSettingsPanes()
+}
+
+type openToolAccountMsg struct{ owner string }
+
+func (m *Workspace) openToolAccount(owner string) tea.Cmd {
+	cmd := m.openLogin("")
+	m.Login.destination, m.Login.toolOwner = toolSignIns, owner
+	m.Login.buildChoosePicker()
+	return cmd
 }
 
 func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
@@ -123,27 +237,43 @@ func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
 	}
 	var msg tea.Msg
 	switch dest {
-	case providersSettings, toolSignIns:
+	case providersSettings:
 		cmd := m.openLogin("")
 		m.Login.destination = dest
 		m.Login.buildChoosePicker()
 		return cmd
+	case extensionDirectory:
+		m.Settings.inDirectory = !m.Settings.inDirectory
+		m.Settings.input.SetValue("")
+		m.Settings.setDestinations(m.ActiveSession != nil)
+		m.Settings.Cursor = 0
+		if !m.Settings.inDirectory {
+			m.Settings.refilter(string(extensionDirectory))
+		}
+		return nil
 	case chatDisplay, terminalDisplay, extensionFields:
 		cmd := m.openConfigPage()
 		m.ConfigPage.destination = dest
 		return cmd
 	case extensionsSettings:
 		msg = ChatOpenExtensionPickerMsg{}
-	case mcpServers:
-		msg = ChatOpenCapabilityPageMsg{Kind: "mcp"}
-	case discordSettings:
-		msg = ChatOpenDiscordPageMsg{}
-	case webhooksSettings:
-		msg = ChatOpenWebhooksPageMsg{}
-	case webSearchSettings:
-		msg = ChatOpenPageMsg{Command: "/web-search"}
 	default:
-		return nil
+		index := slices.IndexFunc(m.Settings.panes, func(p settingsPane) bool { return string(dest) == "extension/"+p.owner })
+		if index < 0 {
+			return nil
+		}
+		pane := m.Settings.panes[index]
+		if pane.hasAccount && !pane.hasFields && pane.screen == nil {
+			return m.openToolAccount(pane.owner)
+		}
+		if pane.screen == nil || pane.hasAccount {
+			cmd := m.openConfigPage()
+			m.ConfigPage.destination = extensionFields
+			m.ConfigPage.paneOwner, m.ConfigPage.paneLabel = pane.owner, pane.label
+			m.ConfigPage.hasAccount, m.ConfigPage.serviceScreen = pane.hasAccount, pane.screen
+			return cmd
+		}
+		msg = pane.screen
 	}
 	_, cmd := m.Receive(msg)
 	return cmd

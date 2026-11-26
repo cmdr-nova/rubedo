@@ -61,7 +61,7 @@ const cut_prefix = "users:"
 fn window() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "contextWindowTokens",
-    "Context window",
+    "context window",
     "Tokens compaction measures against when the session sets no window of its own. Unset uses the model catalog's window.",
     1,
     100_000_000,
@@ -71,7 +71,7 @@ fn window() -> settings.Setting(Option(Int)) {
 fn trigger() -> settings.Setting(Int) {
   settings.whole(
     "triggerPercent",
-    "Trigger",
+    "trigger",
     "Compact when a request reaches this percent of the window.",
     80,
     1,
@@ -82,7 +82,7 @@ fn trigger() -> settings.Setting(Int) {
 fn tail() -> settings.Setting(Int) {
   settings.whole(
     "tailPercent",
-    "Verbatim tail",
+    "verbatim tail",
     "Percent of the window kept word for word after a compaction. Must be below the trigger.",
     25,
     1,
@@ -93,7 +93,7 @@ fn tail() -> settings.Setting(Int) {
 pub fn config_section() -> settings.Section(Config) {
   settings.section(
     "rolling",
-    "Rolling summary compaction",
+    "rolling summary compaction",
     settings.Context,
     [
       settings.field(window()),

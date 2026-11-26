@@ -66,8 +66,8 @@ fn profile_quota(
 pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
-    "add opencode go account",
-    "qwen, glm, kimi, deepseek, mimo, minimax",
+    "OpenCode Go",
+    "Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax",
     oauth.Model,
     provider_name,
     oauth.device(accounts.device_flow),

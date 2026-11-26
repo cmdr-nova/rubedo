@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingsPanel from './SettingsPanel.svelte';
+  import SettingsPane from './SettingsPane.svelte';
   import { copyText } from '../api';
   import { notifications } from '../notifications.svelte';
   import {
@@ -55,15 +57,12 @@
   type Colour =
     'accent' | 'background' | 'foreground' | 'added' | 'danger' | 'you';
   const fields: {
-    key: 'accent' | 'background' | 'foreground';
+    key: Exclude<Colour, 'you'>;
     label: string;
   }[] = [
     { key: 'accent', label: 'accent' },
     { key: 'background', label: 'background' },
     { key: 'foreground', label: 'foreground' },
-  ];
-
-  const advanced: { key: 'added' | 'danger'; label: string }[] = [
     { key: 'danger', label: 'errors / removals' },
     { key: 'added', label: 'additions' },
   ];
@@ -188,9 +187,9 @@
   }
 </script>
 
-<div class="preferences">
+<SettingsPane>
   {#if section === 'notifications'}
-    <div class="group">
+    <SettingsPanel>
       <label class="toggle">
         <span>
           <span class="label">notify me when work finishes</span>
@@ -220,37 +219,10 @@
           on.
         {:else}tab counts are always on, and clear when you return.{/if}
       </p>
-    </div>
+    </SettingsPanel>
   {/if}
   {#if section === 'appearance'}
-    <div class="group">
-      <label class="field-heading" for={assistantNameId}>assistant name</label>
-      <input
-        id={assistantNameId}
-        class="text-field"
-        value={draftName ?? chatName.name}
-        disabled={!chatName.etag || chatName.saving}
-        oninput={(event) => {
-          if (draftName === null) editETag = chatName.etag;
-          draftName = event.currentTarget.value;
-        }}
-        onchange={saveName}
-        onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-        placeholder="albedo"
-        maxlength="80"
-      />
-      <small class="note">shared by all clients on this daemon</small>
-      {#if chatName.error}<p role="alert">
-          {chatName.error}
-          <button
-            onclick={draftName === null ? () => chatName.refresh() : saveName}
-            >retry</button
-          >
-        </p>{/if}
-    </div>
-    <div class="group">
+    <SettingsPanel>
       <h3 id="theme-label">theme</h3>
       <div
         class="themes"
@@ -292,14 +264,12 @@
           </button>
         {/each}
       </div>
-      <p class="note">
-        {prefs.theme === 'system'
-          ? `following your system, which is ${prefs.resolved} right now`
-          : `always ${prefs.theme}`}
-      </p>
-    </div>
+      {#if prefs.theme === 'system'}<p class="note">
+          currently {prefs.resolved}
+        </p>{/if}
+    </SettingsPanel>
 
-    <div class="group">
+    <SettingsPanel>
       <div class="heading">
         <h3 id="colors-label">colours</h3>
         <div
@@ -355,37 +325,9 @@
         {/each}
       </div>
 
-      {#each fields as field (field.key)}
-        <label class="color">
-          <span>{field.label}</span>
-          <span class="pick" style:--swatch={palette[field.key]}>
-            <input
-              type="color"
-              value={palette[field.key]}
-              oninput={(event) =>
-                set({ [field.key]: event.currentTarget.value })}
-              aria-label="{field.label} colour"
-            />
-          </span>
-          <input
-            class="hex"
-            value={palette[field.key]}
-            spellcheck="false"
-            maxlength="7"
-            aria-label="{field.label} hex"
-            oninput={(event) => typed(field.key, event.currentTarget.value)}
-            onblur={(event) => (event.currentTarget.value = palette[field.key])}
-          />
-        </label>
-      {/each}
-
       <details class="advanced">
-        <summary>advanced colours</summary>
-        <p class="note">
-          errors and removals share a colour. additions also colour successful
-          activity.
-        </p>
-        {#each advanced as field (field.key)}
+        <summary>custom colours</summary>
+        {#each fields as field (field.key)}
           <label class="color">
             <span>{field.label}</span>
             <span class="pick" style:--swatch={palette[field.key]}>
@@ -431,88 +373,37 @@
           />
         </label>
         <p class="note">
-          leave the speaker hex empty to follow the accent automatically.
+          leave the speaker colour empty to follow the accent. additions also
+          colour successful activity.
         </p>
-      </details>
 
-      <label class="contrast">
-        <span>contrast</span>
-        <input
-          type="range"
-          min="0"
-          max="100"
-          value={palette.contrast}
-          oninput={(event) =>
-            set({ contrast: Number(event.currentTarget.value) })}
-        />
-        <span class="value">{palette.contrast}</span>
-      </label>
-
-      <div class="actions">
-        <button
-          onclick={() => prefs.reset(editing)}
-          disabled={JSON.stringify(palette) ===
-            JSON.stringify(DEFAULTS[editing])}>reset {editing}</button
-        >
-        <button onclick={copyTheme}>copy theme</button>
-        <button onclick={pasteTheme}>paste theme</button>
-      </div>
-      {#if notice}<p class="note" role="status">{notice}</p>{/if}
-    </div>
-
-    <div class="group">
-      <h3>fonts</h3>
-      {#each fontFields as field (field.key)}
-        <label class="font">
-          <span>{field.label}</span>
+        <label class="contrast">
+          <span>contrast</span>
           <input
-            list="installed-fonts"
-            value={prefs.fonts[field.key]}
-            placeholder={field.placeholder}
-            spellcheck="false"
-            maxlength="200"
-            aria-label="{field.label} font"
+            type="range"
+            min="0"
+            max="100"
+            value={palette.contrast}
             oninput={(event) =>
-              (prefs.fonts = {
-                ...prefs.fonts,
-                [field.key]: event.currentTarget.value,
-              })}
+              set({ contrast: Number(event.currentTarget.value) })}
           />
+          <span class="value">{palette.contrast}</span>
         </label>
-        <p
-          class="sample"
-          style:font-family={fontStack(
-            prefs.fonts[field.key],
-            FONT_FALLBACK[field.key],
-          ) ?? FONT_FALLBACK[field.key]}
-        >
-          {field.sample}
-        </p>
-      {/each}
-      <datalist id="installed-fonts">
-        {#each installed as family (family)}<option value={family}
-          ></option>{/each}
-      </datalist>
-      <div class="actions">
-        {#if 'queryLocalFonts' in window}
-          <button
-            onclick={findFonts}
-            disabled={installed.length > COMMON_FONTS.length}
-            >suggest installed fonts</button
-          >
-        {/if}
-        <button
-          onclick={() => (prefs.fonts = { ui: '', code: '' })}
-          disabled={!prefs.fonts.ui && !prefs.fonts.code}>default fonts</button
-        >
-      </div>
-      <p class="note">
-        any font installed on this computer, by name; a comma adds fallbacks.
-        the same fonts apply on every albedo web port in this browser.
-      </p>
-    </div>
 
-    <div class="group">
+        <div class="actions">
+          <button
+            onclick={() => prefs.reset(editing)}
+            disabled={JSON.stringify(palette) ===
+              JSON.stringify(DEFAULTS[editing])}>reset {editing}</button
+          >
+          <button onclick={copyTheme}>copy theme</button>
+          <button onclick={pasteTheme}>paste theme</button>
+        </div>
+      </details>
+      {#if notice}<p class="note" role="status">{notice}</p>{/if}
+    </SettingsPanel>
+
+    <SettingsPanel>
       <h3>text</h3>
       <label class="contrast size">
         <span>chrome text</span>
@@ -534,8 +425,7 @@
         <span>
           <span class="label">canvas text at its own size</span>
           <span class="note"
-            >resizes size of text inside canvas blocks while sidebar and other
-            ui remain unchanged</span
+            >set a separate size for text inside canvas windows.</span
           >
         </span>
         <input
@@ -570,17 +460,65 @@
             JSON.stringify(TEXT_DEFAULTS)}>default sizes</button
         >
       </div>
-    </div>
+      <details class="advanced">
+        <summary>font families</summary>
+        {#each fontFields as field (field.key)}
+          <label class="font">
+            <span>{field.label}</span>
+            <input
+              list="installed-fonts"
+              value={prefs.fonts[field.key]}
+              placeholder={field.placeholder}
+              spellcheck="false"
+              maxlength="200"
+              aria-label="{field.label} font"
+              oninput={(event) =>
+                (prefs.fonts = {
+                  ...prefs.fonts,
+                  [field.key]: event.currentTarget.value,
+                })}
+            />
+          </label>
+          <p
+            class="sample"
+            style:font-family={fontStack(
+              prefs.fonts[field.key],
+              FONT_FALLBACK[field.key],
+            ) ?? FONT_FALLBACK[field.key]}
+          >
+            {field.sample}
+          </p>
+        {/each}
+        <datalist id="installed-fonts">
+          {#each installed as family (family)}<option value={family}
+            ></option>{/each}
+        </datalist>
+        <div class="actions">
+          {#if 'queryLocalFonts' in window}
+            <button
+              onclick={findFonts}
+              disabled={installed.length > COMMON_FONTS.length}
+              >suggest installed fonts</button
+            >
+          {/if}
+          <button
+            onclick={() => (prefs.fonts = { ui: '', code: '' })}
+            disabled={!prefs.fonts.ui && !prefs.fonts.code}
+            >default fonts</button
+          >
+        </div>
+        <p class="note">
+          any font installed on this computer, by name; a comma adds fallbacks.
+          the same fonts apply on every albedo web port in this browser.
+        </p>
+      </details>
+    </SettingsPanel>
 
-    <div class="group">
-      <h3>motion</h3>
+    <SettingsPanel summary="motion">
       <label class="toggle">
         <span>
           <span class="label">animate session faces</span>
-          <span class="note"
-            >a busy session's face moves while it works. turn this off to keep
-            it still.</span
-          >
+          <span class="note">let a session’s face move while it works.</span>
         </span>
         <input
           type="checkbox"
@@ -592,10 +530,7 @@
       <label class="toggle">
         <span>
           <span class="label">blink terminal cursor</span>
-          <span class="note"
-            >a focused terminal's cursor blinks. turn this off for a steady one
-            in terminals opened after.</span
-          >
+          <span class="note">applies to newly opened terminals.</span>
         </span>
         <input
           type="checkbox"
@@ -604,16 +539,41 @@
           bind:checked={prefs.blinkCursor}
         />
       </label>
-    </div>
+    </SettingsPanel>
+    <SettingsPanel>
+      <label class="field-heading" for={assistantNameId}>assistant name</label>
+      <input
+        id={assistantNameId}
+        class="text-field"
+        value={draftName ?? chatName.name}
+        disabled={!chatName.etag || chatName.saving}
+        oninput={(event) => {
+          if (draftName === null) editETag = chatName.etag;
+          draftName = event.currentTarget.value;
+        }}
+        onchange={saveName}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+        placeholder="albedo"
+        maxlength="80"
+      />
+      <small class="note">shared by all clients on this daemon</small>
+      {#if chatName.error}<p role="alert">
+          {chatName.error}
+          <button
+            onclick={draftName === null ? () => chatName.refresh() : saveName}
+            >retry</button
+          >
+        </p>{/if}
+    </SettingsPanel>
   {/if}
   {#if section === 'layout'}
-    <div class="group">
+    <SettingsPanel summary="canvas and boards" open>
       <label class="toggle">
         <span>
           <span class="label">dots on the canvas</span>
-          <span class="note"
-            >a faint guide for panning. they merge into fewer as you zoom out.</span
-          >
+          <span class="note">show a dotted grid behind canvas windows.</span>
         </span>
         <input
           type="checkbox"
@@ -656,9 +616,8 @@
         <span>
           <span class="label">new boards as tiles</span>
           <span class="note"
-            >a new board opens tiled, each session taking its share of the
-            space, instead of as a canvas. a board can still switch from the
-            palette's layout commands.</span
+            >open new boards tiled. change an existing board from the command
+            palette.</span
           >
         </span>
         <input
@@ -672,8 +631,8 @@
         <span>
           <span class="label">focus on hover</span>
           <span class="note"
-            >selects a tiled window when the pointer moves into it, without
-            moving the view or your typing focus.</span
+            >select a tiled window under the pointer. typing focus stays where
+            it is.</span
           >
         </span>
         <input
@@ -683,6 +642,23 @@
           bind:checked={prefs.focusOnHover}
         />
       </label>
+      <label class="toggle">
+        <span>
+          <span class="label">canvas on small screens</span>
+          <span class="note"
+            >on a phone, albedo shows one chat at a time and opens changes
+            inside it. turn this on for the canvas instead.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="canvas on small screens"
+          bind:checked={prefs.canvasOnPhone}
+        />
+      </label>
+    </SettingsPanel>
+    <SettingsPanel summary="sidebar">
       <label class="toggle">
         <span>
           <span class="label">sessions on the right</span>
@@ -717,6 +693,8 @@
           spellcheck="false"
         />
       </div>
+    </SettingsPanel>
+    <SettingsPanel summary="chat windows">
       <label class="toggle">
         <span>
           <span class="label">zen desk on the left</span>
@@ -732,6 +710,7 @@
           bind:checked={prefs.deskLeft}
         />
       </label>
+
       <label class="toggle">
         <span>
           <span class="label">collapse traces</span>
@@ -823,22 +802,7 @@
           bind:checked={prefs.closeNotes}
         />
       </label>
-      <label class="toggle">
-        <span>
-          <span class="label">canvas on small screens</span>
-          <span class="note"
-            >on a phone, albedo shows one chat at a time and opens changes
-            inside it. turn this on for the canvas instead.</span
-          >
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="canvas on small screens"
-          bind:checked={prefs.canvasOnPhone}
-        />
-      </label>
-    </div>
+    </SettingsPanel>
   {/if}
 
   {#if section === 'appearance'}
@@ -856,18 +820,9 @@
       >, inks of pilot iroshizuku
     </p>
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .preferences {
-    display: grid;
-    gap: 28px;
-    max-width: 600px;
-  }
-  .group {
-    display: grid;
-    gap: 8px;
-  }
   h3,
   .field-heading {
     margin: 0 0 8px;
@@ -1092,6 +1047,9 @@
     font-size: calc(var(--type-md) * var(--ui-scale));
     cursor: pointer;
   }
+  .advanced[open] > summary {
+    margin-bottom: 10px;
+  }
   .advanced .note {
     margin-bottom: 8px;
   }
@@ -1197,8 +1155,9 @@
     padding: 0 8px;
     white-space: nowrap;
   }
-  #notification-status {
-    min-height: 4.2em;
+  .toggle + .toggle {
+    border-top: 1px solid var(--selected);
+    padding-top: 10px;
   }
   /* The switch is the native checkbox, drawn as a track and a knob. */
   input[role='switch'] {

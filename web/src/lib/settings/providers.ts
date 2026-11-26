@@ -46,8 +46,8 @@ const labels: Record<string, string> = {
   'google-ai-studio': 'Google AI Studio',
 };
 
-export const providerLabel = (extension: string) =>
-  labels[extension] ?? extension;
+export const providerLabel = (extension: string, declared?: string) =>
+  labels[extension] ?? (declared || extension);
 
 /**
  * The sign-in services the accounts page leads with, in this order: what a
@@ -112,8 +112,8 @@ const keyForms: ConnectOption[] = [
   },
   {
     id: 'opencode-go-key',
-    label: 'OpenCode Go (API key)',
-    detail: 'Qwen, GLM, Kimi, DeepSeek',
+    label: 'OpenCode Go',
+    detail: 'API key · Qwen, GLM, Kimi, DeepSeek',
     extension: 'opencode-go',
     name: 'opencode-go',
     endpoint: 'https://opencode.ai/inference/go/v1',
@@ -131,8 +131,8 @@ const keyForms: ConnectOption[] = [
   },
   {
     id: 'mistral-key',
-    label: 'Mistral (API key)',
-    detail: 'Mistral, Devstral, Magistral',
+    label: 'Mistral',
+    detail: 'API key · Mistral, Devstral, Magistral',
     extension: 'mistral',
     name: 'mistral',
     endpoint: 'https://api.mistral.ai/v1',
@@ -214,7 +214,7 @@ export function connectOptions(providers: LoginProvider[]): ConnectOption[] {
     )
     .map((provider): ConnectOption => ({
       id: `login:${provider.id}`,
-      label: providerLabel(provider.id),
+      label: providerLabel(provider.id, provider.label),
       detail: provider.detail || 'sign in',
       extension: provider.id,
       name: provider.id,

@@ -225,7 +225,10 @@
   };
 
   /** `canvas`: only offered on a board with a canvas, which it works on. */
-  const commands: (Omit<Item, 'kind' | 'key'> & { canvas?: boolean })[] = [
+  const commands: (Omit<Item, 'kind' | 'key'> & {
+    canvas?: boolean;
+    available?: () => boolean;
+  })[] = [
     {
       category: 'session',
       label: 'new',
@@ -476,6 +479,7 @@
     {
       category: 'settings',
       label: 'MCP servers',
+      available: () => mcp.extensionOn === true,
       detail: mcp.attention.length
         ? `${mcp.attention.length} need sign-in`
         : 'add, edit and sign in',
@@ -596,9 +600,11 @@
       label: `open ${entry.name}`,
       run: () => boards.show(entry.id),
     }));
-    const offered = boards.board?.canvas
-      ? commands
-      : commands.filter((command) => !command.canvas);
+    const offered = commands.filter(
+      (command) =>
+        (!command.canvas || boards.board?.canvas) &&
+        (command.available?.() ?? true),
+    );
     return rank(
       [...offered, ...jump, ...reopen],
       query,

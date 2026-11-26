@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingsEmpty from './SettingsEmpty.svelte';
+  import SettingsPane from './SettingsPane.svelte';
   import { mcp } from './mcp.svelte';
   import McpServerCard from './McpServerCard.svelte';
   import McpServerForm from './McpServerForm.svelte';
@@ -83,12 +85,7 @@
   }
 </script>
 
-<div class="pane">
-  <p class="intro">
-    MCP servers give sessions their tools. Every session on this daemon shares
-    them, and picks up changes when it reloads.
-  </p>
-
+<SettingsPane>
   {#if mcp.servers === null && !mcp.failure}
     <div class="loading" aria-live="polite">
       <span class="skeleton"></span><span class="skeleton"></span>
@@ -103,7 +100,7 @@
   {/if}
 
   {#if mcp.servers !== null}
-    {#if mcp.extensionOn === false}
+    {#if mcp.extensionOn === false && (servers.length || adding)}
       <div class="banner">
         <span
           ><strong>The MCP extension is off.</strong> Servers stay saved, but no session
@@ -142,27 +139,17 @@
     {/if}
 
     {#if servers.length === 0 && !adding}
-      <div class="empty">
-        <span class="empty-glyph" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22"
-            ><path
-              d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            /></svg
-          >
-        </span>
-        <strong>No MCP servers yet</strong>
-        <p>
-          Add one by its address (http) or by the command that starts it
-          (stdio).
-        </p>
-        <button class="primary" onclick={startAdd}>add your first server</button
-        >
-      </div>
+      <SettingsEmpty
+        title={mcp.extensionOn === false ? 'MCP is off' : 'no MCP servers yet'}
+        description={mcp.extensionOn === false
+          ? 'You can add servers now. Turn on the MCP extension to use them in a session.'
+          : 'Add an HTTP address or a command that starts a server.'}
+        action="add server"
+        onclick={startAdd}
+        secondary={mcp.extensionOn === false && onopen
+          ? { label: 'open extensions', onclick: () => onopen('extensions') }
+          : undefined}
+      />
     {/if}
 
     {#if ordered.length}
@@ -184,24 +171,9 @@
       </ul>
     {/if}
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale, 1));
-  }
-  p {
-    margin: 0;
-  }
-  .intro {
-    color: var(--muted);
-    line-height: 1.5;
-    max-width: 62ch;
-  }
   .toolbar {
     display: flex;
     align-items: center;
@@ -251,34 +223,6 @@
   .banner.note {
     border-color: transparent;
     background: var(--open-tint);
-  }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 8px;
-    padding: 32px 20px;
-    border: 1px dashed var(--selected);
-    border-radius: 10px;
-    color: var(--muted);
-    line-height: 1.5;
-  }
-  .empty strong {
-    color: var(--text);
-    font-size: calc(var(--type-lg) * var(--ui-scale));
-  }
-  .empty .primary {
-    margin-top: 6px;
-  }
-  .empty-glyph {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: var(--open-tint);
-    color: var(--accent);
   }
   .loading {
     display: flex;

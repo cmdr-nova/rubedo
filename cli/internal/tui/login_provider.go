@@ -101,7 +101,7 @@ var customProviders = []customProvider{
 	},
 	{
 		ID:            "add-anthropic",
-		Label:         "Anthropic",
+		Label:         "Anthropic API",
 		Detail:        "API key · Claude models",
 		Extension:     "claude",
 		DefaultName:   "anthropic",

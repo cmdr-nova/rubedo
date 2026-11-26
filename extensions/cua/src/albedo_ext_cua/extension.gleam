@@ -9,17 +9,17 @@ import gleam/dynamic/decode
 fn config_section() -> settings.Section(Nil) {
   settings.section(
     "cua",
-    "Desktop automation (cua-driver)",
+    "desktop automation (cua-driver)",
     settings.Tools,
     [
       settings.field(settings.optional_text(
         "executable",
-        "Driver",
+        "driver",
         "The cua-driver executable. $ALBEDO_CUA_DRIVER and $CUA_DRIVER_PATH come first; unset looks in the usual install places and on PATH.",
       )),
       settings.field(settings.optional_text(
         "socket",
-        "Socket",
+        "socket",
         "The socket cua-driver is started with (--socket). $ALBEDO_CUA_SOCKET comes first; unset uses the driver's own.",
       )),
     ],

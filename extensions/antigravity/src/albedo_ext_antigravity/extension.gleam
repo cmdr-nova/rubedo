@@ -84,7 +84,7 @@ pub fn extension() -> extension.Extension {
 }
 
 fn search_settings() -> settings.Section(Option(String)) {
-  web_search.model_settings("antigravity", "Google Antigravity provider")
+  web_search.model_settings("antigravity", "Gemini")
 }
 
 pub type Endpoints {
@@ -103,8 +103,8 @@ const google =
 pub fn login(endpoints: Endpoints) -> oauth.Login {
   oauth.Login(
     "antigravity",
-    "add google antigravity account",
-    "gemini 3, claude",
+    "Gemini",
+    "Gemini and Claude models",
     oauth.Model,
     "google-antigravity",
     oauth.Callback("127.0.0.1", 51_121, "/oauth-callback", False),

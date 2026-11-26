@@ -61,7 +61,7 @@
     onsetup: (account: string, endpoint?: string | null) => void;
   } = $props();
 
-  const label = $derived(providerLabel(extension));
+  const label = $derived(providerLabel(extension, login?.label));
   const named = $derived(setups.length > 1 || generic(extension));
   const own = $derived(
     accounts.filter((account) => account.provider === extension),
@@ -434,7 +434,7 @@
 
           <div class="row">
             <label class="grow"
-              ><span>Default model</span>
+              ><span>default model</span>
               {#if list && list.length}
                 <select
                   value={p.model}
@@ -464,7 +464,7 @@
                 />{/if}
             </label>
             <label
-              ><span>Reasoning</span>
+              ><span>reasoning</span>
               <select
                 value={profileOverride(p.effort) ??
                   modelDefaultFor(name, p.model) ??
@@ -501,7 +501,7 @@
           {#if use.kind === 'rotate'}
             <div class="field">
               <span class="field-label"
-                >Accounts, in the order they're used</span
+                >accounts, in the order they're used</span
               >
               <ul class="rotation">
                 {#each [...use.ids, ...usable
@@ -542,7 +542,7 @@
             </div>
           {:else}
             <label class="field"
-              ><span>Account</span>
+              ><span>account</span>
               <select
                 value={use.kind === 'pin' ? use.id : 'auto'}
                 onchange={(event) =>
@@ -578,7 +578,7 @@
               if (event.currentTarget.open) openAdvanced(name);
             }}
           >
-            <summary>Advanced</summary>
+            <summary>advanced</summary>
             {#if advanced[name]}
               <form
                 class="grid"
@@ -588,26 +588,26 @@
                 }}
               >
                 {#if p.endpoint !== null || generic(extension)}<label
-                    ><span>Endpoint</span><input
+                    ><span>endpoint</span><input
                       bind:value={advanced[name].endpoint}
                       spellcheck="false"
                       placeholder="the extension's own"
                     /></label
                   >{/if}
                 {#if extension === 'openai'}<label
-                    ><span>Protocol</span><select
+                    ><span>protocol</span><select
                       bind:value={advanced[name].protocol}
                       ><option value="chat_completions">Chat Completions</option
                       ><option value="responses">Responses</option></select
                     ></label
                   >{/if}
                 {#if extension === 'vertex'}<label
-                    ><span>Project</span><input
+                    ><span>project</span><input
                       bind:value={advanced[name].project}
                       spellcheck="false"
                     /></label
                   ><label
-                    ><span>Location</span><input
+                    ><span>location</span><input
                       bind:value={advanced[name].location}
                       spellcheck="false"
                     /></label
@@ -662,7 +662,7 @@
             >
               <label class="grow"
                 ><span
-                  >Name the new {label} setup
+                  >name the new {label} setup
                   <em>(it starts as a copy of this one)</em></span
                 ><input
                   bind:value={copying.value}
@@ -832,7 +832,7 @@
             }}
           >
             <label
-              ><span>Endpoint</span><input
+              ><span>endpoint</span><input
                 bind:value={addingKey.endpoint}
                 spellcheck="false"
               /></label
@@ -846,7 +846,7 @@
               /></label
             >
             <label
-              ><span>Name <em>(optional)</em></span><input
+              ><span>name <em>(optional)</em></span><input
                 bind:value={addingKey.label}
                 maxlength="120"
                 placeholder="e.g. work key"

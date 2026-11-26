@@ -363,7 +363,7 @@ export async function changeWebSearchProvider(
 }
 
 /** Installed extensions and resolved global defaults; no session is selected or changed. */
-async function listGlobalExtensions(
+export async function listGlobalExtensions(
   signal?: AbortSignal,
 ): Promise<GlobalExtension[]> {
   const server = await get<components['schemas']['Server']>(
@@ -399,7 +399,7 @@ export async function mcpExtensionEnabled(
   const listed = (await listGlobalExtensions(signal)).find(
     (extension) => extension.id === 'mcp',
   );
-  return listed ? listed.enabled : null;
+  return listed ? listed.enabled && !listed.quarantined : null;
 }
 
 /** Every extension candidate in a session's catalog. */

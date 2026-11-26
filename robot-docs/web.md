@@ -436,9 +436,34 @@ all web and terminal clients connected to the daemon. Press Enter or leave the
 field to save. Clear it to restore `albedo`.
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
+The **extensions** directory lists enabled services and extensions with declared
+fields. Choose an entry to configure it, **manage extensions** to change which
+ones are enabled, or **all settings** to search every declaration. The client
+builds [settings panes](extensions.md#settings-panes) from the global inventory
+and field declarations. The
+[page heading](../web/src/lib/settings/SettingsHeading.svelte) displays them
+with the scope. Use the
+[settings pane](../web/src/lib/settings/SettingsPane.svelte) for vertical
+spacing, [panels](../web/src/lib/settings/SettingsPanel.svelte) for related
+controls, and the [empty state](../web/src/lib/settings/SettingsEmpty.svelte)
+when a connection needs setup.
+
+In **appearance**, theme and colour presets come first. Expand **custom
+colours** for individual colours and theme import or export. **text** groups
+sizes and font families. **layout** groups controls by canvas and boards,
+sidebar, and chat windows.
+
+In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
+a category to edit its fields, or filter to see matching fields across
+categories. Collapsing a category or filtering the form keeps pending edits.
+Save and revert apply to all edits.
+
+The [sidebar icons](../web/src/lib/settings/SettingsIcon.svelte) use Lucide. The
+extensions directory lists tools by name.
+
 Use the grouped sidebar in a wide window or the section picker in a narrow
-window. **connections** has separate destinations for **providers** and **tool
-sign-ins**. Honcho and Google Colab use **tool sign-ins**. See the
+window. Model accounts live under **providers**. For a service account, open
+**extensions** and choose the tool. See the
 [client conventions](contributing.md#preserve-client-conventions) for settings
 labels. Other settings pages include [web search](web-search.md),
 [webhooks](webhooks.md), and [Discord](discord.md). Their services enforce the
@@ -472,8 +497,9 @@ Sign-ins run inline as a row of their service's group through
 page reloads `/auth` and the providers group, because the daemon creates or
 joins the service's profiles (see [authentication](auth.md)). Sign out never
 asks the page to repair profiles first. Its confirmation states what happens
-next. [`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) groups
-service accounts (`kind: service`) by extension under **tool sign-ins**.
+next. [`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) shows
+the selected tool’s service accounts (`kind: service`) alongside its settings. A
+saved account remains accessible when its extension stops offering sign-in.
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns

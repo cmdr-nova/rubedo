@@ -58,8 +58,8 @@ pub fn extension() -> extension.Extension {
 pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
-    "sign in to mistral",
-    "mints an api key for your mistral account",
+    "Mistral",
+    "creates an API key for your Mistral account",
     oauth.Model,
     provider_name,
     oauth.Device(sign_in.device_start),

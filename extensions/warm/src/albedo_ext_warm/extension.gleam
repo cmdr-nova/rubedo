@@ -284,7 +284,7 @@ fn wanted(handle: extension.Session) -> Bool {
 fn min_cached() -> settings.Setting(Int) {
   settings.whole(
     "minCachedTokens",
-    "Smallest cache",
+    "smallest cache",
     "The smallest cached prompt prefix, in tokens, worth a ping to keep warm.",
     1024,
     0,
@@ -295,7 +295,7 @@ fn min_cached() -> settings.Setting(Int) {
 fn config_section() -> settings.Section(Int) {
   settings.section(
     "warm",
-    "Prompt cache warming",
+    "prompt cache warming",
     settings.ModelsAndCaching,
     [settings.field(min_cached())],
     settings.value(min_cached(), decode.success),

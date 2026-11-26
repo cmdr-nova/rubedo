@@ -116,6 +116,10 @@ func (m LoginModel) Page() terminalui.Page {
 	if m.destination != "" {
 		path = "/settings › " + string(m.destination)
 	}
+	if m.toolOwner != "" {
+		label, _ := m.serviceName(m.toolOwner)
+		path = "/settings › " + label + " › account"
+	}
 	if m.firstRunTools {
 		path = "/accounts › tool sign-ins"
 	}

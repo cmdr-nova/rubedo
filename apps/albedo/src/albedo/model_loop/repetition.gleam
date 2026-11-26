@@ -133,7 +133,7 @@ const default_similarity = 80
 fn steps_setting() -> settings.Setting(settings.Limit) {
   settings.limit(
     "steps",
-    "Repeating steps",
+    "repeating steps",
     "How many consecutive steps of a turn that call the same bindings with nearly the same code tell the model it may be repeating itself. -1 never tells it.",
     settings.Limited(default_steps),
     2,
@@ -144,7 +144,7 @@ fn steps_setting() -> settings.Setting(settings.Limit) {
 fn similarity_setting() -> settings.Setting(Int) {
   settings.whole(
     "similarity",
-    "Code similarity",
+    "code similarity",
     "How alike, in percent, one step's code must be to the step before it to count as a repeat (difflib's ratio).",
     default_similarity,
     1,
@@ -156,7 +156,7 @@ fn similarity_setting() -> settings.Setting(Int) {
 pub fn section() -> settings.Section(Settings) {
   settings.section(
     "repetition",
-    "Repeating steps",
+    "repeating steps",
     settings.Agents,
     [settings.field(steps_setting()), settings.field(similarity_setting())],
     {

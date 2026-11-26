@@ -560,7 +560,7 @@ const conflictText = (name: string, error: Conflicted) =>
 
 const mcpProvider = (name: string): LoginProvider => ({
   id: `mcp:${name}`,
-  label: `sign in to ${name}`,
+  label: name,
   detail: 'mcp server',
   kind: 'service',
   flows: ['browser', 'manual'],

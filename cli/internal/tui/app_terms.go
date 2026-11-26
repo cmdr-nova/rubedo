@@ -42,9 +42,6 @@ func (m *Workspace) handleTerms(msg tea.Msg) (tea.Cmd, bool) {
 		// Without the list no warning shows until a login screen reads it.
 		if msg.err == nil {
 			m.signIns = msg.signIns
-			if m.State == AppStateSettings {
-				m.Settings.setDestinations(m.signIns, m.ActiveSession != nil)
-			}
 		}
 		return nil, true
 	case termsSeenMsg:

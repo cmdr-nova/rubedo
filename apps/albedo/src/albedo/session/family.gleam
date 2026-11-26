@@ -260,7 +260,7 @@ pub type Limits {
 fn children_setting() -> settings.Setting(settings.Limit) {
   settings.limit(
     "maxOpenChildren",
-    "Open children",
+    "open children",
     "Children one session may have open at once; closing one frees its place. -1 takes the cap away.",
     settings.Limited(12),
     1,
@@ -271,7 +271,7 @@ fn children_setting() -> settings.Setting(settings.Limit) {
 fn depth_setting() -> settings.Setting(settings.Limit) {
   settings.limit(
     "maxDepth",
-    "Nesting depth",
+    "nesting depth",
     "Generations of agents below a root session; its children are depth 1. Any agent can mail any session by id, so depth is never needed just to reach someone. -1 lets agents nest without end.",
     settings.Limited(3),
     1,
@@ -284,7 +284,7 @@ fn depth_setting() -> settings.Setting(settings.Limit) {
 pub fn limits_section() -> settings.Section(Limits) {
   settings.section(
     "subagents",
-    "Subagents",
+    "subagents",
     settings.Agents,
     [settings.field(children_setting()), settings.field(depth_setting())],
     {

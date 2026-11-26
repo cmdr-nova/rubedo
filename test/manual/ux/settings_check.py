@@ -36,7 +36,7 @@ async def check(ui: kit.Review) -> None:
         return await ui.page.wait_for(
             role=role,
             name=name,
-            exact=name not in {"extension settings"},
+            exact=name != "extensions",
         )
 
     async def click(name: str) -> None:
@@ -98,6 +98,7 @@ async def check(ui: kit.Review) -> None:
         "extension_settings",
         {"values": {"subagents": {"maxOpenChildren": None, "maxDepth": 3}}},
     )
+    await patch("extensions", {"defaults": {"honcho": True}})
     # Start closed, then use the same shortcut a person uses.
     if await ui.js("!!document.querySelector('.window-slot[data-type=settings]')"):
         await click("Close window")
@@ -129,6 +130,9 @@ async def check(ui: kit.Review) -> None:
     print("PASS settings controls do not trigger board shortcuts")
 
     await click("layout")
+    await ui.js(
+        "document.querySelector('.settings input[aria-label=\"compact title bars\"]').closest('details').open = true"
+    )
     checkbox = await node("switch", "compact title bars")
     was = checkbox["checked"]
     # The switch paints its own knob; click its measured center as a pointer does.
@@ -142,6 +146,9 @@ async def check(ui: kit.Review) -> None:
     await click("Settings")
     await node("region", "Settings")
     await click("layout")
+    await ui.js(
+        "document.querySelector('.settings input[aria-label=\"compact title bars\"]').closest('details').open = true"
+    )
     assert (await node("switch", "compact title bars"))["checked"] != was
     print("PASS browser preferences survive reload")
 
@@ -158,47 +165,15 @@ async def check(ui: kit.Review) -> None:
     print(
         "PASS the providers page saves where new sessions start as soon as it changes"
     )
-    await click("extension settings")
-    await node("navigation", "Extension config categories")
-    assert await ui.js("""() => {
-      const nav = document.querySelector('[aria-label="Extension config categories"]');
-      const names = [...nav.querySelectorAll('button')].map(b => b.textContent.trim());
-      const headings = [...document.querySelectorAll('[data-category]')].map(h => h.textContent.trim());
-      return JSON.stringify(names) === JSON.stringify(headings);
-    }""")
-    await click("agents")
-    await frame()
-    assert (
-        await ui.js(
-            "document.querySelector('.categories [aria-current]')?.textContent.trim()"
-        )
-        == "agents"
-    )
-    wheel = await ui.js("""() => {
-      const root = document.querySelector('.settings .content');
-      const r = root.getBoundingClientRect();
-      const heading = document.querySelector('[data-category=context]').getBoundingClientRect();
-      return [r.x + 50, r.y + 100, 0, heading.top - r.top - 16];
-    }""")
-    await ui.wheel(*wheel)
-    await frame()
-    assert (
-        await ui.js(
-            "document.querySelector('.categories [aria-current]')?.textContent.trim()"
-        )
-        == "context"
-    )
-    print(
-        "PASS category outline follows page order, jumps, and tracks manual scrolling"
-    )
-    await fill("filter extension settings", "Subagents")
-    assert await ui.js("document.querySelectorAll('.categories button').length") == 1
-    await node("textbox", "Open children")
-    await fill("Open children", "14")
+    await click("extensions")
+    await click("all settings")
+    await fill("filter extension settings", "subagents")
+    await node("textbox", "open children")
+    await fill("open children", "14")
     await click("New board")
     await frame()
     await click("Settings")
-    assert (await node("textbox", "Open children"))["value"] == "14"
+    assert (await node("textbox", "open children"))["value"] == "14"
     assert (
         await ui.js(
             "document.querySelectorAll('.window-slot[data-type=settings]').length"
@@ -206,10 +181,13 @@ async def check(ui: kit.Review) -> None:
         == 1
     )
     print("PASS reopening settings returns to its board and preserves the draft")
-    await click("tool sign-ins")
-    await node("region", "Honcho")
-    await click("extension settings")
-    assert (await node("textbox", "Open children"))["value"] == "14"
+    await click("extensions")
+    await click("Honcho")
+    await node("button", "sign in")
+    await node("textbox", "workspace")
+    await click("extensions")
+    await click("all settings")
+    assert (await node("textbox", "open children"))["value"] == "14"
     await click("Close window")
     await node("button", "discard changes and close")
     await click("keep editing")
@@ -223,24 +201,24 @@ async def check(ui: kit.Review) -> None:
     )
     print("PASS section switches preserve drafts and saves reach the daemon")
 
-    await fill("Open children", "15")
+    await fill("open children", "15")
     await patch("extension_settings", {"values": {"subagents": {"maxDepth": 4}}})
     await click("save")
     await node("button", "discard my edits and reload")
-    assert (await node("textbox", "Open children"))["value"] == "15"
+    assert (await node("textbox", "open children"))["value"] == "15"
     assert (await node("button", "save"))["disabled"]
     await click("discard my edits and reload")
-    await ui.page.wait_for(role="textbox", name="Open children", value="14")
-    assert (await node("textbox", "Nesting depth"))["value"] == "4"
+    await ui.page.wait_for(role="textbox", name="open children", value="14")
+    assert (await node("textbox", "nesting depth"))["value"] == "4"
     print("PASS stale saves retain edits and never overwrite another client's change")
 
-    await fill("Open children", "0")
+    await fill("open children", "0")
     await click("save")
     await node("alert", "")
-    assert (await node("textbox", "Open children"))["value"] == "0"
-    await fill("Open children", "9" * 100)
+    assert (await node("textbox", "open children"))["value"] == "0"
+    await fill("open children", "9" * 100)
     assert (await node("button", "save"))["disabled"]
-    await fill("Open children", "")
+    await fill("open children", "")
     await click("save")
     await saved()
     group = await read("extension_settings")
@@ -254,7 +232,7 @@ async def check(ui: kit.Review) -> None:
         "PASS invalid values cannot save; reset restores inheritance only for that field"
     )
 
-    await fill("Open children", "16")
+    await fill("open children", "16")
     await ui.js("document.activeElement.blur()")
     await ui.key("w")
     await node("button", "discard changes and close")
@@ -269,16 +247,12 @@ async def check(ui: kit.Review) -> None:
     await ui.size(390, 844)
     await click("settings")
     await node("dialog", "Settings")
-    await ui.page.select(await node("combobox", "settings section"), "configuration")
-    await click("agents")
-    await frame()
-    assert await ui.js("""() => {
-      const dialog = document.querySelector('dialog');
-      const active = dialog.querySelector('.categories [aria-current]');
-      const heading = dialog.querySelector('[data-category=agents]').getBoundingClientRect();
-      const outline = dialog.querySelector('.categories').getBoundingClientRect();
-      return active?.textContent.trim() === 'agents' && heading.top >= outline.bottom;
-    }""")
+    await ui.page.select(
+        await node("combobox", "settings section"), "extension-directory"
+    )
+    await click("Honcho")
+    await node("textbox", "workspace")
+    await node("button", "sign in")
     await click("Close settings")
     await frame()
     assert not await ui.js("!!document.querySelector('dialog[open]')")

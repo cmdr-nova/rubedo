@@ -236,7 +236,7 @@
 >
   {#if mode === 'add'}
     <header>
-      <strong>New MCP server</strong>
+      <strong>new MCP server</strong>
       <span>Saving connects once first, to check it works.</span>
     </header>
   {/if}

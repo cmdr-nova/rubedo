@@ -110,7 +110,7 @@ func (m *LoginModel) buildAdvancedPicker() {
 				detail = joinDetail(detail, "signed in")
 			}
 			services = append(services, loginItem{
-				ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionSignIn,
+				ID: "signin:" + login.Provider, Label: providerName(login.Provider, login.Label), Detail: detail, section: sectionSignIn,
 				facts: signInFacts(login, accounts),
 				note:  "service sign-in for tools",
 			})
@@ -118,7 +118,7 @@ func (m *LoginModel) buildAdvancedPicker() {
 		}
 		detail := cmp.Or(login.Detail, "sign in")
 		items = append(items, loginItem{
-			ID: "signin:" + login.Provider, Label: login.Label, Detail: detail, section: sectionNew,
+			ID: "signin:" + login.Provider, Label: providerName(login.Provider, login.Label), Detail: detail, section: sectionNew,
 			lead:  chrome.DefaultStyles.Muted.Render("+"),
 			facts: append(signInFacts(login, accounts), loginFact{"auth", "one signed-in account, or a rotation of them"}),
 			note:  "enter names a new setup, then picks the account it signs in with",
@@ -126,7 +126,7 @@ func (m *LoginModel) buildAdvancedPicker() {
 	}
 	for _, p := range customProviders {
 		items = append(items, loginItem{
-			ID: p.ID, Label: p.Label, Detail: p.Detail, section: sectionNew,
+			ID: p.ID, Label: p.Label, Detail: p.Detail, section: sectionKeys,
 			lead:  chrome.DefaultStyles.Muted.Render("+"),
 			facts: p.facts(),
 			note:  "enter names a new setup, or updates the one you name",
@@ -273,7 +273,7 @@ func signInFacts(login daemon.SignIn, accounts []daemon.Account) []loginFact {
 		labels[i] = account.Label
 	}
 	return []loginFact{
-		{"provider", login.Provider},
+		{"provider", providerName(login.Provider, login.Label)},
 		{"accounts", joinOr(labels, ", ", "none yet")},
 	}
 }

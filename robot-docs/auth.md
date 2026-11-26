@@ -323,7 +323,9 @@ cache is lost either way; a Claude 429 is never waited out.
 
 [`oauth.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) defines the
 sign-in declarations: `Login`, `Callback`, `DeviceFlow`, `Grant`, and `Keep`.
-Provider extensions own their token exchanges and account projection.
+Provider extensions own their token exchanges and account projection. The login
+label names the service (for example, **GitHub Copilot**). Clients use it in
+pickers and supply the **sign in** action.
 
 [`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam)
 runs sign-ins. Its `Service` is an opaque handle to one owner process. The

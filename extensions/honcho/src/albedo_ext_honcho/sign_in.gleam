@@ -21,7 +21,7 @@ const client_id = "hermes-agent"
 pub fn login() -> oauth.Login {
   oauth.Login(
     "honcho",
-    "sign in to honcho",
+    "Honcho",
     "conversation memory",
     oauth.Service,
     "honcho",

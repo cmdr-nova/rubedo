@@ -25,7 +25,7 @@ pub opaque type Config {
 fn url() -> settings.Setting(String) {
   settings.text(
     "url",
-    "Catalog URL",
+    "catalog URL",
     "Where the models.dev catalog is fetched from.",
     "https://models.dev/api.json",
   )
@@ -34,7 +34,7 @@ fn url() -> settings.Setting(String) {
 fn refresh_hours() -> settings.Setting(Int) {
   settings.whole(
     "refreshHours",
-    "Refresh",
+    "refresh",
     "Hours a cached catalog is used before it is fetched again in the background. 0 fetches only on /reload.",
     24,
     0,
@@ -45,7 +45,7 @@ fn refresh_hours() -> settings.Setting(Int) {
 pub fn config_section() -> settings.Section(Config) {
   settings.section(
     "models",
-    "Model catalog (models.dev)",
+    "model catalog (models.dev)",
     settings.ModelsAndCaching,
     [settings.field(url()), settings.field(refresh_hours())],
     {

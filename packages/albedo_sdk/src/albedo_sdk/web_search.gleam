@@ -63,7 +63,7 @@ pub fn model_settings(
   let model =
     settings.optional_text(
       "searchModel",
-      "Web search model",
+      "web search model",
       "The model web_search asks through this provider. Unset picks one from the provider's model list.",
     )
   settings.section(

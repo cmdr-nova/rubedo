@@ -6,10 +6,12 @@ import (
 )
 
 func init() {
-	tool := daemon.SignIn{Provider: "honcho", Label: "sign in to honcho", Kind: "service", Detail: "conversation memory", Flows: []string{"browser"}}
+	tool := daemon.SignIn{Provider: "honcho", Label: "Honcho", Kind: "service", Detail: "conversation memory", Flows: []string{"browser"}}
 	index := func(query string) func(int, int) string {
 		return func(w, h int) string {
-			m := newSettingsIndex([]daemon.SignIn{tool}, true)
+			m := newSettingsIndex(true)
+			m.panes = extensionPanes([]daemon.GlobalExtension{{ID: "honcho", Enabled: true}}, []daemon.ExtensionSettingsSection{{Name: "honcho", Label: "Honcho", Fields: []daemon.ExtensionSetting{{Key: "workspace"}}}}, daemon.SignIns{Logins: []daemon.SignIn{tool}}, true)
+			m.setDestinations(true)
 			m.SetSize(w, h)
 			for _, key := range typedKeys(query) {
 				m, _ = m.Update(key)

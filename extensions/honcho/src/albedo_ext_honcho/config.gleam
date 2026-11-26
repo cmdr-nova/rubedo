@@ -30,22 +30,22 @@ fn section() -> settings.Section(Destination) {
   let endpoint =
     settings.text(
       "endpoint",
-      "Endpoint",
+      "endpoint",
       "Honcho server base URL.",
       "https://api.honcho.dev",
     )
   let workspace =
-    settings.optional_text("workspace", "Workspace", "Honcho workspace ID.")
+    settings.optional_text("workspace", "workspace", "Honcho workspace ID.")
   let human =
     settings.optional_text(
       "humanPeer",
-      "Human peer",
+      "human peer",
       "Peer whose messages build the representation.",
     )
   let assistant =
     settings.text(
       "assistantPeer",
-      "Assistant peer",
+      "assistant peer",
       "Peer that authors Albedo replies.",
       "albedo",
     )
@@ -64,7 +64,7 @@ fn section() -> settings.Section(Destination) {
   }
   settings.section(
     "honcho",
-    "Honcho memory",
+    "Honcho",
     settings.Context,
     [
       settings.field(endpoint),

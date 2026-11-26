@@ -90,7 +90,7 @@ pub fn stored_prior(
 fn window() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "contextWindowTokens",
-    "Context window",
+    "context window",
     "Tokens compaction measures against when the session sets no window of its own. Unset uses the model catalog's window.",
     1,
     100_000_000,
@@ -100,7 +100,7 @@ fn window() -> settings.Setting(Option(Int)) {
 fn trigger() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "triggerPercent",
-    "Trigger",
+    "trigger",
     "Compact when a request reaches this percent of the window. Unset uses 80 for a window of 400k tokens or more and "
       <> int.to_string(small_window_trigger)
       <> " below that.",
@@ -112,7 +112,7 @@ fn trigger() -> settings.Setting(Option(Int)) {
 fn tail() -> settings.Setting(Int) {
   settings.whole(
     "tailPercent",
-    "Verbatim tail",
+    "verbatim tail",
     "Percent of the window kept word for word after a compaction. Must be below the trigger.",
     20,
     1,
@@ -123,7 +123,7 @@ fn tail() -> settings.Setting(Int) {
 pub fn config_section() -> settings.Section(Config) {
   settings.section(
     name,
-    "Coding context compaction (LCM)",
+    "coding context compaction (LCM)",
     settings.Context,
     [
       settings.field(window()),

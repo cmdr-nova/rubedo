@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { providerLabel } from '../settings/providers';
   import { untrack, type Snippet } from 'svelte';
   import {
     ApiError,
@@ -16,8 +17,15 @@
     sessionId,
     onbusy,
     below,
-  }: { sessionId?: string; onbusy?: (busy: boolean) => void; below?: Snippet } =
-    $props();
+    ondefaults,
+    configure,
+  }: {
+    sessionId?: string;
+    onbusy?: (busy: boolean) => void;
+    ondefaults?: () => void;
+    configure?: (owner: string) => (() => void) | undefined;
+    below?: Snippet;
+  } = $props();
   const scoped = $derived(sessionId !== undefined);
   const memoryOrder = [
     'rolling',
@@ -93,8 +101,10 @@
   function strategy(item: CatalogCandidate) {
     return !!item.extension?.plugins.includes('compaction');
   }
+  const displayName = (item: CatalogCandidate) =>
+    providerLabel(item.id, item.title);
   const matches = (item: CatalogCandidate) =>
-    `${item.id} ${item.extension?.summary ?? ''} ${item.description}`
+    `${item.id} ${displayName(item)} ${item.extension?.summary ?? ''} ${item.description}`
       .toLowerCase()
       .includes(query.trim().toLowerCase());
   const count = (rows: CatalogCandidate[]) => {
@@ -154,10 +164,10 @@
     );
     let question =
       value === null
-        ? `follow all sessions for ${item.id} again?`
-        : `${value ? 'enable' : 'disable'} ${item.id} ${where}?`;
+        ? `follow all sessions for ${displayName(item)} again?`
+        : `${value ? 'enable' : 'disable'} ${displayName(item)} ${where}?`;
     if (memory && value) {
-      question = `switch memory to ${item.id} ${where}?`;
+      question = `switch memory to ${displayName(item)} ${where}?`;
       if (active?.id === 'coding-lcm')
         question +=
           " coding-lcm's summaries stay readable through the lcm tools.";
@@ -199,9 +209,10 @@
       );
       saved = true;
       pending = null;
-      if (change.scope === 'global')
+      if (change.scope === 'global') {
+        ondefaults?.();
         notice = 'saved for all sessions. reload open sessions to apply it.';
-      else if (sessionId !== undefined) {
+      } else if (sessionId !== undefined) {
         notice = 'choice saved · reloading this session…';
         const result = (await reloadSession(sessionId)).session;
         notice =
@@ -369,7 +380,10 @@
                   class="identity"
                   aria-expanded={detail === item.id}
                   onclick={() => (detail = detail === item.id ? null : item.id)}
-                  ><strong>{item.id === 'notes' ? '+ notes' : item.id}</strong
+                  ><strong
+                    >{item.id === 'notes'
+                      ? '+ notes'
+                      : displayName(item)}</strong
                   ><span>{item.extension?.summary ?? item.description}</span
                   ></button
                 >
@@ -378,7 +392,7 @@
                   {#if memory}<input
                       type="radio"
                       name="memory-global-{sessionId ?? 'all'}"
-                      aria-label="{item.id} for all sessions"
+                      aria-label="{displayName(item)} for all sessions"
                       checked={globalOn(item)}
                       disabled={busy}
                       onclick={(event) => {
@@ -391,7 +405,7 @@
                       class:on={globalOn(item)}
                       role="switch"
                       aria-checked={globalOn(item)}
-                      aria-label="{item.id} for all sessions"
+                      aria-label="{displayName(item)} for all sessions"
                       disabled={busy}
                       onclick={() => ask(item, 'global', !globalOn(item))}
                       ><span></span></button
@@ -402,7 +416,7 @@
                     {#if memory}<input
                         type="radio"
                         name="memory-session-{sessionId}"
-                        aria-label="{item.id} for this session"
+                        aria-label="{displayName(item)} for this session"
                         checked={item.session_override === true}
                         disabled={busy}
                         onclick={(event) => {
@@ -413,11 +427,13 @@
                     {:else}<div
                         class="segments"
                         role="group"
-                        aria-label="{item.id} for this session"
+                        aria-label="{displayName(item)} for this session"
                       >
                         {#each [{ label: 'follow', value: null }, { label: 'on', value: true }, { label: 'off', value: false }] as choice (choice.label)}
                           <button
-                            aria-label="{choice.label} {item.id} for this session"
+                            aria-label="{choice.label} {displayName(
+                              item,
+                            )} for this session"
                             aria-pressed={item.session_override ===
                               choice.value}
                             disabled={busy}
@@ -428,7 +444,7 @@
                       </div>
                       <select
                         class="phone-select"
-                        aria-label="{item.id} for this session"
+                        aria-label="{displayName(item)} for this session"
                         value={item.session_override === null
                           ? 'follow'
                           : item.session_override
@@ -455,11 +471,15 @@
                       >{/if}
                   </div>{/if}
               </div>
-              {#if selected?.id === item.id}<div class="detail">
+              {#if selected?.id === item.id}
+                {@const openSettings = configure?.(item.id)}
+                <div class="detail">
                   <p>{selected.description}</p>
+                  {#if openSettings}<button
+                      class="configure"
+                      onclick={openSettings}>open settings</button
+                    >{/if}
                   <dl>
-                    <dt>all sessions</dt>
-                    <dd>{globalOn(selected) ? 'on' : 'off'}</dd>
                     {#if scoped}<dt>this session</dt>
                       <dd>
                         {selected.session_override === null
@@ -468,15 +488,18 @@
                             ? "on, this session's own choice"
                             : "off, this session's own choice"}
                       </dd>{/if}
-                    <dt>needs</dt>
-                    <dd>{selected.dependencies.join(', ') || 'nothing'}</dd>
-                    <dt>provides</dt>
-                    <dd>
-                      {[
-                        ...(selected.extension?.tools ?? []),
-                        ...(selected.extension?.python_modules ?? []),
-                      ].join(', ') || 'no tools or python modules'}
-                    </dd>
+                    {#if selected.dependencies.length}<dt>needs</dt>
+                      <dd>{selected.dependencies.join(', ')}</dd>{/if}
+                    {#if selected.extension?.tools.length || selected.extension?.python_modules.length}<dt
+                      >
+                        provides
+                      </dt>
+                      <dd>
+                        {[
+                          ...(selected.extension?.tools ?? []),
+                          ...(selected.extension?.python_modules ?? []),
+                        ].join(', ')}
+                      </dd>{/if}
                   </dl>
                   {#if selected.quarantined}<p class="error">
                       quarantined: {selected.diagnostic?.detail ??

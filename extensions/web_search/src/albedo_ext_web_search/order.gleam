@@ -33,7 +33,7 @@ pub type Change {
 fn section() -> settings.Section(Preference) {
   settings.section(
     "web-search",
-    "Web search provider order",
+    "web search",
     settings.WebSearch,
     [],
     {

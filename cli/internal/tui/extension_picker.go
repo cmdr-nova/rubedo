@@ -188,7 +188,7 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 		if scope == scopeSession {
 			scopeText = "for this session"
 		}
-		prompt := fmt.Sprintf("Switch memory to %s %s?", ext.Name, scopeText)
+		prompt := fmt.Sprintf("Switch memory to %s %s?", providerName(ext.Name, ""), scopeText)
 		suffix := ""
 		for _, old := range m.Extensions {
 			chosen := old.GlobalEnabled
@@ -220,11 +220,11 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 	}
 	switch scope {
 	case scopeInherit:
-		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", ext.Name))
+		m.confirm.Ask(scope, ext.Name, "follow global", fmt.Sprintf("This session will follow the global default for %s. Remove its own choice?", providerName(ext.Name, "")))
 	case scopeSession:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("This will reload this session. %s %s for this session only?", strings.ToUpper(verb[:1])+verb[1:], providerName(ext.Name, "")))
 	default:
-		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], ext.Name))
+		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], providerName(ext.Name, "")))
 	}
 }
 
@@ -375,7 +375,7 @@ func onOff(on bool) string {
 
 // extensionDetails returns pane facts, with the scope being confirmed first.
 func extensionDetails(ext ExtensionItem, asked string, width int) []string {
-	lines := paneTitle(ext.Name, ext.Description, width)
+	lines := paneTitle(providerName(ext.Name, ""), ext.Description, width)
 	if ext.Quarantined != "" {
 		for _, line := range svWrap("quarantined: "+ext.Quarantined, width, 6) {
 			lines = append(lines, chrome.DefaultStyles.Error.Render(line))

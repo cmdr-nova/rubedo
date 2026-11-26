@@ -340,9 +340,28 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 			m.DiscordPage = NewDiscordPageModel(m.Conn, m.ActiveSession.ID)
 			return true, m.openScreen(AppStateDiscordPage, &m.DiscordPage)
 		}
-	case openSettingsMsg:
-		m.openSettings()
+	case refreshSettingsPanesMsg:
+		return true, m.loadSettingsPanes()
+	case settingsPanesMsg:
+		if msg.gen == m.Settings.generation {
+			if msg.err == nil || msg.panes != nil {
+				m.Settings.panes = msg.panes
+				m.Settings.setDestinations(m.ActiveSession != nil)
+			}
+			if msg.err != nil {
+				m.Settings.problem = "couldn’t load extension panes: " + msg.err.Error()
+			} else {
+				m.Settings.problem = ""
+			}
+		}
 		return true, nil
+	case openToolAccountMsg:
+		if m.State == AppStateConfigPage && msg.owner == m.ConfigPage.paneOwner && m.ConfigPage.hasAccount {
+			return true, m.openToolAccount(msg.owner)
+		}
+		return true, nil
+	case openSettingsMsg:
+		return true, m.openSettings()
 	case closeSettingsMsg:
 		if m.State == AppStateSettings {
 			m.State = m.settingsReturn
@@ -422,7 +441,11 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 
 	case ExtensionPickerChangedMsg:
 		m.CatalogGen++
-		return true, m.loadCommandCatalogCmd(m.CatalogGen)
+		cmd := m.loadCommandCatalogCmd(m.CatalogGen)
+		if len(m.settingsPath) > 0 {
+			cmd = tea.Batch(cmd, m.loadSettingsPanes())
+		}
+		return true, cmd
 
 	case CapabilityPageChangedMsg:
 		m.CatalogGen++
@@ -511,7 +534,7 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		cleanup := m.Login.Close()
 		m.ProfileGen++
 		if m.restoreSettings() {
-			return true, tea.Batch(cleanup, m.refreshSettingsCmd())
+			return true, tea.Batch(cleanup, m.refreshSettingsCmd(), m.loadSettingsPanes())
 		}
 		// /login may have removed providers even when it ends without a choice.
 
@@ -536,7 +559,7 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		m.ProfileGen++
 		if m.restoreSettings() {
-			return true, tea.Batch(cleanup, m.refreshSettingsCmd())
+			return true, tea.Batch(cleanup, m.refreshSettingsCmd(), m.loadSettingsPanes())
 		}
 		return true, tea.Batch(cleanup, m.loadProfilesCmd(msg.Name, m.ProfileGen))
 
@@ -549,8 +572,7 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 				m.SessionPicker.OpenArchive()
 				return true, nil
 			case "settings":
-				m.openSettings()
-				return true, nil
+				return true, m.openSettings()
 			case "login":
 				return true, m.openLogin("")
 			default:

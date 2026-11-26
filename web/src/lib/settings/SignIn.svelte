@@ -63,7 +63,7 @@
 {:else}<div
     class="signin"
     role="group"
-    aria-label={`Signing in to ${providerLabel(provider.id)}`}
+    aria-label={`Signing in to ${providerLabel(provider.id, provider.label)}`}
   >
     {#if signIn.problem}
       <p class="bad" role="alert">{signIn.problem}</p>

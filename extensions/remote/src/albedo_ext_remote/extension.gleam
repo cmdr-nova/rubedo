@@ -9,17 +9,17 @@ import gleam/dynamic/decode
 fn config_section() -> settings.Section(Nil) {
   settings.section(
     "remote",
-    "Remote kernels over SSH",
+    "remote kernels over SSH",
     settings.Tools,
     [
       settings.field(settings.optional_text(
         "host",
-        "Host",
+        "host",
         "Where remote.connect() goes without a host: an ~/.ssh/config alias, user@host[:/path], or ssh://user@host[:port][/path]. remote.configure() and $ALBEDO_SSH come first.",
       )),
       settings.field(settings.optional_text(
         "remoteCwd",
-        "Remote directory",
+        "remote directory",
         "The working directory on the host. Unset asks the host for its own.",
       )),
       settings.field(settings.optional_text(

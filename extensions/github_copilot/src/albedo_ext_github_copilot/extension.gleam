@@ -52,8 +52,8 @@ pub fn extension() -> extension.Extension {
 pub fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
-    "sign in to github copilot",
-    "uses your copilot subscription",
+    "GitHub Copilot",
+    "uses your GitHub Copilot subscription",
     oauth.Model,
     provider_name,
     oauth.device(accounts.device_flow),

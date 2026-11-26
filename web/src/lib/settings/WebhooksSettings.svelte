@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingsEmpty from './SettingsEmpty.svelte';
+  import SettingsPane from './SettingsPane.svelte';
   import {
     ApiError,
     createHook,
@@ -236,11 +238,7 @@
   const validName = (name: string) => /^[A-Za-z0-9_-]{1,64}$/.test(name);
 </script>
 
-<div class="pane">
-  <p class="muted">
-    A hook is an address an outside service sends signed events to. Each event
-    wakes the session the hook belongs to.
-  </p>
+<SettingsPane>
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
   {#if secret}
     <div class="banner secret" role="status">
@@ -263,15 +261,12 @@
 
   {#if !loaded}<p class="muted">Loading hooks…</p>
   {:else if off}
-    <div class="empty">
-      <p>
-        <strong>Webhooks are off.</strong> Turn on the webhooks extension to receive
-        events.
-      </p>
-      {#if onopen}<button onclick={() => onopen('extensions')}
-          >open extensions</button
-        >{/if}
-    </div>
+    <SettingsEmpty
+      title="webhooks are off"
+      description="Turn on the webhooks extension to receive events."
+      action="open extensions"
+      onclick={onopen && (() => onopen('extensions'))}
+    />
   {:else}
     {#each groups as [session, list] (session)}
       <section
@@ -335,7 +330,7 @@
                   }}
                 >
                   <label
-                    ><span>Name</span><input
+                    ><span>name</span><input
                       bind:value={editing.name}
                       maxlength="64"
                       spellcheck="false"
@@ -442,7 +437,7 @@
         </ul>
       </section>
     {:else}
-      {#if !creating}<p class="empty">No hooks yet.</p>{/if}
+      {#if !creating}<SettingsEmpty title="no hooks yet" />{/if}
     {/each}
 
     {#if creating}
@@ -455,7 +450,7 @@
         }}
       >
         <label
-          ><span>Name <em>(letters, digits, - and _)</em></span><input
+          ><span>name <em>(letters, digits, - and _)</em></span><input
             bind:value={creating.name}
             maxlength="64"
             spellcheck="false"
@@ -463,7 +458,7 @@
           /></label
         >
         <label
-          ><span>Session it wakes</span>
+          ><span>session it wakes</span>
           <select bind:value={creating.session}
             >{#each sessions as session (session.id)}<option value={session.id}
                 >{session.name || session.id.slice(0, 8)}</option
@@ -471,7 +466,7 @@
           >
         </label>
         <label
-          ><span>Secret <em>(leave empty to generate one)</em></span><input
+          ><span>secret <em>(leave empty to generate one)</em></span><input
             type="password"
             bind:value={creating.secret}
             autocomplete="off"
@@ -534,16 +529,9 @@
       </div>
     {/if}
   {/if}
-</div>
+</SettingsPane>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    color: var(--text);
-    font-size: calc(var(--type-md) * var(--ui-scale, 1));
-  }
   p,
   h4 {
     margin: 0;
@@ -757,20 +745,6 @@
   }
   .secret {
     border-color: var(--accent);
-  }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-    color: var(--muted);
-    padding: 14px 16px;
-    border: 1px dashed var(--selected);
-    border-radius: 8px;
-    line-height: 1.5;
-  }
-  .empty strong {
-    color: var(--text);
   }
   @media (max-width: 760px) {
     input,

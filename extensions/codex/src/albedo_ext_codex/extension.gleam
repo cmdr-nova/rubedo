@@ -138,7 +138,7 @@ fn search_model(home: String, access: Access) -> Result(String, String) {
 fn login() -> oauth.Login {
   oauth.Login(
     "codex",
-    "add chatgpt codex account",
+    "ChatGPT",
     "supports multiple accounts",
     oauth.Model,
     "openai-codex",

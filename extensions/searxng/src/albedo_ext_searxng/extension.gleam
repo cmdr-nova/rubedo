@@ -15,12 +15,12 @@ fn config_section() -> settings.Section(Option(String)) {
   let endpoint =
     settings.optional_text(
       "endpoint",
-      "Endpoint",
+      "endpoint",
       "Base URL of your SearXNG instance, including any path prefix.",
     )
   settings.section(
     "searxng",
-    "SearXNG web search",
+    "SearXNG",
     settings.WebSearch,
     [settings.field(endpoint)],
     settings.value(endpoint, decode.success),

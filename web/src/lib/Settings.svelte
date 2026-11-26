@@ -1,55 +1,136 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import {
+    listGlobalExtensions,
+    readAuth,
+    type Auth,
+    type DeclaredSettings,
+    readSettingsGroup,
+  } from './api';
+  import { settingsPanes, type Destination } from './settings/panes';
+  import SettingsHeading from './settings/SettingsHeading.svelte';
+  import SettingsIcon from './settings/SettingsIcon.svelte';
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import ToolSignIns from './settings/ToolSignIns.svelte';
-  import McpSettings from './settings/McpSettings.svelte';
   import { mcp } from './settings/mcp.svelte';
   import { settingsNav } from './settingsNav.svelte';
   import ExtensionsView from './views/ExtensionsView.svelte';
   import { sessions } from './sessions.svelte';
-  import WebSearchSettings from './settings/WebSearchSettings.svelte';
-  import WebhooksSettings from './settings/WebhooksSettings.svelte';
-  import DiscordSettings from './settings/DiscordSettings.svelte';
 
   let {
     onclose,
     showHeader = false,
   }: { onclose: () => void; showHeader?: boolean } = $props();
+  let auth = $state.raw<Auth | null>(null);
+  let available = $state.raw<Destination[]>([]);
+  // An inventory refresh can remove a service while its form is being edited.
+  let editingMcp = $state.raw<Destination>();
+  const contributed = $derived(
+    editingMcp && mcp.formDirty && !available.some((p) => p.id === 'mcp')
+      ? [...available, editingMcp]
+      : available,
+  );
+  let inventoryReady = $state(false);
+  let inventoryError = $state('');
+  let read: AbortController | undefined;
+  async function refreshPanes() {
+    read?.abort();
+    const request = new AbortController();
+    read = request;
+    try {
+      const [inventory, settings, accountResult] = await Promise.all([
+        listGlobalExtensions(request.signal),
+        readSettingsGroup<DeclaredSettings>(
+          'extension_settings',
+          request.signal,
+        ),
+        readAuth(request.signal).then(
+          (value) => ({ value, error: '' }),
+          (error) => ({ value: null, error: String(error) }),
+        ),
+      ]);
+      if (!request.signal.aborted) {
+        editingMcp = contributed.find((p) => p.id === 'mcp');
+        if (accountResult.value) auth = accountResult.value;
+        available = settingsPanes(inventory, settings.value.sections, auth);
+        inventoryError = accountResult.error
+          ? 'Couldn’t refresh tool accounts.'
+          : '';
+      }
+    } catch (error) {
+      if (!request.signal.aborted)
+        inventoryError = 'Couldn’t load extensions. ' + String(error);
+    } finally {
+      if (!request.signal.aborted) inventoryReady = true;
+    }
+  }
+  onMount(() => {
+    void refreshPanes();
+    window.addEventListener('focus', refreshPanes);
+    return () => {
+      read?.abort();
+      window.removeEventListener('focus', refreshPanes);
+    };
+  });
+
   const groups = [
     {
       label: 'connections',
       scope: 'shared daemon',
       sections: [
-        { id: 'accounts', label: 'providers' },
-        { id: 'tool-sign-ins', label: 'tool sign-ins' },
-        { id: 'mcp', label: 'MCP servers' },
-        { id: 'discord', label: 'Discord' },
-        { id: 'webhooks', label: 'webhooks' },
+        {
+          id: 'accounts',
+          label: 'providers',
+          description: 'Subscriptions, API keys, and account rotation.',
+        },
       ],
     },
     {
       label: 'agent',
       scope: 'shared daemon',
       sections: [
-        { id: 'extensions', label: 'extensions' },
-        { id: 'configuration', label: 'extension settings' },
-        { id: 'web-search', label: 'web search' },
+        { id: 'extension-directory', label: 'extensions', description: '' },
       ],
     },
     {
       label: 'preferences',
       scope: 'this browser',
       sections: [
-        { id: 'appearance', label: 'appearance' },
-        { id: 'layout', label: 'layout' },
-        { id: 'notifications', label: 'notifications' },
+        {
+          id: 'appearance',
+          label: 'appearance',
+          description: 'Choose the theme, colours, and type for this browser.',
+        },
+        {
+          id: 'layout',
+          label: 'layout',
+          description:
+            'Choose how sessions and the canvas are arranged in this browser.',
+        },
+        {
+          id: 'notifications',
+          label: 'notifications',
+          description: 'Control desktop alerts for sessions and agent mail.',
+        },
       ],
     },
-  ] as const;
-  type Section = (typeof groups)[number]['sections'][number]['id'];
-  let selected = $state<Section>('accounts');
-  let visited = $state<Section[]>(['accounts']);
+  ];
+  const extensionTools = [
+    { id: 'extensions', label: 'manage extensions', description: '' },
+    { id: 'configuration', label: 'all settings', description: '' },
+  ];
+  let query = $state('');
+  const matches = $derived(
+    contributed.filter((pane) =>
+      (pane.label + ' ' + pane.owner)
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    ),
+  );
+  let selected = $state('accounts');
+  let visited = $state<string[]>(['accounts']);
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
   let extensionsSaving = $state(false);
@@ -62,13 +143,31 @@
   let configurationDirty = $state(false);
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
-  const group = $derived(
-    groups.find((g) => g.sections.some((s) => s.id === selected))!,
+  const extension = $derived(contributed.find((pane) => pane.id === selected));
+  const navId = $derived(
+    extension || extensionTools.some((p) => p.id === selected)
+      ? 'extension-directory'
+      : selected,
   );
-  const current = $derived(group.sections.find((s) => s.id === selected)!);
+  const group = $derived(
+    groups.find((g) => g.sections.some((s) => s.id === navId)) ?? groups[0],
+  );
+  const current = $derived(
+    extension ??
+      extensionTools.find((p) => p.id === selected) ??
+      group.sections.find((s) => s.id === selected) ??
+      group.sections[0],
+  );
+  const paneFor = (owner: string) =>
+    contributed.find((pane) => pane.owner === owner);
   const dirty = $derived(configurationDirty);
 
-  function choose(id: Section) {
+  function configureExtension(owner: string) {
+    const pane = paneFor(owner);
+    return pane ? () => choose(pane.id) : undefined;
+  }
+
+  function choose(id: string) {
     selected = id;
     if (!visited.includes(id)) visited = [...visited, id];
     confirming = false;
@@ -79,10 +178,19 @@
   $effect(() => {
     if (settingsNav.request) {
       const id = settingsNav.request;
-      if (groups.some((g) => g.sections.some((s) => s.id === id)))
-        choose(id as Section);
+      const target = [
+        ...groups.flatMap((g) => g.sections),
+        ...extensionTools,
+        ...contributed,
+      ].find((s) => s.id === id);
+      if (!target && !inventoryReady) return;
+      choose(target?.id ?? 'extension-directory');
       settingsNav.request = null;
     }
+  });
+
+  $effect(() => {
+    if (current.id !== selected) choose('extension-directory');
   });
 
   export function canClose(): boolean {
@@ -145,20 +253,14 @@
     <nav class="nowheel holds-wheel" aria-label="Settings sections">
       {#each groups as group (group.label)}
         <div class="nav-group" role="group" aria-label={group.label}>
-          <p class="nav-label">{group.label}</p>
           {#each group.sections as section (section.id)}
             <button
-              aria-current={selected === section.id ? 'page' : undefined}
+              aria-current={navId === section.id ? 'page' : undefined}
               onclick={() => choose(section.id)}
             >
+              <SettingsIcon name={section.id} />
               {section.label}
-              {#if section.id === 'mcp' && mcp.attention.length}<span
-                  class="count"
-                  aria-hidden="true">{mcp.attention.length}</span
-                ><span class="visually-hidden"
-                  >, {mcp.attention.length} need sign-in</span
-                >{/if}
-              {#if section.id === 'configuration' && configurationDirty}<span
+              {#if section.id === 'extension-directory' && configurationDirty}<span
                   class="draft"
                   aria-label="unsaved changes">●</span
                 >{/if}
@@ -169,18 +271,16 @@
       <select
         class="section-picker"
         aria-label="settings section"
-        value={selected}
-        onchange={(event) => choose(event.currentTarget.value as Section)}
+        value={navId}
+        onchange={(event) => choose(event.currentTarget.value)}
       >
         {#each groups as group (group.label)}
           <optgroup label={group.label}>
             {#each group.sections as section (section.id)}
               <option value={section.id}
-                >{section.label}{section.id === 'configuration' &&
+                >{section.label}{section.id === 'extension-directory' &&
                 configurationDirty
                   ? ' · unsaved changes'
-                  : ''}{section.id === 'mcp' && mcp.attention.length
-                  ? ' · ' + mcp.attention.length + ' need sign-in'
                   : ''}</option
               >
             {/each}
@@ -193,10 +293,19 @@
       class:fill={selected === 'extensions'}
       bind:this={content}
     >
-      <div class="section-heading">
-        <span class="scope">{group.scope}</span>
-        <h2>{current.label}</h2>
-      </div>
+      {#if navId === 'extension-directory' && selected !== navId}
+        <button class="back" onclick={() => choose('extension-directory')}
+          >‹ extensions</button
+        >
+      {/if}
+      <SettingsHeading
+        title={current.label}
+        scope={selected === 'appearance' ? 'browser + daemon' : group.scope}
+        description={extension ? undefined : current.description}
+      />
+      {#if inventoryError}<p role="status">
+          {inventoryError} <button onclick={refreshPanes}>retry</button>
+        </p>{/if}
       {#if confirming}
         <div class="confirmation" role="alert" bind:this={confirmation}>
           <strong>leave unsaved changes behind?</strong>
@@ -215,6 +324,34 @@
       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
         <BrowserSettings section={selected} />
       {/if}
+      {#if selected === 'extension-directory'}
+        <div class="directory">
+          {#if contributed.length}
+            <input
+              type="search"
+              aria-label="find an extension"
+              placeholder="find an extension"
+              bind:value={query}
+            />
+          {/if}
+          <div class="directory-tools">
+            {#each extensionTools as action (action.id)}
+              <button onclick={() => choose(action.id)}>{action.label}</button>
+            {/each}
+          </div>
+          <div class="destinations">
+            {#each matches as pane (pane.id)}
+              <button onclick={() => choose(pane.id)}>
+                {pane.label}
+              </button>
+            {:else}
+              {#if query}<p>
+                  No matching extensions.
+                </p>{:else if !inventoryReady}<p>Loading…</p>{/if}
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if visited.includes('extensions')}
         <section
           class="fill"
@@ -224,6 +361,8 @@
           <ExtensionsView
             sessionId={pickedSession}
             onbusy={(value) => (extensionsSaving = value)}
+            ondefaults={refreshPanes}
+            configure={configureExtension}
             below={sessionPicker}
           />
         </section>
@@ -233,50 +372,32 @@
           <AccountsSettings active={selected === 'accounts'} />
         </section>
       {/if}
-      {#if visited.includes('tool-sign-ins')}
+      {#each contributed as pane (pane.id)}
+        {#if visited.includes(pane.id)}
+          <section hidden={selected !== pane.id} aria-label={pane.label}>
+            {#if pane.hasAccount && pane.owner && auth}
+              <ToolSignIns owner={pane.owner} {auth} onrefresh={refreshPanes} />
+            {/if}
+            {#if pane.screen}<pane.screen
+                active={selected === pane.id}
+                onopen={choose}
+              />{/if}
+          </section>
+        {/if}
+      {/each}
+      {#if visited.includes('configuration') || visited.some( (id) => id.startsWith('fields/') )}
         <section
-          hidden={selected !== 'tool-sign-ins'}
-          aria-label="tool sign-ins"
-        >
-          <ToolSignIns active={selected === 'tool-sign-ins'} />
-        </section>
-      {/if}
-      {#if visited.includes('web-search')}
-        <section
-          hidden={selected !== 'web-search'}
-          aria-label="Web search providers"
-        >
-          <WebSearchSettings
-            active={selected === 'web-search'}
-            onopen={choose}
-          />
-        </section>
-      {/if}
-      {#if visited.includes('configuration')}
-        <section
-          hidden={selected !== 'configuration'}
-          aria-label="Daemon extension config"
+          hidden={selected !== 'configuration' &&
+            !selected.startsWith('fields/')}
+          aria-label="Extension settings"
         >
           <ConfigurationSettings
-            scrollRoot={content}
+            owner={selected.startsWith('fields/')
+              ? extension?.owner
+              : undefined}
             ondirty={(value) => (configurationDirty = value)}
             onbusy={(value) => (configurationSaving = value)}
           />
-        </section>
-      {/if}
-      {#if visited.includes('webhooks')}
-        <section hidden={selected !== 'webhooks'} aria-label="Webhooks">
-          <WebhooksSettings active={selected === 'webhooks'} onopen={choose} />
-        </section>
-      {/if}
-      {#if visited.includes('discord')}
-        <section hidden={selected !== 'discord'} aria-label="Discord bots">
-          <DiscordSettings active={selected === 'discord'} onopen={choose} />
-        </section>
-      {/if}
-      {#if visited.includes('mcp')}
-        <section hidden={selected !== 'mcp'} aria-label="MCP servers">
-          <McpSettings active={selected === 'mcp'} onopen={choose} />
         </section>
       {/if}
     </div>
@@ -293,7 +414,7 @@
   }
   .page {
     display: grid;
-    grid-template: minmax(0, 1fr) / 180px minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) / 200px minmax(0, 1fr);
     height: 100%;
   }
   .page.with-header {
@@ -357,16 +478,56 @@
   nav {
     display: flex;
     flex-direction: column;
-    padding: 18px 14px;
+    padding: 22px 10px;
     gap: 18px;
     background: var(--rail);
     overflow-y: auto;
   }
-  .nav-label {
-    margin: 0 12px 4px;
+  .back {
+    padding: 0;
+    margin-bottom: 10px;
     color: var(--muted);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    letter-spacing: 0.04em;
+    background: transparent;
+  }
+  .back:hover {
+    color: var(--text);
+  }
+  .directory {
+    display: grid;
+    gap: 12px;
+  }
+  .directory input {
+    padding: 7px 10px;
+    min-width: 0;
+    font: inherit;
+    color: inherit;
+    border-radius: 6px;
+    border: 1px solid var(--selected);
+    background: var(--field);
+  }
+  .destinations button {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    align-items: center;
+    padding: 9px 4px;
+    border-bottom: 1px solid var(--selected);
+    background: none;
+    text-align: left;
+  }
+  .destinations button:hover,
+  .directory-tools button:hover {
+    color: var(--accent);
+  }
+  .directory-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+  }
+  .directory-tools button {
+    background: none;
+    padding: 5px 0;
+    color: var(--muted);
   }
   .section-picker {
     display: none;
@@ -376,7 +537,7 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 7px 12px;
+    padding: 8px 10px;
     text-align: left;
     border-radius: 8px;
     background: transparent;
@@ -394,24 +555,6 @@
     color: var(--accent);
     font-size: var(--type-2xs);
   }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .count {
-    margin-left: auto;
-    min-width: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: var(--danger);
-    color: var(--surface);
-    font-size: calc(var(--type-xs) * var(--ui-scale));
-    text-align: center;
-  }
   /* Sections' sticky footers (Save/Revert) span this padding, so they read it. */
   .content {
     --content-pad-x: 40px;
@@ -428,11 +571,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    padding-top: 22px;
     padding-bottom: 0;
-  }
-  .content.fill .section-heading {
-    margin-bottom: 4px;
   }
   /* The list pads itself by 18px; pull it out so its rows line up with the heading. */
   section.fill:not([hidden]) {
@@ -460,23 +599,6 @@
   .session-pick select:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-  .scope {
-    display: inline-block;
-    padding: 4px 7px;
-    border-radius: 5px;
-    background: var(--field);
-    color: var(--muted);
-    font-size: calc(var(--type-2xs) * var(--ui-scale));
-  }
-  h2 {
-    margin: 14px 0 6px;
-    font-size: calc(var(--type-3xl) * var(--ui-scale));
-    font-weight: var(--weight-strong);
-    letter-spacing: -0.035em;
-  }
-  .section-heading {
-    margin-bottom: 26px;
   }
 
   .confirmation {
@@ -540,9 +662,6 @@
       --content-pad-x: 22px;
       --content-pad-bottom: max(32px, env(safe-area-inset-bottom));
       padding-top: 24px;
-    }
-    h2 {
-      font-size: calc(var(--type-3xl) * var(--ui-scale));
     }
   }
 </style>

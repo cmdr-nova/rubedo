@@ -23,11 +23,12 @@ self-hosted server to use it in place of the default hosted endpoint.
 }
 ```
 
-Open **settings** on the web or `/settings` in the terminal. Under
-**connections**, choose **tool sign-ins**, then **Honcho**. You can also store a
-bearer key under `honcho.apiKey` in `creds.json` by hand. Sign-in uses Honcho's
-device grant: the client shows a code, you confirm it in your browser, and the
-daemon saves its own grant as a Honcho account. The
+Open **settings** on the web or `/settings` in the terminal. Choose
+**extensions**, then **Honcho**. Use **sign in** beside **account** on the web,
+or open the **account** row in the terminal. You can also store a bearer key
+under `honcho.apiKey` in `creds.json` by hand. Sign-in uses Honcho's device
+grant: the client shows a code, you confirm it in your browser, and the daemon
+saves its own grant as a Honcho account. The
 [sign-in module](../extensions/honcho/src/albedo_ext_honcho/sign_in.gleam)
 declares that sign-in. A saved `honcho` section is still read when no account is
 signed in. The

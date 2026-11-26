@@ -114,7 +114,7 @@ fn load_config() -> Result(Config, String) {
 fn window() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "contextWindowTokens",
-    "Context window",
+    "context window",
     "Tokens the fold may never reach, when the session sets no window of its own. Unset uses the model catalog's window; without one, only foldTokens applies.",
     1,
     100_000_000,
@@ -124,7 +124,7 @@ fn window() -> settings.Setting(Option(Int)) {
 fn fold() -> settings.Setting(Int) {
   settings.whole(
     "foldTokens",
-    "Fold at",
+    "fold at",
     "Fold older history into memories when a request reaches this many tokens (or 85% of the window, if lower). Until then every request only appends to the last, so the provider's cache covers it.",
     400_000,
     10_000,
@@ -135,7 +135,7 @@ fn fold() -> settings.Setting(Int) {
 fn tail() -> settings.Setting(Int) {
   settings.whole(
     "tailTokens",
-    "Verbatim tail",
+    "verbatim tail",
     "Tokens of the newest history kept word for word after a fold: roughly how many recent hours the agent remembers exactly.",
     100_000,
     1000,
@@ -146,7 +146,7 @@ fn tail() -> settings.Setting(Int) {
 fn memories() -> settings.Setting(Int) {
   settings.whole(
     "memoryTokens",
-    "Memories",
+    "memories",
     "Tokens the agent's memories may take before the oldest are consolidated into one, in its own voice.",
     60_000,
     1000,
@@ -157,7 +157,7 @@ fn memories() -> settings.Setting(Int) {
 fn chunk() -> settings.Setting(Int) {
   settings.whole(
     "chunkTokens",
-    "Memory size",
+    "memory size",
     "A new memory forms once this many tokens have happened since the last one. Must be below the verbatim tail, so memories exist before their rows fold.",
     25_000,
     1000,
@@ -168,7 +168,7 @@ fn chunk() -> settings.Setting(Int) {
 fn reform_days() -> settings.Setting(Int) {
   settings.whole(
     "reformDays",
-    "Re-form days",
+    "re-form days",
     "A /compact re-forms, in the agent's own voice, the spec summaries a coding-lcm session wrote in its last this many days, and any that came back broken.",
     3,
     0,
@@ -179,7 +179,7 @@ fn reform_days() -> settings.Setting(Int) {
 fn config_section() -> settings.Section(Config) {
   settings.section(
     name,
-    "Persistent agent memory",
+    "persistent agent memory",
     settings.Context,
     [
       settings.field(window()),

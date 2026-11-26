@@ -14,26 +14,26 @@ pub fn section() -> settings.Section(Config) {
   let search =
     settings.optional_text(
       "searchModel",
-      "Web search model",
+      "web search model",
       "The model web_search asks through this provider. Unset picks one from the provider's model list.",
     )
   let endpoint =
     settings.text(
       "imageEndpoint",
-      "Image endpoint",
+      "image endpoint",
       "Codex Images service URL. Only the ChatGPT Codex service is supported.",
       "https://chatgpt.com/backend-api/codex",
     )
   let model =
     settings.text(
       "imageModel",
-      "Image model",
+      "image model",
       "The subscription-backed Images model.",
       "gpt-image-2",
     )
   settings.section(
     "codex",
-    "ChatGPT provider (Codex)",
+    "ChatGPT",
     settings.WebSearch,
     [settings.field(search), settings.field(endpoint), settings.field(model)],
     {

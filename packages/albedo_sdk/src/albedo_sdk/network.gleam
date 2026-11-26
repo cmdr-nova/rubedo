@@ -98,7 +98,7 @@ pub opaque type Network {
 fn proxies() -> settings.Setting(Dict(String, String)) {
   settings.map(
     "proxies",
-    "Proxies",
+    "proxies",
     "Named proxies: socks5h://host:port (the proxy resolves names), socks5://host:port or http://host:port.",
   )
 }
@@ -106,7 +106,7 @@ fn proxies() -> settings.Setting(Dict(String, String)) {
 fn services() -> settings.Setting(Dict(String, String)) {
   settings.choices(
     "services",
-    "Services",
+    "services",
     "The route each service takes.",
     fn() {
       [
@@ -122,7 +122,7 @@ fn services() -> settings.Setting(Dict(String, String)) {
 fn profiles() -> settings.Setting(Dict(String, String)) {
   settings.choices(
     "profiles",
-    "Profiles",
+    "profiles",
     "The route each provider profile's model requests take.",
     fn() {
       profiles.providers(settings.home())
@@ -138,7 +138,7 @@ fn profiles() -> settings.Setting(Dict(String, String)) {
 pub fn section() -> settings.Section(Network) {
   settings.section(
     "network",
-    "Outbound network",
+    "outbound network",
     settings.Tools,
     [
       settings.field(proxies()),

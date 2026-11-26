@@ -62,6 +62,7 @@ type removal struct {
 
 type LoginModel struct {
 	destination     settingsDestination
+	toolOwner       string
 	termsLogin      daemon.SignIn
 	readCtx         context.Context
 	cancelReads     context.CancelFunc
@@ -290,10 +291,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 				return m, m.endInline()
 			}
 			if login, ok := m.signInFor(m.Provider); (ok && login.Kind == "service") || (len(msg.Accounts) > 0 && msg.Accounts[0].Kind == "service") {
-				label := m.Provider
-				if ok && login.Label != "" {
-					label = login.Label
-				}
+				label := providerName(m.Provider, login.Label)
 				m.Status = fmt.Sprintf("Signed in to %s!", label)
 				m.Error = ""
 				return m, m.backToChoose()

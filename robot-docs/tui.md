@@ -89,12 +89,16 @@ resolution contract.
 
 Choose **settings** in the session picker or open `/settings` in chat to browse
 **connections**, **agent**, and **preferences**. Type to filter the
-destinations. Tool service names also match **tool sign-ins**, so searching for
-**Honcho** leads to its account screen. Enter opens the selected destination.
-Escape returns to the same place in the index.
+destinations. Searching for **Honcho** opens its settings, where **account**
+leads to the Honcho sign-in. Enter opens the selected destination. Escape
+returns to the same place in the index.
 [`settings_index.go`](../cli/internal/tui/settings_index.go) routes each choice
-to the screen that owns it. Session-specific choices appear when a session is
-open. Use the shared
+to the screen that owns it. The index matches enabled owners in the global
+inventory to their [declared settings](extensions.md#settings-panes). Declared
+field panes also work from the session picker. Open **extensions** to choose
+one, or type its name directly in the settings index. Inside **extensions**,
+**all settings** searches every declared field. Session-specific choices appear
+when a session is open. Use the shared
 [client conventions](contributing.md#preserve-client-conventions) when naming a
 destination.
 

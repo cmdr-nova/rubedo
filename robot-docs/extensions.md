@@ -84,6 +84,18 @@ lists the daemon's own sections before each extension's
 resources. See [persisted settings](settings.md) for conditional updates and
 recovery, and [plugins](plugins.md) for contribution types.
 
+### Settings panes
+
+Extensions declare their settings through `SettingsPlugin`. A declaration's
+section name is its owner's extension ID. The web and terminal clients match
+[declared settings](settings.md) to the enabled extensions in the global
+inventory. A section with editable fields gets a destination and a form in both
+clients. The clients match service providers and saved accounts from `/auth` by
+provider ID and include the account controls in the same pane. A service with
+only account controls gets its own entry. The clients choose placement and
+controls. An extension author adds no client code or UI metadata. See
+[web settings](web.md#settings) and [the terminal client](tui.md).
+
 ## SDK imports and native bindings
 
 An extension belongs to the module path `albedo_ext_<dir>/` and its top module,

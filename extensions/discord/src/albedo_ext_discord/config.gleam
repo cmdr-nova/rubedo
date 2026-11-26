@@ -8,7 +8,7 @@ const default_debounce = 1500
 fn debounce() -> settings.Setting(Int) {
   settings.whole(
     "debounceMs",
-    "Message debounce (ms)",
+    "message debounce (ms)",
     "Wait for follow-up messages before starting a turn. Set to 0 to skip debounce and typing holds.",
     default_debounce,
     0,

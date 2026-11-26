@@ -1,0 +1,109 @@
+import type { Component } from 'svelte';
+import { providerLabel } from './providers';
+import type { Auth, GlobalExtension, DeclaredSettingsSection } from '../api';
+import Discord from './DiscordSettings.svelte';
+import Mcp from './McpSettings.svelte';
+import Search from './WebSearchSettings.svelte';
+import Webhooks from './WebhooksSettings.svelte';
+
+export interface Destination {
+  id: string;
+  label: string;
+  description: string;
+  owner?: string;
+  hasAccount?: boolean;
+  screen?: Component<{ active: boolean; onopen: (id: string) => void }>;
+}
+
+// Rich screens implement interactions specific to a service. Declared fields
+// use the shared editor and need no entry here.
+const services = new Map<
+  string,
+  {
+    label: string;
+    description: string;
+    screen: NonNullable<Destination['screen']>;
+  }
+>([
+  [
+    'discord',
+    {
+      label: 'Discord',
+      description: 'Connect Discord channels and direct messages to a session.',
+      screen: Discord,
+    },
+  ],
+  [
+    'mcp',
+    {
+      label: 'MCP servers',
+      description: 'Reload a session after changing its MCP servers.',
+      screen: Mcp,
+    },
+  ],
+  [
+    'webhooks',
+    {
+      label: 'webhooks',
+      description: 'Wake a session when a service sends a signed event.',
+      screen: Webhooks,
+    },
+  ],
+  [
+    'web-search',
+    {
+      label: 'web search',
+      description: 'Providers are tried in order until one returns results.',
+      screen: Search,
+    },
+  ],
+]);
+
+export function settingsPanes(
+  inventory: GlobalExtension[],
+  sections: DeclaredSettingsSection[],
+  auth: Auth | null,
+): Destination[] {
+  const byOwner = new Map(sections.map((section) => [section.name, section]));
+  const panes: Destination[] = [];
+  for (const owner of inventory) {
+    if (!owner.enabled || owner.quarantined) continue;
+    const service = services.get(owner.id);
+    if (service) {
+      panes.push({ ...service, id: owner.id, owner: owner.id });
+    } else {
+      const section = byOwner.get(owner.id);
+      if (section?.fields.length)
+        panes.push({
+          id: 'fields/' + owner.id,
+          owner: owner.id,
+          label: section.label,
+          description: section.description,
+        });
+    }
+  }
+  const owners = new Set([
+    ...(auth?.providers ?? [])
+      .filter((p) => p.kind === 'service')
+      .map((p) => p.id),
+    ...(auth?.accounts ?? [])
+      .filter((a) => a.kind === 'service')
+      .map((a) => a.provider),
+  ]);
+  for (const owner of owners) {
+    const existing = panes.find((p) => p.owner === owner);
+    if (existing) existing.hasAccount = true;
+    else
+      panes.push({
+        id: 'account/' + owner,
+        owner,
+        label: providerLabel(
+          owner,
+          auth?.providers.find((p) => p.id === owner)?.label,
+        ),
+        description: '',
+        hasAccount: true,
+      });
+  }
+  return panes.sort((a, b) => a.label.localeCompare(b.label));
+}

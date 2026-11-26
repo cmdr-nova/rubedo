@@ -449,6 +449,10 @@ extension.SettingsPlugin(settings.declaration(configuration()))
 use prefix <- result.try(settings.load_section(configuration()))
 ```
 
+The web and terminal clients use the declared label, descriptions, types and
+bounds to build a [settings pane](../robot-docs/extensions.md#settings-panes)
+when this extension is enabled.
+
 `settings.load_section` validates the saved section and answers the default when
 the section or key is missing. Invalid saved settings answer an error instead of
 being replaced. Load settings in callbacks, not in the constructor, so a sealed

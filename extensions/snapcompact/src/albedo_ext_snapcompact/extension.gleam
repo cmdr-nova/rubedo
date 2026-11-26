@@ -241,7 +241,7 @@ type FrameRow =
 fn window() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "contextWindowTokens",
-    "Context window",
+    "context window",
     "Tokens compaction measures against when the session sets no window of its own. Unset uses the model catalog's window.",
     1,
     100_000_000,
@@ -251,7 +251,7 @@ fn window() -> settings.Setting(Option(Int)) {
 fn trigger() -> settings.Setting(Int) {
   settings.whole(
     "triggerPercent",
-    "Trigger",
+    "trigger",
     "Compact when a request reaches this percent of the window.",
     default_trigger_percent,
     1,
@@ -262,7 +262,7 @@ fn trigger() -> settings.Setting(Int) {
 fn tail() -> settings.Setting(Int) {
   settings.whole(
     "tailPercent",
-    "Verbatim tail",
+    "verbatim tail",
     "Percent of the window kept word for word after a compaction. Must be below the trigger.",
     default_tail_percent,
     1,
@@ -273,7 +273,7 @@ fn tail() -> settings.Setting(Int) {
 fn archive() -> settings.Setting(Int) {
   settings.whole(
     "archivePercent",
-    "Archive",
+    "archive",
     "Percent of the window the frame archive may take, at the estimated cost of a full frame.",
     default_archive_percent,
     1,
@@ -284,7 +284,7 @@ fn archive() -> settings.Setting(Int) {
 fn frame_limit() -> settings.Setting(Option(Int)) {
   settings.optional_whole(
     "maxFrames",
-    "Frames",
+    "frames",
     "Frames the archive keeps at most. Unset keeps up to "
       <> int.to_string(max_frames)
       <> ".",
@@ -296,7 +296,7 @@ fn frame_limit() -> settings.Setting(Option(Int)) {
 fn config_section() -> settings.Section(Config) {
   settings.section(
     "snapcompact",
-    "Image snapshot compaction",
+    "image snapshot compaction",
     settings.Context,
     [
       settings.field(window()),

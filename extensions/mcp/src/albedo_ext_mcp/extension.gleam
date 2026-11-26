@@ -72,7 +72,7 @@ type Definition {
 fn retry() -> settings.Setting(Int) {
   settings.whole(
     "retryMs",
-    "Retry",
+    "retry",
     "Milliseconds after a session prepares before it first probes a server that was down; later probes double, up to twenty times this. Sessions prepared after a change use it.",
     30_000,
     1,

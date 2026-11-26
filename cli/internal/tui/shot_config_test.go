@@ -21,44 +21,44 @@ import (
 var gallerySections = []daemon.ExtensionSettingsSection{
 	{
 		Name:        "rolling",
-		Label:       "Rolling summary compaction",
+		Label:       "rolling summary compaction",
 		Category:    daemon.SettingContext,
 		Description: "Incremental summary, recent-user recap, and verbatim conversation tail",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "contextWindowTokens", Label: "Context window", Description: "Tokens this strategy compacts against; unset follows the model's own window.", Kind: daemon.SettingInteger, Minimum: new(int64(1)), Maximum: new(int64(10_000_000))},
-			{Key: "triggerPercent", Label: "Trigger", Description: "Percent of the context window at which a compaction runs.", Kind: daemon.SettingInteger, Minimum: new(int64(1)), Maximum: new(int64(99)), Default: daemon.SettingValue{Number: new(int64(80))}, Saved: daemon.SettingValue{Number: new(int64(70))}},
+			{Key: "contextWindowTokens", Label: "context window", Description: "Tokens this strategy compacts against; unset follows the model's own window.", Kind: daemon.SettingInteger, Minimum: new(int64(1)), Maximum: new(int64(10_000_000))},
+			{Key: "triggerPercent", Label: "trigger", Description: "Percent of the context window at which a compaction runs.", Kind: daemon.SettingInteger, Minimum: new(int64(1)), Maximum: new(int64(99)), Default: daemon.SettingValue{Number: new(int64(80))}, Saved: daemon.SettingValue{Number: new(int64(70))}},
 			{Key: "tailPercent", Label: "Tail", Description: "Percent of the window kept verbatim as the newest tail.", Kind: daemon.SettingInteger, Minimum: new(int64(0)), Maximum: new(int64(99)), Default: daemon.SettingValue{Number: new(int64(25))}},
 		},
 	},
 	{
 		Name:        "exa",
-		Label:       "Exa web search",
+		Label:       "Exa",
 		Category:    daemon.SettingWebSearch,
 		Description: "Search and page fetching through exa",
 		Problem:     "exa triggerPercent must be a whole number from 1 to 99",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "endpoint", Label: "Endpoint", Description: "Base URL of the exa API.", Kind: daemon.SettingText, Default: daemon.SettingValue{Text: new("https://api.exa.ai")}},
+			{Key: "endpoint", Label: "endpoint", Description: "Base URL of the exa API.", Kind: daemon.SettingText, Default: daemon.SettingValue{Text: new("https://api.exa.ai")}},
 		},
 	},
 	{
 		Name:        "subagents",
-		Label:       "Subagents",
+		Label:       "subagents",
 		Category:    daemon.SettingAgents,
 		Description: "How many agents a session may keep open, and how deep they may nest.",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "maxOpenChildren", Label: "Open children", Description: "Children one session may have open at once; closing one frees its place. -1 takes the cap away.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(12))}, Saved: daemon.SettingValue{Number: new(int64(daemon.SettingNoLimit))}},
-			{Key: "maxDepth", Label: "Nesting depth", Description: "Generations of agents below a root session; its children are depth 1.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(3))}},
+			{Key: "maxOpenChildren", Label: "open children", Description: "Children one session may have open at once; closing one frees its place. -1 takes the cap away.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(12))}, Saved: daemon.SettingValue{Number: new(int64(daemon.SettingNoLimit))}},
+			{Key: "maxDepth", Label: "nesting depth", Description: "Generations of agents below a root session; its children are depth 1.", Kind: daemon.SettingLimit, Minimum: new(int64(1)), Maximum: new(int64(1000)), Default: daemon.SettingValue{Number: new(int64(3))}},
 		},
 	},
 	{
 		Name:        "network",
-		Label:       "Outbound network",
+		Label:       "outbound network",
 		Category:    daemon.SettingTools,
 		Description: "Where each service connects: directly, or through a proxy.",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "proxies", Label: "Proxies", Description: "Named proxies: socks5h://host:port, socks5://host:port or http://host:port.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"trimounts": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
-			{Key: "services", Label: "Services", Description: "The route each service takes.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: serviceRows("discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen", "perplexity", "vertex"), Saved: daemon.SettingValue{Map: map[string]string{"discord": "trimounts", "codex": "direct"}}},
-			{Key: "profiles", Label: "Profiles", Description: "The route each provider profile's model requests take.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: []protocol.DeclaredSettingRow{{Name: "claude-work", Unset: "claude"}, {Name: "codex", Unset: "codex"}}, Saved: daemon.SettingValue{Map: map[string]string{"old-work": "lab"}}},
+			{Key: "proxies", Label: "proxies", Description: "Named proxies: socks5h://host:port, socks5://host:port or http://host:port.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"trimounts": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
+			{Key: "services", Label: "services", Description: "The route each service takes.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: serviceRows("discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen", "perplexity", "vertex"), Saved: daemon.SettingValue{Map: map[string]string{"discord": "trimounts", "codex": "direct"}}},
+			{Key: "profiles", Label: "profiles", Description: "The route each provider profile's model requests take.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: []protocol.DeclaredSettingRow{{Name: "claude-work", Unset: "claude"}, {Name: "codex", Unset: "codex"}}, Saved: daemon.SettingValue{Map: map[string]string{"old-work": "lab"}}},
 		},
 	},
 }
@@ -94,7 +94,7 @@ func init() {
 		tuishots.State{Name: "section-without-fields", View: func(width, height int) string {
 			m := NewConfigPageModel(nil)
 			m.SetSize(width, height)
-			sections := slices.Concat(gallerySections, []daemon.ExtensionSettingsSection{{Name: "notes", Label: "Compaction notes", Category: daemon.SettingContext, Description: "Scratch notes the model keeps", Problem: "notes must be an object"}})
+			sections := slices.Concat(gallerySections, []daemon.ExtensionSettingsSection{{Name: "notes", Label: "compaction notes", Category: daemon.SettingContext, Description: "Scratch notes the model keeps", Problem: "notes must be an object"}})
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: sections, ETag: `"settings-a"`}})
 			return m.View()
 		}},

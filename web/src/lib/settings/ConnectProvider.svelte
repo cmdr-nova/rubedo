@@ -9,12 +9,7 @@
   import { ConnectFlow } from './connect.svelte';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
-  import {
-    connectOptions,
-    keyAccountExtensions,
-    providerLabel,
-    validName,
-  } from './providers';
+  import { connectOptions, keyAccountExtensions, validName } from './providers';
 
   // Connecting a provider: choose it, sign in or give a key, choose the
   // model new sessions start with. That makes an account (sign-ins and
@@ -166,14 +161,14 @@
         }}
       >
         {#if flow.option.endpoint !== undefined}<label
-            ><span>Endpoint</span><input
+            ><span>endpoint</span><input
               bind:value={flow.form.endpoint}
               spellcheck="false"
               required
             /></label
           >{/if}
         {#if !flow.option.protocol}<label
-            ><span>Protocol</span><select bind:value={flow.form.protocol}
+            ><span>protocol</span><select bind:value={flow.form.protocol}
               ><option value="chat_completions">Chat Completions</option><option
                 value="responses">Responses</option
               ></select
@@ -187,7 +182,7 @@
             /></label
           >
           <label
-            ><span>Location</span><input
+            ><span>location</span><input
               bind:value={flow.form.location}
               spellcheck="false"
               placeholder="e.g. us-central1"
@@ -233,11 +228,9 @@
     >
       <div class="row">
         <label class="grow"
-          ><span>Model new sessions start with</span>
+          ><span>model new sessions start with</span>
           {#if flow.list === undefined}<select disabled
-              ><option
-                >Loading {providerLabel(flow.option.extension)}'s models…</option
-              ></select
+              ><option>Loading {flow.option.label}'s models…</option></select
             >
           {:else if flow.list && flow.list.length}
             <select
@@ -254,7 +247,7 @@
             />{/if}
         </label>
         <label
-          ><span>Reasoning</span>
+          ><span>reasoning</span>
           <select
             value={flow.pick.effort || modelDefault || 'inherit'}
             onchange={(event) => {
@@ -275,7 +268,7 @@
       </div>
       <label
         ><span
-          >Name <em>(shown when a provider has more than one setup)</em></span
+          >name <em>(shown when a provider has more than one setup)</em></span
         ><input
           bind:value={flow.pick.name}
           maxlength="64"

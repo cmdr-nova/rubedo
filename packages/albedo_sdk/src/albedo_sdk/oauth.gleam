@@ -33,6 +33,7 @@ pub type Login {
   Login(
     /// The profile extension this sign-in serves, e.g. "codex".
     provider: String,
+    /// Display name of the service, such as "Mistral". Clients supply the sign-in action.
     label: String,
     detail: String,
     kind: LoginKind,
