@@ -1,6 +1,8 @@
 //// Daemon-owned poll loops. One linked worker per (session, server) shares a
 //// transport across its subscriptions and survives session/kernel idleness.
-//// The store's supervisor owner stops the manager before storage closes.
+//// The manager reads which pairs are due once a tick and wakes their workers;
+//// a worker with nothing due waits without reading storage. The store's
+//// supervisor owner stops the manager before storage closes.
 
 import albedo_clock
 import albedo_ext_mcp/client
@@ -27,17 +29,31 @@ const tick_ms = 1000
 
 const startup_timeout_ms = 5000
 
-const claim_timeout_ms = 5000
+/// How long a worker waits in the lease queue before leaving its poll due.
+const claim_timeout_ms = 60_000
 
-/// Most workers allowed to hold a network connection step at once.
+/// How long a worker with nothing due waits before it rereads its
+/// subscriptions, so one whose subscriptions are gone closes its connection.
+const idle_ms = 60_000
+
+/// How long the manager waits before asking a suspended session's standing
+/// again.
+const suspended_ms = 60_000
+
+/// How often every subscribed session's standing is asked, so an ended
+/// session's paused subscriptions, which are never due, are removed too.
+const sweep_ms = 600_000
+
+/// Most network steps allowed at once, across every worker.
 const max_network_leases = 8
 
-const configuration_changed =
-  "MCP server configuration changed; unsubscribe and subscribe again"
+/// The error a server answers when a request's mirrored headers no longer
+/// match its `inputSchema`.
+const header_mismatch = -32_020
 
 type Message {
   Tick
-  Claim(worker: Pid, reply: Subject(Bool))
+  Claim(worker: Pid, reply: Subject(Nil))
   Release(worker: Pid)
 }
 
@@ -45,10 +61,20 @@ pub type Host {
   Host(storage: storage.Storage, inbox: input.Inbox)
 }
 
+/// Whether a session's subscriptions are polled.
+pub type Standing {
+  /// The session selects MCP and can take input.
+  Polling
+  /// Not polled for now: MCP is disabled for it, or it is moving.
+  Suspended
+  /// Closed for good: its subscriptions are removed.
+  Ended
+}
+
 pub type Seams {
   Seams(
     config: fn(String) -> Result(events_config.Config, String),
-    allowed: fn(String) -> Bool,
+    standing: fn(String) -> Standing,
   )
 }
 
@@ -57,14 +83,36 @@ type State {
     host: Host,
     seams: Seams,
     self: Subject(Message),
-    workers: Dict(Pair, Pid),
+    workers: Dict(Pair, Worker),
+    /// Workers holding a network lease.
     busy: Set(Pid),
+    /// Workers waiting for a lease, oldest first.
+    waiting: List(#(Pid, Subject(Nil))),
+    /// Suspended sessions and the monotonic time their standing is next asked.
+    suspended: Dict(String, Int),
+    /// The monotonic time of the next sweep for ended sessions.
+    sweep_at: Int,
   )
 }
 
 /// A (session, server) pair; each has at most one worker.
 type Pair =
   #(String, String)
+
+type Worker {
+  Worker(pid: Pid, wake: Subject(Nil))
+}
+
+/// What a worker's loop keeps.
+type Context {
+  Context(
+    host: Host,
+    seams: Seams,
+    manager: Subject(Message),
+    pair: Pair,
+    wake: Subject(Nil),
+  )
+}
 
 /// A worker's persistent client with the descriptors it last listed.
 type Connected {
@@ -78,9 +126,9 @@ type Connected {
 
 pub fn start(
   host: Host,
-  allowed: fn(String) -> Bool,
+  standing: fn(String) -> Standing,
 ) -> Result(actor.Started(Nil), actor.StartError) {
-  start_with(host, Seams(events_config.read, allowed))
+  start_with(host, Seams(events_config.read, standing))
 }
 
 /// Replace settings/selection reads, not the poll or inbox, in in-process tests.
@@ -91,7 +139,16 @@ pub fn start_with(
   actor.new_with_initialiser(startup_timeout_ms, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(host, seams, self, dict.new(), set.new()))
+      actor.initialised(State(
+        host,
+        seams,
+        self,
+        dict.new(),
+        set.new(),
+        [],
+        dict.new(),
+        albedo_clock.monotonic_ms(),
+      ))
       |> actor.returning(Nil),
     )
   })
@@ -101,109 +158,182 @@ pub fn start_with(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Claim(worker, reply) -> {
-      let available =
-        set.contains(state.busy, worker)
-        || set.size(state.busy) < max_network_leases
-      process.send(reply, available)
-      actor.continue(case available {
-        True -> State(..state, busy: set.insert(state.busy, worker))
-        False -> state
-      })
-    }
+    Claim(worker, reply) ->
+      actor.continue(grant(
+        State(..state, waiting: list.append(state.waiting, [#(worker, reply)])),
+      ))
+    // A release also withdraws a claim the worker stopped waiting for.
     Release(worker) ->
-      actor.continue(State(..state, busy: set.delete(state.busy, worker)))
+      actor.continue(grant(
+        State(
+          ..state,
+          busy: set.delete(state.busy, worker),
+          waiting: list.filter(state.waiting, fn(entry) { entry.0 != worker }),
+        ),
+      ))
     Tick -> tick(state)
   }
 }
 
-fn tick(state: State) -> actor.Next(State, Message) {
-  let live = dict.filter(state.workers, fn(_, pid) { process.is_alive(pid) })
-  // A failed read retains the live workers; each rereads before it polls.
-  let pairs =
-    events_ledger.active_pairs(state.host.storage) |> result.unwrap([])
-  let workers =
-    list.fold(pairs, live, fn(workers, pair) {
-      case dict.has_key(workers, pair) {
-        True -> workers
-        False -> dict.insert(workers, pair, spawn_worker(state, pair))
+/// Hand free leases to the longest-waiting workers.
+fn grant(state: State) -> State {
+  case state.waiting, set.size(state.busy) < max_network_leases {
+    [#(worker, reply), ..rest], True ->
+      case process.is_alive(worker) {
+        True -> {
+          process.send(reply, Nil)
+          grant(
+            State(..state, busy: set.insert(state.busy, worker), waiting: rest),
+          )
+        }
+        False -> grant(State(..state, waiting: rest))
       }
-    })
+    _, _ -> state
+  }
+}
+
+fn tick(state: State) -> actor.Next(State, Message) {
+  let workers =
+    dict.filter(state.workers, fn(_, worker) { process.is_alive(worker.pid) })
+  let now = albedo_clock.monotonic_ms()
+  let suspended = dict.filter(state.suspended, fn(_, until) { until > now })
+  // A failed read retains the live workers; each rereads before it polls.
+  let due =
+    events_ledger.due_pairs(state.host.storage, albedo_clock.system_ms())
+    |> result.unwrap([])
+  let state =
+    list.fold(
+      due,
+      State(..state, workers: workers, suspended: suspended),
+      wake_pair,
+    )
+  let state = sweep(state, now)
   let _ = process.send_after(state.self, albedo_clock.delay_ms(tick_ms), Tick)
   let busy =
     state.busy |> set.to_list |> list.filter(process.is_alive) |> set.from_list
-  actor.continue(State(..state, workers: workers, busy: busy))
+  actor.continue(grant(State(..state, busy: busy)))
 }
 
-fn spawn_worker(state: State, pair: Pair) -> Pid {
-  let State(host:, seams:, self: manager, ..) = state
-  process.spawn(fn() {
-    let _ =
-      albedo_protect.attempt(fn() { loop(host, seams, manager, pair, None) })
-    Nil
-  })
-}
-
-/// Poll the pair's active subscriptions until none remain.
-fn loop(
-  host: Host,
-  seams: Seams,
-  manager: Subject(Message),
-  pair: Pair,
-  held: Option(Connected),
-) -> Nil {
-  let #(session, server) = pair
-  case events_ledger.polling(host.storage, session, server) {
-    Error(_) -> {
-      wait()
-      loop(host, seams, manager, pair, held)
-    }
-    Ok([]) -> close(held)
-    Ok(subscriptions) -> {
-      let next = case seams.allowed(session) {
-        False -> {
-          close(held)
-          None
+fn sweep(state: State, now: Int) -> State {
+  case now >= state.sweep_at {
+    False -> state
+    True -> {
+      let storage = state.host.storage
+      events_ledger.sessions(storage)
+      |> result.unwrap([])
+      |> list.each(fn(session) {
+        case state.seams.standing(session) {
+          Ended -> {
+            let _ = events_ledger.end_session(storage, session)
+            Nil
+          }
+          Polling | Suspended -> Nil
         }
-        True ->
-          with_lease(manager, held, fn() {
-            reconcile(host, seams, server, subscriptions, held)
-          })
-      }
-      wait()
-      loop(host, seams, manager, pair, next)
+      })
+      State(..state, sweep_at: now + albedo_clock.delay_ms(sweep_ms))
     }
   }
 }
 
-/// Run one network step while holding a manager lease, or keep `held` when no
-/// lease is granted.
-fn with_lease(
-  manager: Subject(Message),
-  held: Option(Connected),
-  run: fn() -> Option(Connected),
-) -> Option(Connected) {
+/// Wake the due pair's worker, or start one if its session is polled.
+fn wake_pair(state: State, pair: Pair) -> State {
+  let #(session, _) = pair
+  case dict.get(state.workers, pair), dict.has_key(state.suspended, session) {
+    Ok(worker), _ -> {
+      process.send(worker.wake, Nil)
+      state
+    }
+    Error(Nil), True -> state
+    Error(Nil), False ->
+      case state.seams.standing(session) {
+        Polling ->
+          case spawn_worker(state, pair) {
+            Ok(worker) ->
+              State(..state, workers: dict.insert(state.workers, pair, worker))
+            Error(Nil) -> state
+          }
+        Suspended ->
+          State(
+            ..state,
+            suspended: dict.insert(
+              state.suspended,
+              session,
+              albedo_clock.monotonic_ms() + albedo_clock.delay_ms(suspended_ms),
+            ),
+          )
+        Ended -> {
+          let _ = events_ledger.end_session(state.host.storage, session)
+          state
+        }
+      }
+  }
+}
+
+fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
+  let State(host:, seams:, self: manager, ..) = state
+  let started = process.new_subject()
+  let pid =
+    process.spawn(fn() {
+      let wake = process.new_subject()
+      process.send(started, wake)
+      let _ =
+        albedo_protect.attempt(fn() {
+          loop(Context(host, seams, manager, pair, wake), None)
+        })
+      Nil
+    })
+  process.receive(started, startup_timeout_ms)
+  |> result.map(Worker(pid, _))
+}
+
+/// Poll the pair's due subscriptions, then wait for the manager's next wake,
+/// until none remain or the session is no longer polled.
+fn loop(context: Context, held: Option(Connected)) -> Nil {
+  let #(session, server) = context.pair
+  case events_ledger.polling(context.host.storage, session, server) {
+    Error(_) -> rest(context, held)
+    Ok([]) -> close(held)
+    Ok(subscriptions) ->
+      case context.seams.standing(session) {
+        Polling -> rest(context, pass(context, subscriptions, held))
+        Suspended | Ended -> close(held)
+      }
+  }
+}
+
+fn rest(context: Context, held: Option(Connected)) -> Nil {
+  let _ = process.receive(context.wake, albedo_clock.delay_ms(idle_ms))
+  drain(context.wake)
+  loop(context, held)
+}
+
+/// Wakes that arrived during a pass ask for one more pass, not one each.
+fn drain(wake: Subject(Nil)) -> Nil {
+  case process.receive(wake, 0) {
+    Ok(Nil) -> drain(wake)
+    Error(Nil) -> Nil
+  }
+}
+
+/// Run one network step while holding a manager lease. Error when no lease
+/// came in time, so the step did not run.
+fn leased(manager: Subject(Message), run: fn() -> a) -> Result(a, Nil) {
   let worker = process.self()
   let claim = Claim(worker, _)
   case
     actor_call.try_call(manager, albedo_clock.delay_ms(claim_timeout_ms), claim)
   {
-    Ok(True) -> {
-      let next = run()
+    Ok(Nil) -> {
+      let value = run()
       process.send(manager, Release(worker))
-      next
+      Ok(value)
     }
-    _ -> {
+    Error(_) -> {
       // Claim and withdrawal share this sender's mailbox ordering.
       process.send(manager, Release(worker))
-      held
+      Error(Nil)
     }
   }
-}
-
-fn wait() -> Nil {
-  let _ = process.receive(process.new_subject(), albedo_clock.delay_ms(tick_ms))
-  Nil
 }
 
 fn close(held: Option(Connected)) -> Nil {
@@ -213,13 +343,12 @@ fn close(held: Option(Connected)) -> Nil {
   }
 }
 
-fn reconcile(
-  host: Host,
-  seams: Seams,
-  server: String,
+fn pass(
+  context: Context,
   subscriptions: List(events_ledger.Subscription),
   held: Option(Connected),
 ) -> Option(Connected) {
+  let #(_, server) = context.pair
   let due =
     list.filter(subscriptions, fn(sub) {
       sub.next_at <= albedo_clock.system_ms()
@@ -227,44 +356,62 @@ fn reconcile(
   case due {
     [] -> held
     _ ->
-      case seams.config(server) {
+      case context.seams.config(server) {
         Error(reason) -> {
-          fail(host, due, client.Lost(reason))
+          fail(context.host, due, client.Lost(reason))
           close(held)
           None
         }
-        Ok(config) -> poll_due(host, seams, server, config, due, held)
+        Ok(config) -> poll_due(context, config, due, held)
       }
   }
 }
 
 /// Poll the due subscriptions whose saved fingerprint still matches `config`.
 fn poll_due(
-  host: Host,
-  seams: Seams,
-  server: String,
+  context: Context,
   config: events_config.Config,
   due: List(events_ledger.Subscription),
   held: Option(Connected),
 ) -> Option(Connected) {
+  let #(_, server) = context.pair
   let #(matching, stale) =
     list.partition(due, fn(sub) { sub.fingerprint == config.fingerprint })
-  fail(host, stale, client.Invalid(configuration_changed))
+  fail(context.host, stale, client.Invalid(events_ledger.configuration_changed))
   case matching {
     [] -> held
     _ -> {
       let names = list.map(matching, fn(sub) { sub.name })
-      case connect(server, config, held, names) {
-        Error(failure) -> {
-          fail(host, matching, failure)
+      case
+        leased(context.manager, fn() { connect(server, config, held, names) })
+      {
+        Error(Nil) -> held
+        Ok(Error(failure)) -> {
+          fail(context.host, matching, failure)
           None
         }
-        Ok(connection) -> {
-          list.each(matching, fn(sub) { poll(host, seams, connection, sub) })
-          Some(connection)
-        }
+        Ok(Ok(connection)) -> poll_each(context, connection, matching)
       }
     }
+  }
+}
+
+/// Poll each subscription under its own lease, so a pair with many due
+/// subscriptions or a slow server takes turns with the other pairs. What a
+/// missing lease or a lost connection leaves unpolled stays due.
+fn poll_each(
+  context: Context,
+  connection: Connected,
+  subscriptions: List(events_ledger.Subscription),
+) -> Option(Connected) {
+  case subscriptions {
+    [] -> Some(connection)
+    [sub, ..later] ->
+      case leased(context.manager, fn() { poll(context, connection, sub) }) {
+        Error(Nil) -> Some(connection)
+        Ok(None) -> None
+        Ok(Some(connection)) -> poll_each(context, connection, later)
+      }
   }
 }
 
@@ -325,6 +472,7 @@ fn arm_changes(opened: endpoint.Endpoint, changed: Subject(Nil)) -> Nil {
   client.on_events_change(opened.client, fn() { process.send(changed, Nil) })
 }
 
+/// Lists the descriptors again. A failure closes the connection.
 fn refresh(connection: Connected) -> Result(Connected, client.Failure) {
   let opened = connection.endpoint
   arm_changes(opened, connection.changed)
@@ -337,73 +485,79 @@ fn refresh(connection: Connected) -> Result(Connected, client.Failure) {
   }
 }
 
+/// Poll one subscription and record the outcome. Returns the connection to
+/// keep using, or None when it had to be closed.
 fn poll(
-  host: Host,
-  seams: Seams,
+  context: Context,
   connection: Connected,
   sub: events_ledger.Subscription,
-) -> Nil {
-  let found =
-    list.find(connection.descriptors, fn(event) { event.name == sub.name })
-  case found, json_arguments(sub.arguments) {
-    Error(_), _ ->
-      fail(
-        host,
-        [sub],
-        client.Rejected(-32_023, "event type is no longer offered"),
-      )
-    Ok(_), Error(_) ->
-      fail(
-        host,
-        [sub],
-        client.Invalid("saved subscription arguments are invalid"),
-      )
-    Ok(descriptor), Ok(arguments) -> {
-      let polled =
-        events_wire.poll(
-          connection.endpoint.client,
-          descriptor,
-          arguments,
-          sub.cursor,
-          sub.max_age_ms,
-          connection.endpoint.call_timeout,
-        )
-      case polled {
-        Ok(batch) -> receive_batch(host, seams, sub, batch)
-        Error(failure) -> fail(host, [sub], failure)
+) -> Option(Connected) {
+  case request(connection, sub) {
+    // The server's mirrored headers changed: list again and ask once more.
+    Error(client.Rejected(code, _) as refused) if code == header_mismatch ->
+      case refresh(connection) {
+        Ok(fresh) -> {
+          settle(context, sub, request(fresh, sub))
+          Some(fresh)
+        }
+        Error(_) -> {
+          fail(context.host, [sub], refused)
+          None
+        }
       }
+    outcome -> {
+      settle(context, sub, outcome)
+      Some(connection)
     }
   }
 }
 
-/// Accept a polled batch only if the session still selects Events and the
-/// server configuration is the one the subscription was saved against.
-fn receive_batch(
-  host: Host,
-  seams: Seams,
+fn request(
+  connection: Connected,
   sub: events_ledger.Subscription,
-  batch: events_wire.Batch,
-) -> Nil {
-  case seams.allowed(sub.session) {
-    False -> Nil
-    True ->
-      case seams.config(sub.server) {
-        Ok(config) if config.fingerprint == sub.fingerprint ->
-          accept(host, sub, batch)
-        Ok(_) -> fail(host, [sub], client.Invalid(configuration_changed))
-        Error(reason) -> fail(host, [sub], client.Lost(reason))
-      }
-  }
+) -> Result(events_wire.Batch, client.Failure) {
+  use descriptor <- result.try(
+    list.find(connection.descriptors, fn(event) { event.name == sub.name })
+    |> result.replace_error(client.Rejected(
+      -32_023,
+      "event type is no longer offered",
+    )),
+  )
+  use arguments <- result.try(
+    json_arguments(sub.arguments)
+    |> result.replace_error(client.Invalid(
+      "saved subscription arguments are invalid",
+    )),
+  )
+  events_wire.poll(
+    connection.endpoint.client,
+    descriptor,
+    arguments,
+    sub.cursor,
+    sub.max_age_ms,
+    connection.endpoint.call_timeout,
+  )
 }
 
-fn accept(
-  host: Host,
+/// Accept a polled batch only if the session is still polled; the poll may
+/// have outlived a close or a disabled extension.
+fn settle(
+  context: Context,
   sub: events_ledger.Subscription,
-  batch: events_wire.Batch,
+  outcome: Result(events_wire.Batch, client.Failure),
 ) -> Nil {
-  case events_ledger.accept(host.storage, host.inbox, sub, batch) {
-    Ok(_) -> Nil
-    Error(reason) -> fail(host, [sub], client.Lost(reason))
+  let host = context.host
+  case outcome {
+    Error(failure) -> fail(host, [sub], failure)
+    Ok(batch) ->
+      case context.seams.standing(sub.session) {
+        Suspended | Ended -> Nil
+        Polling ->
+          case events_ledger.accept(host.storage, host.inbox, sub, batch) {
+            Ok(_) -> Nil
+            Error(reason) -> fail(host, [sub], client.Lost(reason))
+          }
+      }
   }
 }
 

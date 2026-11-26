@@ -87,6 +87,8 @@ EVENT_TYPES = [
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Several clients may connect at once; the default backlog of 5 refuses some.
+    request_queue_size = 64
 
     def __init__(
         self,
@@ -98,6 +100,7 @@ class Server(ThreadingHTTPServer):
         events=False,
         event_list_changed=True,
         events_page_size=1,
+        events_poll_delay=0.0,
     ):
         super().__init__(("127.0.0.1", 0), Handler)
         self.oauth = oauth
@@ -111,6 +114,8 @@ class Server(ThreadingHTTPServer):
         self.event_list_changed = event_list_changed
         self.event_types = [dict(event) for event in EVENT_TYPES]
         self.events_page_size = events_page_size
+        # Seconds every poll takes, for a test of polls that overlap.
+        self.events_poll_delay = events_poll_delay
         # Append-only occurrence history; a poll reads it from a cursor and
         # never removes from it. ``event_floor`` is where replay starts after
         # a gap: the lowest cursor position still served.
@@ -568,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
         server = self.mcp_server
         name = params.get("name")
         arguments = params.get("arguments") or {}
+        if server.events_poll_delay:
+            time.sleep(server.events_poll_delay)
         if name not in [event["name"] for event in server.event_types]:
             return self.json(
                 id, error={"code": -32023, "message": "no such event type"}
@@ -758,6 +765,7 @@ def serve(arguments):
     parser.add_argument("--events", action="store_true")
     parser.add_argument("--no-events-list-changed", action="store_true")
     parser.add_argument("--events-page-size", type=int, default=1)
+    parser.add_argument("--events-poll-delay", type=float, default=0.0)
     options = parser.parse_args(arguments)
     server = Server(
         modern=options.modern,
@@ -767,6 +775,7 @@ def serve(arguments):
         events=options.events,
         event_list_changed=not options.no_events_list_changed,
         events_page_size=options.events_page_size,
+        events_poll_delay=options.events_poll_delay,
     ).start()
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:

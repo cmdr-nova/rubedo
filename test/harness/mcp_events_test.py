@@ -10,8 +10,8 @@ the boot catalogue is minted. A stub host reaches all of it; the daemon's own
 validation of `max_age_ms`, the event contract, and the poll loops belong to
 the in-process conformance test
 (apps/albedo/test/albedo/composition/mcp_conformance_test.gleam) and the
-extension's own tests, such as the forthcoming
-extensions/mcp/test/albedo_ext_mcp/mcp_events_ledger_test.gleam.
+ledger's model tests
+(apps/albedo/test/albedo/composition/mcp_events_ledger_test.gleam).
 """
 
 import asyncio
@@ -144,19 +144,23 @@ class EventsTest(unittest.TestCase):
         run(self.events().subscribe("docs", "documents/changed", max_age_ms=10**12))
         self.assertEqual(self.stub.calls[1][1]["max_age_ms"], 10**12)
 
-    def test_unsubscribe_and_subscriptions_map_to_their_routes(self):
+    def test_unsubscribe_subscriptions_and_resume_map_to_their_routes(self):
         # The signature promises a bool, not whatever the host answered.
         self.stub.answers["mcp_events.unsubscribe"] = 1
         self.stub.answers["mcp_events.subscriptions"] = [SUBSCRIPTION]
+        self.stub.answers["mcp_events.resume"] = SUBSCRIPTION
         self.assertIs(run(self.events().unsubscribe("sub-1")), True)
         listed = run(self.events().subscriptions())
+        resumed = run(self.events().resume("sub-1"))
         self.assertEqual(
             self.stub.calls,
             [
                 ("mcp_events.unsubscribe", {"id": "sub-1"}),
                 ("mcp_events.subscriptions", {}),
+                ("mcp_events.resume", {"id": "sub-1"}),
             ],
         )
+        self.assertEqual(resumed.status, "active")
         self.assertEqual([sub.status for sub in listed], ["active"])
 
     def test_a_host_failure_arrives_as_mcp_error(self):

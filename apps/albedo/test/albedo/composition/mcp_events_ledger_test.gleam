@@ -333,7 +333,10 @@ pub fn limits_reserve_paused_entries_and_repeated_create_is_idempotent_test() ->
     "{\"new\":1}",
     limits,
   ))
-  assert ledger.active_pairs(scope) == Ok([#("second", "server")])
+  // The paused entries are never due; the new one is, once its wait passes.
+  assert ledger.due_pairs(scope, 0) == Ok([])
+  assert ledger.due_pairs(scope, albedo_clock.system_ms() + 60_000)
+    == Ok([#("second", "server")])
   assert ledger.polling(scope, session, "server") == Ok([])
   store.close(db)
 }
@@ -593,5 +596,91 @@ pub fn transfer_style_inserts_cannot_exceed_hard_storage_bounds_test() -> Nil {
     assert fill(owner) == Ok(Nil)
   })
   assert result.is_error(overflow("capacity-5"))
+  store.close(db)
+}
+
+/// A paused subscription could only come back through unsubscribe and
+/// subscribe, which starts from a new cursor and loses what happened since.
+pub fn resume_keeps_the_cursor_and_refuses_another_configuration_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(_) =
+    ledger.accept(scope, inbox.extension_inbox(), sub, batch([], "kept", False))
+  // An active subscription is answered as it is.
+  assert ledger.resume(scope, session, sub.id, "fingerprint")
+    == Ok(current(scope))
+  let assert Ok(_) =
+    ledger.fail(scope, current(scope), client.Unauthorized("sign in"))
+  assert current(scope).status == ledger.Paused
+  assert ledger.due_pairs(scope, albedo_clock.system_ms() + 3_600_000) == Ok([])
+  assert result.is_error(ledger.resume(scope, session, sub.id, "another"))
+  assert result.is_error(ledger.resume(scope, session, "missing", "fingerprint"))
+  assert current(scope).status == ledger.Paused
+  let assert Ok(resumed) = ledger.resume(scope, session, sub.id, "fingerprint")
+  assert resumed == current(scope)
+  assert resumed.status == ledger.Active
+  assert resumed.cursor == Some("kept")
+  assert resumed.failures == 0
+  assert resumed.detail == None
+  assert ledger.due_pairs(scope, albedo_clock.system_ms())
+    == Ok([#(session, "server")])
+  store.close(db)
+}
+
+/// A closed session's subscriptions, paused ones included, held their daemon
+/// capacity for good, and a reply to its last poll could still post.
+pub fn an_ended_session_frees_its_capacity_and_takes_no_late_reply_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  create_session(db, "second")
+  let limits = ledger.Limits(2, 2)
+  let assert Ok(active) = subscribe(scope, session, "server", "{}", limits)
+  let assert Ok(paused) =
+    subscribe(scope, session, "server", "{\"id\":1}", limits)
+  let assert Ok(_) = ledger.fail(scope, paused, client.Invalid("paused"))
+  assert result.is_error(subscribe(scope, "second", "server", "{}", limits))
+  assert ledger.sessions(scope) == Ok([session])
+  assert ledger.end_session(scope, session) == Ok(2)
+  assert ledger.list(scope, session) == Ok([])
+  let assert Ok(_) = subscribe(scope, "second", "server", "{}", limits)
+  assert result.is_error(ledger.accept(
+    scope,
+    inbox.extension_inbox(),
+    active,
+    batch([occurrence("a")], "late", False),
+  ))
+  assert bodies(db) == []
+  store.close(db)
+}
+
+/// An event type without replay answers a null cursor, so there is no
+/// position to have advanced past and its `truncated` is not a gap.
+pub fn a_type_without_replay_reports_no_gap_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    ledger.create(
+      scope,
+      session,
+      "server",
+      "fingerprint",
+      "changed",
+      "{}",
+      None,
+      events_wire.Batch([], None, True, False, 10_000),
+      ledger.default_limits(),
+    )
+  assert !sub.truncated
+  let assert Ok(_) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      sub,
+      events_wire.Batch([occurrence("a")], None, True, False, 10_000),
+    )
+  assert bodies(db) == [#(["a"], False)]
+  assert !current(scope).truncated
   store.close(db)
 }

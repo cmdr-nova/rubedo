@@ -5,9 +5,9 @@ import gleam/option.{type Option}
 import sqlight
 
 /// Shared return type for queries in this directory:
-///   src/albedo_ext_mcp/events/sql/active_pairs.sql
-pub type ActivePairRow {
-  ActivePairRow(session: String, server: String)
+///   src/albedo_ext_mcp/events/sql/due_pairs.sql
+pub type DuePairRow {
+  DuePairRow(session: String, server: String)
 }
 
 /// Shared return type for queries in this directory:
@@ -16,6 +16,7 @@ pub type ActivePairRow {
 ///   src/albedo_ext_mcp/events/sql/list.sql
 ///   src/albedo_ext_mcp/events/sql/owned.sql
 ///   src/albedo_ext_mcp/events/sql/polling.sql
+///   src/albedo_ext_mcp/events/sql/resume.sql
 pub type SubscriptionRow {
   SubscriptionRow(
     id: String,
@@ -37,10 +38,10 @@ pub type SubscriptionRow {
   )
 }
 
-fn active_pair_row_decoder() -> decode.Decoder(ActivePairRow) {
+fn due_pair_row_decoder() -> decode.Decoder(DuePairRow) {
   use session <- decode.field(0, decode.string)
   use server <- decode.field(1, decode.string)
-  decode.success(ActivePairRow(session:, server:))
+  decode.success(DuePairRow(session:, server:))
 }
 
 fn subscription_row_decoder() -> decode.Decoder(SubscriptionRow) {
@@ -80,18 +81,6 @@ fn subscription_row_decoder() -> decode.Decoder(SubscriptionRow) {
   ))
 }
 
-/// Generated from src/albedo_ext_mcp/events/sql/active_pairs.sql
-pub fn active_pairs(
-  db db: sqlight.Connection,
-) -> Result(List(ActivePairRow), String) {
-  albedo_sqlite.rows(
-    "SELECT DISTINCT session AS session,server AS server FROM mcp_event_subscriptions WHERE status='active' ORDER BY session,server LIMIT 4096",
-    on: db,
-    with: [],
-    expecting: active_pair_row_decoder(),
-  )
-}
-
 /// Generated from src/albedo_ext_mcp/events/sql/advance.sql
 pub fn advance(
   db db: sqlight.Connection,
@@ -116,6 +105,19 @@ pub fn advance(
       sqlight.text(session),
     ],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/due_pairs.sql
+pub fn due_pairs(
+  db db: sqlight.Connection,
+  now now: Int,
+) -> Result(List(DuePairRow), String) {
+  albedo_sqlite.rows(
+    "SELECT DISTINCT session AS session,server AS server FROM mcp_event_subscriptions WHERE status='active' AND next_at<=@now ORDER BY session,server LIMIT 4096",
+    on: db,
+    with: [sqlight.int(now)],
+    expecting: due_pair_row_decoder(),
   )
 }
 
@@ -145,7 +147,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_mcp/events/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (\n id TEXT PRIMARY KEY,\n session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n server TEXT NOT NULL,\n fingerprint TEXT NOT NULL,\n name TEXT NOT NULL,\n arguments TEXT NOT NULL,\n cursor TEXT,\n max_age_ms INTEGER,\n next_at INTEGER NOT NULL,\n failures INTEGER NOT NULL DEFAULT 0 CHECK(failures >= 0),\n status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),\n detail TEXT,\n truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),\n seen TEXT NOT NULL DEFAULT '[]',\n seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),\n created_at INTEGER NOT NULL\n);\nCREATE INDEX IF NOT EXISTS mcp_event_subscriptions_session ON mcp_event_subscriptions(session);\nCREATE INDEX IF NOT EXISTS mcp_event_subscriptions_polling ON mcp_event_subscriptions(status,session,server);\nCREATE TRIGGER IF NOT EXISTS mcp_event_subscriptions_capacity\nBEFORE INSERT ON mcp_event_subscriptions\nWHEN (SELECT count(*) FROM mcp_event_subscriptions) >= 4096\n  OR (SELECT count(*) FROM mcp_event_subscriptions WHERE session=NEW.session) >= 1024\nBEGIN\n SELECT RAISE(ABORT, 'MCP Events stored subscription capacity exceeded');\nEND;",
+      "CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (\n id TEXT PRIMARY KEY,\n session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n server TEXT NOT NULL,\n fingerprint TEXT NOT NULL,\n name TEXT NOT NULL,\n arguments TEXT NOT NULL,\n cursor TEXT,\n max_age_ms INTEGER,\n next_at INTEGER NOT NULL,\n failures INTEGER NOT NULL DEFAULT 0 CHECK(failures >= 0),\n status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused')),\n detail TEXT,\n truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),\n seen TEXT NOT NULL DEFAULT '[]',\n seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),\n created_at INTEGER NOT NULL\n);\nCREATE INDEX IF NOT EXISTS mcp_event_subscriptions_session ON mcp_event_subscriptions(session);\nCREATE INDEX IF NOT EXISTS mcp_event_subscriptions_due ON mcp_event_subscriptions(status,next_at);\nCREATE TRIGGER IF NOT EXISTS mcp_event_subscriptions_capacity\nBEFORE INSERT ON mcp_event_subscriptions\nWHEN (SELECT count(*) FROM mcp_event_subscriptions) >= 4096\n  OR (SELECT count(*) FROM mcp_event_subscriptions WHERE session=NEW.session) >= 1024\nBEGIN\n SELECT RAISE(ABORT, 'MCP Events stored subscription capacity exceeded');\nEND;",
     ),
     on: db,
   )
@@ -268,6 +270,34 @@ pub fn remove(
   )
 }
 
+/// Generated from src/albedo_ext_mcp/events/sql/remove_session.sql
+pub fn remove_session(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "DELETE FROM mcp_event_subscriptions WHERE session=@session RETURNING id",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/resume.sql
+pub fn resume(
+  db db: sqlight.Connection,
+  next_at next_at: Int,
+  id id: String,
+  session session: String,
+) -> Result(List(SubscriptionRow), String) {
+  albedo_sqlite.rows(
+    "UPDATE mcp_event_subscriptions SET status='active',failures=0,detail=NULL,next_at=@next_at WHERE id=@id AND session=@session AND status='paused' RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at",
+    on: db,
+    with: [sqlight.int(next_at), sqlight.text(id), sqlight.text(session)],
+    expecting: subscription_row_decoder(),
+  )
+}
+
 /// Generated from src/albedo_ext_mcp/events/sql/retry.sql
 pub fn retry(
   db db: sqlight.Connection,
@@ -287,6 +317,16 @@ pub fn retry(
       sqlight.text(id),
       sqlight.text(session),
     ],
+    expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/sessions.sql
+pub fn sessions(db db: sqlight.Connection) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "SELECT DISTINCT session FROM mcp_event_subscriptions ORDER BY session LIMIT 4096",
+    on: db,
+    with: [],
     expecting: decode.field(0, decode.string, decode.success),
   )
 }

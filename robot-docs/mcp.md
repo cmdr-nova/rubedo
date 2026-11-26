@@ -93,6 +93,7 @@ subscription = await mcp.events.subscribe(
     max_age_ms=300_000,
 )
 await mcp.events.subscriptions()
+await mcp.events.resume(subscription.id)  # after a pause, from the saved cursor
 await mcp.events.unsubscribe(subscription.id)
 ```
 
@@ -122,12 +123,29 @@ or authorization to act. Follow-up tool calls still use ordinary MCP access.
 owns one extra durable connection per `(session, server)`, shared by that pair's
 subscriptions. It runs independently of the prepared tool bundle and Python
 kernel. The daemon resumes saved subscriptions after restart, including idle
-sessions. Disabling MCP globally or for the session suspends polling. A moved or
-importing session receives no deliveries here. Closed children and peers stop
-polling too. Event-type list-change bursts retain one invalidation. The worker
-rearms its callback before refreshing the descriptors, so another change during
-refresh remains pending without an unbounded notification mailbox. The manager
-stops before the store closes.
+sessions. Once a second the manager reads which pairs have a subscription due
+and wakes their workers. A worker with nothing due waits without reading
+storage, and rereads its subscriptions once a minute so that it can close its
+connection when none remain.
+
+The manager asks the extension for each session's standing before it starts a
+worker. Disabling MCP globally or for the session suspends polling, and so does
+a moved or importing session. The manager asks a suspended session again after a
+minute, so polling resumes within a minute of enabling MCP. A closed child or
+peer takes no more mail, so the manager removes its subscriptions, paused ones
+included, and frees their share of the limits. A sweep every ten minutes finds
+closed sessions whose subscriptions are never due.
+
+Every network step takes one of eight leases: opening and listing a connection,
+and each single poll. The manager grants leases in the order workers asked, so a
+pair with many due subscriptions or a slow server takes turns with the others. A
+worker that waits a minute without a lease leaves its poll due.
+
+Event-type list-change bursts retain one invalidation. The worker rearms its
+callback before refreshing the descriptors, so another change during refresh
+remains pending without an unbounded notification mailbox. A poll refused with
+`HeaderMismatch` (`-32020`) lists the event types again and is asked once more
+with the new descriptor. The manager stops before the store closes.
 
 [`events_ledger.gleam`](../extensions/mcp/src/albedo_ext_mcp/events_ledger.gleam)
 keeps session-owned subscriptions and cursors in `mcp_event_subscriptions`.
@@ -137,12 +155,14 @@ Unsubscribing stops future intake but does not remove already queued input.
 Subscriptions transfer with the session. A changed server configuration
 fingerprint pauses the subscription rather than replaying a cursor against a
 different server. Unsubscribe and subscribe again to accept the new definition.
+`resume` refuses such a subscription for the same reason.
 
 A `truncated: true` result means events may have been missed. Empty polls do not
 wake the model, even when truncated. The gap flag remains visible through
 `subscriptions()` and accompanies the next nonempty batch. Re-read authoritative
 state with ordinary tools when that gap matters. A null response cursor means
 the event type has no replay history, so events during a disconnect may be lost.
+Such a type has no position to fall behind, so its `truncated` is ignored.
 `max_age_ms` bounds replay according to the server's contract. It may itself
 cause a reported gap.
 
@@ -159,13 +179,13 @@ subscriptions count toward both limits. Lowering admission limits does not
 delete existing subscriptions. Storage also enforces hard ceilings of 1024
 subscriptions per session and 4096 per daemon on every insert, including
 transfers. An import that would exceed a hard ceiling is refused rather than
-silently left unpolled. The manager permits eight concurrent network poll
-workers. Poll scheduling respects the server's `nextPollMs` above a one-second
-floor. `hasMore` drains with that floor rather than a tight loop. Transient
-failures back off up to five minutes. Terminal protocol failures pause the
-subscription and expose their reason in `subscriptions()`. A refused sign-in
-pauses both reconnects and polls. Sign in, then unsubscribe and subscribe again
-to resume. The pinned poll specification has no long-poll option. Long-polling
+silently left unpolled. Poll scheduling respects the server's `nextPollMs` above
+a one-second floor. `hasMore` drains with that floor rather than a tight loop.
+Transient failures back off up to five minutes. Terminal protocol failures pause
+the subscription and expose their reason in `subscriptions()`. A refused sign-in
+pauses both reconnects and polls. Fix what the reason names, such as signing in,
+then call `mcp.events.resume(id)`: the subscription polls again from its saved
+cursor. The pinned poll specification has no long-poll option. Long-polling
 would need a later extension, not a different timeout here.
 
 Follow the [shared storage and lifecycle rules](contributing.md) when changing

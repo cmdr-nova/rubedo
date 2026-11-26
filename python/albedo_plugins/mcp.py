@@ -197,7 +197,8 @@ class Events:
 
     `list()` discovers a configured server's event types; `subscribe()` saves a
     subscription and returns it with the daemon's current cursor and status;
-    `subscriptions()` rereads them; `unsubscribe()` removes one. The daemon
+    `subscriptions()` rereads them; `resume()` polls a paused one again;
+    `unsubscribe()` removes one. The daemon
     polls and wakes the session for occurrences, so nothing here blocks on
     delivery. A configured server is required: an ACP editor's servers have no
     durable definition to poll after the editor goes away.
@@ -240,6 +241,13 @@ class Events:
         """Remove one subscription by the `id` `subscribe()` or
         `subscriptions()` gave; True when it was there."""
         return bool(await self._host("mcp_events.unsubscribe", {"id": id}))
+
+    async def resume(self, id: str) -> Record:
+        """Poll a paused subscription again from its saved cursor, once what
+        its `detail` names is fixed. Raises McpError when the server's
+        configuration changed since it was saved: unsubscribe and subscribe
+        again for that."""
+        return cast(Record, _record(await self._host("mcp_events.resume", {"id": id})))
 
     async def subscriptions(self) -> builtins.list[Record]:
         """Every subscription this session keeps, with its server, event name,

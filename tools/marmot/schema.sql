@@ -570,7 +570,7 @@ CREATE INDEX mail_outgoing ON mail(sender,recipient,created_at);
 CREATE INDEX mail_waiting ON mail(recipient,position) WHERE
 delivered_at IS NULL AND dropped_at IS NULL
 ;
-CREATE INDEX mcp_event_subscriptions_polling ON mcp_event_subscriptions(status,session,server);
+CREATE INDEX mcp_event_subscriptions_due ON mcp_event_subscriptions(status,next_at);
 CREATE INDEX mcp_event_subscriptions_session ON mcp_event_subscriptions(session);
 CREATE INDEX operations_compactions_active ON operations(target) WHERE kind='compaction' AND terminal_at IS NULL;
 CREATE INDEX operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL;

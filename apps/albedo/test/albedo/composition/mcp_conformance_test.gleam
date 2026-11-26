@@ -1084,7 +1084,8 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
       "fingerprint",
     )
   let host = events_manager.Host(scope, inbox.extension_inbox())
-  let seams = events_manager.Seams(fn(_) { Ok(config) }, fn(_) { True })
+  let seams =
+    events_manager.Seams(fn(_) { Ok(config) }, fn(_) { events_manager.Polling })
   let assert Ok(first) = events_manager.start_with(host, seams)
 
   // The first background poll is empty. It must not create any model input.
@@ -1146,6 +1147,227 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
     == after_first.cursor
   assert events_ledger.remove(scope, owner, subscription.id) == Ok(True)
   end_manager(second.pid)
+  store.close(db)
+  stop(fake)
+}
+
+/// A store with one idle session for each owner.
+fn events_store(owners: List(String)) -> #(store.Store, storage.Storage) {
+  let assert Ok(db) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(db)
+  let assert Ok(_) = transfers.initialise(db)
+  let assert Ok(_) = moves.initialise(db)
+  list.each(owners, fn(owner) {
+    let assert Ok(_) =
+      conversation.create(
+        db,
+        session_info.Info(
+          owner,
+          "events",
+          "/tmp",
+          "scripted",
+          "m",
+          albedo_model.Responses,
+          session_info.Idle,
+          None,
+          None,
+          False,
+          None,
+        ),
+      )
+  })
+  let scope = storage.new(db, "mcp", events_ledger.tables)
+  let assert Ok(_) = inbox.extension_inbox().initialise(scope)
+  let assert Ok(_) = events_ledger.initialise(scope)
+  #(db, scope)
+}
+
+/// One subscription to the fake's `email.received`; `who` tells its polls
+/// apart in the fake's log.
+fn events_subscribe(
+  scope: storage.Storage,
+  owner: String,
+  who: String,
+) -> events_ledger.Subscription {
+  let assert Ok(subscription) =
+    events_ledger.create(
+      scope,
+      owner,
+      "fake",
+      "fingerprint",
+      "email.received",
+      "{\"region\":\"eu\",\"who\":\"" <> who <> "\"}",
+      None,
+      events_wire.Batch([], Some("cursor-0"), False, False, 1),
+      events_ledger.default_limits(),
+    )
+  subscription
+}
+
+fn events_config_for(url: String) -> events_config.Config {
+  events_config.Config(
+    json_input(
+      "{\"type\":\"http\",\"url\":\"" <> url <> "\",\"callTimeoutMs\":5000}",
+    ),
+    json_input("{}"),
+    "fingerprint",
+  )
+}
+
+fn set_next_at(db: store.Store, owner: String, at: Int) -> Nil {
+  let assert Ok(_) =
+    store_fixture.write(
+      db,
+      "UPDATE mcp_event_subscriptions SET next_at=? WHERE session=?",
+      [sqlight.int(at), sqlight.text(owner)],
+    )
+  Nil
+}
+
+fn received(subject: Subject(String), found: List(String)) -> List(String) {
+  case process.receive(subject, 0) {
+    Ok(value) -> received(subject, [value, ..found])
+    Error(Nil) -> found
+  }
+}
+
+/// The owner of each poll the fake received, oldest first.
+fn poll_owners(fake: Fake) -> List(String) {
+  list.map(requests(fake, "events/poll"), fn(entry) {
+    poll_params(entry)
+    |> field("arguments", decode.dynamic)
+    |> field("who", decode.string)
+    |> string.slice(0, 2)
+  })
+}
+
+/// A worker used to wake every second for every pair, due or not, and a
+/// closed session kept its worker, its rows and its share of the limits.
+pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() -> Nil {
+  let #(db, scope) = events_store(["closed", "disabled", "quiet"])
+  let _ = events_subscribe(scope, "closed", "closed")
+  let disabled = events_subscribe(scope, "disabled", "disabled")
+  let _ = events_subscribe(scope, "quiet", "quiet")
+  set_next_at(db, "closed", 0)
+  set_next_at(db, "disabled", 0)
+  set_next_at(db, "quiet", albedo_clock.system_ms() + 600_000)
+  let asked = process.new_subject()
+  let config_reads = process.new_subject()
+  let seams =
+    events_manager.Seams(
+      fn(server) {
+        process.send(config_reads, server)
+        Error("no server in this test")
+      },
+      fn(owner) {
+        process.send(asked, owner)
+        case owner {
+          "closed" -> events_manager.Ended
+          "disabled" -> events_manager.Suspended
+          _ -> events_manager.Polling
+        }
+      },
+    )
+  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  await(
+    fn() { events_ledger.list(scope, "closed") == Ok([]) },
+    "a closed session kept its subscriptions",
+    5000,
+  )
+  process.sleep(3000)
+  let asked = received(asked, [])
+  let times = fn(owner) { list.count(asked, fn(name) { name == owner }) }
+  // Each is asked by the first sweep; only a due pair is asked again, and a
+  // suspended one not again within the minute.
+  assert times("quiet") <= 1
+  assert times("disabled") <= 2
+  assert received(config_reads, []) == []
+  assert events_ledger.list(scope, "disabled")
+    == Ok([events_ledger.Subscription(..disabled, next_at: 0)])
+  end_manager(manager.pid)
+  store.close(db)
+}
+
+/// A pair held its lease for all of its due subscriptions, so nine pairs on
+/// a slow server left the ninth waiting for every poll of the other eight.
+pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
+  let fake =
+    events_fake(["--events-page-size", "5", "--events-poll-delay", "0.3"])
+  let owners = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]
+  let #(db, scope) = events_store(owners)
+  list.each(owners, fn(owner) {
+    list.each(["a", "b", "c"], fn(k) {
+      events_subscribe(scope, owner, owner <> k)
+    })
+    set_next_at(db, owner, 0)
+  })
+  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let seams =
+    events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
+      events_manager.Polling
+    })
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  await(
+    fn() { list.length(requests(fake, "events/poll")) >= 27 },
+    "the due subscriptions were not all polled",
+    20_000,
+  )
+  // Holding the lease for a whole pair puts the ninth pair's first poll
+  // after the other eight pairs' 24.
+  let early = poll_owners(fake) |> list.take(18) |> list.unique
+  assert list.length(early) == 9
+  end_manager(manager.pid)
+  store.close(db)
+  stop(fake)
+}
+
+/// A HeaderMismatch refusal was retried with the same stale descriptor until
+/// the server happened to announce a list change.
+pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let #(db, scope) = events_store(["owner"])
+  let _ = events_subscribe(scope, "owner", "owner")
+  set_next_at(db, "owner", 0)
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_error",
+          json.object([
+            #("code", json.int(-32_020)),
+            #("message", json.string("Header mismatch: Mcp-Param-Region")),
+          ]),
+        ),
+      ]),
+    )
+  let host = events_manager.Host(scope, inbox.extension_inbox())
+  let seams =
+    events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
+      events_manager.Polling
+    })
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  await(
+    fn() { list.length(requests(fake, "events/poll")) >= 2 },
+    "the refused poll was not asked again",
+    10_000,
+  )
+  assert list.length(requests(fake, "events/list")) == 2
+  await(
+    fn() {
+      case events_ledger.list(scope, "owner") {
+        Ok([sub]) -> sub.next_at > 0
+        _ -> False
+      }
+    },
+    "the second poll was not accepted",
+    5000,
+  )
+  let assert Ok([sub]) = events_ledger.list(scope, "owner")
+  assert sub.failures == 0
+  assert sub.detail == None
+  end_manager(manager.pid)
   store.close(db)
   stop(fake)
 }

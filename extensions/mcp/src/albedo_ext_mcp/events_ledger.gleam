@@ -75,6 +75,10 @@ const minimum_poll_ms = 1000
 
 const maximum_retry_ms = 300_000
 
+/// Why a subscription saved against another server definition stays paused.
+pub const configuration_changed =
+  "MCP server configuration changed; unsubscribe and subscribe again"
+
 pub fn initialise(scope: storage.Storage) -> Result(Nil, String) {
   storage.writing(scope, events_sql.initialise_schema(db: _))
 }
@@ -127,12 +131,34 @@ pub fn polling(
   |> result.try(list.try_map(_, subscription))
 }
 
-/// The manager scans identities, not arguments or dedup histories.
-pub fn active_pairs(
+/// The (session, server) pairs with an active subscription due at `now`. The
+/// manager scans identities, not arguments or dedup histories.
+pub fn due_pairs(
   scope: storage.Storage,
+  now: Int,
 ) -> Result(List(#(String, String)), String) {
-  storage.reading(scope, events_sql.active_pairs(db: _))
+  storage.reading(scope, events_sql.due_pairs(db: _, now: now))
   |> result.map(list.map(_, fn(row) { #(row.session, row.server) }))
+}
+
+/// Every session that keeps a subscription, active or paused.
+pub fn sessions(scope: storage.Storage) -> Result(List(String), String) {
+  storage.reading(scope, events_sql.sessions(db: _))
+}
+
+/// One of `session`'s subscriptions, or None when it has no such id.
+pub fn get(
+  scope: storage.Storage,
+  session: String,
+  id: String,
+) -> Result(Option(Subscription), String) {
+  use rows <- result.try(
+    storage.reading(scope, events_sql.owned(db: _, id: id, session: session)),
+  )
+  case rows {
+    [] -> Ok(None)
+    [row, ..] -> subscription(row) |> result.map(Some)
+  }
 }
 
 fn live(
@@ -244,7 +270,7 @@ pub fn create(
             cursor: bootstrap.cursor,
             max_age_ms: max_age_ms,
             next_at: next_at(now, bootstrap),
-            truncated: flag(bootstrap.truncated),
+            truncated: flag(gap(bootstrap)),
             created_at: now,
             per_session: limits.per_session,
             overall: limits.overall,
@@ -264,6 +290,50 @@ pub fn remove(
 ) -> Result(Bool, String) {
   storage.writing(scope, events_sql.remove(db: _, id: id, session: session))
   |> result.map(fn(rows) { rows != [] })
+}
+
+/// Removes every subscription of a session that will not run again, freeing
+/// its reserved capacity. Returns how many it removed.
+pub fn end_session(
+  scope: storage.Storage,
+  session: String,
+) -> Result(Int, String) {
+  storage.writing(scope, events_sql.remove_session(db: _, session: session))
+  |> result.map(list.length)
+}
+
+/// Makes a paused subscription active again with its saved cursor, due now.
+/// `fingerprint` is the server's current configuration: a subscription saved
+/// against another one is refused. An active subscription is returned as is.
+pub fn resume(
+  scope: storage.Storage,
+  session: String,
+  id: String,
+  fingerprint: String,
+) -> Result(Subscription, String) {
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use _ <- result.try(live(scope, connection, session))
+      use row <- result.try(
+        events_sql.owned(db: connection, id: id, session: session)
+        |> albedo_sqlite.first(missing: "unknown MCP subscription"),
+      )
+      use stored <- result.try(subscription(row))
+      case stored.status, stored.fingerprint == fingerprint {
+        Active, _ -> Ok(stored)
+        Paused, False -> Error(configuration_changed)
+        Paused, True ->
+          events_sql.resume(
+            db: connection,
+            next_at: albedo_clock.system_ms(),
+            id: id,
+            session: session,
+          )
+          |> albedo_sqlite.first(missing: "unknown MCP subscription")
+          |> result.try(subscription)
+      }
+    })
+  })
 }
 
 fn current(
@@ -287,6 +357,12 @@ fn next_at(now: Int, batch: events_wire.Batch) -> Int {
     True -> minimum_poll_ms
     False -> int.max(minimum_poll_ms, batch.next_poll_ms)
   }
+}
+
+/// Whether a batch reports skipped history. An event type without replay has
+/// no cursor to have advanced past, so its `truncated` is ignored.
+fn gap(batch: events_wire.Batch) -> Bool {
+  batch.truncated && option.is_some(batch.cursor)
 }
 
 fn flag(value: Bool) -> Int {
@@ -418,7 +494,7 @@ pub fn accept(
         |> result.replace_error("invalid stored MCP dedup history"),
       )
       let #(events, seen) = fresh(batch.events, list.reverse(seen))
-      let gap = observed.truncated || batch.truncated
+      let gap = observed.truncated || gap(batch)
       use posted <- result.try(case events {
         [] -> Ok(False)
         _ ->

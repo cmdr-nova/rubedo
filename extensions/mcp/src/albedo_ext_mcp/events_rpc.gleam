@@ -52,6 +52,29 @@ fn route(
       events_ledger.remove(context.storage, context.session, id)
       |> result.map(json.bool)
     }
+    Ok(#(_, "resume")) -> {
+      use id <- result.try(
+        decode.run(args, decode.field("id", decode.string, decode.success))
+        |> result.replace_error("resume needs a subscription id"),
+      )
+      use found <- result.try(events_ledger.get(
+        context.storage,
+        context.session,
+        id,
+      ))
+      use saved <- result.try(option.to_result(
+        found,
+        "unknown MCP subscription",
+      ))
+      use config <- result.try(events_config.read(saved.server))
+      events_ledger.resume(
+        context.storage,
+        context.session,
+        id,
+        config.fingerprint,
+      )
+      |> result.map(encode_subscription)
+    }
     Ok(#(_, "list")) -> {
       use server <- result.try(
         decode.run(args, decode.field("server", decode.string, decode.success))
