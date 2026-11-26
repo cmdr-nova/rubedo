@@ -62,26 +62,27 @@ package's name, so the module `albedo_process/memo` is the atom
   change one, and `albedo_env/log` logs a message.
 - `albedo_process`:
   [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) labels
-  processes and names callbacks, `albedo_process/actor_call` makes monitored
-  calls, `memo` keeps expiring values under the registered owner
-  `albedo_process_memo`, and `lock` holds a mutex per key under the registered
-  owner `albedo_process_lock`. `parallel` maps over items in bounded linked
-  workers, and its `map_carrying` takes a `carry` that captures the caller's
-  context for each call. `once` runs one background job at a time per key,
-  claimed in the ETS table `albedo_process_once`, and `subscriptions` wakes the
-  current subscribers to a key once each, through the ETS table
-  `albedo_process_subscriptions`. `registry` keeps keyed values in a named ETS
-  table its caller names, such as albedo's `albedo_mailbox`: a typed
-  `Registry(key, value)` handle registers, forgets and looks up entries, and
-  `call` and `call_with` run a stored closure of no arguments or one, answering
-  the caller's `missing` when there is none or it has another arity and
-  `crashed` when it raises. The package adds no table name of its own there; the
-  module that owns each table names it and builds its one handle. Each table is
-  created by the first caller that finds none, in an unlinked owner that idles
-  for the VM's lifetime, and a killed owner takes its entries with it. `pinned`
-  keeps values for the VM's lifetime in persistent terms, and `flag` sets flags
-  in the calling process's dictionary. `within.run` runs work on a helper it
-  kills at a deadline.
+  processes and names callbacks, and its `collect_over` collects the calling
+  process once its heap and the off-heap binaries it references pass a size
+  together. `albedo_process/actor_call` makes monitored calls, `memo` keeps
+  expiring values under the registered owner `albedo_process_memo`, and `lock`
+  holds a mutex per key under the registered owner `albedo_process_lock`.
+  `parallel` maps over items in bounded linked workers, and its `map_carrying`
+  takes a `carry` that captures the caller's context for each call. `once` runs
+  one background job at a time per key, claimed in the ETS table
+  `albedo_process_once`, and `subscriptions` wakes the current subscribers to a
+  key once each, through the ETS table `albedo_process_subscriptions`.
+  `registry` keeps keyed values in a named ETS table its caller names, such as
+  albedo's `albedo_mailbox`: a typed `Registry(key, value)` handle registers,
+  forgets and looks up entries, and `call` and `call_with` run a stored closure
+  of no arguments or one, answering the caller's `missing` when there is none or
+  it has another arity and `crashed` when it raises. The package adds no table
+  name of its own there; the module that owns each table names it and builds its
+  one handle. Each table is created by the first caller that finds none, in an
+  unlinked owner that idles for the VM's lifetime, and a killed owner takes its
+  entries with it. `pinned` keeps values for the VM's lifetime in persistent
+  terms, and `flag` sets flags in the calling process's dictionary. `within.run`
+  runs work on a helper it kills at a deadline.
 - `albedo_ports`:
   [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and

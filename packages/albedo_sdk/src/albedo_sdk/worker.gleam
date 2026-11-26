@@ -3,6 +3,7 @@
 //// at its next receive. Synchronous form or ping work has no hard deadline.
 //// Returned startup errors and close confirm termination of the exact worker.
 
+import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/extension
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -217,12 +218,15 @@ pub fn inbox(running: Running(message)) -> Subject(message) {
   running.inbox
 }
 
-/// Next business message, or Error once the runtime is gone.
+/// Next business message, or Error once the runtime is gone. A worker that
+/// holds over a megabyte collects before it waits: the wait can last an hour,
+/// and what its last message replaced would stay referenced through it.
 pub fn receive(running: Running(message)) -> Result(message, Nil) {
   // A queued business message must not hide an already observed owner death.
   case process.is_alive(running.runtime) {
     False -> Error(Nil)
-    True ->
+    True -> {
+      albedo_process.collect_over(idle_words)
       case
         lifecycle(running)
         |> process.map_selector(Lifecycle)
@@ -239,8 +243,12 @@ pub fn receive(running: Running(message)) -> Result(message, Nil) {
           receive(running)
         }
       }
+    }
   }
 }
+
+/// A megabyte of heap and referenced binaries, in words.
+const idle_words = 131_072
 
 fn close(pid: Pid) -> Nil {
   let monitor = process.monitor(pid)

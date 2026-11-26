@@ -1,10 +1,12 @@
 //// Process helpers: naming a process for observation, naming a callback
-//// without its environment, and collecting a process's garbage once its heap
-//// grows.
+//// without its environment, and collecting a process's garbage once what it
+//// holds grows.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/list
+import gleam/result
 
 /// Names the calling process for observation, as `{Kind, Id}`, the label
 /// `proc_lib` reports and an operator's inspection can find it by.
@@ -21,16 +23,44 @@ pub fn callback_name(callback: callback) -> String {
   atom.to_string(module.1) <> ":" <> atom.to_string(name.1)
 }
 
-/// Collects the calling process's garbage once its heap passes `words`.
+/// Collects the calling process's garbage once its heap and the off-heap
+/// binaries it references pass `words` together. A process that hands large
+/// binaries on keeps a small heap, and an idle one never collects by itself:
+/// without this it pins the last ones it handled.
 pub fn collect_over(words: Int) -> Nil {
-  let heap = process_info(self(), atom.create("total_heap_size"))
-  case decode.run(heap, decode.at([1], decode.int)) {
-    Ok(size) if size > words -> {
+  case held_words() > words {
+    True -> {
       garbage_collect()
       Nil
     }
-    _ -> Nil
+    False -> Nil
   }
+}
+
+/// The calling process's heap plus the binaries it references, in words, as
+/// the collector last counted them.
+fn held_words() -> Int {
+  let sizes = {
+    use name <- decode.field(0, atom.decoder())
+    use words <- decode.field(1, decode.int)
+    decode.success(#(atom.to_string(name), words))
+  }
+  process_info(self(), atom.create("garbage_collection_info"))
+  |> decode.run(decode.at([1], decode.list(sizes)))
+  |> result.unwrap([])
+  |> list.filter(fn(size) {
+    list.contains(
+      [
+        "heap_block_size",
+        "old_heap_block_size",
+        "mbuf_size",
+        "bin_vheap_size",
+        "bin_old_vheap_size",
+      ],
+      size.0,
+    )
+  })
+  |> list.fold(0, fn(total, size) { total + size.1 })
 }
 
 @external(erlang, "proc_lib", "set_label")

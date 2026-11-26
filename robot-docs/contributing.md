@@ -148,6 +148,15 @@ callbacks rather than the whole actor state.
 [`session_namespace.watch_kernel`](../apps/albedo/src/albedo/session/session_namespace.gleam)
 demonstrates that pattern.
 
+A process that waits after handling large binaries keeps them referenced until
+its next collection, and a waiting process does not collect. Call
+[`albedo_process.collect_over`](../packages/albedo_process/src/albedo_process.gleam)
+where such a process goes idle. The
+[SQLite reader pool](../packages/albedo_sqlite/src/albedo_sqlite/readers.gleam)
+does so after each read, and
+[`sdk/worker.receive`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam)
+before each wait.
+
 Do not rebuild a value from a turn's whole history on every request:
 [`result_view.request_entries`](../apps/albedo/src/albedo/kernel/result_view.gleam)
 hands back the tool output views it rendered, and the model loop passes them to

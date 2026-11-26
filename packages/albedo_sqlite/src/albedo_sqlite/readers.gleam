@@ -109,7 +109,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           dispatch(state.self, reader, work)
           actor.continue(State(..state, front: rest, back: back))
         }
-        [] ->
+        [] -> {
+          // Nothing queued: the callbacks just handed on, with what they
+          // captured, are garbage the pool would hold until its next read.
+          albedo_process.collect_over(131_072)
           settle(
             State(
               ..state,
@@ -118,6 +121,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
               back: [],
             ),
           )
+        }
       }
     }
     Close(reply) -> settle(State(..state, closing: Some(reply)))
