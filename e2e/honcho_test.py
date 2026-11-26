@@ -188,6 +188,16 @@ class HonchoTests(unittest.TestCase):
                 [m["content"] for m in self.honcho.messages[2:]],
                 ["What kind of diffs do I prefer?", "Understood."],
             )
+            self.replies.append(python("print(await honcho.status())"))
+            app.prompt(second, "Status check.").close()
+            app.idle(second)
+            tool_results = [
+                entry
+                for entry in app.history(second)["items"]
+                if entry["kind"] == "tool_result"
+            ]
+            self.assertIn("'workspace': 'fixture'", json.dumps(tool_results))
+            self.assertIn("'enrolled': True", json.dumps(tool_results))
 
     def test_default_off_revokes_queued_work_before_default_on_again(self):
         self.honcho.offline.set()

@@ -160,7 +160,31 @@ fn change(
   Ok(Nil)
 }
 
-fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
+type Snapshot {
+  Snapshot(
+    details: json.Json,
+    enrolled: Bool,
+    pending: Int,
+    paused: String,
+    row: option.Option(sql.BindingRow),
+    fork: option.Option(String),
+  )
+}
+
+/// The session's enrollment and delivery state as data, for callers such as
+/// the kernel binding that cannot show the operator page.
+pub fn details(
+  access: ledger.Access,
+  session: String,
+) -> Result(json.Json, String) {
+  use snap <- result.map(snapshot(access, session))
+  snap.details
+}
+
+fn snapshot(
+  access: ledger.Access,
+  session: String,
+) -> Result(Snapshot, String) {
   use inspection <- result.try(ledger.inspection(access, session))
   use conn <- storage.reading(access.storage)
   use fork <- result.try(
@@ -231,6 +255,17 @@ fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
       ),
       #("paused", json.string(paused)),
     ])
+  Ok(Snapshot(details, enrolled, pending, paused, row, fork))
+}
+
+fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
+  use snap <- result.try(snapshot(access, session))
+  let details = snap.details
+  let enrolled = snap.enrolled
+  let pending = snap.pending
+  let paused = snap.paused
+  let row = snap.row
+  let fork = snap.fork
   let binding = client.Literal(json.string(session))
   use controls <- result.map(
     client.actions(

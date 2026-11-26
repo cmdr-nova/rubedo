@@ -129,6 +129,11 @@ human submission from the opening turn inputs. A successful lookup adds up to
 note attributed to the extension. An empty or failed lookup lets the turn
 continue.
 
+Use `await honcho.status()` in a Python cell to check this session's enrollment,
+pending delivery count, last delivery, and pause reason before concluding a
+memory is missing. It reports delivery to Honcho, not whether Honcho has
+finished deriving conclusions from delivered messages.
+
 For a question about previous conversations, use
 `await honcho.ask("What did we decide about tests?")` in a Python cell. The
 [kernel binding](../python/albedo_plugins/honcho.py) calls the same session's

@@ -5,6 +5,7 @@ import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
 import albedo_ext_honcho/discord
 import albedo_ext_honcho/ledger
+import albedo_ext_honcho/operator
 import albedo_ext_honcho/sign_in
 import albedo_ext_honcho/worker
 import albedo_sdk/capability
@@ -124,7 +125,7 @@ fn start(
   )
   [
     extension.StartedTool(
-      "Use await honcho.ask(question) for questions about the user's remembered preferences or earlier conversations. Catch HonchoError if the lookup fails.",
+      "Use await honcho.ask(question) for questions about the user's remembered preferences or earlier conversations. Use await honcho.status() to check this session's enrollment, pending delivery count, last delivery and pause reason before concluding a memory is missing. Catch HonchoError if a lookup fails.",
       [],
       ["honcho"],
       [
@@ -185,23 +186,33 @@ fn ask(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  let answer = {
-    use query <- result.try(
-      decode.run(args, decode.field("question", decode.string, decode.success))
-      |> result.replace_error("expected a question"),
-    )
-    case method, string.trim(query) {
-      "honcho.ask", "" -> Error("expected a nonempty question")
-      "honcho.ask", question -> {
-        owner_query(
-          ledger.Access(context.storage, enabled_by_default, attachment),
-          context.session,
-          question,
-          client.chat,
+  let answer = case method {
+    "honcho.status" ->
+      operator.details(
+        ledger.Access(context.storage, enabled_by_default, attachment),
+        context.session,
+      )
+    _ -> {
+      use query <- result.try(
+        decode.run(
+          args,
+          decode.field("question", decode.string, decode.success),
         )
-        |> result.map(json.string)
+        |> result.replace_error("expected a question"),
+      )
+      case method, string.trim(query) {
+        "honcho.ask", "" -> Error("expected a nonempty question")
+        "honcho.ask", question -> {
+          owner_query(
+            ledger.Access(context.storage, enabled_by_default, attachment),
+            context.session,
+            question,
+            client.chat,
+          )
+          |> result.map(json.string)
+        }
+        _, _ -> Error("unknown Honcho operation")
       }
-      _, _ -> Error("unknown Honcho operation")
     }
   }
   result.map_error(answer, fn(reason) { #("honcho", reason) })
