@@ -38,7 +38,7 @@ pub type Access {
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "codex",
-    "ChatGPT Plus/Pro OAuth for Codex models with selectable, session-sticky multi-account selection that skips accounts past their usage limit",
+    "Codex models through ChatGPT Plus/Pro, across multiple accounts when one hits its limit",
     ["openai"],
     [
       extension.ModelProviderPlugin(extension.ModelProvider(

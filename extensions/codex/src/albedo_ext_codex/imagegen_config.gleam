@@ -21,7 +21,7 @@ pub fn section() -> settings.Section(Config) {
     settings.text(
       "imageEndpoint",
       "Image endpoint",
-      "Codex Images service URL. Only the ChatGPT Codex service is supported; redirects are never followed.",
+      "Codex Images service URL. Only the ChatGPT Codex service is supported.",
       "https://chatgpt.com/backend-api/codex",
     )
   let model =

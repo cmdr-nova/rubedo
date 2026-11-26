@@ -41,7 +41,7 @@ fn config_section() -> settings.Section(String) {
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "exa",
-    "Exa web search with an API key from creds.json",
+    "Exa web search with an API key",
     [],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),

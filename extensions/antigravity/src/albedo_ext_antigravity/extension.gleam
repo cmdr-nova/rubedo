@@ -57,7 +57,7 @@ fn connection(account: credentials.Stored(accounts.Account)) -> Connection {
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "antigravity",
-    "Google Antigravity OAuth for Gemini 3 and Claude through Cloud Code Assist, with session-sticky multi-account selection that moves past rate limits and spent quotas",
+    "Gemini 3 and Claude through Google Antigravity, across multiple accounts when one hits its limit",
     [],
     [
       extension.CleanPlugin(counter_sql.delete_session),

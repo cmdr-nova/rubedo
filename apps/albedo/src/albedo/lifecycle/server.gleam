@@ -1236,7 +1236,7 @@ fn server_notices(instance_id: String) -> List(#(String, String, String)) {
         "migration",
         "Credentials from "
           <> file
-          <> " were moved into creds.json; the original file is in backups.",
+          <> " were moved; the original file is in backups.",
       )
     })
   list.append(removed, migrated)

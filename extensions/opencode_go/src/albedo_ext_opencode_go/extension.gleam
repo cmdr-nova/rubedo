@@ -26,7 +26,7 @@ const provider_name = "opencode-go"
 pub fn extension() -> extension.Extension {
   extension.Extension(
     provider_name,
-    "OpenCode Go subscription provider via OpenCode Console OAuth or API key for Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax, Claude, GPT, Grok, and Gemini models; explicit account rotations hand off when a key is rate-limited",
+    "OpenCode Go subscription provider via OpenCode Console OAuth or API key for Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax, Claude, GPT, Grok, and Gemini models; multiple keys rotate when one is rate-limited",
     ["models"],
     [
       extension.LoginPlugin(login()),

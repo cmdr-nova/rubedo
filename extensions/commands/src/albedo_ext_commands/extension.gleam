@@ -200,7 +200,7 @@ fn model() -> Command(Invocation) {
 fn reload() -> Command(Invocation) {
   Command(
     "/reload",
-    "Reload cached runtime data: the model catalogs (models.dev and each enabled provider's own list, such as Antigravity, Alibaba, or Codex), the session's skills catalog and extension context, or both. A catalog that cannot be fetched keeps its previous list and is named in the result. A session reload rescans in place — the kernel, its Python namespace, and the prompt cache keep running. The cache TTL table's remote copy is re-fetched with the models catalog.",
+    "Reload cached runtime data: the model catalogs (models.dev and each enabled provider's own list, such as Antigravity, Alibaba, or Codex), the session's skills catalog and extension context, or both. A catalog that cannot be fetched keeps its previous list and is named in the result.",
     [
       Argument(
         "target",

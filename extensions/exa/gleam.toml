@@ -1,6 +1,6 @@
 name = "albedo_ext_exa"
 version = "0.1.0"
-description = "The exa extension: Exa web search with an API key from creds.json"
+description = "The exa extension: Exa web search with an API key"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"
