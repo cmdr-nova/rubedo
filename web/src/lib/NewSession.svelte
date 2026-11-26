@@ -1021,7 +1021,7 @@
               title={[
                 row.model,
                 row.cyberAccess
-                  ? 'Blue is rechecked for this account when creating the session and on every model request; it never silently downgrades.'
+                  ? 'Daybreak Blue for this account; never silently downgrades.'
                   : row.blueReason,
               ]
                 .filter(Boolean)

@@ -239,7 +239,7 @@
 <div class="pane">
   <p class="muted">
     A hook is an address an outside service sends signed events to. Each event
-    wakes the session the hook belongs to, which reads it as a delivery.
+    wakes the session the hook belongs to.
   </p>
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
   {#if secret}

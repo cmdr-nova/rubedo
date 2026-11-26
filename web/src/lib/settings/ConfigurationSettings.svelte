@@ -333,8 +333,8 @@
 
 <div class="pane">
   <p class="lede">
-    Settings declared by the daemon and its extensions. Leave a field empty to
-    use its default; changes apply to the next request that reads them.
+    Leave a field empty to use its default; changes apply to the next request
+    that reads them.
   </p>
   {#if loadError}
     <div class="banner bad" role="alert">
@@ -513,7 +513,7 @@
               >
             </p>
           {:else}
-            <p class="muted">Nothing declares settings.</p>
+            <p class="muted">No settings to show.</p>
           {/if}
         {/each}
       </fieldset>

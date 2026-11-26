@@ -499,8 +499,7 @@
         {/if}
       {:else}
         <p class="quiet">
-          nothing recorded {days === 1 ? 'today' : `in the last ${days} days`} yet;
-          the totals move when a call finishes
+          nothing recorded {days === 1 ? 'today' : `in the last ${days} days`} yet
         </p>
       {/if}
     </section>
@@ -538,12 +537,11 @@
   <details class="about">
     <summary>about these counts</summary>
     <p>
-      totals are hourly counts the daemon keeps beside its request records, and
-      the whole window is cut with the offset this page has now ({offsetName(
-        offset,
-      )}). days across a clock change may therefore differ from their historical
-      local boundaries, and in a zone that is not a whole number of hours from
-      UTC the hour that straddles midnight counts in the earlier day.
+      totals are hourly counts, and the whole window is cut with the offset this
+      page has now ({offsetName(offset)}). days across a clock change may
+      therefore differ from their historical local boundaries, and in a zone
+      that is not a whole number of hours from UTC the hour that straddles
+      midnight counts in the earlier day.
     </p>
     <p>
       a call is one provider request, so a compaction summary and a warm-up ping

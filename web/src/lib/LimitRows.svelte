@@ -45,7 +45,7 @@
    */
   const reason = (limit: Quota): string => {
     const detail = limit.error?.detail ?? limit.error?.code;
-    return `the last poll failed${detail ? `: ${detail}` : ''}`;
+    return `the last check failed${detail ? `: ${detail}` : ''}`;
   };
 
   /** How long ago a limit was read, in words, or that its stamp cannot be read at all. */

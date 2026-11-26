@@ -102,7 +102,7 @@
       <span>$</span><code>{command.command}</code>
     </div>{/if}
   {#if command?.truncated}<p class="notice">
-      Capture hit the 16 MiB retention limit; later output wasn’t retained.
+      Output past 16 MiB is missing; later output was not kept.
     </p>{/if}
   {#if command?.error}<p class="problem" role="alert">{command.error}</p>{/if}
   {#if output.problem || problem}

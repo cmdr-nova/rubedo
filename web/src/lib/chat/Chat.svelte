@@ -1077,7 +1077,7 @@
     } catch (error) {
       answer = {
         name: '!',
-        text: `couldn't save retry identity: ${(error as Error).message ?? error}`,
+        text: `${(error as Error).message ?? error}`,
         failed: true,
       };
       return false;

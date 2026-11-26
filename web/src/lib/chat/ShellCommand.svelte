@@ -248,7 +248,7 @@
     {/if}
     {#if command.error}<p class="error">{command.error}</p>{/if}
     {#if command.truncated}<p class="warning">
-        Capture hit the 16 MiB retention limit; later output wasn’t retained.
+        Output past 16 MiB is missing; later output was not kept.
       </p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if output || next !== null || command.status === 'running'}

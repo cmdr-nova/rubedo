@@ -237,9 +237,7 @@
   {#if mode === 'add'}
     <header>
       <strong>New MCP server</strong>
-      <span
-        >The daemon connects to it once before saving, to check it works.</span
-      >
+      <span>Saving connects once first, to check it works.</span>
     </header>
   {/if}
 

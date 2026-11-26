@@ -431,8 +431,7 @@
           />
         </label>
         <p class="note">
-          leave the speaker hex empty to follow the accent automatically. syntax
-          highlighting is unchanged.
+          leave the speaker hex empty to follow the accent automatically.
         </p>
       </details>
 
@@ -509,8 +508,7 @@
       </div>
       <p class="note">
         any font installed on this computer, by name; a comma adds fallbacks.
-        kept in this browser and a cookie, so every albedo web port opens the
-        same way.
+        the same fonts apply on every albedo web port in this browser.
       </p>
     </div>
 

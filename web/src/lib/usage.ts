@@ -579,7 +579,7 @@ export function resetText(limit: Quota, now: number): string | null {
 export function limitName(limit: Quota): string {
   return (
     limit.label ||
-    (limit.error ? 'last poll failed' : limit.limit_id || 'no limits reported')
+    (limit.error ? 'last check failed' : limit.limit_id || 'no limits reported')
   );
 }
 
@@ -604,7 +604,7 @@ export function limitTitle(limit: Quota, now: number): string {
   else if (limit.resets_at) parts.push('its reset time cannot be read');
   if (limit.error)
     parts.push(
-      `the last poll failed: ${limit.error.detail ?? limit.error.code}`,
+      `the last check failed: ${limit.error.detail ?? limit.error.code}`,
     );
   return parts.join(' · ');
 }

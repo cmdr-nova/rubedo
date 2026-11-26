@@ -207,7 +207,7 @@
         notice =
           result?.state === 'applied'
             ? `choice saved · session reloaded${result.restart_required ? ' · kernel restart required' : ''}`
-            : `choice saved · reload ${result?.state ?? 'returned no session outcome'}`;
+            : `choice saved · reload ${result?.state ?? 'not confirmed'}`;
         if (result?.failure) error = result.failure.detail;
         if (result?.warnings.length)
           notice += ` · ${result.warnings.map((warning) => warning.detail).join(' · ')}`;

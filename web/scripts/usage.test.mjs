@@ -230,7 +230,7 @@ test('a limit says when it was read, when it resets, and why it has no reading',
       limit({ error: { code: 'quota_failed', detail: 'rejected' } }),
       NOW,
     ),
-    /the last poll failed: rejected$/,
+    /the last check failed: rejected$/,
   );
   // A stamp that cannot be read says so instead of claiming a time.
   assert.equal(
@@ -260,7 +260,7 @@ test('limits are grouped by provider and account in the order given, and named f
   );
   assert.equal(
     limitName(limit({ label: '', error: { code: 'x', detail: 'y' } })),
-    'last poll failed',
+    'last check failed',
   );
   assert.equal(limitName(limit({ label: '' })), 'five_hour');
   assert.equal(

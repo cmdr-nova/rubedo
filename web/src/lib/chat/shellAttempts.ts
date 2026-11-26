@@ -23,7 +23,7 @@ function read(): ShellAttempt[] {
     value = JSON.parse(raw);
   } catch {
     throw new Error(
-      'saved shell retry identity is corrupt; refusing to run a new command',
+      'a saved pending command could not be read, so the command was not run',
     );
   }
   if (
@@ -37,7 +37,7 @@ function read(): ShellAttempt[] {
     )
   ) {
     throw new Error(
-      'saved shell retry identity is invalid; refusing to run a new command',
+      'a saved pending command could not be read, so the command was not run',
     );
   }
   return value;
@@ -52,14 +52,14 @@ export function pendingShell(session: string, command: string): ShellAttempt {
   if (prior) return prior;
   if (all.length >= 32)
     throw new Error(
-      'too many unresolved shell retry identities; resolve one before running another',
+      'too many unresolved pending commands; resolve one before running another',
     );
   const attempt = { session, id: uuidv7(), command, at: Date.now() };
   try {
     localStorage.setItem(KEY, JSON.stringify([...all, attempt]));
   } catch (error) {
     throw new Error(
-      `couldn't save shell retry identity: ${(error as Error).message ?? error}`,
+      `couldn't save the pending command: ${(error as Error).message ?? error}`,
     );
   }
   return attempt;
@@ -75,7 +75,7 @@ export function resolveShell(attempt: ShellAttempt): void {
     else localStorage.removeItem(KEY);
   } catch (error) {
     throw new Error(
-      `couldn't clear resolved shell retry identity: ${(error as Error).message ?? error}`,
+      `couldn't clear the pending command: ${(error as Error).message ?? error}`,
     );
   }
 }
