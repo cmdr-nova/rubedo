@@ -126,7 +126,7 @@
 
     {#if servers.length || adding}
       <div class="toolbar">
-        <span class="count">{servers.length ? summaryLine : 'New server'}</span>
+        <span class="count">{servers.length ? summaryLine : 'new server'}</span>
         {#if !adding}
           <button class="primary" onclick={startAdd}>
             <span aria-hidden="true">+</span> add server
@@ -226,8 +226,6 @@
     color: var(--faint);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
     font-weight: var(--weight-strong);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .group:first-child {
     margin-top: 0;

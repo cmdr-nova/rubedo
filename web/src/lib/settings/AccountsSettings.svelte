@@ -17,7 +17,6 @@
   import ConnectProvider from './ConnectProvider.svelte';
   import ProviderCard from './ProviderCard.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
-  import SignIn from './SignIn.svelte';
   import SignInRow from './SignInRow.svelte';
   import {
     allLimited,
@@ -69,7 +68,6 @@
   let renaming = $state<{ id: string; value: string } | null>(null);
   let busy = $state(false);
   let advancedOpen = $state(false);
-  let serviceSignIn = $state<string | null>(null);
 
   $effect(() => {
     if (!active) return;
@@ -219,12 +217,6 @@
       !adding &&
       !connecting,
   );
-  const toolAccounts = $derived(
-    accounts.filter((account) => account.kind === 'service'),
-  );
-  const toolLogins = $derived(
-    (auth?.providers ?? []).filter((provider) => provider.kind === 'service'),
-  );
   const blurb = (extension: string) =>
     services.find((service) => service.extension === extension)?.blurb ??
     loginFor(extension)?.detail ??
@@ -363,7 +355,7 @@
         }}
       >
         <label class="grow"
-          ><span class="sr">New name for {account.label}</span><input
+          ><span class="sr">new name for {account.label}</span><input
             bind:value={renaming.value}
             maxlength="120"
             {@attach (node) => node.select()}
@@ -372,8 +364,8 @@
         <button
           class="primary"
           type="submit"
-          disabled={busy || !renaming.value.trim()}>Save</button
-        ><button type="button" onclick={() => (renaming = null)}>Cancel</button>
+          disabled={busy || !renaming.value.trim()}>save</button
+        ><button type="button" onclick={() => (renaming = null)}>cancel</button>
       </form>
     {:else}
       <div class="line">
@@ -399,7 +391,7 @@
             class="primary small"
             onclick={() =>
               (adding = { extension: account.provider, again: account.id })}
-            >Sign in again</button
+            >sign in again</button
           >{/if}
         <span
           class="state {state.kind}"
@@ -425,7 +417,7 @@
                         moved(order, account.id, -1),
                         mode,
                       ),
-                    )}>Move up</button
+                    )}>move up</button
                 >
               </li>{/if}
             {#if rotating && position < order.length - 1}<li>
@@ -437,7 +429,7 @@
                         moved(order, account.id, 1),
                         mode,
                       ),
-                    )}>Move down</button
+                    )}>move down</button
                 >
               </li>{/if}
             <li>
@@ -446,7 +438,7 @@
                   act(
                     account,
                     () => (renaming = { id: account.id, value: account.label }),
-                  )}>Rename</button
+                  )}>rename</button
               >
             </li>
             {#if login}<li>
@@ -459,14 +451,14 @@
                           extension: account.provider,
                           again: account.id,
                         }),
-                    )}>Sign in again</button
+                    )}>sign in again</button
                 >
               </li>{/if}
             <li>
               <button
                 class="danger"
                 onclick={() => act(account, () => (confirming = account.id))}
-                >Sign out…</button
+                >sign out…</button
               >
             </li>
           </MenuButton>
@@ -476,15 +468,15 @@
     {#if confirming === account.id}
       <div class="confirm" role="group" aria-label="Confirm sign-out">
         <p>
-          <strong>Sign out {account.label}?</strong>
+          <strong>sign out {account.label}?</strong>
           {signOutConsequence(account, accounts)}
         </p>
         <div class="actions">
           <button
             class="danger-fill"
             disabled={busy}
-            onclick={() => signOut(account)}>Sign out</button
-          ><button onclick={() => (confirming = null)}>Keep</button>
+            onclick={() => signOut(account)}>sign out</button
+          ><button onclick={() => (confirming = null)}>keep</button>
         </div>
       </div>
     {/if}
@@ -504,14 +496,14 @@
 {/snippet}
 
 <div class="pane">
-  <p class="muted lead">Pick a model anywhere; albedo picks the account.</p>
+  <p class="muted lead">subscriptions, API keys and account rotation.</p>
   {#if notice}<div class="banner" role="status">{notice}</div>{/if}
   {#if problem}<div class="banner bad" role="alert">{problem}</div>{/if}
 
-  {#if !base || !auth}<p class="muted">Loading accounts…</p>
+  {#if !base || !auth}<p class="muted">loading accounts…</p>
   {:else if firstRun}
     <div class="first">
-      <h3>Sign in to start</h3>
+      <h3>sign in to start</h3>
       <p class="muted">Your subscription works. No API key needed.</p>
       <div class="big">
         {#each services.filter( (service) => loginFor(service.extension) ) as service (service.extension)}
@@ -530,7 +522,7 @@
       <button
         class="link"
         onclick={() => (connecting = { where: 'keys', preset: null })}
-        >Use an API key or endpoint instead</button
+        >use an API key or endpoint instead</button
       >
     </div>
   {:else}
@@ -611,7 +603,7 @@
             class="add"
             disabled={!!adding}
             onclick={() => (adding = { extension })}
-            >+ Add another {label} account</button
+            >+ add another {label} account</button
           >
         {/if}
       </section>
@@ -650,7 +642,7 @@
                   ><span class="faint">key saved on this setup</span></span
                 >
                 <button class="small" onclick={() => editSetup(name)}
-                  >Edit</button
+                  >edit</button
                 >
               </div>
             </li>
@@ -670,7 +662,7 @@
           <button
             class="add"
             onclick={() => (connecting = { where: 'keys', preset: null })}
-            >+ Add a key</button
+            >+ add a key</button
           >
         {/if}
       </section>
@@ -678,7 +670,7 @@
 
     {#if unconnected.length || !showKeys}
       <section class="more" aria-label="Not connected">
-        <h4>Not connected</h4>
+        <h4>not connected</h4>
         <div class="actions">
           {#each unconnected as extension (extension)}<button
               disabled={!!adding}
@@ -688,7 +680,7 @@
                 label={serviceLabel(extension)}
                 size={14}
                 bare
-              /> Sign in to {serviceLabel(extension)}</button
+              /> sign in to {serviceLabel(extension)}</button
             >{/each}
           {#if !showKeys}<button
               onclick={() => (connecting = { where: 'keys', preset: null })}
@@ -701,7 +693,7 @@
     {#if Object.keys(profiles).length}
       <div class="start">
         <label
-          ><span>New sessions start on</span>
+          ><span>new sessions start on</span>
           <select
             value={base.value.default_profile ?? ''}
             onchange={(event) =>
@@ -722,54 +714,10 @@
     {/if}
   {/if}
 
-  {#if base && auth && (toolAccounts.length || toolLogins.length)}
-    <section class="more" aria-label="Tool sign-ins">
-      <h4>Tool sign-ins</h4>
-      <p class="hint">
-        Accounts extensions use for things other than answering, such as Colab
-        runtimes.
-      </p>
-      {#each toolAccounts as account (account.id)}
-        <div class="tool">
-          <ProviderIcon
-            name={account.provider}
-            label={account.label}
-            size={14}
-          /><span class="grow"
-            ><strong>{account.label}</strong>
-            <span class="faint">{account.detail}</span></span
-          >{#if account.source !== 'env'}<button
-              disabled={busy}
-              onclick={() => accountAction(() => removeAccount(account.id))}
-              >Sign out</button
-            >{/if}
-        </div>
-      {/each}
-      {#if serviceSignIn}
-        {@const provider = toolLogins.find((item) => item.id === serviceSignIn)}
-        {#if provider}<SignIn
-            {provider}
-            ondone={async () => {
-              serviceSignIn = null;
-              await reloadAuth();
-            }}
-            oncancel={() => (serviceSignIn = null)}
-          />{/if}
-      {:else if toolLogins.length}
-        <div class="actions">
-          {#each toolLogins as provider (provider.id)}<button
-              onclick={() => (serviceSignIn = provider.id)}
-              >{provider.label.replace(/^add\s+/i, 'Add ')}</button
-            >{/each}
-        </div>
-      {/if}
-    </section>
-  {/if}
-
   {#if base && auth}
     <details class="advanced" bind:open={advancedOpen}>
       <summary
-        >Advanced <span class="faint">endpoints, protocols, named setups</span
+        >advanced <span class="faint">endpoints, protocols, named setups</span
         ></summary
       >
       <div class="advanced-body">
@@ -816,7 +764,7 @@
         {#if connecting?.where !== 'advanced'}<div class="actions">
             <button
               onclick={() => (connecting = { where: 'advanced', preset: null })}
-              >Connect a provider</button
+              >connect a provider</button
             >
           </div>{/if}
       </div>
@@ -875,8 +823,6 @@
     margin: 0;
     color: var(--muted);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     font-weight: var(--weight-strong);
   }
   .grow {
@@ -1084,17 +1030,6 @@
   .more .actions button {
     gap: 8px;
   }
-  .tool {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border: 1px solid var(--selected);
-    border-radius: 8px;
-    background: var(--surface);
-  }
-
   .first {
     display: flex;
     flex-direction: column;

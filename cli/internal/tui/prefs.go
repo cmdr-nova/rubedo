@@ -13,10 +13,10 @@ import (
 
 // kept in tui.json on this machine, not in the daemon's settings
 type terminalPrefs struct {
-	Names nameStyle
 	// SessionFilter is the tokens the session list starts from; nil is the
 	// default, and an empty one filters nothing.
 	SessionFilter *string
+	Names         nameStyle
 }
 
 const defaultSessionFilter = "-is:worktree"
@@ -135,12 +135,12 @@ func terminalSection() daemon.ExtensionSettingsSection {
 	savedFilter.Text = prefs.SessionFilter
 	return daemon.ExtensionSettingsSection{
 		Name:        prefsFile,
-		Label:       "Display",
+		Label:       "display",
 		Category:    configTerminal,
 		Description: "For this terminal client only.",
 		Fields: []daemon.ExtensionSetting{{
 			Key:         prefsDisplayKey,
-			Label:       "Names",
+			Label:       "names",
 			Description: "Model and reasoning levels by id, or by name, in lowercase or as written.",
 			Kind:        daemon.SettingChoices,
 			Rows:        []protocol.DeclaredSettingRow{{Name: prefsModelNames, Unset: nameStyleExamples[namesIDs]}},
@@ -148,7 +148,7 @@ func terminalSection() daemon.ExtensionSettingsSection {
 			Saved:       saved,
 		}, {
 			Key:         prefsSessionKey,
-			Label:       "Session filter",
+			Label:       "session filter",
 			Description: "Tokens the session list starts from, such as -is:worktree. Leave empty to disable the default filter. Press Ctrl+X to restore -is:worktree.",
 			Kind:        daemon.SettingText,
 			AllowEmpty:  true,

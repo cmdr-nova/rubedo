@@ -275,6 +275,13 @@ migration or drop its name. See [downgrades](migrations.md#downgrades).
 
 ## Preserve client conventions
 
+Use lowercase for settings titles, navigation, controls, and status labels.
+Preserve the spelling of service names, acronyms, and user-entered values. Give
+the same destination the same name in the [web](web.md#settings) and
+[terminal](tui.md#settings) clients. Name the service once on its row, such as
+**Honcho**. Use a separate action, such as **sign in**, on the button or
+keyboard hint.
+
 For terminal screens, follow
 [Add or change a terminal screen](tui-contributing.md). Reuse the shared layout,
 filtering, confirmation, and request-generation contracts. Check the result

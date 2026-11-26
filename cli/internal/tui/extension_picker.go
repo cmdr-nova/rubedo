@@ -60,7 +60,7 @@ func NewExtensionPickerModel(conn *daemon.Connection, sessionID string) Extensio
 		Conn:       conn,
 		SessionID:  sessionID,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search extensions"),
+		listView:   newListView("find an extension"),
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/terminalui"
 	"cmp"
+	"slices"
 	"strings"
 
 	"albedo/cli/internal/tui/chrome"
@@ -40,6 +41,23 @@ func (m LoginModel) openBrowserCmd(urlStr string) tea.Cmd {
 // inputWidth leaves the frame's margin and the field's label their room.
 func (m LoginModel) inputWidth() int {
 	return max(8, m.Width-10-ansi.StringWidth(m.fieldLabel()))
+}
+
+func (m LoginModel) acceptsSignInInput() bool {
+	login, ok := m.signInFor(m.Provider)
+	return !ok || slices.Contains(login.Flows, "manual")
+}
+
+// Device grants supply the code in their instructions and complete in the browser.
+func (m LoginModel) deviceInstructions(width int) []string {
+	lines := paneNote(m.LoginInstructions, width)
+	if m.SignInURL != "" && !strings.Contains(m.LoginInstructions, m.SignInURL) {
+		lines = append(lines, linkRows(m.SignInURL, width)...)
+	}
+	if m.SignInURL == "" && m.LoginInstructions == "" {
+		return paneNote(cmp.Or(m.Status, "waiting for the sign-in page…"), width)
+	}
+	return lines
 }
 
 // signInOver reports a sign-in that failed, was cancelled or expired, so the
@@ -94,7 +112,14 @@ func (m LoginModel) overlay(screen string) string {
 
 func (m LoginModel) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
-	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/accounts")
+	path := "/accounts"
+	if m.destination != "" {
+		path = "/settings › " + string(m.destination)
+	}
+	if m.firstRunTools {
+		path = "/accounts › tool sign-ins"
+	}
+	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(path)
 	if m.advanced {
 		title += chrome.DefaultStyles.Faint.Render(" › ") + chrome.DefaultStyles.Muted.Render("advanced")
 	}
@@ -115,7 +140,14 @@ func (m LoginModel) Page() terminalui.Page {
 	}
 	if m.signingInline() {
 		f := m.accountsFrame(title, right, footer)
-		if !m.signInOver() {
+		if !m.signInOver() && !m.acceptsSignInInput() {
+			f.Filter = ""
+			// Short terminals have no detail pane. Use the whole body for the device code.
+			if m.Height < 16 {
+				f.List = func(w, _ int) []string { return inset(m.deviceInstructions(max(1, w-1))) }
+				f.Detail = nil
+			}
+		} else if !m.signInOver() {
 			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
 		} else {
 			f.Filter = chrome.PromptLead() + chrome.DefaultStyles.Faint.Render("the sign-in did not finish")
@@ -156,7 +188,7 @@ func (m LoginModel) accountsFrame(title, right, footer string) terminalui.Page {
 // filterLine is the question's input line; a step that is only waiting on the
 // daemon takes no input and shows none.
 func (m LoginModel) filterLine() string {
-	if m.Step == StepSaving || m.signInOver() {
+	if m.Step == StepSaving || m.signInOver() || m.Step == StepOAuth && !m.acceptsSignInInput() {
 		return ""
 	}
 	return chrome.PromptLead() + chrome.DefaultStyles.Muted.Render(m.fieldLabel()+"  ") + m.TextInput.View()
@@ -183,6 +215,9 @@ func (m LoginModel) body(width int) []string {
 	case StepOAuth:
 		if m.signInOver() {
 			return []string{chrome.DefaultStyles.Muted.Render("The sign-in did not finish.")}
+		}
+		if !m.acceptsSignInInput() {
+			return m.deviceInstructions(width)
 		}
 		lines := []string{chrome.DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…"))}
 		if m.LoginInstructions != "" {
@@ -288,6 +323,9 @@ func (m LoginModel) hints() []chrome.Hint {
 	case m.signInOver():
 		return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepOAuth:
+		if !m.acceptsSignInInput() {
+			return []chrome.Hint{{Key: "esc", Does: "cancel"}}
+		}
 		return []chrome.Hint{{Key: "enter", Does: "submit code"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepAPIKey && m.Draft.APIKey != "":
 		return []chrome.Hint{{Key: "enter", Does: "keeps the saved key"}, {Key: "esc", Does: "cancel"}}

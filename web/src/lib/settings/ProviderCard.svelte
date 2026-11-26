@@ -378,7 +378,7 @@
           {#if own[0]}<button
               class="primary"
               onclick={() => onsetup(own[0].id, own[0].endpoint)}
-              >Choose a model for it</button
+              >choose a model for it</button
             >{/if}
         </div>
       {/if}
@@ -400,7 +400,7 @@
                   }}
                 >
                   <label
-                    ><span class="sr">New name for {name}</span><input
+                    ><span class="sr">new name for {name}</span><input
                       bind:value={renaming.value}
                       maxlength="64"
                       spellcheck="false"
@@ -410,10 +410,10 @@
                     class="primary"
                     type="submit"
                     disabled={!validName(renaming.value) ||
-                      !!settings.profiles[renaming.value]}>Rename</button
+                      !!settings.profiles[renaming.value]}>rename</button
                   >
                   <button type="button" onclick={() => (renaming = null)}
-                    >Cancel</button
+                    >cancel</button
                   >
                 </form>
               {:else}
@@ -615,7 +615,7 @@
                 {#if !keyAccountExtensions.has(extension) && extension !== 'vertex' && (p.has_key || !login)}<label
                     ><span
                       >{p.has_key
-                        ? 'Replace the API key saved on this setup'
+                        ? 'replace the API key saved on this setup'
                         : 'API key for this setup'}</span
                     ><input
                       type="password"
@@ -624,7 +624,7 @@
                       spellcheck="false"
                     /></label
                   >{/if}
-                <div class="actions"><button type="submit">Save</button></div>
+                <div class="actions"><button type="submit">save</button></div>
               </form>
             {/if}
           </details>
@@ -637,7 +637,7 @@
               </p>
               {#if settings.default_profile === name}
                 <label
-                  ><span>New sessions will start with</span>
+                  ><span>new sessions will start with</span>
                   <select bind:value={removing.next}
                     ><option value={null}>nothing chosen</option
                     >{#each others as other (other)}<option value={other}
@@ -647,8 +647,8 @@
                 </label>
               {/if}
               <div class="actions">
-                <button class="danger" onclick={remove}>Remove</button><button
-                  onclick={() => (removing = null)}>Keep</button
+                <button class="danger" onclick={remove}>remove</button><button
+                  onclick={() => (removing = null)}>keep</button
                 >
               </div>
             </div>
@@ -674,10 +674,10 @@
                 class="primary"
                 type="submit"
                 disabled={!validName(copying.value) ||
-                  !!settings.profiles[copying.value]}>Add setup</button
+                  !!settings.profiles[copying.value]}>add setup</button
               >
               <button type="button" onclick={() => (copying = null)}
-                >Cancel</button
+                >cancel</button
               >
             </form>
             {#if p.has_key && !p.account_id}<p class="hint">
@@ -688,11 +688,11 @@
             <div class="actions">
               {#if settings.default_profile !== name}<button
                   onclick={() => save({ default_profile: name })}
-                  >Start new sessions here</button
+                  >start new sessions here</button
                 >{/if}
               {#if named}<button
                   onclick={() => (renaming = { name, value: name })}
-                  >Rename</button
+                  >rename</button
                 >{/if}
               <button
                 onclick={() =>
@@ -702,14 +702,14 @@
                       named ? name : extension,
                       Object.keys(settings.profiles),
                     ),
-                  })}>Add another {label} setup…</button
+                  })}>add another {label} setup…</button
               >
               <button
                 onclick={() =>
                   (removing = {
                     name,
                     next: others.find((other) => other !== name) ?? null,
-                  })}>Remove</button
+                  })}>remove</button
               >
             </div>
           {/if}
@@ -734,7 +734,7 @@
                 }}
               >
                 <label class="grow"
-                  ><span class="sr">New name for {account.label}</span><input
+                  ><span class="sr">new name for {account.label}</span><input
                     bind:value={accountRename.value}
                     maxlength="120"
                   /></label
@@ -742,9 +742,9 @@
                 <button
                   class="primary"
                   type="submit"
-                  disabled={busy || !accountRename.value.trim()}>Save</button
+                  disabled={busy || !accountRename.value.trim()}>save</button
                 ><button type="button" onclick={() => (accountRename = null)}
-                  >Cancel</button
+                  >cancel</button
                 >
               </form>
             {:else}
@@ -764,9 +764,9 @@
                         (accountRename = {
                           id: account.id,
                           value: account.label,
-                        })}>Rename</button
+                        })}>rename</button
                     ><button onclick={() => (accountRemove = account.id)}
-                      >Remove</button
+                      >remove</button
                     ></span
                   >{/if}
               </div>
@@ -799,8 +799,8 @@
                         accountAction(async () => {
                           await removeAccount(account.id);
                           accountRemove = null;
-                        })}>Remove</button
-                    ><button onclick={() => (accountRemove = null)}>Keep</button
+                        })}>remove</button
+                    ><button onclick={() => (accountRemove = null)}>keep</button
                     >
                   </div>
                 </div>
@@ -858,22 +858,22 @@
                 type="submit"
                 disabled={busy ||
                   !addingKey.key.trim() ||
-                  !addingKey.endpoint.trim()}>Save key</button
+                  !addingKey.endpoint.trim()}>save key</button
               ><button type="button" onclick={() => (addingKey = null)}
-                >Cancel</button
+                >cancel</button
               >
             </div>
           </form>
         {:else}
           <div class="actions">
             {#if login}<button onclick={() => (signingIn = true)}
-                >Sign in with {own.length ? 'another' : 'a'}
+                >sign in with {own.length ? 'another' : 'a'}
                 {label} account</button
               >{/if}
             {#if keyAccountExtensions.has(extension)}<button
                 onclick={() =>
                   (addingKey = { endpoint: keyEndpoint, key: '', label: '' })}
-                >Add {own.some((account) => account.kind === 'key')
+                >add {own.some((account) => account.kind === 'key')
                   ? 'another'
                   : 'an'} API key</button
               >{/if}
@@ -1076,8 +1076,6 @@
     margin: 0;
     color: var(--muted);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     font-weight: var(--weight-strong);
   }
   .account {

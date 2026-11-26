@@ -23,6 +23,7 @@ function describe(error: unknown): string {
 export class SignInFlow {
   id = $state('');
   url = $state<string | null>(null);
+  instructions = $state('');
   progress = $state('starting the sign-in');
   problem = $state('');
   #attempt = 0;
@@ -45,6 +46,7 @@ export class SignInFlow {
     const mine = this.#attempt;
     this.id = '';
     this.url = null;
+    this.instructions = '';
     this.progress = 'starting the sign-in';
     this.problem = '';
     try {
@@ -60,8 +62,10 @@ export class SignInFlow {
       this.#live = login.id;
       this.id = login.id;
       this.url = login.url ? safeHref(login.url) : null;
+      this.instructions = login.instructions || '';
       this.progress =
-        login.instructions || 'Finish signing in on the page that opened.';
+        login.progress ||
+        (this.instructions ? '' : 'complete the sign-in in your browser.');
       if (this.url) window.open(this.url, '_blank', 'noopener');
       await this.#follow(mine, login.id);
     } catch (error) {
@@ -83,6 +87,8 @@ export class SignInFlow {
     this.#live = id;
     this.id = id;
     this.url = url ? safeHref(url) : null;
+    this.problem = '';
+    this.instructions = '';
     this.progress = 'waiting for the browser';
     try {
       await this.#follow(mine, id);
@@ -127,6 +133,7 @@ export class SignInFlow {
         this.problem = `Sign-in ${state.state}${state.failure ? `: ${state.failure.detail}` : ''}`;
         return;
       }
+      if (state.instructions) this.instructions = state.instructions;
       if (state.progress) this.progress = state.progress;
       if (!this.url && state.url) this.url = safeHref(state.url);
     }

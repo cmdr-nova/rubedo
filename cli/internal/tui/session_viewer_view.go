@@ -445,6 +445,8 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 	if sec == secAction {
 		glyph, title, hint, fg := "✦ ", "New session", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
 		switch item.ID {
+		case "settings":
+			glyph, title, hint, fg = "◇ ", "settings", "connections and preferences", chrome.DefaultStyles.Muted
 		case "archive":
 			glyph, title, hint, fg = "▤ ", "Archive", counted(len(m.archivedIDs), "session"), chrome.DefaultStyles.Muted
 		case "login":
@@ -581,6 +583,8 @@ func (m SessionViewer) actionPreview(id string, inner, height int) []string {
 		lines = append(lines, "", chrome.GradientText("New session", true), "",
 			chrome.DefaultStyles.Muted.Render("start fresh in ")+lipgloss.NewStyle().Render(sessionText(m.workspacePlace())), "",
 			chrome.DefaultStyles.Faint.Render("enter ")+chrome.DefaultStyles.Muted.Render("begin"))
+	case "settings":
+		lines = []string{"", chrome.DefaultStyles.Bold.Render("settings"), "", chrome.DefaultStyles.Muted.Render("connections and preferences"), "", chrome.DefaultStyles.Faint.Render("enter open")}
 	case "archive":
 		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ Archive"), "",
 			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list."), "",

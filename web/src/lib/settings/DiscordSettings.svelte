@@ -278,7 +278,7 @@
         a bot.
       </p>
       {#if onopen}<button onclick={() => onopen('extensions')}
-          >Open extensions</button
+          >open extensions</button
         >{/if}
     </div>
   {:else}
@@ -314,7 +314,7 @@
           {#if bot.invite_url}<div class="inline">
               <code class="grow url">{bot.invite_url}</code><button
                 onclick={() => copy(bot.invite_url!, bot.id)}
-                >{copied === bot.id ? 'Copied' : 'Copy invite'}</button
+                >{copied === bot.id ? 'copied' : 'copy invite'}</button
               >
             </div>{/if}
 
@@ -341,7 +341,7 @@
               >
               <label
                 ><span
-                  >New token <em>(leave empty to keep the current one)</em
+                  >new token <em>(leave empty to keep the current one)</em
                   ></span
                 ><input
                   type="password"
@@ -356,20 +356,20 @@
                   type="submit"
                   disabled={busy === bot.id ||
                     !editing.name.trim() ||
-                    !discordId(editing.owner)}>Save</button
+                    !discordId(editing.owner)}>save</button
                 ><button type="button" onclick={() => (editing = null)}
-                  >Cancel</button
+                  >cancel</button
                 >
               </div>
             </form>
           {:else if removing === bot.id}
             <div class="confirm" role="group" aria-label="Confirm deletion">
-              <span>Delete {bot.name} and its channel and DM settings?</span
+              <span>delete {bot.name} and its channel and DM settings?</span
               ><button
                 class="danger"
                 disabled={busy === bot.id}
-                onclick={() => remove(bot)}>Delete</button
-              ><button onclick={() => (removing = null)}>Keep</button>
+                onclick={() => remove(bot)}>delete</button
+              ><button onclick={() => (removing = null)}>keep</button>
             </div>
           {:else}
             <div class="actions">
@@ -377,7 +377,7 @@
                 onclick={() => expand(bot)}
                 aria-expanded={open === bot.id}
                 >{open === bot.id
-                  ? 'Hide channels and DMs'
+                  ? 'hide channels and DMs'
                   : 'Channels and DMs'}</button
               >
               <button
@@ -389,20 +389,20 @@
                     token: '',
                   };
                   removing = null;
-                }}>Edit</button
+                }}>edit</button
               >
               <button
                 onclick={() => {
                   removing = bot.id;
                   editing = null;
-                }}>Delete</button
+                }}>delete</button
               >
             </div>
           {/if}
 
           {#if open === bot.id}
             <div class="detail">
-              <h4>Channels</h4>
+              <h4>channels</h4>
               {#if guilds === 'loading'}<p class="sub">Asking Discord…</p>
               {:else if typeof guilds === 'string'}<p class="sub">{guilds}</p>
               {:else if !guilds.length}<p class="sub">
@@ -459,7 +459,7 @@
                 {/each}
               {/if}
 
-              <h4>Direct messages</h4>
+              <h4>direct messages</h4>
               {#if dms === 'loading'}<p class="sub">Loading…</p>
               {:else if typeof dms === 'string'}<p class="sub warn">{dms}</p>
               {:else}
@@ -489,13 +489,13 @@
                                   request.user_id,
                                   request.username,
                                 ),
-                              )}>Allow</button
+                              )}>allow</button
                           ><button
                             disabled={busy === `dm:${bot.id}`}
                             onclick={() =>
                               dm(bot, () =>
                                 dismissDiscordRequest(bot.id, request.user_id),
-                              )}>Dismiss</button
+                              )}>dismiss</button
                           ></span
                         >
                       </li>
@@ -515,7 +515,7 @@
                           onclick={() =>
                             dm(bot, () =>
                               removeDiscordUser(bot.id, person.user_id),
-                            )}>Remove</button
+                            )}>remove</button
                         >
                       </li>
                     {/each}
@@ -537,7 +537,7 @@
                   }}
                 >
                   <label class="grow"
-                    ><span>Allow someone by user ID</span><input
+                    ><span>allow someone by user ID</span><input
                       bind:value={adding.user}
                       inputmode="numeric"
                       spellcheck="false"
@@ -553,7 +553,7 @@
                   <button
                     type="submit"
                     disabled={!discordId(adding.user) ||
-                      busy === `dm:${bot.id}`}>Allow</button
+                      busy === `dm:${bot.id}`}>allow</button
                   >
                 </form>
               {/if}
@@ -617,9 +617,9 @@
               !creating.session ||
               !creating.token.trim() ||
               !discordId(creating.owner)}
-            >{busy === 'new' ? 'Adding…' : 'Add bot'}</button
+            >{busy === 'new' ? 'adding…' : 'add bot'}</button
           ><button type="button" onclick={() => (creating = null)}
-            >Cancel</button
+            >cancel</button
           >
         </div>
       </form>
@@ -635,7 +635,7 @@
             };
             problem = '';
           }}
-          disabled={!free.length}>New bot</button
+          disabled={!free.length}>new bot</button
         >{#if !free.length && sessions.length}<span class="sub"
             >Every session already has a bot.</span
           >{/if}
@@ -663,8 +663,6 @@
   h4 {
     color: var(--muted);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     font-weight: var(--weight-strong);
     margin-top: 4px;
   }

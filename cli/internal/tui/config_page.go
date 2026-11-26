@@ -29,9 +29,10 @@ import (
 // default applies again, and every save carries the group validator last
 // read.
 type ConfigPageModel struct {
-	UI   daemon.UIPreferences
-	Conn *daemon.Connection
-	Form *configForm
+	UI          daemon.UIPreferences
+	Conn        *daemon.Connection
+	Form        *configForm
+	destination settingsDestination
 	// Sections are the group as the daemon last reported it, and the
 	// terminal's own section, in category order; ETag is the validator the
 	// next daemon save has to match.
@@ -105,13 +106,13 @@ var configCategories = []struct {
 	category daemon.SettingCategory
 	label    string
 }{
-	{daemon.SettingWebSearch, "Web search"},
-	{daemon.SettingContext, "Context"},
-	{daemon.SettingAgents, "Agents"},
-	{daemon.SettingModelsAndCaching, "Models & caching"},
-	{daemon.SettingTools, "Tools"},
-	{"chat_display", "Chat"},
-	{configTerminal, "Terminal"},
+	{daemon.SettingWebSearch, "web search"},
+	{daemon.SettingContext, "context"},
+	{daemon.SettingAgents, "agents"},
+	{daemon.SettingModelsAndCaching, "models & caching"},
+	{daemon.SettingTools, "tools"},
+	{"chat_display", "chat"},
+	{configTerminal, "terminal"},
 }
 
 // configCategory is where category stands among the headings, and its label.
@@ -128,7 +129,7 @@ func NewConfigPageModel(conn *daemon.Connection) ConfigPageModel {
 	return ConfigPageModel{
 		Conn:       conn,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search settings"),
+		listView:   newListView("find a setting"),
 	}
 }
 
@@ -364,10 +365,10 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 	chat := daemon.ExtensionSettingsSection{
 		Name:     chatDisplaySection,
 		Category: "chat_display",
-		Label:    "Display",
+		Label:    "display",
 		Fields: []daemon.ExtensionSetting{{
 			Key:         "assistant_name",
-			Label:       "Assistant name",
+			Label:       "assistant name",
 			Description: "Sender label shared by all chats. Press Ctrl+X to restore albedo.",
 			Kind:        daemon.SettingText,
 			Saved:       name,
@@ -386,6 +387,16 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 	var rows []listEntry
 	m.places = map[string]configPlace{}
 	for _, section := range m.Sections {
+		dest := extensionFields
+		switch section.Name {
+		case prefsFile:
+			dest = terminalDisplay
+		case chatDisplaySection:
+			dest = chatDisplay
+		}
+		if m.destination != "" && m.destination != dest {
+			continue
+		}
 		if len(section.Fields) == 0 {
 			rows = append(rows, m.sectionEntry(section))
 			continue
@@ -595,6 +606,12 @@ func (m ConfigPageModel) status() (string, bool) {
 	case m.Notice != "":
 		return notice(m.Notice, m.noticeWarns), true
 	}
+	if m.destination == terminalDisplay {
+		return chrome.DefaultStyles.Faint.Render("this terminal"), false
+	}
+	if m.destination != "" {
+		return chrome.DefaultStyles.Faint.Render("shared daemon"), false
+	}
 	return chrome.DefaultStyles.Faint.Render(counted(len(m.Sections), "section")), false
 }
 
@@ -643,7 +660,11 @@ func (m ConfigPageModel) Page() terminalui.Page {
 	case m.Error != "" && len(m.Sections) == 0:
 		lv.Empty = "Could not load settings."
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/config"), "", m.footer(width))
+	title := "/config"
+	if m.destination != "" {
+		title = "/settings › " + string(m.destination)
+	}
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
 	} else {

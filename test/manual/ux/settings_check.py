@@ -36,7 +36,7 @@ async def check(ui: kit.Review) -> None:
         return await ui.page.wait_for(
             role=role,
             name=name,
-            exact=name not in {"extension config"},
+            exact=name not in {"extension settings"},
         )
 
     async def click(name: str) -> None:
@@ -45,7 +45,7 @@ async def check(ui: kit.Review) -> None:
     async def fill(name: str, text: str) -> None:
         await ui.page.fill(
             await node(
-                "searchbox" if name == "Filter extension config" else "textbox", name
+                "searchbox" if name == "filter extension settings" else "textbox", name
             ),
             text,
         )
@@ -145,18 +145,20 @@ async def check(ui: kit.Review) -> None:
     assert (await node("switch", "compact title bars"))["checked"] != was
     print("PASS browser preferences survive reload")
 
-    await click("login")
+    await click("providers")
     await ui.page.select(
-        await node("combobox", "New sessions start with"), "settings-other"
+        await node("combobox", "new sessions start on"), "settings-other"
     )
     await ui.page.wait_for(
-        role="combobox", name="New sessions start with", value="settings-other"
+        role="combobox",
+        name="new sessions start on",
+        value="OpenAI-compatible · settings-other",
     )
     assert (await read("providers"))["default_profile"] == "settings-other"
     print(
         "PASS the providers page saves where new sessions start as soon as it changes"
     )
-    await click("extension config")
+    await click("extension settings")
     await node("navigation", "Extension config categories")
     assert await ui.js("""() => {
       const nav = document.querySelector('[aria-label="Extension config categories"]');
@@ -164,13 +166,13 @@ async def check(ui: kit.Review) -> None:
       const headings = [...document.querySelectorAll('[data-category]')].map(h => h.textContent.trim());
       return JSON.stringify(names) === JSON.stringify(headings);
     }""")
-    await click("Agents")
+    await click("agents")
     await frame()
     assert (
         await ui.js(
             "document.querySelector('.categories [aria-current]')?.textContent.trim()"
         )
-        == "Agents"
+        == "agents"
     )
     wheel = await ui.js("""() => {
       const root = document.querySelector('.settings .content');
@@ -184,12 +186,12 @@ async def check(ui: kit.Review) -> None:
         await ui.js(
             "document.querySelector('.categories [aria-current]')?.textContent.trim()"
         )
-        == "Context"
+        == "context"
     )
     print(
         "PASS category outline follows page order, jumps, and tracks manual scrolling"
     )
-    await fill("Filter extension config", "Subagents")
+    await fill("filter extension settings", "Subagents")
     assert await ui.js("document.querySelectorAll('.categories button').length") == 1
     await node("textbox", "Open children")
     await fill("Open children", "14")
@@ -204,12 +206,14 @@ async def check(ui: kit.Review) -> None:
         == 1
     )
     print("PASS reopening settings returns to its board and preserves the draft")
-    await click("extension config")
+    await click("tool sign-ins")
+    await node("region", "Honcho")
+    await click("extension settings")
     assert (await node("textbox", "Open children"))["value"] == "14"
     await click("Close window")
     await node("button", "discard changes and close")
     await click("keep editing")
-    await click("Save")
+    await click("save")
     await saved()
     group = await read("extension_settings")
     subagents = next(s for s in group["sections"] if s["name"] == "subagents")
@@ -221,23 +225,23 @@ async def check(ui: kit.Review) -> None:
 
     await fill("Open children", "15")
     await patch("extension_settings", {"values": {"subagents": {"maxDepth": 4}}})
-    await click("Save")
-    await node("button", "Discard my edits and reload")
+    await click("save")
+    await node("button", "discard my edits and reload")
     assert (await node("textbox", "Open children"))["value"] == "15"
-    assert (await node("button", "Save"))["disabled"]
-    await click("Discard my edits and reload")
+    assert (await node("button", "save"))["disabled"]
+    await click("discard my edits and reload")
     await ui.page.wait_for(role="textbox", name="Open children", value="14")
     assert (await node("textbox", "Nesting depth"))["value"] == "4"
     print("PASS stale saves retain edits and never overwrite another client's change")
 
     await fill("Open children", "0")
-    await click("Save")
+    await click("save")
     await node("alert", "")
     assert (await node("textbox", "Open children"))["value"] == "0"
     await fill("Open children", "9" * 100)
-    assert (await node("button", "Save"))["disabled"]
+    assert (await node("button", "save"))["disabled"]
     await fill("Open children", "")
-    await click("Save")
+    await click("save")
     await saved()
     group = await read("extension_settings")
     subagents = next(s for s in group["sections"] if s["name"] == "subagents")
@@ -265,15 +269,15 @@ async def check(ui: kit.Review) -> None:
     await ui.size(390, 844)
     await click("settings")
     await node("dialog", "Settings")
-    await click("extension config")
-    await click("Agents")
+    await ui.page.select(await node("combobox", "settings section"), "configuration")
+    await click("agents")
     await frame()
     assert await ui.js("""() => {
       const dialog = document.querySelector('dialog');
       const active = dialog.querySelector('.categories [aria-current]');
       const heading = dialog.querySelector('[data-category=agents]').getBoundingClientRect();
       const outline = dialog.querySelector('.categories').getBoundingClientRect();
-      return active?.textContent.trim() === 'Agents' && heading.top >= outline.bottom;
+      return active?.textContent.trim() === 'agents' && heading.top >= outline.bottom;
     }""")
     await click("Close settings")
     await frame()

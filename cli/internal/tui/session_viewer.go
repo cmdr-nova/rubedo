@@ -82,9 +82,15 @@ type SessionViewer struct {
 	// standing for itself when the daemon's recent list does not carry it.
 	order  []*daemon.Session
 	groups []sessionGroup
-	rename chrome.RenameField
+	// Filter is the chips the list is under, shown below the search.
+	Filter           []daemon.FilterChip
+	typed            daemon.SessionFilter
+	typedOrder       []int
+	suggestDismissed string
 	PickerModel
+	rename        chrome.RenameField
 	sectionCounts [len(sectionTitles)]int
+	suggestIdx    int
 	// stale says order and the picker rows predate the listing SetSessions
 	// kept, and first that this viewer has never built them: its first build
 	// picks the session to open on. ensure does both.
@@ -93,13 +99,7 @@ type SessionViewer struct {
 	HasActive    bool
 	ArchiveView  bool
 	Saving       bool
-	// Filter is the chips the list is under, shown below the search.
-	Filter           []daemon.FilterChip
-	typed            daemon.SessionFilter
-	typedOrder       []int
-	filterMenu       bool
-	suggestIdx       int
-	suggestDismissed string
+	filterMenu   bool
 }
 
 // workspacePlace is the viewer's folder as text, its host labelled the way
@@ -140,6 +140,7 @@ func sessionViewerActions(workspace string) []PickerItem {
 		{ID: "new", Label: "New session", Detail: workspace},
 		{ID: "login", Label: "Accounts", Detail: "sign in, rotation, sign-out"},
 		{ID: "archive", Label: "Archive", Detail: "browse archived sessions"},
+		{ID: "settings", Label: "settings", Detail: "connections and preferences"},
 	}
 }
 

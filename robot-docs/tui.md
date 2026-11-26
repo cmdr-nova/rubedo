@@ -85,6 +85,19 @@ composer. The list keeps the highlight visible in short terminals.
 [Models](models.md#reasoning-defaults) owns the saved choice and provider
 resolution contract.
 
+## Settings
+
+Choose **settings** in the session picker or open `/settings` in chat to browse
+**connections**, **agent**, and **preferences**. Type to filter the
+destinations. Tool service names also match **tool sign-ins**, so searching for
+**Honcho** leads to its account screen. Enter opens the selected destination.
+Escape returns to the same place in the index.
+[`settings_index.go`](../cli/internal/tui/settings_index.go) routes each choice
+to the screen that owns it. Session-specific choices appear when a session is
+open. Use the shared
+[client conventions](contributing.md#preserve-client-conventions) when naming a
+destination.
+
 ## Terminal preferences
 
 [`prefs.go`](../cli/internal/tui/prefs.go) owns what the terminal client keeps
@@ -94,13 +107,14 @@ defaults. A save replaces the file atomically and keeps keys this client does
 not know, so other versions can share the file. Do not store daemon settings or
 anything another client needs there.
 
-`/config` lists the file as its last section, under Terminal, with fields drawn
-with the same rows and keys as the daemon's sections. A pick there writes the
-file instead of the daemon, so it takes no settings validator. The saved value
-applies to every open screen at once, without a restart.
+`/config` lists the file as its last section, under **terminal**, with fields
+drawn with the same rows and keys as the daemon's sections. A pick there writes
+the file instead of the daemon, so it takes no settings validator. The saved
+value applies to every open screen at once, without a restart.
 
-Under Chat, **Assistant name** sets the sender label for all web and terminal
-clients connected to the daemon. Press Ctrl+X on the field to restore `albedo`.
+Under **chat**, **assistant name** sets the sender label for all web and
+terminal clients connected to the daemon. Press Ctrl+X on the field to restore
+`albedo`.
 
 `model names` picks `ids`, the default, `lowercase`, or `names`, which `/config`
 shows as how each writes one model, and `tui.json` stores by name. With `ids`,
@@ -114,7 +128,7 @@ matches both the name and the id, and its details show the name the row leaves
 out.
 
 `sessionFilter` holds the tokens the start screen lists under, `-is:worktree`
-unless changed, and `/config` shows it as **Session filter**. A token typed in
+unless changed, and `/config` shows it as **session filter**. A token typed in
 the search, `is:worktree`, `is:pinned`, or `is:archived` with an optional
 leading `-`, replaces the saved one for its field and is left out of the words
 matched; the screen lists again from the daemon under the result, shows the
@@ -134,21 +148,23 @@ live in one table, `accountServices`; other sign-in services keep the daemon's
 label and detail. Each service section ends with a row that adds an account, and
 a service with two or more accounts numbers them and shows its rotation mode on
 the section rule. With no accounts, no keys, and no setups, the screen shows the
-first-run sign-in choices instead of the list.
+first-run choices, including **tool sign-ins** when a service is available.
 
-Enter signs in, or signs in again for an account that needs it. The sign-in runs
-inline: the row waits in its section, the search line takes a code or callback
-URL, and the pane shows the link. It asks no setup or model question, because
-the daemon joins the new account to the service's profiles. Ctrl+O opens the
-browser again and Escape cancels the sign-in.
+Enter starts sign-in or renews an account that needs it. The row stays in its
+section while sign-in runs. For a device grant, confirm the displayed code in
+your browser. Providers with manual sign-in also accept a code or callback URL
+in the terminal. Ctrl+O reopens the link when a browser opener is available.
+Escape cancels the sign-in. The daemon joins new model accounts to the service's
+profiles.
 
 Tab cycles the service's rotation mode and Alt+Up or Alt+Down reorder its
 accounts. Both write through
 [`daemon.SaveServiceRotation`](../cli/internal/daemon/rotation.go), which owns
 the client mapping from one service order and mode to the profiles of that
 extension. Ctrl+R renames an account. Ctrl+X asks to sign out in the footer and
-names what keeps running or stops. Environment accounts cannot be renamed or
-signed out.
+names what keeps running or stops. In **tool sign-ins**, Enter on a connected
+saved account opens the same confirmation. Environment accounts cannot be
+renamed or signed out.
 
 The advanced row opens the setups list in
 [`login_accounts.go`](../cli/internal/tui/login_accounts.go). It keeps profile

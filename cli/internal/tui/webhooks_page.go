@@ -87,7 +87,7 @@ func NewWebhooksPageModel(conn *daemon.Connection, sessionID string) WebhooksPag
 		SessionID:  sessionID,
 		Mounted:    true,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search webhooks"),
+		listView:   newListView("find a webhook"),
 	}
 }
 

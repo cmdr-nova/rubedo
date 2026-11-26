@@ -85,33 +85,34 @@
         >{:else}<span class="spinner" aria-hidden="true"></span>{/if}
       <div class="grow">
         {#if signIn.problem}
-          <strong>Sign-in didn't finish</strong>
+          <strong>sign-in didn't finish</strong>
           <p class="bad" role="alert">{signIn.problem}</p>
         {:else}
           <strong>{title}</strong>
+          {#if signIn.instructions}<p>{signIn.instructions}</p>{/if}
           <p class="hint" role="status">
             {hint}
             {#if signIn.url || (manual && signIn.id)}Different computer?{/if}
             {#if signIn.url}<button class="link" onclick={copy}
-                >{copied ? 'Link copied' : 'Copy link'}</button
+                >{copied ? 'link copied' : 'copy link'}</button
               >{/if}{#if signIn.url && manual && signIn.id}{' · '}{/if}{#if manual && signIn.id}<button
                 class="link"
                 aria-expanded={pasting}
-                onclick={() => (pasting = !pasting)}>Paste code</button
+                onclick={() => (pasting = !pasting)}>paste code</button
               >{/if}
           </p>
         {/if}
       </div>
       <div class="actions">
         {#if signIn.problem}<button onclick={() => signIn.start()}
-            >Try again</button
+            >try again</button
           >{:else if signIn.url}<a
             class="button"
             href={signIn.url}
             target="_blank"
-            rel="noopener noreferrer">Open page</a
+            rel="noopener noreferrer">open page</a
           >{/if}
-        <button onclick={cancel}>Cancel</button>
+        <button onclick={cancel}>cancel</button>
       </div>
     </div>
     {#if pasting && !signIn.problem}
@@ -132,7 +133,7 @@
           /></label
         >
         <button class="primary" type="submit" disabled={!code.trim()}
-          >Send</button
+          >send</button
         >
       </form>
     {/if}

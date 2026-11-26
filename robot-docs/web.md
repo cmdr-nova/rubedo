@@ -313,8 +313,8 @@ accounts for chat zoom. On phones it is a bottom sheet. The actual default level
 carries its source annotation. Choosing that row returns to following the
 default. Unknown defaults stay unknown. Arrow keys move focus, Enter selects,
 and Escape closes without saving. Model details contain the profile-bypass
-action. Changes affect this session; profile defaults remain in Settings →
-Accounts, under Advanced.
+action. Changes affect this session. Profile defaults are under **settings**,
+**providers**, **advanced**.
 
 During session creation, selecting a model advances to the task. Its reasoning
 word opens the same menu. The model lists and composer prefer catalog display
@@ -431,14 +431,18 @@ The transform has consequences for what a window holds:
 
 ## Settings
 
-In Appearance, **Assistant name** sets the sender label above replies across all
-web and terminal clients connected to the daemon. Press Enter or leave the field
-to save. Clear it to restore `albedo`.
+In **appearance**, **assistant name** sets the sender label above replies across
+all web and terminal clients connected to the daemon. Press Enter or leave the
+field to save. Clear it to restore `albedo`.
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
-Its sections include [web search](web-search.md), [webhooks](webhooks.md), and
-[Discord](discord.md). Their services enforce the corresponding daemon-side
-rules. A client view is not an authorization boundary.
+Use the grouped sidebar in a wide window or the section picker in a narrow
+window. **connections** has separate destinations for **providers** and **tool
+sign-ins**. Honcho and Google Colab use **tool sign-ins**. See the
+[client conventions](contributing.md#preserve-client-conventions) for settings
+labels. Other settings pages include [web search](web-search.md),
+[webhooks](webhooks.md), and [Discord](discord.md). Their services enforce the
+corresponding daemon-side rules. A client view is not an authorization boundary.
 
 [`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
 shows provider accounts grouped by service: Claude, ChatGPT and Gemini first,
@@ -468,7 +472,8 @@ Sign-ins run inline as a row of their service's group through
 page reloads `/auth` and the providers group, because the daemon creates or
 joins the service's profiles (see [authentication](auth.md)). Sign out never
 asks the page to repair profiles first. Its confirmation states what happens
-next. Tool sign-ins (`kind: service`) stay in their own small section.
+next. [`ToolSignIns.svelte`](../web/src/lib/settings/ToolSignIns.svelte) groups
+service accounts (`kind: service`) by extension under **tool sign-ins**.
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns

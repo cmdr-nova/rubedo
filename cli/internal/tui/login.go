@@ -61,6 +61,7 @@ type removal struct {
 }
 
 type LoginModel struct {
+	destination     settingsDestination
 	termsLogin      daemon.SignIn
 	readCtx         context.Context
 	cancelReads     context.CancelFunc
@@ -107,6 +108,7 @@ type LoginModel struct {
 	Height                 int
 	Step                   LoginStep
 	firstCursor            int
+	firstRunTools          bool
 	// Editing changes the saved profile Name in place: it saves without
 	// making Name the default and comes back to the list.
 	Editing bool
@@ -533,6 +535,11 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 			m.focus = rowAdvanced
 			return m, m.backToChoose()
 		case StepChoose, StepOAuthModels:
+			if m.firstRunTools {
+				m.firstRunTools = false
+				m.destination = ""
+				return m, m.backToChoose()
+			}
 			return m, func() tea.Msg { return LoginCancelMsg{} }
 		case StepProtocol:
 			m.Step = StepAPIKey
@@ -564,6 +571,9 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 		return m, m.pickUpdate(msg)
 	}
 
+	if m.Step == StepOAuth && !m.signInOver() && !m.acceptsSignInInput() {
+		return m, nil
+	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "enter" {
 		switch m.Step {
 		case StepName:

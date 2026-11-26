@@ -29,9 +29,7 @@ func (m *Workspace) returnToChat() tea.Cmd {
 func (m *Workspace) openLogin(name string) tea.Cmd {
 	previous := m.Login.Close()
 	m.Login = NewLoginModel(m.Conn, name, m.openBrowser)
-	m.Login.SetSize(m.Width, m.Height)
-	m.State = AppStateLogin
-	return tea.Batch(previous, m.Login.Init())
+	return tea.Batch(previous, m.openScreen(AppStateLogin, &m.Login))
 }
 
 func (m *Workspace) openSessions() tea.Cmd {
@@ -48,6 +46,9 @@ type screen interface {
 
 func (m *Workspace) openScreen(state AppState, s screen) tea.Cmd {
 	s.SetSize(m.Width, m.Height)
+	if n := len(m.settingsPath); n > 0 && m.settingsPath[n-1] == m.State {
+		m.settingsPath = append(m.settingsPath, state)
+	}
 	m.State = state
 	return s.Init()
 }

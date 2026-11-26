@@ -237,3 +237,19 @@ func TestLoginFailedReadKeepsTheRows(t *testing.T) {
 		t.Fatalf("the failed read is not reported: %q", m.Error)
 	}
 }
+
+// Honcho's device code is confirmed on the provider's site. Treating terminal
+// input as a callback sent it to /input and replaced the active poll generation.
+func TestDeviceSignInKeepsPollingWhenCodeIsTypedInTerminal(t *testing.T) {
+	m := accountsModel(70, 20)
+	m.SignIns = append(m.SignIns, daemon.SignIn{Provider: "honcho", Kind: "service", Flows: []string{"browser"}})
+	m.signInInline("honcho", "")
+	m, _ = m.Update(signInStartedMsg{Gen: m.Generation, ID: "device"})
+	gen := m.Generation
+	for _, key := range append(typedKeys("ABCD-1234"), tea.KeyPressMsg{Code: tea.KeyEnter}) {
+		m, _ = m.Update(key)
+	}
+	if m.Generation != gen || m.LoginID != "device" || m.TextInput.Value() != "" {
+		t.Fatal("terminal input interrupted the pending device sign-in")
+	}
+}

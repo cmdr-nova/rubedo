@@ -2,6 +2,7 @@
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
+  import ToolSignIns from './settings/ToolSignIns.svelte';
   import McpSettings from './settings/McpSettings.svelte';
   import { mcp } from './settings/mcp.svelte';
   import { settingsNav } from './settingsNav.svelte';
@@ -15,71 +16,40 @@
     onclose,
     showHeader = false,
   }: { onclose: () => void; showHeader?: boolean } = $props();
-  const sections = [
+  const groups = [
     {
-      id: 'appearance',
-      label: 'appearance',
-      detail: 'Colours, fonts and text size',
+      label: 'connections',
+      scope: 'shared daemon',
+      sections: [
+        { id: 'accounts', label: 'providers' },
+        { id: 'tool-sign-ins', label: 'tool sign-ins' },
+        { id: 'mcp', label: 'MCP servers' },
+        { id: 'discord', label: 'Discord' },
+        { id: 'webhooks', label: 'webhooks' },
+      ],
+    },
+    {
+      label: 'agent',
+      scope: 'shared daemon',
+      sections: [
+        { id: 'extensions', label: 'extensions' },
+        { id: 'configuration', label: 'extension settings' },
+        { id: 'web-search', label: 'web search' },
+      ],
+    },
+    {
+      label: 'preferences',
       scope: 'this browser',
-    },
-    {
-      id: 'layout',
-      label: 'layout',
-      detail: 'Make room for the way you work',
-      scope: 'this browser',
-    },
-    {
-      id: 'notifications',
-      label: 'notifications',
-      detail: 'Know when your sessions need you',
-      scope: 'this browser',
-    },
-    {
-      id: 'discord',
-      label: 'discord',
-      detail: 'Bring Discord channels into a session',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'configuration',
-      label: 'extension config',
-      detail: 'Tools, context and agent limits',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'extensions',
-      label: 'extensions',
-      detail: 'Enable or disable extensions globally',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'accounts',
-      label: 'accounts',
-      detail: 'Pick a model anywhere; albedo picks the account.',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'mcp',
-      label: 'MCP servers',
-      detail: 'Tools and services your sessions reach',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'web-search',
-      label: 'web search',
-      detail: 'Which providers search, and in what order',
-      scope: 'shared daemon',
-    },
-    {
-      id: 'webhooks',
-      label: 'webhooks',
-      detail: 'Let outside services wake a session',
-      scope: 'shared daemon',
+      sections: [
+        { id: 'appearance', label: 'appearance' },
+        { id: 'layout', label: 'layout' },
+        { id: 'notifications', label: 'notifications' },
+      ],
     },
   ] as const;
-  type Section = (typeof sections)[number]['id'];
-  let selected = $state<Section>('appearance');
-  let visited = $state<Section[]>(['appearance']);
+  type Section = (typeof groups)[number]['sections'][number]['id'];
+  let selected = $state<Section>('accounts');
+  let visited = $state<Section[]>(['accounts']);
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
   let extensionsSaving = $state(false);
@@ -92,9 +62,10 @@
   let configurationDirty = $state(false);
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
-  const current = $derived(
-    sections.find((section) => section.id === selected)!,
+  const group = $derived(
+    groups.find((g) => g.sections.some((s) => s.id === selected))!,
   );
+  const current = $derived(group.sections.find((s) => s.id === selected)!);
   const dirty = $derived(configurationDirty);
 
   function choose(id: Section) {
@@ -107,7 +78,9 @@
   // Another surface (the palette) can ask to open Settings on a section.
   $effect(() => {
     if (settingsNav.request) {
-      choose(settingsNav.request as Section);
+      const id = settingsNav.request;
+      if (groups.some((g) => g.sections.some((s) => s.id === id)))
+        choose(id as Section);
       settingsNav.request = null;
     }
   });
@@ -170,26 +143,50 @@
         >
       </header>{/if}
     <nav class="nowheel holds-wheel" aria-label="Settings sections">
-      <p class="nav-label">your workspace</p>
-      {#each sections as section, index (section.id)}
-        {#if index === 3}<p class="nav-label shared">albedo</p>{/if}
-        <button
-          aria-current={selected === section.id ? 'page' : undefined}
-          onclick={() => choose(section.id)}
-        >
-          {section.label}
-          {#if section.id === 'mcp' && mcp.attention.length}<span
-              class="count"
-              aria-hidden="true">{mcp.attention.length}</span
-            ><span class="visually-hidden"
-              >, {mcp.attention.length} need sign-in</span
-            >{/if}
-          {#if section.id === 'configuration' && configurationDirty}<span
-              class="draft"
-              aria-label="unsaved changes">●</span
-            >{/if}
-        </button>
+      {#each groups as group (group.label)}
+        <div class="nav-group" role="group" aria-label={group.label}>
+          <p class="nav-label">{group.label}</p>
+          {#each group.sections as section (section.id)}
+            <button
+              aria-current={selected === section.id ? 'page' : undefined}
+              onclick={() => choose(section.id)}
+            >
+              {section.label}
+              {#if section.id === 'mcp' && mcp.attention.length}<span
+                  class="count"
+                  aria-hidden="true">{mcp.attention.length}</span
+                ><span class="visually-hidden"
+                  >, {mcp.attention.length} need sign-in</span
+                >{/if}
+              {#if section.id === 'configuration' && configurationDirty}<span
+                  class="draft"
+                  aria-label="unsaved changes">●</span
+                >{/if}
+            </button>
+          {/each}
+        </div>
       {/each}
+      <select
+        class="section-picker"
+        aria-label="settings section"
+        value={selected}
+        onchange={(event) => choose(event.currentTarget.value as Section)}
+      >
+        {#each groups as group (group.label)}
+          <optgroup label={group.label}>
+            {#each group.sections as section (section.id)}
+              <option value={section.id}
+                >{section.label}{section.id === 'configuration' &&
+                configurationDirty
+                  ? ' · unsaved changes'
+                  : ''}{section.id === 'mcp' && mcp.attention.length
+                  ? ' · ' + mcp.attention.length + ' need sign-in'
+                  : ''}</option
+              >
+            {/each}
+          </optgroup>
+        {/each}
+      </select>
     </nav>
     <div
       class="content nowheel"
@@ -197,7 +194,7 @@
       bind:this={content}
     >
       <div class="section-heading">
-        <span class="scope">{current.scope}</span>
+        <span class="scope">{group.scope}</span>
         <h2>{current.label}</h2>
       </div>
       {#if confirming}
@@ -232,8 +229,16 @@
         </section>
       {/if}
       {#if visited.includes('accounts')}
-        <section hidden={selected !== 'accounts'} aria-label="Accounts">
+        <section hidden={selected !== 'accounts'} aria-label="providers">
           <AccountsSettings active={selected === 'accounts'} />
+        </section>
+      {/if}
+      {#if visited.includes('tool-sign-ins')}
+        <section
+          hidden={selected !== 'tool-sign-ins'}
+          aria-label="tool sign-ins"
+        >
+          <ToolSignIns active={selected === 'tool-sign-ins'} />
         </section>
       {/if}
       {#if visited.includes('web-search')}
@@ -352,25 +357,26 @@
   nav {
     display: flex;
     flex-direction: column;
-    padding: 26px 14px 20px;
+    padding: 18px 14px;
+    gap: 18px;
     background: var(--rail);
     overflow-y: auto;
   }
   .nav-label {
-    margin: 0 12px 10px;
-    color: var(--faint);
+    margin: 0 12px 4px;
+    color: var(--muted);
     font-size: calc(var(--type-xs) * var(--ui-scale));
     letter-spacing: 0.04em;
   }
-  .nav-label.shared {
-    margin-top: 28px;
+  .section-picker {
+    display: none;
   }
   nav button {
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 11px 12px;
+    padding: 7px 12px;
     text-align: left;
     border-radius: 8px;
     background: transparent;
@@ -508,20 +514,27 @@
       padding: max(14px, env(safe-area-inset-top)) 18px 14px;
     }
     nav {
-      flex-direction: row;
-      gap: 4px;
-      overflow-x: auto;
-      padding: 10px 14px;
+      display: block;
+      padding: 10px 16px;
       border-bottom: 1px solid var(--selected);
     }
-    nav button {
-      width: auto;
-      flex: none;
-      white-space: nowrap;
-      padding: 10px 12px;
-    }
-    .nav-label {
+    .nav-group {
       display: none;
+    }
+    .section-picker {
+      display: block;
+      width: 100%;
+      min-height: 40px;
+      padding: 6px 10px;
+      color: var(--text);
+      background: var(--field);
+      border: 1px solid var(--selected);
+      border-radius: 8px;
+      font: inherit;
+    }
+    .section-picker:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
     .content {
       --content-pad-x: 22px;

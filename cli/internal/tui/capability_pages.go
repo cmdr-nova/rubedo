@@ -90,7 +90,7 @@ func NewCapabilityPageModel(conn *daemon.Connection, sessionID, kind string) Cap
 	return CapabilityPageModel{
 		Conn: conn, SessionID: sessionID, Kind: kind,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search " + noun + "s"),
+		listView:   newListView("search " + noun + "s"),
 	}
 }
 

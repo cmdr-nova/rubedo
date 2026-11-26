@@ -98,8 +98,8 @@ func NewDiscordPageModel(conn *daemon.Connection, sessionID string) DiscordPageM
 		SessionID:  sessionID,
 		Mounted:    true,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search bots"),
-		inner:      newListView("Search channels"),
+		listView:   newListView("find a bot"),
+		inner:      newListView("find a channel"),
 		ticker:     nextPageGeneration(),
 		now:        time.Now,
 	}
@@ -528,7 +528,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 func (m DiscordPageModel) openBot(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
 	m.Open, m.Tab = bot.ID, discordChannels
 	m.Guilds, m.GuildsErr, m.DMs = nil, "", daemon.DiscordDMs{}
-	m.inner = newListView("Search channels")
+	m.inner = newListView("find a channel")
 	m.inner.setSize(m.Width, m.Height)
 	return m.reload()
 }
@@ -561,7 +561,7 @@ func (m DiscordPageModel) detailKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 	switch msg.String() {
 	case "tab", "shift+tab":
 		m.Tab = 1 - m.Tab
-		m.inner = newListView(map[discordTab]string{discordChannels: "Search channels", discordDMs: "Search people"}[m.Tab])
+		m.inner = newListView(map[discordTab]string{discordChannels: "find a channel", discordDMs: "find a person"}[m.Tab])
 		m.inner.setSize(m.Width, m.Height)
 		m.setInner()
 		return m, nil

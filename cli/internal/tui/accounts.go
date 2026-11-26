@@ -59,7 +59,7 @@ func nextRotation(id string) string {
 // The sections and rows of /accounts that are not a service's own.
 const (
 	sectionKeys     = "API keys"
-	sectionTools    = "tool sign-ins"
+	sectionTools    = string(toolSignIns)
 	sectionMore     = "sign in to more"
 	sectionAdvanced = "advanced"
 
@@ -92,6 +92,9 @@ func (m LoginModel) serviceName(extension string) (label, blurb string) {
 		return accountServices[i].Label, accountServices[i].Blurb
 	}
 	if login, ok := m.signInFor(extension); ok {
+		if login.Kind == "service" {
+			return toolName(login), login.Detail
+		}
 		return cmp.Or(login.Label, extension), login.Detail
 	}
 	return extension, ""
@@ -263,7 +266,7 @@ func (m LoginModel) signingInline() bool {
 // accountsEmpty reports the first run: nothing signed in, no key and no
 // setup, so the screen offers the sign-ins up front instead of a list.
 func (m LoginModel) accountsEmpty() bool {
-	if !m.loaded || len(m.Profiles.Providers) > 0 || m.signingInline() {
+	if m.destination == toolSignIns || !m.loaded || len(m.Profiles.Providers) > 0 || m.signingInline() {
 		return false
 	}
 	return !slices.ContainsFunc(m.Accounts, func(a daemon.Account) bool { return a.Kind != "service" })
@@ -303,11 +306,116 @@ func (m *LoginModel) buildAccountsPicker() {
 	}
 	var rows []listEntry
 	titles := map[string]func(width int) string{}
-	pendingRow := func(section string) listEntry {
-		return listEntry{key: rowPending, section: section, name: "signing in…", draw: func(int, []int) string {
-			return chrome.DefaultStyles.Agent.Render("◌") + "  " + chrome.DefaultStyles.Agent.Render("signing in… finish in your browser")
-		}, detail: m.pendingPane}
+	if m.destination == toolSignIns {
+		rows = m.toolRows()
+	} else {
+		rows = m.modelAccountRows(titles)
 	}
+
+	if !slices.ContainsFunc(rows, func(r listEntry) bool { return r.key == keep }) {
+		keep = ""
+		if i := slices.IndexFunc(rows, func(r listEntry) bool { return strings.HasPrefix(r.key, rowAccount) }); i >= 0 {
+			keep = rows[i].key
+		}
+	}
+	if m.signingInline() {
+		keep = rowPending
+	}
+	if !m.loaded {
+		// Nothing is known until the daemon answers, not even what to add.
+		rows = nil
+	}
+	p := loginPick{listView: newListView("find an account")}
+	p.Empty = "loading accounts…"
+	if m.destination == toolSignIns && m.loaded {
+		p.Empty = "no tool sign-ins available"
+	}
+	if !m.loaded && m.Error != "" {
+		p.Empty = "could not load accounts"
+	}
+	p.setSize(m.Width, m.Height)
+	p.sectionTitle = func(section string, width int) string {
+		if title, ok := titles[section]; ok {
+			return title(width)
+		}
+		return chrome.SectionRule(section, 0, width)
+	}
+	for _, r := range rows {
+		p.items = append(p.items, loginItem{ID: r.key, Label: r.name})
+	}
+	p.setRows(rows)
+	if i := slices.IndexFunc(p.shown, func(s listShown) bool { return p.rows[s.row].key == keep }); i >= 0 {
+		p.Cursor = i
+	}
+	m.ChoosePicker = p
+}
+
+func (m LoginModel) pendingRow(section string) listEntry {
+	return listEntry{key: rowPending, section: section, name: "signing in…", draw: func(int, []int) string {
+		return chrome.DefaultStyles.Agent.Render("◌") + "  " + chrome.DefaultStyles.Agent.Render("signing in… finish in your browser")
+	}, detail: m.pendingPane}
+}
+
+// toolName is the service name used beside a separate action. The daemon's
+// label can be a full menu action, such as "sign in to honcho".
+func toolName(login daemon.SignIn) string {
+	switch login.Provider {
+	case "honcho":
+		return "Honcho"
+	case "colab":
+		return "Google Colab"
+	default:
+		return cmp.Or(login.Label, login.Provider)
+	}
+}
+
+func (m LoginModel) toolRows() []listEntry {
+	var rows []listEntry
+	connected := map[string]bool{}
+	section := sectionTools
+	if m.destination == toolSignIns {
+		section = ""
+	}
+	for _, a := range m.Accounts {
+		if a.Kind != "service" {
+			continue
+		}
+		connected[a.Provider] = true
+		service, detail := m.serviceName(a.Provider)
+		status := "connected"
+		if a.NeedsSignIn {
+			status = "needs sign-in"
+		}
+		row := listEntry{
+			key: rowAccount + a.ID, section: section, name: service, desc: a.Label,
+			tag: chrome.DefaultStyles.Muted.Render(status), search: []string{a.Provider, a.Email, detail},
+			detail: func(width int) []string {
+				lines := paneTitle(service, detail, width)
+				lines = append(lines, factRows("account", a.Label, width)...)
+				return append(lines, factRows("status", status, width)...)
+			},
+		}
+		rows = append(rows, row)
+	}
+	for _, login := range m.SignIns {
+		if login.Kind != "service" {
+			continue
+		}
+		if _, pending := m.pendingIn(login.Provider); pending {
+			rows = append(rows, m.pendingRow(section))
+		} else if !connected[login.Provider] {
+			rows = append(rows, listEntry{
+				key: rowTool + login.Provider, section: section, name: toolName(login),
+				tag: chrome.DefaultStyles.Muted.Render("signed out"), search: []string{login.Provider, login.Detail},
+				detail: func(width int) []string { return paneTitle(toolName(login), login.Detail, width) },
+			})
+		}
+	}
+	return rows
+}
+
+func (m LoginModel) modelAccountRows(titles map[string]func(int) string) []listEntry {
+	var rows []listEntry
 	var more []listEntry
 	for _, g := range m.serviceGroups() {
 		reSign, pending := m.pendingIn(g.Extension)
@@ -321,14 +429,14 @@ func (m *LoginModel) buildAccountsPicker() {
 		titles[section] = m.groupTitle(g)
 		for i, a := range g.Accounts {
 			if pending && reSign == a.ID {
-				rows = append(rows, pendingRow(section))
+				rows = append(rows, m.pendingRow(section))
 				continue
 			}
 			rows = append(rows, m.accountRow(a, section, g, i))
 		}
 		switch {
 		case pending && reSign == "":
-			rows = append(rows, pendingRow(section))
+			rows = append(rows, m.pendingRow(section))
 		case g.HasLogin:
 			rows = append(rows, m.addRow(rowAdd+g.Extension, section, "add a "+g.Label+" account", m.servicePane(g)))
 		}
@@ -348,33 +456,8 @@ func (m *LoginModel) buildAccountsPicker() {
 	} else {
 		more = append(more, m.moreRow(rowKeys, "API key or endpoint", keyBlurb, m.keysPane()))
 	}
-	var tools []listEntry
-	for _, login := range m.SignIns {
-		if login.Kind != "service" {
-			continue
-		}
-		signedIn := false
-		for _, a := range m.Accounts {
-			if a.Provider == login.Provider && a.Kind == "service" {
-				signedIn = true
-				tools = append(tools, m.accountRow(a, sectionTools, serviceGroup{}, 0))
-			}
-		}
-		if _, pending := m.pendingIn(login.Provider); pending {
-			tools = append(tools, pendingRow(sectionTools))
-		} else if !signedIn {
-			tools = append(tools, m.addRow(rowTool+login.Provider, sectionTools, "sign in to "+login.Label, m.toolPane(login)))
-		}
-	}
-	if len(tools) > 0 {
-		count := 0
-		for _, t := range tools {
-			if strings.HasPrefix(t.key, rowAccount) {
-				count++
-			}
-		}
-		titles[sectionTools] = func(width int) string { return accountsRule("tool sign-ins", count, "", width) }
-		rows = append(rows, tools...)
+	if m.destination == "" {
+		rows = append(rows, m.toolRows()...)
 	}
 	if len(more) > 0 {
 		titles[sectionMore] = func(width int) string { return accountsRule(sectionMore, -1, "", width) }
@@ -390,36 +473,7 @@ func (m *LoginModel) buildAccountsPicker() {
 		},
 		detail: m.advancedPane})
 
-	if !slices.ContainsFunc(rows, func(r listEntry) bool { return r.key == keep }) {
-		keep = ""
-		if i := slices.IndexFunc(rows, func(r listEntry) bool { return strings.HasPrefix(r.key, rowAccount) }); i >= 0 {
-			keep = rows[i].key
-		}
-	}
-	if m.signingInline() {
-		keep = rowPending
-	}
-	if !m.loaded {
-		// Nothing is known until the daemon answers, not even what to add.
-		rows = nil
-	}
-	p := loginPick{listView: newListView("Search")}
-	p.Empty = "loading accounts…"
-	p.setSize(m.Width, m.Height)
-	p.sectionTitle = func(section string, width int) string {
-		if title, ok := titles[section]; ok {
-			return title(width)
-		}
-		return chrome.SectionRule(section, 0, width)
-	}
-	for _, r := range rows {
-		p.items = append(p.items, loginItem{ID: r.key, Label: r.name})
-	}
-	p.setRows(rows)
-	if i := slices.IndexFunc(p.shown, func(s listShown) bool { return p.rows[s.row].key == keep }); i >= 0 {
-		p.Cursor = i
-	}
-	m.ChoosePicker = p
+	return rows
 }
 
 // accountsRule heads a section: " ─ Claude 2 · one at a time ───". A
@@ -606,13 +660,6 @@ func (m LoginModel) keysPane() func(int) []string {
 	}
 }
 
-func (m LoginModel) toolPane(login daemon.SignIn) func(int) []string {
-	return func(width int) []string {
-		lines := paneTitle(login.Label, login.Detail, width)
-		return append(lines, paneNote("A sign-in tools use, not models. enter signs in.", width)...)
-	}
-}
-
 func (m LoginModel) advancedPane(width int) []string {
 	lines := paneTitle("Setups", "advanced", width)
 	return append(lines, paneNote("enter opens the named setups behind your accounts: which model each starts on, endpoints, protocols, keys, and accounts pinned to one setup.", width)...)
@@ -622,7 +669,11 @@ func (m LoginModel) advancedPane(width int) []string {
 // machine, and where the account will go.
 func (m LoginModel) pendingPane(width int) []string {
 	label, _ := m.serviceName(m.Provider)
-	lines := paneTitle("Signing in to "+label, "", width)
+	lines := paneTitle("signing in to "+label, "", width)
+	if !m.acceptsSignInInput() {
+		lines = append(lines, m.deviceInstructions(width)...)
+		return lines
+	}
 	if m.SignInURL == "" {
 		lines = append(lines, chrome.DefaultStyles.Muted.Render(cmp.Or(m.Status, "starting sign-in…")))
 	} else {
@@ -661,7 +712,14 @@ func (m LoginModel) accountsHints(width int) []chrome.Hint {
 		if m.signInOver() {
 			return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "back"}}
 		}
-		return []chrome.Hint{{Key: "enter", Does: "submit code"}, {Key: "ctrl+o", Does: "open browser again"}, {Key: "esc", Does: "cancel sign-in"}}
+		var hints []chrome.Hint
+		if m.acceptsSignInInput() {
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "submit code"})
+		}
+		if m.openBrowser != nil && m.SignInURL != "" {
+			hints = append(hints, chrome.Hint{Key: "ctrl+o", Does: "open browser"})
+		}
+		return append(hints, chrome.Hint{Key: "esc", Does: "cancel sign-in"})
 	}
 	row, ok := m.ChoosePicker.highlighted()
 	if !ok {
@@ -686,13 +744,19 @@ func (m LoginModel) accountsHints(width int) []chrome.Hint {
 		return []chrome.Hint{{Key: "enter", Does: "sign in again"}, {Key: "↑↓", Does: "move"}, {Key: "ctrl+x", Does: "sign out"}, {Key: "esc", Does: "back"}}
 	}
 	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
+	if m.destination == toolSignIns {
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "sign out"})
+	}
 	if g, ok := m.groupOf(a); ok && g.rotates() {
 		hints = append(hints, chrome.Hint{Key: "tab", Does: "rotation"}, chrome.Hint{Key: "alt+↑↓", Does: "order"})
 	}
 	if width >= 100 {
 		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 	}
-	return append(hints, chrome.Hint{Key: "ctrl+x", Does: "sign out"}, chrome.Hint{Key: "esc", Does: "back"})
+	if m.destination != toolSignIns {
+		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "sign out"})
+	}
+	return append(hints, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // accountsFooter is the list's keys with the status or error beside them,
@@ -853,8 +917,13 @@ func (m *LoginModel) chooseAccountsRow(id string) tea.Cmd {
 		provider := id[strings.IndexByte(id, ':')+1:]
 		return m.signInInline(provider, "")
 	case strings.HasPrefix(id, rowAccount):
-		if a, ok := m.accountByID(strings.TrimPrefix(id, rowAccount)); ok && a.NeedsSignIn {
-			return m.signInInline(a.Provider, a.ID)
+		if a, ok := m.accountByID(strings.TrimPrefix(id, rowAccount)); ok {
+			if a.NeedsSignIn {
+				return m.signInInline(a.Provider, a.ID)
+			}
+			if m.destination == toolSignIns && a.Source != "env" {
+				return m.confirmRemoval(removal{Kind: "account", Provider: a.Provider, ID: a.ID, Label: a.Label})
+			}
 		}
 	}
 	return nil
@@ -880,6 +949,8 @@ func (m *LoginModel) signInInline(provider, accountID string) tea.Cmd {
 func (m *LoginModel) endInline() tea.Cmd {
 	if m.reSignIn != "" {
 		m.focus = rowAccount + m.reSignIn
+	} else if login, ok := m.signInFor(m.Provider); ok && login.Kind == "service" {
+		m.focus = rowTool + m.Provider
 	} else {
 		m.focus = rowAdd + m.Provider
 	}
@@ -931,7 +1002,11 @@ func (m LoginModel) firstRunRows() []accountService {
 			rows = append(rows, s)
 		}
 	}
-	return append(rows, accountService{Extension: rowKeys, Label: "Other…", Blurb: "API keys, OpenRouter, Bedrock, any compatible endpoint"})
+	rows = append(rows, accountService{Extension: rowKeys, Label: "other…", Blurb: "API keys, OpenRouter, Bedrock, any compatible endpoint"})
+	if m.destination == "" && (slices.ContainsFunc(m.SignIns, func(s daemon.SignIn) bool { return s.Kind == "service" }) || slices.ContainsFunc(m.Accounts, func(a daemon.Account) bool { return a.Kind == "service" })) {
+		rows = append(rows, accountService{Extension: sectionTools, Label: sectionTools, Blurb: "accounts used by extensions"})
+	}
+	return rows
 }
 
 // firstRunKey moves through and picks from the first run's choices.
@@ -944,6 +1019,11 @@ func (m *LoginModel) firstRunKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.firstCursor = min(len(rows)-1, m.firstCursor+1)
 	case "enter":
 		row := rows[min(m.firstCursor, len(rows)-1)]
+		if row.Extension == sectionTools {
+			m.firstRunTools = true
+			m.destination = toolSignIns
+			return m.backToChoose()
+		}
 		if row.Extension == rowKeys {
 			return m.chooseKeyProvider()
 		}
@@ -964,13 +1044,13 @@ func (m LoginModel) firstRunList(width, _ int) []string {
 		if row.Plans != "" {
 			detail = row.Plans + " · " + row.Blurb
 		}
-		name := chrome.Cell(row.Label, 12, false)
+		name := chrome.Cell(row.Label, 14, false)
 		if i == m.firstCursor {
-			line := chrome.SelectBar() + " " + chrome.DefaultStyles.Prompt.Render("› ") + chrome.DefaultStyles.Bold.Render(name) + chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…"))
+			line := chrome.SelectBar() + " " + chrome.DefaultStyles.Prompt.Render("› ") + chrome.DefaultStyles.Bold.Render(name) + chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-19), "…"))
 			lines = append(lines, chrome.SelectedLine(line, width))
 			continue
 		}
-		lines = append(lines, "    "+name+chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-17), "…")))
+		lines = append(lines, "    "+name+chrome.DefaultStyles.Muted.Render(ansi.Truncate(detail, max(1, width-19), "…")))
 	}
 	lines = append(lines, "", "")
 	for _, l := range svWrap("Add more accounts later; albedo switches between them when one hits a limit.", max(1, width-4), 3) {

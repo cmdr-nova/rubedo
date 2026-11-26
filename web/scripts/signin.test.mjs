@@ -201,3 +201,20 @@ test('resume survives a lost login (404) as a problem, not a crash', async () =>
   assert.deepEqual(done, []);
   await running;
 });
+
+test('device instructions stay visible when polling reports progress', async () => {
+  const { signIn } = flow();
+  const started = { ...login('device'), instructions: 'enter code ZY42' };
+  signIn.start();
+  await settle();
+  api.calls.starts[0].resolve(started);
+  await settle();
+  api.calls.reads[0].resolve({
+    ...login('device'),
+    progress: 'waiting for authorization',
+  });
+  await settle();
+  assert.equal(signIn.instructions, started.instructions);
+  assert.equal(signIn.progress, 'waiting for authorization');
+  signIn.stop();
+});

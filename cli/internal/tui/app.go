@@ -21,6 +21,7 @@ import (
 type AppState = terminalclient.Route
 
 const (
+	AppStateSettings         = terminalclient.Settings
 	AppStateChat             = terminalclient.Chat
 	AppStateSessionPicker    = terminalclient.Sessions
 	AppStateModelPicker      = terminalclient.Models
@@ -75,6 +76,8 @@ type Workspace struct {
 	Quota            QuotaModel
 	ContextInspector ContextInspectorModel
 	ConfigPage       ConfigPageModel
+	Settings         settingsIndex
+	settingsPath     []AppState
 	CapabilityPage   CapabilityPageModel
 	WebhooksPage     WebhooksPageModel
 	ExtensionPicker  ExtensionPickerModel
@@ -86,10 +89,13 @@ type Workspace struct {
 	Login            LoginModel
 	Agents           agents.Model
 	SessionPicker    SessionViewer
-	Chat             ChatModel
-	Width            int
-	Height           int
-	State            AppState
+	// listedFilter is the filter the last listing was asked under.
+	listedFilter   daemon.SessionFilter
+	Chat           ChatModel
+	Width          int
+	Height         int
+	State          AppState
+	settingsReturn AppState
 	// folderReturn is the screen the folder picker goes back to.
 	folderReturn AppState
 	titleMode    titleMode
@@ -110,8 +116,6 @@ type Workspace struct {
 	nested bool
 	// listingSessions says a session listing is in flight.
 	listingSessions bool
-	// listedFilter is the filter the last listing was asked under.
-	listedFilter daemon.SessionFilter
 	// refreshingSession says a session read is in flight, and SessionFactsGen
 	// dates the reply. A read asked for meanwhile is read once more when the
 	// answer arrives.
@@ -336,6 +340,17 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 			m.DiscordPage = NewDiscordPageModel(m.Conn, m.ActiveSession.ID)
 			return true, m.openScreen(AppStateDiscordPage, &m.DiscordPage)
 		}
+	case openSettingsMsg:
+		m.openSettings()
+		return true, nil
+	case closeSettingsMsg:
+		if m.State == AppStateSettings {
+			m.State = m.settingsReturn
+			m.settingsPath = nil
+		}
+		return true, nil
+	case settingsDestination:
+		return true, m.openSettingsDestination(msg)
 	case ChatOpenConfigPageMsg:
 		return true, m.openConfigPage()
 
@@ -395,10 +410,14 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 	case WebhooksPageDoneMsg, DiscordPageDoneMsg, ExtensionPickerDoneMsg,
 		TreeCancelMsg, ContextDoneMsg, CapabilityPageDoneMsg, PageCancelMsg,
 		QuotaCancelMsg, UsageCancelMsg:
-		m.State = AppStateChat
+		if !m.restoreSettings() {
+			m.State = AppStateChat
+		}
 		return true, nil
 	case ConfigPageDoneMsg:
-		m.State = AppStateChat
+		if !m.restoreSettings() {
+			m.State = AppStateChat
+		}
 		return true, m.refreshSettingsCmd()
 
 	case ExtensionPickerChangedMsg:
@@ -491,6 +510,9 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 	case LoginCancelMsg:
 		cleanup := m.Login.Close()
 		m.ProfileGen++
+		if m.restoreSettings() {
+			return true, tea.Batch(cleanup, m.refreshSettingsCmd())
+		}
 		// /login may have removed providers even when it ends without a choice.
 
 		if m.StandaloneLogin {
@@ -513,6 +535,9 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 			m.signIns = m.Login.SignIns
 		}
 		m.ProfileGen++
+		if m.restoreSettings() {
+			return true, tea.Batch(cleanup, m.refreshSettingsCmd())
+		}
 		return true, tea.Batch(cleanup, m.loadProfilesCmd(msg.Name, m.ProfileGen))
 
 	case PickerSelectMsg:
@@ -522,6 +547,9 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 				return true, m.newSessionCmd()
 			case "archive":
 				m.SessionPicker.OpenArchive()
+				return true, nil
+			case "settings":
+				m.openSettings()
 				return true, nil
 			case "login":
 				return true, m.openLogin("")
@@ -614,6 +642,7 @@ func (m *Workspace) mount() {
 		terminalclient.Webhooks:     terminalclient.BindPage(&m.WebhooksPage),
 		terminalclient.Discord:      terminalclient.BindPage(&m.DiscordPage),
 		terminalclient.Config:       terminalclient.BindPage(&m.ConfigPage),
+		terminalclient.Settings:     terminalclient.BindPage(&m.Settings),
 		terminalclient.Agents: {
 			Draw:   func() string { return m.Agents.View() },
 			Resize: m.Agents.SetSize,

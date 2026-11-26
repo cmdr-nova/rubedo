@@ -255,8 +255,8 @@
       <div class="inline">
         <code class="grow">{secret.value}</code><button
           onclick={() => secret && copy(secret.value, 'secret')}
-          >{copied === 'secret' ? 'Copied' : 'Copy'}</button
-        ><button onclick={() => (secret = null)}>Done</button>
+          >{copied === 'secret' ? 'copied' : 'copy'}</button
+        ><button onclick={() => (secret = null)}>done</button>
       </div>
     </div>
   {/if}
@@ -269,7 +269,7 @@
         events.
       </p>
       {#if onopen}<button onclick={() => onopen('extensions')}
-          >Open extensions</button
+          >open extensions</button
         >{/if}
     </div>
   {:else}
@@ -319,7 +319,7 @@
                 <div class="inline">
                   <code class="grow url">{hook.delivery_url}</code><button
                     onclick={() => copy(hook.delivery_url!, value.id)}
-                    >{copied === value.id ? 'Copied' : 'Copy URL'}</button
+                    >{copied === value.id ? 'copied' : 'copy URL'}</button
                   >
                 </div>
               {/if}
@@ -342,14 +342,14 @@
                     /></label
                   >
                   <label
-                    ><span>Signature header</span><input
+                    ><span>signature header</span><input
                       bind:value={editing.header}
                       maxlength="64"
                       spellcheck="false"
                     /></label
                   >
                   <label
-                    ><span>Signature prefix</span><input
+                    ><span>signature prefix</span><input
                       bind:value={editing.prefix}
                       maxlength="32"
                       spellcheck="false"
@@ -360,9 +360,9 @@
                       class="primary"
                       type="submit"
                       disabled={busy === value.id || !validName(editing.name)}
-                      >Save</button
+                      >save</button
                     ><button type="button" onclick={() => (editing = null)}
-                      >Cancel</button
+                      >cancel</button
                     >
                   </div>
                 </form>
@@ -377,18 +377,18 @@
               {#if removing === value.id}
                 <div class="confirm" role="group" aria-label="Confirm deletion">
                   <span
-                    >Delete {value.name}? Events already accepted are kept.</span
+                    >delete {value.name}? Events already accepted are kept.</span
                   ><button
                     class="danger"
                     disabled={busy === value.id}
-                    onclick={() => remove(hook)}>Delete</button
-                  ><button onclick={() => (removing = null)}>Keep</button>
+                    onclick={() => remove(hook)}>delete</button
+                  ><button onclick={() => (removing = null)}>keep</button>
                 </div>
               {:else if editing?.id !== value.id}
                 <div class="actions">
                   <button
                     onclick={() => deliveries(hook)}
-                    aria-expanded={!!opened[value.id]}>Recent events</button
+                    aria-expanded={!!opened[value.id]}>recent events</button
                   >
                   <button
                     onclick={() => {
@@ -399,17 +399,17 @@
                         prefix: value.signature_prefix,
                       };
                       removing = null;
-                    }}>Edit</button
+                    }}>edit</button
                   >
                   <button
                     disabled={busy === value.id}
-                    onclick={() => rotate(hook)}>New secret</button
+                    onclick={() => rotate(hook)}>new secret</button
                   >
                   <button
                     onclick={() => {
                       removing = value.id;
                       editing = null;
-                    }}>Delete</button
+                    }}>delete</button
                   >
                 </div>
               {/if}
@@ -481,7 +481,7 @@
         >
         {#if creating.advanced}
           <label
-            ><span>Signature header</span><input
+            ><span>signature header</span><input
               bind:value={creating.header}
               maxlength="64"
               spellcheck="false"
@@ -489,7 +489,7 @@
             /></label
           >
           <label
-            ><span>Signature prefix</span><input
+            ><span>signature prefix</span><input
               bind:value={creating.prefix}
               maxlength="32"
               spellcheck="false"
@@ -500,7 +500,7 @@
             type="button"
             class="link"
             onclick={() => creating && (creating.advanced = true)}
-            >Signature header and prefix…</button
+            >signature header and prefix…</button
           >{/if}
         <div class="actions">
           <button
@@ -509,9 +509,9 @@
             disabled={busy === 'new' ||
               !validName(creating.name) ||
               !creating.session}
-            >{busy === 'new' ? 'Creating…' : 'Create hook'}</button
+            >{busy === 'new' ? 'creating…' : 'create hook'}</button
           ><button type="button" onclick={() => (creating = null)}
-            >Cancel</button
+            >cancel</button
           >
         </div>
       </form>
@@ -529,7 +529,7 @@
             };
             problem = '';
           }}
-          disabled={!sessions.length}>New hook</button
+          disabled={!sessions.length}>new hook</button
         >
       </div>
     {/if}
@@ -555,8 +555,6 @@
   h4 {
     color: var(--muted);
     font-size: calc(var(--type-2xs) * var(--ui-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     font-weight: var(--weight-strong);
   }
   .group {

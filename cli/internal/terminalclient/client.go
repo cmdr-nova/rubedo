@@ -30,6 +30,7 @@ const (
 	Folders
 	Quota
 	Usage
+	Settings
 	RouteCount
 )
 

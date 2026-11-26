@@ -29,6 +29,8 @@ export type ConnectOption = {
 };
 
 const labels: Record<string, string> = {
+  honcho: 'Honcho',
+  colab: 'Google Colab',
   claude: 'Claude',
   codex: 'ChatGPT',
   antigravity: 'Gemini',

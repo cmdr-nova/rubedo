@@ -156,7 +156,7 @@
         its providers.
       </p>
       {#if onopen}<button onclick={() => onopen('extensions')}
-          >Open extensions</button
+          >open extensions</button
         >{/if}
     </div>
   {:else if !providers.length}
@@ -166,7 +166,7 @@
         ChatGPT, Gemini, Perplexity or Exa) to search with it.
       </p>
       {#if onopen}<button onclick={() => onopen('extensions')}
-          >Open extensions</button
+          >open extensions</button
         >{/if}
     </div>
   {:else}
@@ -233,8 +233,8 @@
       Alt+↑ and Alt+↓ move the provider you're on. Which model each one searches
       with is in {#if onopen}<button
           class="link"
-          onclick={() => onopen('configuration')}>extension config</button
-        >{:else}extension config{/if}, under web search.
+          onclick={() => onopen('configuration')}>extension settings</button
+        >{:else}extension settings{/if}, under web search.
     </p>
   {/if}
 </div>

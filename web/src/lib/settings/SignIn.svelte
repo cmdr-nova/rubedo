@@ -68,20 +68,27 @@
     {#if signIn.problem}
       <p class="bad" role="alert">{signIn.problem}</p>
       <div class="actions">
-        <button onclick={() => signIn.start()}>Try again</button><button
-          onclick={cancel}>Cancel</button
+        <button onclick={() => signIn.start()}>try again</button><button
+          onclick={cancel}>cancel</button
         >
       </div>
     {:else}
-      <p role="status">{signIn.progress}</p>
+      {#if signIn.instructions}<p class="instructions">
+          {signIn.instructions}
+        </p>{/if}
+      {#if signIn.progress && signIn.progress !== signIn.instructions}<p
+          role="status"
+        >
+          {signIn.progress}
+        </p>{/if}
       <div class="actions">
         {#if signIn.url}<a
             class="button"
             href={signIn.url}
             target="_blank"
-            rel="noopener noreferrer">Open the sign-in page</a
+            rel="noopener noreferrer">open the sign-in page</a
           >{/if}
-        <button onclick={cancel}>Cancel</button>
+        <button onclick={cancel}>cancel</button>
       </div>
       {#if signIn.id && provider.flows.includes('manual')}
         <form
@@ -102,7 +109,7 @@
               autocomplete="off"
             /></label
           >
-          <button type="submit" disabled={!code.trim()}>Send</button>
+          <button type="submit" disabled={!code.trim()}>send</button>
         </form>
       {/if}
     {/if}
@@ -122,6 +129,11 @@
     margin: 0;
     color: var(--muted);
     line-height: 1.5;
+  }
+  .instructions {
+    color: var(--text);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
   .bad {
     color: var(--danger);

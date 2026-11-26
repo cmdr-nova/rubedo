@@ -126,11 +126,11 @@
     <h3>
       {flow.step === 'choose'
         ? keysOnly
-          ? 'Add an API key or endpoint'
-          : 'Connect a provider'
-        : `Connect ${flow.option ? flow.option.label : ''}`}
+          ? 'add an API key or endpoint'
+          : 'connect a provider'
+        : `connect ${flow.option ? flow.option.label : ''}`}
     </h3>
-    <button onclick={onclose}>Cancel</button>
+    <button onclick={onclose}>cancel</button>
   </div>
   {#if flow.problem}<p class="bad" role="alert">{flow.problem}</p>{/if}
 
@@ -217,9 +217,9 @@
               (keyNeeded && !flow.form.key.trim()) ||
               (flow.option.endpoint !== undefined &&
                 !flow.form.endpoint.trim())}
-            >{flow.busy ? 'Saving…' : 'Continue'}</button
+            >{flow.busy ? 'saving…' : 'continue'}</button
           >
-          <button type="button" onclick={() => flow.back()}>Back</button>
+          <button type="button" onclick={() => flow.back()}>back</button>
         </div>
       </form>
     {/if}
@@ -283,7 +283,7 @@
         /></label
       >
       <label class="check"
-        ><input type="checkbox" bind:checked={flow.pick.start} /> Start new sessions
+        ><input type="checkbox" bind:checked={flow.pick.start} /> start new sessions
         with it</label
       >
       <div class="actions">
@@ -294,7 +294,7 @@
             !flow.pick.model.trim() ||
             !validName(flow.pick.name) ||
             !!settings.profiles[flow.pick.name]}
-          >{flow.busy ? 'Saving…' : `Connect ${flow.option.label}`}</button
+          >{flow.busy ? 'saving…' : `connect ${flow.option.label}`}</button
         >
         {#if settings.profiles[flow.pick.name]}<span class="bad small"
             >{flow.pick.name} is taken</span

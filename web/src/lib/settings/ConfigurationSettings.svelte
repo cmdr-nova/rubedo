@@ -24,11 +24,11 @@
   } = $props();
 
   const CATEGORIES: Record<DeclaredSettingsSection['category'], string> = {
-    web_search: 'Web search',
-    context: 'Context',
-    agents: 'Agents',
-    models_and_caching: 'Models and caching',
-    tools: 'Tools',
+    web_search: 'web search',
+    context: 'context',
+    agents: 'agents',
+    models_and_caching: 'models and caching',
+    tools: 'tools',
   };
   const ORDER = Object.keys(
     CATEGORIES,
@@ -339,7 +339,7 @@
   {#if loadError}
     <div class="banner bad" role="alert">
       <p>Could not read settings: {loadError}</p>
-      <button onclick={load} disabled={loading}>Retry</button>
+      <button onclick={load} disabled={loading}>retry</button>
     </div>
   {:else if !base}
     <p class="muted">Loading…</p>
@@ -351,7 +351,7 @@
           kept but not saved.
         </p>
         <button onclick={load} disabled={loading}
-          >Discard my edits and reload</button
+          >discard my edits and reload</button
         >
       </div>
     {/if}
@@ -362,7 +362,7 @@
         <p>Warning: {warning}</p>
       </div>{/each}
     <label class="filter">
-      <span>Filter extension config</span>
+      <span>filter extension settings</span>
       <input
         type="search"
         bind:value={filter}
@@ -490,7 +490,7 @@
                     <button
                       onclick={() => (drafts[key] = '')}
                       disabled={text === ''}
-                      title="Use the default">Reset</button
+                      title="Use the default">reset</button
                     >
                   </div>
                   <p class="hint">
@@ -509,7 +509,7 @@
             <p class="muted">
               No settings match “{filter.trim()}”.
               <button type="button" onclick={() => (filter = '')}
-                >Clear filter</button
+                >clear filter</button
               >
             </p>
           {:else}
@@ -537,7 +537,7 @@
         class="primary"
         onclick={save}
         disabled={!dirty || invalid || saving || loading || stale}
-        >{saving ? 'Saving…' : 'Save'}</button
+        >{saving ? 'saving…' : 'save'}</button
       >
       <button
         onclick={() => {
@@ -545,7 +545,7 @@
           pairDrafts = {};
           notice = [];
         }}
-        disabled={!dirty || saving || loading}>Revert</button
+        disabled={!dirty || saving || loading}>revert</button
       >
       {#if savedOnce && !dirty && !saving && !saveError && !stale}<span
           class="ok"
@@ -652,8 +652,6 @@
   }
   .cat {
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
   /* The button lines up with the input, not the label above it. */
