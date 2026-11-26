@@ -63,7 +63,7 @@ func quotaName(r daemon.QuotaObservation) string {
 	case r.Label != "":
 		return r.Label
 	case r.Error != nil:
-		return "last poll failed"
+		return "last check failed"
 	case r.LimitID != "":
 		return r.LimitID
 	}
@@ -199,7 +199,7 @@ func (m QuotaModel) summary(r daemon.QuotaObservation) string {
 	var parts []string
 	switch standingOf(r, m.at) {
 	case quotaFailed:
-		parts = append(parts, "last poll failed")
+		parts = append(parts, "last check failed")
 	case quotaUnknown:
 		parts = append(parts, "no percentage reported")
 	default:
@@ -408,9 +408,9 @@ func (m QuotaModel) polled() string {
 	case newest.IsZero():
 		return ""
 	case age < time.Minute:
-		return "polled just now"
+		return "checked just now"
 	default:
-		return "polled " + quotaSpan(age) + " ago"
+		return "checked " + quotaSpan(age) + " ago"
 	}
 }
 
@@ -422,7 +422,7 @@ func (m QuotaModel) Page() terminalui.Page {
 	case m.Error != "":
 		lv.Empty = "Could not read quota from the daemon."
 	default:
-		lv.Empty = "No quota readings yet. The daemon polls each account every few minutes."
+		lv.Empty = "No quota readings yet. Check back in a few minutes."
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/quota")
 	f := lv.frame(title, chrome.DefaultStyles.Faint.Render("provider limits"), m.footer(max(1, m.Width)))

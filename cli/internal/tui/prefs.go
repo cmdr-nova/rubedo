@@ -137,11 +137,11 @@ func terminalSection() daemon.ExtensionSettingsSection {
 		Name:        prefsFile,
 		Label:       "Display",
 		Category:    configTerminal,
-		Description: "Saved in " + prefsFile + " under the albedo home, for this terminal client only.",
+		Description: "For this terminal client only.",
 		Fields: []daemon.ExtensionSetting{{
 			Key:         prefsDisplayKey,
 			Label:       "Names",
-			Description: "Model and reasoning levels by the ids the daemon uses, or by the catalog's names, in lowercase or as written.",
+			Description: "Model and reasoning levels by id, or by name, in lowercase or as written.",
 			Kind:        daemon.SettingChoices,
 			Rows:        []protocol.DeclaredSettingRow{{Name: prefsModelNames, Unset: nameStyleExamples[namesIDs]}},
 			Options:     nameStyleExamples[1:],

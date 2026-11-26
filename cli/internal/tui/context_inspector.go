@@ -340,7 +340,7 @@ func (m ContextInspectorModel) list(width, height int) []string {
 	// The note and the facts give up their rows, in that order, to the
 	// sections when the list is short, as it is with the pane stacked below.
 	if height >= len(head)+8 {
-		head = append(head, paneNote("read-only · transcript and request-only context are separate", width-2)...)
+		head = append(head, paneNote("read-only", width-2)...)
 		head = append(head, "")
 	} else if height < len(head)+4 {
 		head = nil

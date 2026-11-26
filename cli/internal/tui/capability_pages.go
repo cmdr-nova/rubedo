@@ -174,7 +174,7 @@ func (m CapabilityPageModel) enableExtensionCmd(gen int) tea.Cmd {
 				warning = "Extension enabled; reload not confirmed: " + reloadErr.Error()
 			}
 		case reloaded.Session == nil:
-			warning = "Extension enabled; reload returned no session outcome."
+			warning = "Extension enabled; reload not confirmed."
 		case reloaded.Session.State != "applied":
 			warning = "Extension enabled; session reload " + reloaded.Session.State + ". " + reloaded.Message()
 		default:
@@ -618,9 +618,9 @@ func (m CapabilityPageModel) serverDetails(item capabilityItem, asked string, wi
 		lines = append(lines, factRows("url", server.URL, width)...)
 		lines = append(lines, m.signInRows(item, width)...)
 	}
-	file := "enabled in extensions.json"
+	file := "enabled"
 	if serverDisabled(item) {
-		file = "disabled in extensions.json"
+		file = "disabled"
 	}
 	lines = append(lines, factRows("config", file, width)...)
 	lines = append(lines, scopes...)
@@ -735,7 +735,7 @@ func (m CapabilityPageModel) diagnosticLine() string {
 	if len(m.Diagnostics) == 1 {
 		return m.Diagnostics[0]
 	}
-	return fmt.Sprintf("%d discovery diagnostics: %s", len(m.Diagnostics), m.Diagnostics[0])
+	return fmt.Sprintf("%d problems: %s", len(m.Diagnostics), m.Diagnostics[0])
 }
 
 func (m CapabilityPageModel) footer(width int) string {
@@ -782,7 +782,7 @@ func (m CapabilityPageModel) Page() terminalui.Page {
 	case m.Loading:
 		lv.Empty = "loading " + noun + "s…"
 	case m.Error != "" && len(m.Items) == 0:
-		lv.Empty = "Could not load " + noun + "s; the reason is in the footer."
+		lv.Empty = "Could not load " + noun + "s."
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(width))
 	if m.Form != nil {

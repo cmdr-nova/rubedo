@@ -121,7 +121,7 @@ func (m ExtensionPickerModel) changeExtensionCmd(name, scope string, enabled boo
 					notice = "Selection saved; reload not confirmed: " + reloadErr.Error()
 				}
 			case reloaded.Session == nil:
-				notice = "Selection saved; reload returned no session outcome."
+				notice = "Selection saved; reload not confirmed."
 			case reloaded.Session.State != "applied":
 				notice = "Selection saved; session reload " + reloaded.Session.State + ". " + reloaded.Message()
 			default:
@@ -472,7 +472,7 @@ func (m ExtensionPickerModel) Page() terminalui.Page {
 	case m.Loading:
 		lv.Empty = "loading extensions…"
 	case m.Error != "" && len(m.Extensions) == 0:
-		lv.Empty = "Could not load extensions; the reason is in the footer."
+		lv.Empty = "Could not load extensions."
 	}
 	own := 0
 	for _, ext := range m.Extensions {

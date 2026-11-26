@@ -436,7 +436,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 		}
 	}
 	if r.typed {
-		note(r.profile + " does not list this id. Your reasoning choice is preserved; the daemon validates it before switching.")
+		note(r.profile + " does not list this id; it is sent as typed, with your reasoning choice.")
 	} else {
 		if r.model.CyberStatus == "unknown" {
 			note("Daybreak Blue could not be verified. " + r.model.CyberDetail)
@@ -476,7 +476,7 @@ func (m ModelPickerModel) details(width, height int) []string {
 			lines = append(lines, factRows(f[0], f[1], inner)...)
 		}
 		if len(facts) == 0 {
-			note("the catalog knows nothing else about this model.")
+			note("No other details for this model.")
 		}
 	}
 	lines = append(lines, "")

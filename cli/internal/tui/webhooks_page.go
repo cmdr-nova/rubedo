@@ -434,7 +434,7 @@ func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 	case "ctrl+l":
 		address := cmp.Or(hook.Address, hook.URL)
 		if selected && address == "" {
-			m.Error, m.Notice = "No URL to copy: the webhook intake stopped.", ""
+			m.Error, m.Notice = "No URL to copy: webhooks stopped listening.", ""
 		} else if selected {
 			m.Error, m.Notice = "", "URL copied."
 			return m, CopyText(address)

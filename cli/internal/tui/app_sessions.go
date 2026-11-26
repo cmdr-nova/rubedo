@@ -138,7 +138,7 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if msg.Err != nil && msg.Handle != nil {
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-				m.AddError("Session admission is uncertain. Checking operation " + msg.Handle.ID() + ".")
+				m.AddError("Not sure whether that session was created — checking.")
 				return creationRecoveryCmd(m.Tick, msg.Handle, msg.Gen), true
 			}
 			if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && (api.Code == "operation_unknown" || api.StatusCode >= 500) {

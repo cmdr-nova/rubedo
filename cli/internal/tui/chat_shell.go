@@ -26,7 +26,7 @@ func (m *ChatModel) startShellCommand(input string, cmds *[]tea.Cmd) {
 	}
 	if m.shellSubmitting {
 		m.TextArea.SetValue(input)
-		m.AddError("A shell command submission is still being resolved.")
+		m.AddError("A shell command is still starting.")
 		return
 	}
 	if command == "" {
@@ -177,11 +177,11 @@ func (m *ChatModel) shellOutputCmd(id string) tea.Cmd {
 				break
 			}
 			if *page.NextOffset != offset {
-				return ChatShellOutputMsg{Err: errors.New("shell output page offset changed unexpectedly"), ID: id, SessionID: session, Generation: generation}
+				return ChatShellOutputMsg{Err: errors.New("could not load the full shell output"), ID: id, SessionID: session, Generation: generation}
 			}
 		}
 		if offset != target {
-			return ChatShellOutputMsg{Err: errors.New("shell output ended before the retained cutoff"), ID: id, SessionID: session, Generation: generation}
+			return ChatShellOutputMsg{Err: errors.New("could not load the full shell output"), ID: id, SessionID: session, Generation: generation}
 		}
 		return ChatShellOutputMsg{ID: id, Text: output.String(), SessionID: session, Generation: generation}
 	}

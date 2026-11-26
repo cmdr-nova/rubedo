@@ -96,7 +96,7 @@ func (m DiscordPageModel) guide(width int) []string {
 			guideText(width, chrome.DefaultStyles.Bold, "Discord bots are off."),
 			[]string{""},
 			guideText(width, lipgloss.NewStyle(), "Open /extensions, select discord and press enter to turn it on for every session."),
-			guideText(width, chrome.DefaultStyles.Faint, "Bots connect as soon as it is on; come back here to add one."),
+			guideText(width, chrome.DefaultStyles.Faint, "Come back here to add one."),
 		)
 	}
 	rows := slices.Concat(
@@ -118,7 +118,7 @@ func (m DiscordPageModel) innerEmpty(bot daemon.DiscordBot) string {
 	case m.Tab == discordDMs:
 		return "No one matches."
 	case m.GuildsErr != "" && bot.State == "failed":
-		return "Channels show once the bot connects; fix the problem above with ctrl+e."
+		return "Channels show once the bot connects. Press ctrl+e to edit it."
 	case m.GuildsErr != "" && bot.State == "disabled":
 		return "The bot is off. Turn it on with ctrl+t in the bot list to see its channels."
 	case m.GuildsErr != "" && bot.State != "online":

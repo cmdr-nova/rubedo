@@ -94,7 +94,7 @@ type ChatOpenConfigPageMsg struct{}
 // fields draws as, so its problem is visible without enter.
 const (
 	chatDisplaySection = "/settings/ui"
-	configNoFields     = "no declared settings"
+	configNoFields     = "no settings"
 	configTagWidth     = 24
 	configAddEntry     = "add an entry"
 )
@@ -368,7 +368,7 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 		Fields: []daemon.ExtensionSetting{{
 			Key:         "assistant_name",
 			Label:       "Assistant name",
-			Description: "Sender label shared by chats on this daemon. Press Ctrl+X to restore albedo.",
+			Description: "Sender label shared by all chats. Press Ctrl+X to restore albedo.",
 			Kind:        daemon.SettingText,
 			Saved:       name,
 		}},
@@ -523,7 +523,6 @@ func (m ConfigPageModel) settingDetails(section daemon.ExtensionSettingsSection,
 	}
 	lines = append(lines, factRows("section", section.Name, width)...)
 	lines = append(lines, factRows("key", setting.Key, width)...)
-	lines = append(lines, factRows("kind", string(setting.Kind), width)...)
 	lines = append(lines, factRows("range", configRule(setting), width)...)
 	lines = append(lines, factRows("default", configDefault(setting), width)...)
 	return append(lines, factRows("saved", configSaved(setting), width)...)
@@ -557,7 +556,7 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 		lines = append(lines, factRows("problem", section.Problem, width)...)
 	}
 	lines = append(lines, factRows("section", section.Name, width)...)
-	return append(lines, paneNote("This section declares no settings.", width)...)
+	return append(lines, paneNote("This section has no settings.", width)...)
 }
 
 // hints are the keys this screen answers now for the highlighted row.
@@ -637,12 +636,12 @@ func (m ConfigPageModel) formList(width, height int) []string {
 func (m ConfigPageModel) Page() terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
-	lv.Empty = "Nothing declares settings."
+	lv.Empty = "No settings."
 	switch {
 	case m.Loading:
 		lv.Empty = "loading settings…"
 	case m.Error != "" && len(m.Sections) == 0:
-		lv.Empty = "Could not load settings; the reason is in the footer."
+		lv.Empty = "Could not load settings."
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/config"), "", m.footer(width))
 	if m.Form != nil {

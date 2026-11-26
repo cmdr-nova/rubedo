@@ -135,7 +135,7 @@ func (m ChatModel) statusLine() string {
 		return m.moveStatus
 	}
 	if m.TurnFailed || m.Notices.HasError() {
-		return "Reply failed · see error above"
+		return "Reply failed"
 	}
 	if m.Stopping {
 		return "stopping…"

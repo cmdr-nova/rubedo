@@ -122,7 +122,6 @@ type BoundedHistory struct {
 	MaxBytes       int64
 	totalBytes     int64
 	evictedEntries int
-	evictedBytes   int64
 	// evictedThrough is the newest transcript row among evicted entries: the
 	// daemon holds everything up to it, and older pages resume after it.
 	evictedThrough int64
@@ -151,7 +150,7 @@ func (h *BoundedHistory) Entries() []HistoryEntry { return h.entries }
 
 func (h *BoundedHistory) TruncationNotice() string {
 	if h.evictedEntries > 0 {
-		return fmt.Sprintf("[%d older messages hidden (%d KB); full history is saved by Albedo]", h.evictedEntries, h.evictedBytes/1024)
+		return fmt.Sprintf("[%d older messages hidden; the full history is saved]", h.evictedEntries)
 	}
 	return ""
 }
@@ -262,7 +261,6 @@ func (h *BoundedHistory) evictFirst() {
 	h.entries = h.entries[1:]
 	h.totalBytes = max(0, h.totalBytes-removed.SizeBytes)
 	h.evictedEntries++
-	h.evictedBytes += removed.SizeBytes
 	h.evictedThrough = max(h.evictedThrough, removed.Seq)
 }
 

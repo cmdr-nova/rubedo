@@ -67,7 +67,7 @@ func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id strin
 		}
 		key := artifact.Key
 		if key == "" {
-			return artifactOpenResult{Err: errors.New("artifact has no page key")}
+			return artifactOpenResult{Err: errors.New("this artifact can't be opened in the browser")}
 		}
 		base, err := findOrStartWeb(ctx)
 		if err != nil {

@@ -43,7 +43,7 @@ func (m WebhooksPageModel) guide(width int) []string {
 			guideText(width, chrome.DefaultStyles.Bold, "Webhooks are off."),
 			[]string{""},
 			guideText(width, lipgloss.NewStyle(), "Open /extensions, select webhooks and press enter to turn it on for every session."),
-			guideText(width, chrome.DefaultStyles.Faint, "The daemon listens for deliveries as soon as it is on; come back here to add a hook."),
+			guideText(width, chrome.DefaultStyles.Faint, "Come back here to add a hook."),
 		)
 	}
 	rows := slices.Concat(
@@ -52,7 +52,7 @@ func (m WebhooksPageModel) guide(width int) []string {
 		[]string{""},
 	)
 	rows = append(rows, guideStep(width, "1", "Add a hook with ctrl+o", "Name it and pick the session it wakes. A generated secret is shown once, right after you add it.")...)
-	rows = append(rows, guideStep(width, "2", "Copy its URL with ctrl+l", "The intake listens on 127.0.0.1; put a tunnel or proxy in front of it for a sender elsewhere.")...)
+	rows = append(rows, guideStep(width, "2", "Copy its URL with ctrl+l", "The address is on 127.0.0.1; put a tunnel or proxy in front of it for a sender elsewhere.")...)
 	rows = append(rows, guideStep(width, "3", "Sign every POST", "X-Albedo-Signature: sha256=<HMAC-SHA256 of the exact body, hex>, keyed with the secret.")...)
 	return rows
 }
@@ -145,7 +145,7 @@ func (m WebhooksPageModel) revealRows(_, _ int) []string {
 
 // intakeStopped stands in for a hook's URL once the daemon's webhook intake
 // listener gave up; senders reach nothing until the daemon restarts.
-const intakeStopped = "intake stopped · restart the daemon"
+const intakeStopped = "webhooks stopped listening · restart the daemon"
 
 // entry is how a hook reads in the list: its state in front, its URL under
 // its name, and the deliveries waiting for its session at the edge.
