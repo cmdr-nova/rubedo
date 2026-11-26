@@ -61,6 +61,22 @@ It preserves the record and does not authorize attachment, shutdown, or launch.
 Stop that daemon with its matching client, then launch the protocol 4 client.
 The current client does not call older API routes.
 
+## Daemon log
+
+[`localdaemon`](../cli/internal/localdaemon/log.go) rotates `daemon.log` at
+startup when it exceeds 32 MiB. It keeps the last 8 MiB of complete lines in
+`daemon.log.1` and starts `daemon.log` with the last 1 MiB, followed by a
+rotation boundary line. Each rotation replaces the previous archive. A running
+daemon's log is not rotated, so readers' offsets stay valid throughout its life.
+
+The [server entry point](../cli/cmd/albedo-server/main.go) reopens inherited log
+descriptors before starting the runtime. This covers launchd and systemd's
+append-mode output without changing their service definitions. Rotation replaces
+files rather than truncating them. An older process can still write through its
+old descriptor, but those writes are no longer in the named log files. Output to
+a terminal or a different destination is unchanged. `albedo daemon status` keeps
+its existing output and does not rotate the log.
+
 ## Daemon service
 
 ### External declarations

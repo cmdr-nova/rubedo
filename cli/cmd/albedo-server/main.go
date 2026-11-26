@@ -33,6 +33,11 @@ func main() {
 				return err
 			}
 		}
+		if os.Getenv("ALBEDO_STANDBY_SERVE") == "" {
+			if err := localdaemon.PrepareDaemonLog(config.HomeDir()); err != nil {
+				return err
+			}
+		}
 		return syscall.Exec(path, append([]string{path}, args...), os.Environ())
 	}}
 	cmd.CompletionOptions.DisableDefaultCmd = true

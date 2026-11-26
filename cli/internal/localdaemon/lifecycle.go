@@ -296,12 +296,13 @@ func waitForPoll(ctx context.Context) error {
 type startupProgress struct {
 	lastProgress time.Time
 	lastCheck    time.Time
-	logPath      string
-	logSize      int64
+	logInfo      os.FileInfo
+	// now is the clock the stall budget reads; nil is the wall clock.
+	now     func() time.Time
+	logPath string
+	logSize int64
 	// logStart is the log's size when startup began.
 	logStart int64
-	// now is the clock the stall budget reads; nil is the wall clock.
-	now func() time.Time
 }
 
 func (progress *startupProgress) clock() time.Time {
@@ -324,24 +325,32 @@ func watchStartup(home string) startupProgress {
 	progress := startupProgress{logPath: filepath.Join(home, "daemon.log"), lastProgress: time.Now()}
 	if info, err := os.Stat(progress.logPath); err == nil {
 		progress.logSize = info.Size()
+		progress.logInfo = info
 	}
 	progress.logStart = progress.logSize
 	return progress
 }
 
-// LogStart marks where a start's log begins: the size of home's daemon.log
-// now. Take it before submitting the start, so a daemon that logs a refusal
+// LogStart marks the inode and size of home's daemon.log before a start.
+// Take it before submitting the start, so a daemon that logs a refusal
 // and exits before the start command returns still has its lines reported.
-type LogStart int64
+type LogStart struct {
+	info os.FileInfo
+	size int64
+}
 
 func MarkLogStart(home string) LogStart {
-	return LogStart(watchStartup(home).logSize)
+	progress := watchStartup(home)
+	return LogStart{info: progress.logInfo, size: progress.logSize}
 }
 
 // watchStartupFrom watches startup progress, reporting the log from mark on.
 func watchStartupFrom(home string, mark LogStart) startupProgress {
 	progress := watchStartup(home)
-	progress.logStart = min(int64(mark), progress.logSize)
+	progress.logStart = min(mark.size, progress.logSize)
+	if mark.info != nil && progress.logInfo != nil && !os.SameFile(mark.info, progress.logInfo) {
+		progress.logStart = rotatedLogStart(progress.logPath)
+	}
 	return progress
 }
 
@@ -381,6 +390,11 @@ func (progress *startupProgress) stalled() bool {
 	}
 	progress.lastCheck = now
 	if info, err := os.Stat(progress.logPath); err == nil {
+		if progress.logInfo != nil && !os.SameFile(progress.logInfo, info) {
+			progress.logStart = rotatedLogStart(progress.logPath)
+			progress.lastProgress = progress.lastCheck
+		}
+		progress.logInfo = info
 		if info.Size() > progress.logSize {
 			progress.lastProgress = progress.lastCheck
 		}
@@ -536,7 +550,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 	ctx, cancel := context.WithTimeout(parent, startupDelay(startupLimit))
 	defer cancel()
 	logPath := filepath.Join(options.HomeDir, "daemon.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	logFile, err := openDaemonLog(options.HomeDir)
 	if err != nil {
 		return nil, err
 	}
