@@ -82,11 +82,17 @@ fn layout() -> Generator(Layout) {
       #(1, qcheck.return(False)),
     ]),
   )
-  // One file per name and location: a later duplicate would overwrite it.
+  // One file per name and location: a later duplicate would overwrite it,
+  // and so would a name differing only in case where the filesystem folds it.
+  let fold = case folds_case() {
+    True -> string.lowercase
+    False -> fn(name) { name }
+  }
+  let key = fn(entry: Entry) { #(entry.location, fold(entry.name)) }
   let entries =
-    list.unique(list.map(entries, fn(entry) { #(entry.location, entry.name) }))
-    |> list.filter_map(fn(key) {
-      list.find(entries, fn(entry) { #(entry.location, entry.name) == key })
+    list.unique(list.map(entries, key))
+    |> list.filter_map(fn(wanted) {
+      list.find(entries, fn(entry) { key(entry) == wanted })
     })
   Layout(entries, project)
 }
@@ -371,6 +377,20 @@ fn with_tree(layout: Layout, run: fn(String, String) -> Nil) -> Nil {
     delete_tree(root)
   })
 }
+
+/// Whether the scratch filesystem takes names differing only in case for one
+/// file, as macOS does by default.
+fn folds_case() -> Bool {
+  let probe =
+    "/tmp/albedo-instruction-case-" <> int.to_string(int.random(1_000_000_000))
+  write(probe <> "x", <<>>)
+  let folded = is_file(probe <> "X")
+  let _ = albedo_file.delete(probe <> "x")
+  folded
+}
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
 
 fn write(path: String, bytes: BitArray) -> Nil {
   albedo_file.ensure_parent(path)

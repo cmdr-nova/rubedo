@@ -522,10 +522,11 @@ pub fn a_backgrounded_cell_is_interrupted_at_its_backstop_test() -> Nil {
 /// it: the driver's kill finds no group yet, counts the kernel ended, and
 /// the stand-in sleeps on. So it prints its pid from inside its new
 /// session, and the substitution reads until it has let go of the output.
+/// Python starts the session because macOS has no `setsid` command.
 fn stand_in() -> Int {
   let assert Ok(pid) =
     os_cmd(charlist.from_string(
-      "echo $(setsid sh -c 'echo $$; exec sleep 600 >/dev/null 2>&1' </dev/null &)",
+      "echo $(python3 -c 'import os; os.setsid(); print(os.getpid(), flush=True); null = os.open(\"/dev/null\", os.O_RDWR); os.dup2(null, 1); os.dup2(null, 2); os.execvp(\"sleep\", [\"sleep\", \"600\"])' </dev/null &)",
     ))
     |> charlist.to_string
     |> string.trim

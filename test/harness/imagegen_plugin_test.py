@@ -149,7 +149,8 @@ class Workspace:
         self.directory = tempfile.TemporaryDirectory()
         self.before = os.getcwd()
         os.chdir(self.directory.name)
-        return Path(self.directory.name)
+        # The cwd is the real path; macOS's temporary directory is a symlink.
+        return Path(self.directory.name).resolve()
 
     def __exit__(self, *_: object) -> None:
         os.chdir(self.before)

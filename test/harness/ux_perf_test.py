@@ -119,7 +119,8 @@ class ReviewFixtureTest(unittest.TestCase):
         seed_mod = importlib.import_module("seed")
 
         with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
+            # The seed resolves its paths; macOS's temporary directory is a symlink.
+            root = Path(raw).resolve()
             cli = root / "cli/bin/albedo"
             cli.parent.mkdir(parents=True)
             cli.write_text("stale build")
