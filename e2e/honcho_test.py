@@ -53,6 +53,36 @@ class HonchoTests(unittest.TestCase):
         )
         app.store_secrets("honcho", {"apiKey": "fixture-key"})
 
+    def test_ask_only_creates_a_missing_session_before_first_delivery(self):
+        with Albedo(self.provider, prepare=self.configure, protocol="responses") as app:
+            session = app.session()
+
+            def ask():
+                self.replies.append(
+                    python('print("answered", await honcho.ask("Recall this session"))')
+                )
+                app.prompt(session, "Ask Honcho.").close()
+                app.idle(session)
+                results = [
+                    entry
+                    for entry in app.history(session)["items"]
+                    if entry["kind"] == "tool_result"
+                ]
+                return json.dumps(results[-1])
+
+            self.assertIn("answered", ask())
+
+            def delivered():
+                with app.api(f"/extensions/honcho/sessions/{session}") as response:
+                    status = json.load(response)["status"]
+                return status["last_delivery_ms"] and status["pending"] == 0
+
+            wait_until(delivered, 30, "initial delivery did not drain")
+            self.honcho.delete_session(self.honcho.chats[-1][2])
+            attempts = len(self.honcho.chats)
+            self.assertIn("HTTP 404", ask())
+            self.assertEqual(len(self.honcho.chats), attempts + 1)
+
     def select(self, app, session, choice):
         app.patch_session(session, {"selection": {"extensions": {"honcho": choice}}})
         app.api(f"/sessions/{session}/reload", {"target": "session"}).close()

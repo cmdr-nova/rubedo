@@ -51,6 +51,11 @@ class Honcho:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
+    def delete_session(self, remote):
+        with self._lock:
+            del self._joined[remote]
+            del self._rows[remote]
+
     def close(self):
         self._server.shutdown()
         self._server.server_close()

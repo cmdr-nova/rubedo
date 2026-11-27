@@ -163,7 +163,10 @@ question and the `remote_session` shown by `honcho.status()` to the human peer's
 chat endpoint. This gives Honcho the current conversation as context for the
 question. You can also ask about earlier conversations with that peer. Albedo
 allows up to 3 seconds to connect and up to 60 seconds total for the chat
-request, including the time Honcho spends generating the answer.
+request, including the time Honcho spends generating the answer. Before the
+first acknowledged delivery, a chat 404 triggers session setup and one retry.
+After a delivery, the same 404 reaches the caller so a missing remote history
+stays visible.
 
 ## Discord senders and audiences
 

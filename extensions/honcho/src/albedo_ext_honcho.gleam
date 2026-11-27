@@ -193,12 +193,9 @@ fn ask(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
+  let access = ledger.Access(context.storage, enabled_by_default, attachment)
   let answer = case method {
-    "honcho.status" ->
-      operator.details(
-        ledger.Access(context.storage, enabled_by_default, attachment),
-        context.session,
-      )
+    "honcho.status" -> operator.details(access, context.session)
     _ -> {
       use query <- result.try(
         decode.run(
@@ -210,20 +207,25 @@ fn ask(
       case method, string.trim(query) {
         "honcho.ask", "" -> Error("expected a nonempty question")
         "honcho.ask", question -> {
-          delivery.owner_query(
-            ledger.Access(context.storage, enabled_by_default, attachment),
-            context.session,
-            fn(dest, remote, check) {
-              // A session without a delivered turn has no remote session yet.
-              case client.chat(dest, remote, question, check) {
-                Error(client.Absent(_)) -> {
-                  use _ <- result.try(client.ensure(dest, remote, check))
-                  client.chat(dest, remote, question, check)
+          delivery.owner_query(access, context.session, fn(dest, remote, check) {
+            // A session without a delivered turn has no remote session yet.
+            case client.chat(dest, remote, question, check) {
+              Error(client.Absent(_) as missing) -> {
+                use binding <- result.try(
+                  ledger.current(access, context.session)
+                  |> result.map_error(client.Refused),
+                )
+                case binding.last_delivery {
+                  0 -> {
+                    use _ <- result.try(client.ensure(dest, remote, check))
+                    client.chat(dest, remote, question, check)
+                  }
+                  _ -> Error(missing)
                 }
-                answer -> answer
               }
-            },
-          )
+              answer -> answer
+            }
+          })
           |> result.map(json.string)
         }
         _, _ -> Error("unknown Honcho operation")
