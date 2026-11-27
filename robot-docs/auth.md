@@ -460,6 +460,11 @@ Antigravity. `GET /auth` lists it on the sign-in with the notice id
 `terms:<provider>`; other sign-ins carry `null`. The copy lives in the provider
 extension, not in the clients.
 
+The Antigravity extension (Gemini in settings) is disabled by default. To enable
+it globally, set `enabled.antigravity` to `true` in `extensions.json`. See the
+[built-in defaults](../apps/albedo/src/albedo/composition/extensions.gleam) and
+[extension selection](extensions.md#installed-and-enabled).
+
 Clients show the warning before every sign-in to such a provider, with back and
 sign in anyway. They show it again before the first message on a profile that
 uses the sign-in, meaning a profile of that extension without an API key, and

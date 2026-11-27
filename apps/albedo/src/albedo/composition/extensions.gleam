@@ -242,11 +242,11 @@ pub fn declared() -> Config {
     [
       "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
       "files", "memory", "links", "instructions", "commands", "skills",
-      "paperclips", "artifacts", "models", "openai", "codex", "antigravity",
-      "opencode-go", "opencode-zen", "bedrock", "claude", "vertex",
-      "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory", "notes",
-      "remote", "browser", "warm", "exa", "perplexity", "mistral",
-      "github-copilot", "web-search", "editor-mcp", "anthropic-api",
+      "paperclips", "artifacts", "models", "openai", "codex", "opencode-go",
+      "opencode-zen", "bedrock", "claude", "vertex", "google-ai-studio",
+      "rolling", "snapcompact-memory", "lcm-memory", "notes", "remote",
+      "browser", "warm", "exa", "perplexity", "mistral", "github-copilot",
+      "web-search", "editor-mcp", "anthropic-api",
     ],
   )
 }

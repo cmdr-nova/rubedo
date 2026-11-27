@@ -113,12 +113,17 @@ class WebSearchTests(unittest.TestCase):
         self.exa = daemon_resource("exa", FakeExa)
         self.exa.requests.clear()
 
-    def start(self, cells):
+    def start(self, cells, *, antigravity=False):
         provider = scripting(cells)
         self.addCleanup(provider.close)
 
         def prepare(app):
-            app.write_extensions({"exa": {"endpoint": self.exa.url}})
+            app.write_extensions(
+                {
+                    "enabled": {"antigravity": True} if antigravity else {},
+                    "exa": {"endpoint": self.exa.url},
+                }
+            )
             app.store_secrets("exa", {"apiKey": "exa-key"})
 
         app = Albedo(provider, prepare=prepare)
@@ -233,7 +238,7 @@ class WebSearchTests(unittest.TestCase):
         self.assertTrue(exa["enabled"])
 
     def test_page_reorders_and_turns_off_providers(self):
-        app = self.start([FAILING])
+        app = self.start([FAILING], antigravity=True)
         listed, page = self.providers(app)
         names = [entry["name"] for entry in listed]
         self.assertEqual(
