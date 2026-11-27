@@ -29,7 +29,7 @@ func (m DiscordPageModel) Page() terminalui.Page {
 	} else {
 		lv.Empty = "No bots match."
 	}
-	frame := lv.frame(title, right, m.footer(max(1, m.Width)))
+	frame := lv.frame(title, right, m.footer(chrome.FooterLine, max(1, m.Width)))
 	switch {
 	case m.Form != nil:
 		frame.Filter, frame.Detail = "", nil
@@ -178,17 +178,17 @@ func prefixed(prefix, text string) string {
 }
 
 // footer is the keys for what is open and one status.
-func (m DiscordPageModel) footer(width int) string {
+func (m DiscordPageModel) footer(render chrome.FooterRenderer, width int) string {
 	switch {
 	case m.Form != nil:
-		return m.formFooter(width, m.Form.footer(width))
+		return m.formFooter(render, width, m.Form.footer(render, width))
 	case m.Person != nil:
-		return m.formFooter(width, m.Person.footer(width))
+		return m.formFooter(render, width, m.Person.footer(render, width))
 	case m.confirm.Asking():
 		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	return chrome.FooterLine(width, m.hints(), status, urgent)
+	return render(width, m.hints(), status, urgent)
 }
 
 // status is the footer's state beside the keys.
@@ -221,15 +221,15 @@ func (m DiscordPageModel) hints() []chrome.Hint {
 		case selected && kind == "request":
 			hints = append(hints, chrome.Hint{Key: "enter", Does: "allow"}, chrome.Hint{Key: "ctrl+x", Does: "dismiss"})
 		case selected && kind == "allowed":
-			hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "remove"})
+			hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: "remove"})
 		}
-		return append(hints, chrome.Hint{Key: "ctrl+o", Does: "add person"}, chrome.Hint{Key: "tab", Does: "channels"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "bots"})
+		return append(hints, chrome.Hint{Key: "ctrl+o", Does: "add person"}, chrome.Hint{Key: "tab", Does: "channels"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 	case m.Open != "":
 		var hints []chrome.Hint
 		if _, selected := m.inner.highlighted(); selected {
 			hints = append(hints, chrome.Hint{Key: "space", Does: "delivery"}, chrome.Hint{Key: "ctrl+t", Does: "mentions only"})
 		}
-		return append(hints, chrome.Hint{Key: "tab", Does: "dms"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "bots"})
+		return append(hints, chrome.Hint{Key: "tab", Does: "dms"}, chrome.Hint{Key: "ctrl+l", Does: "copy invite"}, chrome.Hint{Key: "ctrl+e", Does: "edit bot"}, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 	}
 	bot, selected := m.current()
 	var hints []chrome.Hint
@@ -238,18 +238,18 @@ func (m DiscordPageModel) hints() []chrome.Hint {
 	}
 	hints = append(hints, chrome.Hint{Key: "ctrl+o", Does: "add bot"})
 	if selected {
-		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "turn " + onOff(!bot.Enabled)}, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+x", Does: "delete"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "turn " + onOff(!bot.Enabled)}, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
 	}
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // formFooter is a form's keys, with a failure or the save in flight above them.
-func (m DiscordPageModel) formFooter(width int, line string) string {
+func (m DiscordPageModel) formFooter(render chrome.FooterRenderer, width int, line string) string {
 	switch {
 	case m.Error != "":
-		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Error.Render(m.Error), true) + "\n" + line
+		return render(width, nil, chrome.DefaultStyles.Error.Render(m.Error), true) + "\n" + line
 	case m.Saving:
-		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
+		return render(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
 	}
 	return line
 }
@@ -474,3 +474,5 @@ func plural(n int, one string, many ...string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, one)
 }
+
+func (m DiscordPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

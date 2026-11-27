@@ -276,20 +276,42 @@ func (m Model) View() string {
 	default:
 		input = chrome.DefaultStyles.Faint.Render("message " + target + "…  or /spawn <name> <task>")
 	}
-	hints := []chrome.Hint{{Key: "tab", Does: "next agent"}, {Key: "enter", Does: "open or send"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+x", Does: "delete"}, {Key: "ctrl+f", Does: "find"}, {Key: "esc", Does: "back"}}
-	if f := m.folds[m.selected]; f != nil {
-		hints = []chrome.Hint{{Key: "tab", Does: "next agent"}, {Key: "enter", Does: "show"}, {Key: "ctrl+f", Does: "find"}, {Key: "esc", Does: "back"}}
-		if f.open {
-			hints[1].Does = "fold"
-		}
-	}
+	hints := m.hints()
 	switch n := m.nodes[m.rename.ID]; {
+	case m.confirm.Asking():
 	case m.find.active():
-		page.Actions = append(page.Actions, " "+m.findLine(), chrome.FooterLine(m.Width, []chrome.Hint{{Key: "↑↓", Does: "next match"}, {Key: "enter", Does: "go there"}, {Key: "esc", Does: "back"}}, "", false))
+		page.Actions = append(page.Actions, " "+m.findLine(), chrome.FooterLine(m.Width, hints, "", false))
 	case n != nil && m.rename.Active():
 		page.Actions = append(page.Actions, " "+chrome.DefaultStyles.Prompt.Render("✎ ")+m.rename.View(m.Width-chrome.PromptMarkWidth-1), " "+chrome.RenameHints("restores "+renameBlank(n)))
 	default:
 		page.Actions = append(page.Actions, " "+chrome.PromptLead()+input, chrome.FooterLine(m.Width, hints, "", false))
 	}
 	return page.Render(m.Width, m.Height)
+}
+
+func (m Model) hints() []chrome.Hint {
+	if m.find.active() {
+		return []chrome.Hint{{Key: "↑↓", Does: "next match"}, {Key: "enter", Does: "open"}, {Key: "esc", Does: "back"}}
+	}
+	verb, exit := "open", "back"
+	if m.input.Value() != "" {
+		verb, exit = "send", "clear draft"
+	}
+	hints := []chrome.Hint{{Key: "tab", Does: "next agent"}, {Key: "enter", Does: verb}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+x", Does: "delete"}, {Key: "ctrl+f", Does: "find"}, {Key: "esc", Does: exit}}
+	if f := m.folds[m.selected]; f != nil {
+		hints = []chrome.Hint{{Key: "tab", Does: "next agent"}, {Key: "enter", Does: "show"}, {Key: "ctrl+f", Does: "find"}, {Key: "esc", Does: exit}}
+		if f.open {
+			hints[1].Does = "fold"
+		}
+	}
+	return hints
+}
+func (m Model) Keys(width int) string {
+	if m.confirm.Asking() {
+		return m.confirm.Footer(width, "")
+	}
+	if m.rename.Active() {
+		return chrome.KeyList(width, []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}, "", false)
+	}
+	return chrome.KeyList(width, m.hints(), "", false)
 }

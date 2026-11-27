@@ -16,7 +16,7 @@ import (
 // Page draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
 func (m WebhooksPageModel) Page() terminalui.Page {
-	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(max(1, m.Width)))
+	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(chrome.FooterLine, max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
 		frame.Filter, frame.Detail, frame.List = "", nil, m.revealRows
@@ -59,18 +59,18 @@ func (m WebhooksPageModel) guide(width int) []string {
 
 // footer is the keys for what is open and one status: a failure, a notice,
 // work in flight, or what the hooks are doing.
-func (m WebhooksPageModel) footer(width int) string {
+func (m WebhooksPageModel) footer(render chrome.FooterRenderer, width int) string {
 	switch {
 	case m.Reveal != nil:
 		status, urgent := m.status()
-		return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+l", Does: "copy"}, {Key: "enter", Does: "done"}}, status, urgent)
+		return render(width, []chrome.Hint{{Key: "ctrl+l", Does: "copy"}, {Key: "enter", Does: "done"}}, status, urgent)
 	case m.Form != nil:
-		return m.formFooter(width)
+		return m.formFooter(render, width)
 	case m.confirm.Asking():
 		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	return chrome.FooterLine(width, m.browseHints(), status, urgent)
+	return render(width, m.browseHints(), status, urgent)
 }
 
 // status is the footer's state beside the keys. An urgent status takes a row
@@ -100,18 +100,18 @@ func (m WebhooksPageModel) browseHints() []chrome.Hint {
 	_, selected := m.current()
 	var hints []chrome.Hint
 	if selected {
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "on/off"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "toggle"})
 	}
 	hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "agent access"}, chrome.Hint{Key: "ctrl+o", Does: "add hook"})
 	if selected {
-		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+l", Does: "copy url"}, chrome.Hint{Key: "ctrl+x", Does: "delete"}, chrome.Hint{Key: "ctrl+g", Does: "new secret"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"}, chrome.Hint{Key: "ctrl+l", Does: "copy url"}, chrome.Hint{Key: "ctrl+d", Does: "delete"}, chrome.Hint{Key: "ctrl+g", Does: "new secret"})
 	}
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // formFooter is the form's keys, with a failure or the save in flight above them.
-func (m WebhooksPageModel) formFooter(width int) string {
-	line := m.Form.footer(width)
+func (m WebhooksPageModel) formFooter(render chrome.FooterRenderer, width int) string {
+	line := m.Form.footer(render, width)
 	switch {
 	case m.Error != "":
 		var rows []string
@@ -120,7 +120,7 @@ func (m WebhooksPageModel) formFooter(width int) string {
 		}
 		return strings.Join(append(rows, line), "\n")
 	case m.Saving:
-		return chrome.FooterLine(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
+		return render(width, nil, chrome.DefaultStyles.Busy.Render("saving…"), true) + "\n" + line
 	}
 	return line
 }
@@ -201,3 +201,5 @@ func scrolled(lines []string, at, rows int) []string {
 	start := max(0, at-rows+1)
 	return lines[start:min(len(lines), start+rows)]
 }
+
+func (m WebhooksPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

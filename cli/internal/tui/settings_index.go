@@ -173,14 +173,7 @@ func (m settingsIndex) Update(msg tea.Msg) (settingsIndex, tea.Cmd) {
 }
 
 func (m settingsIndex) Page() terminalui.Page {
-	var hints []chrome.Hint
-	if len(m.shown) > 0 {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "enter", Does: "open"})
-	}
-	if m.problem != "" {
-		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "retry"})
-	}
-	footer := chrome.FooterLine(m.width, append(hints, chrome.Hint{Key: "esc", Does: "back"}), "", false)
+	footer := m.footer(chrome.FooterLine, m.width)
 	title := "/settings"
 	if m.inDirectory {
 		title += " › extensions"
@@ -300,3 +293,16 @@ func (m *Workspace) restoreSettings() bool {
 	m.settingsPath = m.settingsPath[:n-1]
 	return true
 }
+
+func (m settingsIndex) footer(render chrome.FooterRenderer, width int) string {
+	var hints []chrome.Hint
+	if len(m.shown) > 0 {
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "enter", Does: "open"})
+	}
+	if m.problem != "" {
+		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "retry"})
+	}
+	return render(width, append(hints, chrome.Hint{Key: "esc", Does: "back"}), "", false)
+}
+
+func (m settingsIndex) Keys(width int) string { return m.footer(chrome.KeyList, width) }

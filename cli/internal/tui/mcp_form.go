@@ -240,7 +240,7 @@ func (f *mcpForm) view(width int) []string {
 }
 
 // footer explains the focused field and lists the form's keys.
-func (f *mcpForm) footer(width int) string {
+func (f *mcpForm) footer(render chrome.FooterRenderer, width int) string {
 	var own []chrome.Hint
 	note := ""
 	switch f.current() {
@@ -255,7 +255,7 @@ func (f *mcpForm) footer(width int) string {
 	case fieldEnv:
 		note = "optional, stored privately"
 	}
-	return formFooter(note, width, own...)
+	return formFooter(render, note, width, own...)
 }
 
 var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9_-]+`)

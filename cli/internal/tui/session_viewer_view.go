@@ -138,7 +138,7 @@ func (m *SessionViewer) Page() terminalui.Page {
 		Detail:       func(w, h int) []string { return m.preview(w, h, now) },
 		DetailWidth:  halfPane,
 		DetailBounds: &m.detailBounds,
-		Footer:       m.footer(width, now),
+		Footer:       m.footer(chrome.FooterLine, width, now),
 	}
 }
 
@@ -244,7 +244,7 @@ func (m SessionViewer) brandName() string {
 }
 
 // footer is the keys and the status, or the question while one is asked.
-func (m SessionViewer) footer(width int, now time.Time) string {
+func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.Time) string {
 	if m.confirm.Asking() {
 		return m.confirm.Footer(width, "")
 	}
@@ -255,31 +255,31 @@ func (m SessionViewer) footer(width int, now time.Time) string {
 	case m.Loading:
 		status = chrome.DefaultStyles.Faint.Render("loading…")
 	}
-	return chrome.FooterLine(width, m.hints(), status, urgent)
+	return render(width, m.hints(), status, urgent)
 }
 
 // hints are the keys for the list, the archive, or a rename in progress.
 func (m SessionViewer) hints() []chrome.Hint {
 	switch {
 	case m.rename.Active():
-		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}, {Key: "", Does: "empty restores the automatic title"}}
+		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}, {Key: "", Does: "blank restores title"}}
 	case m.ArchiveView:
 		if _, ok := m.Highlighted(); !ok {
 			return []chrome.Hint{{Key: "esc", Does: "back"}}
 		}
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "open"}, {Key: "ctrl+x", Does: "delete"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+a", Does: "restore"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+d", Does: "delete"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+a", Does: "restore"}, {Key: "esc", Does: "back"}}
 	}
 	esc := "quit"
 	if m.HasActive {
 		esc = "back"
 	}
 	if m.filterMenu {
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
 	}
 	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
 	}
-	return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "tab", Does: "switch"}, {Key: "enter", Does: "open"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+s", Does: "pin"}, {Key: "ctrl+a", Does: "archive"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+	return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+s", Does: "pin"}, {Key: "ctrl+a", Does: "archive"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
 }
 
 // counts is how many sessions the list holds, and how many of them today.
@@ -650,3 +650,5 @@ func svWrap(text string, width, maxLines int) []string {
 	}
 	return lines
 }
+
+func (m SessionViewer) Keys(width int) string { return m.footer(chrome.KeyList, width, m.clock()) }

@@ -353,8 +353,8 @@ func (m ContextInspectorModel) list(width, height int) []string {
 	return append(head, lv.list(width, max(1, height-len(head)))...)
 }
 
-func (m ContextInspectorModel) footer(width int) string {
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "inspect"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
+func (m ContextInspectorModel) footer(render chrome.FooterRenderer, width int) string {
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "inspect"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
 	var status string
 	urgent := true
 	switch {
@@ -365,12 +365,12 @@ func (m ContextInspectorModel) footer(width int) string {
 	case m.Snapshot != nil:
 		status, urgent = chrome.DefaultStyles.Faint.Render(counted(len(m.Snapshot.Sections), "section")), false
 	}
-	return chrome.FooterLine(width, hints, status, urgent)
+	return render(width, hints, status, urgent)
 }
 
 // readerFooter is the footer while a section's content is open.
-func readerFooter(width int) string {
-	return chrome.FooterLine(width, []chrome.Hint{{Key: "↑↓", Does: "scroll"}, {Key: "pgup/pgdn", Does: "jump"}, {Key: "←→", Does: "page"}, {Key: "esc", Does: "sections"}}, "", false)
+func readerFooter(render chrome.FooterRenderer, width int) string {
+	return render(width, []chrome.Hint{{Key: "↑↓", Does: "scroll"}, {Key: "pgup/pgdn", Does: "jump"}, {Key: "←→", Does: "page"}, {Key: "esc", Does: "back"}}, "", false)
 }
 
 func (m ContextInspectorModel) Update(msg tea.Msg) (ContextInspectorModel, tea.Cmd) {
@@ -478,7 +478,7 @@ func (m ContextInspectorModel) reader() terminalui.Page {
 		Title:  title,
 		Meta:   chrome.DefaultStyles.Faint.Render(m.Detail.Section.Label),
 		List:   m.Detail.list,
-		Footer: readerFooter(max(1, m.Width)),
+		Footer: readerFooter(chrome.FooterLine, max(1, m.Width)),
 	}
 }
 
@@ -487,7 +487,14 @@ func (m ContextInspectorModel) Page() terminalui.Page {
 		return m.reader()
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/context")
-	f := m.frame(title, chrome.DefaultStyles.Faint.Render("prepared request"), m.footer(max(1, m.Width)))
+	f := m.frame(title, chrome.DefaultStyles.Faint.Render("prepared request"), m.footer(chrome.FooterLine, max(1, m.Width)))
 	f.List = m.list
 	return f
+}
+
+func (m ContextInspectorModel) Keys(width int) string {
+	if m.Detail != nil {
+		return readerFooter(chrome.KeyList, width)
+	}
+	return m.footer(chrome.KeyList, width)
 }

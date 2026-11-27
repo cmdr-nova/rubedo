@@ -92,7 +92,7 @@ func (m ModelPickerModel) Page() terminalui.Page {
 		Filter: chrome.PromptLead() + m.search.View(),
 		List:   m.list,
 		Detail: m.details,
-		Footer: m.footer(width),
+		Footer: m.footer(chrome.FooterLine, width),
 	}
 	if r, ok := m.highlighted(); ok {
 		f.Summary = m.summary(r)
@@ -492,30 +492,38 @@ func (m ModelPickerModel) details(width, height int) []string {
 	return paneBox(lines, inner, width, height)
 }
 
-func (m ModelPickerModel) footer(width int) string {
+func (m ModelPickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() {
 		return m.confirm.Footer(width, m.Error)
 	}
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
 	if !m.Saving {
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "switch"})
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "use model"})
 	}
 	hints = append(hints, chrome.Hint{Key: "←→", Does: "reasoning"}, chrome.Hint{Key: "ctrl+s", Does: "save default"})
 	if r, ok := m.highlighted(); ok && m.effort(r) != "inherit" {
-		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "reset"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "inherit"})
 	}
 	if r, ok := m.highlighted(); ok && profileEffort(m.rowProfileEffort(r)) {
-		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "source"})
+		target := "model default"
+		if m.effort(r) == "default" {
+			target = "profile default"
+		}
+		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: target})
 	}
 	if r, ok := m.highlighted(); ok && raisable(r.model) {
-		hints = append(hints, chrome.Hint{Key: "tab", Does: "cap"})
+		label := "raise limit"
+		if r.model.Raised {
+			label = "lower limit"
+		}
+		hints = append(hints, chrome.Hint{Key: "tab", Does: label})
 	}
 	if r, ok := m.highlighted(); ok && m.compactable(r) {
 		hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
 	}
 	hints = append(hints, chrome.Hint{Key: "esc", Does: "back"})
 	if m.editing {
-		hints = []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "drop"}}
+		hints = []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}
 	}
 	loading, models := 0, 0
 	for _, c := range m.catalogs {
@@ -538,7 +546,7 @@ func (m ModelPickerModel) footer(width int) string {
 		right = chrome.DefaultStyles.Faint.Render(counted(models, "model")) + chrome.DefaultStyles.Decor.Render(" · ") +
 			chrome.DefaultStyles.Faint.Render(counted(len(m.catalogs), "profile"))
 	}
-	return chrome.FooterLine(width, hints, right, m.Saving || m.saving != nil || m.Error != "")
+	return render(width, hints, right, m.Saving || m.saving != nil || m.Error != "")
 }
 
 func counted(n int, noun string) string {
@@ -547,3 +555,5 @@ func counted(n int, noun string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
 }
+
+func (m ModelPickerModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

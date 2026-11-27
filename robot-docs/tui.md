@@ -39,6 +39,9 @@ Follow [Add or change a terminal screen](tui-contributing.md) for shared
 components, keyboard conventions, confirmation behavior, and stale-request
 handling.
 
+Press F1 for the current screen’s shortcuts. Use the wheel or arrow keys to
+scroll the list and Escape or F1 to close it.
+
 ## Chat and events
 
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream

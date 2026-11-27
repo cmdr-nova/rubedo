@@ -641,7 +641,7 @@ func (m LoginModel) accountPane(a daemon.Account, width int) []string {
 			lines = append(lines, paneNote("/model can switch them to "+other+".", width)...)
 		}
 	default:
-		lines = append(lines, paneNote("ctrl+x signs out this account. "+m.signOutConsequence(a), width)...)
+		lines = append(lines, paneNote("ctrl+d signs out this account. "+m.signOutConsequence(a), width)...)
 	}
 	return lines
 }
@@ -728,7 +728,7 @@ func (m LoginModel) pendingPane(width int) []string {
 }
 
 // accountsHints are the keys for the highlighted row of the accounts list.
-func (m LoginModel) accountsHints(width int) []chrome.Hint {
+func (m LoginModel) accountsHints() []chrome.Hint {
 	if m.signingInline() {
 		if m.signInOver() {
 			return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "back"}}
@@ -744,7 +744,7 @@ func (m LoginModel) accountsHints(width int) []chrome.Hint {
 	}
 	row, ok := m.ChoosePicker.highlighted()
 	if !ok {
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "esc", Does: "back"}}
 	}
 	id, isAccount := strings.CutPrefix(row.key, rowAccount)
 	if !isAccount {
@@ -755,34 +755,32 @@ func (m LoginModel) accountsHints(width int) []chrome.Hint {
 		case rowAdvanced:
 			verb = "open"
 		}
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: verb}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: verb}, {Key: "esc", Does: "back"}}
 	}
 	a, _ := m.accountByID(id)
 	if a.Source == "env" {
-		return []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "esc", Does: "back"}}
 	}
 	if a.NeedsSignIn {
-		return []chrome.Hint{{Key: "enter", Does: "sign in again"}, {Key: "↑↓", Does: "move"}, {Key: "ctrl+x", Does: "sign out"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "enter", Does: "sign in again"}, {Key: "↑↓", Does: "select"}, {Key: "ctrl+d", Does: "sign out"}, {Key: "esc", Does: "back"}}
 	}
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
 	if m.destination == toolSignIns {
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "sign out"})
 	}
 	if g, ok := m.groupOf(a); ok && g.rotates() {
 		hints = append(hints, chrome.Hint{Key: "tab", Does: "rotation"}, chrome.Hint{Key: "alt+↑↓", Does: "order"})
 	}
-	if width >= 100 {
-		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
-	}
+	hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
 	if m.destination != toolSignIns {
-		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "sign out"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: "sign out"})
 	}
 	return append(hints, chrome.Hint{Key: "esc", Does: "back"})
 }
 
 // accountsFooter is the list's keys with the status or error beside them,
 // or the sign-out question.
-func (m LoginModel) accountsFooter(width int) string {
+func (m LoginModel) accountsFooter(render chrome.FooterRenderer, width int) string {
 	if m.Step == StepRemove {
 		return m.signOutFooter(width)
 	}
@@ -790,24 +788,24 @@ func (m LoginModel) accountsFooter(width int) string {
 		return chrome.StatusRows(width, chrome.DefaultStyles.Faint.Render(cmp.Or(m.listBusy, "saving…")))
 	}
 	if m.accountsEmpty() {
-		hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "later"}}
+		hints := []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "later"}}
 		if m.Error != "" {
-			return chrome.FooterLine(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
+			return render(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
 		}
-		return chrome.FooterLine(width, hints, "", false)
+		return render(width, hints, "", false)
 	}
-	hints := m.accountsHints(width)
+	hints := m.accountsHints()
 	if m.Error != "" {
-		return chrome.FooterLine(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
+		return render(width, hints, chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	status := m.Status
 	if m.signingInline() {
 		status = ""
 	}
 	if status != "" {
-		return chrome.FooterLine(width, hints, chrome.DefaultStyles.Faint.Render(status), true)
+		return render(width, hints, chrome.DefaultStyles.Faint.Render(status), true)
 	}
-	return chrome.FooterLine(width, hints, "", false)
+	return render(width, hints, "", false)
 }
 
 // signOutFooter asks before signing out, saying what keeps running or
@@ -836,7 +834,7 @@ func (m LoginModel) signOutFooter(width int) string {
 		rows = append(rows, " "+chrome.DefaultStyles.Error.Render(ansi.Truncate(m.Error, max(1, width-1), "…")))
 		verb = "retry"
 	}
-	return strings.Join(append(rows, " "+chrome.KeyHints(chrome.Hint{Key: "enter", Does: verb}, chrome.Hint{Key: "esc", Does: "keep"})), "\n")
+	return strings.Join(append(rows, " "+chrome.KeyHints(chrome.Hint{Key: "enter", Does: verb}, chrome.Hint{Key: "esc", Does: "cancel"})), "\n")
 }
 
 // accountsKey handles the accounts list's own keys and reports whether it

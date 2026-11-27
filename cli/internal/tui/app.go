@@ -631,7 +631,7 @@ func (m *Workspace) chatInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 func (m *Workspace) mount() {
-	chat := terminalclient.Screen{Input: m.chatInput, Draw: m.Chat.View, Resize: func(w, h int) {
+	chat := terminalclient.Screen{Keys: func(w int) string { return m.Chat.Keys(w) }, Input: m.chatInput, Draw: m.Chat.View, Resize: func(w, h int) {
 		if m.ActiveSession != nil && m.Chat.History != nil {
 			m.Chat.SetSize(w, h)
 		}
@@ -666,6 +666,7 @@ func (m *Workspace) mount() {
 		terminalclient.Config:       terminalclient.BindPage(&m.ConfigPage),
 		terminalclient.Settings:     terminalclient.BindPage(&m.Settings),
 		terminalclient.Agents: {
+			Keys:   func(w int) string { return m.Agents.Keys(w) },
 			Draw:   func() string { return m.Agents.View() },
 			Resize: m.Agents.SetSize,
 			Input: func(msg tea.Msg) tea.Cmd {

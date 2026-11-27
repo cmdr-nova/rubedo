@@ -127,7 +127,7 @@ func (f *webhookForm) view(width int) []string {
 }
 
 // footer explains the focused field and offers the keys every form shares.
-func (f *webhookForm) footer(width int) string {
+func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
 	var own []chrome.Hint
 	var note string
 	switch f.current() {
@@ -146,7 +146,7 @@ func (f *webhookForm) footer(width int) string {
 		note = "text before the hex digest · blank for none"
 	}
 	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"})
-	return chrome.FooterLine(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
+	return render(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
 }
 
 const (

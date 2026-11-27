@@ -12,7 +12,6 @@ import (
 
 	"albedo/cli/internal/tui/chrome"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -186,45 +185,49 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 func (m ChatModel) renderFooter() string {
 	width := m.chatWidth()
 	right, compact := m.contextStat()
-	commands := chrome.Hint{Key: "/", Does: "commands"}
-	sessions := chrome.Hint{Key: "←", Does: "sessions"}
-	candidates := []struct {
-		right string
-		left  []chrome.Hint
-	}{
-		{left: []chrome.Hint{sessions, commands, {Key: "shift+↑↓", Does: "your messages"}, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+o", Does: "agents"}}, right: right},
-		{left: []chrome.Hint{sessions, commands, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+o", Does: "agents"}}, right: right},
-		{left: []chrome.Hint{sessions, commands, {Key: "ctrl+o", Does: "agents"}}, right: compact},
-		{left: []chrome.Hint{sessions, commands}, right: compact},
-		{left: []chrome.Hint{commands, {Key: "ctrl+j", Does: "diffs"}}, right: compact},
-		{left: []chrome.Hint{commands}, right: compact},
-		{left: []chrome.Hint{{Key: "/", Does: ""}}, right: compact},
+	if width < 90 {
+		right = compact
 	}
-	if slices.ContainsFunc(m.History.Entries(), func(e HistoryEntry) bool { return e.Kind == EntryShell }) {
-		candidates = append([]struct {
-			right string
-			left  []chrome.Hint
-		}{
-			{left: []chrome.Hint{sessions, commands, {Key: "ctrl+shift+o", Does: "shell output"}, {Key: "ctrl+shift+x", Does: "stop shell"}}, right: right},
-			{left: []chrome.Hint{commands, {Key: "ctrl+shift+o", Does: "output"}, {Key: "ctrl+shift+x", Does: "stop"}}, right: compact},
-			{left: []chrome.Hint{commands, {Key: "ctrl+shift+o", Does: "output"}}, right: compact},
-		}, candidates...)
+	return chrome.FooterLine(width, m.keyHints(), right, false)
+}
+
+func (m ChatModel) Keys(width int) string { return chrome.KeyList(width, m.keyHints(), "", false) }
+
+func (m ChatModel) keyHints() []chrome.Hint {
+	if m.terms != nil {
+		return m.terms.hints()
+	}
+	if m.btw.open {
+		hints := []chrome.Hint{{Key: "↑↓", Does: "scroll"}, {Key: "pgup/pgdn", Does: "page"}}
+		exit := "close"
+		if x := m.btw.exchange; x != nil && x.Status == "answered" && !m.btw.continuing {
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "continue"})
+		} else if x != nil && x.Status == "running" {
+			exit = "cancel"
+		}
+		return append(hints, chrome.Hint{Key: "esc", Does: exit})
+	}
+	if matches := m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor()); len(matches) > 0 {
+		action := "run"
+		if !strings.HasPrefix(m.TextArea.Value(), "/") {
+			action = "complete"
+		}
+		return []chrome.Hint{{Key: "enter", Does: action}, {Key: "↑↓", Does: "select"}, {Key: "tab", Does: "complete"}, {Key: "esc", Does: "close"}}
 	}
 	if m.editing != nil {
-		candidates = append([]struct {
-			right string
-			left  []chrome.Hint
-		}{
-			{left: []chrome.Hint{{Key: "enter", Does: "save edit"}, {Key: "esc", Does: "cancel edit"}}, right: compact},
-		}, candidates...)
+		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}
 	}
-	for _, c := range candidates {
-		left := chrome.KeyHints(c.left...)
-		if gap := width - lipgloss.Width(left) - lipgloss.Width(c.right); gap > 0 {
-			return left + strings.Repeat(" ", gap) + c.right
-		}
+	if len(m.effortOptions) > 0 {
+		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: "↑↓", Does: "select"}, {Key: "ctrl+x", Does: "inherit"}, {Key: "esc", Does: "cancel"}}
 	}
-	return ansi.Truncate(chrome.KeyHints(commands), width, "…")
+	hints := []chrome.Hint{{Key: "enter", Does: "send"}, {Key: "/", Does: "commands"}, {Key: "←", Does: "sessions"}, {Key: "shift+↑↓", Does: "your messages"}, {Key: "pgup/pgdn", Does: "scroll"}, {Key: "ctrl+home/end", Does: "first/last"}, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+k", Does: "compaction"}, {Key: "ctrl+o", Does: "agents"}, {Key: "ctrl+n", Does: "new session"}, {Key: "ctrl+g", Does: "editor"}, {Key: "ctrl+v", Does: "paste image"}, {Key: "ctrl+c", Does: "quit"}}
+	if slices.ContainsFunc(m.History.Entries(), func(e HistoryEntry) bool { return e.Kind == EntryShell }) {
+		hints = append(hints, chrome.Hint{Key: "ctrl+shift+o", Does: "shell output"}, chrome.Hint{Key: "ctrl+shift+x", Does: "stop shell"})
+	}
+	if m.Status.Running || len(m.pendingUsers) > 0 {
+		hints = append(hints, chrome.Hint{Key: "esc", Does: "stop"})
+	}
+	return hints
 }
 
 // contextStat is how much of the prompt was read from cache, fading as the

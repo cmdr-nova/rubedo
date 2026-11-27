@@ -87,7 +87,7 @@ func (m FolderPicker) Page() terminalui.Page {
 			}
 			return pane
 		},
-		Footer: m.footer(width),
+		Footer: m.footer(chrome.FooterLine, width),
 	}
 	if m.waitingForFolders() {
 		frame.Detail = nil
@@ -102,7 +102,7 @@ const narrowKeys = 28
 // footer is the keys on the left and the most pressing thing to say on the
 // right: an urgent one whole, for footerLine to place, a quiet one in what
 // the keys leave.
-func (m FolderPicker) footer(width int) string {
+func (m FolderPicker) footer(render chrome.FooterRenderer, width int) string {
 	hints := m.hints()
 	keys := " " + chrome.KeyHints(hints...)
 	if m.sessionsError != "" && width-ansi.StringWidth(keys) < narrowKeys {
@@ -113,7 +113,7 @@ func (m FolderPicker) footer(width int) string {
 	if !urgent {
 		status, _ = m.status(width - ansi.StringWidth(keys) - 3)
 	}
-	return chrome.FooterLine(width, hints, status, urgent)
+	return render(width, hints, status, urgent)
 }
 
 // status is the most pressing thing to say in room columns: a move in
@@ -149,11 +149,11 @@ func (m FolderPicker) hints() []chrome.Hint {
 		hints = append(hints, m.retryHint())
 	}
 	if m.inSessions {
-		return append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "enter", Does: "open"}, chrome.Hint{Key: "←", Does: "folders"})
+		return append(hints, chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "enter", Does: "open"}, chrome.Hint{Key: "←", Does: "folders"})
 	}
 	row, ok := m.highlighted()
 	if ok {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"}, chrome.Hint{Key: "tab", Does: "open"})
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "tab", Does: "open"})
 	}
 	hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "up"})
 	if ok && len(m.sessionsFor(row)) > 0 {
@@ -722,3 +722,5 @@ func knownLanguageColor(color *string) string {
 	}
 	return ""
 }
+
+func (m FolderPicker) Keys(width int) string { return m.footer(chrome.KeyList, width) }

@@ -319,7 +319,7 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 		case q.yes:
 			verb = "move"
 		}
-		keys = []chrome.Hint{{Key: "esc", Does: "cancel"}, {Key: "enter", Does: verb}}
+		keys = []chrome.Hint{{Key: "enter", Does: verb}, {Key: "esc", Does: "cancel"}}
 	case cdMoving:
 		body = append(body, chrome.DefaultStyles.Muted.Render("moving to "+host)+" "+chrome.DefaultStyles.Agent.Render(face))
 		wrap(faint, q.progress())
@@ -335,7 +335,7 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 			body = append(body, "")
 			wrap(faint, words)
 		}
-		keys = []chrome.Hint{{Key: "esc", Does: "close"}, {Key: "enter", Does: "retry"}}
+		keys = []chrome.Hint{{Key: "enter", Does: "retry"}, {Key: "esc", Does: "close"}}
 	}
 	body = append(body, "")
 	hints := cdKeys(keys)
@@ -477,11 +477,7 @@ func (q *cdQuestion) statusText() string {
 }
 
 func cdKeys(keys []chrome.Hint) string {
-	parts := make([]string, len(keys))
-	for i, k := range keys {
-		parts[i] = chrome.DefaultStyles.Muted.Render(k.Key) + " " + chrome.DefaultStyles.Faint.Render(k.Does)
-	}
-	return strings.Join(parts, "   ")
+	return chrome.KeyHints(keys...)
 }
 
 // Keep the destination and question fixed. When choices overflow, move

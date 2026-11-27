@@ -597,7 +597,7 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 
 // hints are the keys this screen answers now for the highlighted row.
 func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
 	switch kind := place.setting.Kind; {
 	case !ok:
 		if row, selected := m.highlighted(); selected && (row.key == "account" || row.key == "service") {
@@ -643,7 +643,7 @@ func (m ConfigPageModel) status() (string, bool) {
 	return chrome.DefaultStyles.Faint.Render(counted(len(m.Sections), "section")), false
 }
 
-func (m ConfigPageModel) footer(width int) string {
+func (m ConfigPageModel) footer(render chrome.FooterRenderer, width int) string {
 	status, urgent := m.status()
 	switch {
 	case m.Form != nil:
@@ -654,12 +654,12 @@ func (m ConfigPageModel) footer(width int) string {
 		if m.Form.Setting.Kind == daemon.SettingMap && m.Form.Focus == 0 {
 			hints[1].Does = "next"
 		}
-		return chrome.FooterLine(width, hints, status, urgent)
+		return render(width, hints, status, urgent)
 	case m.confirm.Asking():
 		return m.confirm.Footer(width, m.Error)
 	}
 	place, ok := m.current()
-	return chrome.FooterLine(width, m.hints(place, ok), status, urgent)
+	return render(width, m.hints(place, ok), status, urgent)
 }
 
 // summary is the highlighted row's place and rule, for a width too narrow for
@@ -698,7 +698,7 @@ func (m ConfigPageModel) Page() terminalui.Page {
 			title = "/settings › " + m.paneLabel
 		}
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(width))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(chrome.FooterLine, width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
 	} else if m.paneOwner != "" {
@@ -718,3 +718,5 @@ func (m ConfigPageModel) Page() terminalui.Page {
 	}
 	return frame
 }
+
+func (m ConfigPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

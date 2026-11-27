@@ -161,14 +161,14 @@ func (f *discordForm) help() string {
 }
 
 // footer offers the keys every form shares, and ←→ on the session picker.
-func (f *discordForm) footer(width int) string {
+func (f *discordForm) footer(render chrome.FooterRenderer, width int) string {
 	var own []chrome.Hint
 	if f.current() == discordFieldSession && f.Editing == nil {
 		own = []chrome.Hint{{Key: "←→", Does: "choose"}}
 	}
 	keys := append(own, chrome.Hint{Key: "ctrl+s", Does: "save"})
 	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
-	return chrome.FooterLine(width, keys, "", false)
+	return render(width, keys, "", false)
 }
 
 // discordPersonForm lets one more person DM the bot: their user ID, and a
@@ -223,8 +223,8 @@ func (f *discordPersonForm) view(width int) []string {
 	return rows
 }
 
-func (f *discordPersonForm) footer(width int) string {
-	return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+s", Does: "allow"}, {Key: "enter", Does: "next"}, {Key: "tab/↑↓", Does: "move"}, {Key: "esc", Does: "cancel"}}, "", false)
+func (f *discordPersonForm) footer(render chrome.FooterRenderer, width int) string {
+	return render(width, []chrome.Hint{{Key: "ctrl+s", Does: "allow"}, {Key: "enter", Does: "next"}, {Key: "tab/↑↓", Does: "move"}, {Key: "esc", Does: "cancel"}}, "", false)
 }
 
 func validDiscordName(name string) bool {

@@ -73,7 +73,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 		keys = []chrome.Hint{{Key: "esc", Does: "hide"}}
 	case cdFailed:
 		wrap(&head, chrome.DefaultStyles.Error.Render, q.failure)
-		keys = []chrome.Hint{{Key: "esc", Does: "close"}, {Key: "enter", Does: "retry"}}
+		keys = []chrome.Hint{{Key: "enter", Does: "retry"}, {Key: "esc", Does: "close"}}
 	default:
 		intro := "Live on " + host + " now; this copy still runs until the move finishes."
 		if len(q.move.Bindings) == 0 {
@@ -159,7 +159,7 @@ func (q *cdQuestion) checklistChoices(rows []string, face string) ([]string, []c
 	if q.later {
 		verb = "later"
 	}
-	return rows, []chrome.Hint{{Key: "esc", Does: "later"}, {Key: "enter", Does: verb}}
+	return rows, []chrome.Hint{{Key: "enter", Does: verb}, {Key: "esc", Does: "later"}}
 }
 
 // bindingRows is one binding as the checklist lists it: its kind and label,

@@ -51,7 +51,12 @@ and refresh flow.
 ## Preserve key meanings
 
 Use these conventions for new list actions. Show screen-specific actions in the
-footer.
+footer. Put the primary action first, movement next, secondary actions after
+that, and Escape last. Prefer a short verb for an action or a noun for a
+destination. Use back for navigation, cancel for an edit or confirmation, close
+for a panel, quit for leaving the client, and hide when work continues. The
+compact footer keeps labels and drops secondary actions as it narrows. F1 shows
+the active screen’s shortcut list using the same hint definitions.
 
 | Key                                          | Action                                                       |
 | -------------------------------------------- | ------------------------------------------------------------ |

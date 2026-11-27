@@ -36,6 +36,7 @@ const (
 
 // Screen binds a model's three terminal operations to the same route.
 type Screen struct {
+	Keys   func(int) string
 	Page   func() terminalui.Page
 	Draw   func() string
 	Input  func(tea.Msg) tea.Cmd
@@ -46,9 +47,10 @@ func BindPage[T any, P interface {
 	*T
 	Update(tea.Msg) (T, tea.Cmd)
 	Page() terminalui.Page
+	Keys(int) string
 	SetSize(int, int)
 }](p P) Screen {
-	return Screen{Page: p.Page, Resize: p.SetSize, Input: func(msg tea.Msg) tea.Cmd {
+	return Screen{Keys: p.Keys, Page: p.Page, Resize: p.SetSize, Input: func(msg tea.Msg) tea.Cmd {
 		next, cmd := p.Update(msg)
 		*p = next
 		return cmd
@@ -73,6 +75,8 @@ type Client struct {
 	entrance      anim.Presence
 	width, height int
 	side, top     int
+	keysOffset    int
+	keysOpen      bool
 	focused       bool
 }
 
@@ -158,6 +162,39 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		c.focused = false
 		c.entrance = anim.Presence{}
 	}
+	if key, ok := msg.(tea.KeyPressMsg); ok && key.Code == tea.KeyF1 {
+		c.keysOpen = !c.keysOpen
+		c.keysOffset = 0
+		return c, nil
+	}
+	if c.keysOpen {
+		switch v := msg.(type) {
+		case tea.KeyPressMsg:
+			switch v.String() {
+			case "esc":
+				c.keysOpen = false
+			case "up":
+				c.keysOffset--
+			case "down":
+				c.keysOffset++
+			case "pgup":
+				c.keysOffset -= max(1, c.visible().height-3)
+			case "pgdown":
+				c.keysOffset += max(1, c.visible().height-3)
+			}
+			return c, nil
+		case tea.MouseWheelMsg:
+			switch v.Button {
+			case tea.MouseWheelUp:
+				c.keysOffset -= 3
+			case tea.MouseWheelDown:
+				c.keysOffset += 3
+			}
+			return c, nil
+		case tea.MouseMsg, tea.PasteMsg, tea.KeyReleaseMsg:
+			return c, nil
+		}
+	}
 	before := c.visible()
 	route := before.workspace.Route()
 	cmd := c.Dispatch(msg)
@@ -171,6 +208,18 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (c *Client) View() tea.View {
 	view := c.contentView()
+	if c.keysOpen {
+		host := c.visible()
+		help := host.screens[host.workspace.Route()].Keys(host.width)
+		lines := strings.Split(help, "\n")
+		room := max(1, host.height-3)
+		c.keysOffset = min(max(0, c.keysOffset), max(0, len(lines)-room))
+		visible := lines[c.keysOffset:min(len(lines), c.keysOffset+room)]
+		header := host.theme().Title(host.width, "Keys", "")
+		body := header + "\n\n" + strings.Join(visible, "\n") + strings.Repeat("\n", max(1, room-len(visible)+1)) + "esc close"
+		view.SetContent(body)
+		view.Cursor = nil
+	}
 	if c.side != 0 {
 		pad := strings.Repeat(" ", c.side)
 		view.SetContent(pad + strings.ReplaceAll(view.Content, "\n", "\n"+pad))

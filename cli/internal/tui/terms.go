@@ -80,8 +80,12 @@ func (b *termsBox) draw(inner int, tight bool) []string {
 		wrap(func(s string) string { return chrome.DefaultStyles.Faint.Render(s) }, "albedo shows this once per provider.")
 	}
 	gap()
-	hints := cdKeys([]chrome.Hint{{Key: "esc", Does: b.back}, {Key: "enter", Does: b.proceed}})
+	hints := cdKeys(b.hints())
 	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints)
 	gap()
 	return body
+}
+
+func (b *termsBox) hints() []chrome.Hint {
+	return []chrome.Hint{{Key: "enter", Does: b.proceed}, {Key: "esc", Does: b.back}}
 }

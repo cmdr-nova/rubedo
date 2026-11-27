@@ -452,17 +452,17 @@ func (m ExtensionPickerModel) settingsAction(ext ExtensionItem) (string, tea.Msg
 	return "", nil
 }
 
-func (m ExtensionPickerModel) footer(width int) string {
+func (m ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.Footer(width, m.Error)
 	}
 	if len(m.Extensions) == 0 && m.Error != "" {
-		return chrome.FooterLine(width, []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}, chrome.DefaultStyles.Error.Render(m.Error), true)
+		return render(width, []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}, chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	ext, _ := m.current()
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "everywhere"}, {Key: "shift+enter", Does: "here"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "everywhere"}, {Key: "shift+enter", Does: "here"}}
 	if row, ok := m.highlighted(); ok && row.heading {
-		hints = []chrome.Hint{{Key: "↑↓", Does: "move"}, {Key: "enter", Does: "open/close"}}
+		hints = []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open/close"}}
 	}
 	if ext.Overridden {
 		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "follow global"})
@@ -492,7 +492,7 @@ func (m ExtensionPickerModel) footer(width int) string {
 		}
 		status, urgent = chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%s · %d on here", counted(len(m.Extensions), "extension"), on)), false
 	}
-	return chrome.FooterLine(width, hints, status, urgent)
+	return render(width, hints, status, urgent)
 }
 
 func (m ExtensionPickerModel) Page() terminalui.Page {
@@ -514,9 +514,11 @@ func (m ExtensionPickerModel) Page() terminalui.Page {
 	if own > 0 {
 		right = chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%d own choices here", own))
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/extensions"), right, m.footer(max(1, m.Width)))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/extensions"), right, m.footer(chrome.FooterLine, max(1, m.Width)))
 	if ext, ok := m.current(); ok && m.confirm.Asking() {
 		frame.Detail = detailPane(func(width int) []string { return m.extensionDetails(ext, m.confirm.What, width) })
 	}
 	return frame
 }
+
+func (m ExtensionPickerModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

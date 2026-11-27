@@ -170,7 +170,7 @@ func (m PageViewModel) Page() terminalui.Page {
 	if m.Doc != nil {
 		right = chrome.DefaultStyles.Faint.Render(m.Doc.Summary)
 	}
-	f := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(m.Command), right, m.footer(width))
+	f := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(m.Command), right, m.footer(chrome.FooterLine, width))
 	if m.Doc != nil && len(m.Doc.Rows) > 0 && !m.hasDetail() {
 		f.Detail = nil
 	}
@@ -232,12 +232,12 @@ func (m PageViewModel) textLead() string {
 
 // footer is the prompt or question above the keys and one status: a failure,
 // a notice, or work in flight.
-func (m PageViewModel) footer(width int) string {
+func (m PageViewModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.Mode == modeConfirm {
 		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
-	line := chrome.FooterLine(width, m.hints(), status, urgent)
+	line := render(width, m.hints(), status, urgent)
 	if prompt := m.prompt(); prompt != "" {
 		return prompt + "\n" + line
 	}
@@ -280,7 +280,7 @@ func (m PageViewModel) hints() []chrome.Hint {
 func (m PageViewModel) browseHints() []chrome.Hint {
 	var hints, chords []chrome.Hint
 	if len(m.rows) > 1 {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "move"})
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "select"})
 	}
 	for _, act := range m.Doc.Actions {
 		if act.Key != "" && (!act.Row || m.currentRow() != nil) {
@@ -295,3 +295,5 @@ func (m PageViewModel) browseHints() []chrome.Hint {
 	hints = append(hints, chords[first:]...)
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
+
+func (m PageViewModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }

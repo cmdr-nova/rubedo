@@ -675,7 +675,7 @@ func storedLabel(names daemon.MCPSecretNames) string {
 // the highlighted row or this extension state are left out.
 func (m CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
 	mcp := m.Kind == "mcp"
-	hints := []chrome.Hint{{Key: "↑↓", Does: "move"}}
+	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
 	if m.extensionOff() {
 		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "enable extension"})
 	}
@@ -738,20 +738,20 @@ func (m CapabilityPageModel) diagnosticLine() string {
 	return fmt.Sprintf("%d problems: %s", len(m.Diagnostics), m.Diagnostics[0])
 }
 
-func (m CapabilityPageModel) footer(width int) string {
+func (m CapabilityPageModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Saving {
 		return m.confirm.Footer(width, m.Error)
 	}
 	status, urgent := m.status()
 	if m.Form != nil {
-		keys := m.Form.footer(width)
+		keys := m.Form.footer(render, width)
 		if status == "" {
 			return keys
 		}
 		return " " + ansi.Truncate(status, max(1, width-2), "…") + "\n" + keys
 	}
 	item, ok := m.current()
-	return chrome.FooterLine(width, m.hints(item, ok), status, urgent)
+	return render(width, m.hints(item, ok), status, urgent)
 }
 
 // summary is the highlighted row's source or address, for a width too
@@ -784,7 +784,7 @@ func (m CapabilityPageModel) Page() terminalui.Page {
 	case m.Error != "" && len(m.Items) == 0:
 		lv.Empty = "Could not load " + noun + "s."
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(width))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(chrome.FooterLine, width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
 	} else {
@@ -809,3 +809,5 @@ func (m CapabilityPageModel) storedSecrets(name string) daemon.MCPSecretNames {
 	}
 	return daemon.MCPSecretNames{}
 }
+
+func (m CapabilityPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
