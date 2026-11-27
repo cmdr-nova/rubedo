@@ -939,7 +939,12 @@ for name, script in (("ssh", {_LOOPBACK_SSH!r}), ("loginsh", {_LOOPBACK_LOGIN!r}
     os.chmod(f"bin/{{name}}", 0o755)
 os.environ["SHELL"] = os.path.abspath("bin/loginsh")
 os.environ["PATH"] = os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
-rem = await remote.connect("loopback")
+from runpy import run_path
+from unittest.mock import patch
+from urllib.request import build_opener
+release = run_path({str(ROOT / "test/fixtures/uv_release/uv_release_support.py")!r})["UvRelease"]
+with patch("urllib.request.urlopen", build_opener(release()).open):
+    rem = await remote.connect("loopback")
 """
 
 
