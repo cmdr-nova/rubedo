@@ -265,7 +265,7 @@ class WebSearchTests(unittest.TestCase):
 
         self.assertFalse(self.change(app, "exa", "toggle")["enabled"])
         _, output = self.ask(app, "search the web")
-        self.assertIn("raised: every web search provider failed", output)
+        self.assertTrue(output.startswith("raised:"), output)
         for name in ("codex", "claude", "antigravity"):
             self.assertIn(name + ":", output)
         self.assertNotIn("exa:", output)

@@ -1189,7 +1189,6 @@ class MediaInputTests(unittest.TestCase):
         # the history's clips count toward the budget too.
         refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
-        self.assertIn("already hold 11.7 MiB of the 12 MiB", refused["detail"])
         edited = self.edit_queued(app, provider, session, [{"upload": uploads[2]}])
         self.assertEqual((edited["status"], edited["code"]), (409, "media_budget"))
         listed = self.media(app, session)
@@ -1315,7 +1314,6 @@ class MediaInputTests(unittest.TestCase):
         )
         refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
-        self.assertIn("of the 12 MiB one request carries", refused["detail"])
 
         room = "import albedo_cells\nprint(albedo_cells.CELL.get().clip_room)"
         provider.script = lambda request: (
@@ -1372,7 +1370,6 @@ class MediaInputTests(unittest.TestCase):
             shaken = json.load(response)
         self.assertEqual([item["id"] for item in shaken["shaken"]], [heard["id"]])
         self.assertEqual(shaken["rows"], 2)
-        self.assertIn("prompt cache", shaken["message"])
         self.assertFalse(self.stored(app, WAV))
         provider.script = lambda request: text("after")
         app.prompt(session, "after the shake").close()

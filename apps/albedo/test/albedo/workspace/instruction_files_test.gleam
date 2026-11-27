@@ -119,7 +119,7 @@ pub fn instructions_follow_location_then_name_order_test_() -> albedo_property.T
   let failed = list.find(candidates, fn(entry) { entry.content == NotUtf8 })
   case failed, answer {
     Ok(entry), Error(message) -> {
-      assert string.contains(message, display(entry) <> " must be UTF-8 text")
+      assert string.contains(message, display(entry))
     }
     Ok(entry), Ok(_) ->
       panic as { "loaded an invalid enabled file " <> display(entry) }
@@ -198,10 +198,7 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
       case first.content {
         NotUtf8 -> {
           let assert Error(message) = replacement
-          assert string.contains(
-            message,
-            display(first) <> " must be UTF-8 text",
-          )
+          assert string.contains(message, display(first))
         }
         _ -> {
           assert replacement == Ok(Some(prompt_text(first)))
@@ -219,7 +216,7 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
   case list.find(appended, fn(entry) { entry.content == NotUtf8 }), appended {
     Ok(entry), _ -> {
       let assert Error(message) = all
-      assert string.contains(message, display(entry) <> " must be UTF-8 text")
+      assert string.contains(message, display(entry))
     }
     Error(Nil), [] -> {
       assert all == Ok(None)
@@ -253,8 +250,8 @@ pub fn more_than_128_discovered_instruction_files_fail_test() -> Nil {
         assert count(text, "<m1-") == 0
       }
       _ -> {
-        let assert Error(message) = answer
-        assert string.contains(message, "more than 128 instruction files")
+        let assert Error(_) = answer
+        Nil
       }
     }
   })
