@@ -652,6 +652,9 @@ func (m *Workspace) mount() {
 		base := m.sessionsPage().Render(m.Width, m.Height, pageTheme())
 		return m.SessionPicker.filterOverlay(base)
 	}
+	folders := terminalclient.BindPage(&m.FolderPicker)
+	folders.Page = nil
+	folders.Draw = func() string { return m.FolderPicker.Page().Render(m.Width, m.Height, pageTheme()) }
 	m.Client = terminalclient.New(m, [terminalclient.RouteCount]terminalclient.Screen{
 		terminalclient.Chat:         chat,
 		terminalclient.Sessions:     sessions,
@@ -676,7 +679,7 @@ func (m *Workspace) mount() {
 				return cmd
 			},
 		},
-		terminalclient.Folders: terminalclient.BindPage(&m.FolderPicker),
+		terminalclient.Folders: folders,
 		terminalclient.Quota:   terminalclient.BindPage(&m.Quota),
 		terminalclient.Usage:   terminalclient.BindPage(&m.Usage),
 	}, pageTheme)

@@ -96,8 +96,9 @@ type SessionViewer struct {
 	typedOrder       []int
 	suggestDismissed string
 	PickerModel
-	rename                   chrome.RenameField
-	listBounds, detailBounds image.Rectangle
+	rename                                     chrome.RenameField
+	listBounds, detailBounds, suggestionBounds image.Rectangle
+	suggestionFirst                            int
 
 	windowStart int
 
@@ -541,7 +542,18 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	before, _ := m.Highlighted()
 	if click, ok := msg.(tea.MouseClickMsg); ok {
 		_, _, suggestions := m.suggestions()
-		if click.Button != tea.MouseLeft || m.filterMenu || m.rename.Active() || m.confirm.Asking() || len(suggestions) != 0 {
+		if click.Button == tea.MouseLeft && !m.rename.Active() && !m.confirm.Asking() && (m.filterMenu || len(suggestions) > 0) {
+			key := tea.KeyEscape
+			if image.Pt(click.X, click.Y).In(m.suggestionBounds) {
+				m.suggestIdx = m.suggestionFirst + click.Y - m.suggestionBounds.Min.Y
+				key = tea.KeyTab
+				if m.filterMenu {
+					key = tea.KeySpace
+				}
+			}
+			return m.Update(tea.KeyPressMsg{Code: key})
+		}
+		if click.Button != tea.MouseLeft || m.rename.Active() || m.confirm.Asking() {
 			m.clickedID = ""
 			return m, nil
 		}

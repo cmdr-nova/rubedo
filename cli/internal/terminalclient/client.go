@@ -106,7 +106,7 @@ func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	c.painted = nil
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
 		switch c.visible().workspace.Route() {
-		case Chat, Sessions: // These screens use the pointer position.
+		case Chat, Sessions, Folders: // These screens use the pointer position.
 		default:
 			switch wheel.Button {
 			case tea.MouseWheelUp:

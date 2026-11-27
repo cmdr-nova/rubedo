@@ -6,6 +6,7 @@ import (
 	"albedo/cli/internal/terminalui"
 	"cmp"
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -157,6 +158,7 @@ func (m *SessionViewer) filterChips() string {
 
 // filterOverlay composites the filter menu or typeahead over the rendered page.
 func (m *SessionViewer) filterOverlay(base string) string {
+	m.suggestionBounds = image.Rectangle{}
 	if m.ArchiveView {
 		return base
 	}
@@ -230,6 +232,8 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 		xOff = ansi.StringWidth(string(runes[:start]))
 	}
 	x := max(1, min(ansi.StringWidth(chrome.PromptLead())+xOff, width-lipgloss.Width(popup)-1))
+	m.suggestionBounds = image.Rect(x+1, y+1, x+1+inner, y+1+len(visible))
+	m.suggestionFirst = first
 	return lipgloss.NewCompositor(
 		lipgloss.NewLayer(base),
 		lipgloss.NewLayer(popup).X(x).Y(y).Z(1),
