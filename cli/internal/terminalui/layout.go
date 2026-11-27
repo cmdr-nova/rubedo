@@ -30,23 +30,17 @@ const SideHeight = 14
 
 func (p Page) Render(width, height int, chrome Chrome) string {
 	width, height = max(1, cmp.Or(width, 80)), max(1, cmp.Or(height, 24))
-	margin := 1
-	if width >= SideWidth {
-		margin = 2
-	}
-	inset := strings.Repeat(" ", margin)
-	inner := max(1, width-2*margin)
 	// Leave the header and action keys visible even at compact heights.
-	header := []string{inset + chrome.Title(inner, p.Title, p.Meta)}
+	header := []string{chrome.Title(width, p.Title, p.Meta)}
 	if height >= 12 {
 		header = append(header, "")
 	}
 	if p.Filter != "" && height > len(header)+1 {
-		for _, line := range strings.Split(p.Filter, "\n") {
+		for line := range strings.SplitSeq(p.Filter, "\n") {
 			if height <= len(header)+1 {
 				break
 			}
-			header = append(header, inset+line)
+			header = append(header, line)
 		}
 		if height >= 9 && height > len(header)+1 {
 			header = append(header, "")
@@ -60,11 +54,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	limit := max(0, height-len(header)-len(footer)-1)
 	var notices []string
 	for _, message := range p.Notices[max(0, len(p.Notices)-limit):] {
-		notices = append(notices, strings.Split(ansi.Wrap(message, inner, ""), "\n")...)
+		notices = append(notices, strings.Split(ansi.Wrap(message, width, ""), "\n")...)
 	}
-	for _, line := range notices[max(0, len(notices)-limit):] {
-		header = append(header, inset+line)
-	}
+	header = append(header, notices[max(0, len(notices)-limit):]...)
 	body := max(0, height-len(header)-len(footer))
 	side := p.Detail != nil && width >= SideWidth && height >= SideHeight
 	stack := p.Detail != nil && !side && body >= 12
@@ -76,35 +68,29 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	switch {
 	case body == 0:
 	case side:
-		detailWidth := min(max(inner/3, 34), 48)
+		detailWidth := min(max(width/3, 34), 48)
 		if p.DetailWidth != nil {
-			detailWidth = p.DetailWidth(inner)
+			detailWidth = p.DetailWidth(width)
 		}
 		var sizes [2]int
-		flex.Split(sizes[:], inner, ansi.StringWidth(chrome.Divider), []flex.Track{flex.Fill(1), flex.Fixed(detailWidth)})
+		flex.Split(sizes[:], width, ansi.StringWidth(chrome.Divider), []flex.Track{flex.Fill(1), flex.Fixed(detailWidth)})
 		list, pane := p.List(sizes[0], body), p.Detail(sizes[1], body)
 		for i := range body {
-			lines = append(lines, inset+list[i]+chrome.Divider+pane[i])
+			lines = append(lines, list[i]+chrome.Divider+pane[i])
 		}
 	case stack:
 		var sizes [2]int
 		flex.Split(sizes[:], body, 1, []flex.Track{flex.Fill(3), flex.Fill(2)})
-		rows := p.List(inner, sizes[0])
+		rows := p.List(width, sizes[0])
 		for len(rows) > 1 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) == "" {
 			rows = rows[:len(rows)-1]
 		}
-		for _, row := range rows {
-			lines = append(lines, inset+row)
-		}
-		lines = append(lines, inset+chrome.Rule.Render(strings.Repeat("─", inner)))
-		for _, line := range p.Detail(inner, body-len(rows)-1) {
-			lines = append(lines, inset+line)
-		}
+		lines = append(lines, rows...)
+		lines = append(lines, chrome.Rule.Render(strings.Repeat("─", width)))
+		lines = append(lines, p.Detail(width, body-len(rows)-1)...)
 	default:
-		rows := p.List(inner, body)
-		for _, row := range rows {
-			lines = append(lines, inset+row)
-		}
+		rows := p.List(width, body)
+		lines = append(lines, rows...)
 		lines = append(lines, make([]string, max(0, body-len(rows)))...)
 	}
 	lines = append(lines, footer...)

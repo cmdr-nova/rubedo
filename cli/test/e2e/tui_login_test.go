@@ -80,8 +80,8 @@ func TestTUILoginAddsAManualProviderThroughTheDaemon(t *testing.T) {
 	d.Dispatch(picked)
 	expect(tui.StepModels)
 	for {
-		selected, ok := d.App.Login.ModelPicker.Highlighted()
-		if !ok {
+		selected, found := d.App.Login.ModelPicker.Highlighted()
+		if !found {
 			t.Fatal("model picker has no manual-entry row")
 		}
 		if selected.ID == "manual" {
@@ -265,7 +265,7 @@ func TestTUIAccountsSignsOutAPinnedKey(t *testing.T) {
 		t.Fatalf("pin the account: %v", err)
 	}
 	d.Dispatch(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
-	view := d.View()
+	view := strings.Join(strings.Fields(d.View()), " ")
 	if d.App.Login.Step != tui.StepRemove || !strings.Contains(view, "Sign out refused fixture?") || !strings.Contains(view, "Models from refused.example stop until you add another refused.example key.") {
 		t.Fatalf("ctrl+x did not ask with the consequence: step %v\n%s", d.App.Login.Step, view)
 	}

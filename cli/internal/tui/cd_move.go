@@ -369,8 +369,8 @@ func (m *Workspace) attached(msg attachedMsg) tea.Cmd {
 		child.AddNotice("moved here; not restored: " + strings.Join(lost, ", "))
 	}
 	m.attachedTo = &attachedApp{app: child, attachment: msg.Attachment}
-	w, h := m.Width, m.Height
-	return tea.Batch(child.Client.Init(), func() tea.Msg { return tea.WindowSizeMsg{Width: w, Height: h} })
+	child.Client.Dispatch(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
+	return child.Client.Init()
 }
 
 // updateAttached hands msg to the attached view; it returns false while
@@ -394,11 +394,11 @@ func (m *Workspace) detach() tea.Cmd {
 	attached := m.attachedTo
 	m.attachedTo = nil
 	cleanup := attached.app.Close()
-	w, h := m.Width, m.Height
+	m.Client.Dispatch(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 	return tea.Batch(cleanup, func() tea.Msg {
 		attached.attachment.Close()
 		return nil
-	}, func() tea.Msg { return tea.WindowSizeMsg{Width: w, Height: h} }, m.openSessions())
+	}, m.openSessions())
 }
 
 // quit ends the program, or, attached under another view, returns to it.

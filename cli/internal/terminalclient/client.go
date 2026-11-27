@@ -72,6 +72,7 @@ type Client struct {
 	screens       [RouteCount]Screen
 	entrance      anim.Presence
 	width, height int
+	side, top     int
 	focused       bool
 }
 
@@ -115,7 +116,36 @@ func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 }
 
 func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg.(type) {
+	switch event := msg.(type) {
+	case tea.WindowSizeMsg:
+		c.side, c.top = 0, 0
+		if event.Width >= 40 {
+			c.side = 2
+		}
+		if event.Height >= 16 {
+			c.top = 1
+		}
+		event.Width -= 2 * c.side
+		event.Height -= 2 * c.top
+		msg = event
+	case tea.MouseMsg:
+		mouse := event.Mouse()
+		mouse.X -= c.side
+		mouse.Y -= c.top
+		switch event.(type) {
+		case tea.MouseClickMsg:
+			host := c.visible()
+			if mouse.X < 0 || mouse.Y < 0 || mouse.X >= host.width || mouse.Y >= host.height {
+				return c, nil
+			}
+			msg = tea.MouseClickMsg(mouse)
+		case tea.MouseReleaseMsg:
+			msg = tea.MouseReleaseMsg(mouse)
+		case tea.MouseMotionMsg:
+			msg = tea.MouseMotionMsg(mouse)
+		case tea.MouseWheelMsg:
+			msg = tea.MouseWheelMsg(mouse)
+		}
 	case anim.FrameMsg:
 		return c, c.entrance.Update(msg)
 	case tea.FocusMsg:
@@ -136,6 +166,24 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (c *Client) View() tea.View {
+	view := c.contentView()
+	if c.side != 0 {
+		pad := strings.Repeat(" ", c.side)
+		view.SetContent(pad + strings.ReplaceAll(view.Content, "\n", "\n"+pad))
+	}
+	if c.top != 0 {
+		view.SetContent("\n" + view.Content + "\n")
+	}
+	if view.Cursor != nil {
+		cursor := *view.Cursor
+		cursor.X += c.side
+		cursor.Y += c.top
+		view.Cursor = &cursor
+	}
+	return view
+}
+
+func (c *Client) contentView() tea.View {
 	host := c.visible()
 	route := host.workspace.Route()
 	animated := c.focused && route != Chat && c.entrance.Animating()

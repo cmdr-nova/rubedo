@@ -12,9 +12,11 @@ loop. Each route registers a renderer, input handler and resize handler
 together. The [workspace](../cli/internal/tui/app.go) binds those routes to
 daemon operations, including remote attachment and sign-in. The outer client
 runs on the alternate screen and owns focus, mouse mode, window titles and the
-navigation animation. In chat, the wheel scrolls the transcript or the open side
-question. On other screens, each vertical wheel event follows the active
-screen’s Up or Down key behavior.
+navigation animation. It reserves two columns on either side at widths of 40 or
+more and one row above and below at heights of 16 or more. Screens receive the
+remaining size and pointer coordinates relative to that area. In chat, the wheel
+scrolls the transcript or the open side question. On other screens, each
+vertical wheel event follows the active screen’s Up or Down key behavior.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The

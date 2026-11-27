@@ -245,7 +245,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		mouse := msg.Mouse()
 		point := func() Point {
 			screen := max(0, min(m.Viewport.Height()-1, mouse.Y-firstRow))
-			return Point{Row: m.scrollOffset + screen, Col: max(0, min(m.Viewport.Width(), mouse.X-chatMargin))}
+			return Point{Row: m.scrollOffset + screen, Col: max(0, min(m.Viewport.Width(), mouse.X))}
 		}
 		switch msg := msg.(type) {
 		case tea.MouseReleaseMsg:

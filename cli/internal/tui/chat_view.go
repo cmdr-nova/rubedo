@@ -58,11 +58,7 @@ func formatTokens(val int) string {
 	}
 }
 
-// chatMargin is the chat's edge on either side, the same cell every screen
-// keeps.
-const chatMargin = 1
-
-func (m ChatModel) chatWidth() int { return max(1, m.Width-2*chatMargin) }
+func (m ChatModel) chatWidth() int { return max(1, m.Width) }
 
 // sidebarWidth is 0 without glances or room for them. The transcript keeps at
 // least 72 columns beside a sidebar of 28 to 32.
@@ -423,7 +419,7 @@ func (m *ChatModel) View() string {
 			page.Input = append(page.Input, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
 		}
 	}
-	m.frame.content = m.frame.transcript.Render(page, chatMargin, stripPrivateMarks)
+	m.frame.content = m.frame.transcript.Render(page, stripPrivateMarks)
 	if m.terms != nil {
 		return overlay(m.frame.content, m.terms.view(m.Width, m.Height), m.Width, m.Height)
 	}

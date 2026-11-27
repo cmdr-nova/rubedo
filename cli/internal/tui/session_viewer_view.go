@@ -227,11 +227,7 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 	if runes := []rune(m.SearchInput.Value()); start > 0 && start <= len(runes) {
 		xOff = ansi.StringWidth(string(runes[:start]))
 	}
-	margin := 1
-	if width >= terminalui.SideWidth {
-		margin = 2
-	}
-	x := max(1, min(margin+ansi.StringWidth(chrome.PromptLead())+xOff, width-lipgloss.Width(popup)-1))
+	x := max(1, min(ansi.StringWidth(chrome.PromptLead())+xOff, width-lipgloss.Width(popup)-1))
 	return lipgloss.NewCompositor(
 		lipgloss.NewLayer(base),
 		lipgloss.NewLayer(popup).X(x).Y(y).Z(1),

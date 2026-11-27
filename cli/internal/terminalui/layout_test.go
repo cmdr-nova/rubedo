@@ -39,7 +39,7 @@ func TestGroupWindowKeepsTheRowBelowItsHeading(t *testing.T) {
 func TestSessionNoticeKeepsItsRecoveryLine(t *testing.T) {
 	page := Page{Footer: "esc back", Notices: []string{"Could not load sessions: daemon refused the saved configuration.\nRestore the previous configuration and retry."}, List: func(_, h int) []string { return make([]string, h) }}
 	frame := page.Render(70, 20, Chrome{Title: func(int, string, string) string { return "Sessions" }})
-	if !strings.Contains(frame, "\n Restore the previous configuration and retry.\n") || len(strings.Split(frame, "\n")) != 20 {
+	if !strings.Contains(frame, "Restore the previous configuration and retry.\n") || len(strings.Split(frame, "\n")) != 20 {
 		t.Fatalf("notice did not fit:\n%s", frame)
 	}
 }
