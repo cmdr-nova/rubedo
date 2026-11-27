@@ -92,6 +92,14 @@ func (c *Client) visible() *Client {
 // presentation frames, so a forwarded message cannot start a second animation.
 func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	c.painted = nil
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok && c.visible().workspace.Route() != Chat {
+		switch wheel.Button {
+		case tea.MouseWheelUp:
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
+		case tea.MouseWheelDown:
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		}
+	}
 	if handled, cmd := c.workspace.Receive(msg); handled {
 		return cmd
 	}
@@ -142,9 +150,8 @@ func (c *Client) View() tea.View {
 		view := tea.NewView(host.workspace.Overlay(body))
 		view.WindowTitle = host.workspace.WindowTitle()
 		view.ReportFocus = true
-		if route == Chat {
-			view.MouseMode = tea.MouseModeCellMotion
-		}
+		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion
 		if !animated {
 			return view
 		}

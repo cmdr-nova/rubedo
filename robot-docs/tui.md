@@ -11,7 +11,10 @@ The [client](../cli/internal/terminalclient/client.go) runs the Bubble Tea event
 loop. Each route registers a renderer, input handler and resize handler
 together. The [workspace](../cli/internal/tui/app.go) binds those routes to
 daemon operations, including remote attachment and sign-in. The outer client
-owns focus, mouse mode, window titles and the navigation animation.
+runs on the alternate screen and owns focus, mouse mode, window titles and the
+navigation animation. In chat, the wheel scrolls the transcript or the open side
+question. On other screens, each vertical wheel event follows the active
+screen’s Up or Down key behavior.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The
