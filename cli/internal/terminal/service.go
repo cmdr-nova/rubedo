@@ -117,7 +117,12 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 	tui.LoadPrefs()
 	leanHeap()
 	model := build(settings)
-	program := tea.NewProgram(model.Client, tea.WithInput(t.In), tea.WithOutput(t.Out))
+	var root tea.Model = model.Client
+	if pane := herdrPane(model); pane != nil {
+		root = pane
+		defer pane.close()
+	}
+	program := tea.NewProgram(root, tea.WithInput(t.In), tea.WithOutput(t.Out))
 	stopCancellation := context.AfterFunc(ctx, func() { program.Send(tea.Quit()) })
 	defer stopCancellation()
 	_, err = program.Run()

@@ -43,6 +43,14 @@ Press F1 to see the current screen’s shortcuts, including the ones in its
 footer. Use the wheel or arrow keys to scroll the list and Escape or F1 to close
 it.
 
+## Herdr panes
+
+When launched in a Herdr pane with `herdr` on PATH, the terminal client reports
+idle, working, blocked, or unknown activity for the visible session. For local
+sessions it supplies `albedo resume <id>` so Herdr can reopen the conversation
+using the same Albedo home. SSH-attached sessions report activity only. Closing
+the TUI releases the pane report. Herdr is optional.
+
 ## Chat and events
 
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream

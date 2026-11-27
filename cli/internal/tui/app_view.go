@@ -78,3 +78,31 @@ func (m *Workspace) sessionsPage() terminalui.Page {
 	}
 	return page
 }
+
+// PaneActivity describes the visible session to a terminal workspace manager.
+// A session attached over SSH cannot be resumed against the local daemon.
+type PaneActivity struct{ State, SessionID string }
+
+func (m *Workspace) PaneActivity() PaneActivity {
+	local := m.attachedTo == nil
+	for m.attachedTo != nil {
+		m = m.attachedTo.app
+	}
+	activity := PaneActivity{State: "idle"}
+	if local && m.ActiveSession != nil {
+		activity.SessionID = m.ActiveSession.ID
+	}
+	chat := &m.Chat
+	switch {
+	case m.State == AppStateLogin:
+		activity.State = "blocked"
+	case m.ActiveSession == nil:
+	case chat.terms != nil || chat.direnvAsk != "" || chat.hostAuth != nil:
+		activity.State = "blocked"
+	case chat.streamStopped || chat.connecting():
+		activity.State = "unknown"
+	case chat.Status.Running || chat.isSending || chat.pendingSendCount() > 0 || chat.backgroundJobCount() > 0:
+		activity.State = "working"
+	}
+	return activity
+}
