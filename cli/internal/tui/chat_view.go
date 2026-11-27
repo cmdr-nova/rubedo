@@ -414,7 +414,10 @@ func (m *ChatModel) View() string {
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)
-		page.Input = append(page.Input, m.composer()...)
+		m.frame.composerTop = 2 + len(page.Notices) + len(page.Messages) + 2 + len(page.Accessories) + len(page.Input)
+		lines := m.composer()
+		m.frame.composerHeight = len(lines)
+		page.Input = append(page.Input, lines...)
 		if menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width); menu != "" {
 			page.Input = append(page.Input, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
 		}
@@ -469,6 +472,7 @@ type frameCache struct {
 	bodyKey     bodyKey
 	composerKey composerKey
 
+	composerTop, composerHeight            int
 	sidebarReady, bodyReady, composerReady bool
 }
 

@@ -230,6 +230,9 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		cmd := m.dragScrolled(msg)
 		return cmd, true
 	case tea.MouseMsg:
+		if m.terms != nil {
+			return nil, true
+		}
 		if m.btw.open {
 			if wheel, ok := msg.(tea.MouseWheelMsg); ok {
 				switch wheel.Button {
@@ -249,6 +252,13 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		switch msg := msg.(type) {
 		case tea.MouseReleaseMsg:
+			if m.composerDragging && m.frame != nil {
+				m.frame.forgetComposer()
+				m.TextArea.ExtendSelection(mouse.X, mouse.Y-m.frame.composerTop)
+				m.TextArea.EndSelection()
+				m.composerDragging = false
+				return nil, true
+			}
 			if m.dragAnchor == nil {
 				return nil, true
 			}
@@ -271,12 +281,42 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				return cmd, true
 			}
 		case tea.MouseMotionMsg:
+			if m.composerDragging && m.frame != nil {
+				m.frame.forgetComposer()
+				m.TextArea.ExtendSelection(mouse.X, mouse.Y-m.frame.composerTop)
+				return nil, true
+			}
 			if m.dragAnchor != nil {
 				m.dragHead = point()
 				cmd := m.steerDragScroll(mouse.Y - firstRow)
 				return cmd, true
 			}
 		case tea.MouseClickMsg:
+			if msg.Button == tea.MouseLeft && len(m.effortOptions) > 0 {
+				visible := m.effortVisibleRows()
+				row := mouse.Y - (firstRow + m.Viewport.Height() + 5)
+				if row >= 0 && row < visible {
+					m.effortSelected = m.effortWindowStart() + row
+				}
+				return nil, true
+			}
+			if msg.Button == tea.MouseLeft && m.frame != nil && mouse.Y >= m.frame.composerTop {
+				y := mouse.Y - m.frame.composerTop
+				if y < m.frame.composerHeight {
+					cmd := m.TextArea.Focus()
+					m.frame.forgetComposer()
+					m.TextArea.BeginSelection(mouse.X, y)
+					m.composerDragging = true
+					m.syncLayout()
+					return cmd, true
+				}
+				matches := m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())
+				start, end := m.CommandMenu.window(len(matches))
+				if i := start + y - m.frame.composerHeight; i >= start && i < end {
+					m.CommandMenu.Selected = i
+				}
+				return nil, true
+			}
 			if msg.Button == tea.MouseLeft && mouse.Y >= firstRow && mouse.Y < firstRow+m.Viewport.Height() {
 				pt := point()
 				m.dragAnchor = &pt
@@ -284,6 +324,29 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				m.dragCtrl = mouse.Mod.Contains(tea.ModCtrl) || mouse.Mod.Contains(tea.ModSuper)
 			}
 		case tea.MouseWheelMsg:
+			if len(m.effortOptions) == 0 && m.frame != nil {
+				matches := m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())
+				start, end := m.CommandMenu.window(len(matches))
+				y := mouse.Y - m.frame.composerTop - m.frame.composerHeight
+				if y >= 0 && y < end-start {
+					switch msg.Button {
+					case tea.MouseWheelDown:
+						m.CommandMenu.Selected = min(len(matches)-1, m.CommandMenu.Selected+1)
+					case tea.MouseWheelUp:
+						m.CommandMenu.Selected = max(0, m.CommandMenu.Selected-1)
+					}
+					return nil, true
+				}
+			}
+			if len(m.effortOptions) > 0 {
+				switch msg.Button {
+				case tea.MouseWheelUp:
+					m.effortSelected = max(0, m.effortSelected-1)
+				case tea.MouseWheelDown:
+					m.effortSelected = min(len(m.effortOptions)-1, m.effortSelected+1)
+				}
+				return nil, true
+			}
 			switch msg.Button {
 			case tea.MouseWheelUp:
 				m.scrollBy(-3)

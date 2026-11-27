@@ -233,13 +233,14 @@ type ChatModel struct {
 	liveDue         bool
 	// queueHold is set while a hold on a queued message is in flight, so a
 	// second Up does not hold the same message twice.
-	queueHold       bool
-	dragCtrl        bool
-	Follow          bool
-	TurnFailed      bool
-	Stopping        bool
-	Stopped         bool
-	animationActive bool
+	queueHold        bool
+	dragCtrl         bool
+	composerDragging bool
+	Follow           bool
+	TurnFailed       bool
+	Stopping         bool
+	Stopped          bool
+	animationActive  bool
 	// blurred is set while the terminal reports it is unfocused, where a face
 	// nobody sees is not worth a frame.
 	blurred bool

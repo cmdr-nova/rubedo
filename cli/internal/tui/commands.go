@@ -212,6 +212,11 @@ func (m *CommandMenuModel) OnKey(msg tea.KeyPressMsg, input string, cursor int, 
 	return true
 }
 
+func (m CommandMenuModel) window(count int) (int, int) {
+	idx := max(0, min(m.Selected, count-1))
+	return max(0, idx-3), min(count, max(4, idx+1))
+}
+
 func (m CommandMenuModel) View(input string, cursor, width int) string {
 	matches := m.Matches(input, cursor)
 	if len(matches) == 0 {
@@ -219,8 +224,7 @@ func (m CommandMenuModel) View(input string, cursor, width int) string {
 	}
 
 	idx := max(0, min(m.Selected, len(matches)-1))
-	start := max(0, idx-3)
-	end := min(len(matches), max(4, idx+1))
+	start, end := m.window(len(matches))
 
 	var b strings.Builder
 	for i := start; i < end; i++ {

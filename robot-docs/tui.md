@@ -72,6 +72,10 @@ the TUI releases the pane report. Herdr is optional.
 
 ## Chat and events
 
+Click in the chat composer to place the caret or drag to select draft text.
+Click a command or reasoning level to highlight it, or use the wheel to move
+through the choices.
+
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream
 subscription and status requests. Opening a session from the picker shows its
 cached transcript preview, rendered with the same speaker labels, Markdown, tool

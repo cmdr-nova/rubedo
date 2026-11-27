@@ -48,10 +48,15 @@ func (m ChatModel) effortVisibleRows() int {
 	return min(len(m.effortOptions), max(1, m.Height-10))
 }
 
+func (m ChatModel) effortWindowStart() int {
+	visible := m.effortVisibleRows()
+	return max(0, min(m.effortSelected-visible/2, len(m.effortOptions)-visible))
+}
+
 func (m ChatModel) effortSelectorView() string {
 	width := m.chatWidth()
 	visible := m.effortVisibleRows()
-	start := max(0, min(m.effortSelected-visible/2, len(m.effortOptions)-visible))
+	start := m.effortWindowStart()
 	rows := make([]string, 0, visible)
 	for i := start; i < start+visible; i++ {
 		choice := m.effortOptions[i]
