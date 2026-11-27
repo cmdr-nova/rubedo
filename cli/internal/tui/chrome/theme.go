@@ -109,14 +109,9 @@ func Chip(text string, emphasized bool) string {
 }
 
 func PopoverStyle() lipgloss.Style {
-	style := lipgloss.NewStyle().
+	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(DefaultStyles.Decor.GetForeground())
-	if CurrentInk.bg != "" {
-		bg := lipgloss.Color(CurrentInk.bg)
-		return style.Background(bg).BorderBackground(bg)
-	}
-	return style
 }
 
 // NewTextInput is a text input in the theme: plain text and prompt whether
