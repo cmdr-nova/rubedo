@@ -95,7 +95,7 @@ actor(Id) ->
     end),
     {Released, ClearMetric} = actor_measure(Pid, context_clear, fun() ->
         DidRelease = 'gleam@otp@actor':call(
-            Session, 40000, fun(Reply) -> {release, Reply, false} end
+            Session, 40000, fun(Reply) -> {release, Reply, false, false} end
         ),
         _ = 'albedo@session':report(Session),
         _ = 'albedo@session':report(Session),

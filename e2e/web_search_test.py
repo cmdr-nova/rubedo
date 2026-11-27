@@ -237,6 +237,7 @@ class WebSearchTests(unittest.TestCase):
         exa = next(row for row in providers if row["name"] == "exa")
         self.assertTrue(exa["enabled"])
 
+    @exclusive
     def test_page_reorders_and_turns_off_providers(self):
         app = self.start([FAILING], antigravity=True)
         listed, page = self.providers(app)
