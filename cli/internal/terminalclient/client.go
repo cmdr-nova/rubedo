@@ -212,12 +212,7 @@ func (c *Client) View() tea.View {
 		host := c.visible()
 		help := host.screens[host.workspace.Route()].Keys(host.width)
 		lines := strings.Split(help, "\n")
-		room := max(1, host.height-3)
-		c.keysOffset = min(max(0, c.keysOffset), max(0, len(lines)-room))
-		visible := lines[c.keysOffset:min(len(lines), c.keysOffset+room)]
-		header := host.theme().Title(host.width, "Keys", "")
-		body := header + "\n\n" + strings.Join(visible, "\n") + strings.Repeat("\n", max(1, room-len(visible)+1)) + "esc close"
-		view.SetContent(body)
+		view.SetContent(host.theme().Shortcuts(view.Content, lines, &c.keysOffset, host.width, host.height))
 		view.Cursor = nil
 	}
 	if c.side != 0 {

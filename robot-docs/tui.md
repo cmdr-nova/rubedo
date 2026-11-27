@@ -39,8 +39,9 @@ Follow [Add or change a terminal screen](tui-contributing.md) for shared
 components, keyboard conventions, confirmation behavior, and stale-request
 handling.
 
-Press F1 for the current screen’s shortcuts. Use the wheel or arrow keys to
-scroll the list and Escape or F1 to close it.
+Press F1 to see the current screen’s shortcuts, including the ones in its
+footer. Use the wheel or arrow keys to scroll the list and Escape or F1 to close
+it.
 
 ## Chat and events
 

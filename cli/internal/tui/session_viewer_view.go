@@ -258,6 +258,27 @@ func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.
 	return render(width, m.hints(), status, urgent)
 }
 
+func (m SessionViewer) rowActions() []chrome.Hint {
+	actions := []chrome.Hint{{Key: "ctrl+r", Does: "rename"}}
+	item, _ := m.Highlighted()
+	if !m.ArchiveView {
+		label := "pin"
+		if session, ok := m.session(item.ID); ok && session.Pinned {
+			label = "unpin"
+		}
+		actions = append(actions, chrome.Hint{Key: "ctrl+s", Does: label})
+	}
+	label := "archive"
+	if m.archivedIDs[item.ID] {
+		label = "restore"
+	}
+	actions = append(actions, chrome.Hint{Key: "ctrl+a", Does: label})
+	if m.ArchiveView {
+		actions = append(actions, chrome.Hint{Key: "ctrl+d", Does: "delete"})
+	}
+	return actions
+}
+
 // hints are the keys for the list, the archive, or a rename in progress.
 func (m SessionViewer) hints() []chrome.Hint {
 	switch {
@@ -267,7 +288,7 @@ func (m SessionViewer) hints() []chrome.Hint {
 		if _, ok := m.Highlighted(); !ok {
 			return []chrome.Hint{{Key: "esc", Does: "back"}}
 		}
-		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+d", Does: "delete"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+a", Does: "restore"}, {Key: "esc", Does: "back"}}
+		return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}}, m.rowActions(), []chrome.Hint{{Key: "esc", Does: "back"}})
 	}
 	esc := "quit"
 	if m.HasActive {
@@ -279,7 +300,7 @@ func (m SessionViewer) hints() []chrome.Hint {
 	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
 		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
 	}
-	return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "ctrl+r", Does: "rename"}, {Key: "ctrl+s", Does: "pin"}, {Key: "ctrl+a", Does: "archive"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+	return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}}, m.rowActions(), []chrome.Hint{{Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}})
 }
 
 // counts is how many sessions the list holds, and how many of them today.
@@ -651,4 +672,43 @@ func svWrap(text string, width, maxLines int) []string {
 	return lines
 }
 
-func (m SessionViewer) Keys(width int) string { return m.footer(chrome.KeyList, width, m.clock()) }
+func (m SessionViewer) Keys(width int) string {
+	if m.confirm.Asking() || m.rename.Active() {
+		return m.footer(chrome.KeyList, width, m.clock())
+	}
+	hints := m.hints()
+	if m.filterMenu {
+		hints = append(hints, chrome.Hint{Key: "tab/shift+tab", Does: "select"}, chrome.Hint{Key: "ctrl+n/p", Does: "select"}, chrome.Hint{Key: "ctrl+t", Does: "close"})
+	} else {
+		hints = append(hints, chrome.Hint{Key: "ctrl+p/n", Does: "select"})
+		if _, _, suggestions := m.suggestions(); len(suggestions) > 0 {
+			for i := range hints {
+				switch hints[i].Key {
+				case "tab":
+					hints[i].Does = "complete"
+				case "esc":
+					hints[i].Does = "dismiss"
+				}
+			}
+			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "next suggestion"})
+		} else {
+			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "groups"})
+			if m.SearchInput.Value() == "" {
+				hints = append(hints, chrome.Hint{Key: "←→", Does: "groups"})
+			}
+		}
+		if m.ArchiveView {
+			if _, ok := m.Highlighted(); ok {
+				hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "delete"})
+			}
+		} else {
+			if m.SearchInput.Value() == "" {
+				hints = append(hints, chrome.Hint{Key: "/ or ~", Does: "folders"})
+			}
+			if len(m.typedOrder) > 0 && m.SearchInput.Value() == "" {
+				hints = append(hints, chrome.Hint{Key: "backspace", Does: "remove filter"})
+			}
+		}
+	}
+	return chrome.KeyList(width, hints, "", false)
+}

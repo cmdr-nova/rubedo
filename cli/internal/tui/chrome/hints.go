@@ -1,6 +1,7 @@
 package chrome
 
 import (
+	"albedo/cli/internal/terminalui"
 	"github.com/charmbracelet/x/ansi"
 	"slices"
 	"strings"
@@ -31,7 +32,14 @@ func orderedHints(hints []Hint) []Hint {
 // KeyList renders every advertised action, in the same order as the footer.
 func KeyList(_ int, hints []Hint, _ string, _ bool) string {
 	lines := make([]string, 0, len(hints))
-	for _, hint := range orderedHints(hints) {
+	keyWidth := len("F1")
+	for _, hint := range hints {
+		keyWidth = max(keyWidth, ansi.StringWidth(hint.Key))
+	}
+	for _, hint := range orderedHints(append(slices.Clone(hints), Hint{Key: "F1", Does: "help"})) {
+		if hint.Key != "" {
+			hint.Key += strings.Repeat(" ", keyWidth-ansi.StringWidth(hint.Key)+1)
+		}
 		lines = append(lines, KeyHints(hint))
 	}
 	return strings.Join(lines, "\n")
@@ -49,7 +57,7 @@ func FitHints(hints []Hint, room int) string {
 	}
 	tail := exit
 	if len(hints) > 2 {
-		tail = append([]Hint{{Key: "F1", Does: "keys"}}, exit...)
+		tail = append([]Hint{{Key: "F1", Does: "help"}}, exit...)
 	}
 	for n := min(3, len(ordered)); n >= min(1, len(ordered)); n-- {
 		list := append(slices.Clone(ordered[:n]), tail...)
@@ -70,4 +78,20 @@ func FitHints(hints []Hint, room int) string {
 		return " " + ansi.Truncate(KeyHints(ordered[0]), max(0, room-1), "…")
 	}
 	return " " + ansi.Truncate(KeyHints(exit...), max(0, room-1), "…")
+}
+
+// Shortcuts displays the active screen's full shortcut list over its content.
+func Shortcuts(base string, rows []string, offset *int, width, height int) string {
+	room := max(1, height-7)
+	*offset = min(max(0, *offset), max(0, len(rows)-room))
+	start := *offset
+	inner := max(1, min(44, width-6))
+	lines := []string{DefaultStyles.Bold.Render("Shortcuts"), ""}
+	for _, row := range rows[start:min(len(rows), start+room)] {
+		line := ansi.Truncate(row, inner, "…")
+		lines = append(lines, line)
+	}
+	lines = append(lines, "", DefaultStyles.Muted.Render(ansi.Truncate("↑↓ scroll   esc close", inner, "…")))
+	box := PopoverStyle().Width(inner+4).Padding(0, 1).Render(strings.Join(lines, "\n"))
+	return terminalui.Dialog(base, strings.Split(box, "\n"), width, height, DefaultStyles.Decor)
 }
