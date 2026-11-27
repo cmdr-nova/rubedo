@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
@@ -122,10 +123,23 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 		root = pane
 		defer pane.close()
 	}
-	program := tea.NewProgram(root, tea.WithInput(t.In), tea.WithOutput(t.Out))
+	options := []tea.ProgramOption{tea.WithInput(t.In), tea.WithOutput(t.Out)}
+	resume := newResumeModel(root, model, t)
+	if resume != nil {
+		root = resume
+		options = append(options, tea.WithFilter(resume.filter))
+	}
+	program := tea.NewProgram(root, options...)
+	if resume != nil {
+		stopWatching := watchContinue(program)
+		defer stopWatching()
+	}
 	stopCancellation := context.AfterFunc(ctx, func() { program.Send(tea.Quit()) })
 	defer stopCancellation()
 	_, err = program.Run()
+	if resume != nil && resume.last != "" && model.UserQuit && err == nil && ctx.Err() == nil {
+		_, _ = io.WriteString(t.Out, resumeRecord(resume.token, "", os.Getpid(), time.Now().Unix()))
+	}
 	if cleanup := model.Close(); cleanup != nil {
 		cleanup()
 	}

@@ -89,14 +89,11 @@ func (m *Workspace) sessionsPage() terminalui.Page {
 type PaneActivity struct{ State, SessionID string }
 
 func (m *Workspace) PaneActivity() PaneActivity {
-	local := m.attachedTo == nil
+	id := m.LocalSessionID()
 	for m.attachedTo != nil {
 		m = m.attachedTo.app
 	}
-	activity := PaneActivity{State: "idle"}
-	if local && m.ActiveSession != nil {
-		activity.SessionID = m.ActiveSession.ID
-	}
+	activity := PaneActivity{State: "idle", SessionID: id}
 	chat := &m.Chat
 	switch {
 	case m.State == AppStateLogin:
@@ -110,4 +107,12 @@ func (m *Workspace) PaneActivity() PaneActivity {
 		activity.State = "working"
 	}
 	return activity
+}
+
+// LocalSessionID names the durable conversation that a local resume command opens.
+func (m *Workspace) LocalSessionID() string {
+	if m.attachedTo != nil || m.ActiveSession == nil {
+		return ""
+	}
+	return m.ActiveSession.ID
 }

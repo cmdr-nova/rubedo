@@ -408,6 +408,7 @@ func (m *Workspace) quit() tea.Cmd {
 	if m.nested {
 		return func() tea.Msg { return detachMsg{} }
 	}
+	m.UserQuit = true
 	return tea.Quit
 }
 

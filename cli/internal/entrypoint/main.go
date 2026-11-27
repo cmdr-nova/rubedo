@@ -25,6 +25,7 @@ import (
 type Command func(cli.Dependencies) *cobra.Command
 
 func Main(command Command, checkout string, acpMode bool) {
+	component.ResumeToken()
 	if err := run(command, checkout, acpMode, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(component.ExitCode(err))

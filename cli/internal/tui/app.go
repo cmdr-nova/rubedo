@@ -109,6 +109,7 @@ type Workspace struct {
 	ProfileGen      int
 	UISaving        bool
 	StandaloneLogin bool
+	UserQuit        bool // The outer TUI was explicitly closed by the user.
 	// Graphemes says the terminal measures grapheme clusters; see ChatModel.
 	Graphemes bool
 	// nested marks the model of an attached view, whose quitting returns to

@@ -7,8 +7,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sync"
 	"syscall"
 )
+
+// ResumeToken removes the pane credential from the inherited environment before
+// any services or tools start. Only an exec into the TUI forwards the token.
+var ResumeToken = sync.OnceValue(func() string {
+	const name = "OSC7577_TOKEN"
+	token := os.Getenv(name)
+	_ = os.Unsetenv(name)
+	if len(token) < 22 || len(token) > 64 || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(token) {
+		return ""
+	}
+	return token
+})
 
 type launchError struct {
 	cause error
@@ -55,6 +69,11 @@ func Exec(role string, args []string) error {
 		return err
 	}
 	// Keep the public invocation path for service definitions across upgrades.
-	err = syscall.Exec(path, append([]string{os.Args[0]}, args...), os.Environ())
+	token := ResumeToken()
+	env := os.Environ()
+	if role == "tui" && token != "" {
+		env = append(env, "OSC7577_TOKEN="+token)
+	}
+	err = syscall.Exec(path, append([]string{os.Args[0]}, args...), env)
 	return &launchError{path: path, cause: err, code: 126}
 }

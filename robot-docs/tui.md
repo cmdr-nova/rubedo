@@ -48,6 +48,17 @@ screen’s shortcuts, including the ones in its footer. Use the wheel or arrow
 keys to scroll the list and Escape or F1 to close it. Click a menu row to run
 that shortcut.
 
+## Terminal session restore
+
+On terminals that advertise
+[OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume), the TUI
+reports `albedo resume <id>` for the current local conversation. The terminal
+decides whether to restore it. Switching conversations replaces the record.
+Closing the last local session or explicitly quitting clears it. Terminal loss
+or termination preserves the last report. An SSH attachment has no local resume
+command. Custom Albedo homes do not publish a command because the restored shell
+may use a different home.
+
 ## Herdr panes
 
 When launched in a Herdr pane with `herdr` on PATH, the terminal client reports

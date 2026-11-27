@@ -7,6 +7,7 @@
 # Keep ten dirty-I/O threads: SQLite waits/fsync and file reads share this pool.
 # Two blocked calls must not stall unrelated storage or health requests.
 set -eu
+unset OSC7577_TOKEN
 # The daemon runs ALBEDO_DAEMON_NICE (default 5) steps nicer, so a busy turn
 # yields the CPU to games and other foreground work. Its descendants inherit
 # that niceness and read 0, so a daemon launched from one adds nothing more.

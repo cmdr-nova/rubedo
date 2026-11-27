@@ -14,6 +14,7 @@ import (
 var buildRoot string
 
 func main() {
+	_ = os.Unsetenv("OSC7577_TOKEN")
 	cmd := &cobra.Command{Use: "albedo-server", Short: "run the Albedo daemon in the foreground", SilenceUsage: true, SilenceErrors: true, RunE: func(_ *cobra.Command, args []string) error {
 		// A configured launcher may itself be a package wrapper or a symlink.
 		// Detect re-entry after exec while allowing other server processes.
