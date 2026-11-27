@@ -319,7 +319,8 @@ find its tools.
 
 On macOS the LaunchAgent defaults to the executable in `Albedo.app`, built from
 `services.albedo.package` with the bundle identifier `systems.albedo.daemon`.
-Set `services.albedo.appBundle = null;` to run the package executable directly.
+The LaunchAgent declares this identifier in `AssociatedBundleIdentifiers`. Set
+`services.albedo.appBundle = null;` to run the package executable directly.
 
 To give the LaunchAgent a stable executable path, install the bundle in your
 nix-darwin system configuration:

@@ -415,6 +415,7 @@ in {
         restartTriggers = lib.mkIf (documents != {}) (lib.attrValues staticSettings);
         config = {
           Label = "systems.albedo.daemon";
+          AssociatedBundleIdentifiers = lib.mkIf (service.appBundle != null) "systems.albedo.daemon";
           ProgramArguments = [service.daemonProgram "daemon" "--serve"];
           EnvironmentVariables = environment;
           RunAtLoad = true;

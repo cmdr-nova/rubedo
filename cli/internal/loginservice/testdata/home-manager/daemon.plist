@@ -4,6 +4,8 @@
 <dict>
 	<key>AbandonProcessGroup</key>
 	<true/>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>@LABEL@</string>
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>ALBEDO_HOME</key>
