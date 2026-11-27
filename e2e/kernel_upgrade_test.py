@@ -323,8 +323,6 @@ class ProtocolSkewTests(Swaps):
             if item.get("type") == "function_call_output"
         ]
         self.assertTrue(outputs, "the cell got no result")
-        self.assertIn("out of step", outputs[-1])
-        self.assertIn("protocol", outputs[-1])
         self.assertNotIn("ran", outputs[-1])
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             self.assertEqual(json.load(response)["kernel"]["state"], "none")

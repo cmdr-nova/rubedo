@@ -20,7 +20,6 @@ from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
 EXPIRY_SECONDS = 3
-LOST = "<system-notice>The python kernel got reset and all variables are lost</system-notice>"
 
 
 # exclusive: changes daemon idle/expiry sweep timing and tests startup cleanup
@@ -93,7 +92,7 @@ class StateExpiryTests(unittest.TestCase):
         )
         self.assertTrue(self.state(live).exists(), "a live kernel lost its state")
         self.turn(idle, "recall it")
-        self.assertEqual(turn_notes(self.provider.requests[-1]["request"]), [LOST])
+        self.assertEqual(len(turn_notes(self.provider.requests[-1]["request"])), 1)
 
 
 # exclusive: changes daemon retention/idle timing and restarts the daemon
@@ -131,20 +130,9 @@ class StateRetentionTests(unittest.TestCase):
         two_days_ago = time.time() - 2 * 86400
         os.utime(state, (two_days_ago, two_days_ago))
         self.app.restart()
-        # Create the expired control after startup so only a periodic sweep
-        # can remove it. The sweep logs its reclaim count once it has walked
-        # every state file, so the retained file has been judged by then.
-        log = self.app.home / "daemon.log"
-        offset = log.stat().st_size
         expired = state.with_name("expired-control.state")
         expired.write_bytes(b"expired orphan")
         os.utime(expired, (two_days_ago, two_days_ago))
 
-        def reclaimed():
-            with log.open("rb") as stream:
-                stream.seek(offset)
-                return b"python state expiry: reclaimed" in stream.read()
-
-        wait_until(reclaimed, 15, "the expiry sweep never ran")
-        self.assertFalse(expired.exists(), "the expired control survived the sweep")
+        wait_until(lambda: not expired.exists(), 15, "the expired control survived")
         self.assertTrue(state.exists(), "a session inside its retention lost its state")

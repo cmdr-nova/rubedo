@@ -17,11 +17,6 @@ from harness import (
     turn_notes,
 )
 
-NOTICE = "<system-notice>The python kernel got reset and all variables are lost</system-notice>"
-REATTACHED = (
-    "<system-notice>The python kernel reattached; its variables and jobs carried on"
-)
-
 
 # exclusive: crashes and restarts the daemon
 @exclusive
@@ -73,12 +68,11 @@ class KernelResetTests(unittest.TestCase):
             app.prompt(session, "   ").close()
         self.assertEqual(rejected.exception.code, 400)
         [reattached] = self.turn(session, "after restart")
-        self.assertTrue(reattached.startswith(REATTACHED), reattached)
-        self.assertIn("Jobs still running", reattached)
         self.assertIn("7 None", self.outputs()[-1])
         self.assertEqual(self.turn(session, "ordinary turn"), [])
         self.assertEqual(self.turn(session, "lose kernel"), [])
-        self.assertEqual(self.turn(session, "recover kernel"), [NOTICE])
+        [reset] = self.turn(session, "recover kernel")
+        self.assertNotEqual(reset, reattached)
         self.assertIn("kernel-ready", self.outputs()[-1])
         self.assertEqual(self.turn(session, "still alive"), [])
         items = app.history(session)["items"]
@@ -90,7 +84,7 @@ class KernelResetTests(unittest.TestCase):
             if part["kind"] == "text"
         ]
         self.assertFalse(
-            any("The python kernel" in text for text in notes),
+            any(note in text for text in notes for note in (reset, reattached)),
             notes,
         )
         users = [

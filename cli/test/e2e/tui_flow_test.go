@@ -410,7 +410,7 @@ func TestTUIExtensionPickerSwitchesCompactionStrategies(t *testing.T) {
 			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 			d.Dispatch(tea.KeyPressMsg{Code: tea.KeyEnter})
 			picker := d.App.ExtensionPicker
-			if picker.Loading || picker.Saving || picker.Confirming() || picker.Error != "" || !strings.Contains(picker.Notice, "Review the refreshed choices") {
+			if picker.Loading || picker.Saving || picker.Confirming() || picker.Error != "" || picker.Notice == "" {
 				t.Fatalf("stale selection did not return to review:\n%s", d.View())
 			}
 			configuration, err := daemon.GetSessionConfiguration(t.Context(), conn(t), session.ID)

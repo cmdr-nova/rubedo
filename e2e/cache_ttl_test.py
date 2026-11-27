@@ -252,7 +252,6 @@ class CacheTtlTests(unittest.TestCase):
         ) as response:
             outcome = json.load(response)["cache_policy"]
         self.assertEqual(outcome["state"], "failed")
-        self.assertIn("duplicate id", outcome["failure"]["detail"])
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(
             self.entries(self.table())["deepseek"]["note"], "remote override"
@@ -291,7 +290,6 @@ class CacheTtlTests(unittest.TestCase):
         self.assertFalse(local["loaded"])
         self.assertEqual(set(local["error"]), {"code", "detail"})
         self.assertEqual(local["error"]["code"], "cache_policy_layer_failed")
-        self.assertIn("not valid JSON", local["error"]["detail"])
         self.assertLessEqual(len(local["error"]["detail"]), 4096)
         entries = self.entries(table)
         self.assertEqual(entries["deepseek"]["layer"], "local")

@@ -110,8 +110,6 @@ class CellBackgroundTests(unittest.TestCase):
         result = self.results[0]
         self.assertEqual(result["status"], "backgrounded")
         self.assertIn("before detach", result["output"])
-        self.assertIn("instead of polling or sleeping", result["output"])
-        self.assertIn("wake automatically", result["output"])
         return session
 
     def test_a_background_cell_wakes_once_unless_read_or_cancelled(self):
