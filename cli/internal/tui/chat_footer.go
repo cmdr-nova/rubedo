@@ -183,12 +183,16 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 }
 
 func (m ChatModel) renderFooter() string {
+	return chrome.FooterLine(m.chatWidth(), m.keyHints(), m.footerStatus(), false)
+}
+
+func (m ChatModel) footerStatus() string {
 	width := m.chatWidth()
 	right, compact := m.contextStat()
 	if width < 90 {
 		right = compact
 	}
-	return chrome.FooterLine(width, m.keyHints(), right, false)
+	return right
 }
 
 func (m ChatModel) Keys(width int) string { return chrome.KeyList(width, m.keyHints(), "", false) }

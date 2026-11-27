@@ -137,6 +137,7 @@ func (m *SessionViewer) Page() terminalui.Page {
 		List:         func(w, h int) []string { return m.column(w, h, now) },
 		Detail:       func(w, h int) []string { return m.preview(w, h, now) },
 		DetailWidth:  halfPane,
+		ListBounds:   &m.listBounds,
 		DetailBounds: &m.detailBounds,
 		Footer:       m.footer(chrome.FooterLine, width, now),
 	}
@@ -248,6 +249,11 @@ func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.
 	if m.confirm.Asking() {
 		return m.confirm.Footer(width, "")
 	}
+	status, urgent := m.footerStatus(now)
+	return render(width, m.hints(), status, urgent)
+}
+
+func (m SessionViewer) footerStatus(now time.Time) (string, bool) {
 	status, urgent := m.counts(now), false
 	switch {
 	case m.notice != "":
@@ -255,7 +261,7 @@ func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.
 	case m.Loading:
 		status = chrome.DefaultStyles.Faint.Render("loading…")
 	}
-	return render(width, m.hints(), status, urgent)
+	return status, urgent
 }
 
 func (m SessionViewer) rowActions() []chrome.Hint {
@@ -324,7 +330,9 @@ func (m SessionViewer) counts(now time.Time) string {
 
 // column renders items with section headings at exactly width × height,
 // scrolled to keep the cursor visible.
-func (m SessionViewer) column(width, height int, now time.Time) []string {
+func (m *SessionViewer) column(width, height int, now time.Time) []string {
+	m.rowIDs = slices.Grow(m.rowIDs[:0], height)[:height]
+	clear(m.rowIDs)
 	if len(m.Filtered) == 0 {
 		message := "   No matching sessions"
 		switch {
@@ -352,7 +360,15 @@ func (m SessionViewer) column(width, height int, now time.Time) []string {
 	start := 0
 	if total > height {
 		start = min(max(0, selectedAt-height/2), total-height)
+		// Keep the row under the pointer between the two presses of a
+		// double-click. A refresh may have moved it outside the old window.
+		prior := min(m.windowStart, total-height)
+		if m.clickedID != "" && m.Filtered[m.Cursor].ID == m.clickedID && selectedAt >= prior && selectedAt < prior+height &&
+			(height < 3 || (prior == 0 || selectedAt > prior) && (prior+height == total || selectedAt < prior+height-1)) {
+			start = prior
+		}
 	}
+	m.windowStart = start
 	end := min(total, start+height)
 	out := make([]string, height)
 	blank := strings.Repeat(" ", width)
@@ -389,6 +405,7 @@ func (m SessionViewer) column(width, height int, now time.Time) []string {
 			index := group.first + offset
 			item := m.Filtered[index]
 			session, _ := m.session(item.ID)
+			m.rowIDs[position+offset-start] = item.ID
 			out[position+offset-start] = chrome.Fit(m.row(item, session, group.section, index == m.Cursor, width, cols, now), width)
 		}
 		position += group.count

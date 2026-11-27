@@ -18,8 +18,11 @@ remaining size and pointer coordinates relative to that area. In chat, the wheel
 scrolls the transcript or the open side question. In the session picker,
 scrolling over the list changes the selection. Scrolling over the preview moves
 through the latest 16 stored history entries while keeping the session selected.
-This also applies when the preview is stacked below the list. On other screens,
-each vertical wheel event follows the active screen’s Up or Down key behavior.
+Click a session row to select it, then click the footer’s Open hint or
+double-click the row to open it. In chat, click the Sessions hint to return. The
+preview also scrolls independently when stacked below the list. On other
+screens, each vertical wheel event follows the active screen’s Up or Down key
+behavior.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The

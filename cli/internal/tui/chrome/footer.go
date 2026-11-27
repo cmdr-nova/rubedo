@@ -12,20 +12,38 @@ import (
 // a row of its own above the keys, and any other status gives way to them.
 // Narrow footers drop secondary actions before the exit hint.
 func FooterLine(width int, hints []Hint, status string, urgent bool) string {
+	line, _ := footerLine(width, hints, status, urgent)
+	return line
+}
+
+// FooterHintAt checks only the key labels that fit, excluding the status text.
+func FooterHintAt(width int, hints []Hint, status string, urgent bool, hint Hint, x int) bool {
+	_, keys := footerLine(width, hints, status, urgent)
+	plain, label := ansi.Strip(keys), ansi.Strip(KeyHints(hint))
+	prefix, _, visible := strings.Cut(plain, label)
+	if !visible {
+		return false
+	}
+	start := ansi.StringWidth(prefix)
+	return x >= start && x < start+ansi.StringWidth(label)
+}
+
+// Return the visible shortcuts separately so the status can never claim a click.
+func footerLine(width int, hints []Hint, status string, urgent bool) (string, string) {
 	if len(hints) == 0 {
-		return StatusRows(width, status)
+		return StatusRows(width, status), ""
 	}
 	if status != "" {
 		left := FitHints(hints, width-ansi.StringWidth(status)-3)
 		if left != "" && (urgent || left == FitHints(hints, width-1)) && ansi.StringWidth(left) <= width-ansi.StringWidth(status)-3 {
-			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status
+			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status, left
 		}
 	}
 	keys := FitHints(hints, width-1)
 	if urgent && status != "" {
-		return StatusRows(width, status) + "\n" + keys
+		return StatusRows(width, status) + "\n" + keys, keys
 	}
-	return keys
+	return keys, keys
 }
 
 // StatusRows is a status on rows of its own, wrapped to two at most.

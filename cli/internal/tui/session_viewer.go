@@ -77,6 +77,9 @@ type SessionViewer struct {
 	section      map[string]int
 	sessionIndex map[string]int
 	archivedIDs  map[string]bool
+	clickedAt    time.Time
+	clickedID    string
+	rowIDs       []string
 	Workspace    string
 	notice       string
 	confirm      chrome.Confirm
@@ -93,8 +96,11 @@ type SessionViewer struct {
 	typedOrder       []int
 	suggestDismissed string
 	PickerModel
-	rename        chrome.RenameField
-	detailBounds  image.Rectangle
+	rename                   chrome.RenameField
+	listBounds, detailBounds image.Rectangle
+
+	windowStart int
+
 	sectionCounts [len(sectionTitles)]int
 	suggestIdx    int
 	// stale says order and the picker rows predate the listing SetSessions
@@ -151,6 +157,8 @@ func sessionViewerActions(workspace string) []PickerItem {
 }
 
 func (m *SessionViewer) SetSize(width, height int) {
+	m.clickedID = ""
+	m.listBounds = image.Rectangle{}
 	m.PickerModel.SetSize(width, height)
 	m.SearchInput.SetWidth(max(1, width-8))
 }
@@ -523,6 +531,7 @@ func (m *SessionViewer) ForgetPreview(id string) {
 
 // Init is the sessions screen opening: it builds the rows it draws.
 func (m *SessionViewer) Init() tea.Cmd {
+	m.clickedID = ""
 	m.ensure()
 	return m.PickerModel.Init()
 }
@@ -530,6 +539,50 @@ func (m *SessionViewer) Init() tea.Cmd {
 func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	m.ensure()
 	before, _ := m.Highlighted()
+	if click, ok := msg.(tea.MouseClickMsg); ok {
+		_, _, suggestions := m.suggestions()
+		if click.Button != tea.MouseLeft || m.filterMenu || m.rename.Active() || m.confirm.Asking() || len(suggestions) != 0 {
+			m.clickedID = ""
+			return m, nil
+		}
+		if image.Pt(click.X, click.Y).In(m.listBounds) {
+			row := click.Y - m.listBounds.Min.Y
+			if row >= len(m.rowIDs) {
+				return m, nil
+			}
+			id := m.rowIDs[row]
+			// Use the painted ID even if a listing refresh reordered the rows.
+			m.focus(id)
+			item, ok := m.Highlighted()
+			if id == "" || !ok || item.ID != id {
+				m.clickedID = ""
+				return m, nil
+			}
+			now := time.Now()
+			open := id == before.ID && m.clickedID == id && now.Sub(m.clickedAt) <= 500*time.Millisecond
+			m.clickedID, m.clickedAt = id, now
+			if !open {
+				return m, m.previewAfter(before.ID)
+			}
+			m.clickedID = ""
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		} else {
+			m.clickedID = ""
+			if click.Y != m.Height-1 {
+				return m, nil
+			}
+			status, urgent := m.footerStatus(m.clock())
+			if !chrome.FooterHintAt(m.Width, m.hints(), status, urgent, chrome.Hint{Key: "enter", Does: "open"}, click.X) {
+				return m, nil
+			}
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		}
+	} else {
+		switch msg.(type) {
+		case tea.MouseWheelMsg, tea.KeyPressMsg, tea.BlurMsg:
+			m.clickedID = ""
+		}
+	}
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
 		step, key := 1, tea.KeyUp
 		switch wheel.Button {

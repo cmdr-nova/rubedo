@@ -15,7 +15,7 @@ type Rows func(width, height int) []string
 
 type Page struct {
 	List, Detail                         Rows
-	DetailBounds                         *image.Rectangle
+	ListBounds, DetailBounds             *image.Rectangle
 	DetailWidth                          func(int) int
 	Title, Meta, Filter, Footer, Summary string
 	Notices                              []string
@@ -70,6 +70,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	if p.DetailBounds != nil {
 		*p.DetailBounds = image.Rectangle{}
 	}
+	if p.ListBounds != nil {
+		*p.ListBounds = image.Rect(0, len(header), width, len(header)+body)
+	}
 	lines := header
 	switch {
 	case body == 0:
@@ -83,6 +86,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		if p.DetailBounds != nil {
 			*p.DetailBounds = image.Rect(width-sizes[1], len(header), width, len(header)+body)
 		}
+		if p.ListBounds != nil {
+			p.ListBounds.Max.X = sizes[0]
+		}
 		list, pane := p.List(sizes[0], body), p.Detail(sizes[1], body)
 		for i := range body {
 			lines = append(lines, list[i]+chrome.Divider+pane[i])
@@ -93,6 +99,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		rows := p.List(width, sizes[0])
 		for len(rows) > 1 && strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) == "" {
 			rows = rows[:len(rows)-1]
+		}
+		if p.ListBounds != nil {
+			p.ListBounds.Max.Y = len(header) + len(rows)
 		}
 		lines = append(lines, rows...)
 		lines = append(lines, chrome.Rule.Render(strings.Repeat("─", width)))
