@@ -349,15 +349,16 @@ test('history assistant labels retain the persona snapshot that spoke', () => {
   transcript.entries = [
     message('user', 1, 1, 'hello'),
     spokenMessage(2, 2, 'first answer', 'old persona'),
-    message('user', 3, 3, 'again'),
-    spokenMessage(4, 4, 'second answer', 'new persona'),
+    message('assistant', 3, 3, 'ordinary answer'),
+    message('user', 4, 4, 'again'),
+    spokenMessage(5, 5, 'second answer', 'new persona'),
   ];
 
   assert.deepEqual(
     transcript.blocks
       .filter((block) => block.kind === 'assistant')
       .map((block) => block.speaker),
-    ['old persona', 'new persona'],
+    ['old persona', 'albedo', 'new persona'],
   );
 });
 

@@ -229,6 +229,33 @@ pub fn pages_cover_the_history_once_in_either_direction_test_() -> albedo_proper
   backwards(ledger, id, limit, snapshot.upper) |> should.equal(whole)
 }
 
+/// Ordinary assistant history omits the redundant default speaker field.
+pub fn ordinary_assistant_speaker_is_omitted_test() -> Nil {
+  let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
+  let assert Ok(_) = conversation.initialise(ledger)
+  let id = "default-speaker"
+  let assert Ok(_) = conversation.create(ledger, info(id))
+  let assert Ok(_) =
+    conversation.commit_from(
+      ledger,
+      id,
+      [input(Answered("answer"), 1)],
+      session_info.Idle,
+      Some("p"),
+    )
+  let assert Ok(snapshot) = history.snapshot(storage.host(ledger), id)
+  let assert Ok(page) =
+    http_transcript.project(
+      secret,
+      ledger,
+      id,
+      "entries",
+      10,
+      start(snapshot.upper, "after", 0, 10),
+    )
+  assert !string.contains(json.to_string(page), "\"field\":\"speaker\"")
+}
+
 /// A row with more entries than a page holds (a thought, its calls and its
 /// reply) is shown over several backwards pages, and the older page still
 /// reaches its earliest entries.

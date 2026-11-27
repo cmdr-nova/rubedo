@@ -152,9 +152,9 @@ fn project_row(
       Some(operations.DisplayContinue) -> "continue"
       _ -> "user"
     }
-    let parts = case kind {
-      "assistant" -> [Value("speaker", json.string(ownership.speaker)), ..parts]
-      _ -> parts
+    let parts = case kind == "assistant" && ownership.speaker != "albedo" {
+      True -> [Value("speaker", json.string(ownership.speaker)), ..parts]
+      False -> parts
     }
     Entry(
       id <> suffix,

@@ -1405,12 +1405,14 @@ model can be selected even when its known profile omits that model from the
 catalog. Explicit model and effort choices still override persona defaults;
 confirming a model retains a manual effort choice.
 
-Historical assistant entries keep the speaker name captured when they were
-written; messages without that field fall back to the current pinned name. Live
-output uses the current name. The pinned name also labels the ordinary composer
-placeholder. Notes, moved or locked states keep their own placeholders.
-Application branding, session titles, roles, and model display names remain
-separate. See [persona contracts](personas.md).
+Historical assistant entries keep a non-default speaker name captured when they
+were written. The history wire omits the ordinary `albedo` name; clients treat a
+missing name as `albedo`, which uses the global assistant-name setting for
+display rather than the session’s current persona. Live output uses the current
+name. The pinned name also labels the ordinary composer placeholder. Notes,
+moved or locked states keep their own placeholders. Application branding,
+session titles, roles, and model display names remain separate. See
+[persona contracts](personas.md).
 
 ## Settings
 

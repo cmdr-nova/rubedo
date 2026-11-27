@@ -156,6 +156,9 @@ func historyEntryEvent(entry historyEntry) (StreamEvent, error) {
 		return StreamEvent{}, fieldError("history entry")
 	}
 	event := StreamEvent{EntryID: wire.ID, Position: wire.Position, TurnType: value(wire.TurnType), Timestamp: timestampMilliseconds(value(wire.CreatedAt)), TurnID: value(wire.TurnID), OperationID: value(wire.InputID)}
+	if wire.Kind == "assistant" {
+		event.Speaker = "albedo"
+	}
 	var text strings.Builder
 	for _, part := range entry.parts {
 		switch part.Kind {

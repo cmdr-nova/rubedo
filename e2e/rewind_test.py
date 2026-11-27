@@ -280,6 +280,7 @@ class RewindStoredStateTest(IntegrationScenario):
         "continuation_markers",
         "provider_requests",
         "honcho_outbox",
+        "session_personas",
     }
     # Remote acknowledgements survive a local rewind.
     RETAINED = {"honcho_receipts"}
@@ -355,6 +356,14 @@ class RewindStoredStateTest(IntegrationScenario):
                     (session, cut, highest),
                 ).fetchone()[0]
                 self.assertEqual(stale, 0, table)
+            self.assertEqual(
+                db.execute(
+                    "SELECT seq FROM session_personas WHERE session=? AND seq=0",
+                    (session,),
+                ).fetchone(),
+                (0,),
+                "rewind must retain the initial persona boundary",
+            )
             # No summary node reaches past what is kept, none is left dangling,
             # and the cursor does not claim rows that are gone.
             kept = db.execute(

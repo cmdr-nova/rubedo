@@ -91,9 +91,12 @@ class PersonaSwitchTest(unittest.TestCase):
     def speakers(self, entries):
         return [
             next(
-                part["value"]
-                for part in entry["content"]
-                if part["kind"] == "json" and part.get("field") == "speaker"
+                (
+                    part["value"]
+                    for part in entry["content"]
+                    if part["kind"] == "json" and part.get("field") == "speaker"
+                ),
+                "albedo",
             )
             for entry in entries
             if entry["kind"] == "assistant"

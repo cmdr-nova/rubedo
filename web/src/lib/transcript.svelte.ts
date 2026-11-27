@@ -1643,7 +1643,7 @@ export class Transcript {
             speaker:
               typeof historicalSpeaker === 'string'
                 ? historicalSpeaker
-                : undefined,
+                : 'albedo',
             plate: speaker !== 'albedo',
             phase: entry.phase ?? null,
           });

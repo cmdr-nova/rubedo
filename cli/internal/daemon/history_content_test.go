@@ -66,6 +66,47 @@ func writeBatchPage(t *testing.T, w http.ResponseWriter, parts []any, next *stri
 	_ = json.NewEncoder(w).Encode(map[string]any{"parts": parts, "next": encoded})
 }
 
+func TestHistoryAssistantSpeakerDefaultsAndPreservesNames(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content []any
+		want    string
+	}{
+		{
+			name: "ordinary", content: []any{textPart("answer")}, want: "albedo",
+		},
+		{
+			name: "named",
+			content: []any{
+				textPart("answer"),
+				map[string]any{"kind": "json", "field": "speaker", "value": "old persona"},
+			},
+			want: "old persona",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/sessions/s/history" {
+					t.Errorf("unexpected request %s", r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"items": []any{historyEntryFixture("a", "assistant", 1, nil, tc.content...)},
+					"older": nil, "newer": nil, "high_water": 1,
+				})
+			})
+			page, err := NewChatClient(conn, "s").History(t.Context(), 0, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Events) != 1 || page.Events[0].Speaker != tc.want {
+				t.Fatalf("history speaker = %+v, want %q", page.Events, tc.want)
+			}
+		})
+	}
+}
+
 func TestBatchedContentWalkReconstructsAWholePage(t *testing.T) {
 	requests := 0
 	conn := batchedConnection(t, func(w http.ResponseWriter, r *http.Request) {
