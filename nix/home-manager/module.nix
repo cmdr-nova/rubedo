@@ -247,17 +247,15 @@ in {
       defaultText =
         lib.literalExpression ''
           an Albedo.app built from services.albedo.package on macOS, null elsewhere'';
-      description = "Application bundle carrying the identifier macOS records for the daemon's privacy permissions.";
+      description = "Application bundle used by the macOS LaunchAgent. Set to null to run the package executable directly.";
     };
     darwinProgramPath = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = lib.literalExpression "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
       description = ''
-        Absolute path the macOS LaunchAgent runs. Null runs the bundle from the Nix
-        store, where its path changes on every rebuild and a granted permission is
-        lost. Point it at a stable copy, such as the one nix-darwin links into
-        /Applications/Nix Apps, to keep a grant across updates.
+        Absolute executable path for the macOS LaunchAgent. When set, it takes
+        precedence over the configured application bundle.
       '';
     };
     daemonProgram = lib.mkOption {
@@ -268,7 +266,9 @@ in {
         then executable
         else if service.darwinProgramPath != null
         then service.darwinProgramPath
-        else "${service.appBundle}/Albedo.app/Contents/MacOS/albedo";
+        else if service.appBundle == null
+        then executable
+        else "${service.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo";
       defaultText = lib.literalExpression ''
         services.albedo.darwinProgramPath, else the bundle executable on macOS
         or bin/albedo elsewhere'';

@@ -317,24 +317,25 @@ find its tools.
 
 ## macOS permissions and the app bundle
 
-macOS records a privacy permission against the application bundle that owns an
-executable, not against a bare binary. The LaunchAgent runs the daemon from
-`Albedo.app`, a bundle built from `services.albedo.package` that carries the
-identifier `systems.albedo.daemon` and draws no window. Without a bundle, a
-gated operation such as App Management has no app to ask about, so the prompt
-never appears and the operation just fails.
+On macOS the LaunchAgent defaults to the executable in `Albedo.app`, built from
+`services.albedo.package` with the bundle identifier `systems.albedo.daemon`.
+Set `services.albedo.appBundle = null;` to run the package executable directly.
 
-The bundle is in the Nix store, so its path changes on every rebuild and a grant
-made against it is lost on the next update. Install it somewhere stable and
-point the agent there. With nix-darwin:
+To give the LaunchAgent a stable executable path, install the bundle in your
+nix-darwin system configuration:
 
 ```nix
-environment.systemApps = [self.packages.${system}.albedo-app];
+environment.systemPackages = [self.packages.${system}.albedo-app];
+```
+
+Then point the Home Manager service at the installed copy:
+
+```nix
 services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
 ```
 
-Grant the permission once after that. It survives rebuilds because
-`/Applications/Nix Apps/Albedo.app` is relinked to each new store path.
+The path stays the same across package updates. Attribution of privacy prompts
+to Albedo and retention of grants across updates are unverified.
 
 ## Migrate an installed service
 

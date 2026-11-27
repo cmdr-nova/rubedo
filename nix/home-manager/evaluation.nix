@@ -383,12 +383,11 @@
     if isLinux
     then lib.elem "\"PATH=${customPath}\"" pathOverride.config.systemd.user.services.${serviceName}.Service.Environment
     else pathOverride.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.PATH == customPath;
-  # The daemon runs through the bundle so macOS has an identifier to record a
-  # permission against, and a declared stable path wins over the store path.
   daemonProgramWorks = let
     evaluated = evaluate {services.albedo.enable = true;};
     program = evaluated.config.services.albedo.daemonProgram;
     stable = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
+    unbundled = evaluate {services.albedo.appBundle = null;};
     overridden = evaluate {
       services.albedo.enable = true;
       services.albedo.darwinProgramPath = lib.mkIf (!isLinux) stable;
@@ -396,7 +395,7 @@
   in
     if isLinux
     then program == lib.getExe' evaluated.config.services.albedo.package "albedo"
-    else lib.hasSuffix "/Albedo.app/Contents/MacOS/albedo" program && overridden.config.services.albedo.daemonProgram == stable;
+    else unbundled.config.services.albedo.daemonProgram == lib.getExe' unbundled.config.services.albedo.package "albedo" && lib.hasSuffix "/Applications/Albedo.app/Contents/MacOS/albedo" program && overridden.config.services.albedo.daemonProgram == stable;
 in
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
   assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";

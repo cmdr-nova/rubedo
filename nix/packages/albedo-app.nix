@@ -11,10 +11,7 @@ in
       platforms = lib.platforms.darwin;
     };
   } ''
-    # macOS attributes privacy permissions to the bundle that owns an executable,
-    # so the daemon needs one even though it never draws a window. The binary stays
-    # a symlink into the store: the bundle is identity, not a second copy.
-    app="$out/Albedo.app"
+    app="$out/Applications/Albedo.app"
     mkdir -p "$app/Contents/MacOS"
     ln -s ${albedo}/bin/albedo "$app/Contents/MacOS/albedo"
     cat > "$app/Contents/Info.plist" <<EOF
