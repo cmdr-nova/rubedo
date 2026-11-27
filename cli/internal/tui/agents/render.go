@@ -150,7 +150,8 @@ func (m Model) pane(height int) []string {
 	if len(wrapped) == 0 {
 		return append(rows, chrome.DefaultStyles.Faint.Render("nothing yet"))
 	}
-	return append(rows, wrapped[max(0, len(wrapped)-room):]...)
+	end := len(wrapped) - min(m.tailOffset, max(0, len(wrapped)-room))
+	return append(rows, wrapped[max(0, end-room):end]...)
 }
 
 // drawTail wraps one tail line to width and styles it by kind.
@@ -204,7 +205,7 @@ func (m Model) graphOffset(height int) int {
 	return max(0, min(bottom-height, y-1))
 }
 
-func (m Model) View() string {
+func (m *Model) View() string {
 	if m.Width <= 0 || m.Height <= 0 {
 		return ""
 	}
@@ -224,6 +225,7 @@ func (m Model) View() string {
 		Divider: chrome.DefaultStyles.Decor.Render("│"),
 		Detail:  m.pane,
 		Canvas: func(w, h int) []string {
+			m.graphHeight = h
 			if h == 0 {
 				return nil
 			}
@@ -314,4 +316,13 @@ func (m Model) Keys(width int, render chrome.FooterRenderer) string {
 		return render(width, []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}, "", false)
 	}
 	return render(width, m.hints(), "", false)
+}
+
+func (m *Model) nodeAt(x, y int) string {
+	for _, target := range m.nodeTargets {
+		if y == target.y && x >= target.x && x < target.end {
+			return target.id
+		}
+	}
+	return ""
 }

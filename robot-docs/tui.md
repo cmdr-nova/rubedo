@@ -51,6 +51,9 @@ screen’s shortcuts, including the ones in its footer. Use the wheel or arrow
 keys to scroll the list and Escape or F1 to close it. Click a menu row to run
 that shortcut.
 
+In the Agents graph, click a node to inspect it. Scroll over the graph to
+navigate or over the tail to read earlier output.
+
 ## Terminal session restore
 
 On terminals that advertise
@@ -61,6 +64,7 @@ Closing the last local session or explicitly quitting clears it. Terminal loss
 or termination preserves the last report. An SSH attachment has no local resume
 command. Custom Albedo homes do not publish a command because the restored shell
 may use a different home.
+
 
 ## Herdr panes
 

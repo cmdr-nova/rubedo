@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
 
@@ -154,44 +155,46 @@ type tailLine struct {
 }
 
 type Model struct {
-	last              time.Time
-	holdUntil         time.Time
-	err               error
-	streamCtx         context.Context
-	pendingOperations map[string]agentPendingOperation
-	bufferedActivity  map[string]daemon.AgentEvent
-	heat              map[string]float64
-	events            chan tea.Msg
-	cancel            context.CancelFunc
-	Conn              *daemon.Connection
-	nodes             map[string]*agentNode
-	folds             map[string]*agentFold // by fold id, rebuilt by layout
-	expanded          map[string]bool       // parents whose closed agents are shown
-	held              map[string]agentRank  // the ranks the order holds to
-	SessionID         string
-	root              string
-	selected          string
-	notice            string
-	confirm           chrome.Confirm // the delete waiting for enter; esc keeps the agent
-	seenMail          []string
-	packets           []agentPacket
-	floats            []agentFloat
-	order             []string
-	input             textinput.Model
-	rename            chrome.RenameField
-	find              agentFind
-	tailCache         agentTailCache
-	snapshotRevision  int
-	Width             int
-	clock             float64
-	Height            int
-	Gen               int
-	viewGen           int // User operation outcomes survive stream replacement.
-	noticeT           float64
-	streamReady       bool
-	snapshotInFlight  bool
-	snapshotDirty     bool
-	ticking           bool // a frame tick is in flight
+	last                    time.Time
+	holdUntil               time.Time
+	err                     error
+	streamCtx               context.Context
+	pendingOperations       map[string]agentPendingOperation
+	bufferedActivity        map[string]daemon.AgentEvent
+	heat                    map[string]float64
+	events                  chan tea.Msg
+	cancel                  context.CancelFunc
+	Conn                    *daemon.Connection
+	nodes                   map[string]*agentNode
+	folds                   map[string]*agentFold // by fold id, rebuilt by layout
+	expanded                map[string]bool       // parents whose closed agents are shown
+	held                    map[string]agentRank  // the ranks the order holds to
+	SessionID               string
+	root                    string
+	selected                string
+	notice                  string
+	confirm                 chrome.Confirm // the delete waiting for enter; esc keeps the agent
+	seenMail                []string
+	packets                 []agentPacket
+	floats                  []agentFloat
+	order                   []string
+	nodeTargets             []nodeTarget
+	input                   textinput.Model
+	rename                  chrome.RenameField
+	find                    agentFind
+	tailCache               agentTailCache
+	graphHeight, tailOffset int
+	snapshotRevision        int
+	Width                   int
+	clock                   float64
+	Height                  int
+	Gen                     int
+	viewGen                 int // User operation outcomes survive stream replacement.
+	noticeT                 float64
+	streamReady             bool
+	snapshotInFlight        bool
+	snapshotDirty           bool
+	ticking                 bool // a frame tick is in flight
 }
 
 const (
@@ -272,7 +275,11 @@ func (m Model) frameCmd(gen int) tea.Cmd {
 // Update handles msg, then starts the frame tick again if something began to
 // move while it was stopped.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	previous := m.selected
 	m, cmd := m.update(msg)
+	if m.selected != previous {
+		m.tailOffset = 0
+	}
 	m.refreshTail()
 	if m.ticking || !m.moving() {
 		return m, cmd
@@ -523,6 +530,35 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft || m.confirm.Asking() || m.rename.Active() || m.find.active() {
+			return m, nil
+		}
+		if id := m.nodeAt(msg.X, msg.Y); id != "" {
+			m.selected = id
+			return m, tea.Batch(m.hold(), m.seedCmd())
+		}
+		return m, nil
+	case tea.MouseWheelMsg:
+		if m.confirm.Asking() || m.rename.Active() {
+			return m, nil
+		}
+		d := 1
+		if msg.Button == tea.MouseWheelUp {
+			d = -1
+		} else if msg.Button != tea.MouseWheelDown {
+			return m, nil
+		}
+		graph, detail := terminalui.GraphColumns(m.Width)
+		if detail > 0 && msg.X > graph+1 && msg.Y > 0 && msg.Y <= m.graphHeight {
+			m.tailOffset = min(max(0, len(m.tailCache.rows)-max(0, m.graphHeight-len(m.paneHeader()))), max(0, m.tailOffset-3*d))
+			return m, nil
+		}
+		key := tea.KeyDown
+		if d < 0 {
+			key = tea.KeyUp
+		}
+		return m.key(tea.KeyPressMsg{Code: key})
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
