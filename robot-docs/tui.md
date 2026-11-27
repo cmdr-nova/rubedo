@@ -54,6 +54,9 @@ that shortcut.
 In the Agents graph, click a node to inspect it. Scroll over the graph to
 navigate or over the tail to read earlier output.
 
+Dialogs accept clicks on their action hints. F1 shows the active dialog’s
+shortcuts.
+
 ## Terminal session restore
 
 On terminals that advertise
@@ -64,7 +67,6 @@ Closing the last local session or explicitly quitting clears it. Terminal loss
 or termination preserves the last report. An SSH attachment has no local resume
 command. Custom Albedo homes do not publish a command because the restored shell
 may use a different home.
-
 
 ## Herdr panes
 

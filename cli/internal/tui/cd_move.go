@@ -169,6 +169,17 @@ func (m *Workspace) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		return m.cdKey(q.key(msg)), true
+	case tea.MouseWheelMsg:
+		if q.hidden {
+			return nil, false
+		}
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyUp})), true
+		case tea.MouseWheelDown:
+			return m.cdKey(q.key(tea.KeyPressMsg{Code: tea.KeyDown})), true
+		}
+		return nil, true
 	case tea.MouseMsg:
 		return nil, !q.hidden
 	case tea.PasteMsg:

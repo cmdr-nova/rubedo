@@ -41,8 +41,9 @@ const (
 // another of its profiles lists them under yes, to pick one. ↑↓ moves
 // between the lines, enter does the highlighted one, esc changes nothing.
 type cdQuestion struct {
-	retry     *WorkspaceRetry
-	preflight *daemon.TransferPreflight
+	mouseHints []chrome.Hint
+	retry      *WorkspaceRetry
+	preflight  *daemon.TransferPreflight
 	// profiles is the target profile picked for each session that can't
 	// run there on its own, sent with the move.
 	profiles   map[string]string
@@ -338,6 +339,7 @@ func (q *cdQuestion) draw(width, height, tight int) []string {
 		keys = []chrome.Hint{{Key: "enter", Does: "retry"}, {Key: "esc", Does: "close"}}
 	}
 	body = append(body, "")
+	q.mouseHints = keys
 	hints := cdKeys(keys)
 	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints)
 	if tight < cdTightest {
@@ -537,4 +539,32 @@ func sizeText(n int64) string {
 		value, suffix = value/unit, next
 	}
 	return fmt.Sprintf("%.1f %s", value, suffix)
+}
+
+func dialogShortcut(box []string, hints []chrome.Hint, width, height, x, y int) (string, int) {
+	if len(box) < 3 || len(hints) == 0 {
+		return "", 0
+	}
+	row := len(box) - 2
+	for row > 0 && strings.Trim(ansi.Strip(box[row]), " │") == "" {
+		row--
+	}
+	if row >= height || y != max(0, (height-len(box))/2)+row {
+		return "", 0
+	}
+	line := ansi.Strip(box[row])
+	text := ansi.Strip(cdKeys(hints))
+	before, after, ok := strings.Cut(line, text)
+	if !ok || strings.Trim(after, " │") != "" {
+		return "", 0
+	}
+	x -= max(0, (width-ansi.StringWidth(box[0]))/2) + ansi.StringWidth(before)
+	for _, hint := range hints {
+		w := ansi.StringWidth(cdKeys([]chrome.Hint{hint}))
+		if x >= 0 && x < w {
+			return hint.Key, x
+		}
+		x -= w + 3
+	}
+	return "", 0
 }

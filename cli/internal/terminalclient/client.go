@@ -68,6 +68,8 @@ type Workspace interface {
 	WindowTitle() string
 	Overlay(string) string
 	PointerModal() bool
+	DialogHints() []chrome.Hint
+	DialogShortcut(x, y int) (string, int)
 	Attached() *Client
 }
 
@@ -236,7 +238,14 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		host.detailOffset = 0
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
-		if !host.workspace.PointerModal() && click.Y != host.height-1 {
+		if host.workspace.PointerModal() {
+			label, col := host.workspace.DialogShortcut(click.X, click.Y)
+			if key, ok := shortcutKey(label, col); ok {
+				return c.Update(key)
+			}
+			return c, nil
+		}
+		if click.Y != host.height-1 {
 			if pick := host.pickRow(click.X, click.Y); pick != nil {
 				if pick.Action != "" {
 					for _, hint := range host.shortcuts() {
@@ -259,7 +268,7 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return c, tea.Batch(cmds...)
 			}
 		}
-		if !host.workspace.PointerModal() && click.Y == host.height-1 {
+		if click.Y == host.height-1 {
 			if key, ok := host.footerKey(click.X); ok {
 				return c.Update(key)
 			}
@@ -280,7 +289,7 @@ func (c *Client) View() tea.View {
 	view := c.contentView()
 	if c.keysOpen {
 		host := c.visible()
-		help := host.screens[host.workspace.Route()].Keys(host.width, chrome.KeyList)
+		help := host.keys(chrome.KeyList)
 		lines := strings.Split(help, "\n")
 		view.SetContent(host.theme().Shortcuts(view.Content, lines, &c.keysOffset, host.width, host.height))
 		view.Cursor = nil

@@ -51,6 +51,41 @@ func (m *Workspace) PointerModal() bool {
 	return (m.cd != nil && !m.cd.hidden) || (m.State == AppStateChat && (m.Chat.terms != nil || m.Chat.btw.open)) || (m.State == AppStateLogin && m.Login.terms != nil)
 }
 
+// DialogShortcut accepts only the active dialog's own action line.
+func (m *Workspace) DialogShortcut(x, y int) (string, int) {
+	box, hints := m.pointerDialog()
+	return dialogShortcut(box, hints, m.Width, m.Height, x, y)
+}
+
+func (m *Workspace) DialogHints() []chrome.Hint {
+	_, hints := m.pointerDialog()
+	return hints
+}
+
+func (m *Workspace) pointerDialog() ([]string, []chrome.Hint) {
+	var box []string
+	var hints []chrome.Hint
+	switch {
+	case m.cd != nil && !m.cd.hidden:
+		box = m.cd.view(m.Width, m.Height)
+		hints = m.cd.mouseHints
+	case m.State == AppStateChat && m.Chat.btw.open:
+		box = m.Chat.btwPanelView(m.Width, m.Height)
+		exchange := m.Chat.btw.exchange
+		hints = m.Chat.btwPanelHints(exchange != nil && exchange.Status == "answered" && btwText(exchange.Answer) != "")
+	default:
+		b := m.Login.terms
+		if m.State == AppStateChat {
+			b = m.Chat.terms
+		}
+		if b == nil {
+			return nil, nil
+		}
+		box, hints = b.view(m.Width, m.Height), b.hints()
+	}
+	return box, hints
+}
+
 func (m *Workspace) Route() terminalclient.Route { return m.State }
 func (m *Workspace) Attached() *terminalclient.Client {
 	if m.attachedTo == nil {

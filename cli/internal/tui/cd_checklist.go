@@ -97,6 +97,7 @@ func (q *cdQuestion) checklistView(width, height int) []string {
 		tail, keys = q.checklistChoices(tail, face)
 	}
 	tail = append(tail, "")
+	q.mouseHints = keys
 	hints := cdKeys(keys)
 	tail = append(tail, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hints)))+hints, "")
 	room := height - 2 - len(head) - len(tail)

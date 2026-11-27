@@ -10,9 +10,16 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func (c *Client) keys(render chrome.FooterRenderer) string {
+	if c.workspace.PointerModal() {
+		return render(c.width, c.workspace.DialogHints(), "", false)
+	}
+	return c.screens[c.workspace.Route()].Keys(c.width, render)
+}
+
 func (c *Client) shortcuts() []chrome.Hint {
 	var actions []chrome.Hint
-	c.screens[c.workspace.Route()].Keys(c.width, func(_ int, hints []chrome.Hint, _ string, _ bool) string {
+	c.keys(func(_ int, hints []chrome.Hint, _ string, _ bool) string {
 		actions = chrome.ShortcutHints(hints)
 		return ""
 	})

@@ -349,7 +349,7 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 		}
 	}
 
-	hint := m.btwPanelHint(len(answer) > 0)
+	hint := ansi.Strip(chrome.KeyHints(m.btwPanelHints(len(answer) > 0)...))
 
 	// head, a blank row and the hint stay; the answer gets what is left.
 	visible := max(1, maxRows-2-len(head)-2)
@@ -365,22 +365,22 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 	return cdFrame("/btw", body, outer)
 }
 
-func (m ChatModel) btwPanelHint(hasAnswer bool) string {
-	hint := "esc close"
-	if hasAnswer {
-		hint = "↑↓ scroll · " + hint
-	}
+func (m ChatModel) btwPanelHints(hasAnswer bool) []chrome.Hint {
+	var hints []chrome.Hint
 	if m.btw.exchange != nil && m.btw.exchange.Status == "answered" {
-		if m.btw.continuing {
-			hint = "opening… · " + hint
-		} else if m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "" {
-			hint = "enter open continued session · " + hint
-		} else {
-			hint = "enter continue in new session · " + hint
+		switch {
+		case m.btw.continuing:
+			hints = append(hints, chrome.Hint{Does: "opening…"})
+		case m.btw.exchange.ContinuationSessionID != nil && *m.btw.exchange.ContinuationSessionID != "":
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "open continued session"})
+		default:
+			hints = append(hints, chrome.Hint{Key: "enter", Does: "continue in new session"})
 		}
 	}
-
-	return hint
+	if hasAnswer {
+		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "scroll"})
+	}
+	return append(hints, chrome.Hint{Key: "esc", Does: "close"})
 }
 
 func btwText(pointer *string) string {
