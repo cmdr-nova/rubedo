@@ -621,9 +621,13 @@ func (m *ChatModel) body() []string {
 	shown := m.Viewport
 	if m.History.Len() == 0 && len(m.pendingUsers) == 0 && m.transcript.activeText == "" && m.toolLabel() == "" {
 		textWidth := max(1, min(m.Renderer.BodyWidth, m.Viewport.Width())-railWidth)
-		shown.rows = nil
-		for _, line := range wrapOrChunkLine("What would you like to work on?", textWidth) {
-			shown.rows = append(shown.rows, m.Renderer.rail(laneNone)+chrome.DefaultStyles.Faint.Render(line))
+		if len(m.openingPreview) > 0 {
+			shown.rows = previewLines(m.openingPreview, shown.Width(), shown.Height())
+		} else {
+			shown.rows = nil
+			for _, line := range wrapOrChunkLine("What would you like to work on?", textWidth) {
+				shown.rows = append(shown.rows, m.Renderer.rail(laneNone)+chrome.DefaultStyles.Faint.Render(line))
+			}
 		}
 	}
 	column := m.sidebarColumn()

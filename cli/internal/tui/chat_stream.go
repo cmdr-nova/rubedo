@@ -177,6 +177,7 @@ func (m *ChatModel) handleStreamEvent(evt daemon.StreamEvent) {
 
 	switch evt.Type {
 	case daemon.EventReset:
+		m.openingPreview = nil
 		if evt.Snapshot != nil {
 			m.Status = evt.Snapshot.Status
 			m.Glances = evt.Snapshot.Glances

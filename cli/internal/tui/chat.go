@@ -96,6 +96,7 @@ type liveRowsKey struct {
 const liveFrame = 120 * time.Millisecond
 
 type ChatModel struct {
+	openingPreview   []daemon.PreviewItem
 	transcript       transcriptState
 	Renderer         TranscriptRenderer
 	liveDrawn        time.Time

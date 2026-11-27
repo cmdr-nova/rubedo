@@ -346,7 +346,11 @@ func (m *Workspace) setChatSession(s daemon.Session, prepend bool) tea.Cmd {
 // openSession makes session the chat on screen.
 func (m *Workspace) openSession(s daemon.Session) tea.Cmd {
 	m.ClearNotices()
-	return tea.Batch(m.setChatSession(s, false), m.recordOpenCmd(s.ID))
+	cmd := m.setChatSession(s, false)
+	if c := m.SessionPicker.previews[s.ID]; c != nil && !c.loading && !c.err && c.stamp == stampOf(s) {
+		m.Chat.openingPreview = c.Items
+	}
+	return tea.Batch(cmd, m.recordOpenCmd(s.ID))
 }
 
 func (m *Workspace) newSessionCmd() tea.Cmd {

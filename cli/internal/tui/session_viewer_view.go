@@ -620,6 +620,13 @@ func (m SessionViewer) transcript(s daemon.Session, width, height int) []string 
 		return note("no messages yet")
 	}
 
+	return previewLines(c.Items, width, height)
+}
+
+func previewLines(items []daemon.PreviewItem, width, height int) []string {
+	if height <= 0 {
+		return nil
+	}
 	// Consecutive tool calls collapse into one line of names with counts.
 	type block struct {
 		counts     map[string]int
@@ -627,7 +634,7 @@ func (m SessionViewer) transcript(s daemon.Session, width, height int) []string 
 		tools      []string
 	}
 	var blocks []*block
-	for _, it := range c.Items {
+	for _, it := range items {
 		text := sessionText(it.Preview)
 		if it.Type == "assistant" {
 			text = svMarkdownMarks.Replace(text)

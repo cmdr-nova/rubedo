@@ -39,9 +39,11 @@ handling.
 ## Chat and events
 
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream
-subscription and status requests. The subscription delivers daemon events as
-Bubble Tea messages. Cancellation and stream termination are handled in the
-subscription code. Chat transcript state and rendering live in
+subscription and status requests. Opening a session from the picker shows its
+cached transcript preview until the first stream reset supplies the chat
+history. The subscription delivers daemon events as Bubble Tea messages.
+Cancellation and stream termination are handled in the subscription code. Chat
+transcript state and rendering live in
 [`transcript_state.go`](../cli/internal/tui/transcript_state.go) and
 [`transcript.go`](../cli/internal/tui/transcript.go). The active turn shows
 elapsed time beside its animated face. A completed reply ends with its outcome
