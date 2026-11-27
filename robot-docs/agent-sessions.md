@@ -24,8 +24,8 @@ session. See [session attachment](sessions.md).
 The [Python binding](../python/albedo_plugins/agents.py) exposes `agents.start`
 for a root peer and `agents.self.spawn` for a child. Both return an `Agent`
 handle. Spawn also accepts a verifier and cyber access choice. The host rejects
-an empty task, requires a model or persona, validates the name, and limits the
-verifier to 4096 Unicode scalars.
+an empty task, uses the ordinary model fallback when no model is supplied,
+validates the name, and limits the verifier to 4096 Unicode scalars.
 [`dispatch`](../extensions/agents/src/albedo_ext_agents/extension.gleam) passes
 the request to the daemon.
 [Conversation storage](../apps/albedo/src/albedo/history/conversation.gleam)
@@ -37,21 +37,40 @@ handles the requested workspace before starting an agent. A workspace and its
 files are shared resources unless the chosen worktree gives the agent a separate
 directory.
 
-## Personas
+## Prompt values
 
-`await agents.personas()` returns bounded metadata for personas visible to the
-caller's workspace. Project entries shadow global entries with the same ID. Pass
-`persona="slug"` to `agents.self.spawn` or `agents.start`; with a persona, the
-model may be omitted. An explicit model or effort overrides the persona's
-default, followed by the ordinary creation fallback.
+Pass `prompts=` to `agents.self.spawn` or `agents.start`. It accepts literal
+text or an immutable `PromptSet`, not a persona ID. Plain strings are
+instructions, never filenames or catalog lookups. Creation stores the resolved
+content before posting the task. Children do not inherit a parent's prompt
+override.
 
-For a root peer, lookup uses the requested `cwd`, or the caller's workspace when
-omitted. A fresh or existing worktree uses that same base workspace, not its
-checkout directory. Lookup happens before worktree allocation. Unknown IDs are
-refused. Children do not inherit their parent's persona. Creation pins the
-selected revision; handles expose its metadata as `persona` or `None`. Roles
-remain descriptive metadata. See [persona contracts](personas.md) and
-[the Python binding](../python/albedo_plugins/agents.py).
+```python
+from albedo import agents, personas, prompts
+
+reviewer = await personas.load("reviewer")
+combined = prompts.compose(reviewer, "Focus on cancellation and stale replies.")
+child = await agents.self.spawn(
+    "Review the patch.",
+    name="review",
+    model="provider/model",  # Choose an available model from agents.models().
+    prompts=combined,
+    assistant_name="Reviewer",
+)
+```
+
+The [persona loader](../python/albedo_plugins/personas.py) returns a prompt
+value resolved from the caller's visible catalog. Its optional `workspace=`
+selects another exact scope. Loading happens before creation, so moving the
+value into a worktree does not resolve its sources again. The
+[prompt binding](../python/albedo_plugins/prompts.py) also supports
+`await prompts.load_files([...])` for explicit absolute Markdown paths.
+
+Model and effort remain ordinary creation arguments. A loaded prompt does not
+supply their defaults. `assistant_name` controls assistant attribution
+separately from the task's `name` and `role`. Handles expose bounded `prompts`
+metadata and `assistant_name`, not instruction bodies. See
+[prompt values](prompts.md) and [the persona library](personas.md).
 
 ## Relationships and operations
 

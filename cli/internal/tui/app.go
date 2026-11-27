@@ -622,10 +622,9 @@ func (m *Workspace) Receive(msg tea.Msg) (bool, tea.Cmd) {
 		title := "Choose a persona for the new session"
 		if m.personaForSession {
 			title = "Choose a persona for this session"
-			current := m.personaSession.PersonaID()
-			for i := range items {
-				if items[i].ID == current {
-					items[i].Detail += " · current"
+			for i, persona := range msg.Personas {
+				if m.personaSession.HasPromptSource(persona) {
+					items[i+1].Detail += " · current"
 				}
 			}
 		}

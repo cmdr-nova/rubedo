@@ -11,6 +11,7 @@ import albedo/runtime/shared.{type Shared}
 import albedo_model
 import albedo_sdk/client_api
 import albedo_sdk/command
+import albedo_sdk/compaction_prompt
 import albedo_sdk/context_block.{type ContextBlock}
 import albedo_sdk/extension
 import albedo_sdk/follow
@@ -75,6 +76,7 @@ pub type Prepared {
     composition: composition.Composition,
     instructions: String,
     context: List(ContextBlock),
+    compaction_policy: Option(compaction_prompt.Policy),
   )
 }
 
@@ -90,6 +92,7 @@ pub type Session {
     /// How the kernel came to be the session's: the adopting session tells
     /// the model what happened to its namespace from this.
     origin: Origin,
+    compaction_policy: Option(compaction_prompt.Policy),
   )
 }
 
@@ -174,6 +177,7 @@ pub type Cached {
     /// Every declared extension's followers, enabled for this session or not
     /// and quarantined or not, for host routes that change what they follow.
     followers: List(follow.Follower),
+    compaction_policy: Option(compaction_prompt.Policy),
   )
 }
 

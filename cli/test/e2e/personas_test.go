@@ -52,7 +52,7 @@ func TestTUIChangesPersonaOnIdleSession(t *testing.T) {
 	mutation := driver.Update(selected)
 	updated := driver.Send(mutation)
 	driver.Update(updated)
-	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession.PersonaName() != "Careful Reviewer" || !strings.Contains(driver.View(), "Careful Reviewer") {
+	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession.AssistantName != "Careful Reviewer" || !strings.Contains(driver.View(), "Careful Reviewer") {
 		t.Fatalf("session persona was not updated: %s", driver.View())
 	}
 	twin := filepath.Join(driver.App.Workspace, "other-reviewer.md")
@@ -106,9 +106,11 @@ func TestTUIPersonaPickerWaitsForItsCurrentCatalog(t *testing.T) {
 		t.Fatalf("an obsolete selection created a session after the current catalog arrived: %#v", created)
 	}
 	driver.Type("Careful")
-	driver.Update(driver.Send(driver.Key(tea.KeyEnter)))
+	selected := driver.Key(tea.KeyEnter)
+	prepared := driver.Send(selected)
+	driver.Update(driver.Send(prepared))
 	t.Cleanup(driver.App.Chat.Close)
-	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession == nil || driver.App.ActiveSession.PersonaName() != "Careful Reviewer" || !strings.Contains(driver.View(), "Careful Reviewer") {
+	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession == nil || driver.App.ActiveSession.AssistantName != "Careful Reviewer" || !strings.Contains(driver.View(), "Careful Reviewer") {
 		t.Fatalf("the current choice did not open the persona session:\n%s", driver.View())
 	}
 }
@@ -171,7 +173,7 @@ func TestTUIPersonasExtensionAbsenceKeepsOrdinaryCreation(t *testing.T) {
 	driver := driveTUIWithConnection(t, nil, connection)
 	driver.Update(driver.createSessionResult(tui.PickerSelectMsg{ID: "new"}))
 	t.Cleanup(driver.App.Chat.Close)
-	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession == nil || driver.App.ActiveSession.PersonaName() != "" {
+	if driver.App.State != tui.AppStateChat || driver.App.ActiveSession == nil || driver.App.ActiveSession.AssistantName != "" {
 		t.Fatalf("the optional persona service blocked ordinary creation:\n%s", driver.View())
 	}
 }

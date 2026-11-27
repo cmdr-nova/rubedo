@@ -6,7 +6,7 @@
 
 import albedo/generated/sql/storage/session_rows/info_sql
 import albedo/generated/sql/storage/session_rows_sql
-import albedo/storage/session_personas
+import albedo/storage/session_prompts
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/session_info.{
@@ -34,7 +34,9 @@ pub fn operations() -> core_tables.Sessions {
     listing:,
     acp_marker:,
     context_use:,
-    persona_metadata: session_personas.read_metadata_in,
+    prompts_metadata: session_prompts.read_metadata_in,
+    prompt_snapshot: session_prompts.read_in,
+    assistant_name: session_prompts.read_assistant_name_in,
   )
 }
 
@@ -56,6 +58,8 @@ fn to_info(row: info_sql.InfoRow) -> Info {
     row.effort,
     row.fast != 0,
     row.cyber_access,
+    None,
+    None,
   )
 }
 
@@ -65,21 +69,24 @@ pub fn info(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Option(Info), String) {
-  use rows <- result.map(info_sql.info(
+  use rows <- result.try(info_sql.info(
     db:,
     id:,
     importing: session_info.stage_name(session_info.Importing),
   ))
-  list.first(rows) |> option.from_result |> option.map(to_info)
+  case list.first(rows) |> option.from_result {
+    None -> Ok(None)
+    Some(row) -> with_prompt_metadata(db, to_info(row)) |> result.map(Some)
+  }
 }
 
 /// All visible sessions in activity order.
 pub fn list_visible(db: sqlight.Connection) -> Result(List(Info), String) {
-  info_sql.list_sessions(
+  use rows <- result.try(info_sql.list_sessions(
     db:,
     importing: session_info.stage_name(session_info.Importing),
-  )
-  |> result.map(list.map(_, to_info))
+  ))
+  list.try_map(rows, fn(row) { with_prompt_metadata(db, to_info(row)) })
 }
 
 /// `info` with a missing session as the error `session not found`. A
@@ -87,6 +94,23 @@ pub fn list_visible(db: sqlight.Connection) -> Result(List(Info), String) {
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
   use found <- result.try(info(db, id))
   option.to_result(found, "session not found")
+}
+
+fn with_prompt_metadata(
+  db: sqlight.Connection,
+  info: Info,
+) -> Result(Info, String) {
+  use metadata <- result.try(session_prompts.read_metadata_record_in(
+    db,
+    info.id,
+  ))
+  Ok(
+    Info(
+      ..info,
+      prompts: option.then(metadata, fn(value) { value.prompts }),
+      assistant_name: option.then(metadata, fn(value) { value.assistant_name }),
+    ),
+  )
 }
 
 fn listing(
@@ -103,13 +127,16 @@ fn listing(
     False -> []
     True -> [#(info_sql.roots_only, [])]
   }
-  info_sql.listing(
+  use rows <- result.try(info_sql.listing(
     db:,
     importing: session_info.stage_name(session_info.Importing),
     workspace:,
     predicates: list.append(open_predicate, root_predicate),
-  )
-  |> result.map(list.map(_, fn(row) { #(to_info(row), row.family_name) }))
+  ))
+  list.try_map(rows, fn(row) {
+    with_prompt_metadata(db, to_info(row))
+    |> result.map(fn(info) { #(info, row.family_name) })
+  })
 }
 
 fn acp_marker(

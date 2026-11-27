@@ -1,7 +1,9 @@
+import albedo_sdk/compaction_prompt
 import albedo_sdk/location
 import albedo_sdk/personas as ledger
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -41,6 +43,7 @@ type Fields {
     model: Option(String),
     effort: Option(String),
     includes: Option(List(String)),
+    compaction: Option(Option(compaction_prompt.Policy)),
   )
 }
 
@@ -52,6 +55,7 @@ pub type Edit {
     effort: Option(String),
     body: String,
     includes: List(String),
+    compaction: Option(compaction_prompt.Policy),
   )
 }
 
@@ -139,6 +143,7 @@ pub fn load(
       fields.effort,
       body,
       option.unwrap(fields.includes, []),
+      option.unwrap(fields.compaction, None),
     ),
   )
 }
@@ -162,6 +167,7 @@ pub fn edit(
   use _ <- result.try(validate_text(input.description, 1024))
   use _ <- result.try(validate_optional(input.model, 256))
   use _ <- result.try(validate_optional(input.effort, 64))
+  use _ <- result.try(validate_compaction(input.compaction))
   use _ <- result.try(check(
     valid_model(input.model),
     "model must be provider/model",
@@ -201,6 +207,7 @@ pub fn edit(
     input.body,
     input.includes,
     False,
+    input.compaction,
   ))
 }
 
@@ -301,7 +308,7 @@ fn read_include(dir: String, path: String) -> Result(String, String) {
 }
 
 fn frontmatter(data: String) -> Result(#(Fields, String), String) {
-  let empty = Fields(None, None, None, None, None)
+  let empty = Fields(None, None, None, None, None, None)
   case string.split(data, "\n") {
     [first, ..rest] if first == "---" || first == "---\r" ->
       split_front(rest, [], 0, empty)
@@ -318,9 +325,10 @@ fn split_front(
   case lines {
     [] -> Error("unclosed YAML frontmatter")
     [line, ..rest] -> {
+      // A 32 KiB policy can need six-byte escapes when exported as YAML.
       use _ <- result.try(check(
-        size + string.byte_size(line) <= 16_384,
-        "frontmatter exceeds 16384 bytes",
+        size + string.byte_size(line) <= 212_992,
+        "frontmatter exceeds 212992 bytes",
       ))
       case line == "---" || line == "---\r" {
         True -> {
@@ -345,24 +353,27 @@ fn decode_fields(yaml: String, empty: Fields) -> Result(Fields, String) {
     "" -> Ok(empty)
     _ -> {
       use dynamic <- result.try(parse_yaml(yaml))
-      let pair = {
-        use entry <- decode.then(decode.dynamic)
-        case dynamic.classify(entry) {
-          "Array" -> {
-            use key <- decode.field(0, decode.string)
-            use value <- decode.field(1, decode.dynamic)
-            decode.success(#(key, value))
-          }
-          _ -> decode.failure(#("", entry), "mapping entry")
-        }
-      }
       use pairs <- result.try(
-        decode.run(dynamic, decode.list(pair))
+        decode.run(dynamic, mapping_decoder())
         |> result.replace_error("frontmatter must be a mapping"),
       )
       list.try_fold(pairs, empty, apply_field)
     }
   }
+}
+
+fn mapping_decoder() -> decode.Decoder(List(#(String, Dynamic))) {
+  decode.list({
+    use entry <- decode.then(decode.dynamic)
+    case dynamic.classify(entry) {
+      "Array" -> {
+        use key <- decode.field(0, decode.string)
+        use value <- decode.field(1, decode.dynamic)
+        decode.success(#(key, value))
+      }
+      _ -> decode.failure(#("", entry), "mapping entry")
+    }
+  })
 }
 
 fn apply_field(
@@ -383,6 +394,7 @@ fn apply_field(
     "effort" ->
       set_text(fields.effort, value)
       |> result.map(fn(v) { Fields(..fields, effort: Some(v)) })
+    "compaction" -> set_compaction(fields, value)
     "includes" -> {
       use _ <- result.try(check(
         fields.includes == None,
@@ -395,6 +407,96 @@ fn apply_field(
       Ok(Fields(..fields, includes: Some(paths)))
     }
     _ -> Error("unknown frontmatter field")
+  }
+}
+
+fn validate_compaction(
+  value: Option(compaction_prompt.Policy),
+) -> Result(Nil, String) {
+  case value {
+    None -> Ok(Nil)
+    Some(policy) -> compaction_prompt.validate(policy)
+  }
+}
+
+fn set_compaction(fields: Fields, value: Dynamic) -> Result(Fields, String) {
+  use _ <- result.try(check(
+    fields.compaction == None,
+    "duplicate frontmatter field",
+  ))
+  case decode.run(value, decode.optional(decode.string)) {
+    Ok(None) | Ok(Some("null")) -> Ok(Fields(..fields, compaction: Some(None)))
+    Ok(Some(_)) -> Error("compaction must be a mapping or null")
+    Error(_) -> decode_compaction(fields, value)
+  }
+}
+
+fn decode_compaction(fields: Fields, value: Dynamic) -> Result(Fields, String) {
+  use pairs <- result.try(
+    decode.run(value, mapping_decoder())
+    |> result.replace_error("compaction must be a mapping"),
+  )
+  let parsed =
+    list.try_fold(pairs, #(None, None), fn(acc, pair) {
+      let #(mode, instructions) = acc
+      case pair.0 {
+        "mode" ->
+          decode_text_once(mode, pair.1, "compaction mode")
+          |> result.map(fn(text) { #(Some(text), instructions) })
+        "instructions" ->
+          decode_text_once(instructions, pair.1, "compaction instructions")
+          |> result.map(fn(text) { #(mode, Some(text)) })
+        _ -> Error("unknown compaction field " <> pair.0)
+      }
+    })
+  use #(mode, instructions) <- result.try(parsed)
+  use mode <- result.try(option.to_result(mode, "compaction requires mode"))
+  use instructions <- result.try(option.to_result(
+    instructions,
+    "compaction requires instructions",
+  ))
+  let policy = case mode {
+    "augment" ->
+      Ok(compaction_prompt.Policy(compaction_prompt.Augment, instructions))
+    "replace_system" ->
+      Ok(compaction_prompt.Policy(compaction_prompt.ReplaceSystem, instructions))
+    _ -> Error("unknown compaction mode " <> mode)
+  }
+  use policy <- result.try(policy)
+  use _ <- result.try(compaction_prompt.validate(policy))
+  Ok(Fields(..fields, compaction: Some(Some(policy))))
+}
+
+fn decode_text_once(
+  existing: Option(String),
+  value: Dynamic,
+  label: String,
+) -> Result(String, String) {
+  use _ <- result.try(check(existing == None, "duplicate " <> label))
+  decode.run(value, decode.string)
+  |> result.replace_error(label <> " must be a string")
+}
+
+fn export_compaction(value: Option(compaction_prompt.Policy)) -> String {
+  case value {
+    None -> ""
+    Some(policy) ->
+      "compaction:\n  mode: "
+      <> quote(compaction_mode(policy.mode))
+      <> "\n  instructions: "
+      <> yaml_quote(policy.instructions)
+      <> "\n"
+  }
+}
+
+fn yaml_quote(value: String) -> String {
+  json.to_string(json.string(value))
+}
+
+fn compaction_mode(mode: compaction_prompt.Mode) -> String {
+  case mode {
+    compaction_prompt.Augment -> "augment"
+    compaction_prompt.ReplaceSystem -> "replace_system"
   }
 }
 
@@ -415,6 +517,7 @@ pub fn export(definition: ledger.Definition) -> String {
   <> "\n"
   <> export_optional("model", definition.model)
   <> export_optional("effort", definition.effort)
+  <> export_compaction(definition.compaction)
   <> "---\n"
   <> definition.instructions
 }

@@ -1,9 +1,15 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import {
     configureSession,
+    defaultsForPersona,
+    personaWithEtag,
     personas,
+    promptsForPersona,
     type Persona,
+    type PersonaDetail,
     type Session,
+    type SessionConfigPatch,
   } from '../api';
   import { busy } from '../live.svelte';
   import { sessions } from '../sessions.svelte';
@@ -14,69 +20,147 @@
   }: { session: Session; catalogGeneration?: number } = $props();
   let choices = $state<Persona[]>([]);
   let value = $state('');
+  let selectedDetail = $state<PersonaDetail | null>(null);
+  let resolving = $state(false);
   let applyDefaults = $state(false);
   let loading = $state(true);
   let saving = $state(false);
   let error = $state('');
 
-  let generation = 0;
+  let catalogRequest = 0;
+  let detailRequest = 0;
+  let applyRequest = 0;
+  let disposed = false;
   let loadedFor = '';
+  onDestroy(() => {
+    disposed = true;
+    catalogRequest++;
+    detailRequest++;
+    applyRequest++;
+  });
   let loadedCatalogGeneration = -1;
-  let pinnedPersona = '';
+  let pinnedSource = $state('');
+  const pinnedPersona = $derived(
+    session.prompts?.sources.find(
+      (source) => !!source.id && source.revision != null,
+    ),
+  );
   $effect(() => {
     const current = session;
-    const personaId = current.persona?.id ?? '';
+    const pinned = pinnedPersona;
+    const marker = pinned
+      ? `${pinned.workspace ?? ''}/${pinned.id}@${pinned.revision ?? ''}`
+      : '';
     const key = `${current.id}\n${current.workspace ?? ''}`;
     const sessionChanged = key !== loadedFor;
-    const pinChanged = personaId !== pinnedPersona;
-    if (sessionChanged || pinChanged) {
-      loadedFor = key;
-      pinnedPersona = personaId;
-      value = personaId;
+    const pinChanged = marker !== pinnedSource;
+    const catalogChanged = catalogGeneration !== loadedCatalogGeneration;
+    if (sessionChanged || pinChanged || catalogChanged) {
+      detailRequest++;
+      selectedDetail = null;
+      resolving = false;
     }
-    if (!sessionChanged && catalogGeneration === loadedCatalogGeneration)
-      return;
+    if (sessionChanged || pinChanged) {
+      applyRequest++;
+      saving = false;
+      loadedFor = key;
+      pinnedSource = marker;
+      value = pinned?.id ?? '';
+      applyDefaults = false;
+    }
+    if (!sessionChanged && !catalogChanged) return;
 
     loadedCatalogGeneration = catalogGeneration;
     choices = [];
     error = '';
     loading = true;
-    const request = ++generation;
+    const request = ++catalogRequest;
     personas(current.workspace ?? '')
       .then(
         (found) => {
-          if (request === generation) choices = found;
+          if (request === catalogRequest) choices = found;
         },
         (cause) => {
-          if (request === generation) error = String(cause);
+          if (request === catalogRequest) error = String(cause);
         },
       )
       .finally(() => {
-        if (request === generation) loading = false;
+        if (request === catalogRequest) loading = false;
       });
   });
 
+  async function choose(id: string) {
+    applyRequest++;
+    value = id;
+    selectedDetail = null;
+    const request = ++detailRequest;
+    if (!id) {
+      resolving = false;
+      applyDefaults = false;
+      return;
+    }
+    resolving = true;
+    const choice = choices.find((persona) => persona.id === id);
+    try {
+      const result = await personaWithEtag(
+        choice?.workspace ?? session.workspace ?? '',
+        id,
+      );
+      if (request === detailRequest && value === id)
+        selectedDetail = result.value;
+    } catch (cause) {
+      if (request === detailRequest) error = String(cause);
+    } finally {
+      if (request === detailRequest) resolving = false;
+    }
+  }
+
   async function apply() {
     if (busy(session) || saving) return;
+    const targetId = session.id;
+    const targetWorkspace = session.workspace ?? '';
+    const selectedValue = value;
+    const useDefaults = applyDefaults;
+    const observedEtag =
+      session.configuration_etag ?? session.configuration_resource?.etag ?? '';
+    const choice = choices.find((persona) => persona.id === selectedValue);
+    const request = ++applyRequest;
+    const isCurrent = () =>
+      !disposed &&
+      request === applyRequest &&
+      session.id === targetId &&
+      (session.workspace ?? '') === targetWorkspace &&
+      value === selectedValue &&
+      applyDefaults === useDefaults;
     saving = true;
     error = '';
     try {
-      const saved = await configureSession(
-        session.id,
-        {
-          persona: value || null,
-          apply_persona_defaults: !!value && applyDefaults,
-        },
-        session.configuration_etag ??
-          session.configuration_resource?.etag ??
-          '',
-      );
+      const detail = selectedValue
+        ? selectedDetail?.id === selectedValue
+          ? selectedDetail
+          : (
+              await personaWithEtag(
+                choice?.workspace ?? targetWorkspace,
+                selectedValue,
+              )
+            ).value
+        : null;
+      const change: SessionConfigPatch = detail
+        ? { prompts: promptsForPersona(detail), assistant_name: detail.name }
+        : { prompts: null, assistant_name: null };
+      if (detail && useDefaults)
+        Object.assign(change, defaultsForPersona(detail));
+      if (!isCurrent()) return;
+      const saved = await configureSession(targetId, change, observedEtag);
+      // The PATCH may finish after the component starts showing another session.
+      // Its accepted result still belongs to the captured target session.
       sessions.applyConfiguration(saved);
-      applyDefaults = false;
+      if (!disposed && session.id === targetId && value === selectedValue)
+        applyDefaults = false;
     } catch (cause) {
-      error = String(cause);
+      if (isCurrent()) error = String(cause);
     } finally {
-      saving = false;
+      if (request === applyRequest) saving = false;
     }
   }
 </script>
@@ -91,11 +175,9 @@
     ><span>Persona</span>
     <select
       bind:value
-      onchange={(event) => {
-        if (!(event.currentTarget as HTMLSelectElement).value)
-          applyDefaults = false;
-      }}
-      disabled={loading || saving || busy(session)}
+      onchange={(event) =>
+        void choose((event.currentTarget as HTMLSelectElement).value)}
+      disabled={loading || saving || resolving || busy(session)}
     >
       <option value="">No persona</option>
       {#if value && !choices.some((persona) => persona.id === value)}
@@ -109,10 +191,12 @@
     </select>
   </label>
   <p class="pinned">
-    {#if session.persona}
-      Currently pinned: {session.persona.name} · r{session.persona.revision}
+    {#if pinnedPersona}
+      Currently pinned: {pinnedPersona.name} · r{pinnedPersona.revision}
     {:else}
-      Currently using standard instructions.
+      {session.prompts
+        ? 'Currently using custom instructions.'
+        : 'Currently using standard instructions.'}
     {/if}
   </p>
   <label class="check"
@@ -128,14 +212,16 @@
     disabled={loading ||
       saving ||
       busy(session) ||
-      (!value && !session.persona && !applyDefaults)}
+      resolving ||
+      (!value && !session.prompts && !session.assistant_name && !applyDefaults)}
   >
     {saving
       ? 'Switching…'
-      : value === (session.persona?.id ?? '') && value
+      : value === (pinnedPersona?.id ?? '') && value
         ? 'Refresh pinned persona'
         : 'Switch persona'}
   </button>
+  {#if resolving}<p role="status">Loading persona…</p>{/if}
   {#if busy(session)}<p role="status">
       Wait until this session is idle to switch personas.
     </p>{/if}

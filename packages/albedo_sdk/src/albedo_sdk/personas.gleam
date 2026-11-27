@@ -1,7 +1,10 @@
 //// Shared persona values and read-only catalog contract.
 
+import albedo_sdk/compaction_prompt
+import albedo_sdk/prompts
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 
 pub type Definition {
@@ -18,6 +21,7 @@ pub type Definition {
     body: String,
     includes: List(String),
     archived: Bool,
+    compaction: Option(compaction_prompt.Policy),
   )
 }
 
@@ -67,10 +71,17 @@ pub fn encode_metadata(d: Metadata) -> json.Json {
 }
 
 pub fn encode(d: Definition) -> json.Json {
-  let body = case d.body == d.instructions {
-    True -> []
-    False -> [#("body", json.string(d.body))]
-  }
+  let optional_fields =
+    list.append(
+      case d.body == d.instructions {
+        True -> []
+        False -> [#("body", json.string(d.body))]
+      },
+      case d.compaction {
+        None -> []
+        Some(policy) -> [#("compaction", compaction_prompt.encode(policy))]
+      },
+    )
   json.object([
     #("id", json.string(d.id)),
     #("revision", json.int(d.revision)),
@@ -83,7 +94,7 @@ pub fn encode(d: Definition) -> json.Json {
     #("instructions", json.string(d.instructions)),
     #("includes", json.array(d.includes, json.string)),
     #("archived", json.bool(d.archived)),
-    ..body
+    ..optional_fields
   ])
 }
 
@@ -104,6 +115,11 @@ pub fn definition_decoder() -> decode.Decoder(Definition) {
     decode.list(decode.string),
   )
   use archived <- decode.field("archived", decode.bool)
+  use compaction <- decode.optional_field(
+    "compaction",
+    None,
+    decode.optional(compaction_prompt.decoder()),
+  )
   decode.success(Definition(
     id,
     revision,
@@ -117,6 +133,7 @@ pub fn definition_decoder() -> decode.Decoder(Definition) {
     body,
     includes,
     archived,
+    compaction,
   ))
 }
 
@@ -148,7 +165,7 @@ pub fn metadata_decoder() -> decode.Decoder(Metadata) {
   ))
 }
 
-/// The selected persona extension's catalog; it exposes no writes.
+/// Read-only access to the named library's owned catalog.
 pub type Reader {
   Reader(
     list_metadata: fn(String) -> Result(List(Metadata), Error),
@@ -156,21 +173,16 @@ pub type Reader {
   )
 }
 
-pub fn empty_reader() -> Reader {
-  Reader(fn(_) { Ok([]) }, fn(_, _) { Error(NotFound) })
-}
-
-pub fn resolve(
-  reader: Reader,
-  workspace: String,
-  selected: Option(String),
-) -> Result(Option(Definition), Error) {
-  case selected {
-    None -> Ok(None)
-    Some(id) ->
-      case reader.get(workspace, id) {
-        Ok(definition) -> Ok(Some(definition))
-        Error(error) -> Error(error)
-      }
-  }
+/// Bind the current resolved persona body and compaction policy as a prompt value.
+/// This is provenance only: callers must not treat it as a live catalog reference.
+pub fn to_prompts(d: Definition) -> prompts.PromptSet {
+  prompts.PromptSet(Some(d.instructions), d.compaction, [
+    prompts.Source(
+      d.name,
+      d.source,
+      Some(d.workspace),
+      Some(d.id),
+      Some(d.revision),
+    ),
+  ])
 }

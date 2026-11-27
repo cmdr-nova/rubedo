@@ -13,7 +13,7 @@ import albedo/runtime/kernels
 import albedo/runtime/observation
 import albedo/runtime/state as runtime_state
 import albedo/session/command_state
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree
@@ -100,18 +100,22 @@ pub fn build_cached(
     }),
   )
   let prompts = {
-    use persona <- result.try(session_persona.read(inventory.ledger, id))
-    case persona {
-      Some(value) ->
+    use selected <- result.try(session_prompts.read(inventory.ledger, id))
+    let prompt_set = option.then(selected, fn(snapshot) { snapshot.prompts })
+    let system = option.then(prompt_set, fn(value) { value.system })
+    let policy = option.then(prompt_set, fn(value) { value.compaction })
+    case system {
+      Some(text) ->
         Ok(#(
           Some(
             base_instructions
-            <> "\nYour selected persona is "
-            <> value.name
-            <> ". Follow this persona's identity and behavior instead of conflicting identity preferences in workspace conventions; keep the project's technical and workflow conventions.\n\n"
-            <> value.instructions,
+            <> case string.starts_with(text, "\n") {
+              True -> text
+              False -> "\n" <> text
+            },
           ),
           None,
+          policy,
         ))
       None -> {
         let home = instruction_files.home()
@@ -127,10 +131,11 @@ pub fn build_cached(
           "APPEND_SYSTEM.md",
           instruction_files.All,
         ))
-        Ok(#(replacement, appended))
+        Ok(#(replacement, appended, policy))
       }
     }
   }
+
   let prepared = {
     use prompts <- result.try(prompts)
     use _ <- result.try(case basis {
@@ -149,7 +154,7 @@ pub fn build_cached(
     Ok(prompts)
   }
   case prepared {
-    Ok(#(replacement, appended)) ->
+    Ok(#(replacement, appended, policy)) ->
       Ok(runtime_state.Cached(
         cwd,
         composed,
@@ -163,6 +168,7 @@ pub fn build_cached(
         }),
         basis,
         inventory.followers,
+        policy,
       ))
     Error(error) -> {
       composition.close(composed)
@@ -309,6 +315,7 @@ pub fn prepare_only(
           cached.composition,
           cached.instructions,
           cached.context,
+          cached.compaction_policy,
         ))
       Ok(_) ->
         Error(python.Invalid(

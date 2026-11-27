@@ -7,6 +7,7 @@ import albedo/refusal.{type Refusal}
 import albedo/session/side_question
 import albedo/storage/operations
 import albedo_sdk/editor_mcp
+import albedo_sdk/prompts
 import albedo_sdk/store
 import gleam/json
 import gleam/list
@@ -22,7 +23,8 @@ pub type Intent {
     /// The window this session compacts against, instead of the model's.
     context_window: Option(Int),
     cyber_access: Option(String),
-    persona: Option(String),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
   ForkSession(
     source_session_id: String,
@@ -43,7 +45,8 @@ pub type Intent {
     task: String,
     model: Option(String),
     effort: Option(String),
-    persona: Option(String),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
   /// An editor's session over ACP. The servers carry literal secrets and
   /// never reach the encoded intent; their identities do.
@@ -67,7 +70,8 @@ pub fn encode(intent: Intent) -> json.Json {
       effort,
       window,
       cyber_access,
-      persona,
+      prompt_values,
+      assistant_name,
     ) ->
       list.flatten([
         [
@@ -87,9 +91,12 @@ pub fn encode(intent: Intent) -> json.Json {
           Some(tokens) -> [#("context_window", json.int(tokens))]
           None -> []
         },
-        // Absent unless selected, preserving fingerprints of older requests.
-        case persona {
-          Some(id) -> [#("persona", json.string(id))]
+        case prompt_values {
+          Some(value) -> [#("prompts", prompts.encode(value))]
+          None -> []
+        },
+        case assistant_name {
+          Some(value) -> [#("assistant_name", json.string(value))]
           None -> []
         },
       ])
@@ -105,8 +112,18 @@ pub fn encode(intent: Intent) -> json.Json {
       #("side_question_id", json.string(question)),
       #("name", json.nullable(name, json.string)),
     ]
-    ChildSession(parent, address, name, input_id, task, model, effort, persona) ->
-      list.append(
+    ChildSession(
+      parent,
+      address,
+      name,
+      input_id,
+      task,
+      model,
+      effort,
+      prompt_values,
+      assistant_name,
+    ) ->
+      list.flatten([
         [
           #("kind", json.string("child")),
           #("parent_id", json.string(parent)),
@@ -117,11 +134,15 @@ pub fn encode(intent: Intent) -> json.Json {
           #("model", json.nullable(model, json.string)),
           #("effort", json.nullable(effort, json.string)),
         ],
-        case persona {
-          Some(id) -> [#("persona", json.string(id))]
+        case prompt_values {
+          Some(value) -> [#("prompts", prompts.encode(value))]
           None -> []
         },
-      )
+        case assistant_name {
+          Some(value) -> [#("assistant_name", json.string(value))]
+          None -> []
+        },
+      ])
     AcpSession(workspace, _, identities) -> [
       #("kind", json.string("acp")),
       #("workspace", json.string(workspace)),

@@ -12,7 +12,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 import e2e_select  # noqa: E402
 
 
+PROMPT_VALUE_OWNERS = (
+    (
+        "packages/albedo_sdk/src/albedo_sdk/prompts.gleam",
+        ("personas_test.py", "persona_switch_test.py"),
+    ),
+    (
+        "packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam",
+        ("personas_test.py",),
+    ),
+    (
+        "packages/albedo_sdk/src/albedo_sdk/session_prompts.gleam",
+        ("personas_test.py", "persona_switch_test.py"),
+    ),
+    (
+        "apps/albedo/src/albedo/storage/session_prompts.gleam",
+        ("personas_test.py", "persona_switch_test.py"),
+    ),
+    ("python/albedo_plugins/prompts.py", ("personas_test.py",)),
+    ("python/albedo_plugins/personas.py", ("personas_test.py",)),
+)
+
+
 class E2ESelectionTests(unittest.TestCase):
+    def test_prompt_value_owners_select_their_suites_first_and_keep_them(self):
+        for path, required in PROMPT_VALUE_OWNERS:
+            with (
+                self.subTest(path=path),
+                patch.object(
+                    e2e_select,
+                    "durations",
+                    return_value={name: 200 for name in required},
+                ),
+            ):
+                selected, reasons = e2e_select.select([path])
+                for name in required:
+                    self.assertIn(name, selected)
+                    self.assertEqual(reasons[name], f"{path} matches {path}")
+
     def test_every_smoke_method_exists(self):
         # A renamed or moved scenario left in SMOKE fails only the default
         # local gate, which --full and CI never run.

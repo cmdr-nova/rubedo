@@ -1,0 +1,57 @@
+"""Read-only access to the selected workspace persona catalog."""
+
+from __future__ import annotations
+
+import builtins
+
+from typing import cast
+
+from albedo_api import Host, PythonApi, Record
+from albedo_plugins.prompts import CompactionPolicy, PromptSet, PromptSource, normalize
+
+host: Host
+
+
+class Personas:
+    async def list(self, *, workspace: str | None = None) -> builtins.list[Record]:
+        """List bounded metadata for personas visible in a workspace (default caller)."""
+        arguments: dict[str, object] = (
+            {} if workspace is None else {"workspace": workspace}
+        )
+        return [
+            Record(item)
+            for item in cast(list[dict], await host("personas.list", arguments))
+        ]
+
+    async def load(self, id: str, *, workspace: str | None = None) -> PromptSet:
+        """Resolve one persona now as a PromptSet with descriptive provenance only."""
+        if not isinstance(id, str) or not id.strip():
+            raise TypeError("persona id must be a non-empty str")
+        arguments: dict[str, object] = {"id": id.strip()}
+        if workspace is not None:
+            arguments["workspace"] = workspace
+        prompts = cast(dict, await host("personas.load", arguments))
+        sources = tuple(
+            PromptSource(**cast(dict, item))
+            for item in cast(list, prompts.get("sources", []))
+        )
+        return normalize(
+            PromptSet(
+                system=cast(str | None, prompts.get("system")),
+                compaction=(
+                    CompactionPolicy(**cast(dict, prompts["compaction"]))
+                    if prompts.get("compaction")
+                    else None
+                ),
+                sources=sources,
+            )
+        )
+
+
+personas = Personas()
+
+
+async def setup(api: PythonApi) -> dict[str, object]:
+    global host
+    host = api.host
+    return {"personas": personas}

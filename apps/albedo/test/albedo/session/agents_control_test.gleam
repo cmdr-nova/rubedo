@@ -33,7 +33,6 @@ import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/host
 import albedo_sdk/kernel as sdk_kernel
-import albedo_sdk/personas
 import albedo_sdk/session_control as control
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -74,6 +73,7 @@ pub fn cancelling_a_peer_answers_and_stops_beneath_it_test() -> Nil {
       "peer",
       "helper",
       "",
+      None,
       None,
     )
   let world =
@@ -374,6 +374,7 @@ fn build(host: runtime.Runtime, home: String, nodes: List(Node)) -> Family {
               "kid" <> int.to_string(index),
               "",
               None,
+              None,
             )
           Nil
         }
@@ -416,6 +417,8 @@ fn info(id: String, workspace: String) -> session_info.Info {
     None,
     False,
     None,
+    None,
+    None,
   )
 }
 
@@ -447,7 +450,6 @@ fn context(world: World, caller: String) -> host.Context {
     caller,
     "/work",
     [],
-    personas.empty_reader(),
     worktree.capability([], []),
     [],
     fn(_) { Nil },

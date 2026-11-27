@@ -62,6 +62,8 @@ fn start() -> #(store.Store, manager.Manager, Subject(Launch)) {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let scope = storage.new(db, "discord", ledger.tables)

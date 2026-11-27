@@ -21,6 +21,21 @@
   "personas_test.py",
   "persona_switch_test.py",
 ]
+"packages/albedo_sdk/src/albedo_sdk/prompts.gleam" = [
+  "personas_test.py",
+  "persona_switch_test.py",
+]
+"packages/albedo_sdk/src/albedo_sdk/prompt_files.gleam" = ["personas_test.py"]
+"packages/albedo_sdk/src/albedo_sdk/session_prompts.gleam" = [
+  "personas_test.py",
+  "persona_switch_test.py",
+]
+"apps/albedo/src/albedo/storage/session_prompts.gleam" = [
+  "personas_test.py",
+  "persona_switch_test.py",
+]
+"python/albedo_plugins/prompts.py" = ["personas_test.py"]
+"python/albedo_plugins/personas.py" = ["personas_test.py"]
 "extensions/photon/*" = ["photon_test.py"]
 "tools/photon/*" = ["photon_test.py"]
 "e2e/fixtures/photon/*" = ["photon_test.py"]

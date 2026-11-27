@@ -4,6 +4,7 @@ import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/reasoning
 import albedo_model/size
+import albedo_sdk/compaction_prompt
 import albedo_sdk/image_codec
 import albedo_sdk/note
 import albedo_sdk/storage
@@ -53,6 +54,14 @@ pub fn progress_stage(stage: ProgressStage) -> String {
   }
 }
 
+/// The job a summarizer call performs, independent of its progress stage.
+pub type SummaryPurpose {
+  HistorySummary
+  SummaryMerge
+  NotesRewrite
+  BranchSummary
+}
+
 pub type SummaryRequest {
   SummaryRequest(
     model: String,
@@ -67,7 +76,35 @@ pub type SummaryRequest {
     /// which stretch of it to summarize, and `previous` and `evicted` are
     /// not sent.
     replay: Option(List(types.Input)),
+    purpose: SummaryPurpose,
   )
+}
+
+pub type SummaryPrompt {
+  SummaryPrompt(system: String, task: Option(String))
+}
+
+/// Resolve the prompt without changing the strategy's source history or budgets.
+pub fn summary_prompt(
+  request: SummaryRequest,
+  policy: Option(compaction_prompt.Policy),
+) -> SummaryPrompt {
+  let policy = case request.purpose {
+    HistorySummary | SummaryMerge -> policy
+    NotesRewrite | BranchSummary -> None
+  }
+  case policy {
+    None -> SummaryPrompt(request.instructions, None)
+    Some(compaction_prompt.Policy(compaction_prompt.Augment, custom)) ->
+      SummaryPrompt(
+        request.instructions
+          <> "\n\nAdditional compaction instructions:\n"
+          <> custom,
+        None,
+      )
+    Some(compaction_prompt.Policy(compaction_prompt.ReplaceSystem, custom)) ->
+      SummaryPrompt(custom, Some(request.instructions))
+  }
 }
 
 /// What a compaction summary asks of the summarizer: fold the previous
@@ -727,6 +764,24 @@ pub type Strategy {
     /// working notes in what it folds turns them off.
     notes: Bool,
   )
+}
+
+/// A custom system prompt needs source rows, not a cached replay request.
+/// Keep the original context for notes layers, which use their own prompts.
+pub fn with_prompt_policy(
+  strategy: Strategy,
+  policy: Option(compaction_prompt.Policy),
+) -> Strategy {
+  case policy {
+    Some(compaction_prompt.Policy(compaction_prompt.ReplaceSystem, _)) ->
+      Strategy(..strategy, compact: fn(context, history) {
+        strategy.compact(
+          Context(..context, current: None, replayable: fn() { False }),
+          history,
+        )
+      })
+    _ -> strategy
+  }
 }
 
 /// The request `strategy` sends for `history`, with each notes layer over

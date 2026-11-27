@@ -14,6 +14,7 @@ import albedo_model as types
 import albedo_model/size
 import albedo_property
 import albedo_sdk/compaction.{type Context, type Prepared}
+import albedo_sdk/compaction_prompt
 import albedo_sdk/extension
 import albedo_sdk/store
 import gleam/erlang/process.{type Subject}
@@ -29,7 +30,7 @@ type Call {
   Compacted(force: Bool, current: Option(List(types.Input)))
   AskedCache
   LayerProjected(layer: Int)
-  LayerCompacted(layer: Int)
+  LayerCompacted(layer: Int, current: Option(List(types.Input)))
 }
 
 type Scenario {
@@ -42,6 +43,7 @@ type Scenario {
     /// What the compaction answers: changed, unchanged, or an error.
     compacts: Result(Bool, Nil),
     layers: Int,
+    policy: Option(compaction_prompt.Mode),
   )
 }
 
@@ -59,8 +61,14 @@ fn scenario_generator() -> qcheck.Generator(Scenario) {
       qcheck.return(Error(Nil)),
     ]),
   )
-  use layers <- qcheck.map(qcheck.bounded_int(0, 2))
-  Scenario(force, replayable, due, failing, compacts, layers)
+  use layers <- qcheck.bind(qcheck.bounded_int(0, 2))
+  use policy <- qcheck.map(
+    qcheck.from_generators(qcheck.return(None), [
+      qcheck.return(Some(compaction_prompt.Augment)),
+      qcheck.return(Some(compaction_prompt.ReplaceSystem)),
+    ]),
+  )
+  Scenario(force, replayable, due, failing, compacts, layers, policy)
 }
 
 const history = [types.User("old"), types.User("new")]
@@ -102,6 +110,12 @@ fn run(
         }
       },
       compact: fn(context: Context, _) {
+        case scenario.policy {
+          Some(compaction_prompt.ReplaceSystem) -> {
+            assert context.replayable() == False
+          }
+          _ -> Nil
+        }
         process.send(log, Compacted(context.force, context.current))
         case scenario.compacts {
           Ok(changed) -> Ok(changed)
@@ -109,6 +123,13 @@ fn run(
         }
       },
       notes: True,
+    )
+  let strategy =
+    compaction.with_prompt_policy(
+      strategy,
+      option.map(scenario.policy, fn(mode) {
+        compaction_prompt.Policy(mode, "custom")
+      }),
     )
   let layers =
     list.map(int_range(scenario.layers), fn(layer) {
@@ -118,8 +139,8 @@ fn run(
           process.send(log, LayerProjected(layer))
           Ok(add(prepared, layer))
         },
-        compact: fn(_, _, prepared) {
-          process.send(log, LayerCompacted(layer))
+        compact: fn(context, _, prepared) {
+          process.send(log, LayerCompacted(layer, context.current))
           Ok(add(prepared, layer))
         },
       )
@@ -182,15 +203,20 @@ fn context(
 /// The calls the contract allows, worked out from the doc comments on
 /// `prepare`, `Context.replayable`, `Context.current` and `Notes`.
 fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
-  let Scenario(force:, replayable:, due:, failing:, compacts:, layers:) =
+  let Scenario(force:, replayable:, due:, failing:, compacts:, layers:, policy:) =
     scenario
   let fails = fn(n) { list.contains(failing, n) }
   let layer_projections = list.map(int_range(layers), LayerProjected)
-  let layer_compactions = list.map(int_range(layers), LayerCompacted)
   // A compaction, then the projection the provider has not seen, numbered
   // `n`: the layers rewrite their notes only when the state changed.
   let compact = fn(current, n, before) {
-    let calls = list.append(before, [Compacted(force, current)])
+    let offered = case policy {
+      Some(compaction_prompt.ReplaceSystem) -> None
+      _ -> current
+    }
+    let layer_compactions =
+      list.map(int_range(layers), fn(layer) { LayerCompacted(layer, current) })
+    let calls = list.append(before, [Compacted(force, offered)])
     case compacts {
       Error(Nil) -> #(Error(Nil), calls)
       Ok(changed) -> {

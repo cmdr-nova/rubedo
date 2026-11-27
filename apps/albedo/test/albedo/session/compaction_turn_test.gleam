@@ -86,9 +86,8 @@ fn choose_coding_lcm(harness: h.Harness) -> Nil {
           None,
         ),
         catalog_revision: None,
-        persona: None,
-        apply_persona_defaults: False,
-        persona_snapshot: None,
+        prompts: None,
+        assistant_name: None,
       ),
       None,
     )

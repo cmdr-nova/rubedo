@@ -208,6 +208,8 @@ fn info(session: String) -> conversation.Info {
     None,
     False,
     None,
+    None,
+    None,
   )
 }
 

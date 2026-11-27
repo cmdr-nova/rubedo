@@ -15,6 +15,7 @@ import albedo_resources
 from albedo_api import Host, PythonApi, Record, nested_record
 from albedo_plugins import hook, run
 from albedo_plugins.worktrees import Worktree, _worktree
+from albedo_plugins.prompts import PromptLike, normalize
 
 host: Host
 _models_seen = False
@@ -52,7 +53,7 @@ class Agent:
     were not looked up. `cwd`, `model`, `last_active` (unix seconds of its
     last answer), and `matches` are set only on snapshots from sessions().
     `worktree` is the Worktree the agent runs in, or None; closing the agent
-    never removes it. `persona` is the pinned persona metadata, or None.
+    never removes it. `prompts` and `assistant_name` are bounded snapshot metadata.
     `running=False` does not rule out a task waiting for kernel preparation."""
 
     id: str
@@ -68,7 +69,8 @@ class Agent:
     last_active: int | None = None
     matches: list[dict] | None = field(default=None, compare=False)
     worktree: Worktree | None = None
-    persona: Record | None = field(default=None, compare=False)
+    prompts: Record | None = field(default=None, compare=False)
+    assistant_name: str | None = None
 
     async def spawn(
         self,
@@ -77,7 +79,8 @@ class Agent:
         name: str,
         model: str | None = None,
         effort: str | None = None,
-        persona: str | None = None,
+        prompts: PromptLike | None = None,
+        assistant_name: str | None = None,
         deliverable: str | None = None,
         evidence_bar: str | None = None,
         falsifier: str | None = None,
@@ -86,14 +89,14 @@ class Agent:
         worktree: Worktree | bool = False,
     ) -> "Agent":
         """Start a child with `task`. Returns at once; its answer comes as mail.
-        Choose a model or imported persona; an explicit model overrides its default.
+        Choose an explicit model or prompts; prompts do not select model defaults.
         `worktree=True` runs it in a fresh worktree of your repository, a
         Worktree runs it in that one; see child.worktree."""
         if self.id != agents.self.id:
             raise PermissionError(
                 "only agents.self.spawn(...) starts children: you spawn your own"
             )
-        selection = _selection(model, persona)
+        selection = _selection(model, prompts, assistant_name)
         for label, value in (("task", task), ("name", name)):
             if not isinstance(value, str) or not value.strip():
                 raise TypeError(f"{label} must be a non-empty str")
@@ -277,21 +280,33 @@ def _agent(raw: dict) -> Agent:
         last_active=raw.get("last_active"),
         matches=raw.get("matches"),
         worktree=_worktree(wt) if isinstance(wt := raw.get("worktree"), dict) else None,
-        persona=Record(value)
-        if isinstance(value := raw.get("persona"), dict)
+        prompts=Record(value)
+        if isinstance(value := raw.get("prompts"), dict)
         else None,
+        assistant_name=cast(str | None, raw.get("assistant_name")),
     )
 
 
-def _selection(model: str | None, persona: str | None) -> dict[str, object]:
-    if model is None and persona is None:
-        raise TypeError("provide a model or persona")
-    for label, value in (("model", model), ("persona", persona)):
-        if value is not None and (not isinstance(value, str) or not value.strip()):
-            raise TypeError(f"{label} must be a non-empty str")
+def _selection(
+    model: str | None, prompts: PromptLike | None, assistant_name: str | None
+) -> dict[str, object]:
+    if model is None and prompts is None:
+        raise TypeError("provide a model or prompts")
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise TypeError("model must be a non-empty str")
     selected: dict[str, object] = {"model": model or ""}
-    if persona is not None:
-        selected["persona"] = persona
+    if prompts is not None:
+        selected["prompts"] = normalize(prompts).encode()
+    if assistant_name is not None:
+        if not isinstance(assistant_name, str) or not assistant_name.strip():
+            raise TypeError("assistant_name must be a non-empty str or None")
+        if len(assistant_name.encode("utf-8")) > 128 or any(
+            ord(c) < 32 or ord(c) == 127 for c in assistant_name
+        ):
+            raise ValueError(
+                "assistant_name must be display-safe and at most 128 UTF-8 bytes"
+            )
+        selected["assistant_name"] = assistant_name.strip()
     return selected
 
 
@@ -388,29 +403,24 @@ class Agents:
         _models_seen = True
         return await _offered(cyber_access)
 
-    async def personas(self) -> list[Record]:
-        """Available persona metadata in this workspace, with project overrides."""
-        return [
-            Record(item) for item in cast(list[dict], await host("agents.personas", {}))
-        ]
-
     async def start(
         self,
         task: str,
         name: str,
         model: str | None = None,
         *,
-        persona: str | None = None,
+        prompts: PromptLike | None = None,
+        assistant_name: str | None = None,
         cwd: str | None = None,
         role: str | None = None,
         worktree: Worktree | bool = False,
         effort: str | None = None,
     ) -> "Agent":
         """Start a root peer owned by this session; its first letter is a request.
-        Choose a model or imported persona; an explicit model overrides its default.
+        Choose an explicit model or prompts; prompts do not select model defaults.
         `worktree=True` runs it in a fresh worktree of the repository at `cwd`
         (default yours), a Worktree runs it in that one."""
-        selection = _selection(model, persona)
+        selection = _selection(model, prompts, assistant_name)
         if not all(isinstance(value, str) and value.strip() for value in (task, name)):
             raise TypeError("task and name must be non-empty strings")
         if effort is not None and (not isinstance(effort, str) or not effort.strip()):

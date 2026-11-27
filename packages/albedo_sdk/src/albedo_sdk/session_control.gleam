@@ -6,7 +6,7 @@
 //// typed functions below with that `Control` and never send `Op` values
 //// themselves.
 
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/session_identity
 import albedo_sdk/session_info
 import gleam/json
@@ -27,7 +27,8 @@ pub type Op {
     cwd: String,
     verifier: String,
     cyber_access: Option(String),
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
   /// Start a root peer owned by the caller.
   Start(
@@ -38,7 +39,8 @@ pub type Op {
     cwd: String,
     role: String,
     effort: Option(String),
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
   /// Switch an owned session at its next model request.
   Switch(caller: String, session: String, model: String)
@@ -82,7 +84,8 @@ pub type Child {
     cwd: String,
     verifier: String,
     cyber_access: Option(String),
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
 }
 
@@ -95,7 +98,8 @@ pub type Peer {
     cwd: String,
     role: String,
     effort: Option(String),
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
 }
 
@@ -116,7 +120,8 @@ pub fn spawn(
       child.cwd,
       child.verifier,
       child.cyber_access,
-      child.persona,
+      child.prompts,
+      child.assistant_name,
     )),
   )
   case reply {
@@ -140,7 +145,8 @@ pub fn start(
       peer.cwd,
       peer.role,
       peer.effort,
-      peer.persona,
+      peer.prompts,
+      peer.assistant_name,
     )),
   )
   case reply {

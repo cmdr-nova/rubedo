@@ -1,8 +1,10 @@
 import albedo_ext_personas/generated/sql/ledger_sql
 import albedo_ext_personas/ledger
+import albedo_ext_personas/loader
 import albedo_ext_personas/service
 import albedo_ext_personas/transfer
 import albedo_sdk/extension
+import albedo_sdk/host
 import albedo_sdk/service as http_service
 
 pub fn extension() -> extension.Extension {
@@ -12,7 +14,16 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
-      extension.PersonaCatalogPlugin(ledger.reader),
+      extension.ToolPlugin(
+        "Use `await personas.list()` for bounded imported-persona metadata. `await personas.load(id)` resolves the named entry now and returns a `prompts.PromptSet` with its resolved instructions, optional compaction policy, and descriptive provenance. It does not select a model, effort, or assistant identity.",
+        [],
+        ["personas"],
+        [
+          #("personas", fn(context: host.Context, method, args) {
+            loader.personas(context, method, args)
+          }),
+        ],
+      ),
       extension.ServicePlugin(http_service.json(1_200_000, service.dispatch)),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),

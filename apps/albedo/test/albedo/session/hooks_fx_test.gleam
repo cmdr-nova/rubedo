@@ -148,6 +148,8 @@ pub fn mail_crossed_matches_timestamp_model_test() -> Nil {
       None,
       False,
       None,
+      None,
+      None,
     )
   }
   let assert Ok(_) = conversation.create(ledger, now_info("parent"))
@@ -225,10 +227,13 @@ pub fn agents_stopping_hook_honors_quieted_and_awaiting_test() -> Nil {
         None,
         False,
         None,
+        None,
+        None,
       ),
       "parent",
       "child",
       "",
+      None,
       None,
     )
   let assert Ok(_) =

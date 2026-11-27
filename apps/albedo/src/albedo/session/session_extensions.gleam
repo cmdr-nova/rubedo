@@ -44,7 +44,7 @@ pub fn reload(
 }
 
 /// Identity switches use the current prompt immediately, not an old prompt pin.
-pub fn refresh_persona(
+pub fn refresh_prompts(
   state: session_state.State(message),
 ) -> session_state.State(message) {
   let #(state, result) =

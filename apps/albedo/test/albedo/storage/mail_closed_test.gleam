@@ -126,6 +126,8 @@ fn info(id: String) -> session_info.Info {
     None,
     False,
     None,
+    None,
+    None,
   )
 }
 

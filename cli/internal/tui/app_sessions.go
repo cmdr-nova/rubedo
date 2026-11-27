@@ -105,6 +105,16 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.SessionPicker.notice = msg.Notice
 		}
 		return m.SessionPicker.PreviewCmd(), true
+	case sessionCreationPreparedMsg:
+		if m.pendingCreations == nil {
+			m.pendingCreations = make(map[string]pendingOperation)
+		}
+		// Record the handle before admission so navigation cannot discard an uncertain result.
+		m.pendingCreations[msg.Handle.ID()] = pendingOperation{Handle: msg.Handle}
+		return func() tea.Msg {
+			session, err := daemon.CreateSessionOperation(context.Background(), msg.Conn, msg.Handle)
+			return sessionCreatedMsg{Session: session, Err: err, Gen: msg.Gen, Handle: msg.Handle}
+		}, true
 	case sessionCreationRecoveryMsg:
 		if pending, exists := m.pendingCreations[msg.Handle.ID()]; !exists || pending.Expired {
 			return nil, true
@@ -117,6 +127,12 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 	case sessionCreatedMsg:
 		if msg.Gen != m.SessionGen && (msg.Handle == nil || m.pendingCreations[msg.Handle.ID()].Handle == nil) {
 			return nil, true
+		}
+		if msg.Handle != nil {
+			if m.pendingCreations == nil {
+				m.pendingCreations = make(map[string]pendingOperation)
+			}
+			m.pendingCreations[msg.Handle.ID()] = pendingOperation{Handle: msg.Handle}
 		}
 		if msg.Handle != nil && daemon.IsOperationExpired(msg.Err) {
 			pending := m.pendingCreations[msg.Handle.ID()]
@@ -264,22 +280,28 @@ func currentCondition(conn *daemon.Connection, id string) (daemon.SessionConditi
 
 func (m *Workspace) createSessionCmd(gen int, workspace, persona string) tea.Cmd {
 	conn := m.Conn
-	handle, preparationErr := daemon.NewCreation(daemon.CreateSessionRequest{Workspace: workspace, Persona: persona})
-	if preparationErr == nil {
-		if m.pendingCreations == nil {
-			m.pendingCreations = make(map[string]pendingOperation)
-		}
-		m.pendingCreations[handle.ID()] = pendingOperation{Handle: handle}
-	}
 	return func() tea.Msg {
-		if preparationErr != nil {
-			return sessionCreatedMsg{Err: preparationErr, Gen: gen}
-		}
 		if conn == nil {
-			return sessionCreatedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen, Handle: handle}
+			return sessionCreatedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
-		session, err := daemon.CreateSessionOperation(context.Background(), conn, handle)
-		return sessionCreatedMsg{Session: session, Err: err, Gen: gen, Handle: handle}
+		request := daemon.CreateSessionRequest{Workspace: workspace}
+		if persona != "" {
+			definition, _, err := daemon.GetPersona(context.Background(), conn, workspace, persona)
+			if err != nil {
+				return sessionCreatedMsg{Err: err, Gen: gen}
+			}
+			prompts := daemon.PersonaPrompts(definition)
+			request.Prompts = &prompts
+			request.AssistantName = &definition.Name
+			if err := daemon.ApplyPersonaDefaults(definition, &request, false); err != nil {
+				return sessionCreatedMsg{Err: err, Gen: gen}
+			}
+		}
+		handle, err := daemon.NewCreation(request)
+		if err != nil {
+			return sessionCreatedMsg{Err: err, Gen: gen}
+		}
+		return sessionCreationPreparedMsg{Conn: conn, Handle: handle, Gen: gen}
 	}
 }
 

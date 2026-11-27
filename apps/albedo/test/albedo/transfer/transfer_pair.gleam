@@ -87,6 +87,8 @@ pub fn session(
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   list.each(texts, fn(text) {

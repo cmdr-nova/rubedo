@@ -59,9 +59,18 @@ reload.
 
 ## Personas
 
-A persona provides identity and behavior; it is not a tool-permission boundary,
-separate memory store, or replacement for project conventions. Choose a skill
-instead for a procedure that should load only when a matching task needs it.
+A persona is a named library entry that loads into a reusable prompt value. Its
+instructions can describe behavior or identity. It is not a tool-permission
+boundary, separate memory store, or replacement for project conventions. Choose
+a skill instead for a procedure that should load only for a matching task.
+
+`await personas.load("reviewer")` returns a `PromptSet` that can be passed
+directly to `agents.self.spawn(..., prompts=value)` or
+`agents.start(..., prompts=value)`. `prompts.compose` adds ordered instruction
+text. Agent creation does not look up a persona ID or infer model/effort
+defaults from the value. Assistant display attribution is a separate
+`assistant_name` argument; a source label is not an identity instruction. See
+[prompt values](../../../../../../robot-docs/prompts.md).
 
 For example, save `.albedo/personas/reviewer.md`:
 
@@ -71,6 +80,10 @@ name: Careful Reviewer
 description: Reviews changes for concrete defects and missing failure handling.
 includes:
   - ../persona-blocks/coding.md
+compaction:
+  mode: augment
+  instructions: |
+    Keep verified findings, reproduction steps, and unverified concerns distinct.
 ---
 Read the surrounding implementation before judging a change. Report actionable
 findings with evidence; distinguish a demonstrated bug from a concern.
@@ -81,6 +94,15 @@ include; omit `includes` when no shared block is needed. Blocks do not contain
 nested persona frontmatter. Optional `model` is a canonical `provider/model`
 selection; optional `effort` must use advertised choices, including `inherit` or
 `default` where applicable, rather than a guessed model capability.
+
+Optional `compaction` guidance applies only to history summaries and summary
+merges, not ordinary turns, notes rewriting, or abandoned-branch summaries.
+Prefer `augment` to keep the built-in summary instructions. Use `replace_system`
+only for a complete summarizer system prompt; the strategy task remains
+separate, and summarization uses a standalone request rather than the main
+prompt cache. Instructions must be nonblank and at most 32768 UTF-8 bytes. Omit
+`compaction` or set it to null for built-in behavior. Loading captures this
+policy with the resolved main instructions, and the session pins that value.
 
 Import explicitly, or have the user run `/reload personas`. A project entry
 shadows the global entry with the same filename. Invalid changes keep the last

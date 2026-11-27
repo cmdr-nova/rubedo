@@ -49,16 +49,22 @@ automatically replay it after losing the response. Archive uses the exact scope
 and its observed validator, returns `204`, and preserves pinned revisions.
 Export returns standalone Markdown with included blocks flattened into its body.
 
-New and child creation can select a persona. The daemon captures its resolved
-revision before admission and commits a self-contained snapshot with the
-session. Explicit model and effort choices take precedence over persona
-defaults. Forks retain the snapshot; ordinary children do not inherit it.
-Resumes and transfers do not consult catalog heads. Responses expose bounded
-metadata separately from session names and roles. There is no live switch.
+Creation accepts resolved `prompts` and an independent `assistant_name`, not a
+persona ID. Human selectors load catalog definitions first and submit prompt
+values. Applying preset model/effort defaults sends explicit ordinary fields;
+core does not infer settings from prompt sources. Sessions pin the content
+before admission. Forks retain checkpoint snapshots; ordinary children do not
+inherit prompt overrides. Resumes and transfers do not consult catalog heads.
+Responses expose bounded prompt metadata, not instruction bodies.
 
-Without a selected persona, legacy prompt files retain their behavior. Model
-bindings discover and select personas but do not expose catalog mutation. This
-is not a sandbox against a caller with unrestricted host database access.
+An idle conditional session configuration PATCH can replace or clear prompts and
+assistant attribution independently. Main prompt text replaces the legacy
+prompt-file path. Compaction-only or identity-only settings keep legacy main
+loading. Model bindings expose read-only `personas.list` and `personas.load`,
+plus explicit prompt-file loading, without catalog mutation. This is not a
+sandbox against a caller with unrestricted host database access. See
+[prompt values](../robot-docs/prompts.md) and
+[session settings](../robot-docs/settings.md).
 
 ## Work
 

@@ -298,7 +298,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 	m := ChatModel{
 		SessionID:    session.ID,
 		Generation:   gen,
-		AgentName:    cmp.Or(session.PersonaName(), "albedo"),
+		AgentName:    cmp.Or(session.AssistantName, "albedo"),
 		Workspace:    session.Workspace,
 		Host:         sessionHost(*session),
 		Model:        session.Model,

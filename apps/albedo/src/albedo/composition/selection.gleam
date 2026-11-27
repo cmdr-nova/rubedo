@@ -700,7 +700,6 @@ pub fn summaries(
             extension.MigrationPlugin(_) -> "migration"
             extension.CleanPlugin(_) -> "clean"
             extension.SearchPlugin(_) -> "search"
-            extension.PersonaCatalogPlugin(_) -> "persona_catalog"
             extension.WorktreePlugin(_) -> "worktree"
             extension.ImagegenPlugin(_) -> "imagegen"
             extension.SettingsPlugin(_) -> "settings"

@@ -1,4 +1,3 @@
-import type { components } from './api.gen';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -7,6 +6,7 @@ import {
   getSession,
   listSessions,
   type PreferencePatch,
+  type SessionConfigurationResource,
   type Session,
 } from './api';
 import type { HistoryEntry, Usage } from './context';
@@ -98,9 +98,7 @@ class Sessions {
     this.#resume();
   }
 
-  applyConfiguration(
-    resource: components['schemas']['SessionConfigurationResource'],
-  ) {
+  applyConfiguration(resource: SessionConfigurationResource) {
     const saved = resource.value;
     const apply = (session: Session): Session =>
       session.id === saved.id
@@ -108,7 +106,12 @@ class Sessions {
             ...session,
             configuration_resource: resource,
             configuration_etag: resource.etag,
-            persona: saved.persona,
+            prompts:
+              saved.prompts === undefined ? session.prompts : saved.prompts,
+            assistant_name:
+              saved.assistant_name === undefined
+                ? session.assistant_name
+                : saved.assistant_name,
             name: saved.name ?? session.automatic_name,
             provider_profile: saved.provider_profile,
             model: saved.model,

@@ -119,7 +119,7 @@ func (d *tuiDriver) createSessionResult(msg tea.Msg) tea.Msg {
 	if d.App.State == tui.AppStatePersonaPicker {
 		d.t.Fatalf("creation fixture unexpectedly needs a persona choice: %s", d.View())
 	}
-	return result
+	return d.Send(result)
 }
 
 // Key presses code and returns what its command produced.

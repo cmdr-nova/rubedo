@@ -109,6 +109,8 @@ fn host_with(
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let assert Ok(session) = runtime.open_session(host, "lcm-test", "/tmp")
@@ -1032,6 +1034,8 @@ fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
         None,
         None,
         False,
+        None,
+        None,
         None,
       ),
     )

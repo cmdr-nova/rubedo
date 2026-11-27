@@ -21,7 +21,6 @@ pub type Refusal {
   /// An ACP session creation resent with another intent.
   CreationConflict
   SessionNotFound
-  PersonaNotFound
   SessionExists
   SessionDeleted
   DeletionInProgress
@@ -184,8 +183,6 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       )
     SessionNotFound ->
       sdk_http_api.Failure(404, "session_not_found", "session was not found")
-    PersonaNotFound ->
-      sdk_http_api.Failure(404, "persona_not_found", "persona was not found")
     SessionExists ->
       sdk_http_api.Failure(
         412,

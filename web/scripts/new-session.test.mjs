@@ -23,7 +23,72 @@ function apiModuleUrl(
       .replace("'./transport'", JSON.stringify(transport)),
   ).toString('base64')}`;
 }
-const { createSession, ApiError } = await import(apiModuleUrl());
+const { createSession, defaultsForPersona, promptsForPersona, ApiError } =
+  await import(apiModuleUrl());
+
+test('catalog prompt values retain exact scope and authored content without preset defaults', () => {
+  check(
+    fc.property(
+      fc.constantFrom('', '/project', 'user@host:/project'),
+      fc.string({ maxLength: 64 }),
+      fc.boolean(),
+      (workspace, text, customCompaction) => {
+        const instructions = ` \nLiteral ${text}\n `;
+        const compaction = customCompaction
+          ? { mode: 'augment', instructions: 'Keep decisions.' }
+          : null;
+        const definition = Object.freeze({
+          id: 'reviewer',
+          name: 'Reviewer',
+          revision: 3,
+          workspace,
+          source: '/library/reviewer.md',
+          instructions,
+          compaction,
+          model: 'codex/gpt-6-sol',
+          effort: 'high',
+        });
+        assert.deepEqual(promptsForPersona(definition), {
+          system: instructions,
+          compaction,
+          sources: [
+            {
+              name: definition.name,
+              path: definition.source,
+              workspace,
+              id: definition.id,
+              revision: definition.revision,
+            },
+          ],
+        });
+      },
+    ),
+  );
+});
+
+test('persona defaults split qualified hints and preserve bare model IDs', () => {
+  check(
+    fc.property(
+      fc.constantFrom('qualified', 'bare'),
+      fc
+        .string({ minLength: 1, maxLength: 32 })
+        .filter((value) => !value.includes('/')),
+      fc.option(fc.constantFrom('low', 'medium', 'high'), { nil: null }),
+      (kind, model, effort) => {
+        const persona = {
+          model: kind === 'qualified' ? `codex/${model}` : model,
+          effort,
+        };
+        const expected =
+          kind === 'qualified'
+            ? { provider_profile: 'codex', model }
+            : { model };
+        if (effort !== null) expected.effort = effort;
+        assert.deepEqual(defaultsForPersona(persona), expected);
+      },
+    ),
+  );
+});
 
 const choice = {
   provider_profile: 'codex',
@@ -82,6 +147,54 @@ test('different persisted Blue intent cannot be claimed by Standard retry', asyn
   );
 });
 
+test('identity-only create recovers after a lost response', async (t) => {
+  const identity = 'Moss';
+  const saved = {
+    ...existing,
+    creation: { submitted: { ...intent, assistant_name: identity } },
+  };
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, init });
+    if (init.method === 'PUT')
+      return Promise.reject(new TypeError('response lost'));
+    return response(200, saved);
+  };
+  t.after(() => {
+    delete globalThis.fetch;
+  });
+
+  assert.equal(
+    await createSession('/project', choice, 'fixed-id', undefined, identity),
+    saved,
+  );
+  assert.deepEqual(JSON.parse(seen[0].init.body), {
+    kind: 'new',
+    workspace: '/project',
+    ...choice,
+    assistant_name: identity,
+  });
+});
+
+for (const persona of [null, 'reviewer'])
+  test(`retired persona receipt (${persona}) cannot prove generic creation intent`, async (t) => {
+    const legacy = {
+      ...existing,
+      creation: { submitted: { ...intent, persona } },
+    };
+    globalThis.fetch = async (_, init) =>
+      init.method === 'PUT'
+        ? response(412, { code: 'precondition_failed' })
+        : response(200, legacy);
+    t.after(() => {
+      delete globalThis.fetch;
+    });
+    await assert.rejects(
+      createSession('/project', choice, 'fixed-id'),
+      (error) => error instanceof ApiError && error.status === 412,
+    );
+  });
+
 test('failed creation without persisted receipt remains failed', async (t) => {
   globalThis.fetch = async (_, init) =>
     init.method === 'PUT'
@@ -96,11 +209,57 @@ test('failed creation without persisted receipt remains failed', async (t) => {
   );
 });
 
-for (const savedPersona of ['reviewer', 'other-persona', null])
-  test(`persona recovery requires matching persisted persona (${savedPersona})`, async (t) => {
+const prompts = {
+  system: 'Be concise.',
+  compaction: null,
+  sources: [
+    {
+      name: 'Reviewer',
+      path: '/project/.albedo/personas/reviewer.md',
+      workspace: '/project',
+      id: 'reviewer',
+      revision: 3,
+    },
+  ],
+};
+
+for (const [label, requestedPrompts, savedPrompts] of [
+  [
+    'minimal system object',
+    { system: 'Be concise.' },
+    { system: 'Be concise.', compaction: null, sources: [] },
+  ],
+  [
+    'reordered fields and omitted source optionals',
+    {
+      sources: [{ path: '/project/prompt.md', name: 'Reviewer' }],
+      system: 'Be concise.',
+    },
+    {
+      sources: [
+        {
+          name: 'Reviewer',
+          path: '/project/prompt.md',
+          workspace: null,
+          id: null,
+          revision: null,
+        },
+      ],
+      compaction: null,
+      system: 'Be concise.',
+    },
+  ],
+])
+  test(`prompt recovery accepts canonical-equivalent ${label}`, async (t) => {
     const saved = {
       ...existing,
-      creation: { submitted: { ...intent, persona: savedPersona } },
+      creation: {
+        submitted: {
+          ...intent,
+          prompts: savedPrompts,
+          assistant_name: null,
+        },
+      },
     };
     globalThis.fetch = async (_, init) =>
       init.method === 'PUT'
@@ -109,14 +268,114 @@ for (const savedPersona of ['reviewer', 'other-persona', null])
     t.after(() => {
       delete globalThis.fetch;
     });
-    if (savedPersona === 'reviewer')
+    assert.equal(
+      await createSession('/project', choice, 'fixed-id', requestedPrompts),
+      saved,
+    );
+  });
+
+for (const [label, requestedPrompts, savedPrompts] of [
+  [
+    'different system text',
+    { system: 'Be concise.' },
+    { system: 'Be verbose.', compaction: null, sources: [] },
+  ],
+  [
+    'different compaction policy',
+    {
+      system: 'Be concise.',
+      compaction: { mode: 'augment', instructions: 'Summarize.' },
+    },
+    {
+      system: 'Be concise.',
+      compaction: { mode: 'replace_system', instructions: 'Summarize.' },
+      sources: [],
+    },
+  ],
+  [
+    'different source',
+    { system: 'Be concise.', sources: [{ name: 'Reviewer', path: '/one' }] },
+    {
+      system: 'Be concise.',
+      compaction: null,
+      sources: [
+        {
+          name: 'Reviewer',
+          path: '/two',
+          workspace: null,
+          id: null,
+          revision: null,
+        },
+      ],
+    },
+  ],
+  [
+    'unknown input field',
+    { system: 'Be concise.', extra: 'must not be ignored' },
+    { system: 'Be concise.', compaction: null, sources: [] },
+  ],
+])
+  test(`prompt recovery rejects ${label}`, async (t) => {
+    const saved = {
+      ...existing,
+      creation: {
+        submitted: {
+          ...intent,
+          prompts: savedPrompts,
+          assistant_name: null,
+        },
+      },
+    };
+    globalThis.fetch = async (_, init) =>
+      init.method === 'PUT'
+        ? response(412, { code: 'precondition_failed' })
+        : response(200, saved);
+    t.after(() => {
+      delete globalThis.fetch;
+    });
+    await assert.rejects(
+      createSession('/project', choice, 'fixed-id', requestedPrompts),
+      (error) => error instanceof ApiError && error.status === 412,
+    );
+  });
+
+for (const [savedPrompts, savedName] of [
+  [prompts, 'Reviewer'],
+  [prompts, 'Different name'],
+  [null, null],
+])
+  test(`prompt recovery requires matching persisted value (${savedName})`, async (t) => {
+    const saved = {
+      ...existing,
+      creation: {
+        submitted: {
+          ...intent,
+          prompts: savedPrompts,
+          assistant_name: savedName,
+        },
+      },
+    };
+    globalThis.fetch = async (_, init) =>
+      init.method === 'PUT'
+        ? response(412, { code: 'precondition_failed' })
+        : response(200, saved);
+    t.after(() => {
+      delete globalThis.fetch;
+    });
+    if (savedPrompts === prompts && savedName === 'Reviewer')
       assert.deepEqual(
-        await createSession('/project', choice, 'fixed-id', 'reviewer'),
+        await createSession(
+          '/project',
+          choice,
+          'fixed-id',
+          prompts,
+          'Reviewer',
+        ),
         saved,
       );
     else
       await assert.rejects(
-        createSession('/project', choice, 'fixed-id', 'reviewer'),
+        createSession('/project', choice, 'fixed-id', prompts, 'Reviewer'),
         (error) => error instanceof ApiError && error.status === 412,
       );
   });

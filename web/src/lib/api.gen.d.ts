@@ -2974,6 +2974,26 @@ export interface components {
             measures_relay: boolean;
             browsers: components["schemas"]["IrohBrowser"][];
         };
+        PromptSource: {
+            name: string;
+            path: string;
+            workspace?: string | null;
+            id?: string | null;
+            revision?: number | null;
+        };
+        /** @description Resolved prompt values; sources are descriptive provenance, not references. */
+        PromptSet: {
+            system?: string | null;
+            compaction?: components["schemas"]["PersonaCompactionPolicy"] | null;
+            sources?: components["schemas"]["PromptSource"][];
+        };
+        PromptMetadata: {
+            has_system: boolean;
+            has_compaction: boolean;
+            sources: components["schemas"]["PromptSource"][];
+        };
+        /** @description Display-safe assistant identity, independent of prompt content. */
+        AssistantName: string | null;
         /** @description Persona filename without the .md suffix. */
         PersonaID: string;
         /** @description Exact workspace scope, or the empty string for global definitions. */
@@ -2999,6 +3019,8 @@ export interface components {
             source: string;
             instructions: string;
             archived: boolean;
+            /** @description Persona-specific compaction instructions, separate from main persona instructions. */
+            compaction?: components["schemas"]["PersonaCompactionPolicy"] | null;
             /** @description Authored Markdown before composition. Omitted when identical to instructions; clients use instructions as the lossless fallback. */
             body?: string;
             /** @description Ordered relative Markdown includes, resolved at save/import time. */
@@ -3017,6 +3039,14 @@ export interface components {
             body: string;
             /** @description Ordered relative Markdown includes, resolved at save/import time. */
             includes: string[];
+            /** @description Persona-specific compaction instructions, separate from main persona instructions. */
+            compaction?: components["schemas"]["PersonaCompactionPolicy"] | null;
+        };
+        PersonaCompactionPolicy: {
+            /** @enum {string} */
+            mode: "augment" | "replace_system";
+            /** @description Must contain non-whitespace text. */
+            instructions: string;
         };
         PersonaReloadRequest: {
             workspace: components["schemas"]["PersonaWorkspace"];
@@ -4111,8 +4141,9 @@ export interface components {
         /** @description Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored. */
         SessionSummary: {
             configuration_etag?: components["schemas"]["ETag"];
-            /** @description Immutable persona revision selected when this session was created. */
-            persona?: components["schemas"]["PersonaMetadata"] | null;
+            /** @description Bounded metadata of the immutable prompt values on this session. */
+            prompts?: components["schemas"]["PromptMetadata"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             id: components["schemas"]["ID"];
             name: string;
             automatic_name: string;
@@ -4296,8 +4327,9 @@ export interface components {
          *     }
          */
         SessionConfiguration: {
-            /** @description Immutable persona revision selected when this session was created. */
-            persona?: components["schemas"]["PersonaMetadata"] | null;
+            /** @description Bounded metadata of the immutable prompt values on this session. */
+            prompts?: components["schemas"]["PromptMetadata"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             id: components["schemas"]["ID"];
             /** @description Explicit name. Null shows the automatic title for a root, or the family name for a child; the session representation carries the displayed name. */
             name: string | null;
@@ -4359,11 +4391,11 @@ export interface components {
             context_window?: number | null;
             preferences?: components["schemas"]["PreferencePatch"];
             selection?: components["schemas"]["SelectionPatch"];
+            /** @description Replace or clear resolved prompt values; omission preserves them. */
+            prompts?: components["schemas"]["PromptSet"] | null;
+            /** @description Independently replace or clear the assistant display identity. */
+            assistant_name?: components["schemas"]["AssistantName"];
             catalog_revision?: components["schemas"]["ID"];
-            /** @description Explicit idle-session persona selection. Omit to preserve current snapshot; null restores legacy prompts. Selecting the same ID refreshes to the current revision. History and historical snapshots remain unchanged. */
-            persona?: components["schemas"]["PersonaID"] | null;
-            /** @description Apply available model and effort defaults from the selected persona. Otherwise keep current choices. Explicit model/effort patch fields win. Requires a selected persona. */
-            apply_persona_defaults?: boolean;
         };
         /**
          * @example {
@@ -4382,8 +4414,9 @@ export interface components {
          *     }
          */
         NewSessionRequest: {
-            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
-            persona?: components["schemas"]["PersonaID"];
+            /** @description Resolved prompt values; null or omission uses legacy prompt behavior. */
+            prompts?: components["schemas"]["PromptSet"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             /** @constant */
             kind: "new";
             workspace: components["schemas"]["Workspace"];
@@ -4401,8 +4434,9 @@ export interface components {
             cyber_access?: "daybreak_blue" | null;
         };
         NewSessionIntent: {
-            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
-            persona?: components["schemas"]["PersonaID"];
+            /** @description Resolved prompt values; null or omission uses legacy prompt behavior. */
+            prompts?: components["schemas"]["PromptSet"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             /** @constant */
             kind: "new";
             workspace: components["schemas"]["Workspace"];
@@ -4434,8 +4468,9 @@ export interface components {
             name: string | null;
         };
         ChildSessionRequest: {
-            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
-            persona?: components["schemas"]["PersonaID"];
+            /** @description Resolved prompt values; null or omission uses legacy prompt behavior. */
+            prompts?: components["schemas"]["PromptSet"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             /** @constant */
             kind: "child";
             parent_id: components["schemas"]["ID"];
@@ -4448,8 +4483,9 @@ export interface components {
             effort?: string | null;
         };
         ChildSessionIntent: {
-            /** @description Select an imported persona; omitted uses legacy prompt behavior. */
-            persona?: components["schemas"]["PersonaID"];
+            /** @description Resolved prompt values; null or omission uses legacy prompt behavior. */
+            prompts?: components["schemas"]["PromptSet"] | null;
+            assistant_name?: components["schemas"]["AssistantName"];
             /** @constant */
             kind: "child";
             parent_id: components["schemas"]["ID"];

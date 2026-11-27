@@ -30,7 +30,6 @@ import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/page
-import albedo_sdk/personas
 import albedo_sdk/profiles
 import albedo_sdk/request_history
 import albedo_sdk/selection
@@ -779,7 +778,6 @@ pub type Plugin {
   TransferPlugin(adapter: transfer.Adapter)
   /// A web search this extension answers with its own sign-in.
   SearchPlugin(provider: web_search.Provider)
-  PersonaCatalogPlugin(reader: fn(storage.Storage) -> personas.Reader)
   WorktreePlugin(provider: worktree.Provider)
   /// An image-generation driver using this extension's own credentials.
   ImagegenPlugin(provider: imagegen.Provider)
@@ -1283,10 +1281,6 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
     searches: case providers {
       True -> context.searches
       False -> []
-    },
-    personas: case providers {
-      True -> context.personas
-      False -> personas.empty_reader()
     },
     worktrees: gated_worktrees(extension, context.worktrees),
     imagegens: case providers {
@@ -2707,21 +2701,6 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
       _ -> Error(Nil)
     }
   })
-}
-
-/// Open the read-only catalog from the active extension selection.
-pub fn persona_catalog(
-  ledger: store.Store,
-  selected: List(Extension),
-) -> personas.Reader {
-  extension_values(selected, fn(extension, plugin) {
-    case plugin {
-      PersonaCatalogPlugin(reader) -> Ok(reader(storage_of(extension, ledger)))
-      _ -> Error(Nil)
-    }
-  })
-  |> list.first
-  |> result.unwrap(personas.empty_reader())
 }
 
 /// Collect worktree providers in the supplied extension order.

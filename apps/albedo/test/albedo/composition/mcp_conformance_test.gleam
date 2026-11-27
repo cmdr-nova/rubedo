@@ -1056,6 +1056,8 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let scope = storage.new(db, "mcp", events_ledger.tables)
@@ -1172,6 +1174,8 @@ fn events_store(owners: List(String)) -> #(store.Store, storage.Storage) {
           None,
           None,
           False,
+          None,
+          None,
           None,
         ),
       )

@@ -155,6 +155,8 @@ fn info(id: String) -> conversation.Info {
     None,
     False,
     None,
+    None,
+    None,
   )
 }
 

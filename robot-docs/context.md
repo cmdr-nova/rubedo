@@ -45,25 +45,26 @@ context meter weighs its images, audio and video slices by these numbers, and
 falls back to its own estimate from the history only for a daemon that does not
 send them.
 
-## Selected personas
+## Selected prompts
 
-A session with an imported persona uses the immutable instructions captured at
-creation or its latest explicit persona switch, not the current catalog head or
-source Markdown. The system prompt names the selected persona and includes its
-resolved instructions alongside the core harness and enabled extension/tool
-instructions. Workspace conventions still load normally; conflicting identity
-preferences in those conventions do not replace the selected persona. A persona
-name is not the session title, and an agent role remains descriptive metadata.
+A session uses the resolved [prompt value](prompts.md) captured at creation or
+its latest explicit prompt change. It does not resolve a catalog ID or read
+source paths again. The main instructions compose with the core harness, enabled
+extension/tool instructions, and workspace conventions. Assistant display
+identity is separate configuration. Neither a prompt source label nor a filename
+becomes an identity instruction automatically.
 
-Selected sessions never load `SYSTEM.md` or `APPEND_SYSTEM.md`, and changes to
-those legacy files do not invalidate their prepared composition. Sessions
-without a persona keep the existing replacement/append behavior. Persona
-snapshots survive restarts, forks, rewind archives and session transfer without
-consulting the live catalog. Compaction changes conversation history, not the
-selected persona. An idle persona switch rebuilds composition and releases any
-old prompt pin immediately: the next request's system instructions use the new
-identity rather than keeping the old identity until compaction. Clearing the
-selection restores the legacy replacement/append behavior.
+A value with main `system` text replaces the customizable legacy prompt path.
+That session does not load `SYSTEM.md` or `APPEND_SYSTEM.md`. A compaction-only
+value, an identity-only change, or no prompt override keeps normal legacy
+loading and source invalidation. Clearing the main override restores that path.
+
+Snapshots survive restarts, forks, rewind archives, and transfer without a
+catalog or source files at the destination. Compaction changes conversation
+history, not the pinned main instructions. An idle prompt change rebuilds
+composition and releases the old prompt pin for the next request. Stored legacy
+persona snapshots retain their former effective identity instructions and
+historical assistant labels.
 
 ## Local API
 

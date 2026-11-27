@@ -46,8 +46,8 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
-import albedo_sdk/personas
 import albedo_sdk/profiles as configuration
+import albedo_sdk/prompts
 import albedo_sdk/session_info
 import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/mentions
@@ -309,122 +309,71 @@ fn resolve_creation(
   ledger: store.Store,
   intent: session_creation.Intent,
 ) -> Result(registry.CreationSelection, Refusal) {
-  case intent {
-    session_creation.NewSession(
-      workspace:,
-      provider_profile:,
-      model:,
-      persona:,
-      ..,
-    ) -> {
-      use selected <- result.try(case persona {
-        None -> Ok(None)
-        Some(_) -> {
-          use workspace <- result.try(
-            locations.workspace(workspace)
-            |> result.map(location.to_string)
-            |> result.map_error(refusal.workspace),
-          )
-          resolve_persona(host, ledger, workspace, persona)
-        }
-      })
-      let requested = case model {
-        Some(_) -> None
-        None -> option.then(selected, fn(value) { value.model })
-      }
-      use choice <- result.try(case requested {
-        None -> Ok(None)
-        Some(requested) -> {
-          use profiles <- result.try(
-            configuration.providers(config.home)
-            |> result.map_error(refusal.ProviderUnconfigured),
-          )
-          let named =
-            list.find(profiles, fn(provider) {
-              string.starts_with(requested, provider.name <> "/")
-            })
-          use provider <- result.try(
-            case named {
-              Ok(provider) -> Ok(provider)
-              Error(_) ->
-                case provider_profile {
-                  Some(name) -> configuration.named(config.home, name)
-                  None -> configuration.active(config.home)
-                }
-            }
-            |> result.map_error(refusal.ProviderUnconfigured),
-          )
-          let base =
-            session_info.Info(
-              "",
-              "",
-              workspace,
-              provider.name,
-              provider.model,
-              provider.protocol,
-              session_info.Idle,
-              None,
-              None,
-              False,
-              None,
-            )
-          child_models.resolve(host, config.home, base, requested)
-          |> result.map(fn(choice) { Some(Ok(choice)) })
-        }
-      })
-      Ok(registry.CreationSelection(selected, choice))
-    }
-    session_creation.ChildSession(parent_id:, model:, persona:, ..) -> {
-      use above <- result.try(session_lookup.info(
+  let prompt_inputs = case intent {
+    session_creation.NewSession(prompts:, assistant_name:, ..)
+    | session_creation.ChildSession(prompts:, assistant_name:, ..) -> #(
+      prompts,
+      assistant_name,
+    )
+    _ -> #(None, None)
+  }
+  use prompt_values <- result.try(case prompt_inputs.0 {
+    None -> Ok(None)
+    Some(value) ->
+      prompts.validate(value)
+      |> result.map(Some)
+      |> result.map_error(refusal.Unavailable)
+  })
+  use _ <- result.try(validate_assistant_name(Some(prompt_inputs.1)))
+  use model_choice <- result.try(case intent {
+    session_creation.ChildSession(parent_id:, model:, ..) -> {
+      use parent <- result.try(session_lookup.info(
         storage.host(ledger),
         parent_id,
       ))
-      use desired <- result.try(
-        store.snapshot(ledger, session_configuration.read_in(_, parent_id))
-        |> refusal.storage,
+      child_models.resolve(host, config.home, parent, option.unwrap(model, ""))
+      |> result.map(fn(value) { Some(Ok(value)) })
+    }
+    session_creation.NewSession(model: Some(requested), provider_profile:, ..) -> {
+      use profiles <- result.try(
+        configuration.providers(config.home)
+        |> result.map_error(refusal.ProviderUnconfigured),
       )
-      use selected <- result.try(resolve_persona(
-        host,
-        ledger,
-        desired.workspace,
-        persona,
-      ))
-      let requested = case model {
-        Some(model) -> model
-        None ->
-          option.then(selected, fn(value) { value.model }) |> option.unwrap("")
-      }
-      let choice = child_models.resolve(host, config.home, above, requested)
-      Ok(registry.CreationSelection(selected, Some(choice)))
+      let named =
+        list.find(profiles, fn(provider) {
+          string.starts_with(requested, provider.name <> "/")
+        })
+      use provider <- result.try(case named {
+        Ok(provider) -> Ok(provider)
+        Error(_) ->
+          case provider_profile {
+            Some(name) -> configuration.named(config.home, name)
+            None -> configuration.active(config.home)
+          }
+          |> result.map_error(refusal.ProviderUnconfigured)
+      })
+      let base =
+        session_info.Info(
+          id: "",
+          title: "",
+          cwd: "",
+          provider: provider.name,
+          model: provider.model,
+          protocol: provider.protocol,
+          stage: session_info.Idle,
+          last_assistant_at: None,
+          effort: None,
+          fast: False,
+          cyber_access: None,
+          prompts: None,
+          assistant_name: None,
+        )
+      child_models.resolve(host, config.home, base, requested)
+      |> result.map(fn(value) { Some(Ok(value)) })
     }
-    _ -> Ok(registry.CreationSelection(None, None))
-  }
-}
-
-fn resolve_persona(
-  host: runtime.Runtime,
-  ledger: store.Store,
-  workspace: String,
-  selected: Option(String),
-) -> Result(Option(personas.Definition), Refusal) {
-  case selected {
-    None -> Ok(None)
-    Some(_) -> {
-      use extensions <- result.try(runtime.global(host) |> refusal.storage)
-      extension.persona_catalog(ledger, extensions)
-      |> personas.resolve(workspace, selected)
-      |> result.map_error(persona_refusal)
-    }
-  }
-}
-
-fn persona_refusal(error: personas.Error) -> Refusal {
-  case error {
-    personas.NotFound -> refusal.PersonaNotFound
-    personas.Invalid(reason) ->
-      refusal.Unavailable("invalid persona: " <> reason)
-    personas.Storage(reason) -> refusal.Unavailable(reason)
-  }
+    _ -> Ok(None)
+  })
+  Ok(registry.CreationSelection(prompt_values, prompt_inputs.1, model_choice))
 }
 
 // An ambiguous reply can follow a durable commit. Keep the claim until a
@@ -1738,7 +1687,7 @@ fn changes_execution(change: http_configuration.Change) -> Bool {
       patch.provider_profile != None
       || patch.model != None
       || patch.effort != None
-      || patch.persona != None
+      || patch.prompts != None
       || patch.cyber_access != None
       || patch.context_window != None
       || patch.selection
@@ -1761,51 +1710,22 @@ fn only_compaction_changes(
   |> list.all(fn(name) { list.contains(strategies, name) })
 }
 
-fn persona_defaults(
-  config: Config,
-  host: runtime.Runtime,
-  observed: conversation.CapturedInfo,
-  patch: session_configuration.Patch,
-  selected: Option(personas.Definition),
-) -> Result(session_configuration.Patch, Refusal) {
-  case patch.apply_persona_defaults, selected {
-    True, Some(persona) -> {
-      let effort = case patch.effort {
-        Some(_) -> patch.effort
-        None -> option.map(persona.effort, Some)
-      }
-      case patch.model, persona.model {
-        None, Some(model) -> {
-          let base =
-            session_info.Info(
-              ..observed.info,
-              provider: option.unwrap(
-                patch.provider_profile,
-                observed.info.provider,
-              ),
-            )
-          use #(provider, model) <- result.try(child_models.resolve(
-            host,
-            config.home,
-            base,
-            model,
+fn validate_assistant_name(
+  value: Option(Option(String)),
+) -> Result(Nil, Refusal) {
+  case value {
+    None | Some(None) -> Ok(Nil)
+    Some(Some(name)) ->
+      case
+        string.byte_size(name) <= 128
+        && session_configuration.clean_name(name) == Some(name)
+      {
+        True -> Ok(Nil)
+        False ->
+          Error(refusal.Unavailable(
+            "assistant_name must be display-safe and at most 128 UTF-8 bytes",
           ))
-          Ok(
-            session_configuration.Patch(
-              ..patch,
-              model: Some(model),
-              provider_profile: Some(option.unwrap(
-                patch.provider_profile,
-                provider.name,
-              )),
-              effort: effort,
-            ),
-          )
-        }
-        _, _ -> Ok(session_configuration.Patch(..patch, effort: effort))
       }
-    }
-    _, _ -> Ok(patch)
   }
 }
 
@@ -1855,27 +1775,20 @@ pub fn patch(
     )
     use changed <- result.try(case change {
       http_configuration.Edit(patch) -> {
-        use selected <- result.try(case patch.persona {
-          None -> Ok(None)
-          Some(id) ->
-            resolve_persona(
-              host,
-              runtime.ledger(host),
-              observed.configuration.workspace,
-              id,
-            )
-            |> result.map_error(refusal.failure)
+        use _ <- result.try(case patch.prompts {
+          Some(Some(value)) ->
+            prompts.validate(value)
+            |> result.map(fn(_) { Nil })
+            |> result.map_error(fn(reason) {
+              refusal.failure(refusal.Unavailable(reason))
+            })
+          _ -> Ok(Nil)
         })
-        use patch <- result.try(
-          persona_defaults(config, host, observed, patch, selected)
+        use _ <- result.try(
+          validate_assistant_name(patch.assistant_name)
           |> result.map_error(refusal.failure),
         )
-        session.change_configuration(
-          worker,
-          version,
-          session_configuration.Patch(..patch, persona_snapshot: selected),
-          attachment,
-        )
+        session.change_configuration(worker, version, patch, attachment)
         |> result.map(fn(capture) { #(capture, json.null()) })
         |> result.map_error(refusal.failure)
       }
@@ -2079,9 +1992,8 @@ pub fn fast_mode(
                 None,
               ),
               catalog_revision: None,
-              persona: None,
-              apply_persona_defaults: False,
-              persona_snapshot: None,
+              prompts: None,
+              assistant_name: None,
             ),
             None,
           )

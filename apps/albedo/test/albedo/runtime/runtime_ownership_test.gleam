@@ -352,17 +352,16 @@ pub fn duplicate_finished_does_not_close_the_accepted_composition_test() -> Nil 
       runtime_state.Composed(
         "accepted",
         reference.new(),
-        Ok(
-          runtime_state.Cached(
-            workspace,
-            prepared.composition,
-            prepared.instructions,
-            prepared.context,
-            None,
-            None,
-            [],
-          ),
-        ),
+        Ok(runtime_state.Cached(
+          workspace,
+          prepared.composition,
+          prepared.instructions,
+          prepared.context,
+          None,
+          None,
+          [],
+          prepared.compaction_policy,
+        )),
       ),
       settled,
     ),

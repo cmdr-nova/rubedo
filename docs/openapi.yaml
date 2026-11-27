@@ -10693,6 +10693,72 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/IrohBrowser'
+    PromptSource:
+      type: object
+      additionalProperties: false
+      required: [name, path]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          x-max-utf8-bytes: 128
+        path:
+          type: string
+          maxLength: 4096
+          x-max-utf8-bytes: 4096
+        workspace:
+          type: [string, 'null']
+          maxLength: 4096
+          x-max-utf8-bytes: 4096
+        id:
+          type: [string, 'null']
+          maxLength: 64
+          x-max-utf8-bytes: 64
+        revision:
+          type: [integer, 'null']
+          minimum: 1
+    PromptSet:
+      type: object
+      additionalProperties: false
+      description:
+        Resolved prompt values; sources are descriptive provenance, not
+        references.
+      properties:
+        system:
+          type: [string, 'null']
+          maxLength: 1048576
+          x-max-utf8-bytes: 1048576
+        compaction:
+          anyOf:
+            - $ref: '#/components/schemas/PersonaCompactionPolicy'
+            - type: 'null'
+        sources:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/PromptSource'
+      x-albedo-validation:
+        At least one meaningful system or compaction value is required.
+    PromptMetadata:
+      type: object
+      additionalProperties: false
+      required: [has_system, has_compaction, sources]
+      properties:
+        has_system:
+          type: boolean
+        has_compaction:
+          type: boolean
+        sources:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/PromptSource'
+    AssistantName:
+      type: [string, 'null']
+      maxLength: 128
+      x-max-utf8-bytes: 128
+      description:
+        Display-safe assistant identity, independent of prompt content.
     PersonaID:
       type: string
       minLength: 1
@@ -10777,6 +10843,13 @@ components:
           maxLength: 1048576
         archived:
           type: boolean
+        compaction:
+          anyOf:
+            - $ref: '#/components/schemas/PersonaCompactionPolicy'
+            - type: 'null'
+          description:
+            Persona-specific compaction instructions, separate from main persona
+            instructions.
         body:
           type: string
           x-max-utf8-bytes: 1048576
@@ -10858,6 +10931,30 @@ components:
             maxLength: 4096
           description:
             Ordered relative Markdown includes, resolved at save/import time.
+        compaction:
+          anyOf:
+            - $ref: '#/components/schemas/PersonaCompactionPolicy'
+            - type: 'null'
+          description:
+            Persona-specific compaction instructions, separate from main persona
+            instructions.
+    PersonaCompactionPolicy:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - instructions
+      properties:
+        mode:
+          type: string
+          enum:
+            - augment
+            - replace_system
+        instructions:
+          type: string
+          minLength: 1
+          x-max-utf8-bytes: 32768
+          description: Must contain non-whitespace text.
     PersonaReloadRequest:
       type: object
       additionalProperties: false
@@ -13633,12 +13730,14 @@ components:
       properties:
         configuration_etag:
           $ref: '#/components/schemas/ETag'
-        persona:
+        prompts:
           description:
-            Immutable persona revision selected when this session was created.
+            Bounded metadata of the immutable prompt values on this session.
           anyOf:
-            - $ref: '#/components/schemas/PersonaMetadata'
+            - $ref: '#/components/schemas/PromptMetadata'
             - type: 'null'
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         id:
           $ref: '#/components/schemas/ID'
         name:
@@ -13965,12 +14064,14 @@ components:
     SessionConfiguration:
       type: object
       properties:
-        persona:
+        prompts:
           description:
-            Immutable persona revision selected when this session was created.
+            Bounded metadata of the immutable prompt values on this session.
           anyOf:
-            - $ref: '#/components/schemas/PersonaMetadata'
+            - $ref: '#/components/schemas/PromptMetadata'
             - type: 'null'
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         id:
           $ref: '#/components/schemas/ID'
         name:
@@ -14129,23 +14230,18 @@ components:
           $ref: '#/components/schemas/PreferencePatch'
         selection:
           $ref: '#/components/schemas/SelectionPatch'
+        prompts:
+          anyOf:
+            - $ref: '#/components/schemas/PromptSet'
+            - type: 'null'
+          description:
+            Replace or clear resolved prompt values; omission preserves them.
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
+          description:
+            Independently replace or clear the assistant display identity.
         catalog_revision:
           $ref: '#/components/schemas/ID'
-        persona:
-          anyOf:
-            - $ref: '#/components/schemas/PersonaID'
-            - type: 'null'
-          description: >-
-            Explicit idle-session persona selection. Omit to preserve current
-            snapshot; null restores legacy prompts. Selecting the same ID
-            refreshes to the current revision. History and historical snapshots
-            remain unchanged.
-        apply_persona_defaults:
-          type: boolean
-          description: >-
-            Apply available model and effort defaults from the selected persona.
-            Otherwise keep current choices. Explicit model/effort patch fields
-            win. Requires a selected persona.
       description: >-
         Skill and instruction changes require catalog_revision. All fields
         validate and commit together.
@@ -14172,10 +14268,15 @@ components:
     NewSessionRequest:
       type: object
       properties:
-        persona:
-          $ref: '#/components/schemas/PersonaID'
+        prompts:
+          anyOf:
+            - $ref: '#/components/schemas/PromptSet'
+            - type: 'null'
           description:
-            Select an imported persona; omitted uses legacy prompt behavior.
+            Resolved prompt values; null or omission uses legacy prompt
+            behavior.
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         kind:
           const: new
         workspace:
@@ -14224,10 +14325,15 @@ components:
     NewSessionIntent:
       type: object
       properties:
-        persona:
-          $ref: '#/components/schemas/PersonaID'
+        prompts:
+          anyOf:
+            - $ref: '#/components/schemas/PromptSet'
+            - type: 'null'
           description:
-            Select an imported persona; omitted uses legacy prompt behavior.
+            Resolved prompt values; null or omission uses legacy prompt
+            behavior.
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         kind:
           const: new
         workspace:
@@ -14305,10 +14411,15 @@ components:
     ChildSessionRequest:
       type: object
       properties:
-        persona:
-          $ref: '#/components/schemas/PersonaID'
+        prompts:
+          anyOf:
+            - $ref: '#/components/schemas/PromptSet'
+            - type: 'null'
           description:
-            Select an imported persona; omitted uses legacy prompt behavior.
+            Resolved prompt values; null or omission uses legacy prompt
+            behavior.
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         kind:
           const: child
         parent_id:
@@ -14345,10 +14456,15 @@ components:
     ChildSessionIntent:
       type: object
       properties:
-        persona:
-          $ref: '#/components/schemas/PersonaID'
+        prompts:
+          anyOf:
+            - $ref: '#/components/schemas/PromptSet'
+            - type: 'null'
           description:
-            Select an imported persona; omitted uses legacy prompt behavior.
+            Resolved prompt values; null or omission uses legacy prompt
+            behavior.
+        assistant_name:
+          $ref: '#/components/schemas/AssistantName'
         kind:
           const: child
         parent_id:

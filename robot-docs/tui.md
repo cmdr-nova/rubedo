@@ -315,11 +315,15 @@ opened; errors leave the picker available to retry. While applying, the picker
 shows `Changing persona…`; Escape is disabled because the server may already
 have accepted the update. `ctrl+c` still quits. `ctrl+o` toggles whether the
 persona's model and effort defaults are applied. Without it, the current model
-and effort stay unchanged. `No persona` clears the pinned persona. A successful
-configuration response updates the session identity in the chat.
+and effort stay unchanged. The adapter loads the selected definition and sends
+resolved prompts plus an independent assistant label. `No persona` clears both
+of those adapter settings. A successful configuration response updates the chat
+attribution.
 
-Selecting a persona pins its revision. The chat uses its name as the assistant
-identity, while Albedo branding, session titles, roles, and model display names
+Selecting a persona loads its current prompt value and pins that content. The
+picker marks the exact catalog source ID, revision, and scope rather than a
+matching display name. The adapter uses the definition's name as assistant
+attribution; Albedo branding, session titles, roles, and model display names
 stay separate. `/model` can still change the model. See
 [persona contracts](personas.md) and the
 [wide/narrow gallery](../cli/internal/tui/shot_personas_test.go).

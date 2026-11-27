@@ -829,6 +829,7 @@ fn merge(
     instructions,
     lcm.node_text,
     compaction.Merging,
+    compaction.SummaryMerge,
   )
 }
 

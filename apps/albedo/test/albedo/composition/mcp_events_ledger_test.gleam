@@ -69,6 +69,8 @@ fn create_session(db: store.Store, id: String) -> Nil {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   Nil

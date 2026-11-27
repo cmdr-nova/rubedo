@@ -2,6 +2,7 @@ import albedo_ext_personas/catalog
 import albedo_ext_personas/ledger
 import albedo_ext_personas/parser
 import albedo_ext_personas/reload
+import albedo_sdk/compaction_prompt
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/personas
@@ -13,6 +14,7 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/result
 import gleam/string
 import mist
@@ -231,7 +233,16 @@ fn author_input(
 ) -> Result(#(String, parser.Edit), api.Failure) {
   api.body(
     req,
-    ["workspace", "name", "description", "model", "effort", "body", "includes"],
+    [
+      "workspace",
+      "name",
+      "description",
+      "model",
+      "effort",
+      "body",
+      "includes",
+      "compaction",
+    ],
     {
       use workspace <- decode.field("workspace", decode.string)
       use name <- decode.field("name", decode.string)
@@ -240,9 +251,22 @@ fn author_input(
       use effort <- decode.field("effort", decode.optional(decode.string))
       use body <- decode.field("body", decode.string)
       use includes <- decode.field("includes", decode.list(decode.string))
+      use compaction <- decode.optional_field(
+        "compaction",
+        None,
+        decode.optional(compaction_prompt.decoder()),
+      )
       decode.success(#(
         workspace,
-        parser.Edit(name, description, model, effort, body, includes),
+        parser.Edit(
+          name,
+          description,
+          model,
+          effort,
+          body,
+          includes,
+          compaction,
+        ),
       ))
     },
   )

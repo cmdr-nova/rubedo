@@ -242,7 +242,7 @@ func personasSelect(deps Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			name := updated.PersonaName()
+			name := updated.AssistantName
 			if name == "" {
 				name = "No persona"
 			}

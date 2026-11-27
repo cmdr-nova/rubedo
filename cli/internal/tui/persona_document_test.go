@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/property"
 	"pgregory.net/rapid"
 )
@@ -30,14 +31,18 @@ func TestPersonaDocumentPreservesAuthoredFields(t *testing.T) {
 		for _, title := range rapid.SliceOfN(metadata, 0, 7).Draw(t, "include names") {
 			includes = append(includes, "../blocks/chunk-"+title+".md")
 		}
+		policy := &protocol.PersonaCompactionPolicy{
+			Mode:         rapid.SampledFrom([]string{"augment", "replace_system"}).Draw(t, "compaction mode"),
+			Instructions: "x" + rapid.StringOfN(rapid.RuneFrom([]rune("α🪻界\t\n\u00a0\x00")), 0, 24, 48).Draw(t, "compaction instructions"),
+		}
 		want := daemon.PersonaWrite{
 			Workspace: workspace, Name: "Name " + metadata.Draw(t, "name"), Description: metadata.Draw(t, "description"),
-			Model: model, Effort: effort, Includes: includes, Body: body,
+			Model: model, Effort: effort, Includes: includes, Body: body, Compaction: policy,
 		}
 		def := daemon.PersonaDefinition{
 			Workspace: "/some other scope", ID: "identifier", Revision: 42, Source: "/source.md",
 			Name: want.Name, Description: want.Description, Model: model, Effort: effort, Includes: includes,
-			Instructions: "This is a different, composed result.", Body: &body,
+			Instructions: "This is a different, composed result.", Body: &body, Compaction: policy,
 		}
 		if rapid.Bool().Draw(t, "omitted body") {
 			def.Body = nil
@@ -63,6 +68,23 @@ func TestPersonaDocumentPreservesAuthoredFields(t *testing.T) {
 	})
 }
 
+func TestPersonaDocumentBuiltinCompactionIsOmittedOrNull(t *testing.T) {
+	def := daemon.PersonaDefinition{Name: "Ada", Instructions: "Keep it useful."}
+	doc, err := personaDocument(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(doc, "compaction:") {
+		t.Fatalf("built-in policy was serialized: %s", doc)
+	}
+	for _, source := range []string{doc, "---\nname: Ada\ncompaction: null\n---\nKeep it useful."} {
+		got, err := parsePersonaDocument(source, "")
+		if err != nil || got.Compaction != nil {
+			t.Fatalf("built-in document parsed as %#v, err = %v", got.Compaction, err)
+		}
+	}
+}
+
 func TestPersonaDocumentRejectsMalformedAndNonAuthorFields(t *testing.T) {
 	property.Check(t, func(t *rapid.T) {
 		body := rapid.StringN(0, 40, 160).Draw(t, "body")
@@ -84,6 +106,10 @@ func TestPersonaDocumentRejectsMalformedAndNonAuthorFields(t *testing.T) {
 			"name: Ada\nincludes: [null]",
 			"name: Ada\nmodel: {profile: codex}",
 			"name: Ada\neffort: 2",
+			"name: Ada\ncompaction: []",
+			"name: Ada\ncompaction: {mode: unknown, instructions: keep this}",
+			"name: Ada\ncompaction: {mode: augment}",
+			"name: Ada\ncompaction: {mode: augment, instructions: '  '} ",
 			"name: Ada\n...\nnot-a-document",
 		}
 		for _, frontmatter := range bad {

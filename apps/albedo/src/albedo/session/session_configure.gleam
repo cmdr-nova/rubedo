@@ -18,7 +18,7 @@ import albedo/session/session_history
 import albedo/session/session_provider
 import albedo/session/session_state
 import albedo/session/turn
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/context_limits
@@ -28,7 +28,6 @@ import albedo_sdk/settings_store
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/dict
-import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -73,12 +72,6 @@ pub fn change(
         False -> Error(refusal.ConfigurationChanged)
       },
     )
-    use _ <- result.try(case patch.persona, patch.persona_snapshot {
-      Some(Some(id)), Some(selected) if id == selected.id -> Ok(Nil)
-      Some(None), None -> Ok(Nil)
-      None, _ -> Ok(Nil)
-      _, _ -> Error(refusal.PersonaNotFound)
-    })
     use candidate <- result.try(normalize_strategies(
       config.apply(current, patch),
       patch.selection.extensions,
@@ -111,12 +104,12 @@ pub fn change(
       || candidate.effort != current.effort
     let window_changed = candidate.context_window != current.context_window
     let selection_changed = candidate.selection != current.selection
-    let persona_changed = patch.persona != None
+    let prompts_changed = patch.prompts != None || patch.assistant_name != None
     use _ <- result.try(
       case
         {
           selection_changed
-          || persona_changed
+          || prompts_changed
           || {
             { model_changed || fast_changed || cyber_changed }
             && !is_switch(request)
@@ -248,26 +241,27 @@ pub fn change(
               choices,
               patch.pin_before,
               fn(db) {
-                use _ <- result.try(case patch.persona {
-                  None -> Ok(Nil)
-                  Some(_) -> {
-                    let identity = case patch.persona_snapshot {
+                use _ <- result.try(case prompts_changed {
+                  False -> Ok(Nil)
+                  True -> {
+                    let prompts_value = case patch.prompts {
+                      Some(value) -> Ok(value)
                       None ->
-                        "the default identity (SYSTEM.md / APPEND_SYSTEM.md)"
-                      Some(value) ->
-                        value.name
-                        <> " ("
-                        <> value.id
-                        <> "@"
-                        <> int.to_string(value.revision)
-                        <> ")"
+                        session_prompts.read_in(db, candidate.id)
+                        |> result.map(
+                          option.then(_, fn(value) { value.prompts }),
+                        )
                     }
+                    use prompts_value <- result.try(prompts_value)
+                    let assistant_name = candidate.assistant_name
+                    let label =
+                      option.unwrap(assistant_name, "the default assistant")
                     let changed =
                       transcript.note_row(
-                        "persona changed",
-                        "Persona switched to "
-                          <> identity
-                          <> ". Previous persona instructions no longer apply.",
+                        "assistant identity changed",
+                        "Prompt values or assistant identity changed to "
+                          <> label
+                          <> ".",
                       )
                     use _ <- result.try(conversation.append_note_in(
                       db,
@@ -277,10 +271,11 @@ pub fn change(
                       albedo_clock.system_ms(),
                       candidate.provider_profile,
                     ))
-                    use _ <- result.try(session_persona.switch_in(
+                    use _ <- result.try(session_prompts.switch_in(
                       db,
                       candidate.id,
-                      patch.persona_snapshot,
+                      prompts_value,
+                      assistant_name,
                     ))
                     conversation.reset_persona_prompt_in(db, candidate.id)
                   }
@@ -378,7 +373,9 @@ pub fn change(
         False,
       )
       let state = case request {
-        Conditional(_, patch) if patch.persona != None -> {
+        Conditional(_, patch)
+          if patch.prompts != None || patch.assistant_name != None
+        -> {
           // The transaction released durable prompt pins; discard the old
           // identity's in-memory history and provider cache before reloading.
           let state =
@@ -390,7 +387,7 @@ pub fn change(
               latest_usage: None,
               context: session_state.unprepared(),
             )
-          session_extensions.refresh_persona(state)
+          session_extensions.refresh_prompts(state)
         }
         _ -> state
       }
@@ -457,9 +454,8 @@ fn request_patch(
       pin_before: None,
       selection: config.SelectionPatch(None, None, None, None),
       catalog_revision: None,
-      persona: None,
-      apply_persona_defaults: False,
-      persona_snapshot: None,
+      prompts: None,
+      assistant_name: None,
     )
   let expected = config.Version(current.revision, current.family.revision)
   let busy = turn.running(state.activity) != None || state.booting != None

@@ -428,6 +428,9 @@ type ArtifactVersion struct {
 	Version   int64          `json:"version"`
 }
 
+// AssistantName Display-safe assistant identity, independent of prompt content.
+type AssistantName = string
+
 // AttachmentToken 32 random bytes, canonical unpadded base64url (the last character carries no stray bits).
 type AttachmentToken = string
 
@@ -651,6 +654,9 @@ type CheckpointPage struct {
 type ChildSessionIntent struct {
 	Address string `json:"address"`
 
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
+
 	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
 	Effort *string `json:"effort" nullable:"true"`
 
@@ -663,14 +669,17 @@ type ChildSessionIntent struct {
 	// ParentID Opaque identity. Never infer a resource type or route from its contents.
 	ParentID ID `json:"parent_id"`
 
-	// Persona Select an imported persona; omitted uses legacy prompt behavior.
-	Persona *PersonaID `json:"persona,omitempty"`
+	// Prompts Resolved prompt values; null or omission uses legacy prompt behavior.
+	Prompts *PromptSet `json:"prompts,omitempty" nullable:"true"`
 	Task    string     `json:"task"`
 }
 
 // ChildSessionRequest defines model for ChildSessionRequest.
 type ChildSessionRequest struct {
 	Address string `json:"address"`
+
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
 
 	// Effort Initial reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null or omission uses inherit.
 	Effort *string `json:"effort,omitempty" nullable:"true"`
@@ -684,8 +693,8 @@ type ChildSessionRequest struct {
 	// ParentID Opaque identity. Never infer a resource type or route from its contents.
 	ParentID ID `json:"parent_id"`
 
-	// Persona Select an imported persona; omitted uses legacy prompt behavior.
-	Persona *PersonaID `json:"persona,omitempty"`
+	// Prompts Resolved prompt values; null or omission uses legacy prompt behavior.
+	Prompts *PromptSet `json:"prompts,omitempty" nullable:"true"`
 	Task    string     `json:"task"`
 }
 
@@ -2566,6 +2575,9 @@ type MoveProgress struct {
 
 // NewSessionIntent defines model for NewSessionIntent.
 type NewSessionIntent struct {
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
+
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
 	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
 
@@ -2578,8 +2590,8 @@ type NewSessionIntent struct {
 	Model  *ID     `json:"model" nullable:"true"`
 	Name   *string `json:"name" nullable:"true"`
 
-	// Persona Select an imported persona; omitted uses legacy prompt behavior.
-	Persona         *PersonaID `json:"persona,omitempty"`
+	// Prompts Resolved prompt values; null or omission uses legacy prompt behavior.
+	Prompts         *PromptSet `json:"prompts,omitempty" nullable:"true"`
 	ProviderProfile *ID        `json:"provider_profile" nullable:"true"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
@@ -2588,6 +2600,9 @@ type NewSessionIntent struct {
 
 // NewSessionRequest Examples: {"kind":"new","workspace":"/workspace/project"}
 type NewSessionRequest struct {
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
+
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
 	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
 
@@ -2600,8 +2615,8 @@ type NewSessionRequest struct {
 	Model  *ID     `json:"model,omitempty" nullable:"true"`
 	Name   *string `json:"name,omitempty" nullable:"true"`
 
-	// Persona Select an imported persona; omitted uses legacy prompt behavior.
-	Persona         *PersonaID `json:"persona,omitempty"`
+	// Prompts Resolved prompt values; null or omission uses legacy prompt behavior.
+	Prompts         *PromptSet `json:"prompts,omitempty" nullable:"true"`
 	ProviderProfile *ID        `json:"provider_profile,omitempty" nullable:"true"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
@@ -2744,14 +2759,24 @@ type PendingInput struct {
 	Preview Preview `json:"preview"`
 }
 
+// PersonaCompactionPolicy defines model for PersonaCompactionPolicy.
+type PersonaCompactionPolicy struct {
+	// Instructions Must contain non-whitespace text.
+	Instructions string `json:"instructions"`
+	Mode         string `json:"mode"`
+}
+
 // PersonaDefinition defines model for PersonaDefinition.
 type PersonaDefinition struct {
 	Archived bool `json:"archived"`
 
 	// Body Authored Markdown before composition. Omitted when identical to instructions; clients use instructions as the lossless fallback.
-	Body        *string `json:"body,omitempty"`
-	Description string  `json:"description"`
-	Effort      *string `json:"effort" nullable:"true"`
+	Body *string `json:"body,omitempty"`
+
+	// Compaction Persona-specific compaction instructions, separate from main persona instructions.
+	Compaction  *PersonaCompactionPolicy `json:"compaction,omitempty" nullable:"true"`
+	Description string                   `json:"description"`
+	Effort      *string                  `json:"effort" nullable:"true"`
 
 	// ID Persona filename without the .md suffix.
 	ID PersonaID `json:"id"`
@@ -2849,9 +2874,12 @@ type PersonaWorkspace = string
 // PersonaWrite defines model for PersonaWrite.
 type PersonaWrite struct {
 	// Body Authored Markdown before includes are composed.
-	Body        string  `json:"body"`
-	Description string  `json:"description"`
-	Effort      *string `json:"effort" nullable:"true"`
+	Body string `json:"body"`
+
+	// Compaction Persona-specific compaction instructions, separate from main persona instructions.
+	Compaction  *PersonaCompactionPolicy `json:"compaction,omitempty" nullable:"true"`
+	Description string                   `json:"description"`
+	Effort      *string                  `json:"effort" nullable:"true"`
 
 	// Includes Ordered relative Markdown includes, resolved at save/import time.
 	Includes []string `json:"includes"`
@@ -2902,6 +2930,29 @@ type Problem struct {
 type ProgressPreview struct {
 	OffsetScalars Counter `json:"offset_scalars"`
 	Text          string  `json:"text"`
+}
+
+// PromptMetadata defines model for PromptMetadata.
+type PromptMetadata struct {
+	HasCompaction bool           `json:"has_compaction"`
+	HasSystem     bool           `json:"has_system"`
+	Sources       []PromptSource `json:"sources"`
+}
+
+// PromptSet Resolved prompt values; sources are descriptive provenance, not references.
+type PromptSet struct {
+	Compaction *PersonaCompactionPolicy `json:"compaction,omitempty" nullable:"true"`
+	Sources    []PromptSource           `json:"sources,omitempty"`
+	System     *string                  `json:"system,omitempty" nullable:"true"`
+}
+
+// PromptSource defines model for PromptSource.
+type PromptSource struct {
+	ID        *string `json:"id,omitempty" nullable:"true"`
+	Name      string  `json:"name"`
+	Path      string  `json:"path"`
+	Revision  *int64  `json:"revision,omitempty" nullable:"true"`
+	Workspace *string `json:"workspace,omitempty" nullable:"true"`
 }
 
 // ProviderProfile defines model for ProviderProfile.
@@ -3571,11 +3622,14 @@ type Server struct {
 // Session defines model for Session.
 type Session struct {
 	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
-	Acp           *ACPState      `json:"acp,omitempty"`
-	ActiveOutput  []ActiveOutput `json:"active_output"`
-	Activity      Activity       `json:"activity"`
-	ActivityAt    *Timestamp     `json:"activity_at" nullable:"true"`
-	Address       *string        `json:"address" nullable:"true"`
+	Acp          *ACPState      `json:"acp,omitempty"`
+	ActiveOutput []ActiveOutput `json:"active_output"`
+	Activity     Activity       `json:"activity"`
+	ActivityAt   *Timestamp     `json:"activity_at" nullable:"true"`
+	Address      *string        `json:"address" nullable:"true"`
+
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
 	AutomaticName string         `json:"automatic_name"`
 	Closed        bool           `json:"closed"`
 	Composition   Composition    `json:"composition"`
@@ -3616,16 +3670,16 @@ type Session struct {
 	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
 
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
-	Moved         *SessionMoved  `json:"moved,omitempty" nullable:"true"`
-	Name          string         `json:"name"`
-	ParentID      *ID            `json:"parent_id" nullable:"true"`
-	PendingInputs []PendingInput `json:"pending_inputs"`
+	Moved         *SessionMoved      `json:"moved,omitempty" nullable:"true"`
+	Name          string             `json:"name"`
+	ParentID      *ID                `json:"parent_id" nullable:"true"`
+	PendingInputs []PendingInput     `json:"pending_inputs"`
+	Preferences   SessionPreferences `json:"preferences"`
+	Preview       Preview            `json:"preview"`
 
-	// Persona Immutable persona revision selected when this session was created.
-	Persona         *PersonaMetadata   `json:"persona,omitempty" nullable:"true"`
-	Preferences     SessionPreferences `json:"preferences"`
-	Preview         Preview            `json:"preview"`
-	ProviderProfile *ID                `json:"provider_profile" nullable:"true"`
+	// Prompts Bounded metadata of the immutable prompt values on this session.
+	Prompts         *PromptMetadata `json:"prompts,omitempty" nullable:"true"`
+	ProviderProfile *ID             `json:"provider_profile" nullable:"true"`
 
 	// Revision Opaque identity. Never infer a resource type or route from its contents.
 	Revision ID     `json:"revision"`
@@ -3685,6 +3739,9 @@ type SessionCompactedEvent struct {
 
 // SessionConfiguration Examples: {"effort":null,"fast":false,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":null,"preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}
 type SessionConfiguration struct {
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
+
 	// ContextWindow Tokens this session compacts against instead of the model's catalogued window. Null uses the model's window.
 	ContextWindow *int64 `json:"context_window,omitempty" nullable:"true"`
 
@@ -3702,16 +3759,16 @@ type SessionConfiguration struct {
 	Model *ID `json:"model" nullable:"true"`
 
 	// Name Explicit name. Null shows the automatic title for a root, or the family name for a child; the session representation carries the displayed name.
-	Name *string `json:"name" nullable:"true"`
-
-	// Persona Immutable persona revision selected when this session was created.
-	Persona     *PersonaMetadata `json:"persona,omitempty" nullable:"true"`
+	Name        *string `json:"name" nullable:"true"`
 	Preferences struct {
 		Archived bool     `json:"archived"`
 		PinOrder *Counter `json:"pin_order" nullable:"true"`
 		Pinned   bool     `json:"pinned"`
 	} `json:"preferences"`
-	ProviderProfile *ID `json:"provider_profile" nullable:"true"`
+
+	// Prompts Bounded metadata of the immutable prompt values on this session.
+	Prompts         *PromptMetadata `json:"prompts,omitempty" nullable:"true"`
+	ProviderProfile *ID             `json:"provider_profile" nullable:"true"`
 
 	// Revision Opaque identity. Never infer a resource type or route from its contents.
 	Revision  ID                 `json:"revision"`
@@ -3915,8 +3972,8 @@ type SessionPage struct {
 //
 // Examples: {"catalog_revision":"discovery-1","selection":{"extensions":{"browser":null},"skills":{"candidate-1":false}}}
 type SessionPatch struct {
-	// ApplyPersonaDefaults Apply available model and effort defaults from the selected persona. Otherwise keep current choices. Explicit model/effort patch fields win. Requires a selected persona.
-	ApplyPersonaDefaults PatchField[bool] `json:"apply_persona_defaults,omitempty"`
+	// AssistantName Independently replace or clear the assistant display identity.
+	AssistantName NullablePatchField[AssistantName] `json:"assistant_name,omitempty" nullable:"true"`
 
 	// CatalogRevision Opaque identity. Never infer a resource type or route from its contents.
 	CatalogRevision PatchField[ID] `json:"catalog_revision,omitempty"`
@@ -3934,12 +3991,12 @@ type SessionPatch struct {
 	Fast PatchField[bool] `json:"fast,omitempty"`
 
 	// Model Opaque identity. Never infer a resource type or route from its contents.
-	Model PatchField[ID]             `json:"model,omitempty"`
-	Name  NullablePatchField[string] `json:"name,omitempty" nullable:"true"`
+	Model       PatchField[ID]              `json:"model,omitempty"`
+	Name        NullablePatchField[string]  `json:"name,omitempty" nullable:"true"`
+	Preferences PatchField[PreferencePatch] `json:"preferences,omitempty"`
 
-	// Persona Explicit idle-session persona selection. Omit to preserve current snapshot; null restores legacy prompts. Selecting the same ID refreshes to the current revision. History and historical snapshots remain unchanged.
-	Persona     NullablePatchField[PersonaID] `json:"persona,omitempty" nullable:"true"`
-	Preferences PatchField[PreferencePatch]   `json:"preferences,omitempty"`
+	// Prompts Replace or clear resolved prompt values; omission preserves them.
+	Prompts NullablePatchField[PromptSet] `json:"prompts,omitempty" nullable:"true"`
 
 	// ProviderProfile Opaque identity. Never infer a resource type or route from its contents.
 	ProviderProfile PatchField[ID] `json:"provider_profile,omitempty"`
@@ -4047,12 +4104,15 @@ type SessionStatusRead struct {
 // SessionSummary Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored.
 type SessionSummary struct {
 	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
-	Acp           *ACPState  `json:"acp,omitempty"`
-	Activity      Activity   `json:"activity"`
-	ActivityAt    *Timestamp `json:"activity_at" nullable:"true"`
-	Address       *string    `json:"address" nullable:"true"`
-	AutomaticName string     `json:"automatic_name"`
-	Closed        bool       `json:"closed"`
+	Acp        *ACPState  `json:"acp,omitempty"`
+	Activity   Activity   `json:"activity"`
+	ActivityAt *Timestamp `json:"activity_at" nullable:"true"`
+	Address    *string    `json:"address" nullable:"true"`
+
+	// AssistantName Display-safe assistant identity, independent of prompt content.
+	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
+	AutomaticName string         `json:"automatic_name"`
+	Closed        bool           `json:"closed"`
 
 	// ConfigurationEtag Strong opaque validator for the complete canonical representation.
 	ConfigurationEtag *ETag          `json:"configuration_etag,omitempty"`
@@ -4077,16 +4137,16 @@ type SessionSummary struct {
 	MovePending *SessionMovePending `json:"move_pending,omitempty" nullable:"true"`
 
 	// Moved Set once the session moved to another daemon; it then refuses new input (409 session_moved).
-	Moved    *SessionMoved `json:"moved,omitempty" nullable:"true"`
-	Name     string        `json:"name"`
-	ParentID *ID           `json:"parent_id" nullable:"true"`
+	Moved       *SessionMoved      `json:"moved,omitempty" nullable:"true"`
+	Name        string             `json:"name"`
+	ParentID    *ID                `json:"parent_id" nullable:"true"`
+	Preferences SessionPreferences `json:"preferences"`
+	Preview     Preview            `json:"preview"`
 
-	// Persona Immutable persona revision selected when this session was created.
-	Persona         *PersonaMetadata   `json:"persona,omitempty" nullable:"true"`
-	Preferences     SessionPreferences `json:"preferences"`
-	Preview         Preview            `json:"preview"`
-	ProviderProfile *ID                `json:"provider_profile" nullable:"true"`
-	Role            string             `json:"role"`
+	// Prompts Bounded metadata of the immutable prompt values on this session.
+	Prompts         *PromptMetadata `json:"prompts,omitempty" nullable:"true"`
+	ProviderProfile *ID             `json:"provider_profile" nullable:"true"`
+	Role            string          `json:"role"`
 
 	// RootID Opaque identity. Never infer a resource type or route from its contents.
 	RootID    ID            `json:"root_id"`

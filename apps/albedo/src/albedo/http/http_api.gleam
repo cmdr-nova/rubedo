@@ -17,6 +17,7 @@ import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
+import albedo_sdk/prompts
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -378,6 +379,7 @@ fn nullable_string(
   let #(maximum, nonempty) = case key {
     "name" -> #(4096, False)
     "effort" -> #(100, False)
+    "assistant_name" -> #(128, False)
     "client_id" -> #(512, False)
     _ -> #(512, True)
   }
@@ -396,9 +398,9 @@ pub fn creation(
     req,
     [
       "kind", "workspace", "name", "provider_profile", "model", "effort",
-      "context_window", "cyber_access", "persona", "source_session_id",
-      "checkpoint_id", "side_question_id", "parent_id", "address",
-      "initial_input_id", "task", "client_id", "mcp_servers",
+      "context_window", "cyber_access", "prompts", "assistant_name",
+      "source_session_id", "checkpoint_id", "side_question_id", "parent_id",
+      "address", "initial_input_id", "task", "client_id", "mcp_servers",
     ],
     decode.field("kind", decode.string, decode.success),
   ))
@@ -417,7 +419,7 @@ pub fn creation(
         req,
         [
           "kind", "workspace", "name", "provider_profile", "model", "effort",
-          "context_window", "cyber_access", "persona",
+          "context_window", "cyber_access", "prompts", "assistant_name",
         ],
         {
           use workspace <- decode.field(
@@ -433,7 +435,12 @@ pub fn creation(
             None,
             decode.optional(context_window()),
           )
-          use persona <- nullable_string("persona")
+          use prompt_values <- decode.optional_field(
+            "prompts",
+            None,
+            decode.optional(prompts.decoder()),
+          )
+          use assistant_name <- nullable_string("assistant_name")
           use cyber_access <- decode.optional_field(
             "cyber_access",
             None,
@@ -459,7 +466,8 @@ pub fn creation(
             effort,
             window,
             cyber_access,
-            persona,
+            prompt_values,
+            assistant_name,
           ))
         },
       )
@@ -514,7 +522,8 @@ pub fn creation(
           "task",
           "model",
           "effort",
-          "persona",
+          "prompts",
+          "assistant_name",
         ],
         {
           use parent <- decode.field(
@@ -536,7 +545,12 @@ pub fn creation(
           use task <- decode.field("task", decode.string)
           use model <- nullable_string("model")
           use effort <- nullable_string("effort")
-          use persona <- nullable_string("persona")
+          use prompt_values <- decode.optional_field(
+            "prompts",
+            None,
+            decode.optional(prompts.decoder()),
+          )
+          use assistant_name <- nullable_string("assistant_name")
           decode.success(creation.ChildSession(
             parent,
             address,
@@ -545,7 +559,8 @@ pub fn creation(
             task,
             model,
             effort,
-            persona,
+            prompt_values,
+            assistant_name,
           ))
         },
       )

@@ -109,6 +109,7 @@ pub fn reconcile_generation_with_dead_driver_does_not_wedge_failed_stops_test() 
       prepared.instructions,
       prepared.context,
       runtime_state.Resumed,
+      prepared.compaction_policy,
     )
   let gen = reference.new()
   let state =

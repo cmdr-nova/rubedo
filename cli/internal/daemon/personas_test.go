@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -183,6 +185,141 @@ func TestPersonaSaveMissingResponseETagIsUncertain(t *testing.T) {
 	protocolErr, invalid := errors.AsType[*ProtocolError](err)
 	if _, uncertain := errors.AsType[*UncertainOutcomeError](err); !uncertain || !invalid || protocolErr.Code != "invalid_response" || nextETag != "" {
 		t.Fatalf("save without response ETag yielded %q, %T: %v", nextETag, err, err)
+	}
+}
+
+func TestPersonaCreationDefaultsSerializeOnlyWhenSelectedAndRespectExplicitModel(t *testing.T) {
+	effort := "high"
+	for _, test := range []struct {
+		wantProvider any
+		wantModel    any
+		wantEffort   any
+		name         string
+		personaModel string
+		provider     string
+		model        string
+		selected     bool
+		explicit     bool
+	}{
+		{name: "no persona selected", personaModel: "codex/gpt-6.1-sol"},
+		{name: "qualified human default", selected: true, personaModel: "codex/gpt-6.1-sol", wantProvider: "codex", wantModel: "gpt-6.1-sol", wantEffort: "high"},
+		{name: "bare human default keeps profile", selected: true, personaModel: "gpt-6.1-sol", wantModel: "gpt-6.1-sol", wantEffort: "high"},
+		{name: "explicit creation model wins", selected: true, explicit: true, personaModel: "codex/gpt-6.1-sol", provider: "anthropic", model: "claude-sonnet", wantProvider: "anthropic", wantModel: "claude-sonnet", wantEffort: "high"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := CreateSessionRequest{Workspace: "/project"}
+			if test.explicit {
+				request.Provider, request.Model = test.provider, test.model
+			}
+			if test.selected {
+				definition := PersonaDefinition{Model: &test.personaModel, Effort: &effort}
+				if err := ApplyPersonaDefaults(definition, &request, test.explicit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			payload := captureCreationPayload(t, request)
+			if payload["provider_profile"] != test.wantProvider || payload["model"] != test.wantModel || payload["effort"] != test.wantEffort {
+				t.Fatalf("creation payload defaults = profile:%v model:%v effort:%v", payload["provider_profile"], payload["model"], payload["effort"])
+			}
+		})
+	}
+}
+
+func captureCreationPayload(t *testing.T, request CreateSessionRequest) map[string]any {
+	t.Helper()
+	var payload map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || !strings.HasPrefix(r.URL.Path, "/sessions/") {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode create payload: %v", err)
+		}
+		testwire.WriteProblem(w, http.StatusBadRequest, "captured", "payload captured")
+	}))
+	defer server.Close()
+	conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
+	if _, err := CreateSession(t.Context(), conn, request); err == nil {
+		t.Fatal("expected the payload-capture refusal")
+	}
+	return payload
+}
+
+func TestSelectSessionPersonaDefaultsPatchModelOnlyOnOptIn(t *testing.T) {
+	for _, modelCase := range []struct {
+		name        string
+		model       string
+		wantModel   string
+		wantProfile string
+	}{
+		{name: "qualified", model: "codex/gpt-6.1-sol", wantProfile: "codex", wantModel: "gpt-6.1-sol"},
+		{name: "bare", model: "gpt-6.1-sol", wantModel: "gpt-6.1-sol"},
+	} {
+		for _, applyDefaults := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/defaults-%v", modelCase.name, applyDefaults), func(t *testing.T) {
+				var patch map[string]any
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.Method == http.MethodGet && r.URL.Path == "/extensions/personas/items/reviewer":
+						w.Header().Set("ETag", `"persona-1"`)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"id": "reviewer", "revision": 1, "name": "Reviewer", "description": "",
+							"workspace": "/project", "model": modelCase.model, "effort": "high",
+							"source": "/project/.albedo/personas/reviewer.md", "instructions": "Review carefully",
+							"includes": []string{}, "archived": false, "compaction": nil,
+						})
+					case r.Method == http.MethodPatch && r.URL.Path == "/sessions/session/configuration":
+						if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+							t.Errorf("decode configuration patch: %v", err)
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"application": map[string]any{"desired_revision": "composition-1", "loaded_revision": nil, "needs_reload": true},
+							"resource": map[string]any{
+								"etag": `"next"`, "url": "/sessions/session/configuration",
+								"value": map[string]any{
+									"assistant_name": "Reviewer", "effort": "high", "fast": false, "id": "session",
+									"model": "gpt-6.1-sol", "name": nil,
+									"preferences": map[string]any{"archived": false, "pin_order": nil, "pinned": false},
+									"prompts":     nil, "provider_profile": "codex", "revision": "config-2",
+									"selection": map[string]any{"extensions": map[string]any{}, "instructions": map[string]any{}, "mcp": map[string]any{}, "skills": map[string]any{}},
+									"workspace": "/project", "context_window": nil, "cyber_access": nil,
+								},
+							},
+						})
+					default:
+						t.Errorf("unexpected request %s %s", r.Method, r.URL)
+						http.NotFound(w, r)
+					}
+				}))
+				defer server.Close()
+				conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
+				session := Session{ID: "session", Workspace: "/project", ETag: `"old"`}
+				if _, err := SelectSessionPersona(t.Context(), conn, session, "reviewer", applyDefaults); err != nil {
+					t.Fatal(err)
+				}
+				if applyDefaults {
+					if got := patch["model"]; got != modelCase.wantModel {
+						t.Errorf("model = %v, want %s", got, modelCase.wantModel)
+					}
+					if modelCase.wantProfile != "" {
+						if got := patch["provider_profile"]; got != modelCase.wantProfile {
+							t.Errorf("provider_profile = %v, want %s", got, modelCase.wantProfile)
+						}
+					} else if _, exists := patch["provider_profile"]; exists {
+						t.Errorf("bare model patch inferred provider_profile=%v", patch["provider_profile"])
+					}
+					if got := patch["effort"]; got != "high" {
+						t.Errorf("effort = %v, want high", got)
+					}
+				} else {
+					for _, field := range []string{"provider_profile", "model", "effort"} {
+						if _, exists := patch[field]; exists {
+							t.Errorf("opt-out patch unexpectedly included %s=%v", field, patch[field])
+						}
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -19,12 +19,13 @@ import albedo_sdk/host
 import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/mail
-import albedo_sdk/personas
+import albedo_sdk/prompt_files as prompt_file_loader
+import albedo_sdk/prompts as prompt_values
 import albedo_sdk/rpc
 import albedo_sdk/service as http_service
 import albedo_sdk/session_control as agents
 import albedo_sdk/session_identity as identity
-import albedo_sdk/session_persona
+import albedo_sdk/session_prompts
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Worktrees}
@@ -38,7 +39,7 @@ import gleam/result
 import gleam/string
 
 const instructions =
-  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before choosing an explicit model; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Call await agents.models(cyber_access=\"daybreak_blue\") for only models that the currently resolved Codex account of each profile advertises as Blue; unknown account/catalog state raises an error, and the provider can still refuse at request time. Blue children require agents.self.spawn(..., model=\"provider/model\", cyber_access=\"daybreak_blue\"); children without that opt-in are standard. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Optional effort selects a supported reasoning tier. Pass it when the task or loaded instructions specify a tier; otherwise omit it and let the harness choose rather than guessing from task difficulty. Call await agents.personas() to discover imported personas available in your workspace. Pass persona=\"slug\" to spawn or start; model is optional with a persona, an explicit model overrides its default, and children do not inherit the parent persona. Handles and snapshots expose persona metadata or None; persona instructions are not role or task text. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, effort=None, persona=None, deliverable=None, evidence_bar=None, falsifier=None, verifier=None, cyber_access=None, worktree=False): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish; await child.set_verifier(command) replaces it and set_verifier(None) clears it, so drop one that can no longer pass). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0, open_only=True, top_level_only=False) lists open sessions, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. open_only keeps sessions that are not closed, including idle ones; set open_only=False for history. top_level_only keeps sessions with no parent. Both apply before limit and offset. When something is slow, a job looks stuck, or you want to see what you, a child, or another session still have running on this machine, check with await resources.query(query=\"\", process=None, cwd=None, session=None) (e.g. await resources.query() for every session's live processes, await resources.query(\"cargo\"), or await resources.query(session=\"self\")): it returns a record with .processes, .sessions, .cpu_percent, and .memory_bytes, listing each matching live process (each session's kernel, its run jobs, and what they started) with the session id and job_id it belongs to (query matches the process name, command, or session name; process matches the process name or command; cwd filters by directory; session takes \"self\", \"parent\", a session name or id, or an agent handle). await agents.start(task, name, model, cwd=None, role=None, effort=None, persona=None, worktree=False) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads, or pass worktree=True (or a Worktree from worktrees.create() / worktrees.get()) to spawn(...) or start(...) to run the agent's kernel in its own isolated worktree. Every handle's .worktree holds that Worktree, or None. child.close() does not delete a worktree automatically: remove it explicitly with await worktrees.remove(child.worktree.id) once its work is merged."
+  "Agents are sessions you spawn to work in parallel; every call is async. A lead session can keep a few long-lived peers for distinct areas, reusing useful context and starting fresh when context is unrelated; the right set depends on the project. agents.self is your handle (id, name, depth, parent). Call await agents.models() once before choosing an explicit model; every entry is provider/model, your own provider's included, and selecting one routes the child through that provider. Call await agents.models(cyber_access=\"daybreak_blue\") for only models that the currently resolved Codex account of each profile advertises as Blue; unknown account/catalog state raises an error, and the provider can still refuse at request time. Blue children require agents.self.spawn(..., model=\"provider/model\", cyber_access=\"daybreak_blue\"); children without that opt-in are standard. Within the same model tier and family, prefer the one with the newest version number or release date: later versions are generally better, while usually being no more expensive. This doesn't change what tier you pick for a task. If the user asks for a specific model, use that one. Optional effort selects a supported reasoning tier. Pass it when the task or loaded instructions specify a tier; otherwise omit it and let the harness choose rather than guessing from task difficulty. Use `prompts.PromptSet(system=..., compaction=prompts.CompactionPolicy(mode=\"augment\", instructions=\"...\"), sources=...)` for reusable values. `prompts.PromptSource(name=..., path=...)` records descriptive provenance, not permissions. `await prompts.load_files(paths)` reads explicitly named UTF-8 files, and `prompts.compose(a, b)` joins prompt text while clearing catalog id/revision in derived provenance. Optional `await personas.list()` and `await personas.load(id)` discover and resolve named catalog entries; the latter returns a PromptSet. Pass a value with prompts= and set assistant_name= separately. Prompts never choose a model or effort. Then child = await agents.self.spawn(task, name=\"scout\", model=<one of models()>, prompts=None, assistant_name=None, effort=None, deliverable=None, evidence_bar=None, falsifier=None, verifier=None, cyber_access=None, worktree=False): it returns as soon as the child exists, and its answer arrives later as <mail> and wakes your next turn, so spawn independent children back to back and end your turn (verifier is an optional shell command that must exit 0 before the child can mail its parent or finish; await child.set_verifier(command) replaces it and set_verifier(None) clears it, so drop one that can no longer pass). Talk with await mail.submit(child, text). await agents.self.children() and siblings() return live snapshots (running, closed). running=False means no active turn; a new child may still be waiting for its kernel and have no transcript yet. It does not prove spawn failed; wait for its mail rather than cancelling it on that snapshot. await child.switch(model) returns {model: provider/model, pending: bool}; it switches your own child or peer at its next request without stopping its turn, replacing any pending switch, and mails you if late history projection fails. await child.cancel() stops its turn, and child.cancel(tree=True) the turns of everything beneath it; await agents.cancel_all(tree=True) stops every child you have, and their descendants, in one call, so use it when the user says to stop the swarm; await child.close() when you are done with it keeps its messages and files and frees its kernel. await agents.get(to) returns a live handle for \"parent\", a family name, or any session id. On any handle, await h.messages(seq=0, offset=0, limit=4000) reads a page of that session's messages from row seq on (content, next_offset) and await h.search_messages(pattern) finds rows by seq: any session may read any other, so you can see what a child or another session did without waiting for mail. await agents.sessions(query=\"\", cwd=None, limit=20, offset=0, open_only=True, top_level_only=False) lists open sessions, most recently active first, as snapshots that also carry cwd, model, last_active, and matches; with a query it keeps sessions whose title or name contains it or whose messages do, and matches holds up to 3 of each one's newest matching rows as {seq, preview} to read with messages(seq=...). cwd keeps one directory. open_only keeps sessions that are not closed, including idle ones; set open_only=False for history. top_level_only keeps sessions with no parent. Both apply before limit and offset. When something is slow, a job looks stuck, or you want to see what you, a child, or another session still have running on this machine, check with await resources.query(query=\"\", process=None, cwd=None, session=None) (e.g. await resources.query() for every session's live processes, await resources.query(\"cargo\"), or await resources.query(session=\"self\")): it returns a record with .processes, .sessions, .cpu_percent, and .memory_bytes, listing each matching live process (each session's kernel, its run jobs, and what they started) with the session id and job_id it belongs to (query matches the process name, command, or session name; process matches the process name or command; cwd filters by directory; session takes \"self\", \"parent\", a session name or id, or an agent handle). await agents.start(task, name, model=None, cwd=None, role=None, effort=None, prompts=None, assistant_name=None, worktree=False) starts a root peer you own, and await agents.set_role(text, id=None) labels one; failures raise AgentsError. Only the user deletes agents: if one should go, ask them. Children nest at most 3 deep and 12 open per parent; mail any session by id instead of nesting to reach it. Children share your workspace, so give two children the same files only if one only reads, or pass worktree=True (or a Worktree from worktrees.create() / worktrees.get()) to spawn(...) or start(...) to run the agent's kernel in its own isolated worktree. Every handle's .worktree holds that Worktree, or None. child.close() does not delete a worktree automatically: remove it explicitly with await worktrees.remove(child.worktree.id) once its work is merged."
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -47,7 +48,10 @@ pub fn extension() -> extension.Extension {
     ["mail"],
     [
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.ToolPlugin(instructions, [], ["agents"], [
+      extension.ToolPlugin(instructions, [], ["agents", "prompts"], [
+        #("prompts", fn(context: host.Context, method, args) {
+          load_prompt_files(context, method, args)
+        }),
         #("agents", fn(context: host.Context, method, args) {
           handle(
             context.storage,
@@ -60,7 +64,6 @@ pub fn extension() -> extension.Extension {
             context.correspondents,
             context.control,
             context.kernel_resources,
-            context.personas,
             method,
             args,
           )
@@ -318,6 +321,30 @@ fn run_verifier(cwd: String, command: String) -> Result(Nil, String) {
   }
 }
 
+fn load_prompt_files(
+  _context: host.Context,
+  method: String,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, #(String, String)) {
+  case method {
+    "prompts.load_files" -> {
+      use paths <- result.try(
+        decode.run(
+          args,
+          decode.field("paths", decode.list(decode.string), decode.success),
+        )
+        |> result.map_error(fn(_) {
+          #("invalid", "paths must be a list of strings")
+        }),
+      )
+      prompt_file_loader.load(paths)
+      |> result.map(prompt_values.encode)
+      |> result.map_error(fn(reason) { #("invalid", reason) })
+    }
+    _ -> Error(#("not_found", "unknown prompts operation"))
+  }
+}
+
 fn handle(
   db: storage.Storage,
   inbox: input.Inbox,
@@ -329,7 +356,6 @@ fn handle(
   correspondents: family.Correspondents,
   control: agents.Control,
   kernels: kernel.Resources,
-  catalog: personas.Reader,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -348,7 +374,6 @@ fn handle(
         correspondents,
         control,
         kernels,
-        catalog,
         method,
         args,
       )
@@ -380,24 +405,40 @@ type WorktreeRequest {
   ExistingWorktree(String)
 }
 
-fn persona_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
-  use selected <- result.try(rpc.args(
+fn prompts_arg(
+  args: dynamic.Dynamic,
+) -> Result(Option(prompt_values.PromptSet), String) {
+  rpc.args(
     args,
     decode.optional_field(
-      "persona",
+      "prompts",
+      None,
+      decode.optional(prompt_values.decoder()),
+      decode.success,
+    ),
+    "prompts must be a prompt value or null",
+  )
+}
+
+fn assistant_name_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {
+  use name <- result.try(rpc.args(
+    args,
+    decode.optional_field(
+      "assistant_name",
       None,
       decode.optional(decode.string),
       decode.success,
     ),
-    "persona must be a string or null",
+    "assistant_name must be a string or null",
   ))
-  case selected {
-    Some(id) ->
-      case string.trim(id) {
-        "" -> Error("persona must not be empty")
-        _ -> Ok(selected)
-      }
+  case name {
     None -> Ok(None)
+    Some(value) ->
+      case string.trim(value), string.byte_size(value) <= 128 {
+        "", _ -> Error("assistant_name must not be empty")
+        _, False -> Error("assistant_name is at most 128 UTF-8 bytes")
+        trimmed, True -> Ok(Some(trimmed))
+      }
   }
 }
 
@@ -542,7 +583,6 @@ fn dispatch(
   correspondents: family.Correspondents,
   control: agents.Control,
   kernels: kernel.Resources,
-  catalog: personas.Reader,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -566,24 +606,19 @@ fn dispatch(
       agents.models(control, session, cyber_access)
       |> result.map(fn(models) { json.array(models, json.string) })
     }
-    "agents.personas" -> {
-      let workspace = session_cwd(db, session)
-      use items <- result.try(
-        catalog.list_metadata(workspace)
-        |> result.map_error(personas.error_message),
-      )
-      Ok(json.array(items, personas.encode_metadata))
-    }
     "agents.start" -> {
       use task <- result.try(service.text(args, "task"))
       use name <- result.try(service.text(args, "name"))
       use model <- result.try(service.text(args, "model"))
       use effort <- result.try(requested_effort(args))
-      use selected <- result.try(persona_arg(args))
+      use prompt_value <- result.try(prompts_arg(args))
+      use assistant_name <- result.try(assistant_name_arg(args))
       let base = base_workspace(db, args, session)
-      use persona <- result.try(
-        personas.resolve(catalog, base, selected)
-        |> result.map_error(personas.error_message),
+      use _ <- result.try(
+        case string.trim(model) == "" && prompt_value == None {
+          True -> Error("provide a model or prompts")
+          False -> Ok(Nil)
+        },
       )
       let role =
         decode.run(
@@ -595,7 +630,17 @@ fn dispatch(
         with_worktree(db, worktrees, args, name, session, base, fn(dir) {
           agents.start(
             control,
-            agents.Peer(session, task, name, model, dir, role, effort, persona),
+            agents.Peer(
+              session,
+              task,
+              name,
+              model,
+              dir,
+              role,
+              effort,
+              prompt_value,
+              assistant_name,
+            ),
           )
           |> result.map(fn(info) { #(info, info.id) })
         }),
@@ -607,12 +652,9 @@ fn dispatch(
       use name <- result.try(service.text(args, "name"))
       use model <- result.try(service.text(args, "model"))
       use effort <- result.try(requested_effort(args))
-      use selected <- result.try(persona_arg(args))
+      use prompt_value <- result.try(prompts_arg(args))
+      use assistant_name <- result.try(assistant_name_arg(args))
       let base = base_workspace(db, args, session)
-      use persona <- result.try(
-        personas.resolve(catalog, base, selected)
-        |> result.map_error(personas.error_message),
-      )
       let verifier =
         decode.run(
           args,
@@ -627,8 +669,7 @@ fn dispatch(
           scalars.length(verifier) <= 4096
         {
           "", _, _ -> Error("task is empty; say what the child should do")
-          _, "", _ if selected == None ->
-            Error("model is required; pick one from await agents.models()")
+          _, "", _ if prompt_value == None -> Error("provide a model or prompts")
           _, _, False -> Error("verifier is at most 4096 characters")
           _, _, True -> Ok(Nil)
         },
@@ -650,7 +691,8 @@ fn dispatch(
               dir,
               verifier,
               cyber_access,
-              persona,
+              prompt_value,
+              assistant_name,
             ),
           )
           |> result.map(fn(member) { #(member, member.session) })
@@ -983,11 +1025,14 @@ fn handle_fields(
     None -> #(family.name_of(db, session), 0, None)
   }
   let cwd = session_cwd(db, session)
-  let persona =
-    session_persona.read_metadata_for(db, session) |> result.unwrap(None)
+  let prompts =
+    session_prompts.read_metadata_for(db, session) |> result.unwrap(None)
+  let assistant_name =
+    session_prompts.read_assistant_name_for(db, session) |> result.unwrap(None)
   [
     #("id", json.string(session)),
-    #("persona", json.nullable(persona, personas.encode_metadata)),
+    #("prompts", json.nullable(prompts, prompt_values.encode_metadata)),
+    #("assistant_name", json.nullable(assistant_name, json.string)),
     #("name", json.string(name)),
     #("depth", json.int(depth)),
     #("parent", json.nullable(parent, parent_json(db, _, depth))),
@@ -1119,7 +1164,6 @@ pub const uses = [
   capability.History,
   capability.Inbox,
   capability.KernelResources,
-  capability.Providers,
   capability.Mail,
   capability.Remote,
   capability.SessionControl,

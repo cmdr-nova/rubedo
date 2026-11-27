@@ -30,6 +30,8 @@ and the [repository agent instructions](../AGENTS.md).
 - [Operations](operations.md): durable admission, receipts, and recovery.
 - [Inbox](inbox.md): every input a session will read, in order, and the queue.
 - [Agents](agent-sessions.md): child sessions, mail, and verification.
+- [Prompt values](prompts.md): resolved instructions and bounded source
+  metadata.
 - [Personas](personas.md): imported instructions, immutable revisions, and
   selection.
 - [Workspaces](workspaces.md): locations, linked workspaces, and session moves.

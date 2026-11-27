@@ -26,8 +26,15 @@ function reportSettingsRevision(group: string, etag: string): void {
 export type Phase = components['schemas']['SessionStatus']['phase'];
 export type CompactionProgress = components['schemas']['CompactionProgress'];
 
+export type PromptSource = components['schemas']['PromptSource'];
+export type PromptSet = components['schemas']['PromptSet'];
+export type PromptMetadata = components['schemas']['PromptMetadata'];
+export type SessionConfiguration =
+  components['schemas']['SessionConfiguration'];
+export type SessionConfigurationResource =
+  components['schemas']['SessionConfigurationResource'];
 export type Session = components['schemas']['SessionSummary'] & {
-  configuration_resource?: components['schemas']['SessionConfigurationResource'];
+  configuration_resource?: SessionConfigurationResource;
 };
 export type PreferencePatch = components['schemas']['PreferencePatch'];
 export type SelectionPatch = components['schemas']['SelectionPatch'];
@@ -1466,13 +1473,52 @@ export type Choice = Pick<
   components['schemas']['SessionConfiguration'],
   'provider_profile' | 'model' | 'effort'
 > & { cyber_access?: null | 'daybreak_blue' };
-export type SessionConfiguration =
-  components['schemas']['SessionConfiguration'];
 
 export type Persona = components['schemas']['PersonaMetadata'];
+export type PersonaCompaction =
+  components['schemas']['PersonaCompactionPolicy'];
 export type PersonaDetail = components['schemas']['PersonaDefinition'];
 export type PersonaWrite = components['schemas']['PersonaWrite'];
 export type PersonaReloadResult = components['schemas']['PersonaReloadResult'];
+
+/** Bind a loaded catalog definition to an immutable, generic prompt value. */
+export function promptsForPersona(persona: PersonaDetail): PromptSet {
+  return {
+    system: persona.instructions.trim() ? persona.instructions : null,
+    compaction: persona.compaction ?? null,
+    sources: [
+      {
+        name: persona.name,
+        path: persona.source,
+        workspace: persona.workspace,
+        id: persona.id,
+        revision: persona.revision,
+      },
+    ],
+  };
+}
+
+/** Map opt-in catalog defaults without guessing a profile for legacy model IDs. */
+export function defaultsForPersona(
+  persona: Pick<PersonaDetail, 'model' | 'effort'>,
+): Pick<SessionConfigPatch, 'provider_profile' | 'model' | 'effort'> {
+  const defaults: Pick<
+    SessionConfigPatch,
+    'provider_profile' | 'model' | 'effort'
+  > = {};
+  if (persona.model) {
+    const slash = persona.model.indexOf('/');
+    if (slash > 0) {
+      defaults.provider_profile = persona.model.slice(0, slash);
+      defaults.model = persona.model.slice(slash + 1);
+    } else {
+      defaults.model = persona.model;
+    }
+  }
+  if (persona.effort != null) defaults.effort = persona.effort;
+  return defaults;
+}
+
 export async function personas(workspace: string): Promise<Persona[]> {
   const { data } = await requestRaw<{ items: Persona[] }>(
     'GET',
@@ -1578,12 +1624,49 @@ export async function archivePersona(
   );
 }
 
+// Preserve unknown fields in the proof: a rejected request must not match a
+// valid receipt merely because its unrecognized fields were discarded.
+function normalizedPrompts(value: unknown): string | null {
+  if (value == null) return 'null';
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const prompts = value as Record<string, unknown>;
+  const sources = prompts.sources === undefined ? [] : prompts.sources;
+  if (!Array.isArray(sources)) return null;
+  if (
+    sources.some(
+      (source) =>
+        source === null || typeof source !== 'object' || Array.isArray(source),
+    )
+  )
+    return null;
+  return JSON.stringify(
+    {
+      ...prompts,
+      system: prompts.system ?? null,
+      compaction: prompts.compaction ?? null,
+      sources: sources.map((source) => ({
+        ...source,
+        workspace: source.workspace ?? null,
+        id: source.id ?? null,
+        revision: source.revision ?? null,
+      })),
+    },
+    (_key, entry) =>
+      entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+        ? Object.fromEntries(
+            Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)),
+          )
+        : entry,
+  );
+}
+
 /** Starts a session in a folder; null choices take the defaults. */
 export async function createSession(
   workspace: string,
   choice: Choice,
   sessionId = uuidv7(),
-  personaId?: string,
+  prompts?: PromptSet,
+  assistantName?: string | null,
 ): Promise<Session> {
   // If-None-Match makes the PUT a create: it never replaces a session.
   try {
@@ -1597,7 +1680,10 @@ export async function createSession(
           kind: 'new',
           workspace,
           ...choice,
-          ...(personaId ? { persona: personaId } : {}),
+          ...(prompts !== undefined ? { prompts } : {}),
+          ...(assistantName !== undefined
+            ? { assistant_name: assistantName }
+            : {}),
         },
       }),
     );
@@ -1606,9 +1692,13 @@ export async function createSession(
     // identity or reuse an existing one without proving the submitted intent.
     const existing = await getSession(sessionId).catch(() => null);
     const submitted = existing?.creation?.submitted;
+    const savedPrompts =
+      submitted?.kind === 'new' ? normalizedPrompts(submitted.prompts) : null;
+    const requestedPrompts = normalizedPrompts(prompts);
     if (
       existing &&
       submitted?.kind === 'new' &&
+      !Object.hasOwn(submitted, 'persona') &&
       submitted.workspace === workspace &&
       submitted.name === null &&
       submitted.context_window == null &&
@@ -1616,7 +1706,9 @@ export async function createSession(
       submitted.model === choice.model &&
       submitted.effort === (choice.effort ?? null) &&
       (submitted.cyber_access ?? null) === (choice.cyber_access ?? null) &&
-      (submitted.persona ?? null) === (personaId ?? null)
+      savedPrompts !== null &&
+      savedPrompts === requestedPrompts &&
+      (submitted.assistant_name ?? null) === (assistantName ?? null)
     )
       return existing;
     throw error;
@@ -1624,12 +1716,7 @@ export async function createSession(
 }
 
 /** Conditional configuration edits preserve an observed validator and surface stale writes. */
-export type SessionConfigPatch =
-  | Partial<Choice>
-  | { preferences: PreferencePatch }
-  | { context_window: number | null }
-  | { selection: SelectionPatch }
-  | { persona: string | null; apply_persona_defaults: boolean };
+export type SessionConfigPatch = components['schemas']['SessionPatch'];
 
 export async function configureSession(
   sessionId: string,

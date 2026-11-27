@@ -96,7 +96,6 @@ pub fn kernel_routes(
       id,
       workspace,
       extension.searches(composition.extensions(composed)),
-      extension.persona_catalog(owner, composition.extensions(composed)),
       worktree.capability(
         extension.worktree_providers(composition.extensions(composed)),
         followers,
@@ -188,6 +187,7 @@ pub fn session_over(
     cached.instructions,
     cached.context,
     origin,
+    cached.compaction_policy,
   )
 }
 

@@ -322,8 +322,8 @@ func (p SelectionPatch) MarshalJSON() ([]byte, error) {
 }
 func (p SessionPatch) MarshalJSON() ([]byte, error) {
 	fields := map[string]any{}
-	if p.ApplyPersonaDefaults.present {
-		fields["apply_persona_defaults"] = p.ApplyPersonaDefaults
+	if p.AssistantName.present {
+		fields["assistant_name"] = p.AssistantName
 	}
 	if p.CatalogRevision.present {
 		fields["catalog_revision"] = p.CatalogRevision
@@ -346,11 +346,11 @@ func (p SessionPatch) MarshalJSON() ([]byte, error) {
 	if p.Name.present {
 		fields["name"] = p.Name
 	}
-	if p.Persona.present {
-		fields["persona"] = p.Persona
-	}
 	if p.Preferences.present {
 		fields["preferences"] = p.Preferences
+	}
+	if p.Prompts.present {
+		fields["prompts"] = p.Prompts
 	}
 	if p.ProviderProfile.present {
 		fields["provider_profile"] = p.ProviderProfile

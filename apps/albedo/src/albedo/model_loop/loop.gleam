@@ -941,6 +941,7 @@ pub fn summarize_branch(
         None -> compaction.branch_summary_instructions
       },
       None,
+      compaction.BranchSummary,
     ),
   )
   |> result.map(fn(summary) { summary.text })
@@ -2441,9 +2442,18 @@ fn summarize(
     previous,
     evicted,
     max_output_tokens,
-    instructions,
+    _,
     replay,
+    _,
   ) = request
+  let compaction.SummaryPrompt(instructions, task) =
+    compaction.summary_prompt(request, state.prepared.compaction_policy)
+  use <- bool.guard(
+    task != None && replay != None,
+    Error(compaction.Failed(
+      "a custom compaction system prompt requires a standalone request with source history",
+    )),
+  )
   let summary_request = case replay {
     Some(current) ->
       replayed(
@@ -2459,6 +2469,7 @@ fn summarize(
         previous,
         match_entries(original_entries, evicted),
         instructions,
+        task,
       )
   }
   let summary_request =
@@ -2578,6 +2589,7 @@ fn separate(
   previous: Option(String),
   evicted: List(transcript.Entry),
   instructions: String,
+  task: Option(String),
 ) -> types.Request {
   let opening = case previous {
     Some(previous) ->
@@ -2597,6 +2609,11 @@ fn separate(
     list.flatten([
       opening,
       kept_evicted,
+      case task {
+        Some(task) ->
+          stamped_entries([types.User(note.wrap("compaction", task))], None)
+        None -> []
+      },
       stamped_entries([types.User(summary_close)], None),
     ])
   let base =

@@ -123,17 +123,118 @@ func (r PersonaReloadResult) Message() string {
 	return message.String()
 }
 
-func SelectSessionPersona(ctx context.Context, conn *Connection, session Session, id string, applyDefaults bool) (Session, error) {
-	var selected any
-	if id != "" {
-		selected = id
+// PersonaPrompts resolves a catalog definition at the human adapter boundary.
+// Session configuration stores the resulting value and provenance, never a live
+// catalog reference.
+func PersonaPrompts(definition PersonaDefinition) protocol.PromptSet {
+	var system *string
+	if strings.TrimSpace(definition.Instructions) != "" {
+		system = &definition.Instructions
 	}
-	saved, err := patchSession(ctx, conn, session.ID, session.ETag, map[string]any{"persona": selected, "apply_persona_defaults": applyDefaults})
+	var revision *int64
+	if definition.Revision > 0 {
+		revision = &definition.Revision
+	}
+	workspace := string(definition.Workspace)
+	source := protocol.PromptSource{
+		Name: definition.Name, Path: definition.Source,
+		Workspace: &workspace,
+		ID:        optionalText(string(definition.ID)), Revision: revision,
+	}
+	return protocol.PromptSet{
+		System: system, Compaction: definition.Compaction,
+		Sources: []protocol.PromptSource{source},
+	}
+}
+
+type PersonaDefaults struct {
+	ProviderProfile string
+	Model           string
+	Effort          string
+}
+
+// PersonaDefaultsFor resolves authored model defaults into the separate wire fields.
+func PersonaDefaultsFor(definition PersonaDefinition) (PersonaDefaults, error) {
+	defaults := PersonaDefaults{}
+	if definition.Model != nil {
+		if *definition.Model == "" {
+			return PersonaDefaults{}, fmt.Errorf("persona model must not be empty")
+		}
+		if strings.Contains(*definition.Model, "/") {
+			profile, model, _ := strings.Cut(*definition.Model, "/")
+			if profile == "" || model == "" {
+				return PersonaDefaults{}, fmt.Errorf("persona model %q must be provider/model", *definition.Model)
+			}
+			defaults.ProviderProfile = profile
+			defaults.Model = model
+		} else {
+			defaults.Model = *definition.Model
+		}
+	}
+	if definition.Effort != nil {
+		defaults.Effort = *definition.Effort
+	}
+	return defaults, nil
+}
+
+// ApplyPersonaDefaults applies a selected human persona's defaults, unless the
+// person explicitly chose a model; its effort default remains independent.
+func ApplyPersonaDefaults(definition PersonaDefinition, request *CreateSessionRequest, explicitModel bool) error {
+	if request == nil {
+		return fmt.Errorf("persona defaults require a creation request")
+	}
+	if explicitModel {
+		definition.Model = nil
+	}
+	defaults, err := PersonaDefaultsFor(definition)
+	if err != nil {
+		return err
+	}
+	if !explicitModel && defaults.Model != "" {
+		request.Model = defaults.Model
+		if defaults.ProviderProfile != "" {
+			request.Provider = defaults.ProviderProfile
+		}
+	}
+	if defaults.Effort != "" {
+		request.Effort = defaults.Effort
+	}
+	return nil
+}
+
+func SelectSessionPersona(ctx context.Context, conn *Connection, session Session, id string, applyDefaults bool) (Session, error) {
+	patch := map[string]any{"prompts": nil, "assistant_name": nil}
+	if id != "" {
+		definition, _, err := GetPersona(ctx, conn, session.Workspace, id)
+		if err != nil {
+			return Session{}, err
+		}
+		prompts := PersonaPrompts(definition)
+		patch["prompts"] = prompts
+		patch["assistant_name"] = definition.Name
+		if applyDefaults {
+			defaults, err := PersonaDefaultsFor(definition)
+			if err != nil {
+				return Session{}, err
+			}
+			if defaults.Model != "" {
+				patch["model"] = defaults.Model
+				if defaults.ProviderProfile != "" {
+					patch["provider_profile"] = defaults.ProviderProfile
+				}
+			}
+			if defaults.Effort != "" {
+				patch["effort"] = defaults.Effort
+			}
+		}
+	}
+	saved, err := patchSession(ctx, conn, session.ID, session.ETag, patch)
 	if err != nil {
 		return Session{}, err
 	}
 	session.wire.ConfigurationResource = protocol.SessionConfigurationResource{URL: session.wire.ConfigurationResource.URL, ETag: saved.ETag, Value: saved.Value}
-	session.wire.Persona = saved.Value.Persona
+	session.wire.Prompts = saved.Value.Prompts
+	session.wire.AssistantName = saved.Value.AssistantName
 	session.wire.ProviderProfile = saved.Value.ProviderProfile
 	session.wire.Model = saved.Value.Model
 	session.wire.Effort = saved.Value.Effort

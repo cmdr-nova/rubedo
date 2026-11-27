@@ -1,5 +1,10 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { ApiError, configureSession, type Choice } from '../api';
+import {
+  ApiError,
+  configureSession,
+  type Choice,
+  type SessionConfigPatch,
+} from '../api';
 import { sessions } from '../sessions.svelte';
 import {
   choiceQueue,
@@ -77,11 +82,15 @@ class ModelChoiceLane {
     let failure: { code: string | null; message: string } | null = null;
     try {
       const observed = this.validators.get(request) ?? '';
-      const saved = await configureSession(
-        request.sessionId,
-        request.choice,
-        observed,
-      );
+      const change: SessionConfigPatch = {
+        ...(request.choice.provider_profile
+          ? { provider_profile: request.choice.provider_profile }
+          : {}),
+        ...(request.choice.model ? { model: request.choice.model } : {}),
+        effort: request.choice.effort,
+        cyber_access: request.choice.cyber_access,
+      };
+      const saved = await configureSession(request.sessionId, change, observed);
       if (
         this.queue.pending &&
         this.validators.get(this.queue.pending) === observed

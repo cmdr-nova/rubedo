@@ -1,14 +1,11 @@
-"""Live identity changes must preserve settings and historical fork identities."""
+"""Prompt-value edits preserve settings, pinned history, and assistant identity."""
 
 import json
-import threading
 import unittest
-import urllib.error
 
 from harness import (
     Albedo,
     Provider,
-    exclusive,
     operation_id,
     peer_daemon,
     text,
@@ -17,16 +14,11 @@ from harness import (
 from persona_switch_support import transfer_session
 
 
-class PersonaSwitchTest(unittest.TestCase):
+class PromptValueSwitchTest(unittest.TestCase):
     def setUp(self):
         self.provider = Provider(
-            lambda _request: text("persona switch fixture answer"),
-            catalog={
-                "data": [
-                    {"id": model}
-                    for model in ("fixture-model", "persona-default", "override-model")
-                ]
-            },
+            lambda _request: text("prompt value fixture answer"),
+            catalog={"data": [{"id": "fixture-model"}]},
         )
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider).__enter__()
@@ -36,38 +28,27 @@ class PersonaSwitchTest(unittest.TestCase):
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def import_persona(self, slug, body, *, etag=None, defaults=""):
-        directory = self.app.workspace / ".albedo" / "personas"
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{slug}.md"
-        path.write_text(f"---\nname: {slug}\n{defaults}---\n{body}")
-        with self.app.api(
-            "/extensions/personas/import",
-            {"workspace": str(self.app.workspace), "path": str(path)},
-            method="POST",
-            headers={"If-Match": etag} if etag else {"If-None-Match": "*"},
-        ) as response:
-            return json.load(response), response.headers["ETag"]
-
-    def create(self, persona=None):
+    def create(self, prompts=None, assistant_name=None):
         session = operation_id()
         body = {
             "kind": "new",
             "workspace": str(self.app.workspace),
             "provider_profile": self.app.profile,
         }
-        if persona is not None:
-            body["persona"] = persona
-        self.api(
+        if prompts is not None:
+            body["prompts"] = prompts
+        if assistant_name is not None:
+            body["assistant_name"] = assistant_name
+        created = self.api(
             f"/sessions/{session}", body, method="PUT", headers={"If-None-Match": "*"}
         )
-        return session
+        return session, created
 
     def configuration(self, session):
         with self.app.api(f"/sessions/{session}/configuration") as response:
             return json.load(response), response.headers["ETag"]
 
-    def switch(self, session, body, *, etag=None):
+    def patch(self, session, body, *, etag=None):
         if etag is None:
             _, etag = self.configuration(session)
         return self.api(
@@ -77,15 +58,25 @@ class PersonaSwitchTest(unittest.TestCase):
             headers={"If-Match": etag},
         )["resource"]["value"]
 
-    def turn(self, session, prompt="persona switch probe"):
+    def turn(self, session, prompt="prompt value probe"):
+        before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
-        return self.provider.requests[-1]["request"]
+        requests = [
+            record["request"]
+            for record in self.provider.requests[before:]
+            if prompt in json.dumps(record["request"])
+        ]
+        self.assertTrue(requests, self.provider.requests[before:])
+        return requests[-1]
 
     def system(self, request):
-        messages = request.get("input", request.get("messages", []))
-        return str(request.get("instructions", "")) + json.dumps(
-            [item for item in messages if item.get("role") in ("system", "developer")]
+        if request.get("instructions") is not None:
+            return request["instructions"]
+        return "\n".join(
+            item["content"]
+            for item in request.get("messages", [])
+            if item.get("role") in ("system", "developer")
         )
 
     def speakers(self, entries):
@@ -111,217 +102,184 @@ class PersonaSwitchTest(unittest.TestCase):
 
     def fork(self, source, checkpoint):
         target = operation_id()
-        self.api(
+        result = self.api(
             f"/sessions/{target}",
-            {
-                "kind": "fork",
-                "source_session_id": source,
-                "checkpoint_id": checkpoint,
-            },
+            {"kind": "fork", "source_session_id": source, "checkpoint_id": checkpoint},
             method="PUT",
             headers={"If-None-Match": "*"},
         )
-        return target
+        return target, result
 
-    def test_switch_replaces_system_identity_immediately_and_clear_restores_legacy(
-        self,
-    ):
-        self.import_persona("first", "FIRST_IDENTITY_MARKER")
-        self.import_persona("second", "SECOND_IDENTITY_MARKER")
-        (self.app.workspace / "SYSTEM.md").write_text("LEGACY_IDENTITY_MARKER")
-        (self.app.workspace / "APPEND_SYSTEM.md").write_text("LEGACY_APPEND_MARKER")
-        session = self.create("first")
-        self.assertIn("FIRST_IDENTITY_MARKER", self.system(self.turn(session)))
+    def prompt_set(self, system, *, mode=None, instructions=None, source=None):
+        compaction = None
+        if mode is not None:
+            compaction = {"mode": mode, "instructions": instructions}
+        return {
+            "system": system,
+            "compaction": compaction,
+            "sources": [] if source is None else [source],
+        }
+
+    def test_prompt_and_identity_patch_independently_without_model_side_effects(self):
+        first = self.prompt_set("FIRST_PROMPT_MARKER")
+        session, created = self.create(first, "Moss")
+        self.assertEqual(created["assistant_name"], "Moss")
         before, _ = self.configuration(session)
-        self.switch(session, {"persona": "second"})
-        selected, _ = self.configuration(session)
-        self.assertEqual(selected["persona"]["id"], "second")
-        self.assertEqual(
-            (selected["model"], selected["effort"]), (before["model"], before["effort"])
-        )
-        request = self.turn(session)
-        self.assertIn("SECOND_IDENTITY_MARKER", self.system(request))
-        self.assertNotIn("FIRST_IDENTITY_MARKER", self.system(request))
-        self.assertNotIn("LEGACY_IDENTITY_MARKER", self.system(request))
-        self.assertIn("Persona switched to second", json.dumps(request))
-        self.switch(session, {"persona": None})
+        request = self.turn(session, "initial explicit prompt")
+        self.assertIn("FIRST_PROMPT_MARKER", self.system(request))
+
+        self.patch(session, {"prompts": None})
         cleared, _ = self.configuration(session)
-        self.assertIsNone(cleared["persona"])
-        request = self.turn(session)
-        self.assertIn("LEGACY_IDENTITY_MARKER", self.system(request))
-        self.assertIn("LEGACY_APPEND_MARKER", json.dumps(request))
-        self.assertNotIn("SECOND_IDENTITY_MARKER", self.system(request))
+        self.assertIsNone(cleared["prompts"])
+        self.assertEqual(cleared["assistant_name"], "Moss")
+        self.assertEqual(
+            (cleared["model"], cleared["effort"]), (before["model"], before["effort"])
+        )
+        self.assertNotIn(
+            "FIRST_PROMPT_MARKER", self.system(self.turn(session, "cleared prompt"))
+        )
+
+        second = self.prompt_set("SECOND_PROMPT_MARKER")
+        self.patch(session, {"prompts": second})
+        self.patch(session, {"assistant_name": "Clover"})
+        updated, _ = self.configuration(session)
+        self.assertTrue(updated["prompts"]["has_system"])
+        self.assertEqual(updated["assistant_name"], "Clover")
+        self.assertIn(
+            "SECOND_PROMPT_MARKER",
+            self.system(self.turn(session, "identity is separate")),
+        )
         self.assertEqual(
             self.speakers(self.app.history(session)["items"]),
-            ["first", "second", "albedo"],
+            ["Moss", "Moss", "Clover"],
+        )
+        self.assertEqual(
+            (updated["model"], updated["effort"]), (before["model"], before["effort"])
         )
 
-    def test_same_slug_refreshes_and_past_forks_copy_the_selected_revision(self):
-        original, etag = self.import_persona("guide", "ORIGINAL_GUIDE_MARKER")
-        session = self.create("guide")
-        self.turn(session)
-        original_checkpoint = self.checkpoint(session)
-        revised, _ = self.import_persona("guide", "REVISED_GUIDE_MARKER", etag=etag)
-        self.assertGreater(revised["revision"], original["revision"])
-        self.switch(session, {"name": "renamed without refreshing identity"})
-        unchanged, _ = self.configuration(session)
-        self.assertEqual(unchanged["persona"]["revision"], original["revision"])
-        self.assertIn("ORIGINAL_GUIDE_MARKER", self.system(self.turn(session)))
-        self.switch(session, {"persona": "guide"})
-        self.assertIn("REVISED_GUIDE_MARKER", self.system(self.turn(session)))
-        revised_checkpoint = self.checkpoint(session)
-        self.switch(session, {"persona": None})
-        self.turn(session)
-        cleared_checkpoint = self.checkpoint(session)
-        for checkpoint, expected in (
-            (original_checkpoint, original),
-            (revised_checkpoint, revised),
-            (cleared_checkpoint, None),
-        ):
-            with self.subTest(checkpoint=checkpoint):
-                branch = self.fork(session, checkpoint)
-                selected, _ = self.configuration(branch)
-                if expected is None:
-                    self.assertIsNone(selected["persona"])
-                else:
-                    self.assertEqual(
-                        selected["persona"]["revision"], expected["revision"]
-                    )
-                    self.assertIn(
-                        expected["instructions"], self.system(self.turn(branch))
-                    )
-                speakers = self.speakers(self.app.history(branch)["items"])
-                self.assertEqual(speakers[0], "guide")
-                self.assertEqual(
-                    speakers[-1], "albedo" if expected is None else "guide"
-                )
-                # A fork's own old checkpoints must use its remapped timeline.
-                nested_checkpoint = self.checkpoint(branch)
-                nested = self.fork(branch, nested_checkpoint)
-                nested_config, _ = self.configuration(nested)
-                self.assertEqual(nested_config["persona"], selected["persona"])
+        self.patch(session, {"assistant_name": None})
+        unnamed, _ = self.configuration(session)
+        self.assertIsNone(unnamed["assistant_name"])
+        self.assertTrue(unnamed["prompts"]["has_system"])
+        self.assertIn(
+            "SECOND_PROMPT_MARKER",
+            self.system(self.turn(session, "identity cleared independently")),
+        )
 
-    def test_defaults_are_opt_in_explicit_edits_win_and_bad_defaults_are_atomic(self):
-        self.import_persona(
-            "defaults",
-            "DEFAULTS_GUIDE_MARKER",
-            defaults=f"model: {self.app.profile}/persona-default\neffort: default\n",
+    def test_compaction_only_prompt_keeps_legacy_main_files_separate(self):
+        (self.app.workspace / "SYSTEM.md").write_text("LEGACY_MAIN_FILE")
+        session, created = self.create(
+            self.prompt_set(None, mode="augment", instructions="SUMMARY_ONLY_MARKER"),
+            "File-backed Guide",
         )
-        self.import_persona("bad", "BAD_GUIDE_MARKER", defaults="effort: unsupported\n")
-        session = self.create()
-        before, _ = self.configuration(session)
-        self.turn(session, "initial identity without persona")
-        self.switch(session, {"persona": "defaults"})
-        self.turn(session, "selected identity after plain initial turn")
+        self.assertFalse(created["prompts"]["has_system"])
+        self.assertTrue(created["prompts"]["has_compaction"])
+        main = self.system(self.turn(session, "compaction-only ordinary turn"))
+        self.assertIn("LEGACY_MAIN_FILE", main)
+        self.assertNotIn("SUMMARY_ONLY_MARKER", main)
+
+    def test_prompt_snapshots_survive_restart_and_historical_forks(self):
+        first = self.prompt_set("PINNED_FIRST_MARKER")
+        session, _ = self.create(first, "Guide")
+        self.turn(session, "old prompt checkpoint")
+        old_checkpoint = self.checkpoint(session)
+        self.patch(session, {"prompts": self.prompt_set("PINNED_SECOND_MARKER")})
+        self.patch(session, {"assistant_name": "Updated Guide"})
+        self.turn(session, "current prompt checkpoint")
+
+        self.app.restart()
+        configuration, _ = self.configuration(session)
+        self.assertEqual(configuration["assistant_name"], "Updated Guide")
+        self.assertIn(
+            "PINNED_SECOND_MARKER", self.system(self.turn(session, "after restart"))
+        )
+
+        branch, forked = self.fork(session, old_checkpoint)
+        self.assertEqual(forked["assistant_name"], "Guide")
+        self.assertIn(
+            "PINNED_FIRST_MARKER", self.system(self.turn(branch, "historical fork"))
+        )
         self.assertEqual(
-            self.speakers(self.app.history(session)["items"]), ["albedo", "defaults"]
+            self.speakers(self.app.history(branch)["items"]), ["Guide", "Guide"]
         )
-        kept, _ = self.configuration(session)
-        self.assertEqual(
-            (kept["model"], kept["effort"]), (before["model"], before["effort"])
-        )
-        self.switch(session, {"persona": "defaults", "apply_persona_defaults": True})
-        defaulted, _ = self.configuration(session)
-        self.assertEqual(
-            (defaulted["model"], defaulted["effort"]), ("persona-default", "default")
-        )
-        self.switch(
+
+    def test_compaction_policy_is_pinned_and_replacement_keeps_sources_and_task(self):
+        main = "ORDINARY_SYSTEM_ONLY_MARKER"
+        augment = "AUGMENTED_SUMMARY_ONLY_MARKER"
+        replacement = "REPLACEMENT_SUMMARIZER_ONLY_MARKER"
+        source = {
+            "name": "Saved Guide",
+            "path": str(self.app.workspace / ".albedo/personas/guide.md"),
+            "workspace": str(self.app.workspace),
+            "id": "guide",
+            "revision": 4,
+        }
+
+        def compact(session, marker):
+            for index in range(3):
+                request = self.turn(session, f"{marker} {index} " + "z" * 6000)
+                self.assertIn(main, self.system(request))
+                self.assertNotIn(augment, self.system(request))
+                self.assertNotIn(replacement, self.system(request))
+            start = len(self.provider.requests)
+            outcome = self.app.compact(session, {"strategy": "coding-lcm"})
+            self.assertEqual(outcome["state"], "compacted")
+            self.app.idle(session)
+            return [
+                call["request"]
+                for call in self.provider.requests[start:]
+                if call["request"].get("tool_choice") == "none"
+            ]
+
+        session, _ = self.create(self.prompt_set(main, source=source), "Summary Guide")
+        first = compact(session, "FIRST_SUMMARY_SOURCE")
+        self.assertTrue(first)
+        strategy_tasks = {self.system(call) for call in first}
+        self.assertTrue(strategy_tasks)
+        self.patch(
             session,
             {
-                "persona": "defaults",
-                "apply_persona_defaults": True,
-                "model": "override-model",
-                "effort": "inherit",
+                "prompts": self.prompt_set(
+                    main, mode="augment", instructions=augment, source=source
+                )
             },
         )
-        explicit, _ = self.configuration(session)
-        self.assertEqual(
-            (explicit["model"], explicit["effort"]), ("override-model", "inherit")
-        )
-        history = self.app.history(session)
-        with self.assertRaises(urllib.error.HTTPError) as rejected:
-            self.switch(
-                session,
-                {
-                    "persona": "bad",
-                    "apply_persona_defaults": True,
-                    "name": "must not save",
-                },
-            )
-        self.assertEqual(rejected.exception.code, 400)
-        self.assertEqual(self.configuration(session)[0], explicit)
-        self.assertEqual(self.app.history(session), history)
+        augmented = compact(session, "AUGMENTED_SUMMARY_SOURCE")
+        self.assertTrue(any(augment in self.system(call) for call in augmented))
 
-    def test_unknown_stale_and_busy_edits_leave_configuration_and_notes_unchanged(self):
-        self.import_persona("guide", "GUIDE_MARKER")
-        session = self.create()
-        before, etag = self.configuration(session)
-        history = self.app.history(session)
-        for body, validator in (
-            ({"persona": "missing", "name": "not saved"}, etag),
-            ({"persona": "guide"}, '"stale"'),
-        ):
-            with self.subTest(body=body), self.assertRaises(urllib.error.HTTPError):
-                self.switch(session, body, etag=validator)
-            self.assertEqual(self.configuration(session)[0], before)
-            self.assertEqual(self.app.history(session), history)
-        entered, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
-
-        def held(_request):
-            entered.set()
-            release.wait(10)
-            return text("released")
-
-        self.provider.script = held
-        self.app.prompt(session, "hold this turn").close()
-        self.assertTrue(entered.wait(10), "provider request did not start")
-        before, etag = self.configuration(session)
-        history = self.app.history(session)
-        try:
-            with self.assertRaises(urllib.error.HTTPError) as busy:
-                self.switch(
-                    session, {"persona": "guide", "name": "not saved"}, etag=etag
+        self.patch(
+            session,
+            {
+                "prompts": self.prompt_set(
+                    main, mode="replace_system", instructions=replacement, source=source
                 )
-            self.assertEqual(busy.exception.code, 409)
-            self.assertEqual(self.configuration(session)[0], before)
-            self.assertEqual(self.app.history(session), history)
-        finally:
-            release.set()
-        self.app.idle(session)
+            },
+        )
+        branch, _ = self.fork(session, self.checkpoint(session))
+        pinned = compact(branch, "PINNED_SUMMARY_SOURCE")
+        self.assertTrue(any(augment in self.system(call) for call in pinned))
+        self.assertFalse(any(replacement in self.system(call) for call in pinned))
 
-    @exclusive
-    def test_switched_snapshot_and_historical_forks_survive_restart_and_compaction(
-        self,
-    ):
-        self.import_persona("first", "RESTART_FIRST_MARKER")
-        self.import_persona("second", "RESTART_SECOND_MARKER")
-        session = self.create("first")
-        self.turn(session, "old checkpoint " + "x" * 6000)
-        checkpoint = self.checkpoint(session)
-        self.switch(session, {"persona": "second"})
-        self.turn(session, "current checkpoint " + "y" * 6000)
-        self.app.restart()
-        self.assertIn("RESTART_SECOND_MARKER", self.system(self.turn(session)))
-        branch = self.fork(session, checkpoint)
-        self.assertIn("RESTART_FIRST_MARKER", self.system(self.turn(branch)))
-        for index in range(3):
-            self.turn(session, f"compaction input {index} " + "z" * 6000)
-        compacted = self.app.compact(session, {"strategy": "coding-lcm"})
-        self.assertEqual(compacted["state"], "compacted")
-        self.app.idle(session)
-        self.assertIn("RESTART_SECOND_MARKER", self.system(self.turn(session)))
-        latest = self.fork(session, self.checkpoint(session))
-        self.assertIn("RESTART_SECOND_MARKER", self.system(self.turn(latest)))
+        refreshed = compact(session, "REPLACEMENT_SUMMARY_SOURCE")
+        replaced = [call for call in refreshed if replacement in self.system(call)]
+        self.assertTrue(replaced, "replacement did not reach the summarizer")
+        for call in replaced:
+            self.assertEqual(self.system(call), replacement)
+            self.assertEqual(call.get("tool_choice"), "none")
+            rendered = json.dumps(call.get("input", call.get("messages", [])))
+            self.assertIn("REPLACEMENT_SUMMARY_SOURCE", rendered)
+            self.assertTrue(
+                any(json.dumps(task)[1:-1] in rendered for task in strategy_tasks),
+                "strategy task missing from replacement input",
+            )
+            self.assertNotIn(main, self.system(call))
 
-    def test_transfer_preserves_current_and_historical_snapshots_without_target_catalog(
-        self,
-    ):
-        self.import_persona("first", "TRANSFER_FIRST_MARKER")
-        self.import_persona("second", "TRANSFER_SECOND_MARKER")
-        session = self.create("first")
+    def test_transfer_preserves_current_and_historical_prompt_snapshots(self):
+        first = self.prompt_set("TRANSFER_FIRST_MARKER")
+        session, _ = self.create(first, "Transfer Guide")
         self.turn(session, "source old checkpoint")
-        self.switch(session, {"persona": "second"})
+        self.patch(session, {"prompts": self.prompt_set("TRANSFER_SECOND_MARKER")})
+        self.patch(session, {"assistant_name": "Transfer Guide 2"})
         self.turn(session, "source new checkpoint")
 
         def configure(daemon):
@@ -342,13 +300,13 @@ class PersonaSwitchTest(unittest.TestCase):
                 )
             )
 
-        target = peer_daemon("persona-switch-target", prepare=configure)
+        target = peer_daemon("prompt-value-transfer-target", prepare=configure)
 
         def api(path, body=None, **options):
             with target.api(path, body, **options) as response:
                 return json.load(response)
 
-        def turn(target_session, prompt):
+        def target_turn(target_session, prompt):
             api(
                 f"/sessions/{target_session}/inputs/{operation_id()}",
                 {"kind": "message", "text": prompt},
@@ -362,11 +320,7 @@ class PersonaSwitchTest(unittest.TestCase):
                     and not snapshot["pending_inputs"]
                 )
 
-            wait_until(
-                settled,
-                30,
-                "transferred persona turn did not finish",
-            )
+            wait_until(settled, 30, "transferred prompt-value turn did not finish")
             return self.provider.requests[-1]["request"]
 
         neighbour = operation_id()
@@ -380,63 +334,59 @@ class PersonaSwitchTest(unittest.TestCase):
             method="PUT",
             headers={"If-None-Match": "*"},
         )
-        turn(neighbour, "allocate target transcript positions")
+        target_turn(neighbour, "allocate target transcript positions")
         transfer_session(self.app.daemon, target, session)
         selected = api(f"/sessions/{session}/configuration")
-        self.assertEqual(selected["persona"]["id"], "second")
+        self.assertEqual(selected["assistant_name"], "Transfer Guide 2")
         self.assertIn(
             "TRANSFER_SECOND_MARKER",
-            self.system(turn(session, "transferred current persona")),
+            json.dumps(target_turn(session, "transferred current prompt")),
         )
-        history = api(f"/sessions/{session}/history")["items"]
-        self.assertEqual(self.speakers(history), ["first", "second", "second"])
-        # The first assistant predates the switch; its target checkpoint has shifted.
-        checkpoint = next(
+
+        target_history = api(f"/sessions/{session}/history")["items"]
+        old_checkpoint = next(
             item["checkpoint_id"]
-            for item in history
+            for item in target_history
             if item["kind"] == "assistant" and item["checkpoint_id"]
         )
         branch = operation_id()
         forked = api(
             f"/sessions/{branch}",
-            {"kind": "fork", "source_session_id": session, "checkpoint_id": checkpoint},
+            {
+                "kind": "fork",
+                "source_session_id": session,
+                "checkpoint_id": old_checkpoint,
+            },
             method="PUT",
             headers={"If-None-Match": "*"},
         )
-        self.assertEqual(forked["persona"]["id"], "first")
+        self.assertEqual(forked["assistant_name"], "Transfer Guide")
         self.assertIn(
             "TRANSFER_FIRST_MARKER",
-            self.system(turn(branch, "transferred historical persona")),
-        )
-        self.assertEqual(
-            self.speakers(api(f"/sessions/{branch}/history")["items"]),
-            ["first", "first"],
+            json.dumps(target_turn(branch, "transferred historical prompt")),
         )
 
-    def test_rewind_restores_kept_persona_and_archives_the_discarded_timeline(self):
-        self.import_persona("first", "REWIND_FIRST_MARKER")
-        self.import_persona("second", "REWIND_SECOND_MARKER")
-        session = self.create("first")
-        self.turn(session, "keep this first-persona turn")
-        self.turn(session, "cut before this first-persona turn")
+    def test_rewind_restores_kept_prompt_and_archives_discarded_timeline(self):
+        session, _ = self.create(self.prompt_set("REWIND_FIRST_MARKER"), "First Guide")
+        self.turn(session, "keep this first-prompt turn")
+        self.turn(session, "cut before this first-prompt turn")
         cut = next(
             entry["checkpoint_id"]
             for entry in self.app.history(session)["items"]
             if entry["kind"] == "user"
             and any(
-                part.get("text") == "cut before this first-persona turn"
+                part.get("text") == "cut before this first-prompt turn"
                 for part in entry["content"]
             )
         )
-        self.switch(
-            session,
-            {"persona": "second", "model": "override-model", "effort": "default"},
-        )
-        self.assertIn("REWIND_SECOND_MARKER", self.system(self.turn(session)))
+        self.patch(session, {"prompts": self.prompt_set("REWIND_SECOND_MARKER")})
+        self.patch(session, {"assistant_name": "Second Guide"})
+        self.turn(session, "discarded prompt timeline")
         before, etag = self.configuration(session)
         rewound = self.api(f"/sessions/{session}/rewind", {"checkpoint_id": cut})
         restored, new_etag = self.configuration(session)
-        self.assertEqual(restored["persona"]["id"], "first")
+        self.assertEqual(restored["assistant_name"], "First Guide")
+        self.assertTrue(restored["prompts"]["has_system"])
         self.assertNotEqual(new_etag, etag)
         self.assertEqual(
             (restored["model"], restored["effort"]), (before["model"], before["effort"])
@@ -445,34 +395,12 @@ class PersonaSwitchTest(unittest.TestCase):
             "REWIND_FIRST_MARKER",
             self.system(self.turn(session, "continue after rewind")),
         )
-        branch = self.fork(session, self.checkpoint(session))
-        self.assertIn("REWIND_FIRST_MARKER", self.system(self.turn(branch)))
-        nested = self.fork(branch, self.checkpoint(branch))
-        self.assertIn("REWIND_FIRST_MARKER", self.system(self.turn(nested)))
-        self.assertEqual(
-            self.speakers(self.app.history(session)["items"]), ["first", "first"]
-        )
-        self.assertTrue(
-            all(
-                name == "first"
-                for name in self.speakers(self.app.history(nested)["items"])
-            )
-        )
 
+        branch, _ = self.fork(session, self.checkpoint(session))
+        self.assertIn("REWIND_FIRST_MARKER", self.system(self.turn(branch)))
         archive = rewound["archive_session_id"]
         archived, _ = self.configuration(archive)
-        self.assertEqual(archived["persona"]["id"], "second")
-        archive_history = self.app.history(archive)["items"]
-        self.assertEqual(self.speakers(archive_history), ["first", "first", "second"])
-        assistant_checkpoints = [
-            entry["checkpoint_id"]
-            for entry in archive_history
-            if entry["kind"] == "assistant" and entry["checkpoint_id"]
-        ]
-        for checkpoint, marker in (
-            (assistant_checkpoints[0], "REWIND_FIRST_MARKER"),
-            (assistant_checkpoints[-1], "REWIND_SECOND_MARKER"),
-        ):
-            with self.subTest(marker=marker):
-                archived_branch = self.fork(archive, checkpoint)
-                self.assertIn(marker, self.system(self.turn(archived_branch)))
+        self.assertEqual(archived["assistant_name"], "Second Guide")
+        self.assertIn(
+            "REWIND_SECOND_MARKER", self.system(self.turn(archive, "archived timeline"))
+        )

@@ -4,13 +4,14 @@ The `personas` extension owns the catalog, immutable definitions, explicit file
 import, and human-facing service. It has no actor or background file watcher.
 The database is authoritative after import; editing a source file changes
 nothing until an explicit import or `/reload personas`. Catalog edits do not
-write files. A selected session stores a self-contained immutable snapshot, so
-catalog edits, archive, and cross-daemon transfer cannot change its
-instructions. The session subsystem owns that snapshot and creation precedence.
-The persona transfer adapter explicitly excludes catalog heads and catalog
-revisions: a move carries the selected session snapshot, not the source catalog,
-so destination catalog identities cannot overwrite or collide with the pinned
-instructions.
+write files. A persona is a named source of [prompt values](prompts.md), not a
+special kind of agent. Loading captures resolved instructions and optional
+compaction guidance. Agent creation accepts that value without looking up the
+catalog. Sessions own self-contained snapshots, so catalog edits, archive, and
+cross-daemon transfer cannot change their instructions. The persona transfer
+adapter explicitly excludes catalog heads and catalog revisions: a move carries
+the selected session snapshot, not the source catalog, so destination catalog
+identities cannot overwrite or collide with the pinned instructions.
 
 ## Files
 
@@ -23,12 +24,13 @@ The filename supplies the ID: lowercase ASCII letters, digits, `_` and `-`, 1–
 characters, starting with a letter or digit. There is no `id` field.
 
 Optional YAML frontmatter supports `name` (default slug), `description` (default
-empty), `model` (`provider/model`), `effort`, and ordered `includes`. Unknown or
-duplicate fields, unrecognized YAML tags, anchors and aliases are rejected.
-Includes are relative `.md` paths resolved lexically from the source filename,
-including sibling paths such as `../persona-blocks/coding.md`. They contain
-plain Markdown, not nested persona frontmatter. Includes are joined in order,
-then the body, with two newlines between parts. Instructions must not be empty.
+empty), `model` (`provider/model`), `effort`, ordered `includes`, and optional
+`compaction`. Unknown or duplicate fields, unrecognized YAML tags, anchors and
+aliases are rejected. Includes are relative `.md` paths resolved lexically from
+the source filename, including sibling paths such as
+`../persona-blocks/coding.md`. They contain plain Markdown, not nested persona
+frontmatter. Includes are joined in order, then the body, with two newlines
+between parts. Instructions must not be empty.
 
 ```markdown
 ---
@@ -36,18 +38,28 @@ name: Rune
 model: codex/gpt-6.1-sol
 includes:
   - ../persona-blocks/coding.md
+compaction:
+  mode: augment
+  instructions: |
+    Summarize decisions and unresolved questions before implementation details.
 ---
 Keep the solution small and legible.
 ```
 
+See
+[persona compaction instructions](compaction.md#persona-compaction-instructions)
+for mode behavior, pinning, and standalone-request costs.
+
 Imports accept regular UTF-8 files (including symlinks to regular files), at
-most 256 KiB each; frontmatter is at most 16 KiB; there are at most 32 includes;
-composed instructions are at most 1 MiB. Name and description are at most 128
-and 1024 UTF-8 bytes, model 256, effort 64; metadata cannot contain controls.
-Workspace and source path are at most 4096 bytes. Import checks the complete
-JSON encoding of both detail and flattened export before writing, with a small
-revision growth reserve below the HTTP response budget. Failed imports write
-nothing.
+most 256 KiB each; frontmatter is at most 208 KiB to allow escaped compaction
+instructions; there are at most 32 includes; composed instructions are at most 1
+MiB. Name and description are at most 128 and 1024 UTF-8 bytes, model 256,
+effort 64; metadata cannot contain controls. Compaction instructions are at most
+32768 UTF-8 bytes and cannot be whitespace-only. Their authored text is not
+composed with the persona body or includes. Workspace and source path are at
+most 4096 bytes. Import checks the complete JSON encoding of both detail and
+flattened export before writing, with a small revision growth reserve below the
+HTTP response budget. Failed imports write nothing.
 
 ## Catalog and revisions
 
@@ -79,11 +91,11 @@ snapshots. The unpaginated v1 catalog reports an explicit validation error above
 200 visible items or the encoded response budget; it never silently truncates
 the result.
 
-Pinned snapshot reads and transaction-local writes live in
-[`storage/session_personas`](../apps/albedo/src/albedo/storage/session_personas.gleam).
+Pinned prompt reads and transaction-local writes live in
+[`storage/session_prompts`](../apps/albedo/src/albedo/storage/session_prompts.gleam).
 Session creation, forks, and runtime preparation use that core owner rather than
 importing extension internals. The
-[`SDK metadata reader`](../packages/albedo_sdk/src/albedo_sdk/session_persona.gleam)
+[`SDK metadata reader`](../packages/albedo_sdk/src/albedo_sdk/session_prompts.gleam)
 checks session capabilities and reads through the injected core table
 operations. Low-level runtime kernels can prepare before a conversation row
 exists. They have no selected persona and use legacy instructions; storage and
@@ -121,16 +133,19 @@ checking the catalog. Unchanged imports reuse their revision.
 ## Human service
 
 All routes are under `/extensions/personas`, authenticated by the daemon token.
-Ordinary model Python bindings expose discovery and creation selection, not
-persona mutation. This is a UI/tool boundary, not protection against a model
-with shell or file access to the host database.
+Ordinary model Python bindings expose read-only `personas.list` and
+`personas.load`, not persona mutation. Loading returns a `PromptSet` that can be
+composed or passed directly to `agents.self.spawn` and `agents.start`. Those
+operations do not interpret persona IDs or apply preset model/effort defaults.
+This is a UI/tool boundary, not protection against a model with shell or file
+access to the host database.
 
 | Method and suffix                        | Contract                                                                                                         |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `GET /items?workspace=...`               | `{items:[Metadata]}`                                                                                             |
 | `GET /items/<slug>?workspace=...`        | Definition and `ETag`; workspace selection may fall back to global                                               |
 | `POST /import`                           | `{workspace,path}`; `200` Definition and `ETag`                                                                  |
-| `PUT /items/<slug>`                      | `{workspace,name,description,model,effort,body,includes}`; Definition and `ETag`                                 |
+| `PUT /items/<slug>`                      | `{workspace,name,description,model,effort,body,includes,compaction?}`; Definition and `ETag`                     |
 | `POST /reload`                           | `{workspace}`; `{imported:[Metadata],unchanged:[ID],conflicts:[{id,workspace,message}],errors:[{path,message}]}` |
 | `POST /items/<slug>/preview`             | Same author payload as PUT; `{instructions}` without catalog or file writes                                      |
 | `DELETE /items/<slug>?workspace=...`     | Archive exact scope with `If-Match`; `204`                                                                       |
@@ -145,8 +160,11 @@ derives an absolute conventional source for a new head, then resolves includes
 relative to that source without creating a file. It checks the observed head and
 request precondition again on the writer. No writes occur on validation or
 precondition failure. PUT body text is at most 1 MiB and uses the same metadata,
-include, composition, and encoded-response limits as file import. Model and
-effort are nullable. The service accepts request bodies up to 1,200,000 bytes.
+include, composition, and encoded-response limits as file import. Model, effort,
+and compaction are optional nullable values. Missing or null compaction uses
+built-in behavior. A policy is `{mode,instructions}`, where `mode` is `augment`
+or `replace_system`; unknown fields or modes fail validation. The service
+accepts request bodies up to 1,200,000 bytes.
 
 Preview shares PUT validation, source-base selection, and include composition.
 It returns only resolved instructions and never saves a revision or file-import
@@ -155,13 +173,17 @@ optional `If-Match` checks the observed head before and after file reads.
 
 Metadata contains `id`, `revision`, `name`, `description`, `workspace`, nullable
 `model` and `effort`, and `source`. Definition adds resolved `instructions`,
-editable `body`, ordered `includes`, and `archived`. Canonical definitions omit
-`body` when it equals `instructions`. Decode an absent body as `instructions`,
-not as an empty string. An explicitly empty body is valid when includes supply
-instructions. Export remains flattened. Unchanged reload IDs are unqualified and
-can appear twice when both scopes have the same ID. Conflict entries carry their
-exact workspace scope. Session summary and configuration carry only metadata or
-null.
+editable `body`, ordered `includes`, optional nullable `compaction`, and
+`archived`. Compaction is pinned in the immutable session persona snapshot;
+catalog updates do not change an existing selection. Missing compaction in older
+stored definitions decodes as none. Canonical definitions omit `body` when it
+equals `instructions`. Decode an absent body as `instructions`, not as an empty
+string. An explicitly empty body is valid when includes supply instructions.
+Export remains flattened. Unchanged reload IDs are unqualified and can appear
+twice when both scopes have the same ID. Conflict entries carry their exact
+workspace scope. Session summary and configuration carry bounded prompt-source
+metadata and a separate `assistant_name`, not catalog definitions or full prompt
+text.
 
 ## Terminal editing
 
@@ -177,5 +199,6 @@ import. Saves do not advance file-import baselines.
 - [All topics](README.md)
 - [Agents](agent-sessions.md)
 - [Session settings](settings.md)
-- [Context](context.md#selected-personas)
+- [Context](context.md#selected-prompts)
+- [Prompt values](prompts.md)
 - [HTTP persona behavior](../docs/http-extensions.md#personas)

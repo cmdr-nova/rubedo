@@ -6,11 +6,11 @@ import albedo/generated/sql/session/session_configuration_sql
 import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo/storage/operations
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo/usage/usage
 import albedo_bytes/scalars
 import albedo_model as types
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/bit_array
@@ -51,7 +51,8 @@ pub type Configuration {
     family: family.Facts,
     preferences: Preferences,
     selection: Selection,
-    persona: Option(personas.Metadata),
+    prompts: Option(prompts.Metadata),
+    assistant_name: Option(String),
   )
 }
 
@@ -84,10 +85,8 @@ pub type Patch {
     pin_before: Option(Option(String)),
     selection: SelectionPatch,
     catalog_revision: Option(String),
-    persona: Option(Option(String)),
-    apply_persona_defaults: Bool,
-    /// Resolved before actor admission; never consult the live catalog here.
-    persona_snapshot: Option(personas.Definition),
+    prompts: Option(Option(prompts.PromptSet)),
+    assistant_name: Option(Option(String)),
   )
 }
 
@@ -163,6 +162,12 @@ pub fn apply(current: Configuration, patch: Patch) -> Configuration {
     cyber_access: option.unwrap(patch.cyber_access, current.cyber_access),
     context_window: option.unwrap(patch.context_window, current.context_window),
     preferences: preferences,
+    prompts: case patch.prompts {
+      None -> current.prompts
+      Some(None) -> None
+      Some(Some(value)) -> Some(prompts.metadata(value))
+    },
+    assistant_name: option.unwrap(patch.assistant_name, current.assistant_name),
     selection: Selection(
       apply_choices(current.selection.extensions, patch.selection.extensions),
       apply_choices(current.selection.skills, patch.selection.skills),
@@ -530,7 +535,14 @@ pub fn read_in(
 ) -> Result(Configuration, String) {
   use family <- result.try(family.capture_in(db, id))
   use selection <- result.try(selection_in(db, id))
-  use persona <- result.try(session_persona.read_metadata_in(db, id))
+  use prompt_metadata <- result.try(session_prompts.read_metadata_record_in(
+    db,
+    id,
+  ))
+  let selected_prompts =
+    option.then(prompt_metadata, fn(value) { value.prompts })
+  let assistant_name =
+    option.then(prompt_metadata, fn(value) { value.assistant_name })
   session_configuration_sql.read_in(db: db, id: id)
   |> result.map(
     list.map(_, fn(row) {
@@ -563,7 +575,8 @@ pub fn read_in(
         family,
         Preferences(pinned, pin_order, archived, opens),
         selection,
-        persona,
+        selected_prompts,
+        assistant_name,
       )
     }),
   )

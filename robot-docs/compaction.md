@@ -230,6 +230,33 @@ newer message arrives. A new message therefore only appends, so the next request
 keeps the provider's cache and reuses its reported count. See
 [`uncovered_of`](../packages/albedo_lcm/src/albedo_lcm.gleam).
 
+## Persona compaction instructions
+
+A [prompt value](prompts.md) can carry a `compaction` policy separately from its
+main instructions. A [persona library entry](personas.md) is one source of this
+value. `augment` adds the policy's instructions to the strategy's task.
+`replace_system` uses them as the summarizer's complete system prompt and sends
+the strategy's task in a separate input. The session pins the resolved policy.
+Source-file or catalog edits do not change it. An explicit prompt change affects
+later compactions, not saved summaries. A compaction-only value leaves main
+instruction loading unchanged.
+
+The policy applies to history summaries and summary merges. Notes rewriting and
+abandoned-branch summaries keep their own instructions. Snapcompact's frame
+archive does not call a summarizer, so the policy affects only its text
+fallback.
+
+A system replacement uses a standalone request. It does not replay the main
+conversation's cached prompt, so it can cost more than a cached compaction. The
+strategy still selects the source history, sets output limits, checks replies,
+and commits saved state. A custom prompt does not grant tool execution.
+
+[`SummaryRequest.purpose`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam)
+keeps these jobs separate.
+[`model_loop.summarize`](../apps/albedo/src/albedo/model_loop/loop.gleam)
+applies the pinned policy. Strategies retain ownership of their task
+instructions.
+
 ## Summary failures and progress
 
 [`reply_text`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) rejects

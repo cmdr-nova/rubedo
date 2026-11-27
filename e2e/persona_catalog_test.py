@@ -236,7 +236,20 @@ class PersonaCatalogTest(unittest.TestCase):
                 "kind": "new",
                 "workspace": self.workspace,
                 "provider_profile": self.app.profile,
-                "persona": "reload-guide",
+                "prompts": {
+                    "system": before["instructions"],
+                    "compaction": before.get("compaction"),
+                    "sources": [
+                        {
+                            "name": before["name"],
+                            "path": before["source"],
+                            "workspace": before["workspace"] or None,
+                            "id": before["id"],
+                            "revision": before["revision"],
+                        }
+                    ],
+                },
+                "assistant_name": before["name"],
             },
             method="PUT",
             headers={"If-None-Match": "*"},
@@ -251,8 +264,11 @@ class PersonaCatalogTest(unittest.TestCase):
             after["instructions"], "Second included instruction.\n\nFile body."
         )
         configuration, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertEqual(configuration["persona"], created["persona"])
-        self.assertEqual(configuration["persona"]["revision"], before["revision"])
+        self.assertEqual(configuration["prompts"], created["prompts"])
+        self.assertEqual(
+            configuration["prompts"]["sources"][0]["revision"], before["revision"]
+        )
+        self.assertEqual(configuration["assistant_name"], before["name"])
 
     @exclusive
     def test_reload_conflicts_survive_restart_and_explicit_import_resolves_them(self):
@@ -423,7 +439,7 @@ class PersonaCatalogTest(unittest.TestCase):
             "Bridge-imported instructions.",
         )
         configuration, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertIsNone(configuration["persona"])
+        self.assertIsNone(configuration["prompts"])
         unchanged, _ = self.api(
             f"/sessions/{session}/reload", {"target": "personas"}, method="POST"
         )
@@ -444,21 +460,28 @@ class PersonaCatalogTest(unittest.TestCase):
         session = self.app.session()
         self.app.cli("personas", "select", session, "cli-guide", "--apply-defaults")
         selected, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertEqual(selected["persona"]["id"], "cli-guide")
-        self.assertEqual(selected["persona"]["workspace"], "")
-        self.assertEqual(selected["persona"]["revision"], first["revision"])
+        selected_source = selected["prompts"]["sources"][0]
+        self.assertEqual(selected_source["id"], "cli-guide")
+        self.assertEqual(selected_source["workspace"], "")
+        self.assertEqual(selected_source["revision"], first["revision"])
+        self.assertEqual(selected["assistant_name"], "CLI Guide")
         source.write_text("---\nname: CLI Guide\n---\nUpdated CLI instructions.")
         self.app.cli("personas", "reload", "--global")
         reloaded, _ = self.detail("cli-guide", workspace="")
         self.assertGreater(reloaded["revision"], first["revision"])
         unchanged, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertEqual(unchanged["persona"], selected["persona"])
+        self.assertEqual(unchanged["prompts"], selected["prompts"])
+        self.assertEqual(unchanged["assistant_name"], selected["assistant_name"])
         self.app.cli("personas", "select", session, "cli-guide")
         refreshed, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertEqual(refreshed["persona"]["revision"], reloaded["revision"])
+        self.assertEqual(
+            refreshed["prompts"]["sources"][0]["revision"], reloaded["revision"]
+        )
+        self.assertEqual(refreshed["assistant_name"], "CLI Guide")
         self.app.cli("personas", "select", session, "--clear")
         cleared, _ = self.api(f"/sessions/{session}/configuration")
-        self.assertIsNone(cleared["persona"])
+        self.assertIsNone(cleared["prompts"])
+        self.assertIsNone(cleared["assistant_name"])
 
     def test_reload_rejects_oversized_scan_before_importing_any_files(self):
         for index in range(201):

@@ -1,4 +1,4 @@
-"""Move a session between harness-owned daemons for persona history scenarios."""
+"""Move a session between harness-owned daemons for prompt-value history scenarios."""
 
 import json
 import urllib.parse
@@ -54,5 +54,5 @@ def transfer_session(source, target, session):
             == "active"
         ),
         120,
-        "persona transfer did not activate",
+        "prompt-value transfer did not activate",
     )

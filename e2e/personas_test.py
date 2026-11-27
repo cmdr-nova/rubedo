@@ -1,6 +1,7 @@
-"""Persona import, session pinning, and provider-visible prompt composition."""
+"""Human persona catalog flows and generic prompt-value session contracts."""
 
 import json
+import sqlite3
 import unittest
 import urllib.error
 import urllib.parse
@@ -13,8 +14,8 @@ from harness import (
     operation_id,
     python,
     text,
+    wait_until,
 )
-from vcs_support import sh as vcs
 
 
 class PersonasTest(unittest.TestCase):
@@ -61,15 +62,24 @@ class PersonasTest(unittest.TestCase):
         with self.app.api(f"/extensions/personas/items/{slug}?{query}") as response:
             return json.load(response), response.headers["ETag"]
 
-    def create(self, *, persona=None, workspace=None):
+    def create(
+        self,
+        *,
+        prompts=None,
+        assistant_name=None,
+        workspace=None,
+        provider_profile=None,
+    ):
         session = operation_id()
         body = {
             "kind": "new",
             "workspace": self.workspace if workspace is None else workspace,
-            "provider_profile": self.app.profile,
+            "provider_profile": provider_profile or self.app.profile,
         }
-        if persona is not None:
-            body["persona"] = persona
+        if prompts is not None:
+            body["prompts"] = prompts
+        if assistant_name is not None:
+            body["assistant_name"] = assistant_name
         created = self.api(
             f"/sessions/{session}",
             body,
@@ -78,7 +88,7 @@ class PersonasTest(unittest.TestCase):
         )
         return session, created
 
-    def turn(self, session, prompt="persona composition probe"):
+    def turn(self, session, prompt="prompt composition probe"):
         before = len(self.provider.requests)
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
@@ -91,7 +101,7 @@ class PersonasTest(unittest.TestCase):
         return requests[0]
 
     def execute_python(self, session, source):
-        marker = "execute persona test cell " + operation_id()
+        marker = "execute prompt-value test cell " + operation_id()
         original = self.provider.script
 
         def dispatch(request):
@@ -144,8 +154,24 @@ class PersonasTest(unittest.TestCase):
             "LEGACY_APPEND_MUST_BE_REPLACED"
         )
         (self.app.workspace / "AGENTS.md").write_text("PROJECT_CONVENTION_REMAINS")
-        session, created = self.create(persona="field-guide")
-        self.assertEqual(created["persona"]["id"], "field-guide")
+        prompt_value = {
+            "system": imported["instructions"],
+            "compaction": imported.get("compaction"),
+            "sources": [
+                {
+                    "name": imported["name"],
+                    "path": imported["source"],
+                    "workspace": imported["workspace"],
+                    "id": imported["id"],
+                    "revision": imported["revision"],
+                }
+            ],
+        }
+        session, created = self.create(
+            prompts=prompt_value, assistant_name="Field Guide"
+        )
+        self.assertTrue(created["prompts"]["has_system"])
+        self.assertEqual(created["prompts"]["sources"][0]["id"], "field-guide")
         request = self.turn(session)
         instructions = json.dumps(request)
         for text_fragment in (
@@ -167,15 +193,54 @@ class PersonasTest(unittest.TestCase):
         self.assertIn("PROJECT_CONVENTION_REMAINS", instructions)
         self.assertIn("<extension-context name=", instructions)
 
-    def test_session_without_persona_keeps_legacy_prompt_behavior(self):
+    def test_session_without_prompt_override_keeps_legacy_behavior(self):
         (self.app.workspace / "SYSTEM.md").write_text("LEGACY_BASE_REMAINS")
         (self.app.workspace / "APPEND_SYSTEM.md").write_text("LEGACY_APPEND_REMAINS")
         _, created = self.create()
-        self.assertIsNone(created["persona"])
+        self.assertIsNone(created["prompts"])
+        self.assertIsNone(created["assistant_name"])
         request = self.turn(created["id"])
         instructions = json.dumps(request)
         self.assertIn("LEGACY_BASE_REMAINS", instructions)
         self.assertIn("LEGACY_APPEND_REMAINS", instructions)
+
+    def test_generic_prompts_and_file_loader_work_without_personas_extension(self):
+        file_prompt = self.app.workspace / "callback-prompt.md"
+        file_prompt.write_text("FILE_CALLBACK_PROMPT_MARKER")
+        session, _ = self.create(
+            prompts={
+                "system": "DIRECT_PROMPT_MARKER",
+                "compaction": None,
+                "sources": [],
+            }
+        )
+        route = f"/sessions/{session}/configuration"
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        self.api(
+            route,
+            {"selection": {"extensions": {"personas": False}}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        )
+        snapshot = self.api(f"/sessions/{session}?tail=0")
+        self.assertFalse(snapshot["selection"]["effective"]["extensions"]["personas"])
+
+        request = self.turn(session, "direct prompt with optional extension disabled")
+        self.assertIn("DIRECT_PROMPT_MARKER", json.dumps(request))
+        loaded = self.execute_python(
+            session,
+            "import json\n"
+            "from albedo import prompts\n"
+            f"loaded = await prompts.load_files([{str(file_prompt)!r}])\n"
+            "assert loaded.system == 'FILE_CALLBACK_PROMPT_MARKER'\n"
+            "assert len(loaded.sources) == 1\n"
+            f"assert loaded.sources[0].path == {str(file_prompt)!r}\n"
+            "print(json.dumps({'system': loaded.system, 'path': loaded.sources[0].path}))",
+        )
+        self.assertEqual(loaded["system"], "FILE_CALLBACK_PROMPT_MARKER")
+        self.assertEqual(loaded["path"], str(file_prompt))
 
     def test_reimport_requires_current_etag_and_unchanged_content_keeps_revision(self):
         definition, etag = self.import_persona(
@@ -284,309 +349,321 @@ class PersonasTest(unittest.TestCase):
         )["items"]
         self.assertNotIn("alias", [item["id"] for item in listed])
 
-    def test_archived_persona_remains_pinned_to_existing_session_and_fork(self):
-        self.import_persona("pinned", "---\nname: Pinned\n---\nPinned instruction.")
-        root, created = self.create(persona="pinned")
-        pinned = created["persona"]
-        self.assertIn(
-            "Pinned instruction.", json.dumps(self.turn(root, "source checkpoint"))
+    # exclusive: adds a non-active provider profile to distinguish parent routing.
+    @exclusive
+    def test_new_child_does_not_inherit_parent_prompt_or_identity(self):
+        with self.app.api("/settings/providers") as response:
+            json.load(response)
+            provider_etag = response.headers["ETag"]
+        self.api(
+            "/settings/providers",
+            {
+                "profiles": {
+                    "parent-route": {
+                        "extension": "openai",
+                        "endpoint": self.provider.url,
+                        "api_key": "fixture-key",
+                        "model": "fixture-model",
+                        "protocol": "chat_completions",
+                    }
+                }
+            },
+            method="PATCH",
+            headers={"If-Match": provider_etag},
         )
+        parent_prompts = {
+            "system": "PARENT_ONLY_PROMPT",
+            "compaction": None,
+            "sources": [],
+        }
+        parent, _ = self.create(
+            prompts=parent_prompts,
+            assistant_name="Parent Guide",
+            provider_profile="parent-route",
+        )
+        parent_config = self.api(f"/sessions/{parent}/configuration")
+        for requested in (None, parent_config["model"]):
+            with self.subTest(model=requested):
+                child = operation_id()
+                body = {
+                    "kind": "child",
+                    "parent_id": parent,
+                    "address": "plain-child-"
+                    + ("inherited" if requested is None else "bare"),
+                    "name": "plain-child",
+                    "initial_input_id": operation_id(),
+                    "task": "no inherited prompt",
+                }
+                if requested is not None:
+                    body["model"] = requested
+                created = self.api(
+                    f"/sessions/{child}",
+                    body,
+                    method="PUT",
+                    headers={"If-None-Match": "*"},
+                )
+                self.assertIsNone(created["prompts"])
+                self.assertIsNone(created["assistant_name"])
+                self.assertEqual(
+                    created["provider_profile"], parent_config["provider_profile"]
+                )
+                self.assertEqual(created["model"], parent_config["model"])
+                request = self.turn(child, "child prompt")
+                self.assertNotIn("PARENT_ONLY_PROMPT", json.dumps(request))
+
+    def test_prompt_loaders_feed_generic_spawn_and_start_without_side_effects(self):
+        definition, etag = self.import_persona(
+            "agent-guide",
+            f"---\nname: Agent Guide\nmodel: {self.app.profile}/persona-default\n"
+            "---\nNAMED_PROMPT_ORIGINAL",
+        )
+        first_file = self.app.workspace / "first-prompt.md"
+        second_file = self.app.workspace / "second-prompt.md"
+        first_file.write_text("FILE_PROMPT_FIRST")
+        second_file.write_text("FILE_PROMPT_SECOND")
+        root, _ = self.create()
+        ordinary = self.api(f"/sessions/{root}/configuration")
+
+        loaded = self.execute_python(
+            root,
+            "import json\n"
+            "from albedo import personas, prompts\n"
+            "named = await personas.load('agent-guide')\n"
+            "listed = await personas.list()\n"
+            f"loaded_files = await prompts.load_files([{str(first_file)!r}, {str(second_file)!r}])\n"
+            "print(json.dumps({'catalog': [dict(item) for item in listed]}))",
+        )
+        self.import_persona(
+            "agent-guide",
+            "---\nname: Agent Guide Revised\n---\nNAMED_PROMPT_REVISED",
+            etag=etag,
+        )
+        first_file.write_text("FILE_PROMPT_REVISED_FIRST")
+        second_file.write_text("FILE_PROMPT_REVISED_SECOND")
+
+        spawned = self.execute_python(
+            root,
+            "import json\n"
+            "child = await agents.self.spawn('named prompt task', name='named-child', prompts=named, assistant_name='Named Voice')\n"
+            "peer = await agents.start('file prompt task', 'file-peer', prompts=loaded_files, assistant_name='File Voice')\n"
+            "literal = await agents.self.spawn('literal prompt task', name='literal-child', prompts='LITERAL_PROMPT_VALUE', assistant_name='Literal Voice')\n"
+            "print(json.dumps({'ids': [child.id, peer.id, literal.id]}))",
+        )
+        ids = spawned["ids"]
+        tasks = ("named prompt task", "file prompt task", "literal prompt task")
+
+        def agent_requests():
+            matched = {}
+            for task in tasks:
+                request = next(
+                    (
+                        record["request"]
+                        for record in self.provider.requests
+                        if f"\n{task}\n" in fresh_prompt(record["request"])
+                    ),
+                    None,
+                )
+                if request is None:
+                    return None
+                matched[task] = request
+            return matched
+
+        for child_id in ids:
+            child_configuration = self.api(f"/sessions/{child_id}/configuration")
+            self.assertEqual(
+                child_configuration["provider_profile"], ordinary["provider_profile"]
+            )
+            self.assertEqual(child_configuration["model"], ordinary["model"])
+        requests = wait_until(
+            agent_requests, 10, "agent task mail did not reach the provider"
+        )
+        for session in ids:
+            self.app.idle(session)
+
+        sessions = self.api("/sessions?scope=all")["items"]
+        by_id = {item["id"]: item for item in sessions}
+        cases = (
+            (
+                ids[0],
+                "named prompt task",
+                "NAMED_PROMPT_ORIGINAL",
+                "NAMED_PROMPT_REVISED",
+                "Named Voice",
+            ),
+            (
+                ids[1],
+                "file prompt task",
+                "FILE_PROMPT_FIRST",
+                "FILE_PROMPT_REVISED_FIRST",
+                "File Voice",
+            ),
+            (
+                ids[2],
+                "literal prompt task",
+                "LITERAL_PROMPT_VALUE",
+                "FILE_PROMPT_REVISED_SECOND",
+                "Literal Voice",
+            ),
+        )
+        all_requests = json.dumps(requests)
+        for session, task, expected, revised, identity in cases:
+            with self.subTest(session=session):
+                request = json.dumps(requests[task])
+                self.assertIn(expected, request)
+                self.assertNotIn(revised, all_requests)
+                self.assertEqual(by_id[session]["assistant_name"], identity)
+                self.assertEqual(by_id[session]["model"], ordinary["model"])
+                self.assertEqual(by_id[session]["effort"], ordinary["effort"])
+        file_request = json.dumps(requests["file prompt task"])
+        self.assertLess(
+            file_request.index("FILE_PROMPT_FIRST"),
+            file_request.index("FILE_PROMPT_SECOND"),
+        )
+        catalog_entry = next(
+            item for item in loaded["catalog"] if item["id"] == "agent-guide"
+        )
+        self.assertNotIn("instructions", catalog_entry)
+        self.assertEqual(
+            by_id[ids[0]]["prompts"]["sources"][0]["revision"],
+            definition["revision"],
+        )
+
+    @exclusive
+    def test_legacy_session_persona_snapshot_upgrades_without_catalog_lookup(self):
+        session, _ = self.create()
+        self.turn(session, "legacy snapshot checkpoint " + "x" * 6000)
         checkpoint = next(
             item["checkpoint_id"]
-            for item in self.app.history(root)["items"]
+            for item in self.app.history(session)["items"]
             if item["kind"] == "assistant" and item["checkpoint_id"]
         )
-        _, etag = self.detail("pinned")
-        query = urllib.parse.urlencode({"workspace": self.workspace})
-        with self.app.api(
-            "/extensions/personas/items/pinned?" + query,
-            method="DELETE",
-            headers={"If-Match": etag},
-        ) as response:
-            self.assertEqual(response.status, 204)
-
-        with self.assertRaises(urllib.error.HTTPError) as replay:
-            self.api(
-                f"/sessions/{root}",
-                {
-                    "kind": "new",
-                    "workspace": self.workspace,
-                    "provider_profile": self.app.profile,
-                    "persona": "pinned",
-                },
-                method="PUT",
-                headers={"If-None-Match": "*"},
+        definition = {
+            "id": "removed-guide",
+            "revision": 7,
+            "name": "Legacy Guide",
+            "description": "stored before prompt values",
+            "workspace": self.workspace,
+            "model": None,
+            "effort": None,
+            "source": str(self.app.workspace / ".albedo/personas/removed-guide.md"),
+            "instructions": "LEGACY_STORED_INSTRUCTION",
+            "includes": [],
+            "archived": True,
+            "compaction": {
+                "mode": "replace_system",
+                "instructions": "LEGACY_STORED_COMPACTION",
+            },
+        }
+        metadata = {
+            key: definition[key]
+            for key in (
+                "id",
+                "revision",
+                "name",
+                "description",
+                "workspace",
+                "model",
+                "effort",
+                "source",
             )
-        self.assertEqual(replay.exception.code, 412)
-        revived, _ = self.import_persona(
-            "pinned", "---\nname: Revised Persona\n---\nNew revision instruction."
-        )
-        self.assertGreater(revived["revision"], pinned["revision"])
-        _, new_session = self.create(persona="pinned")
-        self.assertEqual(new_session["persona"]["revision"], revived["revision"])
-        configuration = self.api(f"/sessions/{root}/configuration")
-        self.assertEqual(configuration["persona"], pinned)
-        child = operation_id()
+        }
+
+        def prepare(app):
+            with sqlite3.connect(app.home / "albedo.sqlite") as database:
+                snapshot_json = json.dumps(definition)
+                metadata_json = json.dumps(metadata)
+                database.execute(
+                    "UPDATE sessions SET persona_snapshot=?,persona_metadata=? WHERE id=?",
+                    (snapshot_json, metadata_json, session),
+                )
+                changed = database.execute(
+                    "UPDATE session_personas SET snapshot=?,metadata=? WHERE session=?",
+                    (snapshot_json, metadata_json, session),
+                ).rowcount
+                if changed == 0:
+                    raise AssertionError(
+                        "session has no persisted persona timeline row"
+                    )
+
+        self.app.restart(prepare=prepare)
+        configuration = self.api(f"/sessions/{session}/configuration")
+        self.assertEqual(configuration["assistant_name"], "Legacy Guide")
+        self.assertEqual(configuration["prompts"]["sources"][0]["id"], "removed-guide")
+        self.assertEqual(configuration["prompts"]["sources"][0]["revision"], 7)
+        request = self.turn(session, "legacy snapshot after restart")
+        self.assertIn("LEGACY_STORED_INSTRUCTION", json.dumps(request))
+
+        def latest_speaker(target):
+            assistant = next(
+                item
+                for item in reversed(self.api(f"/sessions/{target}/history")["items"])
+                if item["kind"] == "assistant"
+            )
+            return next(
+                (
+                    part["value"]
+                    for part in assistant["content"]
+                    if part["kind"] == "json" and part.get("field") == "speaker"
+                ),
+                "albedo",
+            )
+
+        self.assertEqual(latest_speaker(session), "Legacy Guide")
+
+        def compact_with_legacy_policy(target, marker):
+            def system_text(call):
+                if call.get("instructions") is not None:
+                    return call["instructions"]
+                return "\n".join(
+                    message["content"]
+                    for message in call.get("messages", [])
+                    if message.get("role") in ("system", "developer")
+                )
+
+            for index in range(3):
+                self.turn(target, f"{marker} {index} " + "z" * 6000)
+            start = len(self.provider.requests)
+            outcome = self.app.compact(target, {"strategy": "coding-lcm"})
+            self.assertEqual(outcome["state"], "compacted")
+            self.app.idle(target)
+            summary_calls = [
+                record["request"]
+                for record in self.provider.requests[start:]
+                if record["request"].get("tool_choice") == "none"
+                and marker
+                in json.dumps(
+                    record["request"].get(
+                        "input", record["request"].get("messages", [])
+                    )
+                )
+                and not system_text(record["request"]).startswith(
+                    "You are keeping notes for yourself across a compaction."
+                )
+            ]
+            self.assertTrue(
+                summary_calls, "no history summarizer included the selected source"
+            )
+            for call in summary_calls:
+                self.assertEqual(system_text(call), "LEGACY_STORED_COMPACTION")
+                self.assertEqual(call.get("tool_choice"), "none")
+
+        compact_with_legacy_policy(session, "legacy restart compaction")
+
+        # The historical checkpoint must retain the old bound prompt even though
+        # its named catalog file is absent and the persisted snapshot is upgraded.
+        branch = operation_id()
         fork = self.api(
-            f"/sessions/{child}",
+            f"/sessions/{branch}",
             {
                 "kind": "fork",
-                "source_session_id": root,
+                "source_session_id": session,
                 "checkpoint_id": checkpoint,
             },
             method="PUT",
             headers={"If-None-Match": "*"},
         )
-        self.assertEqual(fork["persona"], pinned)
-        self.assertIn(
-            "Pinned instruction.", json.dumps(self.turn(child, "fork prompt"))
-        )
-
-    def test_rejected_persona_spawn_removes_its_new_worktree(self):
-        vcs(self.workspace, "git", "init", "-q", "-b", "main")
-        (self.app.workspace / "README").write_text("persona worktree fixture\n")
-        vcs(self.workspace, "git", "add", "README")
-        vcs(self.workspace, "git", "commit", "-q", "-m", "fixture")
-        self.import_persona(
-            "bad-effort", "---\neffort: unsupported-level\n---\nPersona instruction."
-        )
-        root, _ = self.create()
-        before = vcs(self.workspace, "git", "worktree", "list", "--porcelain")
-        result = self.execute_python(
-            root,
-            "failure = None\n"
-            "try:\n"
-            "    await agents.self.spawn('must not start', name='bad-persona-child', persona='bad-effort', worktree=True)\n"
-            "except Exception as error:\n"
-            "    failure = str(error)\n"
-            "print(json.dumps({'failure': failure, 'children': [child.id for child in await agents.self.children()]}))",
-        )
-        self.assertTrue(result["failure"])
-        self.assertEqual(result["children"], [])
-        self.assertEqual(
-            vcs(self.workspace, "git", "worktree", "list", "--porcelain"), before
-        )
-
-    def test_new_child_does_not_inherit_parent_persona(self):
-        self.import_persona(
-            "parent-guide", "---\nname: Parent Guide\n---\nParent-only instruction."
-        )
-        parent, _ = self.create(persona="parent-guide")
-        child = operation_id()
-        created = self.api(
-            f"/sessions/{child}",
-            {
-                "kind": "child",
-                "parent_id": parent,
-                "address": "plain-child",
-                "name": "plain-child",
-                "initial_input_id": operation_id(),
-                "task": "no inherited persona",
-            },
-            method="PUT",
-            headers={"If-None-Match": "*"},
-        )
-        self.assertIsNone(created["persona"])
-        request = self.turn(child, "child prompt")
-        self.assertNotIn("Parent-only instruction.", json.dumps(request))
-
-    @exclusive
-    def test_cold_persona_only_spawn_needs_no_models_call(self):
-        self.import_persona(
-            "cold-guide", "---\nname: Cold Guide\n---\nCold persona instruction."
-        )
-        root, _ = self.create()
-        result = self.execute_python(
-            root,
-            "child = await agents.self.spawn('cold persona task', name='cold-persona-child', persona='cold-guide')\n"
-            "print(json.dumps({'id': child.id, 'persona': dict(child.persona), 'hashable': child in {child}}))",
-        )
-        self.assertEqual(result["persona"]["id"], "cold-guide")
-        self.assertTrue(result["hashable"])
-        children = self.api("/sessions?scope=all")["items"]
-        child = next(item for item in children if item["id"] == result["id"])
-        self.app.idle(child["id"])
-        child_requests = [
-            record["request"]
-            for record in self.provider.requests
-            if any(
-                message.get("role") == "system"
-                and "Your selected persona is Cold Guide" in message.get("content", "")
-                for message in record["request"].get("messages", [])
-            )
-        ]
-        self.assertTrue(child_requests)
-        self.assertIn("Cold persona instruction.", json.dumps(child_requests[0]))
-
-    @exclusive
-    def test_workspace_definition_shadows_global_definition(self):
-        self.import_persona(
-            "shared",
-            "---\nname: Global Shared\n---\nGlobal persona instruction.",
-            workspace="",
-        )
-        global_definition, _ = self.detail("shared", workspace="")
-        self.import_persona(
-            "shared", "---\nname: Project Shared\n---\nProject persona instruction."
-        )
-        project_definition, _ = self.detail("shared")
-        self.assertEqual(global_definition["workspace"], "")
-        self.assertEqual(project_definition["workspace"], self.workspace)
-        _, selected = self.create(persona="shared")
-        self.assertEqual(selected["persona"]["name"], "Project Shared")
-
-        other_workspace = self.app.workspace / "other-workspace"
-        other_workspace.mkdir()
-        root, _ = self.create()
-        result = self.execute_python(
-            root,
-            "catalog = await agents.personas()\n"
-            f"peer = await agents.start('global fallback task', 'global-peer', persona='shared', cwd={str(other_workspace)!r})\n"
-            "print(json.dumps({'catalog': [dict(item) for item in catalog], 'id': peer.id, 'persona': dict(peer.persona)}))",
-        )
-        project = next(item for item in result["catalog"] if item["id"] == "shared")
-        self.assertEqual(project["name"], "Project Shared")
-        self.assertEqual(result["persona"]["name"], "Global Shared")
-        self.assertEqual(result["persona"]["workspace"], "")
-        peer_snapshot = next(
-            item
-            for item in self.api("/sessions?scope=all")["items"]
-            if item["id"] == result["id"]
-        )
-        self.assertEqual(peer_snapshot["workspace"], str(other_workspace))
-        self.assertEqual(peer_snapshot["persona"]["name"], "Global Shared")
-        self.app.idle(result["id"])
-        self.assertTrue(
-            any(
-                "Global persona instruction." in json.dumps(record["request"])
-                and "global fallback task" in json.dumps(record["request"])
-                for record in self.provider.requests
-            )
-        )
-
-    def test_python_agents_discover_and_select_personas_for_spawn_and_start(self):
-        self.import_persona(
-            "agent-guide",
-            f"---\nname: Agent Guide\nmodel: {self.app.profile}/persona-default\n"
-            "---\nAgent-specific instruction.",
-        )
-        root, _ = self.create()
-        marker = "exercise agents personas " + operation_id()
-        default_script = self.provider.script
-
-        def dispatch(request):
-            messages = request.get("messages", request.get("input", []))
-            if messages and messages[-1].get("role") == "user":
-                content = json.dumps(messages[-1].get("content", ""))
-                if marker in content:
-                    return python(
-                        "import json\n"
-                        "catalog = await agents.personas()\n"
-                        "offered = await agents.models()\n"
-                        "child = await agents.self.spawn('child task', name='persona-child', persona='agent-guide')\n"
-                        f"peer = await agents.start('peer task', 'persona-peer', persona='agent-guide', model='{self.app.profile}/override-model')\n"
-                        f"plain = await agents.self.spawn('plain task', name='plain-child', model='{self.app.profile}/fixture-model')\n"
-                        "print(json.dumps({'catalog': [dict(item) for item in catalog], "
-                        "'child': dict(child.persona), 'peer': dict(peer.persona), "
-                        "'plain': plain.persona}))"
-                    )
-            return default_script(request)
-
-        self.provider.script = dispatch
-        try:
-            self.app.prompt(root, marker).close()
-            self.app.idle(root)
-        finally:
-            self.provider.script = default_script
-        result = next(
-            item
-            for item in reversed(self.app.history(root)["items"])
-            if item["kind"] == "tool_result"
-        )
-        execution = next(
-            json.loads(part["value"])
-            for part in result["content"]
-            if part["kind"] == "json" and part["field"] == "result"
-        )
-        self.assertEqual(execution["status"], "ok", execution)
-        output = json.loads(execution["output"])
-        self.assertTrue(any(item["id"] == "agent-guide" for item in output["catalog"]))
-        self.assertEqual(output["child"]["id"], "agent-guide")
-        self.assertEqual(output["peer"]["id"], "agent-guide")
-        self.assertIsNone(output["plain"])
-        sessions = self.api("/sessions?scope=all")["items"]
-        by_name = {item["name"]: item for item in sessions}
-        self.app.idle(by_name["persona-child"]["id"])
-        self.app.idle(by_name["persona-peer"]["id"])
-        requests = [json.dumps(record["request"]) for record in self.provider.requests]
-        child_requests = [
-            request
-            for request in requests
-            if "Agent-specific instruction." in request and "child task" in request
-        ]
-        peer_requests = [
-            request
-            for request in requests
-            if "Agent-specific instruction." in request and "peer task" in request
-        ]
-        self.assertTrue(child_requests, requests)
-        self.assertTrue(peer_requests, requests)
-        self.assertTrue(any("persona-default" in request for request in child_requests))
-        self.assertTrue(any("override-model" in request for request in peer_requests))
-        self.assertEqual(by_name["persona-child"]["persona"]["id"], "agent-guide")
-        self.assertEqual(by_name["persona-peer"]["persona"]["id"], "agent-guide")
-        self.assertIsNone(by_name["plain-child"]["persona"])
-        self.assertEqual(by_name["persona-child"]["model"], "persona-default")
-        self.assertEqual(by_name["persona-peer"]["model"], "override-model")
-
-    @exclusive
-    def test_persona_binding_survives_daemon_restart(self):
-        self.import_persona(
-            "restart-guide",
-            "---\nname: Restart Guide\n---\nRestart-pinned instruction.",
-        )
-        session, created = self.create(persona="restart-guide")
-        pinned = created["persona"]
-        self.app.restart()
-        configuration = self.api(f"/sessions/{session}/configuration")
-        self.assertEqual(configuration["persona"], pinned)
-        self.assertIn("Restart-pinned instruction.", json.dumps(self.turn(session)))
-
-    def test_persona_effort_unsupported_by_model_is_rejected_without_session(self):
-        self.import_persona(
-            "unsupported-effort",
-            "---\neffort: unsupported-level\n---\nInstruction.",
-        )
-        session = operation_id()
-        with self.assertRaises(urllib.error.HTTPError) as rejected:
-            self.api(
-                f"/sessions/{session}",
-                {
-                    "kind": "new",
-                    "workspace": self.workspace,
-                    "provider_profile": self.app.profile,
-                    "persona": "unsupported-effort",
-                },
-                method="PUT",
-                headers={"If-None-Match": "*"},
-            )
-        self.assertEqual(rejected.exception.code, 400)
-        with self.assertRaises(urllib.error.HTTPError):
-            self.api(f"/sessions/{session}?tail=0")
-
-    def test_unknown_persona_is_rejected_without_creating_session(self):
-        session = operation_id()
-        with self.assertRaises(urllib.error.HTTPError):
-            self.api(
-                f"/sessions/{session}",
-                {
-                    "kind": "new",
-                    "workspace": self.workspace,
-                    "provider_profile": self.app.profile,
-                    "persona": "not-imported",
-                },
-                method="PUT",
-                headers={"If-None-Match": "*"},
-            )
-        with self.assertRaises(urllib.error.HTTPError):
-            self.api(f"/sessions/{session}?tail=0")
+        self.assertEqual(fork["assistant_name"], "Legacy Guide")
+        fork_request = self.turn(branch, "legacy historical fork")
+        self.assertIn("LEGACY_STORED_INSTRUCTION", json.dumps(fork_request))
+        self.assertEqual(latest_speaker(branch), "Legacy Guide")
+        compact_with_legacy_policy(branch, "legacy fork compaction")

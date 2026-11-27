@@ -20,10 +20,11 @@
 //// name them.
 
 import albedo_sdk/conversation_text
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/session_identity.{type Address, type Member, type Stub}
 import albedo_sdk/session_info.{
-  type ContextUse, type Info, type Names, type Standing, type Summary,
+  type ContextUse, type Info, type Names, type PromptSnapshot, type Standing,
+  type Summary,
 }
 import albedo_sdk/transcript.{type Snapshot, type SourceStats}
 import albedo_sdk/transcript_codec.{type SourceRow}
@@ -79,9 +80,14 @@ pub type Sessions {
     acp_marker: fn(Connection, String) -> Result(Option(String), String),
     /// The session's pin and context use, or `None` when it has no row.
     context_use: fn(Connection, String) -> Result(Option(ContextUse), String),
-    /// Bounded metadata of the immutable persona selected for this session.
-    persona_metadata: fn(Connection, String) ->
-      Result(Option(personas.Metadata), String),
+    /// Bounded metadata of the immutable prompt set selected for this session.
+    prompts_metadata: fn(Connection, String) ->
+      Result(Option(prompts.Metadata), String),
+    /// Full immutable prompt snapshot, read only for explicitly authorized callers.
+    prompt_snapshot: fn(Connection, String) ->
+      Result(Option(PromptSnapshot), String),
+    /// The immutable assistant display name captured for this session.
+    assistant_name: fn(Connection, String) -> Result(Option(String), String),
   )
 }
 

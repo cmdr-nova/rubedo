@@ -2115,8 +2115,8 @@ fn handle(
       }
     }
     ChangeConfiguration(expected, patch, attachment, reply) -> {
-      let persona_busy =
-        patch.persona != None
+      let prompt_update_busy =
+        { patch.prompts != None || patch.assistant_name != None }
         && {
           busy(state)
           || uses_kernel_transition(state)
@@ -2127,7 +2127,7 @@ fn handle(
       // Recheck ownership in the actor: the lease can expire after HTTP validation.
       case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
         Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
-        _ if persona_busy ->
+        _ if prompt_update_busy ->
           answer(state, reply, Error(refusal.Busy("session_busy")))
         _ -> {
           let was_halted = session_state.halted_for_safety(state)

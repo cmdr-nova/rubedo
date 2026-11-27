@@ -592,6 +592,7 @@ pub fn prepared(session: Session) -> Prepared {
     session.composition,
     session.instructions,
     session.context,
+    session.compaction_policy,
   )
 }
 
@@ -3096,6 +3097,8 @@ fn view_scoped(
     None if force -> Error("no compaction strategy is enabled")
     None -> Ok(compaction.Prepared(history, None, False, 0))
     Some(strategy) -> {
+      let strategy =
+        compaction.with_prompt_policy(strategy, prepared.compaction_policy)
       let context =
         compaction.Context(
           prepared.id,

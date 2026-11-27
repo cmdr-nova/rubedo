@@ -10,6 +10,7 @@
     reloadPersonas,
     savePersona,
     type Persona,
+    type PersonaCompaction,
     type PersonaDetail,
   } from '../api';
   import ModelChoice from '../ModelChoice.svelte';
@@ -41,6 +42,11 @@
   let description = $state('');
   let body = $state('');
   let includes = $state('');
+  let compactionMode = $state<'' | PersonaCompaction['mode']>('');
+  let compactionInstructions = $state('');
+  let compactionBytes = $derived(
+    new TextEncoder().encode(compactionInstructions).length,
+  );
   let editing = $state(false);
   let previewText = $state('');
   let previewLoading = $state(false);
@@ -53,6 +59,8 @@
     selectedEtag;
     body;
     includes;
+    compactionMode;
+    compactionInstructions;
     name;
     description;
     profile;
@@ -106,6 +114,8 @@
     // A copy must not depend on includes relative to the original import source.
     body = copy?.instructions ?? '';
     includes = '';
+    compactionMode = copy?.compaction?.mode ?? '';
+    compactionInstructions = copy?.compaction?.instructions ?? '';
     profile = copy?.model?.split('/')[0] ?? null;
     model = copy?.model?.split('/').slice(1).join('/') ?? null;
     effort = copy?.effort ?? 'inherit';
@@ -133,6 +143,8 @@
       description = result.value.description;
       body = result.value.body ?? result.value.instructions;
       includes = result.value.includes.join('\n');
+      compactionMode = result.value.compaction?.mode ?? '';
+      compactionInstructions = result.value.compaction?.instructions ?? '';
       profile = result.value.model?.split('/')[0] ?? null;
       model = result.value.model?.split('/').slice(1).join('/') ?? null;
       effort = result.value.effort ?? 'inherit';
@@ -164,10 +176,27 @@
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean),
+      compaction: compactionMode
+        ? { mode: compactionMode, instructions: compactionInstructions }
+        : null,
     };
   }
 
+  function compactionPolicyError(): string {
+    if (!compactionMode) return '';
+    if (!compactionInstructions.trim())
+      return 'Compaction instructions cannot be blank.';
+    if (compactionBytes > 32768)
+      return 'Compaction instructions must be at most 32,768 UTF-8 bytes.';
+    return '';
+  }
+
   async function preview() {
+    const policyError = compactionPolicyError();
+    if (policyError) {
+      error = policyError;
+      return;
+    }
     const key = selectedEtag ? selected?.id : id.trim();
     if (!key || previewLoading) return;
     const generation = previewGeneration;
@@ -190,6 +219,11 @@
 
   async function save() {
     if (busy || !editing) return;
+    const policyError = compactionPolicyError();
+    if (policyError) {
+      error = policyError;
+      return;
+    }
     const key = selectedEtag ? selected?.id : id.trim();
     if (!key) {
       error = 'Enter a persona ID.';
@@ -432,8 +466,8 @@
       </p>
       <pre>{selected.instructions}</pre>
       <button
-        onclick={() => {
-          editing = true;
+        onclick={async () => {
+          if (selected && (await inspect(selected))) editing = true;
         }}>Edit</button
       >
     </article>
@@ -464,11 +498,50 @@
         /></label
       >
       <label
-        ><span>Instructions</span><textarea
+        ><span>Main agent instructions</span><textarea
           bind:value={body}
           rows="9"
           disabled={busy}></textarea></label
       >
+      <h4>Compaction policy</h4>
+      <p class="muted">
+        This is separate from the main agent instructions and only applies when
+        history is summarized or merged. Notes and rewind summaries are
+        unchanged; snapcompact still uses its normal frame path.
+      </p>
+      <label>
+        <span>Policy mode</span>
+        <select bind:value={compactionMode} disabled={busy}>
+          <option value="">Built-in</option>
+          <option value="augment">Additional instructions</option>
+          <option value="replace_system">Custom system prompt</option>
+        </select>
+      </label>
+      {#if compactionMode === 'augment'}
+        <p class="muted">
+          These instructions are added to the compaction strategy's built-in
+          prompt.
+        </p>
+      {/if}
+      {#if compactionMode}
+        <label>
+          <span>
+            {compactionMode === 'augment'
+              ? 'Additional instructions'
+              : 'Custom system prompt'}
+          </span>
+          <textarea bind:value={compactionInstructions} rows="6" disabled={busy}
+          ></textarea>
+          <span>{compactionBytes} / 32,768 UTF-8 bytes</span>
+        </label>
+        {#if compactionMode === 'replace_system'}
+          <p class="muted">
+            This fully replaces the strategy's system prompt with a standalone
+            request. It can cost more because it cannot reuse the main-agent
+            request cache.
+          </p>
+        {/if}
+      {/if}
       <label
         ><span>Include files (relative Markdown paths, one per line)</span
         ><textarea bind:value={includes} rows="3" disabled={busy}
@@ -507,7 +580,7 @@
           allowBlue={false}
         />
       {/if}
-      <h4>Composed preview</h4>
+      <h4>Persona instructions preview</h4>
       <button
         type="button"
         onclick={() => void preview()}
@@ -516,7 +589,8 @@
         {previewLoading ? 'Composing…' : 'Preview composed instructions'}
       </button>
       {#if previewText}<pre>{previewText}</pre>{:else}<p class="muted">
-          Edit the instructions and preview to resolve included files.
+          Resolves included files into the main persona instructions. This is
+          not the runtime-composed strategy prompt.
         </p>{/if}
       <p class="muted">
         Saving changes the catalog only. Source files are never edited.

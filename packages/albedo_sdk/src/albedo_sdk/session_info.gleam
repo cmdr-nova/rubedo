@@ -3,6 +3,7 @@
 //// typed here, below every module that reads them.
 
 import albedo_model as types
+import albedo_sdk/prompts
 import gleam/option.{type Option}
 
 /// What a session is called: the name someone gave it (`""` for none), its
@@ -30,6 +31,14 @@ pub type ContextUse {
   ContextUse(pinned: Bool, prompt_tokens: Option(Int))
 }
 
+/// Full immutable prompt snapshot bound to a session.
+pub type PromptSnapshot {
+  PromptSnapshot(
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
+  )
+}
+
 pub type Info {
   Info(
     id: String,
@@ -43,6 +52,8 @@ pub type Info {
     effort: Option(String),
     fast: Bool,
     cyber_access: Option(String),
+    prompts: Option(prompts.Metadata),
+    assistant_name: Option(String),
   )
 }
 

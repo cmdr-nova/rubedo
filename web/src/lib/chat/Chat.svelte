@@ -1718,7 +1718,7 @@
                     >{group.speaker === 'albedo'
                       ? chatName.name.trim() || 'albedo'
                       : (group.speaker ??
-                        session?.persona?.name ??
+                        session?.assistant_name ??
                         (chatName.name.trim() || 'albedo'))}</span
                   >{/if}
                 <Markdown
@@ -2110,8 +2110,8 @@
         attached={going.length}
         placeholder={going.length
           ? 'add a message, or just send the notes…'
-          : session?.persona
-            ? `message ${session.persona.name}…`
+          : session?.assistant_name
+            ? `message ${session.assistant_name}…`
             : undefined}
       />
     {/key}

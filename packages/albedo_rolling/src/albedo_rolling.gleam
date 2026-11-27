@@ -434,6 +434,7 @@ fn summarize_chunks(
         max_output_tokens,
         compaction.summary_instructions,
         None,
+        compaction.HistorySummary,
       ))
       |> result.map(fn(summary) { string.trim(summary.text) })
       |> result.map_error(fn(error) { error.reason })

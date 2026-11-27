@@ -8,7 +8,7 @@ import albedo/refusal.{type Refusal}
 import albedo/session/session_configuration
 import albedo/storage/images
 import albedo/storage/operations
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo/storage/session_rows
 import albedo/usage/usage
 import albedo_model as types
@@ -183,7 +183,7 @@ fn fork_in(
     |> refusal.storage,
   )
   use _ <- result.try(
-    session_persona.copy_at_in(db, source_id, branch_id, checkpoint)
+    session_prompts.copy_at_in(db, source_id, branch_id, checkpoint)
     |> refusal.storage,
   )
   use _ <- result.try(
@@ -219,6 +219,8 @@ fn fork_in(
     source.effort,
     source.fast,
     source.cyber_access,
+    source.prompts,
+    source.assistant_name,
   ))
 }
 
@@ -296,7 +298,7 @@ fn rewind_in(
     Error(_) -> 0
   }
   use persona_changed <- result.try(
-    session_persona.rewind_in(db, id, through) |> refusal.storage,
+    session_prompts.rewind_in(db, id, through) |> refusal.storage,
   )
   use _ <- result.try(
     case persona_changed {

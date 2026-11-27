@@ -39,7 +39,6 @@ import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
-import albedo_sdk/personas
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
@@ -150,7 +149,6 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       "s",
       "/tmp",
       [],
-      personas.empty_reader(),
       worktree.capability([], []),
       [],
       fn(_) { Nil },

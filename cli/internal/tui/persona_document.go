@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -17,16 +18,18 @@ const maxPersonaFrontmatterBytes = 1 << 20
 const maxPersonaDocumentBytes = (1 << 20) + maxPersonaFrontmatterBytes + 10 // Two CRLF delimiter lines.
 
 type personaFrontmatter struct {
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Model       *string  `yaml:"model"`
-	Effort      *string  `yaml:"effort"`
-	Includes    []string `yaml:"includes"`
+	Name        string                            `yaml:"name"`
+	Description string                            `yaml:"description"`
+	Model       *string                           `yaml:"model"`
+	Effort      *string                           `yaml:"effort"`
+	Compaction  *protocol.PersonaCompactionPolicy `yaml:"compaction,omitempty"`
+	Includes    []string                          `yaml:"includes"`
 }
 
 func personaDocument(def daemon.PersonaDefinition) (string, error) {
 	frontmatter, err := yaml.Marshal(personaFrontmatter{
-		Name: def.Name, Description: def.Description, Model: def.Model, Effort: def.Effort, Includes: def.Includes,
+		Name: def.Name, Description: def.Description, Model: def.Model, Effort: def.Effort,
+		Includes: def.Includes, Compaction: def.Compaction,
 	})
 	if err != nil {
 		return "", fmt.Errorf("could not write persona frontmatter: %w", err)
@@ -62,6 +65,7 @@ func parsePersonaDocument(text, workspace string) (daemon.PersonaWrite, error) {
 	return daemon.PersonaWrite{
 		Workspace: workspace, Body: body, Name: fields.Name, Description: fields.Description,
 		Model: fields.Model, Effort: fields.Effort, Includes: fields.Includes,
+		Compaction: fields.Compaction,
 	}, nil
 }
 
@@ -149,6 +153,20 @@ func setPersonaFrontmatterField(fields *personaFrontmatter, key string, value *y
 		} else {
 			fields.Effort = text
 		}
+	case "compaction":
+		if personaYAMLNode(value, yaml.ScalarNode, "!!null") {
+			var policy *protocol.PersonaCompactionPolicy
+			if err := value.Decode(&policy); err != nil || policy != nil {
+				return errors.New("persona compaction must be null or a mapping")
+			}
+			fields.Compaction = nil
+			break
+		}
+		policy, err := parsePersonaCompaction(value)
+		if err != nil {
+			return err
+		}
+		fields.Compaction = policy
 	case "includes":
 		if !personaYAMLNode(value, yaml.SequenceNode, "!!seq") {
 			return errors.New("persona includes must be a list of paths")
@@ -163,4 +181,46 @@ func setPersonaFrontmatterField(fields *personaFrontmatter, key string, value *y
 		return fmt.Errorf("unknown persona frontmatter field %q", key)
 	}
 	return nil
+}
+
+func parsePersonaCompaction(value *yaml.Node) (*protocol.PersonaCompactionPolicy, error) {
+	if !personaYAMLNode(value, yaml.MappingNode, "!!map") {
+		return nil, errors.New("persona compaction must be a mapping")
+	}
+	policy := &protocol.PersonaCompactionPolicy{}
+	seen := map[string]bool{}
+	for i := 0; i < len(value.Content); i += 2 {
+		key, item := value.Content[i], value.Content[i+1]
+		if !personaYAMLNode(key, yaml.ScalarNode, "!!str") {
+			return nil, errors.New("persona compaction keys must be strings")
+		}
+		if seen[key.Value] {
+			return nil, fmt.Errorf("duplicate persona compaction field %q", key.Value)
+		}
+		seen[key.Value] = true
+		if !personaYAMLNode(item, yaml.ScalarNode, "!!str") {
+			return nil, fmt.Errorf("persona compaction %s must be a string", key.Value)
+		}
+		switch key.Value {
+		case "mode":
+			if item.Value != "augment" && item.Value != "replace_system" {
+				return nil, errors.New("persona compaction mode must be augment or replace_system")
+			}
+			policy.Mode = item.Value
+		case "instructions":
+			policy.Instructions = item.Value
+		default:
+			return nil, fmt.Errorf("unknown persona compaction field %q", key.Value)
+		}
+	}
+	if !seen["mode"] || !seen["instructions"] {
+		return nil, errors.New("persona compaction requires mode and instructions")
+	}
+	if strings.TrimSpace(policy.Instructions) == "" {
+		return nil, errors.New("persona compaction instructions cannot be blank")
+	}
+	if len(policy.Instructions) > 32768 {
+		return nil, errors.New("persona compaction instructions exceed 32768 UTF-8 bytes")
+	}
+	return policy, nil
 }

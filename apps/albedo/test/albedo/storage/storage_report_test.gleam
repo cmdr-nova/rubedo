@@ -245,6 +245,8 @@ pub fn a_report_reads_one_snapshot_while_the_store_changes_test() -> Nil {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let assert Ok(_) =

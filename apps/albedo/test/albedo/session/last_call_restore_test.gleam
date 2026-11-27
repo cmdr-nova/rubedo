@@ -136,9 +136,8 @@ pub fn a_model_changed_after_the_call_restores_nothing_test_() -> albedo_propert
         pin_before: None,
         selection: config.SelectionPatch(None, None, None, None),
         catalog_revision: None,
-        persona: None,
-        apply_persona_defaults: False,
-        persona_snapshot: None,
+        prompts: None,
+        assistant_name: None,
       ),
       None,
     )

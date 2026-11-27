@@ -389,9 +389,8 @@ fn run_op(world: World, before: Model, after: Model, op: Op) -> #(World, Bool) {
             pin_before: None,
             selection: config.SelectionPatch(None, None, None, None),
             catalog_revision: None,
-            persona: None,
-            apply_persona_defaults: False,
-            persona_snapshot: None,
+            prompts: None,
+            assistant_name: None,
           ),
           None,
         )

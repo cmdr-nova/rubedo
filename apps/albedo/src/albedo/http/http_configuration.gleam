@@ -4,7 +4,7 @@
 import albedo/http/http_api
 import albedo/session/session_configuration
 import albedo_sdk/http_api as sdk_http_api
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode
@@ -47,9 +47,8 @@ const no_edits =
       mcp: None,
     ),
     catalog_revision: None,
-    persona: None,
-    apply_persona_defaults: False,
-    persona_snapshot: None,
+    prompts: None,
+    assistant_name: None,
   )
 
 pub fn attachment_scope(change: Change) -> AttachmentScope {
@@ -173,8 +172,8 @@ pub fn change(
       "catalog_revision",
       "workspace",
       "family_revision",
-      "persona",
-      "apply_persona_defaults",
+      "prompts",
+      "assistant_name",
     ],
     decode.dynamic,
   ))
@@ -204,8 +203,8 @@ pub fn change(
           "preferences",
           "selection",
           "catalog_revision",
-          "persona",
-          "apply_persona_defaults",
+          "prompts",
+          "assistant_name",
         ],
         {
           use name <- decode.then(optional_edit(
@@ -267,15 +266,14 @@ pub fn change(
             "catalog_revision",
             sdk_http_api.bounded_string(512, True),
           ))
-          use persona <- decode.then(optional_edit(
-            "persona",
-            decode.optional(sdk_http_api.bounded_string(512, True)),
+          use prompt_values <- decode.then(optional_edit(
+            "prompts",
+            decode.optional(prompts.decoder()),
           ))
-          use apply_persona_defaults <- decode.optional_field(
-            "apply_persona_defaults",
-            False,
-            decode.bool,
-          )
+          use assistant_name <- decode.then(optional_edit(
+            "assistant_name",
+            decode.optional(sdk_http_api.bounded_string(128, False)),
+          ))
           decode.success(
             Edit(session_configuration.Patch(
               name,
@@ -290,9 +288,8 @@ pub fn change(
               preferences.2,
               selection,
               catalog_revision,
-              persona,
-              apply_persona_defaults,
-              None,
+              prompt_values,
+              assistant_name,
             )),
           )
         },
@@ -319,7 +316,8 @@ pub fn family_revision(value: session_configuration.Configuration) -> String {
 
 pub fn encode(value: session_configuration.Configuration) -> json.Json {
   json.object([
-    #("persona", json.nullable(value.persona, personas.encode_metadata)),
+    #("prompts", json.nullable(value.prompts, prompts.encode_metadata)),
+    #("assistant_name", json.nullable(value.assistant_name, json.string)),
     #("id", json.string(value.id)),
     // Only the explicit name: the automatic title follows every prompt, and
     // folding it in would turn each prompt into a configuration conflict.

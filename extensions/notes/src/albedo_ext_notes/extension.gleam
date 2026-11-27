@@ -233,6 +233,7 @@ fn write_notes(
         output_limit(config),
         replay_instructions(config.budget_tokens, previous, boundary),
         Some(current),
+        compaction.NotesRewrite,
       ))
       |> result.map_error(fn(error) { error.reason })
       |> result.try(written)
@@ -274,6 +275,7 @@ fn write_separately(
         output_limit(config),
         instructions(config.budget_tokens),
         None,
+        compaction.NotesRewrite,
       ))
       |> result.map_error(fn(error) { error.reason })
       |> result.try(written)

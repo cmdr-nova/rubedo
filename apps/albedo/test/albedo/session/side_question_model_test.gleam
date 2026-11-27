@@ -470,6 +470,8 @@ pub fn a_side_question_follows_its_model_test_() -> albedo_property.Timed {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let #(harness, model) =

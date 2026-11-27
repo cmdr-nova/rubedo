@@ -49,7 +49,19 @@ func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptR
 		}
 	}
 	if sessionID == "" {
-		create := daemon.CreateSessionRequest{Workspace: cwd, ContextWindow: options.ContextWindow, Persona: options.Persona, CyberAccess: accessValue(options.CyberAccess)}
+		create := daemon.CreateSessionRequest{Workspace: cwd, ContextWindow: options.ContextWindow, CyberAccess: accessValue(options.CyberAccess)}
+		if options.Persona != "" {
+			definition, _, personaErr := daemon.GetPersona(ctx, conn, cwd, options.Persona)
+			if personaErr != nil {
+				return PromptResult{}, personaErr
+			}
+			prompts := daemon.PersonaPrompts(definition)
+			create.Prompts = &prompts
+			create.AssistantName = &definition.Name
+			if defaultsErr := daemon.ApplyPersonaDefaults(definition, &create, model != ""); defaultsErr != nil {
+				return PromptResult{}, defaultsErr
+			}
+		}
 		if model != "" {
 			create.Provider, create.Model = choice.provider, choice.model
 		}

@@ -100,6 +100,19 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
+/// Generated from src/albedo/storage/session_personas/sql/read_legacy_compaction.sql
+pub fn read_legacy_compaction(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(CASE WHEN json_valid(persona_metadata) AND json_type(persona_metadata, '$.id') = 'text' AND json_valid(persona_snapshot) AND json_type(persona_snapshot, '$.compaction') = 'object' THEN 1 ELSE 0 END AS INTEGER) AS has_compaction FROM sessions WHERE id = :session",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo/storage/session_personas/sql/read_metadata.sql
 pub fn read_metadata(
   db db: sqlight.Connection,

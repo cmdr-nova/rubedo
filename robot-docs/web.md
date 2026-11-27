@@ -1394,8 +1394,11 @@ change existing sessions. The same Settings section can switch a selected idle
 session to a discovered persona or clear it. Model and effort remain unchanged
 unless “Apply available persona defaults” is checked. This is an explicit
 configuration change; catalog edits and reloads do not live-select a persona.
-Successful saves, imports, archives, and file reloads refresh the session
-switcher's choices without discarding an in-progress selection.
+The selector loads the full definition before submitting a generic prompt value
+and separate assistant label. Defaults are ordinary explicit model/effort
+fields, not a special core persona option. Successful saves, imports, archives,
+and file reloads refresh the session switcher's choices without discarding an
+in-progress selection.
 
 [`NewSession.svelte`](../web/src/lib/NewSession.svelte) offers persona selection
 before model choice. A workspace change clears the selection and ignores stale
@@ -1408,11 +1411,11 @@ confirming a model retains a manual effort choice.
 Historical assistant entries keep a non-default speaker name captured when they
 were written. The history wire omits the ordinary `albedo` name; clients treat a
 missing name as `albedo`, which uses the global assistant-name setting for
-display rather than the session’s current persona. Live output uses the current
-name. The pinned name also labels the ordinary composer placeholder. Notes,
-moved or locked states keep their own placeholders. Application branding,
-session titles, roles, and model display names remain separate. See
-[persona contracts](personas.md).
+display rather than the session's current assistant label. Live output uses
+`assistant_name` from the current session configuration. The pinned name also
+labels the ordinary composer placeholder. Notes, moved or locked states keep
+their own placeholders. Application branding, session titles, roles, and model
+display names remain separate. See [persona contracts](personas.md).
 
 ## Settings
 

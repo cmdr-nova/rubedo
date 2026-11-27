@@ -492,7 +492,14 @@ fn relieve(
             True -> Nil
           }
           let result =
-            whole_summary(context, None, inputs, merge_instructions, node_text)
+            whole_summary(
+              context,
+              None,
+              inputs,
+              merge_instructions,
+              node_text,
+              compaction.SummaryMerge,
+            )
             |> result.map(fn(summary) {
               context.compacting(compaction.StepCompleted)
               summary
@@ -508,6 +515,7 @@ fn relieve(
             parts_instructions,
             node_text,
             compaction.Merging,
+            compaction.SummaryMerge,
           ),
           False,
         )
@@ -966,6 +974,7 @@ pub fn attempt_replay(
       max_summary_tokens,
       instructions,
       Some(current),
+      compaction.HistorySummary,
     ))
     |> result.map_error(fn(error) { error.reason }),
   )
@@ -1044,6 +1053,7 @@ pub fn summary_with(
     combine,
     render,
     compaction.Summarizing,
+    compaction.HistorySummary,
   )
 }
 
@@ -1067,6 +1077,7 @@ pub fn summary_with_stage(
   combine: String,
   render: fn(types.Input) -> Result(String, Nil),
   stage: compaction.ProgressStage,
+  purpose: compaction.SummaryPurpose,
 ) -> Result(compaction.Summary, String) {
   case summary_parts(context, inputs) {
     [] | [_] -> {
@@ -1077,6 +1088,7 @@ pub fn summary_with_stage(
         inputs,
         instructions,
         render,
+        purpose,
       ))
       context.compacting(compaction.StepCompleted)
       Ok(summary)
@@ -1105,6 +1117,7 @@ pub fn summary_with_stage(
                 <> label
                 <> " of the history, oldest first; summarize only this part.",
               render,
+              purpose,
             )
             |> result.map(fn(summary) {
               context.compacting(compaction.StepCompleted)
@@ -1130,6 +1143,7 @@ pub fn summary_with_stage(
         combine,
         node_text,
         compaction.Merging,
+        compaction.SummaryMerge,
       ))
       compaction.Summary(
         ..combined,
@@ -1164,12 +1178,14 @@ fn whole_summary(
   inputs: List(types.Input),
   instructions: String,
   render: fn(types.Input) -> Result(String, Nil),
+  purpose: compaction.SummaryPurpose,
 ) -> Result(compaction.Summary, String) {
   use first <- result.try(attempt_summary(
     context,
     previous,
     inputs,
     instructions,
+    purpose,
   ))
   use <- bool.guard(first.text != "", Ok(first))
   use retry <- result.try(attempt_summary(
@@ -1177,6 +1193,7 @@ fn whole_summary(
     previous,
     inputs,
     instructions <> plain_prose_retry,
+    purpose,
   ))
   use <- bool.guard(retry.text != "", Ok(retry))
   Ok(compaction.Summary(kept_verbatim(inputs, render), False, None))
@@ -1188,6 +1205,7 @@ fn attempt_summary(
   previous: Option(String),
   inputs: List(types.Input),
   instructions: String,
+  purpose: compaction.SummaryPurpose,
 ) -> Result(compaction.Summary, String) {
   case
     context.summarize(compaction.SummaryRequest(
@@ -1197,6 +1215,7 @@ fn attempt_summary(
       max_summary_tokens,
       instructions,
       None,
+      purpose,
     ))
   {
     Ok(summary) ->

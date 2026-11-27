@@ -25,7 +25,7 @@ import albedo/storage/mail
 import albedo/storage/migrations/conversation_columns
 import albedo/storage/operations
 import albedo/storage/requests
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo/storage/session_rows
 import albedo/storage/transcript_rows
 import albedo/usage/cache_fade
@@ -39,7 +39,7 @@ import albedo_sdk/image_fit
 import albedo_sdk/images as image_store
 import albedo_sdk/letter as mail_value
 import albedo_sdk/message_content as events
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info.{Importing, Info, Interrupted, Model, Tool}
 import albedo_sdk/storage
@@ -182,7 +182,8 @@ pub type Creation {
     submitted: String,
     resolved: String,
     name: Option(String),
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
   )
 }
 
@@ -265,7 +266,12 @@ pub fn create_identified(
         fn(db) {
           use _ <- result.try(refusal.storage(create_in(db, info)))
           use _ <- result.try(
-            session_persona.bind_in(db, info.id, creation.persona)
+            session_prompts.bind_in(
+              db,
+              info.id,
+              creation.prompts,
+              creation.assistant_name,
+            )
             |> refusal.storage,
           )
           use _ <- result.try(
@@ -369,7 +375,12 @@ pub fn create_child_identified(
           })
           use _ <- result.try(refusal.storage(create_in(db, info)))
           use _ <- result.try(
-            session_persona.bind_in(db, info.id, creation.persona)
+            session_prompts.bind_in(
+              db,
+              info.id,
+              creation.prompts,
+              creation.assistant_name,
+            )
             |> refusal.storage,
           )
           use _ <- result.try(family.link_in(
@@ -1116,7 +1127,8 @@ pub fn create_child(
   parent: String,
   name: String,
   verifier: String,
-  persona: Option(personas.Definition),
+  prompts_value: Option(prompts.PromptSet),
+  assistant_name: Option(String),
 ) -> Result(#(Info, identity.Member), Refusal) {
   use limits <- result.try(family.limits() |> refusal.storage)
   store.query(ledger, fn(db) {
@@ -1132,7 +1144,8 @@ pub fn create_child(
       let info = Info(..info, cwd: child_cwd)
       use _ <- result.try(create_in(db, info) |> refusal.storage)
       use _ <- result.try(
-        session_persona.bind_in(db, info.id, persona) |> refusal.storage,
+        session_prompts.bind_in(db, info.id, prompts_value, assistant_name)
+        |> refusal.storage,
       )
       use member <- result.try(family.link_in(db, info.id, parent, name, limits))
       use _ <- result.try(
@@ -1158,12 +1171,18 @@ pub fn create_peer(
   info: Info,
   caller: String,
   role: String,
-  persona: Option(personas.Definition),
+  prompts_value: Option(prompts.PromptSet),
+  assistant_name: Option(String),
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(create_in(db, info))
-      use _ <- result.try(session_persona.bind_in(db, info.id, persona))
+      use _ <- result.try(session_prompts.bind_in(
+        db,
+        info.id,
+        prompts_value,
+        assistant_name,
+      ))
       conversation_sql.record_peer_origin(
         db:,
         role:,
@@ -1899,9 +1918,8 @@ fn history_speaker(metadata: Option(String)) -> Result(String, String) {
   case metadata {
     None -> Ok("albedo")
     Some(raw) ->
-      json.parse(raw, personas.metadata_decoder())
-      |> result.map(fn(value) { value.name })
-      |> result.replace_error("invalid historical persona metadata")
+      session_prompts.historical_name(raw)
+      |> result.map(fn(name) { option.unwrap(name, "albedo") })
   }
 }
 

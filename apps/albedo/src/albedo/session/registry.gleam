@@ -11,7 +11,7 @@ import albedo_sdk/family as families
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
 import albedo_sdk/oauth_flows
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/session_control as agents
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info
@@ -110,7 +110,8 @@ fn sweep_interval(config: Config) -> Int {
 
 pub type CreationSelection {
   CreationSelection(
-    persona: Option(personas.Definition),
+    prompts: Option(prompts.PromptSet),
+    assistant_name: Option(String),
     model: Option(child_models.Choice),
   )
 }
@@ -268,6 +269,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             None,
             effort,
             False,
+            None,
+            None,
             None,
           )
         case
@@ -933,8 +936,8 @@ pub fn start(
                 agents.RestartedKernel(session.kernel_restart_json(report))
               })
             }
-            agents.Spawn(parent, _, _, model, _, _, _, intent, persona) -> {
-              let choice = resolve(parent, persona_model(model, persona))
+            agents.Spawn(parent, _, _, model, _, _, _, intent, _, _) -> {
+              let choice = resolve(parent, model)
               let checked = case choice, intent {
                 Ok(#(provider, selected)), Some("daybreak_blue") ->
                   case
@@ -965,10 +968,10 @@ pub fn start(
               actor.call(self, 60_000, AgentOp(op, Some(checked), _))
               |> result.try(run_agent_plan(self, _))
             }
-            agents.Start(caller, _, _, model, _, _, _, persona) ->
+            agents.Start(caller, _, _, model, _, _, _, _, _) ->
               actor.call(self, 60_000, AgentOp(
                 op,
-                Some(resolve(caller, persona_model(model, persona))),
+                Some(resolve(caller, model)),
                 _,
               ))
               |> result.try(run_agent_plan(self, _))
@@ -1287,26 +1290,6 @@ fn activate(
   }
 }
 
-fn persona_model(
-  model: String,
-  persona: Option(personas.Definition),
-) -> String {
-  case string.trim(model) {
-    "" -> option.then(persona, fn(value) { value.model }) |> option.unwrap("")
-    _ -> model
-  }
-}
-
-fn persona_effort(
-  requested: Option(String),
-  persona: Option(personas.Definition),
-) -> Option(String) {
-  case requested {
-    Some(_) -> requested
-    None -> option.then(persona, fn(value) { value.effort })
-  }
-}
-
 /// A root peer, owned by its starter and handed a request as its first letter.
 fn create_peer(
   state: State,
@@ -1317,7 +1300,8 @@ fn create_peer(
   cwd: String,
   role: String,
   requested_effort: Option(String),
-  persona: Option(personas.Definition),
+  prompts_value: Option(prompts.PromptSet),
+  assistant_name: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use #(cached, _) <- result.try(
@@ -1342,10 +1326,7 @@ fn create_peer(
       provider.name,
       selected_model,
     )
-  use effort <- result.try(agent_effort(
-    efforts,
-    persona_effort(requested_effort, persona),
-  ))
+  use effort <- result.try(agent_effort(efforts, requested_effort))
   use _ <- result.try(
     session_provider.validate_effort(
       state.host,
@@ -1369,12 +1350,21 @@ fn create_peer(
       effort: effort,
       fast: False,
       cyber_access: None,
+      prompts: option.map(prompts_value, prompts.metadata),
+      assistant_name:,
     )
   let role = string.trim(role)
   Ok(CreateAgent(
     commit: fn() {
       use _ <- result.try(
-        conversation.create_peer(db, info, caller, role, persona)
+        conversation.create_peer(
+          db,
+          info,
+          caller,
+          role,
+          prompts_value,
+          assistant_name,
+        )
         |> refusal.storage,
       )
       Ok(#(info, None))
@@ -1399,7 +1389,8 @@ fn create_child(
   choice: child_models.Choice,
   requested_effort: Option(String),
   cyber_access: Option(String),
-  persona: Option(personas.Definition),
+  prompts_value: Option(prompts.PromptSet),
+  assistant_name: Option(String),
 ) -> Result(AgentPlan, String) {
   let db = runtime.ledger(state.host)
   use _ <- result.try(
@@ -1426,10 +1417,7 @@ fn create_child(
       provider.name,
       selected_model,
     )
-  use effort <- result.try(agent_effort(
-    efforts,
-    persona_effort(requested_effort, persona),
-  ))
+  use effort <- result.try(agent_effort(efforts, requested_effort))
   use _ <- result.try(
     session_provider.validate_effort(
       state.host,
@@ -1453,10 +1441,20 @@ fn create_child(
       effort: effort,
       fast: False,
       cyber_access: cyber_access,
+      prompts: option.map(prompts_value, prompts.metadata),
+      assistant_name:,
     )
   Ok(CreateAgent(
     commit: fn() {
-      conversation.create_child(db, info, parent, name, verifier, persona)
+      conversation.create_child(
+        db,
+        info,
+        parent,
+        name,
+        verifier,
+        prompts_value,
+        assistant_name,
+      )
       |> result.map(fn(created) { #(created.0, Some(created.1)) })
     },
     // The letter is durable, so a failed hand-off is the dispatcher's.
@@ -1588,7 +1586,18 @@ fn agent_op(
     }
   }
   case op {
-    agents.Spawn(parent, name, task, _, effort, cwd, verifier, intent, persona) -> #(
+    agents.Spawn(
+      parent,
+      name,
+      task,
+      _,
+      effort,
+      cwd,
+      verifier,
+      intent,
+      prompt_values,
+      assistant_name,
+    ) -> #(
       state,
       create_child(
         state,
@@ -1600,12 +1609,34 @@ fn agent_op(
         choice,
         effort,
         intent,
-        persona,
+        prompt_values,
+        assistant_name,
       ),
     )
-    agents.Start(caller, task, name, _, cwd, role, effort, persona) -> #(
+    agents.Start(
+      caller,
+      task,
+      name,
+      _,
+      cwd,
+      role,
+      effort,
+      prompt_values,
+      assistant_name,
+    ) -> #(
       state,
-      create_peer(state, caller, task, name, choice, cwd, role, effort, persona),
+      create_peer(
+        state,
+        caller,
+        task,
+        name,
+        choice,
+        cwd,
+        role,
+        effort,
+        prompt_values,
+        assistant_name,
+      ),
     )
     agents.Running(id) -> #(
       state,
@@ -1748,7 +1779,8 @@ fn create_checked(
     Ok(None) -> {
       let prepared = {
         use selected <- result.try(choice)
-        let persona = selected.persona
+        let prompts_value = selected.prompts
+        let assistant_name = selected.assistant_name
         let choice = selected.model
         let outcome = case intent {
           session_creation.NewSession(
@@ -1759,7 +1791,8 @@ fn create_checked(
             effort,
             _,
             cyber_access,
-            _persona,
+            _,
+            _,
           ) -> {
             use workspace <- result.try(
               locations.workspace(workspace)
@@ -1800,7 +1833,7 @@ fn create_checked(
               Some(choice) -> choice
               None -> Ok(#(provider, option.unwrap(model, provider.model)))
             })
-            let effort = persona_effort(effort, persona)
+            let effort = effort
             use effort <- result.try(selected_effort(
               state,
               provider.name,
@@ -1819,6 +1852,8 @@ fn create_checked(
               effort,
               False,
               cyber_access,
+              option.map(prompts_value, prompts.metadata),
+              assistant_name,
             ))
           }
           session_creation.AcpSession(workspace, _, _) -> {
@@ -1848,6 +1883,8 @@ fn create_checked(
               effort,
               False,
               None,
+              None,
+              None,
             ))
           }
           session_creation.ForkSession(source, _, _name)
@@ -1874,6 +1911,7 @@ fn create_checked(
             _,
             effort,
             _,
+            _,
           ) -> {
             use above <- result.try(session_lookup.info(
               storage.host(db),
@@ -1889,7 +1927,7 @@ fn create_checked(
               choice,
               Error(refusal.Unavailable("the model choice was not resolved")),
             ))
-            let effort = persona_effort(effort, persona)
+            let effort = effort
             use effort <- result.try(selected_effort(
               state,
               provider.name,
@@ -1909,11 +1947,13 @@ fn create_checked(
                 effort: effort,
                 fast: False,
                 cyber_access: None,
+                prompts: option.map(prompts_value, prompts.metadata),
+                assistant_name:,
               ),
             )
           }
         }
-        result.map(outcome, fn(info) { #(info, persona) })
+        result.map(outcome, fn(info) { #(info, prompts_value, assistant_name) })
       }
       case prepared {
         Error(reason) ->
@@ -1925,18 +1965,25 @@ fn create_checked(
             )
             |> result.map(fn(receipt) { #(receipt, False) })
           })
-        Ok(#(info, persona)) -> {
+        Ok(#(info, prompts_value, assistant_name)) -> {
           let resolved = conversation.resolved_creation(info)
           let name = case intent {
-            session_creation.NewSession(_, name, _, _, _, _, _, _)
+            session_creation.NewSession(_, name, _, _, _, _, _, _, _)
             | session_creation.ForkSession(_, _, name)
             | session_creation.SideQuestionSession(_, _, name, _) -> name
-            session_creation.ChildSession(_, _, name, _, _, _, _, _) ->
+            session_creation.ChildSession(_, _, name, _, _, _, _, _, _) ->
               Some(name)
             session_creation.AcpSession(..) -> None
           }
           let creation =
-            conversation.Creation(operation, submitted, resolved, name, persona)
+            conversation.Creation(
+              operation,
+              submitted,
+              resolved,
+              name,
+              prompts_value,
+              assistant_name,
+            )
           Commit(fn() {
             commit_creation(
               db,
@@ -2000,7 +2047,17 @@ fn commit_creation(
         history.ForkCreation(source, id, checkpoint, creation, []),
       )
     }
-    session_creation.ChildSession(parent, address, _, input_id, task, _, _, _) -> {
+    session_creation.ChildSession(
+      parent,
+      address,
+      _,
+      input_id,
+      task,
+      _,
+      _,
+      _,
+      _,
+    ) -> {
       let letter =
         mail_value.Letter(
           input_id,
@@ -2061,7 +2118,7 @@ fn created(state: State, id: String, intent: session_creation.Intent) -> State {
     False, Ok(info) -> {
       let state = holding(state, id, #(info, None))
       case intent {
-        session_creation.ChildSession(parent, _, _, input_id, task, _, _, _) -> {
+        session_creation.ChildSession(parent, _, _, input_id, task, _, _, _, _) -> {
           case families.get(storage.host(db), id) {
             Ok(Some(member)) -> bus.spawned(member)
             _ -> Nil

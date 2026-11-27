@@ -139,7 +139,7 @@ func NewCreation(fields CreateSessionRequest) (*OperationHandle, error) {
 	var body any
 	switch kind {
 	case "new":
-		request := protocol.NewSessionRequest{Kind: kind, Workspace: fields.Workspace, Name: optionalText(fields.Name), Persona: optionalText(fields.Persona), ProviderProfile: optionalText(fields.Provider), Model: optionalText(fields.Model), Effort: optionalText(fields.Effort), CyberAccess: optionalText(fields.CyberAccess)}
+		request := protocol.NewSessionRequest{Kind: kind, Workspace: fields.Workspace, Name: optionalText(fields.Name), AssistantName: fields.AssistantName, Prompts: fields.Prompts, ProviderProfile: optionalText(fields.Provider), Model: optionalText(fields.Model), Effort: optionalText(fields.Effort), CyberAccess: optionalText(fields.CyberAccess)}
 		if fields.ContextWindow > 0 {
 			request.ContextWindow = &fields.ContextWindow
 		}

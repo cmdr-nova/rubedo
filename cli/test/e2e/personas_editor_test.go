@@ -146,7 +146,7 @@ func TestTUIPersonaEditorPreservesSourceAndSession(t *testing.T) {
 	if got, err := os.ReadFile(source); err != nil || string(got) != original {
 		t.Fatalf("catalog edit wrote source file: %q %v", got, err)
 	}
-	if got := daemonSession(t, session.ID); got.PersonaName() != "Careful reviewer" {
+	if got := daemonSession(t, session.ID); got.AssistantName != "Careful reviewer" {
 		t.Fatal("catalog save changed the pinned session")
 	}
 	if _, err := os.Stat(recovery); !os.IsNotExist(err) {

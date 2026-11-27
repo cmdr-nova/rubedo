@@ -6,7 +6,9 @@
     createSession,
     knownHosts,
     models,
+    personaWithEtag,
     personas,
+    promptsForPersona,
     profiles,
     recentWorkspaces,
     sendMessage,
@@ -14,6 +16,7 @@
     type Directory,
     type Model,
     type Persona,
+    type PersonaDetail,
     type Profile,
     type LoginTerms,
     type RecentWorkspace,
@@ -107,6 +110,8 @@
   let effort = $state<string | null>('inherit');
   let personaRows = $state<Persona[]>([]);
   let personaId = $state('');
+  let selectedPersonaDetail = $state<PersonaDetail | null>(null);
+  let personaResolving = $state(false);
   let personaLoading = $state(false);
   let personaProblem = $state('');
   let personaDiscovery = 0;
@@ -375,6 +380,8 @@
     personaProblem = '';
     personaRows = [];
     personaId = '';
+    selectedPersonaDetail = null;
+    personaResolving = false;
     effort = 'inherit';
     personas(row.location)
       .then(
@@ -493,9 +500,27 @@
 
   function choosePersona(id: string) {
     personaId = id;
+    personaProblem = '';
+    personaResolving = false;
+    selectedPersonaDetail = null;
     picked = null;
     highlighted = null;
     effort = personaRows.find((item) => item.id === id)?.effort ?? 'inherit';
+    if (!id || !folder) return;
+    const generation = ++personaDiscovery;
+    personaResolving = true;
+    personaWithEtag(folder, id)
+      .then(({ value }) => {
+        if (generation === personaDiscovery && personaId === id)
+          selectedPersonaDetail = value;
+      })
+      .catch((error) => {
+        if (generation === personaDiscovery)
+          personaProblem = `Could not load prompt values: ${String((error as Error).message ?? error)}`;
+      })
+      .finally(() => {
+        if (generation === personaDiscovery) personaResolving = false;
+      });
   }
 
   const preset = $derived(fallback ? profileOf(fallback) : undefined);
@@ -683,7 +708,9 @@
   }
 
   async function start(warned = false) {
-    if (!folder || !picked || starting || personaLoading) return;
+    if (!folder || !picked || starting || personaLoading || personaResolving)
+      return;
+    if (personaId && !selectedPersonaDetail) return;
     const owed = text.trim() && !warned ? terms.owed(picked.profile) : null;
     if (owed) {
       warning = owed;
@@ -703,7 +730,10 @@
           cyber_access: picked.cyberAccess,
         },
         futureSessionId,
-        personaId || undefined,
+        selectedPersonaDetail
+          ? promptsForPersona(selectedPersonaDetail)
+          : undefined,
+        selectedPersonaDetail?.name ?? null,
       );
       if (text.trim()) await sendMessage(made.id, sendId, text);
       await sessions.refresh();
@@ -1060,6 +1090,8 @@
     {:else if step === 1}
       {#if personaLoading}
         <p class="persona-choice" role="status">loading personas…</p>
+      {:else if personaResolving}
+        <p class="persona-choice" role="status">loading prompt definition…</p>
       {:else if personaRows.length}
         <label class="persona-choice">
           <span>persona</span>

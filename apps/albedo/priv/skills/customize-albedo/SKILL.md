@@ -1,6 +1,6 @@
 ---
 name: customize-albedo
-description: Change Albedo through personas, skills, instruction files, MCP servers, or extension settings. Use when creating or editing an assistant persona, creating a skill, teaching a convention, connecting a tool server, enabling a feature, or deciding where custom guidance belongs.
+description: Change Albedo through personas, skills, instruction files, MCP servers, or extension settings. Use when creating or editing an assistant persona or its compaction guidance, creating a skill, teaching a convention, connecting a tool server, enabling a feature, or deciding where custom guidance belongs.
 ---
 
 # Customize Albedo
@@ -36,16 +36,21 @@ differs from skill-directory precedence.
 
 ## Personas
 
-Use a persona for reusable assistant identity, behavior, and optional model or
-reasoning defaults. Keep workflows in skills and project conventions in
-`AGENTS.md`: a selected persona retains harness/tools and technical conventions,
-but replaces legacy `SYSTEM.md` and `APPEND_SYSTEM.md` prompts.
+Use a persona as a named source of reusable prompt instructions. Its human
+selector can also apply display identity and optional model/effort presets.
+Programmatic agent creation accepts prompt values, not persona IDs, and does not
+infer these settings. Keep workflows in skills and project conventions in
+`AGENTS.md`. Main prompt overrides retain harness/tools and technical
+conventions while replacing legacy `SYSTEM.md` and `APPEND_SYSTEM.md` prompts.
+Compaction-only values keep normal main-instruction loading.
 
 Author `.albedo/personas/<slug>.md` in a project or
 `~/.albedo/personas/<slug>.md` for personal use (a custom daemon home uses its
 `personas/` directory). The filename is the identifier; do not add `id`
 frontmatter. Ordered `includes` compose plain Markdown blocks before the body.
-Read [persona authoring](references/customization.md#personas) for an example.
+Optional `compaction` frontmatter customizes history summaries, separately from
+the main Markdown instructions. Read
+[persona authoring](references/customization.md#personas) for an example.
 
 Files are import sources, not a live configuration. Ask the user to run
 `/reload personas` to scan conventional directories, or explicitly import one

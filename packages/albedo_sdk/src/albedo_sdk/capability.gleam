@@ -65,7 +65,7 @@ pub type Capability {
   /// `Daemon.models` and `Daemon.efforts`: the catalogs' model ids and a
   /// profile's reasoning efforts.
   Models
-  /// `searches`, `imagegens` and `personas` on `host.Context`, and `Daemon.searches`:
+  /// `searches` and `imagegens` on `host.Context`, and `Daemon.searches`:
   /// other extensions' providers.
   Providers
   /// `worktrees` on `host.Context` and `Preparation`: create, find, and
@@ -108,7 +108,6 @@ pub const fields = [
   #("host.Context", "read_shell_output", ShellOutput),
   #("host.Context", "stage_media", CellMedia),
   #("host.Context", "searches", Providers),
-  #("host.Context", "personas", Providers),
   #("host.Context", "imagegens", Providers),
   #("host.Context", "worktrees", Worktrees),
   // A worktree names the session that works in it.
@@ -221,7 +220,9 @@ pub const session_functions = [
   #("albedo_sdk/selection", "acquire_grant_in", Sessions),
   #("albedo_sdk/selection", "effective_grant_in", Sessions),
   #("albedo_sdk/selection", "acquire_effective_grant_in", Sessions),
-  #("albedo_sdk/session_persona", "read_metadata_for", Sessions),
+  #("albedo_sdk/session_prompts", "read_metadata_for", Sessions),
+  #("albedo_sdk/session_prompts", "read_for", Sessions),
+  #("albedo_sdk/session_prompts", "read_assistant_name_for", Sessions),
   #("albedo_sdk/history", "get", History),
   #("albedo_sdk/history", "find", History),
   #("albedo_sdk/history", "acp_marker", History),

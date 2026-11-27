@@ -154,6 +154,8 @@ pub fn source_page_includes_utc_timestamp_in_header_test() -> Nil {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let assert Ok(_) =

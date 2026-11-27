@@ -9,7 +9,7 @@ import albedo/refusal
 import albedo/session/session_configuration
 import albedo/settings/capability_preferences
 import albedo/settings/composition
-import albedo/storage/session_personas as session_persona
+import albedo/storage/session_prompts
 import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree
@@ -21,7 +21,7 @@ import albedo_sdk/capabilities
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/links
-import albedo_sdk/personas
+import albedo_sdk/prompts
 import albedo_sdk/settings_store
 import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/files as skill_files
@@ -145,7 +145,10 @@ pub fn inputs(
       project_files.observed(choices.0) |> option.unwrap(""),
       instruction_files.home(),
       skills.native_builtin(),
-      choices.3 == None,
+      case choices.3 {
+        Some(value) -> !value.has_system
+        None -> True
+      },
     )
     |> failed,
   )
@@ -193,7 +196,7 @@ fn saved_choices(
     String,
     Int,
     List(#(String, String, String, Bool)),
-    Option(personas.Metadata),
+    Option(prompts.Metadata),
   ),
   Failure,
 ) {
@@ -207,7 +210,7 @@ fn saved_choices(
       session_configuration.choices_in(db, id) |> failed,
     )
     use persona <- result.map(
-      session_persona.read_metadata_in(db, id) |> failed,
+      session_prompts.read_metadata_in(db, id) |> failed,
     )
     #(
       config.cwd,
