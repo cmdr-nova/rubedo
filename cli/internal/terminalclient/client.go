@@ -93,12 +93,16 @@ func (c *Client) visible() *Client {
 // presentation frames, so a forwarded message cannot start a second animation.
 func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	c.painted = nil
-	if wheel, ok := msg.(tea.MouseWheelMsg); ok && c.visible().workspace.Route() != Chat {
-		switch wheel.Button {
-		case tea.MouseWheelUp:
-			msg = tea.KeyPressMsg{Code: tea.KeyUp}
-		case tea.MouseWheelDown:
-			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+		switch c.visible().workspace.Route() {
+		case Chat, Sessions: // These screens use the pointer position.
+		default:
+			switch wheel.Button {
+			case tea.MouseWheelUp:
+				msg = tea.KeyPressMsg{Code: tea.KeyUp}
+			case tea.MouseWheelDown:
+				msg = tea.KeyPressMsg{Code: tea.KeyDown}
+			}
 		}
 	}
 	if handled, cmd := c.workspace.Receive(msg); handled {

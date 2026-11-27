@@ -4,6 +4,7 @@ package terminalui
 import (
 	"charm.land/lipgloss/v2"
 	"cmp"
+	"image"
 	"strings"
 
 	"bloomfx.dev/bloom/flex"
@@ -14,6 +15,7 @@ type Rows func(width, height int) []string
 
 type Page struct {
 	List, Detail                         Rows
+	DetailBounds                         *image.Rectangle
 	DetailWidth                          func(int) int
 	Title, Meta, Filter, Footer, Summary string
 	Notices                              []string
@@ -64,6 +66,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		footer = append([]string{" " + p.Summary}, footer...)
 		body--
 	}
+	if p.DetailBounds != nil {
+		*p.DetailBounds = image.Rectangle{}
+	}
 	lines := header
 	switch {
 	case body == 0:
@@ -74,6 +79,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		}
 		var sizes [2]int
 		flex.Split(sizes[:], width, ansi.StringWidth(chrome.Divider), []flex.Track{flex.Fill(1), flex.Fixed(detailWidth)})
+		if p.DetailBounds != nil {
+			*p.DetailBounds = image.Rect(width-sizes[1], len(header), width, len(header)+body)
+		}
 		list, pane := p.List(sizes[0], body), p.Detail(sizes[1], body)
 		for i := range body {
 			lines = append(lines, list[i]+chrome.Divider+pane[i])
@@ -87,6 +95,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		}
 		lines = append(lines, rows...)
 		lines = append(lines, chrome.Rule.Render(strings.Repeat("─", width)))
+		if p.DetailBounds != nil {
+			*p.DetailBounds = image.Rect(0, len(lines), width, len(header)+body)
+		}
 		lines = append(lines, p.Detail(width, body-len(rows)-1)...)
 	default:
 		rows := p.List(width, body)

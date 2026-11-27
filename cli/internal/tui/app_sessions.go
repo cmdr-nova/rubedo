@@ -33,18 +33,6 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 		return name, true
 
 	case SessionPreviewMsg:
-		if msg.Err == nil && msg.Preview.Session != nil {
-			current, known := m.session(msg.ID)
-			if known && current.ETag == msg.ExpectedETag {
-				m.updateSession(*msg.Preview.Session)
-			}
-		}
-		if m.State != AppStateSessionPicker {
-			// The reply belongs to the screen's preview cache, which nothing
-			// reads while the screen is off; building its rows to hold it would
-			// be work nobody asked for.
-			return nil, true
-		}
 		var cmd tea.Cmd
 		m.SessionPicker, cmd = m.SessionPicker.Update(msg)
 		return cmd, true
@@ -273,10 +261,18 @@ func currentCondition(conn *daemon.Connection, id string) (daemon.SessionConditi
 	return daemon.SessionCondition{ETag: current.ETag, FamilyRevision: current.FamilyRevision}, err
 }
 
-func sessionPreviewCmd(conn *daemon.Connection, id, etag string) tea.Cmd {
+func sessionPreviewCmd(conn *daemon.Connection, session daemon.Session) tea.Cmd {
 	return func() tea.Msg {
-		preview, err := daemon.PreviewHistory(context.Background(), conn, id, 16)
-		return SessionPreviewMsg{ID: id, ExpectedETag: etag, Preview: preview, Err: err}
+		page, err := daemon.NewChatClient(conn, session.ID).History(context.Background(), 0, 16)
+		if err != nil {
+			return SessionPreviewMsg{ID: session.ID, Err: err}
+		}
+		entries, tail := replayTranscript(page.Events, "albedo")
+		if session.Status.Idle && tail != nil {
+			state := transcriptState{turn: tail}
+			entries = append(entries, state.closeTurn(false)...)
+		}
+		return SessionPreviewMsg{ID: session.ID, Entries: entries}
 	}
 }
 
@@ -348,7 +344,7 @@ func (m *Workspace) openSession(s daemon.Session) tea.Cmd {
 	m.ClearNotices()
 	cmd := m.setChatSession(s, false)
 	if c := m.SessionPicker.previews[s.ID]; c != nil && !c.loading && !c.err && c.stamp == stampOf(s) {
-		m.Chat.openingPreview = c.Items
+		m.Chat.openingPreview = c.entries
 	}
 	return tea.Batch(cmd, m.recordOpenCmd(s.ID))
 }

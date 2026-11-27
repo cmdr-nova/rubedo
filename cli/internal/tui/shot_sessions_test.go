@@ -132,10 +132,9 @@ func sessionsModel(width, height int, setup func(*SessionViewer)) SessionViewer 
 	// The screen is open before anything acts on it: it has built its rows.
 	m.Init()
 	m.focus("live")
-	m.previews["live"] = &cachedPreview{stamp: recent, Items: []daemon.PreviewItem{
-		{Type: "user", Preview: "why does the warm test flake under load"},
-		{Type: "tool", Preview: "read"}, {Type: "tool", Preview: "read"}, {Type: "tool", Preview: "bash"},
-		{Type: "assistant", Preview: "the cache ttl was racing the stamp"},
+	m.previews["live"] = &cachedPreview{stamp: recent, entries: []HistoryEntry{
+		{Kind: EntryUser, Text: "why does the warm test flake under load"},
+		{Kind: EntryAssistant, Text: "the cache ttl was racing the stamp"},
 	}}
 	if setup != nil {
 		setup(&m)

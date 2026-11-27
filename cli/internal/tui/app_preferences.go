@@ -113,6 +113,7 @@ func (m *Workspace) ApplyUI(prefs daemon.UIPreferences) {
 	}
 	m.updateSessionPickerItems()
 	m.Chat.Flags.Thinking, m.Chat.Flags.Tools = m.UI.Thinking, m.UI.Tools
+	m.SessionPicker.previewFlags = DisplayFlags{AssistantName: m.UI.AssistantName, Thinking: m.UI.Thinking, Tools: m.UI.Tools}
 }
 
 func applySessionPreferences(session daemon.Session, prefs daemon.UIPreferences) daemon.Session {

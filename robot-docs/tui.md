@@ -15,8 +15,11 @@ runs on the alternate screen and owns focus, mouse mode, window titles and the
 navigation animation. It reserves two columns on either side at widths of 40 or
 more and one row above and below at heights of 16 or more. Screens receive the
 remaining size and pointer coordinates relative to that area. In chat, the wheel
-scrolls the transcript or the open side question. On other screens, each
-vertical wheel event follows the active screen’s Up or Down key behavior.
+scrolls the transcript or the open side question. In the session picker,
+scrolling over the list changes the selection. Scrolling over the preview moves
+through the latest 16 stored history entries while keeping the session selected.
+This also applies when the preview is stacked below the list. On other screens,
+each vertical wheel event follows the active screen’s Up or Down key behavior.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The
@@ -40,7 +43,8 @@ handling.
 
 [`ChatModel.Init`](../cli/internal/tui/chat_subscription.go) starts the stream
 subscription and status requests. Opening a session from the picker shows its
-cached transcript preview until the first stream reset supplies the chat
+cached transcript preview, rendered with the same speaker labels, Markdown, tool
+groups and signoffs as chat, until the first stream reset supplies the chat
 history. The subscription delivers daemon events as Bubble Tea messages.
 Cancellation and stream termination are handled in the subscription code. Chat
 transcript state and rendering live in

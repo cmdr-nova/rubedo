@@ -132,12 +132,13 @@ func (m *SessionViewer) Page() terminalui.Page {
 		filter += "\n" + chips
 	}
 	return terminalui.Page{
-		Title:       chrome.Located(m.brandName(), sessionText(m.workspacePlace())),
-		Filter:      filter,
-		List:        func(w, h int) []string { return m.column(w, h, now) },
-		Detail:      func(w, h int) []string { return m.preview(w, h, now) },
-		DetailWidth: halfPane,
-		Footer:      m.footer(width, now),
+		Title:        chrome.Located(m.brandName(), sessionText(m.workspacePlace())),
+		Filter:       filter,
+		List:         func(w, h int) []string { return m.column(w, h, now) },
+		Detail:       func(w, h int) []string { return m.preview(w, h, now) },
+		DetailWidth:  halfPane,
+		DetailBounds: &m.detailBounds,
+		Footer:       m.footer(width, now),
 	}
 }
 
@@ -616,80 +617,28 @@ func (m SessionViewer) transcript(s daemon.Session, width, height int) []string 
 		return note("loading conversation…")
 	case c.err:
 		return note("Could not load this preview.", "Open the session to read its messages.")
-	case len(c.Items) == 0:
+	case len(c.entries) == 0:
 		return note("no messages yet")
 	}
 
-	return previewLines(c.Items, width, height)
+	if c.width != width || c.flags != m.previewFlags {
+		c.rows = previewRows(c.entries, TranscriptRenderer{BodyWidth: width, Workspace: s.Workspace}, m.previewFlags)
+		c.width, c.flags = width, m.previewFlags
+	}
+	c.maxOffset = max(0, len(c.rows)-height)
+	c.offset = min(c.offset, c.maxOffset)
+	end := len(c.rows) - c.offset
+	return c.rows[max(0, end-height):end]
 }
 
-func previewLines(items []daemon.PreviewItem, width, height int) []string {
-	if height <= 0 {
-		return nil
+func previewRows(entries []HistoryEntry, renderer TranscriptRenderer, flags DisplayFlags) []string {
+	var rows []string
+	for i, entry := range entries {
+		block, _ := renderer.Settle(entries[:i], entry, flags)
+		rows = append(rows, block...)
 	}
-	// Consecutive tool calls collapse into one line of names with counts.
-	type block struct {
-		counts     map[string]int
-		kind, text string
-		tools      []string
-	}
-	var blocks []*block
-	for _, it := range items {
-		text := sessionText(it.Preview)
-		if it.Type == "assistant" {
-			text = svMarkdownMarks.Replace(text)
-		}
-		if it.Type != "tool" {
-			blocks = append(blocks, &block{kind: it.Type, text: text})
-			continue
-		}
-		if len(blocks) == 0 || blocks[len(blocks)-1].kind != "tool" {
-			blocks = append(blocks, &block{kind: "tool", counts: map[string]int{}})
-		}
-		b := blocks[len(blocks)-1]
-		for name := range strings.SplitSeq(text, ", ") {
-			if b.counts[name] == 0 {
-				b.tools = append(b.tools, name)
-			}
-			b.counts[name]++
-		}
-	}
-	// the same rails as the transcript: one per turn, dimmer through tools
-	r := NewTranscriptRenderer()
-	lanes := map[string]lane{"user": laneYou, "assistant": laneAgent, "tool": laneBusy}
-	var lines []string
-	prev := laneNone
-	for bi, b := range blocks {
-		own := lanes[b.kind]
-		textStyle, maxLines := lipgloss.NewStyle(), 3
-		if b.kind == "tool" {
-			textStyle, maxLines = chrome.DefaultStyles.Faint, 2
-			for i, name := range b.tools {
-				if n := b.counts[name]; n > 1 {
-					b.tools[i] = fmt.Sprintf("%s ×%d", name, n)
-				}
-			}
-			b.text = strings.Join(b.tools, ", ")
-		}
-		if bi > 0 && joint(prev, own) == laneNone {
-			lines = append(lines, "")
-		}
-		for _, l := range svWrap(b.text, max(1, width-railWidth), maxLines) {
-			lines = append(lines, r.rail(own)+textStyle.Render(l))
-		}
-		prev = own
-	}
-	lines = append([]string{""}, lines...)
-	if len(lines) > height {
-		lines = lines[len(lines)-height:]
-		lines[0] = chrome.DefaultStyles.Faint.Render("··· earlier")
-	}
-	return lines
+	return append(rows, renderer.OpenBurst(entries, flags)...)
 }
-
-// svMarkdownMarks drops emphasis and code markers that only cost width in a
-// one-paragraph excerpt.
-var svMarkdownMarks = strings.NewReplacer("**", "", "__", "", "`", "")
 
 // svWrap word-wraps plain text into at most maxLines lines of width columns.
 func svWrap(text string, width, maxLines int) []string {

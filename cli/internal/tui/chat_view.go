@@ -622,7 +622,8 @@ func (m *ChatModel) body() []string {
 	if m.History.Len() == 0 && len(m.pendingUsers) == 0 && m.transcript.activeText == "" && m.toolLabel() == "" {
 		textWidth := max(1, min(m.Renderer.BodyWidth, m.Viewport.Width())-railWidth)
 		if len(m.openingPreview) > 0 {
-			shown.rows = previewLines(m.openingPreview, shown.Width(), shown.Height())
+			rows := previewRows(m.openingPreview, m.Renderer, m.Flags)
+			shown.rows = rows[max(0, len(rows)-shown.Height()):]
 		} else {
 			shown.rows = nil
 			for _, line := range wrapOrChunkLine("What would you like to work on?", textWidth) {

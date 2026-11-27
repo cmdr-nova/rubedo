@@ -4,6 +4,7 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/presentation"
 	"cmp"
+	"image"
 	"slices"
 	"strings"
 	"time"
@@ -40,19 +41,22 @@ const (
 
 // SessionPreviewMsg carries a fetched preview back to the viewer.
 type SessionPreviewMsg struct {
-	Preview      daemon.SessionPreview
-	Err          error
-	ExpectedETag string
-	ID           string
+	Err     error
+	ID      string
+	Entries []HistoryEntry
 }
 
 type sessionPreviewTickMsg struct{ ID string }
 
 type cachedPreview struct {
-	daemon.SessionPreview
-	stamp   int64 // LastAssistantAt when fetched; a newer reply invalidates it
-	loading bool
-	err     bool
+	flags             DisplayFlags
+	entries           []HistoryEntry
+	rows              []string
+	width             int
+	offset, maxOffset int
+	stamp             int64 // LastAssistantAt when fetched; a newer reply invalidates it
+	loading           bool
+	err               bool
 }
 
 type sessionGroup struct {
@@ -64,7 +68,8 @@ type sessionGroup struct {
 // SessionViewer is the start screen: search over a grouped session list
 // beside a transcript preview of the highlighted session.
 type SessionViewer struct {
-	active *daemon.Session
+	previewFlags DisplayFlags
+	active       *daemon.Session
 	// Fetch loads a preview; nil disables previews.
 	Fetch        func(id string) tea.Cmd
 	now          func() time.Time
@@ -89,6 +94,7 @@ type SessionViewer struct {
 	suggestDismissed string
 	PickerModel
 	rename        chrome.RenameField
+	detailBounds  image.Rectangle
 	sectionCounts [len(sectionTitles)]int
 	suggestIdx    int
 	// stale says order and the picker rows predate the listing SetSessions
@@ -524,12 +530,31 @@ func (m *SessionViewer) Init() tea.Cmd {
 func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	m.ensure()
 	before, _ := m.Highlighted()
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+		step, key := 1, tea.KeyUp
+		switch wheel.Button {
+		case tea.MouseWheelDown:
+			step, key = -1, tea.KeyDown
+		case tea.MouseWheelUp:
+		default:
+			return m, nil
+		}
+		_, _, suggestions := m.suggestions()
+		if !m.filterMenu && !m.confirm.Asking() && !m.rename.Active() && len(suggestions) == 0 && image.Pt(wheel.X, wheel.Y).In(m.detailBounds) {
+			if c := m.previews[before.ID]; c != nil {
+				c.offset = min(c.maxOffset, max(0, c.offset+3*step))
+			}
+			return m, nil
+		}
+		msg = tea.KeyPressMsg{Code: key}
+	}
 	switch msg := msg.(type) {
 	case SessionPreviewMsg:
 		if c := m.previews[msg.ID]; c != nil {
 			c.loading, c.err = false, msg.Err != nil
 			if !c.err {
-				c.SessionPreview = msg.Preview
+				c.entries = msg.Entries
+				c.width, c.offset = 0, 0
 			}
 		}
 		return m, nil
