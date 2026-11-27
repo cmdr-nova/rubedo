@@ -84,21 +84,21 @@ class EditorTest(unittest.TestCase):
                         os.write(master, b"\r")
 
             try:
-                until(b"your messages")
+                until(b"commands")
                 os.write(master, b"draft\x07")
                 until(b'EDITOR_READY:"draft"')
                 output = b""
                 # Escape and navigation bytes must reach the editor unchanged.
                 os.write(master, b"edited \x1b[Dprompt\r")
                 until(b"EDITOR_DONE")
-                until(b"your messages")
+                until(b"commands")
                 output = b""
                 os.write(master, b"\x07")
                 until(b'EDITOR_READY:"edited <esc>[Dprompt"')
                 output = b""
                 os.write(master, b"fail\r")
                 until(b"Could not finish editing the prompt")
-                until(b"your messages")
+                until(b"commands")
                 output = b""
                 # A failed editor must retain the previous draft.
                 os.write(master, b"\x07")
@@ -108,7 +108,7 @@ class EditorTest(unittest.TestCase):
                 output = b""
                 os.write(master, b"recovered\r")
                 until(b"EDITOR_DONE")
-                until(b"your messages")
+                until(b"commands")
                 os.write(master, b"\x03")
                 # Keep reading: macOS's small pty buffer would otherwise block
                 # the CLI's last frames and its exit behind a full terminal.
