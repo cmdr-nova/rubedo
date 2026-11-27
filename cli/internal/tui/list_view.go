@@ -17,21 +17,23 @@ import (
 // listEntry is one entry of a list screen: how it draws, what the filter
 // matches, and what its detail pane says.
 type listEntry struct {
-	key     string                             // names the row across reloads, so the cursor stays on it
-	group   string                             // sections of one group sit together under its heading
-	section string                             // rows of one section sit together under its rule
-	lead    string                             // styled state before the name, padded to the widest
-	name    string                             // what the filter underlines
-	desc    string                             // faint after the name, and searched
-	tag     string                             // styled, at the right edge
-	selTag  string                             // replaces tag while selected, when set
-	parent  string                             // key of the row this one sits under; the section counts them once
-	detail  func(width int) []string           // the pane's lines; nil leaves it blank
-	draw    func(width int, hits []int) string // optional row contents, without selection
-	search  []string
-	heading bool // selectable heading for a foldable group
-	hidden  bool // hidden only while the filter is empty
-	faint   bool // a row that is done with, drawn faint unless selected
+	key          string // names the row across reloads, so the cursor stays on it
+	group        string // sections of one group sit together under its heading
+	section      string // rows of one section sit together under its rule
+	leadAction   chrome.Hint
+	lead         string                             // styled state before the name, padded to the widest
+	name         string                             // what the filter underlines
+	desc         string                             // faint after the name, and searched
+	tag          string                             // styled, at the right edge
+	selTag       string                             // replaces tag while selected, when set
+	parent       string                             // key of the row this one sits under; the section counts them once
+	detail       func(width int) []string           // the pane's lines; nil leaves it blank
+	draw         func(width int, hits []int) string // optional row contents, without selection
+	search       []string
+	scopeActions bool
+	heading      bool // selectable heading for a foldable group
+	hidden       bool // hidden only while the filter is empty
+	faint        bool // a row that is done with, drawn faint unless selected
 }
 
 type listShown struct {
@@ -44,6 +46,7 @@ type listShown struct {
 // or type belong to it; keys that act on a row belong to the screen, which
 // asks for them first. Actions are therefore never bare letters.
 type listView struct {
+	pick   *terminalui.RowPick
 	layout *listLayout
 	rows   []listEntry
 	shown  []listShown
@@ -198,7 +201,8 @@ func (l listView) filterLine() string { return chrome.PromptLead() + l.input.Vie
 // frame is the screen's layout around this list and the highlighted row's
 // detail.
 func (l listView) frame(title, right, footer string) terminalui.Page {
-	f := terminalui.Page{Title: title, Meta: right, Filter: l.filterLine(), List: l.list, Footer: footer}
+	l.pick = &terminalui.RowPick{}
+	f := terminalui.Page{Pick: l.pick, Title: title, Meta: right, Filter: l.filterLine(), List: l.list, Footer: footer}
 	if len(l.shown) > 0 {
 		f.Detail = l.pane
 	}
@@ -228,7 +232,19 @@ func (l listView) list(width, height int) []string {
 	}
 	lines := layout.index.Window(l.Cursor, height, chrome.DefaultStyles.Faint.Render("   ···"), func(i int, selected bool) string {
 		return l.row(l.shown[i], selected, width, layout.lead, layout.name)
-	})
+	}, l.pick)
+	if p := l.pick; p != nil && p.Found && p.Steps == 0 {
+		r := l.rows[l.shown[l.Cursor].row]
+		x := p.Point.X - p.Bounds.Min.X - 2
+		action := chrome.Hint{}
+		if x >= 0 && x < ansi.StringWidth(r.lead) {
+			action = r.leadAction
+		}
+		if r.scopeActions {
+			action = shelfAction(x, max(1, width-3))
+		}
+		p.Action, p.Description = action.Key, action.Does
+	}
 	for i, line := range lines {
 		lines[i] = chrome.Fit(line, width)
 	}

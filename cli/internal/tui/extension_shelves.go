@@ -128,7 +128,7 @@ func (m *ExtensionPickerModel) extensionEntry(ext ExtensionItem) listEntry {
 		here = chrome.DefaultStyles.Bold.Render(here)
 	}
 	return listEntry{
-		key: ext.Name, name: name, desc: ext.Summary,
+		scopeActions: true, key: ext.Name, name: name, desc: ext.Summary,
 		search: slices.Concat([]string{ext.Name, ext.Description, ext.Shelf}, ext.Plugins, ext.Requires),
 		draw: func(width int, hits []int) string {
 			style := chrome.DefaultStyles.Bold.UnsetBold()
@@ -150,8 +150,20 @@ func memoryDot(on bool) string {
 }
 
 // shelfColumns keeps both scope columns when the summary no longer fits.
+const globalW, hereW = 10, 6
+
+func shelfAction(x, width int) chrome.Hint {
+	global := max(1, width-globalW-hereW-3) + 2
+	switch {
+	case x >= global && x < global+globalW:
+		return chrome.Hint{Key: "enter", Does: "everywhere"}
+	case x >= global+globalW+1 && x < width:
+		return chrome.Hint{Key: "shift+enter", Does: "here"}
+	}
+	return chrome.Hint{}
+}
+
 func shelfColumns(name, summary, global, here string, width int, heading bool) string {
-	const globalW, hereW = 10, 6
 	leftW := max(1, width-globalW-hereW-3)
 	nameW := min(17, leftW)
 	if heading {

@@ -86,11 +86,12 @@ func (m ModelPickerModel) tag(r modelRow) string {
 
 func (m ModelPickerModel) Page() terminalui.Page {
 	width := cmp.Or(m.Width, 80)
-	f := terminalui.Page{
+	pick := &terminalui.RowPick{}
+	f := terminalui.Page{Pick: pick,
 		Title:  chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/model"),
 		Meta:   m.selection(),
 		Filter: chrome.PromptLead() + m.search.View(),
-		List:   m.list,
+		List:   func(w, h int) []string { return m.list(w, h, pick) },
 		Detail: m.details,
 		Footer: m.footer(chrome.FooterLine, width),
 	}
@@ -133,7 +134,7 @@ func (m ModelPickerModel) selection() string {
 }
 
 // list renders the rows grouped by profile at exactly width × height.
-func (m ModelPickerModel) list(width, height int) []string {
+func (m ModelPickerModel) list(width, height int, pick *terminalui.RowPick) []string {
 	cols := m.layout(width)
 	// Rules and notes are drawn here; a model row only once it shows.
 	type line struct {
@@ -187,6 +188,7 @@ func (m ModelPickerModel) list(width, height int) []string {
 		if l.row < 0 {
 			return l.text
 		}
+		pick.Row(i-windowStart(len(all), selectedAt, height), l.row, m.cursor)
 		return m.row(m.rows[l.row], l.row == m.cursor, width, cols)
 	}, selectedAt, width, height)
 }

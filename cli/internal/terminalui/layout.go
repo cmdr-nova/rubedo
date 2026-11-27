@@ -13,7 +13,25 @@ import (
 
 type Rows func(width, height int) []string
 
+// RowPick maps a pointer cell to navigation within the visible list. Renderers
+// record only selectable rows, after headers, clipping and overflow markers.
+type RowPick struct {
+	Action, Description string
+	Bounds              image.Rectangle
+	Point               image.Point
+	Offset              int
+	Steps               int
+	Found               bool
+}
+
+func (p *RowPick) Row(y, index, cursor int) {
+	if p != nil && p.Point.In(p.Bounds) && p.Point.Y == p.Bounds.Min.Y+y+p.Offset {
+		p.Steps, p.Found = index-cursor, index >= 0
+	}
+}
+
 type Page struct {
+	Pick                                 *RowPick
 	List, Detail                         Rows
 	ListBounds, DetailBounds             *image.Rectangle
 	DetailWidth                          func(int) int
@@ -69,6 +87,9 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	}
 	if p.DetailBounds != nil {
 		*p.DetailBounds = image.Rectangle{}
+	}
+	if p.Pick != nil {
+		p.ListBounds = &p.Pick.Bounds
 	}
 	if p.ListBounds != nil {
 		*p.ListBounds = image.Rect(0, len(header), width, len(header)+body)

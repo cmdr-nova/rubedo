@@ -74,11 +74,12 @@ func (m FolderPicker) Page() terminalui.Page {
 	if !m.browse {
 		heading, title = "move session", chrome.DefaultStyles.Faint.Render(sessionTitle(m.session))
 	}
-	frame := terminalui.Page{
+	pick := &terminalui.RowPick{}
+	frame := terminalui.Page{Pick: pick,
 		Title:       chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render(heading),
 		Meta:        title,
 		Filter:      chrome.PromptLead() + m.input.View(),
-		List:        m.list,
+		List:        func(w, h int) []string { return m.list(w, h, pick) },
 		DetailWidth: halfPane,
 		Detail: func(w, h int) []string {
 			pane := m.preview(w-1, h)
@@ -192,7 +193,7 @@ func tailFit(s string, w int) string {
 }
 
 // list is the section rule over the rows, at exactly width × height.
-func (m FolderPicker) list(width, height int) []string {
+func (m FolderPicker) list(width, height int, pick *terminalui.RowPick) []string {
 	if len(m.rows) == 0 {
 		rule := chrome.SectionRule(m.section, 0, width)
 		if m.waitingForFolders() {
@@ -225,6 +226,7 @@ func (m FolderPicker) list(width, height int) []string {
 		if split > 0 && i > split+1 {
 			r = i - 2
 		}
+		pick.Row(i-windowStart(n, selectedAt, height), r, m.cursor)
 		row := m.rows[r]
 		return m.row(row, r == m.cursor, row.path == here, width, tagW, now)
 	}, selectedAt, width, height)

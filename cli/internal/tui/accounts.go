@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"context"
 	"fmt"
@@ -1050,7 +1051,7 @@ func (m *LoginModel) firstRunKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // firstRunList keeps the active connection choice visible on short terminals.
-func (m LoginModel) firstRunList(width, height int) []string {
+func (m LoginModel) firstRunList(width, height int, pick *terminalui.RowPick) []string {
 	width = max(1, width-1)
 	lines := []string{"", "  " + chrome.DefaultStyles.Bold.Render("connect a provider"), ""}
 	rows := m.firstRunRows()
@@ -1071,5 +1072,10 @@ func (m LoginModel) firstRunList(width, height int) []string {
 		}
 		lines = append(lines, "    "+label+detail)
 	}
-	return inset(scrollWindow(lines, selected, width, height))
+	return inset(drawWindow(len(lines), func(i int) string {
+		if i >= 3 {
+			pick.Row(i-windowStart(len(lines), selected, height), i-3, cursor)
+		}
+		return lines[i]
+	}, selected, width, height))
 }

@@ -30,7 +30,7 @@ func TestGroupWindowKeepsTheRowBelowItsHeading(t *testing.T) {
 			return "selected"
 		}
 		return "setting"
-	})
+	}, nil)
 	if !strings.Contains(strings.Join(rows, "\n"), "Exa\ninvalid endpoint") {
 		t.Fatalf("group lost its only row: %q", rows)
 	}

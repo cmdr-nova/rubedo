@@ -676,8 +676,8 @@ func (m ConfigPageModel) summary() string {
 }
 
 // formList is the open form in the list's place, clipped to its rows.
-func (m ConfigPageModel) formList(width, height int) []string {
-	rows := inset(m.Form.view(width - 1))
+func (m ConfigPageModel) formList(width, height int, pick *terminalui.RowPick) []string {
+	rows := inset(m.Form.view(width-1, pick))
 	return rows[:min(len(rows), height)]
 }
 
@@ -700,12 +700,13 @@ func (m ConfigPageModel) Page() terminalui.Page {
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(chrome.FooterLine, width))
 	if m.Form != nil {
-		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
+		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formList(w, h, frame.Pick) }
 	} else if m.paneOwner != "" {
 		frame.Detail = nil
 		if len(lv.rows) < 10 && lv.input.Value() == "" {
 			frame.Filter = ""
 		}
+		lv.pick = frame.Pick
 		frame.List = func(w, h int) []string { return lv.list(min(w, 76), h) }
 		if place, ok := m.current(); ok {
 			frame.Summary = place.setting.Description

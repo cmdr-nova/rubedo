@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"cmp"
 	"errors"
 	"fmt"
@@ -216,7 +217,7 @@ func (f *mcpForm) submission(existing []capabilityItem) (mcpSubmission, error) {
 }
 
 // view is the form's rows; footer is its keys, shown in the screen's footer.
-func (f *mcpForm) view(width int) []string {
+func (f *mcpForm) view(width int, pick *terminalui.RowPick) []string {
 	f.fit(width - 16)
 	title := "add MCP server"
 	if f.Editing != "" {
@@ -234,6 +235,7 @@ func (f *mcpForm) view(width int) []string {
 			}
 		}
 		label := cmp.Or(mcpFieldLabels[key], key)
+		pick.Row(len(rows), i, f.Focus)
 		rows = append(rows, formRow(i == f.Focus, label, pad, value, width))
 	}
 	return rows

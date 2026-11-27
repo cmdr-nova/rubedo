@@ -1,6 +1,8 @@
 package terminalclient
 
 import (
+	"albedo/cli/internal/terminalui"
+	"image"
 	"strings"
 
 	"albedo/cli/internal/tui/chrome"
@@ -110,4 +112,23 @@ func shortcutKey(label string, column int) (tea.KeyPressMsg, bool) {
 		key.Text = name
 	}
 	return key, true
+}
+
+// Resolve the click using the same layout and current selection as the screen.
+// Up and Down retain screen-specific effects, such as loading a folder preview.
+func (c *Client) pickRow(x, y int) *terminalui.RowPick {
+	screen := c.screens[c.workspace.Route()]
+	if screen.Page == nil {
+		return nil
+	}
+	page := screen.Page()
+	if page.Pick == nil {
+		return nil
+	}
+	page.Pick.Point = image.Pt(x, y)
+	page.Render(c.width, c.height, c.theme())
+	if !page.Pick.Found {
+		return nil
+	}
+	return page.Pick
 }

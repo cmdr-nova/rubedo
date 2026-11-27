@@ -350,6 +350,9 @@ func (m ContextInspectorModel) list(width, height int) []string {
 	}
 	lv := m.listView
 	lv.Empty = m.emptyText()
+	if lv.pick != nil {
+		lv.pick.Offset = len(head)
+	}
 	return append(head, lv.list(width, max(1, height-len(head)))...)
 }
 
@@ -488,6 +491,7 @@ func (m ContextInspectorModel) Page() terminalui.Page {
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/context")
 	f := m.frame(title, chrome.DefaultStyles.Faint.Render("prepared request"), m.footer(chrome.FooterLine, max(1, m.Width)))
+	m.pick = f.Pick
 	f.List = m.list
 	return f
 }

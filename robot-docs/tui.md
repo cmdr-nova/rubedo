@@ -20,9 +20,10 @@ scrolling over the list changes the selection. Scrolling over the preview moves
 through the latest 16 stored history entries while keeping the session selected.
 Click a session row to select it, then click the footer’s Open hint or
 double-click the row to open it. In chat, click the Sessions hint to return. The
-preview also scrolls independently when stacked below the list. On other
-screens, each vertical wheel event follows the active screen’s Up or Down key
-behavior.
+preview also scrolls independently when stacked below the list. On list and form
+screens, click a row to select it or a field to focus it. Scroll over the detail
+pane to read it while keeping the current selection. On a selected row, click a
+toggle indicator to change its displayed setting.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The

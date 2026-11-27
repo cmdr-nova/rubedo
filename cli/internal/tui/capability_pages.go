@@ -534,7 +534,7 @@ func (m CapabilityPageModel) hasSessionChoice(item capabilityItem) bool {
 // entry is how an item reads in the list: its state in this session in
 // front, daggered when that is the session's own choice.
 func (m CapabilityPageModel) entry(item capabilityItem) listEntry {
-	entry := listEntry{key: item.ID, lead: stateLead(m.enabledIn(item, scopeSession)), name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
+	entry := listEntry{leadAction: chrome.Hint{Key: "shift+enter", Does: "this session"}, key: item.ID, lead: stateLead(m.enabledIn(item, scopeSession)), name: item.Title, detail: func(width int) []string { return m.details(item, "", width) }}
 	if m.Kind == "mcp" {
 		entry.desc = item.Detail
 		entry.search = []string{item.Server.URL, item.Server.Command}
@@ -768,8 +768,8 @@ func (m CapabilityPageModel) summary() string {
 }
 
 // formList is the open form in the list's place, clipped to its rows.
-func (m CapabilityPageModel) formList(width, height int) []string {
-	rows := inset(m.Form.view(width - 1))
+func (m CapabilityPageModel) formList(width, height int, pick *terminalui.RowPick) []string {
+	rows := inset(m.Form.view(width-1, pick))
 	return rows[:min(len(rows), height)]
 }
 
@@ -786,7 +786,7 @@ func (m CapabilityPageModel) Page() terminalui.Page {
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(chrome.FooterLine, width))
 	if m.Form != nil {
-		frame.Filter, frame.Detail, frame.List = "", nil, m.formList
+		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formList(w, h, frame.Pick) }
 	} else {
 		frame.Summary = m.summary()
 	}

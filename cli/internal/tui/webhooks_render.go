@@ -21,7 +21,7 @@ func (m WebhooksPageModel) Page() terminalui.Page {
 	case m.Reveal != nil:
 		frame.Filter, frame.Detail, frame.List = "", nil, m.revealRows
 	case m.Form != nil:
-		frame.Filter, frame.Detail, frame.List = "", nil, m.formRows
+		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formRows(w, h, frame.Pick) }
 	case !m.Loaded || len(m.Hooks) == 0:
 		frame.Filter, frame.Detail = "", nil
 		frame.List = func(width, _ int) []string { return m.guide(width) }
@@ -126,8 +126,9 @@ func (m WebhooksPageModel) formFooter(render chrome.FooterRenderer, width int) s
 }
 
 // formRows is the form in the list's place, scrolled to keep its focused field in view.
-func (m WebhooksPageModel) formRows(width, height int) []string {
-	return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height))
+func (m WebhooksPageModel) formRows(width, height int, pick *terminalui.RowPick) []string {
+	pick.Offset = -max(0, 1+m.Form.Focus-height+1)
+	return inset(scrolled(m.Form.view(width-1, pick), 1+m.Form.Focus, height))
 }
 
 // revealRows is the generated secret, shown once, in the list's place. Its
@@ -161,12 +162,12 @@ func (m WebhooksPageModel) entry(hook webhookEntry) listEntry {
 	return listEntry{
 		key:     hook.ID,
 		section: section,
-		lead:    lead,
-		name:    hook.Name,
-		desc:    cmp.Or(hook.URL, intakeStopped),
-		tag:     tag,
-		search:  []string{section},
-		detail:  func(width int) []string { return m.details(hook, width) },
+		lead:    lead, leadAction: chrome.Hint{Key: "enter", Does: "toggle"},
+		name:   hook.Name,
+		desc:   cmp.Or(hook.URL, intakeStopped),
+		tag:    tag,
+		search: []string{section},
+		detail: func(width int) []string { return m.details(hook, width) },
 	}
 }
 

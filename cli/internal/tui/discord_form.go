@@ -3,6 +3,7 @@ package tui
 import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/terminalui"
 	"errors"
 	"regexp"
 	"strings"
@@ -114,7 +115,7 @@ func (f *discordForm) patch() (*daemon.DiscordBotPatch, error) {
 
 // view is the form's rows, with the focused field's help under it; its keys
 // are the footer.
-func (f *discordForm) view(width int) []string {
+func (f *discordForm) view(width int, pick *terminalui.RowPick) []string {
 	title := "add a discord bot"
 	if f.Editing != nil {
 		title = "edit " + f.Editing.Name
@@ -129,6 +130,23 @@ func (f *discordForm) view(width int) []string {
 			value = chrome.DefaultStyles.Faint.Render(f.label())
 		case key == discordFieldSession && i != f.Focus:
 			value = f.label()
+		}
+		if f.Editing == nil {
+			pick.Row(len(rows), i, f.Focus)
+		} else if key != discordFieldSession {
+			// Editing skips the fixed session field in either direction.
+			pos, focus := i, f.Focus
+			for j, k := range discordFields {
+				if k == discordFieldSession {
+					if j < i {
+						pos--
+					}
+					if j < f.Focus {
+						focus--
+					}
+				}
+			}
+			pick.Row(len(rows), pos, focus)
 		}
 		rows = append(rows, formRow(i == f.Focus, discordFieldLabels[key], 14, value, width))
 		if i != f.Focus {
@@ -209,10 +227,11 @@ func (f *discordPersonForm) person() (id, name string, err error) {
 	return id, name, nil
 }
 
-func (f *discordPersonForm) view(width int) []string {
+func (f *discordPersonForm) view(width int, pick *terminalui.RowPick) []string {
 	f.fit(width - 17)
 	rows := []string{chrome.DefaultStyles.Bold.Render("let someone DM this bot")}
 	for i, key := range personFields {
+		pick.Row(len(rows), i, f.Focus)
 		rows = append(rows, formRow(i == f.Focus, discordFieldLabels[key], 14, f.Inputs[key].View(), width))
 	}
 	note := "Turn on Developer Mode in Discord (Settings → Advanced), right-click them → Copy User ID."

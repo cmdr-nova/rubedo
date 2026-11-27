@@ -5,6 +5,8 @@ package terminalclient
 import (
 	"albedo/cli/internal/terminalui"
 	"albedo/cli/internal/tui/chrome"
+	"github.com/charmbracelet/x/ansi"
+	"image"
 	"strings"
 	"time"
 
@@ -77,6 +79,9 @@ type Client struct {
 	entrance      anim.Presence
 	width, height int
 	side, top     int
+	detailBounds  image.Rectangle
+	detailOffset  int
+	detailRoute   Route
 	keysOffset    int
 	keysOpen      bool
 	focused       bool
@@ -215,8 +220,45 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return c, nil
 		}
 	}
+	host := c.visible()
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok && !host.workspace.PointerModal() && host.detailRoute == host.workspace.Route() && image.Pt(wheel.X, wheel.Y).In(host.detailBounds) {
+		switch wheel.Button {
+		case tea.MouseWheelUp:
+			host.detailOffset = max(0, host.detailOffset-3)
+		case tea.MouseWheelDown:
+			host.detailOffset += 3
+		}
+		c.painted = nil
+		return c, nil
+	}
+	switch msg.(type) {
+	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.KeyPressMsg, tea.WindowSizeMsg:
+		host.detailOffset = 0
+	}
 	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
-		host := c.visible()
+		if !host.workspace.PointerModal() && click.Y != host.height-1 {
+			if pick := host.pickRow(click.X, click.Y); pick != nil {
+				if pick.Action != "" {
+					for _, hint := range host.shortcuts() {
+						if hint.Key == pick.Action && hint.Does == pick.Description {
+							if key, ok := shortcutKey(hint.Key, 0); ok {
+								return c.Update(key)
+							}
+						}
+					}
+				}
+				steps := pick.Steps
+				key := tea.KeyDown
+				if steps < 0 {
+					steps, key = -steps, tea.KeyUp
+				}
+				var cmds []tea.Cmd
+				for range steps {
+					cmds = append(cmds, host.Dispatch(tea.KeyPressMsg{Code: key}))
+				}
+				return c, tea.Batch(cmds...)
+			}
+		}
 		if !host.workspace.PointerModal() && click.Y == host.height-1 {
 			if key, ok := host.footerKey(click.X); ok {
 				return c.Update(key)
@@ -266,8 +308,26 @@ func (c *Client) contentView() tea.View {
 	if c.painted == nil || !animated {
 		screen := host.screens[route]
 		var body string
+		host.detailBounds = image.Rectangle{}
+		if host.detailRoute != route {
+			host.detailOffset = 0
+		}
+		host.detailRoute = route
 		if screen.Page != nil {
-			body = screen.Page().Render(host.width, host.height, host.theme())
+			page := screen.Page()
+			page.DetailBounds = &host.detailBounds
+			if detail := page.Detail; detail != nil && host.detailOffset > 0 {
+				page.Detail = func(w, h int) []string {
+					rows := detail(w, h+host.detailOffset)
+					end := len(rows)
+					for end > 0 && strings.TrimSpace(ansi.Strip(rows[end-1])) == "" {
+						end--
+					}
+					host.detailOffset = min(host.detailOffset, max(0, end-h))
+					return rows[host.detailOffset:min(len(rows), host.detailOffset+h)]
+				}
+			}
+			body = page.Render(host.width, host.height, host.theme())
 		} else {
 			body = screen.Draw()
 		}

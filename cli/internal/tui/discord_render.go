@@ -33,10 +33,13 @@ func (m DiscordPageModel) Page() terminalui.Page {
 	switch {
 	case m.Form != nil:
 		frame.Filter, frame.Detail = "", nil
-		frame.List = func(width, height int) []string { return inset(scrolled(m.Form.view(width-1), 1+m.Form.Focus, height)) }
+		frame.List = func(width, height int) []string {
+			frame.Pick.Offset = -max(0, 1+m.Form.Focus-height+1)
+			return inset(scrolled(m.Form.view(width-1, frame.Pick), 1+m.Form.Focus, height))
+		}
 	case m.Person != nil:
 		frame.Filter, frame.Detail = "", nil
-		frame.List = func(width, height int) []string { return inset(m.Person.view(width - 1)) }
+		frame.List = func(width, height int) []string { return inset(m.Person.view(width-1, frame.Pick)) }
 	case !m.Loaded || !m.Mounted || (!open && len(m.Bots) == 0):
 		frame.Filter, frame.Detail = "", nil
 		frame.List = func(width, _ int) []string { return m.guide(width) }
@@ -47,6 +50,7 @@ func (m DiscordPageModel) Page() terminalui.Page {
 			if height < len(head)+3 {
 				return list(width, height)
 			}
+			frame.Pick.Offset = len(head)
 			return append(head, list(width, height-len(head))...)
 		}
 	}
@@ -271,7 +275,7 @@ func (m DiscordPageModel) botEntry(bot daemon.DiscordBot) listEntry {
 	}
 	section := sessionLabel(m.Sessions, bot.SessionID, m.SessionID)
 	return listEntry{
-		key: bot.ID, section: section, lead: lead, name: bot.Name, desc: desc, tag: tag,
+		key: bot.ID, section: section, lead: lead, leadAction: chrome.Hint{Key: "ctrl+t", Does: "turn " + onOff(!bot.Enabled)}, name: bot.Name, desc: desc, tag: tag,
 		search: []string{section, bot.State},
 		detail: func(width int) []string { return m.botDetails(bot, width) },
 	}
@@ -342,7 +346,7 @@ func (m DiscordPageModel) channelEntry(g daemon.DiscordGuild, section, category 
 		tag = chrome.DefaultStyles.Muted.Render("@mentions only")
 	}
 	return listEntry{
-		key: c.ID, section: section, lead: deliveryBadge(c.Delivery), name: "#" + c.Name, desc: desc, tag: tag,
+		key: c.ID, section: section, lead: deliveryBadge(c.Delivery), leadAction: chrome.Hint{Key: "space", Does: "delivery"}, name: "#" + c.Name, desc: desc, tag: tag,
 		search: []string{section},
 		detail: func(width int) []string { return channelDetails(g, category, c, width) },
 	}

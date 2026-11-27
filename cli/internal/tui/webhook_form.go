@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"errors"
 	"regexp"
 	"strings"
@@ -100,7 +101,7 @@ func (f *webhookForm) steps() ([]daemon.WebhookRequest, string, error) {
 }
 
 // view is the form's rows; its keys are the footer.
-func (f *webhookForm) view(width int) []string {
+func (f *webhookForm) view(width int, pick *terminalui.RowPick) []string {
 	title := "add webhook"
 	if f.Editing != nil {
 		title = "edit " + f.Editing.Name
@@ -117,6 +118,9 @@ func (f *webhookForm) view(width int) []string {
 			value = f.label()
 		case key == hookFieldName && f.Editing != nil:
 			value = chrome.DefaultStyles.Faint.Render(f.Editing.Name)
+		}
+		if f.Editing == nil || i >= 2 {
+			pick.Row(len(rows), i, f.Focus)
 		}
 		rows = append(rows, formRow(i == f.Focus, key, 11, value, width))
 		if key == hookFieldSession && i == f.Focus {

@@ -140,7 +140,8 @@ func (m LoginModel) Page() terminalui.Page {
 	}
 	footer := m.footer(chrome.FooterLine, width)
 	if m.Step == StepChoose && m.accountsEmpty() {
-		return terminalui.Page{Title: title, Meta: right, List: m.firstRunList, Footer: footer}
+		pick := &terminalui.RowPick{}
+		return terminalui.Page{Pick: pick, Title: title, Meta: right, List: func(w, h int) []string { return m.firstRunList(w, h, pick) }, Footer: footer}
 	}
 	if m.signingInline() {
 		f := m.accountsFrame(title, right, footer)

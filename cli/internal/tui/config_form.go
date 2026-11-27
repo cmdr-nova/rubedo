@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/terminalui"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +32,9 @@ type configForm struct {
 	form
 	// Section is the name of the section the setting belongs to.
 	Section string
-	Setting daemon.ExtensionSetting
 	// Entry is the map entry being edited, or empty when adding one.
-	Entry string
+	Entry   string
+	Setting daemon.ExtensionSetting
 }
 
 func newConfigForm(place configPlace) *configForm {
@@ -155,7 +156,7 @@ func configObject(entries map[string]string) json.RawMessage {
 }
 
 // view is the form's rows; footer is its keys, shown in the screen's footer.
-func (f *configForm) view(width int) []string {
+func (f *configForm) view(width int, pick *terminalui.RowPick) []string {
 	// The label column is fixed and the value takes what is left, so a long
 	// declared label is cut here instead of pushing the row past the frame.
 	const labelWidth = 16
@@ -166,6 +167,7 @@ func (f *configForm) view(width int) []string {
 		if f.Setting.Kind != daemon.SettingMap {
 			label = ansi.Truncate(f.Setting.Label, labelWidth-1, "…")
 		}
+		pick.Row(len(rows), i, f.Focus)
 		rows = append(rows, formRow(i == f.Focus, label, labelWidth, f.Inputs[field].View(), width))
 	}
 	return append(rows, chrome.DefaultStyles.Faint.Render(configContext(f.Setting)))
