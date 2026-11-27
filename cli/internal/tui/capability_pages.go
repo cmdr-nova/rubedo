@@ -810,4 +810,9 @@ func (m CapabilityPageModel) storedSecrets(name string) daemon.MCPSecretNames {
 	return daemon.MCPSecretNames{}
 }
 
-func (m CapabilityPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m CapabilityPageModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

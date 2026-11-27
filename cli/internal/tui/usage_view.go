@@ -538,4 +538,6 @@ func (m UsageModel) Page() terminalui.Page {
 	return f
 }
 
-func (m UsageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m UsageModel) Keys(width int, render chrome.FooterRenderer) string {
+	return m.footer(render, width)
+}

@@ -458,9 +458,13 @@ func (m LoginModel) footer(render chrome.FooterRenderer, width int) string {
 	return render(width, m.hints(), status, m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced))
 }
 
-func (m LoginModel) Keys(width int) string {
-	if m.terms != nil {
-		return chrome.KeyList(width, m.terms.hints(), "", false)
+func (m LoginModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
 	}
-	return m.footer(chrome.KeyList, width)
+
+	if m.terms != nil {
+		return render(width, m.terms.hints(), "", false)
+	}
+	return m.footer(render, width)
 }

@@ -689,9 +689,13 @@ func svWrap(text string, width, maxLines int) []string {
 	return lines
 }
 
-func (m SessionViewer) Keys(width int) string {
+func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+
 	if m.confirm.Asking() || m.rename.Active() {
-		return m.footer(chrome.KeyList, width, m.clock())
+		return m.footer(render, width, m.clock())
 	}
 	hints := m.hints()
 	if m.filterMenu {
@@ -727,5 +731,5 @@ func (m SessionViewer) Keys(width int) string {
 			}
 		}
 	}
-	return chrome.KeyList(width, hints, "", false)
+	return render(width, hints, "", false)
 }

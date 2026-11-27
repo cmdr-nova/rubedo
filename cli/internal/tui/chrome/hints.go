@@ -36,7 +36,7 @@ func KeyList(_ int, hints []Hint, _ string, _ bool) string {
 	for _, hint := range hints {
 		keyWidth = max(keyWidth, ansi.StringWidth(hint.Key))
 	}
-	for _, hint := range orderedHints(append(slices.Clone(hints), Hint{Key: "F1", Does: "help"})) {
+	for _, hint := range ShortcutHints(hints) {
 		if hint.Key != "" {
 			hint.Key += strings.Repeat(" ", keyWidth-ansi.StringWidth(hint.Key)+1)
 		}
@@ -82,10 +82,10 @@ func FitHints(hints []Hint, room int) string {
 
 // Shortcuts displays the active screen's full shortcut list over its content.
 func Shortcuts(base string, rows []string, offset *int, width, height int) string {
-	room := max(1, height-7)
+	inner, room := shortcutSize(width, height, len(rows))
 	*offset = min(max(0, *offset), max(0, len(rows)-room))
 	start := *offset
-	inner := max(1, min(44, width-6))
+
 	lines := []string{DefaultStyles.Bold.Render("Shortcuts"), ""}
 	for _, row := range rows[start:min(len(rows), start+room)] {
 		line := ansi.Truncate(row, inner, "…")
@@ -94,4 +94,31 @@ func Shortcuts(base string, rows []string, offset *int, width, height int) strin
 	lines = append(lines, "", DefaultStyles.Muted.Render(ansi.Truncate("↑↓ scroll   esc close", inner, "…")))
 	box := PopoverStyle().Width(inner+4).Padding(0, 1).Render(strings.Join(lines, "\n"))
 	return terminalui.Dialog(base, strings.Split(box, "\n"), width, height, DefaultStyles.Decor)
+}
+
+// ShortcutHints returns actions in the order painted by KeyList.
+func ShortcutHints(hints []Hint) []Hint {
+	return orderedHints(append(slices.Clone(hints), Hint{"F1", "help"}))
+}
+
+func shortcutSize(width, height, count int) (int, int) {
+	return max(1, min(44, width-6)), min(count, max(1, height-7))
+}
+
+// ShortcutAt translates a click inside the centered shortcuts dialog.
+func ShortcutAt(count, offset, width, height, x, y int) (index, col int, close bool) {
+	inner, visible := shortcutSize(width, height, count)
+	left := max(0, (width-inner-4)/2) + 2
+	top := max(0, (height-min(height, visible+6))/2) + 3
+	if x < left || x >= min(width, left+inner) {
+		return -1, 0, false
+	}
+	row := y - top
+	if row == visible+1 {
+		return -1, 0, true
+	}
+	if row < 0 || row >= visible {
+		return -1, 0, false
+	}
+	return row + min(offset, max(0, count-visible)), x - left, false
 }

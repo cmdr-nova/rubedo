@@ -296,4 +296,9 @@ func (m PageViewModel) browseHints() []chrome.Hint {
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
 }
 
-func (m PageViewModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m PageViewModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

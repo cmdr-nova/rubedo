@@ -2,7 +2,6 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/tui/chrome"
 	"fmt"
 	"slices"
 	"strings"
@@ -278,9 +277,6 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				return cmd, true
 			}
 		case tea.MouseClickMsg:
-			if msg.Button == tea.MouseLeft && mouse.Y == m.Height-1 && m.terms == nil && chrome.FooterHintAt(m.chatWidth(), m.keyHints(), m.footerStatus(), false, chrome.Hint{Key: "←", Does: "sessions"}, mouse.X) {
-				return func() tea.Msg { return ChatBackToSessionsMsg{} }, true
-			}
 			if msg.Button == tea.MouseLeft && mouse.Y >= firstRow && mouse.Y < firstRow+m.Viewport.Height() {
 				pt := point()
 				m.dragAnchor = &pt

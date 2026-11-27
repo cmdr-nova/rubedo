@@ -306,12 +306,12 @@ func (m Model) hints() []chrome.Hint {
 	}
 	return hints
 }
-func (m Model) Keys(width int) string {
+func (m Model) Keys(width int, render chrome.FooterRenderer) string {
 	if m.confirm.Asking() {
-		return m.confirm.Footer(width, "")
+		return render(width, m.confirm.Hints(""), "", false)
 	}
 	if m.rename.Active() {
-		return chrome.KeyList(width, []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}, "", false)
+		return render(width, []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}, "", false)
 	}
-	return chrome.KeyList(width, m.hints(), "", false)
+	return render(width, m.hints(), "", false)
 }

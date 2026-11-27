@@ -723,4 +723,6 @@ func knownLanguageColor(color *string) string {
 	return ""
 }
 
-func (m FolderPicker) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m FolderPicker) Keys(width int, render chrome.FooterRenderer) string {
+	return m.footer(render, width)
+}

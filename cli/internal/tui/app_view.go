@@ -46,6 +46,11 @@ func stripPrivateMarks(s string) string {
 	return b.String()
 }
 
+// PointerModal prevents clicks on dimmed shortcut hints behind a dialog.
+func (m *Workspace) PointerModal() bool {
+	return (m.cd != nil && !m.cd.hidden) || (m.State == AppStateChat && (m.Chat.terms != nil || m.Chat.btw.open)) || (m.State == AppStateLogin && m.Login.terms != nil)
+}
+
 func (m *Workspace) Route() terminalclient.Route { return m.State }
 func (m *Workspace) Attached() *terminalclient.Client {
 	if m.attachedTo == nil {

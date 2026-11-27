@@ -492,9 +492,9 @@ func (m ContextInspectorModel) Page() terminalui.Page {
 	return f
 }
 
-func (m ContextInspectorModel) Keys(width int) string {
+func (m ContextInspectorModel) Keys(width int, render chrome.FooterRenderer) string {
 	if m.Detail != nil {
-		return readerFooter(chrome.KeyList, width)
+		return readerFooter(render, width)
 	}
-	return m.footer(chrome.KeyList, width)
+	return m.footer(render, width)
 }

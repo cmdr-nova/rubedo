@@ -556,4 +556,9 @@ func counted(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func (m ModelPickerModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m ModelPickerModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

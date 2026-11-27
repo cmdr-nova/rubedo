@@ -521,4 +521,9 @@ func (m ExtensionPickerModel) Page() terminalui.Page {
 	return frame
 }
 
-func (m ExtensionPickerModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m ExtensionPickerModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

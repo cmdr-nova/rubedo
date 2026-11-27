@@ -568,14 +568,7 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 		} else {
 			m.clickedID = ""
-			if click.Y != m.Height-1 {
-				return m, nil
-			}
-			status, urgent := m.footerStatus(m.clock())
-			if !chrome.FooterHintAt(m.Width, m.hints(), status, urgent, chrome.Hint{Key: "enter", Does: "open"}, click.X) {
-				return m, nil
-			}
-			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+			return m, nil
 		}
 	} else {
 		switch msg.(type) {

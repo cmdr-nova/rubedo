@@ -719,4 +719,9 @@ func (m ConfigPageModel) Page() terminalui.Page {
 	return frame
 }
 
-func (m ConfigPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m ConfigPageModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

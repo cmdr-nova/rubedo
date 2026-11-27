@@ -305,4 +305,6 @@ func (m settingsIndex) footer(render chrome.FooterRenderer, width int) string {
 	return render(width, append(hints, chrome.Hint{Key: "esc", Does: "back"}), "", false)
 }
 
-func (m settingsIndex) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m settingsIndex) Keys(width int, render chrome.FooterRenderer) string {
+	return m.footer(render, width)
+}

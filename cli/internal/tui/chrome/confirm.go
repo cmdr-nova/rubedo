@@ -47,9 +47,13 @@ func (c Confirm) Footer(width int, failure string) string {
 	if failure != "" {
 		rows = append(rows, " "+DefaultStyles.Error.Render(ansi.Truncate(failure, max(1, width-1), "…")))
 	}
+	return strings.Join(append(rows, " "+KeyHints(c.Hints(failure)...)), "\n")
+}
+
+func (c Confirm) Hints(failure string) []Hint {
 	verb := c.verb
 	if c.Failed || failure != "" {
 		verb = "retry"
 	}
-	return strings.Join(append(rows, " "+KeyHints(Hint{"enter", verb}, Hint{"esc", "cancel"})), "\n")
+	return []Hint{{"enter", verb}, {"esc", "cancel"}}
 }

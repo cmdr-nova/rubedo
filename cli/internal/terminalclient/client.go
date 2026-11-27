@@ -4,6 +4,7 @@ package terminalclient
 
 import (
 	"albedo/cli/internal/terminalui"
+	"albedo/cli/internal/tui/chrome"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ const (
 
 // Screen binds a model's three terminal operations to the same route.
 type Screen struct {
-	Keys   func(int) string
+	Keys   func(int, chrome.FooterRenderer) string
 	Page   func() terminalui.Page
 	Draw   func() string
 	Input  func(tea.Msg) tea.Cmd
@@ -47,7 +48,7 @@ func BindPage[T any, P interface {
 	*T
 	Update(tea.Msg) (T, tea.Cmd)
 	Page() terminalui.Page
-	Keys(int) string
+	Keys(int, chrome.FooterRenderer) string
 	SetSize(int, int)
 }](p P) Screen {
 	return Screen{Keys: p.Keys, Page: p.Page, Resize: p.SetSize, Input: func(msg tea.Msg) tea.Cmd {
@@ -64,6 +65,7 @@ type Workspace interface {
 	Size(int, int)
 	WindowTitle() string
 	Overlay(string) string
+	PointerModal() bool
 	Attached() *Client
 }
 
@@ -183,6 +185,24 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				c.keysOffset += max(1, c.visible().height-3)
 			}
 			return c, nil
+		case tea.MouseClickMsg:
+			if v.Button == tea.MouseLeft {
+				host := c.visible()
+				hints := host.shortcuts()
+				index, col, close := chrome.ShortcutAt(len(hints), c.keysOffset, host.width, host.height, v.X, v.Y)
+				if close {
+					c.keysOpen = false
+				}
+				if index >= 0 {
+					if key, ok := shortcutKey(hints[index].Key, col); ok {
+						c.keysOpen = false
+						if key.Code != tea.KeyF1 {
+							return c.Update(key)
+						}
+					}
+				}
+			}
+			return c, nil
 		case tea.MouseWheelMsg:
 			switch v.Button {
 			case tea.MouseWheelUp:
@@ -193,6 +213,14 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return c, nil
 		case tea.MouseMsg, tea.PasteMsg, tea.KeyReleaseMsg:
 			return c, nil
+		}
+	}
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
+		host := c.visible()
+		if !host.workspace.PointerModal() && click.Y == host.height-1 {
+			if key, ok := host.footerKey(click.X); ok {
+				return c.Update(key)
+			}
 		}
 	}
 	before := c.visible()
@@ -210,7 +238,7 @@ func (c *Client) View() tea.View {
 	view := c.contentView()
 	if c.keysOpen {
 		host := c.visible()
-		help := host.screens[host.workspace.Route()].Keys(host.width)
+		help := host.screens[host.workspace.Route()].Keys(host.width, chrome.KeyList)
 		lines := strings.Split(help, "\n")
 		view.SetContent(host.theme().Shortcuts(view.Content, lines, &c.keysOffset, host.width, host.height))
 		view.Cursor = nil

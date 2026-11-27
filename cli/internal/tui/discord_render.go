@@ -475,4 +475,9 @@ func plural(n int, one string, many ...string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-func (m DiscordPageModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m DiscordPageModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}

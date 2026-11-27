@@ -381,4 +381,9 @@ func (m TreePickerModel) Page() terminalui.Page {
 	return f
 }
 
-func (m TreePickerModel) Keys(width int) string { return m.footer(chrome.KeyList, width) }
+func (m TreePickerModel) Keys(width int, render chrome.FooterRenderer) string {
+	if m.confirm.Asking() {
+		return render(width, m.confirm.Hints(""), "", false)
+	}
+	return m.footer(render, width)
+}
