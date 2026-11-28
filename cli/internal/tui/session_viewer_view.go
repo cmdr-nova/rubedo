@@ -138,22 +138,51 @@ func (m *SessionViewer) Page() terminalui.Page {
 		List:         func(w, h int) []string { return m.column(w, h, now) },
 		Detail:       func(w, h int) []string { return m.preview(w, h, now) },
 		DetailWidth:  halfPane,
+		FilterBounds: &m.filterBounds,
 		ListBounds:   &m.listBounds,
 		DetailBounds: &m.detailBounds,
 		Footer:       m.footer(chrome.FooterLine, width, now),
 	}
 }
 
+type chipSpan struct {
+	token      string
+	start, end int
+}
+
 // filterChips is the active listing filter below the search line.
 func (m *SessionViewer) filterChips() string {
+	m.chipSpans = m.chipSpans[:0]
 	if m.ArchiveView || len(m.Filter) == 0 {
 		return ""
 	}
 	chips := make([]string, len(m.Filter))
+	x := 1
 	for i, chip := range m.Filter {
 		chips[i] = chrome.Chip(chip.Token, chip.Typed)
+		end := x + ansi.StringWidth(chips[i])
+		m.chipSpans = append(m.chipSpans, chipSpan{chip.Token, x, end})
+		x = end + 1
 	}
 	return " " + strings.Join(chips, " ")
+}
+
+// filterChipAt returns the token under a visible chip cell. Gaps and the
+// truncation marker have no action.
+func (m *SessionViewer) filterChipAt(x, y int) string {
+	if m.ArchiveView || !m.canShowFilterPopup() || !image.Pt(x, y).In(m.filterBounds) || y != m.filterBounds.Min.Y+1 || len(m.chipSpans) == 0 {
+		return ""
+	}
+	width := m.filterBounds.Dx()
+	if x == width-1 && m.chipSpans[len(m.chipSpans)-1].end > width {
+		return ""
+	}
+	for _, span := range m.chipSpans {
+		if x >= span.start && x < span.end {
+			return span.token
+		}
+	}
+	return ""
 }
 
 // filterOverlay composites the filter menu or typeahead over the rendered page.
@@ -171,16 +200,14 @@ func (m *SessionViewer) filterOverlay(base string) string {
 	return base
 }
 
+func (m *SessionViewer) canShowFilterPopup() bool {
+	return cmp.Or(m.Width, 80) >= 18 && cmp.Or(m.Height, 24)-m.filterBounds.Max.Y >= 3
+}
+
 func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion, start int, menu bool) string {
 	width, height := cmp.Or(m.Width, 80), cmp.Or(m.Height, 24)
-	y := 2
-	if height >= 12 {
-		y++
-	}
-	if len(m.Filter) > 0 {
-		y++
-	}
-	if len(items) == 0 || width < 18 || height-y < 3 {
+	y := m.filterBounds.Max.Y
+	if len(items) == 0 || !m.canShowFilterPopup() {
 		return base
 	}
 	maxTok, maxDesc := 0, 0

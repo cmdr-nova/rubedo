@@ -25,8 +25,9 @@ screens, click a row to select it or a field to focus it. Scroll over the detail
 pane to read it while keeping the current selection. On a selected row, click a
 toggle indicator to change its displayed setting.
 
-Click a session filter suggestion to apply it. In the folder picker, click or
-scroll a folder in the list or a session in its preview.
+Click an active session filter chip to open the filter menu on that option.
+Click a suggestion to apply it. In the folder picker, click or scroll a folder
+in the list or a session in its preview.
 
 [Pages](../cli/internal/terminalui/layout.go) share terminal cells between the
 filter, list, detail and footer using Bloom flex tracks. The

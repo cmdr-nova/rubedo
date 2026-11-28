@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/property"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -52,6 +53,58 @@ func TestSessionMouseOpensPaintedRow(t *testing.T) {
 		}
 		if opened, ok := cmd().(PickerSelectMsg); !ok || opened.ID != item.ID {
 			t.Fatalf("double-click did not open %s", item.ID)
+		}
+	})
+}
+
+// Clicking a painted chip focuses its own filter, including on compact pages
+// and when the menu is already open on a different chip.
+func TestSessionMouseInspectsPaintedFilter(t *testing.T) {
+	property.Check(t, func(t *rapid.T) {
+		width := rapid.IntRange(48, 110).Draw(t, "width")
+		height := rapid.IntRange(7, 36).Draw(t, "height")
+		m := sessionsModel(width, height, nil)
+		m.ensure()
+		m.SearchInput.SetValue("needle")
+		for _, field := range []string{"worktree", "pinned", "archived"} {
+			token := "is:" + field
+			if rapid.Bool().Draw(t, field) {
+				token = "-" + token
+			}
+			m.typed, _, _ = m.typed.SetToken(token)
+		}
+		m.syncChips()
+		frame := strings.Split(ansi.Strip(m.View()), "\n")
+		for _, chip := range m.Filter {
+			found := false
+			for y, line := range frame {
+				x := strings.Index(line, chip.Token)
+				if x < 0 {
+					continue
+				}
+				click := tea.MouseClickMsg{Button: tea.MouseLeft, X: x + rapid.IntRange(0, len(chip.Token)-1).Draw(t, "token column"), Y: y}
+				m, _ = m.Update(click)
+				if !m.filterMenu || daemon.SessionFilterOptions()[m.suggestIdx].Token != chip.Token || m.SearchInput.Value() != "needle" || len(m.Filter) != 3 {
+					t.Fatalf("click on %s did not inspect that filter", chip.Token)
+				}
+				m.filterOverlay(m.View())
+				found = true
+				break
+			}
+			if !found {
+				t.Fatalf("missing %s in rendered chips", chip.Token)
+			}
+		}
+		m.filterMenu = false
+		m.SetSize(rapid.IntRange(12, 17).Draw(t, "narrow width"), height)
+		frame = strings.Split(ansi.Strip(m.View()), "\n")
+		for y, line := range frame {
+			if x := strings.Index(line, m.Filter[0].Token); x >= 0 {
+				m, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+				if m.filterMenu {
+					t.Fatal("click entered a filter menu too small to display")
+				}
+			}
 		}
 	})
 }

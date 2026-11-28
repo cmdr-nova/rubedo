@@ -31,12 +31,12 @@ func (p *RowPick) Row(y, index, cursor int) {
 }
 
 type Page struct {
-	Pick                                 *RowPick
-	List, Detail                         Rows
-	ListBounds, DetailBounds             *image.Rectangle
-	DetailWidth                          func(int) int
-	Title, Meta, Filter, Footer, Summary string
-	Notices                              []string
+	Pick                                   *RowPick
+	List, Detail                           Rows
+	FilterBounds, ListBounds, DetailBounds *image.Rectangle
+	DetailWidth                            func(int) int
+	Title, Meta, Filter, Footer, Summary   string
+	Notices                                []string
 }
 
 type Chrome struct {
@@ -55,12 +55,19 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	if height >= 12 {
 		header = append(header, "")
 	}
+	filterTop := len(header)
+	if p.FilterBounds != nil {
+		*p.FilterBounds = image.Rectangle{}
+	}
 	if p.Filter != "" && height > len(header)+1 {
 		for line := range strings.SplitSeq(p.Filter, "\n") {
 			if height <= len(header)+1 {
 				break
 			}
 			header = append(header, line)
+		}
+		if p.FilterBounds != nil {
+			*p.FilterBounds = image.Rect(0, filterTop, width, len(header))
 		}
 		if height >= 9 && height > len(header)+1 {
 			header = append(header, "")

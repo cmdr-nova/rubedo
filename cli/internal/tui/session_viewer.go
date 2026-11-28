@@ -91,14 +91,15 @@ type SessionViewer struct {
 	order  []*daemon.Session
 	groups []sessionGroup
 	// Filter is the chips the list is under, shown below the search.
+	chipSpans        []chipSpan
 	Filter           []daemon.FilterChip
 	typed            daemon.SessionFilter
 	typedOrder       []int
 	suggestDismissed string
 	PickerModel
-	rename                                     chrome.RenameField
-	listBounds, detailBounds, suggestionBounds image.Rectangle
-	suggestionFirst                            int
+	rename                                                   chrome.RenameField
+	filterBounds, listBounds, detailBounds, suggestionBounds image.Rectangle
+	suggestionFirst                                          int
 
 	windowStart int
 
@@ -160,6 +161,7 @@ func sessionViewerActions(workspace string) []PickerItem {
 func (m *SessionViewer) SetSize(width, height int) {
 	m.clickedID = ""
 	m.listBounds = image.Rectangle{}
+	m.filterBounds = image.Rectangle{}
 	m.PickerModel.SetSize(width, height)
 	m.SearchInput.SetWidth(max(1, width-8))
 }
@@ -541,8 +543,20 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	m.ensure()
 	before, _ := m.Highlighted()
 	if click, ok := msg.(tea.MouseClickMsg); ok {
+		if click.Button != tea.MouseLeft || m.rename.Active() || m.confirm.Asking() {
+			m.clickedID = ""
+			return m, nil
+		}
+		if token := m.filterChipAt(click.X, click.Y); token != "" {
+			for i, item := range daemon.SessionFilterOptions() {
+				if item.Token == token {
+					m.filterMenu, m.suggestIdx, m.clickedID = true, i, ""
+					return m, nil
+				}
+			}
+		}
 		_, _, suggestions := m.suggestions()
-		if click.Button == tea.MouseLeft && !m.rename.Active() && !m.confirm.Asking() && (m.filterMenu || len(suggestions) > 0) {
+		if m.filterMenu || len(suggestions) > 0 {
 			key := tea.KeyEscape
 			if image.Pt(click.X, click.Y).In(m.suggestionBounds) {
 				m.suggestIdx = m.suggestionFirst + click.Y - m.suggestionBounds.Min.Y
@@ -552,10 +566,6 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 				}
 			}
 			return m.Update(tea.KeyPressMsg{Code: key})
-		}
-		if click.Button != tea.MouseLeft || m.rename.Active() || m.confirm.Asking() {
-			m.clickedID = ""
-			return m, nil
 		}
 		if image.Pt(click.X, click.Y).In(m.listBounds) {
 			row := click.Y - m.listBounds.Min.Y
