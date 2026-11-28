@@ -1,6 +1,6 @@
 ---
 name: charm-tui
-description: Design, implement, review, and refine Go terminal interfaces using Charm's Bubble Tea, Bubbles, Lip Gloss, and Huh. Use for interactive CLIs, pickers, forms, dashboards, streaming views, keyboard/focus bugs, terminal layout, or Charm API migrations. Emphasizes behavior-preserving changes, terminal-native interaction, correct asynchronous state, and restrained visual design. Also use to decide whether a full-screen TUI is appropriate; do not add Charm to ordinary noninteractive Go commands without a need.
+description: Design, implement, review, and refine Go terminal interfaces using Charm's Bubble Tea, Bubbles, Lip Gloss, and Huh. Use for interactive CLIs, pickers, forms, dashboards, streaming views, keyboard/focus bugs, terminal layout, Bloom pane sizing and transitions, or Charm API migrations. Emphasizes behavior-preserving changes, terminal-native interaction, correct asynchronous state, and restrained visual design. Also use to decide whether a full-screen TUI is appropriate; do not add Charm to ordinary noninteractive Go commands without a need.
 ---
 
 # Charm TUI craft
@@ -216,6 +216,9 @@ practical; do not enable aggressive mouse capture without a use case. Do not
 silently take over the clipboard.
 
 ## Treat layout as cell arithmetic
+
+For projects using Bloom, see
+[pane sizing and transitions](references/layout-and-rendering.md#bloom-pane-sizing-and-transitions).
 
 Let the parent allocate bounds. Measure rendered headers, prompts, help, and
 status at the current width; subtract them from available space. Clamp derived

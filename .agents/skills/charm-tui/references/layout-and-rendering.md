@@ -151,6 +151,30 @@ regions. For overlays, clamp the dialog to the current viewport, subtract its
 internal frame once, and draw it last. Resize should not preserve stale mouse
 rectangles.
 
+## Bloom pane sizing and transitions
+
+Check the Bloom version in the application's Go module. With `flex`, pass the
+available cell budget, divider width, and tracks to `flex.Split`. Use the same
+budget and gap with `flex.Place` when computing origins. A zero-width or
+`flex.Collapsed` track consumes no divider and has no mouse target. Fixed minima
+can overflow the budget. Try the width just below the point where both panes fit
+and check which pane keeps keyboard focus.
+
+Keep the measured pane rectangles with the frame that uses them. Give their
+dimensions to the child views and translate pointer coordinates through those
+same rectangles. A wheel event on a divider should never scroll a hidden pane.
+
+For an entrance transition, keep `anim.Presence` on the Bubble Tea model. Return
+the command from `Show()` when the pane opens and from `Update(msg)` when the
+animation advances. Read `Progress()` while drawing. If a transition moves
+interactive content, use its painted position for hit testing. A change to the
+header glyph or colour can leave the pane geometry alone.
+
+When a screen already builds a Bloom node tree, keep one `*bloom.Root` in its
+model, pass messages to `Root.Update`, and return the resulting command. Let the
+root route pointer events to the laid-out nodes. An existing string-based screen
+can use `flex` or `anim` independently.
+
 ## Hot-path budgeting
 
 Expensive syntax highlighting and Markdown conversion do not belong in an
