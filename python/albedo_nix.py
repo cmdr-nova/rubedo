@@ -213,7 +213,7 @@ def flag_table(nix: str) -> FlagTable:
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
         return cast(FlagTable, json.loads(entry.read_text()))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         pass
     dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
 
@@ -615,7 +615,7 @@ def _cached(key: str, ttl: float | None) -> _ShellRecord | None:
     entry = _cache() / f"{key}.json"
     try:
         record = cast(_ShellRecord, json.loads(entry.read_text()))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if record.get("format") != FORMAT:
         return None

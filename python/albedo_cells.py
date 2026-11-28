@@ -252,7 +252,7 @@ async def cleanup() -> None:
                         "failures": [f"{type(error).__name__}: {error}"],
                     }
                 )
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 pass  # a disconnected owner must not prevent other cleanup callbacks
 
 
@@ -305,7 +305,7 @@ def die() -> None:
                     "failures": [f"cleanup incomplete: {failure}"],
                 }
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass  # the owner disconnected; it independently tracks our groups
     if RUN_DIR is not None:
         # No socket left behind: an attach from now on learns we are gone.
@@ -1971,7 +1971,7 @@ def _invoke_reply(
         wire = encode(result)
         # As the link writes it, so a value that passes here is one it sends.
         encoded = albedo_link.encode(wire)
-    except (Unencodable, TypeError, ValueError, RecursionError):
+    except Unencodable, TypeError, ValueError, RecursionError:
         reply: dict[str, object] = {
             "type": "invoked",
             "id": call_id,
@@ -2532,7 +2532,7 @@ def called_bindings(source: str) -> list[str]:
     `files.find` or `run`, sorted; the loop compares them across steps."""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except SyntaxError, ValueError:
         return ["syntax_error"]
     names: set[str] = set()
     for node in ast.walk(tree):
@@ -2698,7 +2698,7 @@ async def execute_cell(
         )
         if result is not None:
             value = show(result)
-    except (KeyboardInterrupt, asyncio.CancelledError, albedo_memory.CellMemoryCap):
+    except KeyboardInterrupt, asyncio.CancelledError, albedo_memory.CellMemoryCap:
         status = "interrupted"
         if capture.interruption == "deadline":
             capture.write("\n[cell deadline exceeded; execution interrupted]\n")

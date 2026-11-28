@@ -221,7 +221,7 @@ def read_output(master_fd: int, proc: subprocess.Popen[bytes]) -> bytes:
     while True:
         try:
             ready, _, _ = select.select([master_fd], [], [], 0.5)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return b""
         if not ready:
             if proc.poll() is not None:
@@ -311,7 +311,7 @@ def main() -> int:
         while reader.is_alive():
             try:
                 ready, _, _ = select.select([0], [], [], 0.2)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 break
             if not ready:
                 continue

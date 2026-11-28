@@ -664,7 +664,7 @@ def snapshot_writer(file: BinaryIO) -> str | None:
         if next(operations) != ("SHORT_BINUNICODE", "writer_python"):
             return None
         opcode, tag = next(operations)
-    except (StopIteration, ValueError):
+    except StopIteration, ValueError:
         return None
     return tag if opcode == "SHORT_BINUNICODE" and isinstance(tag, str) else None
 

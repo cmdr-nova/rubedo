@@ -98,7 +98,7 @@ class ImageService:
                 self.end_headers()
                 try:
                     self.wfile.write(payload)
-                except (BrokenPipeError, ConnectionResetError):
+                except BrokenPipeError, ConnectionResetError:
                     pass
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)

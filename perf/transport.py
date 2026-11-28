@@ -54,7 +54,7 @@ class TCPProxy:
                                     "sent" if source is self.request else "received"
                                 ] += len(chunk)
                                 peers[source].sendall(chunk)
-                except (ConnectionResetError, BrokenPipeError):
+                except ConnectionResetError, BrokenPipeError:
                     # SSE readers close after their first complete page.
                     pass
                 except Exception as error:

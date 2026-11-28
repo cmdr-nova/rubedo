@@ -878,7 +878,7 @@ def end_processes(argv: list[bytes]) -> None:
             try:
                 if (entry / "cmdline").read_bytes().split(b"\0")[:-1] == argv:
                     os.kill(int(entry.name), 9)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 pass
         return
     # Darwin has no /proc; ps prints the command line space-joined.

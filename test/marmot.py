@@ -505,7 +505,7 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
                     raise ValueError(f"Concurrent edit to {path}")
                 published.append(path)
                 publish(path, expected.get(path))
-        except (OSError, ValueError, KeyboardInterrupt):
+        except OSError, ValueError, KeyboardInterrupt:
             for path in reversed(published):
                 current = path.read_bytes() if path.exists() else None
                 if current == expected.get(path):

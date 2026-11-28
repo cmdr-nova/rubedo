@@ -25,7 +25,7 @@ fn config_section() -> settings.Section(Nil) {
       settings.field(settings.optional_text(
         "python",
         "Python",
-        "Remote Python 3.11 or newer. Relative paths resolve in the remote working directory. When unset, Albedo tries python3 and provisions Python with uv if needed.",
+        "Remote Python 3.14 or newer. Relative paths resolve in the remote working directory. When unset, Albedo tries python3 and provisions Python with uv if needed.",
       )),
     ],
     decode.success(Nil),

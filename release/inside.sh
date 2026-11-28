@@ -8,7 +8,7 @@ GLEAM_URL=https://github.com/gleam-lang/gleam/releases/download/v1.19.0/gleam-v1
 REBAR3_URL=https://github.com/erlang/rebar3/releases/download/3.27.1/rebar3
 GO_URL=https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
 NODE_URL=https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
-PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
+PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
 RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
 NFPM_URL=https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_Linux_x86_64.tar.gz
 # The AppImage runtime: a static ELF the squashfs is appended to. Assembling the
@@ -120,10 +120,9 @@ rm -rf "$tree"/erlang/lib/erlang/erts-*/{include,lib,src,doc,man}
 # tree runs from wherever it is installed or mounted.
 
 tar -xzf "$(fetch "$PYTHON_URL")" -C "$tree"
-py="$tree/python/lib/python3.11"
-rm -rf "$py"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$py"/config-3.11-* \
-  "$tree"/python/lib/{tcl,tk,itcl,thread}* "$py"/lib-dynload/_tkinter* \
-  "$py"/lib-dynload/_crypt.* # crypt (removed in 3.13) needs the host's libcrypt.so.1
+py="$tree/python/lib/python3.14"
+rm -rf "$py"/{test,idlelib,tkinter,turtledemo,ensurepip} "$py"/config-3.14-* \
+  "$tree"/python/lib/{tcl,tk,itcl,thread}* "$py"/lib-dynload/_tkinter*
 find "$py" -name tests -type d -prune -exec rm -rf {} +
 
 # Install the same locked dependencies as SSH and Nix kernels into the

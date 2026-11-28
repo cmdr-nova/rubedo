@@ -1,6 +1,6 @@
 {
   "include": ["python"],
-  "pythonVersion": "3.11",
+  "pythonVersion": "3.14",
   "executionEnvironments": [
     {
       "root": "python"

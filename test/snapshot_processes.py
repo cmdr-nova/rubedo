@@ -38,7 +38,7 @@ def process_argv(pid: int) -> list[bytes]:
         return (
             Path(f"/proc/{pid}/cmdline").read_bytes().removesuffix(b"\0").split(b"\0")
         )
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
+    except FileNotFoundError, ProcessLookupError, PermissionError:
         # Processes can exit after pgrep, or belong to a different user.
         return []
 

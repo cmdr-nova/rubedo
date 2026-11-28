@@ -715,7 +715,7 @@ class Builder:
         seeds_file = erlang / SEEDS
         try:
             seeds = json.loads(seeds_file.read_text())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             seeds = {}
         if seeds.get("toolchain") != self.toolchain:
             shutil.rmtree(build / "dev", ignore_errors=True)

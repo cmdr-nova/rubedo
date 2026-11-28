@@ -584,7 +584,7 @@ class FakeDiscord:
             writer.write((response_head + "\r\n").encode())
             writer.write(raw)
             await writer.drain()
-        except (asyncio.IncompleteReadError, ConnectionError):
+        except asyncio.IncompleteReadError, ConnectionError:
             pass
         finally:
             writer.close()
@@ -619,7 +619,7 @@ class FakeDiscord:
                     writer.write(ws_frame(0xA, data))
                 if opcode in (0x1, 0x2):
                     self._gateway_message(gateway, json.loads(data))
-        except (asyncio.IncompleteReadError, ConnectionError):
+        except asyncio.IncompleteReadError, ConnectionError:
             pass
         finally:
             gateway.live = False

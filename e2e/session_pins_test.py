@@ -71,7 +71,7 @@ class SessionPinsTests(unittest.TestCase):
                         if raw.startswith(b"data: "):
                             heard.extend(json.loads(raw[6:])["events"])
                             ready.set()
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 if not stopped.is_set():
                     raise
 

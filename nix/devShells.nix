@@ -15,10 +15,7 @@ _: {
         ALBEDO_PHOTON_TEST_PYTHON = "${pkgs.python3.withPackages (ps: [ps.hypothesis ps.pillow-heif])}/bin/python3";
       };
       packages =
-        # The test environment comes first, so `python3` is the one with the
-        # test-only packages. The kernel environment keeps its role aliases.
-        [config.packages.albedo-kernel-python-test config.packages.albedo-kernel-python]
-        ++ (with pkgs; [
+        (with pkgs; [
           go_1_27
           (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
@@ -65,6 +62,9 @@ _: {
       # which every worktree shares, and once rewrote its origin and core.bare.
       # Git stops looking at build/.
       shellHook = ''
+        # Expose the venv executables without adding either venv's site-packages
+        # to PYTHONPATH in every Python process launched from the shell.
+        export PATH="${config.packages.albedo-kernel-python-test}/bin:${config.packages.albedo-kernel-python}/bin:$PATH"
         export ALBEDO_KERNEL_PYTHON="''${ALBEDO_KERNEL_PYTHON:-${config.packages.albedo-kernel-python}/bin/python3}"
         if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
           export GIT_CEILING_DIRECTORIES="$top/apps/albedo/build''${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"

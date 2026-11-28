@@ -76,7 +76,7 @@ def encode(value: object, depth: int = 0) -> object:
                 "__list__": cls.__module__ + "." + cls.__qualname__,
                 "items": [encode(item, depth + 1) for item in value],
             }
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise Unencodable from None
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         cls = type(value)
@@ -88,7 +88,7 @@ def encode(value: object, depth: int = 0) -> object:
                     for field in dataclasses.fields(value)
                 },
             }
-        except (TypeError, ValueError, AttributeError):
+        except TypeError, ValueError, AttributeError:
             raise Unencodable from None
     raise Unencodable
 

@@ -53,7 +53,7 @@ def _current(selector: Path, source: Source, identity_root: Path) -> Path | None
             return None
         if (env / ".ready").read_text() != source or _check(env) is not None:
             return None
-    except (OSError, RuntimeError, UnicodeError):
+    except OSError, RuntimeError, UnicodeError:
         return None
     return env / "bin/python"
 
@@ -148,7 +148,7 @@ def prepare(selector: Path, source: Source, uv: str | None) -> Path | None:
         try:
             if (env / ".ready").read_text() != source:
                 return None
-        except (OSError, UnicodeError):
+        except OSError, UnicodeError:
             return None
         return env / "bin/python" if _check(env) is None else None
 
@@ -191,7 +191,7 @@ def prepare(selector: Path, source: Source, uv: str | None) -> Path | None:
                 link = Path(directory) / "current"
                 link.symlink_to(env)
                 os.replace(link, selector)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
+        except OSError, RuntimeError, subprocess.SubprocessError:
             shutil.rmtree(env, ignore_errors=True)
             raise
         return env / "bin/python"

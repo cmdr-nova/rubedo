@@ -1,4 +1,4 @@
-//// One trusted CPython process per session. POSIX, Python 3.11+.
+//// One trusted CPython process per session. POSIX, Python 3.14+.
 
 import albedo/kernel/cell_status.{type CellStatus}
 import albedo/kernel/driver

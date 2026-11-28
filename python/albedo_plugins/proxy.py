@@ -33,7 +33,7 @@ class Route(NamedTuple):
         try:
             url = urllib.parse.urlsplit(value["url"])
             host, port = url.hostname or "", url.port or 0
-        except (TypeError, KeyError, ValueError):
+        except TypeError, KeyError, ValueError:
             raise ValueError("invalid outbound proxy route") from None
         match url.scheme:
             case "socks5" | "socks5h" | "http" as scheme if host and port:

@@ -43,7 +43,7 @@ def started(pid: int) -> str | None:
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
         return stat.rsplit(") ", 1)[1].split()[19]
-    except (OSError, IndexError):
+    except OSError, IndexError:
         pass
     if sys.platform == "darwin":
         found = subprocess.run(

@@ -52,7 +52,7 @@ class Standbys:
         for path in self.dir.glob("*.json"):
             try:
                 records.append(json.loads(path.read_text()))
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 pass
         return records
 

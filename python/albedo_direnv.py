@@ -90,7 +90,7 @@ def refresh() -> None:
                     timeout=TIMEOUT,
                 )
             change = _decode_export(unload.stdout)
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError, subprocess.TimeoutExpired:
             change = {}
     else:
         change = _decode_export(done.stdout)

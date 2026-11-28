@@ -31,7 +31,7 @@ def cpu_count(*, include_quota: bool = True) -> int:
             quota, period = (directory / "cpu.max").read_text().split()
             if quota != "max":
                 cpus = min(cpus, max(1, (int(quota) + int(period) - 1) // int(period)))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
     return max(1, cpus)
 
@@ -45,7 +45,7 @@ def cgroups() -> list[Path]:
             for line in Path("/proc/self/cgroup").read_text().splitlines()
             if line.startswith("0::")
         )
-    except (OSError, StopIteration):
+    except OSError, StopIteration:
         return []
     # A cgroup namespace may expose a path outside its mounted root.
     directory = root / entry.lstrip("/")
@@ -78,7 +78,7 @@ def available_memory() -> int:
                 )
             )
             available = pages * page_size
-        except (OSError, subprocess.CalledProcessError, TypeError, ValueError):
+        except OSError, subprocess.CalledProcessError, TypeError, ValueError:
             pass
     # Unknown hosts use a conservative budget, not total physical memory.
     available = 2048 * MIB if available is None else available
@@ -88,7 +88,7 @@ def available_memory() -> int:
             if limit != "max":
                 used = int((directory / "memory.current").read_text())
                 available = min(available, max(0, int(limit) - used))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
     return available
 

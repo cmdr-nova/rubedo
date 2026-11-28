@@ -39,7 +39,7 @@ def served_version():
     try:
         # The query keeps any cache between here and the site out of the answer.
         served = json.loads(http(f"{SITE_URL}version.json?t={time.time_ns()}"))
-    except (urllib.error.HTTPError, ValueError):
+    except urllib.error.HTTPError, ValueError:
         # An undeployed path answers index.html under SPA fallback: not JSON.
         return None
     return served.get("version") if isinstance(served, dict) else None

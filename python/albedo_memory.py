@@ -62,7 +62,7 @@ def footprint() -> int | None:
     try:
         with open("/proc/self/statm", "rb") as statm:
             return int(statm.read().split()[1]) * PAGE
-    except (OSError, IndexError, ValueError):
+    except OSError, IndexError, ValueError:
         return darwin_footprint(os.getpid()) if sys.platform == "darwin" else None
 
 
@@ -75,7 +75,7 @@ def status_held(status: bytes) -> int | None:
             int(fields[name].split()[0]) * 1024
             for name in (b"RssAnon", b"RssShmem", b"VmSwap")
         )
-    except (IndexError, KeyError, ValueError):
+    except IndexError, KeyError, ValueError:
         return None
 
 
@@ -116,7 +116,7 @@ def address_space() -> int | None:
                 for line in status:
                     if line.startswith(b"VmData:"):
                         return int(line.split()[1]) * 1024
-        except (OSError, IndexError, ValueError):
+        except OSError, IndexError, ValueError:
             return None
     if sys.platform == "darwin":
         try:
@@ -128,7 +128,7 @@ def address_space() -> int | None:
             if libc.task_info(libc.mach_task_self(), 22, info, ctypes.byref(count)):
                 return None
             return ctypes.cast(info, ctypes.POINTER(ctypes.c_uint64))[0]
-        except (OSError, AttributeError):
+        except OSError, AttributeError:
             return None
     return None
 
@@ -224,7 +224,7 @@ def enforce() -> int | None:
         return None
     try:
         resource.setrlimit(res, (target, hard))
-    except (ValueError, OSError):
+    except ValueError, OSError:
         return None
     with _lock:
         _installed = target
@@ -338,7 +338,7 @@ def guard_open(
         try:
             size = os.fstat(opened.fileno()).st_size
             regular = os.path.isfile(os.fspath(file))
-        except (OSError, TypeError, ValueError):
+        except OSError, TypeError, ValueError:
             return opened
         if regular and size > LIMIT:
             return LargeFile(opened, file, size)

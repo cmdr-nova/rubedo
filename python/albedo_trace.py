@@ -296,7 +296,7 @@ def snapshot(path: str) -> str | SnapshotState:
             if len(value) <= LIMIT and b"\0" not in value
             else SnapshotState.UNAVAILABLE
         )
-    except (OSError, UnicodeError):
+    except OSError, UnicodeError:
         return SnapshotState.UNAVAILABLE
 
 

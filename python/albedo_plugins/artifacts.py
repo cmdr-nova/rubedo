@@ -296,7 +296,7 @@ class Artifacts:
             with open(os.path.join(home, "web.json")) as file:
                 web = json.load(file)
             os.kill(int(web["pid"]), 0)
-        except (OSError, ValueError, KeyError, TypeError):
+        except OSError, ValueError, KeyError, TypeError:
             raise RuntimeError(
                 'albedo web is not running; start it with run("albedo", "web", "--no-open", service=True)'
             ) from None

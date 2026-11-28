@@ -49,7 +49,7 @@ class TunnelProxy:
                 self.request.settimeout(10)
                 try:
                     proxy._handle(self.request)
-                except (OSError, EOFError, ValueError):
+                except OSError, EOFError, ValueError:
                     pass
 
         self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)

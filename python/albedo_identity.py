@@ -79,6 +79,6 @@ def discover(home: str, known: list[str]) -> list[dict[str, str]]:
             found.append(
                 {"run_dir": str(directory), "cwd": identity["cwd"], "owned": owned}
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
     return found

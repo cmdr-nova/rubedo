@@ -36,7 +36,7 @@ def tree(app, others=False):
         # exits after listing is gone: missing, ESRCH, or an empty zombie rollup.
         try:
             fields = Path(f"/proc/{item['pid']}/smaps_rollup").read_text().splitlines()
-        except (FileNotFoundError, ProcessLookupError):
+        except FileNotFoundError, ProcessLookupError:
             fields = []
         sizes = {
             line.split()[0]: int(line.split()[1]) * 1024
@@ -64,7 +64,7 @@ def exited(pid):
     """Whether a process has exited: gone, or a zombie awaiting its reaper."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
+    except FileNotFoundError, ProcessLookupError:
         return True
     return stat.rsplit(")", 1)[1].split()[0] in ("Z", "X")
 
@@ -151,7 +151,7 @@ def proc_io(pid):
     bytes reach its parent when it is reaped."""
     try:
         lines = Path(f"/proc/{pid}/io").read_text().splitlines()
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
+    except FileNotFoundError, ProcessLookupError, PermissionError:
         return None
     return {key: int(value) for key, value in (line.split(": ") for line in lines)}
 

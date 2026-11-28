@@ -133,7 +133,7 @@ def processes(with_pss: bool) -> tuple[dict[str, dict[str, int]], list[list]]:
                     if line.startswith("Pss:"):
                         pss = int(line.split()[1]) * 1024
                         break
-        except (OSError, ValueError, IndexError):
+        except OSError, ValueError, IndexError:
             continue
         if rss == 0:
             continue

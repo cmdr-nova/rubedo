@@ -89,7 +89,7 @@ class Daemon:
                 self.connection.request(method, path, body or None, headers)
                 with self.connection.getresponse() as response:
                     return response.status, response.read()
-            except (OSError, http.client.HTTPException):
+            except OSError, http.client.HTTPException:
                 self.close()
                 # A kept-alive connection the daemon closed fails once.
                 if attempt == 2:

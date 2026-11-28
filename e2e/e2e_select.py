@@ -81,7 +81,7 @@ def tokens(path):
 def durations():
     try:
         data = json.loads(DURATIONS.read_text())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     result = {}
     for name in E2E.glob("*_test.py"):

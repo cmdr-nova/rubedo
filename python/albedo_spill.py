@@ -257,7 +257,7 @@ def trim() -> None:
     _ = gc.collect()
     try:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except (OSError, AttributeError):
+    except OSError, AttributeError:
         pass
 
 

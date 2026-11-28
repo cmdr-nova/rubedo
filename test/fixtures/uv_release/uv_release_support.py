@@ -62,8 +62,8 @@ class UvRelease(BaseHandler):
         )
         script = (
             '#!/bin/sh\nset -eu\ncase "$*" in\n'
-            '  *"python install --no-bin 3.11") touch "$HOME/installed"; exit;;\n'
-            f'  *"python find --managed-python 3.11") test -f "$HOME/installed" && echo {shlex.quote(sys.executable)}; exit;;\n'
+            '  *"python install --no-bin 3.14") touch "$HOME/installed"; exit;;\n'
+            f'  *"python find --managed-python 3.14") test -f "$HOME/installed" && echo {shlex.quote(sys.executable)}; exit;;\n'
             f"{seed}"
             "esac\n"
             f'UV_OFFLINE=1 exec {shlex.quote(executable)} "$@"\n'

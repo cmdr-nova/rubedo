@@ -1251,7 +1251,7 @@ class Cua:
                 base["pid"] = p
                 base["window_id"] = w
                 return _as_window(base)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 if isinstance(target, dict) and isinstance(target.get("pid"), int):
                     pid = int(target["pid"])
                 elif isinstance(target, int) and not isinstance(target, bool):

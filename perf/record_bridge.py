@@ -14,7 +14,7 @@ async def relay(reader, writer):
             await writer.drain()
         if writer.can_write_eof():
             writer.write_eof()
-    except (ConnectionError, OSError):
+    except ConnectionError, OSError:
         pass
 
 
@@ -23,7 +23,7 @@ async def bridge(reader, writer, connect):
     try:
         other, upstream = await connect()
         await asyncio.gather(relay(reader, upstream), relay(other, writer))
-    except (ConnectionError, OSError):
+    except ConnectionError, OSError:
         pass
     finally:
         writer.close()

@@ -23,7 +23,7 @@ command.
 - If a host needs you to sign in interactively, Albedo gives you the command to
   run.
 - With no `python` setting, Albedo tries the host’s `python3` and uses `uv` to
-  install Python 3.11 if needed. An explicit interpreter must be Python 3.11 or
+  install Python 3.14 if needed. An explicit interpreter must be Python 3.14 or
   newer. Relative paths such as `./.venv/bin/python` resolve in the remote
   working directory. The kernel can import that environment’s packages, with
   Albedo’s locked packages taking precedence. If the kernel cannot start, Albedo

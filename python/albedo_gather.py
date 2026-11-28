@@ -148,7 +148,7 @@ def run(
             capture_output=True,
             timeout=deadline,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return key(program, args), None
     output = done.stdout.decode(errors="replace") if done.returncode == 0 else None
     return key(program, args), output
@@ -193,7 +193,7 @@ def read(path: str, limit: int) -> dict[str, object]:
     so a file that grew since the stat still reads as too large."""
     try:
         info = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return {"error": "does not exist"}
     except OSError:
         return {"error": "cannot be read"}

@@ -374,7 +374,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
             else:
                 await stream(writer, path)
             await writer.drain()
-    except (ConnectionError, asyncio.IncompleteReadError):
+    except ConnectionError, asyncio.IncompleteReadError:
         pass
     finally:
         writer.close()

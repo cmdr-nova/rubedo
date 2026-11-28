@@ -75,7 +75,7 @@ def main():
                 try:
                     record = json.loads(path.read_text())
                     os.kill(record["pid"], 0)
-                except (OSError, ValueError, KeyError):
+                except OSError, ValueError, KeyError:
                     continue
                 if os.path.exists(record["socket"]):
                     return record["pid"]
@@ -103,7 +103,7 @@ def main():
         for path in standbys.glob("*.json"):
             try:
                 os.kill(json.loads(path.read_text())["pid"], signal.SIGKILL)
-            except (OSError, ValueError, KeyError):
+            except OSError, ValueError, KeyError:
                 pass
         shutil.rmtree(standbys, ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)

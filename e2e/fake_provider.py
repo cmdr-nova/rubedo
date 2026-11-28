@@ -246,7 +246,7 @@ def title_input(request):
             content = "".join(part.get("text", "") for part in content)
         try:
             value = json.loads(content)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             continue
         if isinstance(value, dict) and value.get("task") == "session_title":
             if (
@@ -392,7 +392,7 @@ class Provider:
             if wire in DONE_FORMATS:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except BrokenPipeError, ConnectionResetError:
             pass
 
     def close(self):

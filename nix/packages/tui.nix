@@ -2,7 +2,7 @@
   lib,
   stdenv,
   buildGo127Module,
-  python311,
+  python314,
   makeBinaryWrapper,
   wl-clipboard,
   xclip,
@@ -29,7 +29,7 @@ in
     modRoot = "cli";
     subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
     vendorHash = "sha256-RCjbIsDc/7rcLqIdSyueko7Gx6R51kZFygInOd9SZcE=";
-    nativeBuildInputs = [python311 makeBinaryWrapper];
+    nativeBuildInputs = [python314 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
     postInstall = ''

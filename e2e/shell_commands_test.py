@@ -47,7 +47,7 @@ def process_running(pid):
         os.kill(pid, 0)
         stat = Path(f"/proc/{pid}/stat")
         return not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except (ProcessLookupError, FileNotFoundError):
+    except ProcessLookupError, FileNotFoundError:
         return False
 
 

@@ -613,7 +613,7 @@ async def connect(
             occupied = await asyncio.to_thread(
                 _ssh_session_occupied, socket_url, public, min(timeout, 10.0), route
             )
-        except (OSError, http.client.HTTPException):
+        except OSError, http.client.HTTPException:
             occupied = False
         if occupied:
             raise ColabSshSessionError(

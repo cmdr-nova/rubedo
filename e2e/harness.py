@@ -222,7 +222,7 @@ class _Response(http.client.HTTPResponse):
             else:
                 try:
                     self.read()
-                except (OSError, http.client.HTTPException):
+                except OSError, http.client.HTTPException:
                     connection.reusable = False
         super().close()
         if connection is not None:
@@ -358,7 +358,7 @@ class Daemon:
                 continue
             try:
                 settings[path.name] = json.loads(path.read_bytes())
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 settings[path.name] = None
         return settings
 
@@ -406,7 +406,7 @@ class Daemon:
                     self.spent = True
             if listing.get("next"):
                 self.spent = True
-        except (OSError, ValueError, http.client.HTTPException, urllib.error.URLError):
+        except OSError, ValueError, http.client.HTTPException, urllib.error.URLError:
             self.spent = True
         # The CLI reads the environment too, so a test may change it; the
         # running daemon never saw that.
@@ -441,7 +441,7 @@ class Daemon:
                 with self.api("/server") as response:
                     if json.load(response)["state"] == "ready":
                         return
-            except (OSError, ValueError, http.client.HTTPException):
+            except OSError, ValueError, http.client.HTTPException:
                 pass
             time.sleep(0.02)
         self._fail("launcher did not publish an authenticated endpoint")
@@ -502,7 +502,7 @@ class Daemon:
                     "timeout_ms": min(timeout * 1000, 30000),
                 },
             ).close()
-        except (OSError, http.client.HTTPException):
+        except OSError, http.client.HTTPException:
             pass
         return self._gone(timeout)
 
@@ -889,7 +889,7 @@ def stored_with(home, value):
             try:
                 if path.is_file() and needle in path.read_bytes():
                     found.append(str(path))
-            except (FileNotFoundError, PermissionError):
+            except FileNotFoundError, PermissionError:
                 continue
     return found
 
@@ -1084,7 +1084,7 @@ def stop_standbys():
             # A record of a standby that died unannounced may name a reused pid.
             if "albedo@@main" in command:
                 os.kill(pid, signal.SIGKILL)
-        except (OSError, ValueError, KeyError):
+        except OSError, ValueError, KeyError:
             pass
     shutil.rmtree(STANDBY_DIR, ignore_errors=True)
 

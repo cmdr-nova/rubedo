@@ -56,7 +56,7 @@ class CrashDurabilityTest(unittest.TestCase):
                 )
                 try:
                     seen = app.history(session)["items"]
-                except (OSError, http.client.HTTPException):
+                except OSError, http.client.HTTPException:
                     break
             app.restart()
             app.idle(session, timeout=60)

@@ -548,7 +548,7 @@ class SocketLink:
                     with self.lock:
                         if self.connection is connection:
                             self._write(encode({"ack": self.inbound.last}))
-        except (OSError, EOFError, ValueError):
+        except OSError, EOFError, ValueError:
             pass
         finally:
             self._detach(connection)

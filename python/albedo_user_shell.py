@@ -173,7 +173,7 @@ def main() -> None:
                     end_group()
                 elif data == b"ack":
                     acknowledged()
-        except (OSError, EOFError, ValueError):
+        except OSError, EOFError, ValueError:
             pass
         disconnected.set()
         cancelled.set()

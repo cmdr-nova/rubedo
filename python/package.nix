@@ -4,7 +4,7 @@
     pkgs,
     ...
   }: let
-    python = pkgs.python311;
+    python = pkgs.python314;
     workspace = inputs.uv2nix.lib.workspace.loadWorkspace {workspaceRoot = ./.;};
     pythonSet =
       (pkgs.callPackage inputs.pyproject-nix.build.packages {inherit python;}).overrideScope

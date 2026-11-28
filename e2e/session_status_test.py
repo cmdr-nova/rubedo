@@ -52,7 +52,7 @@ class Stream:
             for line in self.response:
                 if line.startswith(b"data: "):
                     self.batches.put(json.loads(line[6:]))
-        except (OSError, ValueError, AttributeError):
+        except OSError, ValueError, AttributeError:
             # The stream was closed under the reader at cleanup; http.client
             # reports that as a missing buffer rather than a socket error.
             return

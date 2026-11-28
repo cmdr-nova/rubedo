@@ -292,7 +292,7 @@ class Imagegen:
                 await asyncio.wait_for(
                     self._host("imagegen.cancel", {"call_id": call_id}), timeout=5
                 )
-            except (Exception, asyncio.CancelledError):
+            except Exception, asyncio.CancelledError:
                 pass  # Preserve the original cancellation even if the host is gone.
             print(
                 "Image generation cancelled; upstream outcome may be unknown. "

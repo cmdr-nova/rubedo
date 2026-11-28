@@ -188,7 +188,7 @@ def start_token(stat: bytes) -> str | None:
     """Start time of one /proc/<pid>/stat line (field 22, after the command name)."""
     try:
         return stat.rsplit(b")", 1)[1].split()[19].decode()
-    except (IndexError, UnicodeDecodeError):
+    except IndexError, UnicodeDecodeError:
         return None
 
 
@@ -295,9 +295,9 @@ def pid_gone(pid: int) -> bool:
         with open(f"/proc/{pid}/stat", "rb") as stat:
             fields = stat.read().rsplit(b")", 1)[1].split()
         return fields[0] == b"Z"
-    except (FileNotFoundError, ProcessLookupError):
+    except FileNotFoundError, ProcessLookupError:
         return True
-    except (OSError, IndexError):
+    except OSError, IndexError:
         return False
 
 
@@ -339,7 +339,7 @@ def table() -> list[tuple[int, int, int, bool]] | None:
                 )
                 for pid, ppid, pgid, state in rows
             ]
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except OSError, subprocess.SubprocessError, ValueError:
             return None
     processes = []
     for entry in entries:
@@ -351,11 +351,11 @@ def table() -> list[tuple[int, int, int, bool]] | None:
             processes.append(
                 (int(entry), int(fields[1]), int(fields[2]), fields[0] == b"Z")
             )
-        except (FileNotFoundError, ProcessLookupError):
+        except FileNotFoundError, ProcessLookupError:
             # Exited while enumerating: Linux answers ESRCH, not ENOENT, to a
             # read of a stat file whose process went after the open.
             continue
-        except (OSError, IndexError, ValueError):
+        except OSError, IndexError, ValueError:
             return None  # an incomplete view cannot prove the group empty
     return processes
 
