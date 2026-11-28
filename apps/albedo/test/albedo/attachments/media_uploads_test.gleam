@@ -100,8 +100,9 @@ pub fn two_uploads_racing_for_one_id_keep_one_test() -> Nil {
         )
       })
     })
-    let assert Ok(first) = process.receive(answers, 5000)
-    let assert Ok(second) = process.receive(answers, 5000)
+    // Completion is bounded by EUnit. The contract here is which write won.
+    let first = process.receive_forever(answers)
+    let second = process.receive_forever(answers)
     let assert [Ok(_), Error(refusal.IdConflict)] =
       list.sort([first, second], fn(a, _) {
         case result.is_ok(a) {
