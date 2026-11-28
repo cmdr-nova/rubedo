@@ -451,13 +451,27 @@ fn converse(
     Pinned(..) -> Nil
   }
   let state = warn_small(state, prepared.observation)
-  let history_entries = match_entries(original_entries, history)
-  // Before the request, whose history is a part of these entries: it then
-  // finds every view it needs already rendered.
   let #(prefix_original, rendered) =
     request_entries(original_entries, state.upstream.images, state.rendered)
   let state = Loop(..state, rendered:)
-  let request = request(state, request_prompt(state), history_entries)
+  let #(history_entries, inputs_for_request) =
+    projected_history(
+      original_entries,
+      original,
+      history,
+      prefix_original,
+      state.upstream.images,
+      rendered,
+    )
+  let request =
+    rendered_request(
+      state.model,
+      state.effort,
+      state.prepared,
+      state.upstream.images,
+      request_prompt(state),
+      inputs_for_request,
+    )
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -2176,7 +2190,36 @@ fn request_for(
   rendered: python_view.Rendered,
   history: List(transcript.Entry),
 ) -> types.Request {
-  let #(history, _) = request_entries(history, images, rendered)
+  let #(inputs, _) = request_entries(history, images, rendered)
+  rendered_request(model, effort, kernel, images, prompt, inputs)
+}
+
+fn projected_history(
+  entries: List(transcript.Entry),
+  original: List(types.Input),
+  projected: List(types.Input),
+  original_view: List(types.Input),
+  images: types.ImageLimits,
+  rendered: python_view.Rendered,
+) -> #(List(transcript.Entry), List(types.Input)) {
+  case projected == original {
+    True -> #(entries, original_view)
+    False -> {
+      let matched = match_entries(entries, projected)
+      let #(view, _) = request_entries(matched, images, rendered)
+      #(matched, view)
+    }
+  }
+}
+
+fn rendered_request(
+  model: String,
+  effort: Option(types.Effort),
+  kernel: runtime.Prepared,
+  images: types.ImageLimits,
+  prompt: Prompt,
+  history: List(types.Input),
+) -> types.Request {
   let history = list.append(prompt.opening, history)
   let #(instructions, history) = readable(images, prompt.instructions, history)
   types.Request(
@@ -2320,16 +2363,17 @@ pub fn rebuild_observed(
   let prompt = prompt_for(settled(pin, original, history), kernel)
   let #(prefix_original, rendered) =
     request_entries(original_entries, upstream.images, python_view.fresh())
-  let request =
-    request_for(
-      model,
-      effort,
-      kernel,
+  let #(_, view) =
+    projected_history(
+      original_entries,
+      original,
+      history,
+      prefix_original,
       upstream.images,
-      prompt,
       rendered,
-      match_entries(original_entries, history),
     )
+  let request =
+    rendered_request(model, effort, kernel, upstream.images, prompt, view)
   #(
     request,
     request_prefix(request, prefix_original, prepared.observation),

@@ -29,8 +29,10 @@ in the same store operation as the insert. Missing cost adds nothing.
 instructions and tool definitions as the request head. It records the projected
 input count and, when projection replaces history, the count replaced and a hash
 of the replacement. `direct_prefix` describes calls outside session projection
-without a replacement identity. These hashes help compare requests without
-storing their bodies. They do not prove a provider cache hit.
+without a replacement identity. When projection preserves the original inputs,
+the model loop reuses their rendered history for both prefix tracking and the
+provider request. These hashes help compare requests without storing their
+bodies. They do not prove a provider cache hit.
 
 `input_chain_from_head` starts the chain with the bytes of the hex head hash.
 The model loop reuses the prepared head when it describes the same instructions
