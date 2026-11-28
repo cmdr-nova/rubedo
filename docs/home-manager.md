@@ -341,30 +341,35 @@ find its tools.
 
 ## macOS permissions and the app bundle
 
-macOS records a privacy permission against the application bundle that owns an
-executable, so the LaunchAgent runs the daemon from `Albedo.app`, built from
-`services.albedo.package` with the bundle identifier `systems.albedo.daemon` and
-declared in `AssociatedBundleIdentifiers`. Set
+On macOS the LaunchAgent runs the daemon from `Albedo.app`, built from
+`services.albedo.package`. It declares the bundle identifier
+`systems.albedo.daemon` in `AssociatedBundleIdentifiers`. Set
 `services.albedo.appBundle = null;` to run the package executable directly.
 
-A permission is remembered for a path, and a store path changes on every
-rebuild, so the agent does not run the bundle from the store. When
-`targets.darwin.copyApps` is enabled, the default on macOS for state versions
-25.11 and newer, the bundle joins `home.packages` and home-manager copies it to
-`~/Applications/Home Manager Apps/Albedo.app`. That path is stable, so a grant
-survives updates. Set `services.albedo.installAppBundle = false;` to keep the
-store path instead.
+When `targets.darwin.copyApps.enable` is enabled (the default for macOS state
+versions 25.11 and newer), the module adds the bundle to `home.packages`. Home
+Manager installs it in `targets.darwin.copyApps.directory`, which defaults to
+`Applications/Home Manager Apps` under your home directory. The LaunchAgent runs
+that copy and restarts when the bundle changes. Set
+`services.albedo.installAppBundle = false;` to use the store bundle.
+
+When Albedo tries to modify another app, macOS can prompt for App Management.
+After an update, macOS may ask you to approve access again.
 
 To install the bundle as a system application instead, add it to your nix-darwin
-configuration and point the service at the installed copy:
+configuration:
 
 ```nix
 environment.systemPackages = [self.packages.${system}.albedo-app];
-services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
 ```
 
-Attribution of privacy prompts to Albedo and retention of grants across updates
-are unverified.
+In Home Manager, disable the user copy and point the service at the system
+installation:
+
+```nix
+services.albedo.installAppBundle = false;
+services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
+```
 
 ## Migrate an installed service
 

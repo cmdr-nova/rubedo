@@ -328,9 +328,11 @@
       else configuration.launchd.agents.albedo-daemon.enable or false;
     documents = lib.filterAttrs (_: value: value != {}) configuration.services.albedo.settings;
     managesSettings = serviceEnabled && documents != {};
-    expectedTriggers = lib.optionals managesSettings (lib.mapAttrsToList
-      (name: value: toString ((pkgs.formats.json {}).generate "albedo-${name}.json" value))
-      documents);
+    expectedTriggers =
+      lib.optionals managesSettings (lib.mapAttrsToList
+        (name: value: toString ((pkgs.formats.json {}).generate "albedo-${name}.json" value))
+        documents)
+      ++ lib.optional (serviceEnabled && !isLinux && configuration.home.activation ? albedoAppBundle && configuration.services.albedo.darwinProgramPath == null) (toString configuration.services.albedo.appBundle);
     activationOrder = map (entry: entry.name) (inputs.home-manager.lib.hm.dag.topoSort configuration.home.activation).result;
     position = name:
       lib.lists.findFirstIndex (entry: entry == name)
@@ -398,6 +400,16 @@
       services.albedo.enable = true;
       targets.darwin.copyApps.enable = false;
     };
+    optOut =
+      (evaluate {
+        services.albedo.enable = true;
+        services.albedo.installAppBundle = false;
+      }).config;
+    customDirectory =
+      (evaluate {
+        services.albedo.enable = true;
+        targets.darwin.copyApps.directory = "Applications/Custom Apps";
+      }).config;
     overridden = evaluate {
       services.albedo.enable = true;
       services.albedo.darwinProgramPath = lib.mkIf (!isLinux) stable;
@@ -406,14 +418,16 @@
     if isLinux
     then program == lib.getExe' evaluated.config.services.albedo.package "albedo"
     else
-      # The bundle comes from home-manager's application directory, a stable path
-      # a granted permission survives, and it must be installed and copied first.
       (lib.hasSuffix "/Home Manager Apps/Albedo.app/Contents/MacOS/albedo" program
         && lib.hasPrefix evaluated.config.home.homeDirectory program
         && lib.elem evaluated.config.services.albedo.appBundle evaluated.config.home.packages
-        && evaluated.config.home.activation ? albedoAppBundle
-        # Without copyApps the store bundle is the only stable-enough path.
-        && lib.hasSuffix "/Applications/Albedo.app/Contents/MacOS/albedo" noCopyApps.config.services.albedo.daemonProgram
+        && lib.elem "copyApps" evaluated.config.home.activation.albedoAppBundle.after
+        && lib.elem "setupLaunchAgents" evaluated.config.home.activation.albedoAppBundle.before
+        && !(lib.elem (toString overridden.config.services.albedo.appBundle) (triggers overridden))
+        && customDirectory.services.albedo.daemonProgram == "${customDirectory.home.homeDirectory}/Applications/Custom Apps/Albedo.app/Contents/MacOS/albedo"
+        && optOut.services.albedo.daemonProgram == "${optOut.services.albedo.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo"
+        && !(lib.elem optOut.services.albedo.appBundle optOut.home.packages)
+        && noCopyApps.config.services.albedo.daemonProgram == "${noCopyApps.config.services.albedo.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo"
         && unbundled.config.services.albedo.daemonProgram == lib.getExe' unbundled.config.services.albedo.package "albedo"
         && overridden.config.services.albedo.daemonProgram == stable);
 in

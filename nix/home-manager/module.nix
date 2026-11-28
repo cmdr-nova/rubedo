@@ -138,10 +138,7 @@
     })
   staticSettings);
   albedoHome = "${config.home.homeDirectory}/.albedo";
-  # macOS remembers a permission for a path, and a store path changes on every
-  # rebuild, so the LaunchAgent runs the bundle from home-manager's application
-  # directory instead: a real copy at a fixed address. Only copyApps qualifies.
-  # linkApps leaves that directory a symlink into the store, which moves.
+  # copyApps installs a real bundle at a stable path in the configured directory.
   appsDirectory =
     lib.optionalString config.targets.darwin.copyApps.enable config.targets.darwin.copyApps.directory;
   bundleFromAppsDirectory =
@@ -445,7 +442,9 @@ in {
     (lib.mkIf (service.enable && pkgs.stdenv.hostPlatform.isDarwin) {
       launchd.agents.albedo-daemon = {
         enable = true;
-        restartTriggers = lib.mkIf (documents != {}) (lib.attrValues staticSettings);
+        restartTriggers =
+          lib.attrValues staticSettings
+          ++ lib.optional (bundleFromAppsDirectory && service.daemonProgram == bundleProgram) service.appBundle;
         config = {
           Label = "systems.albedo.daemon";
           AssociatedBundleIdentifiers = lib.mkIf (service.appBundle != null) "systems.albedo.daemon";
