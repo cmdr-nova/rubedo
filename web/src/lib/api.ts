@@ -1,5 +1,6 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type { components, paths } from './api.gen';
+import type { BrowserHandle } from './browser-view';
 import { sessionListQuery, type SessionFilter } from './session-filter';
 import { apiFetch } from './transport';
 
@@ -1183,6 +1184,27 @@ export async function listJobs(
       signal,
     }),
   ).items;
+}
+
+/** The browsers the session's kernel registered with the browser extension, without their endpoints. */
+export async function listBrowsers(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<BrowserHandle[]> {
+  return unwrap(
+    await apiClient.GET('/extensions/browser/sessions/{session_id}', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  ).browsers;
+}
+
+/** Every session whose kernel holds a browser to watch, in one request. */
+export async function listBrowserSessions(
+  signal?: AbortSignal,
+): Promise<string[]> {
+  return unwrap(await apiClient.GET('/extensions/browser/sessions', { signal }))
+    .sessions;
 }
 
 /** A page of a job's output: from `offset`, or the last page when there is none. */

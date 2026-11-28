@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Never, SupportsIndex, TYPE_CHECKING, Unpack
 from urllib.parse import urlsplit, urlunsplit
 
+from . import hooks
 from .errors import BrowserError, ConnectionLost, TargetGone, UnsupportedOperation
 from .events import EventOptions, EventScope
 from .page import Page
@@ -29,6 +30,8 @@ class Browser:
     ) -> None:
         self._connection = connection
         self.endpoint = endpoint
+        # The daemon's name for this browser's view, once it registered one.
+        self.view_id: str | None = None
         self._headers = dict(headers) if headers else None
         self._lifecycle_lock = asyncio.Lock()
         self.version: JSON = {}
@@ -289,7 +292,10 @@ class Browser:
             )
         ):
             self._close_task = asyncio.create_task(self._close(), name="browser-close")
-        await _finish_cleanup(self._close_task)
+        try:
+            await _finish_cleanup(self._close_task)
+        finally:
+            await hooks.unregister(self)
 
     async def __aenter__(self) -> Browser:
         return self
@@ -309,6 +315,7 @@ async def connect(
     timeout: float = 15,
     headers: dict[str, str] | None = None,
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
+    _view: bool = True,
 ) -> Browser:
     """Attach to a browser-level CDP endpoint; do not launch or own its process.
 
@@ -367,7 +374,9 @@ async def connect(
     try:
         browser.version = await browser.cdp.send("Browser.getVersion")
         await browser.cdp.send("Target.setDiscoverTargets", {"discover": True})
-        return browser
     except BaseException:
         await browser.disconnect()
         raise
+    if _view:
+        await hooks.register(browser, owned=False, headless=None)
+    return browser

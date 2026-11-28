@@ -38,6 +38,7 @@ tags:
   - name: paperclips
   - name: questions
   - name: artifacts
+  - name: browser
   - name: web-search
   - name: skills
   - name: schedule
@@ -6437,6 +6438,129 @@ paths:
         asking session via its inbox.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
+  /extensions/browser/sessions:
+    get:
+      operationId: listBrowserSessions
+      summary: List the sessions that have a browser to view
+      tags:
+        - browser
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionPage'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Requires enabled extension browser. Every session whose kernel holds at
+        least one registered browser, so a client can offer a view only where
+        there is one, with one request for all of its windows.
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+  /extensions/browser/sessions/{session_id}:
+    get:
+      operationId: listBrowserViews
+      summary: List the browsers a session's kernel registered for viewing
+      tags:
+        - browser
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserViewPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Requires enabled extension browser. A browser is listed once its kernel
+        registered the CDP endpoint of a `browser.spawn()` or
+        `browser.connect()` handle; a session holds at most 8. The endpoint
+        itself never leaves the daemon.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+  /extensions/browser/view/{session_id}/{browser_id}:
+    get:
+      operationId: openBrowserView
+      summary: Upgrade to a WebSocket view of a session's browser
+      tags:
+        - browser
+      description: 'WebSocket upgrade endpoint for watching one registered
+        browser and driving it. Authenticated and origin-checked like other
+        daemon routes.
+
+        Text frames from the server are JSON objects:
+        {type:"ready",targets:[Target],active}, {type:"targets",targets,active}
+        on any change, {type:"error",detail} when a command fails,
+        {type:"closed",detail} when the browser is gone, and {type:"pong"}.
+
+        Target is {id,url,title}, a page target only.
+
+        Binary frames from the server carry one screencast frame: a 4-byte
+        big-endian N, N bytes of UTF-8 JSON metadata
+        {seq,width,height,offsetTop, pageScaleFactor,scrollX,scrollY,target},
+        and then the JPEG.
+
+        Text frames from the client are JSON objects: {type:"ack",seq} after
+        drawing a frame, {type:"resize",width,height,dpr}, {type:"target",id},
+        {type:"mouse",event,x,y,button,buttons,clickCount,
+        modifiers,deltaX,deltaY}, {type:"key",event,key,code,keyCode,text,
+        modifiers}, {type:"text",text}, {type:"navigate",url},
+        {type:"history",delta}, {type:"reload"}, {type:"ping"}. Binary client
+        frames are ignored. The view never sends protocol traffic the client did
+        not ask for.'
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: browser_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      responses:
+        '101':
+          description: WebSocket connection established.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
   /extensions/artifacts/items:
     get:
       operationId: listArtifacts
@@ -16744,6 +16868,39 @@ components:
           updated_at,
           bytes,
         ]
+    BrowserView:
+      type: object
+      properties:
+        id:
+          type: string
+          maxLength: 64
+        owned:
+          type: boolean
+          description:
+            Whether the kernel spawned this browser or attached to it.
+        registered_at:
+          $ref: '#/components/schemas/Counter'
+      required: [id, owned, registered_at]
+      additionalProperties: false
+    BrowserViewPage:
+      type: object
+      properties:
+        browsers:
+          type: array
+          items:
+            $ref: '#/components/schemas/BrowserView'
+          maxItems: 8
+      required: [browsers]
+      additionalProperties: false
+    BrowserSessionPage:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ID'
+      required: [sessions]
+      additionalProperties: false
     ArtifactPage:
       type: object
       properties:

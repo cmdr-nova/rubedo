@@ -140,6 +140,10 @@ def _loaded_launch() -> ModuleType | None:
 async def _cleanup() -> None:
     """End the browsers this kernel launched, if it ever launched one."""
     launch = _loaded_launch()
+    try:
+        await hooks.unregister_all()
+    except Exception:
+        pass
     if launch is not None:
         await launch.cleanup_all()
 
@@ -150,6 +154,9 @@ def owns_resources() -> bool:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
+    hooks.host = api.host
+    if api.on_attach is not None:
+        api.on_attach(hooks.register_again)
     hooks.attach_media = api.attach_media
     hooks.unobserved = albedo_trace.unobserved
     api.on_shutdown(_cleanup)

@@ -20,4 +20,6 @@ export type Panel =
       scope: Scope;
       jump?: { path: string; at: number };
     }
-  | { kind: 'terminal' };
+  | { kind: 'terminal' }
+  /** The agent's browser, as the board's browser window shows it. */
+  | { kind: 'browser'; browserId?: string | null; locked?: boolean };

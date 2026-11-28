@@ -443,6 +443,25 @@ type Auth struct {
 // Binding JSON pointer resolves against the selected row, submitted form, or installed session snapshot. No expression language.
 type Binding = json.RawMessage
 
+// BrowserSessionPage defines model for BrowserSessionPage.
+type BrowserSessionPage struct {
+	Sessions []ID `json:"sessions"`
+}
+
+// BrowserView defines model for BrowserView.
+type BrowserView struct {
+	ID string `json:"id"`
+
+	// Owned Whether the kernel spawned this browser or attached to it.
+	Owned        bool    `json:"owned"`
+	RegisteredAt Counter `json:"registered_at"`
+}
+
+// BrowserViewPage defines model for BrowserViewPage.
+type BrowserViewPage struct {
+	Browsers []BrowserView `json:"browsers"`
+}
+
 // CachePolicyEntry defines model for CachePolicyEntry.
 type CachePolicyEntry struct {
 	Checked  string `json:"checked"`
@@ -6547,6 +6566,31 @@ type ClientInterface interface {
 	// Corresponds with GET /extensions/artifacts/items/{artifact_id} (the `GetArtifact` operationId).
 	GetArtifact(ctx context.Context, artifactID ArtifactID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListBrowserSessions List the sessions that have a browser to view
+	//
+	// Requires enabled extension browser. Every session whose kernel holds at least one registered browser, so a client can offer a view only where there is one, with one request for all of its windows.
+	//
+	// Corresponds with GET /extensions/browser/sessions (the `ListBrowserSessions` operationId).
+	ListBrowserSessions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListBrowserViews List the browsers a session's kernel registered for viewing
+	//
+	// Requires enabled extension browser. A browser is listed once its kernel registered the CDP endpoint of a `browser.spawn()` or `browser.connect()` handle; a session holds at most 8. The endpoint itself never leaves the daemon.
+	//
+	// Corresponds with GET /extensions/browser/sessions/{session_id} (the `ListBrowserViews` operationId).
+	ListBrowserViews(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenBrowserView Upgrade to a WebSocket view of a session's browser
+	//
+	// WebSocket upgrade endpoint for watching one registered browser and driving it. Authenticated and origin-checked like other daemon routes.
+	// Text frames from the server are JSON objects: {type:"ready",targets:[Target],active}, {type:"targets",targets,active} on any change, {type:"error",detail} when a command fails, {type:"closed",detail} when the browser is gone, and {type:"pong"}.
+	// Target is {id,url,title}, a page target only.
+	// Binary frames from the server carry one screencast frame: a 4-byte big-endian N, N bytes of UTF-8 JSON metadata {seq,width,height,offsetTop, pageScaleFactor,scrollX,scrollY,target}, and then the JPEG.
+	// Text frames from the client are JSON objects: {type:"ack",seq} after drawing a frame, {type:"resize",width,height,dpr}, {type:"target",id}, {type:"mouse",event,x,y,button,buttons,clickCount, modifiers,deltaX,deltaY}, {type:"key",event,key,code,keyCode,text, modifiers}, {type:"text",text}, {type:"navigate",url}, {type:"history",delta}, {type:"reload"}, {type:"ping"}. Binary client frames are ignored. The view never sends protocol traffic the client did not ask for.
+	//
+	// Corresponds with GET /extensions/browser/view/{session_id}/{browser_id} (the `OpenBrowserView` operationId).
+	OpenBrowserView(ctx context.Context, sessionID ID, browserID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListDiscordBots List Discord bots of every session without tokens
 	//
 	// Corresponds with GET /extensions/discord/bots (the `ListDiscordBots` operationId).
@@ -8865,6 +8909,61 @@ func (c *Client) DeleteArtifact(ctx context.Context, artifactID ArtifactID, reqE
 // Corresponds with GET /extensions/artifacts/items/{artifact_id} (the `GetArtifact` operationId).
 func (c *Client) GetArtifact(ctx context.Context, artifactID ArtifactID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetArtifactRequest(c.Server, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListBrowserSessions List the sessions that have a browser to view
+//
+// Requires enabled extension browser. Every session whose kernel holds at least one registered browser, so a client can offer a view only where there is one, with one request for all of its windows.
+//
+// Corresponds with GET /extensions/browser/sessions (the `ListBrowserSessions` operationId).
+func (c *Client) ListBrowserSessions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBrowserSessionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListBrowserViews List the browsers a session's kernel registered for viewing
+//
+// Requires enabled extension browser. A browser is listed once its kernel registered the CDP endpoint of a `browser.spawn()` or `browser.connect()` handle; a session holds at most 8. The endpoint itself never leaves the daemon.
+//
+// Corresponds with GET /extensions/browser/sessions/{session_id} (the `ListBrowserViews` operationId).
+func (c *Client) ListBrowserViews(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBrowserViewsRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenBrowserView Upgrade to a WebSocket view of a session's browser
+//
+// WebSocket upgrade endpoint for watching one registered browser and driving it. Authenticated and origin-checked like other daemon routes.
+// Text frames from the server are JSON objects: {type:"ready",targets:[Target],active}, {type:"targets",targets,active} on any change, {type:"error",detail} when a command fails, {type:"closed",detail} when the browser is gone, and {type:"pong"}.
+// Target is {id,url,title}, a page target only.
+// Binary frames from the server carry one screencast frame: a 4-byte big-endian N, N bytes of UTF-8 JSON metadata {seq,width,height,offsetTop, pageScaleFactor,scrollX,scrollY,target}, and then the JPEG.
+// Text frames from the client are JSON objects: {type:"ack",seq} after drawing a frame, {type:"resize",width,height,dpr}, {type:"target",id}, {type:"mouse",event,x,y,button,buttons,clickCount, modifiers,deltaX,deltaY}, {type:"key",event,key,code,keyCode,text, modifiers}, {type:"text",text}, {type:"navigate",url}, {type:"history",delta}, {type:"reload"}, {type:"ping"}. Binary client frames are ignored. The view never sends protocol traffic the client did not ask for.
+//
+// Corresponds with GET /extensions/browser/view/{session_id}/{browser_id} (the `OpenBrowserView` operationId).
+func (c *Client) OpenBrowserView(ctx context.Context, sessionID ID, browserID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenBrowserViewRequest(c.Server, sessionID, browserID)
 	if err != nil {
 		return nil, err
 	}
@@ -13992,6 +14091,108 @@ func NewGetArtifactRequest(server string, artifactID ArtifactID) (*http.Request,
 	}
 
 	operationPath := fmt.Sprintf("/extensions/artifacts/items/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListBrowserSessionsRequest constructs an http.Request for the ListBrowserSessions method
+func NewListBrowserSessionsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/browser/sessions")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListBrowserViewsRequest constructs an http.Request for the ListBrowserViews method
+func NewListBrowserViewsRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/browser/sessions/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewOpenBrowserViewRequest constructs an http.Request for the OpenBrowserView method
+func NewOpenBrowserViewRequest(server string, sessionID ID, browserID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "browser_id", browserID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/browser/view/%s/%s", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

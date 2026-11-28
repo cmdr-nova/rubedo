@@ -24,4 +24,10 @@ provides CDP browser automation across four areas:
 Browser handles expose `close` to end the CDP connection and any spawned browser
 process. Failures raise `BrowserError` or `SelectionError`.
 
-See [the detached kernel](../../robot-docs/kernel.md).
+[`service`](src/albedo_ext_browser/service.gleam) and
+[`rpc`](src/albedo_ext_browser/rpc.gleam) let a person watch the browser in the
+web client, and [`registry`](src/albedo_ext_browser/registry.gleam) keeps what
+each session registered.
+
+See [the detached kernel](../../robot-docs/kernel.md) and
+[the browser view](../../robot-docs/browser-view.md).

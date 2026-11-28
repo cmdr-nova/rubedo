@@ -498,12 +498,15 @@ async def spawn(
         async with asyncio.timeout(timeout):
             owner.start(binary, headless=headless, sandbox=sandbox, args=extra)
             endpoint = await owner.endpoint()
-            browser = await connect(endpoint, max_message_bytes=max_message_bytes)
+            browser = await connect(
+                endpoint, max_message_bytes=max_message_bytes, _view=False
+            )
             if owner.process is None or owner.process.poll() is not None:
                 raise LaunchError(
                     "Chrome exited during CDP initialization.", reason="process_exited"
                 )
             browser._owner = owner
+            await hooks.register(browser, owned=True, headless=headless)
             return browser
     except BaseException as exc:
         tail = owner.stderr_tail()

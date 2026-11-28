@@ -2,6 +2,7 @@
   import { copyText } from '../api';
   import type { ChipKind, SessionWindow, WindowProps } from '../board.svelte';
   import Chat from '../chat/Chat.svelte';
+  import type { Panel } from '../chat/panel';
   import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import { place } from '../format';
@@ -14,6 +15,7 @@
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { sessions } from '../sessions.svelte';
+  import { browserPresence } from '../browsers.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   let { id, data, selected }: WindowProps<SessionWindow> = $props();
@@ -32,6 +34,49 @@
     const sid = data.sessionId;
     return () => sessions.clearReading(sid);
   });
+  // The browser button shows only while the agent has a browser to watch.
+  $effect(() => browserPresence.watch());
+
+  /**
+   * What the chat asks to open beside it, on the board: each is a window of
+   * its own, tied to this one by `parent`. The chat takes its own path only
+   * when nothing here answers, which is on the phone.
+   */
+  function opened(panel: Panel) {
+    switch (panel.kind) {
+      case 'artifact':
+        return board?.openArtifact(panel.id, data.sessionId, panel.version, id);
+      case 'display':
+        return board?.openDisplay(
+          data.sessionId,
+          panel.entryId,
+          panel.index,
+          panel.title,
+          panel.detail,
+          id,
+        );
+      case 'review':
+        return board?.openReview(
+          data.sessionId,
+          panel.turnId,
+          panel.from,
+          id,
+          panel.jump?.path,
+        );
+      case 'job':
+        return board?.openTerminal(data.sessionId, panel.job, id);
+      case 'command':
+        return board?.openShellCommand(data.sessionId, panel.commandId, id);
+      case 'terminal':
+        return board?.openPty({
+          cwd: session?.workspace,
+          sessionId: data.sessionId,
+          parent: id,
+        });
+      case 'browser':
+        return board?.openBrowser(data.sessionId, id);
+    }
+  }
 
   // An agent's window is not in the list of sessions a person started, so its
   // record is read when the board opens it again.
@@ -85,6 +130,39 @@
         ontree={() => board?.openAgents(rootId, id)}
       />
     </span>
+  {/if}
+  {#if under === prefs.compactBars && session && browserPresence.has(data.sessionId)}
+    <button
+      class="terminal nodrag"
+      class:flat={under}
+      aria-label="open the agent's browser"
+      title="open the agent's browser"
+      onclick={() => board?.openBrowser(data.sessionId, id)}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
+        ><circle
+          cx="8"
+          cy="8"
+          r="6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+        /><circle
+          cx="8"
+          cy="8"
+          r="2.4"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+        /><path
+          d="M8 5.6h5.4M10.08 9.2 7.4 13.9M5.92 9.2 3.2 4.55"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        /></svg
+      >
+    </button>
   {/if}
   {#if under === prefs.compactBars && docked('jobs')}
     <span class="chip-slot nodrag" data-chip="jobs">
@@ -167,6 +245,7 @@
       {rests}
       onusage={(next, items) =>
         sessions.recordReading(data.sessionId, next, items)}
+      onopen={opened}
     />
   {:else}
     <p class="gone">
@@ -180,7 +259,8 @@
     display: contents;
   }
 
-  /* As the menu icons beside it (MenuButton's .icon). */
+  /* As the menu icons beside it (MenuButton's .icon); the browser button
+     shares the look. */
   .terminal {
     display: inline-flex;
     flex: none;

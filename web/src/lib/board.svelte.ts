@@ -102,6 +102,22 @@ export type ShellCommandWindow = Of<
   'command',
   { sessionId: string; commandId: string; parent?: string; zoom?: number }
 >;
+/**
+ * The agent's own browser (the browser extension relays the kernel's Chrome):
+ * one window per session. `browserId` is the browser it shows, null until it
+ * picks the newest the session registered; `locked` sends no input at all, so
+ * a page can be read while the agent drives it.
+ */
+export type BrowserWindow = Of<
+  'browser',
+  {
+    sessionId: string;
+    browserId: string | null;
+    locked: boolean;
+    parent?: string;
+    zoom?: number;
+  }
+>;
 /** Global settings: only layout metadata is saved, never form drafts or daemon values. */
 export type SettingsWindow = Of<
   'settings',
@@ -267,6 +283,7 @@ export type Window =
   | ChipWindow
   | NoteWindow
   | PtyWindow
+  | BrowserWindow
   | SettingsWindow;
 export type WindowType = Window['type'];
 type DataOf<T extends WindowType> = Extract<Window, { type: T }>['data'];
@@ -305,6 +322,7 @@ export const CHIP = { width: 296, minWidth: 240, minHeight: 84, height: 132 };
 const ARTIFACT = { width: 720 };
 const DISPLAY = { width: 680 };
 const TRACE = { width: 940 };
+const BROWSER = { width: 760 };
 const AGENTS = { width: 760 };
 const USAGE = { width: 900 };
 /** Below this zoom a window's text is too small to read, so the view does not zoom out past it on its own. */
@@ -331,6 +349,7 @@ export function limits(type: WindowType | undefined): {
   if (type === 'chip')
     return { minWidth: CHIP.minWidth, minHeight: CHIP.minHeight };
   if (type === 'pty') return { minWidth: 420, minHeight: 260 };
+  if (type === 'browser') return { minWidth: 420, minHeight: 300 };
   return { minWidth: SIZE.minWidth, minHeight: SIZE.minHeight };
 }
 
@@ -1272,6 +1291,32 @@ export class Board {
     );
   }
 
+  /**
+   * Opens the session's browser beside the window it was asked from. One
+   * window per session: asking again brings the same one forward, with
+   * whatever it was showing, and how it was locked.
+   */
+  openBrowser(sessionId: string, parent?: string) {
+    const id = `browser:${sessionId}`;
+    if (this.windows[id]) return this.focus(id);
+    this.#open(
+      {
+        id,
+        type: 'browser',
+        data: { sessionId, browserId: null, locked: false, parent },
+      },
+      BROWSER.width,
+    );
+  }
+
+  /** Keeps which browser a window shows, and whether it takes input, across reloads. */
+  setBrowserWindow(
+    id: string,
+    change: { browserId?: string | null; locked?: boolean },
+  ) {
+    this.#patchData(id, 'browser', () => change);
+  }
+
   /** Whether a chat window's title-bar chip has been torn off into a window of its own. */
   hasChip(parent: string, chip: ChipKind): boolean {
     return !!this.windows[`chip:${parent}:${chip}`];
@@ -2072,6 +2117,7 @@ export class Board {
       terminal: 640,
       command: 640,
       pty: 640,
+      browser: BROWSER.width,
       settings: 940,
     };
     this.#open(window, widths[window.type] ?? sizeOf(window.type).width);

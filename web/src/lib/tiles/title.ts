@@ -44,6 +44,8 @@ export function windowTitle(window: Shown): string {
       const cwd = live?.cwd || (typeof data.cwd === 'string' ? data.cwd : '');
       return `terminal · ${data.title || (cwd ? place(cwd) : live?.shell || 'shell')}`;
     }
+    case 'browser':
+      return `browser · ${name}`;
     case 'chip':
       return String(data.chip);
     case 'note':

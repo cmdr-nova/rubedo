@@ -1817,6 +1817,74 @@ multiply to nearly 1 at most zoom steps, Chrome would smooth it as a scaled
 bitmap, so when zoom is idle the canvas sets `image-rendering: pixelated`, while
 an active pinch stays smooth.
 
+## Browser view
+
+A browser window shows the browser the session's kernel registered with the
+[browser extension](../extensions/browser), drawn as frames and driven by the
+person's pointer, keys and toolbar. One view serves the canvas window
+([`BrowserNode.svelte`](../web/src/lib/nodes/BrowserNode.svelte)) and the tab
+the focused chat opens on its desk
+([`BrowserView.svelte`](../web/src/lib/views/BrowserView.svelte),
+[`FocusChat.svelte`](../web/src/lib/FocusChat.svelte)).
+
+[`listBrowsers`](../web/src/lib/api.ts) reads
+`GET /api/extensions/browser/sessions/{session_id}`. The reply names each
+browser's `id`, `owned` and `registered_at`, never its endpoint. A window with
+no browser to show reads that list again every 2 seconds. It asks only while it
+is on screen: a hidden tab and a parked board do not poll. The newest
+registration is shown unless the window names another one, and a picker appears
+once the session has more than one.
+
+[`BrowserClient`](../web/src/lib/browsers.svelte.ts) connects one socket per
+shown browser to `/api/extensions/browser/view/{session_id}/{browser_id}`. The
+daemon forwards what the client sends verbatim, so send only the commands
+[`browsers.svelte.ts`](../web/src/lib/browsers.svelte.ts) declares. Do not add
+arbitrary DevTools commands here. A socket that drops is tried again five times,
+from half a second doubling to eight: about fifteen seconds together. That
+covers a daemon restart or a proxy hiccup. After the last try the view says the
+browser is not reachable and offers to look again. A `closed` message means the
+browser itself is gone: the window drops that browser, says why, and looks for
+another.
+
+A binary frame is a 4-byte big-endian metadata length, that many bytes of JSON,
+then a JPEG. `decodeFrame` in
+[`browser-view.ts`](../web/src/lib/browser-view.ts) reads it and rejects a frame
+whose metadata is short, malformed or has no size.
+[`BrowserView.svelte`](../web/src/lib/views/BrowserView.svelte) decodes each
+JPEG with `createImageBitmap`, keeps the newest one, and draws it letterboxed
+into the canvas at the screen's device pixel ratio. It acknowledges a frame
+after drawing it, and acknowledges a frame it drops rather than leaving the
+helper holding its one frame in flight.
+
+A frame's metadata carries the page's own CSS pixels. The view maps a pointer
+through the letterbox with `pagePoint`, so clicks and wheel deltas land where
+the page expects them in agent coordinates, and points outside the frame come
+back on the page's edge. The view asks the browser to draw at its own size with
+`resize`, debounced until the size holds. That changes only the screencast: the
+page's viewport never moves, so the agent's coordinates stay valid while a
+person watches. Movement is sent once a frame.
+
+A key press with Ctrl or Meta is left to the browser, so the page never takes
+the app's own chords. Every other key press on a focused canvas is prevented and
+stopped there, so no board shortcut fires and nothing is typed twice. A paste
+becomes one text command.
+
+The lock is a client-side choice. A locked window sends nothing at all: no
+mouse, wheel, key or text command, no navigation, history or reload. Its cursor
+stays an arrow, its address field is read-only and its navigation buttons are
+off. It is not a permission boundary. The agent keeps driving the page, and the
+daemon authorizes the route, not the lock.
+
+The board keeps one browser window per session, opened by `Board.openBrowser`,
+and stores `browserId` and `locked` in the window's data so a reload puts the
+window back as it was (`Board.setBrowserWindow`). Asking again brings the same
+window forward. Null `browserId` follows the newest registration.
+
+`browser-view.test.mjs` in [`web/scripts`](../web/scripts) checks the frame
+header, the letterbox mapping, the modifier bits, printable text, and which
+registration a window picks. Run it with the other client checks:
+`node --test web/scripts/*.test.mjs`.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the

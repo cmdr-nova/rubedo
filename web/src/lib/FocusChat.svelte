@@ -12,6 +12,7 @@
   import { sessions } from './sessions.svelte';
   import { deleteTerminal } from './terminals.svelte';
   import ArtifactView from './views/ArtifactView.svelte';
+  import BrowserView from './views/BrowserView.svelte';
   import DisplayView from './views/DisplayView.svelte';
   import PtyView from './views/PtyView.svelte';
   import DiffClient from './views/DiffClient.svelte';
@@ -56,6 +57,7 @@
     if (tab.kind === 'job') return `job:${tab.job}`;
     if (tab.kind === 'command') return `command:${tab.commandId}`;
     if (tab.kind === 'review') return 'review';
+    if (tab.kind === 'browser') return 'browser';
     return 'terminal';
   }
 
@@ -94,6 +96,7 @@
     if (tab.kind === 'command')
       return commands[tab.commandId] || 'shell command';
     if (tab.kind === 'review') return 'changes';
+    if (tab.kind === 'browser') return 'browser';
     return session ? place(session.workspace) : 'shell';
   }
 
@@ -188,6 +191,28 @@
     {:else if kind === 'review'}
       <path
         d="M5 3v10M3 5h4M11 9v4M9 11h4M9 4.5h4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+      />
+    {:else if kind === 'browser'}
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+      /><circle
+        cx="8"
+        cy="8"
+        r="2.4"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+      /><path
+        d="M8 5.6h5.4M10.08 9.2 7.4 13.9M5.92 9.2 3.2 4.55"
         fill="none"
         stroke="currentColor"
         stroke-width="1.4"
@@ -355,6 +380,17 @@
                 commandId={id}
                 oncommand={(found) => (commands[id] = headline(found.command))}
               />{/key}
+          {:else if panel.kind === 'browser'}
+            {@const browser = panel}
+            <div class="browser">
+              <BrowserView
+                {sessionId}
+                browserId={browser.browserId ?? null}
+                locked={browser.locked ?? false}
+                onbrowser={(browserId) => open({ ...browser, browserId })}
+                onlock={(locked) => open({ ...browser, locked })}
+              />
+            </div>
           {:else if panel.kind === 'review'}
             {@const review = panel}
             <div class="review">
@@ -676,7 +712,8 @@
     min-height: 0;
     background: var(--title-bar);
   }
-  .review {
+  .review,
+  .browser {
     display: flex;
     flex: 1;
     flex-direction: column;

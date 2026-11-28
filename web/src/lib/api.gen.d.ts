@@ -1871,6 +1871,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/browser/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sessions that have a browser to view
+         * @description Requires enabled extension browser. Every session whose kernel holds at least one registered browser, so a client can offer a view only where there is one, with one request for all of its windows.
+         */
+        get: operations["listBrowserSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/browser/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the browsers a session's kernel registered for viewing
+         * @description Requires enabled extension browser. A browser is listed once its kernel registered the CDP endpoint of a `browser.spawn()` or `browser.connect()` handle; a session holds at most 8. The endpoint itself never leaves the daemon.
+         */
+        get: operations["listBrowserViews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/browser/view/{session_id}/{browser_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to a WebSocket view of a session's browser
+         * @description WebSocket upgrade endpoint for watching one registered browser and driving it. Authenticated and origin-checked like other daemon routes.
+         *     Text frames from the server are JSON objects: {type:"ready",targets:[Target],active}, {type:"targets",targets,active} on any change, {type:"error",detail} when a command fails, {type:"closed",detail} when the browser is gone, and {type:"pong"}.
+         *     Target is {id,url,title}, a page target only.
+         *     Binary frames from the server carry one screencast frame: a 4-byte big-endian N, N bytes of UTF-8 JSON metadata {seq,width,height,offsetTop, pageScaleFactor,scrollX,scrollY,target}, and then the JPEG.
+         *     Text frames from the client are JSON objects: {type:"ack",seq} after drawing a frame, {type:"resize",width,height,dpr}, {type:"target",id}, {type:"mouse",event,x,y,button,buttons,clickCount, modifiers,deltaX,deltaY}, {type:"key",event,key,code,keyCode,text, modifiers}, {type:"text",text}, {type:"navigate",url}, {type:"history",delta}, {type:"reload"}, {type:"ping"}. Binary client frames are ignored. The view never sends protocol traffic the client did not ask for.
+         */
+        get: operations["openBrowserView"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/artifacts/items": {
         parameters: {
             query?: never;
@@ -5356,6 +5420,18 @@ export interface components {
             created_at: components["schemas"]["Counter"];
             updated_at: components["schemas"]["Counter"];
             bytes: components["schemas"]["Counter"];
+        };
+        BrowserView: {
+            id: string;
+            /** @description Whether the kernel spawned this browser or attached to it. */
+            owned: boolean;
+            registered_at: components["schemas"]["Counter"];
+        };
+        BrowserViewPage: {
+            browsers: components["schemas"]["BrowserView"][];
+        };
+        BrowserSessionPage: {
+            sessions: components["schemas"]["ID"][];
         };
         ArtifactPage: {
             items: components["schemas"]["Artifact"][];
@@ -11868,6 +11944,85 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listBrowserSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionPage"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listBrowserViews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserViewPage"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    openBrowserView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                browser_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket connection established. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
             503: components["responses"]["Problem503"];
         };
     };

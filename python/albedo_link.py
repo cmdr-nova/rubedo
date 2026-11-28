@@ -325,10 +325,14 @@ class SocketLink:
         *,
         bundle: str,
         grace: float,
+        attached: Callable[[], None] | None = None,
     ) -> None:
         self.run_dir = run_dir
         self.token = token
         self.hello = hello
+        # Told after each attach, on the link's thread: a restarted daemon
+        # holds none of what the kernel registered with the one before it.
+        self.attached_hook = attached
         self.bundle = bundle
         self.grace = grace
         self.lock = threading.RLock()
@@ -532,6 +536,11 @@ class SocketLink:
         try:
             if not self._attach(connection):
                 return
+            if self.attached_hook is not None:
+                try:
+                    self.attached_hook()
+                except Exception:
+                    pass  # a hook's fault never ends the link
             while True:
                 message = read_frame(connection.recv)
                 if not isinstance(message, dict):

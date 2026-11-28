@@ -1012,7 +1012,10 @@
       !/^(Digit|Numpad)[1-9]$/.test(event.code)
     )
       return;
-    if ((event.target as Element | null)?.closest('.pty-view')) return;
+    // A terminal and the agent's browser keep the keys inside them, the page
+    // owning the digits a board jump would take.
+    if ((event.target as Element | null)?.closest('.pty-view, .browser-view'))
+      return;
     if (event.altKey && typing(event) && !/^[1-9¡™£¢∞§¶•ª]$/.test(event.key))
       return;
     event.preventDefault();

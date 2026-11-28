@@ -51,6 +51,8 @@ follow [wiki authoring instructions](AGENTS.md) and
 - [Files](../extensions/files/README.md): reading, editing, and searching files.
 - [Artifacts](../extensions/artifacts/README.md): versioned content, previews,
   and client communication.
+- [Browser view](browser-view.md): the kernel's Chrome streamed to the web
+  client, and input driven from it.
 - [Image generation](../extensions/imagegen/README.md): drivers, references,
   output, and recovery.
 - [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.

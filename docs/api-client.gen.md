@@ -60,6 +60,24 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `safe-read`.
 
+## listBrowserSessions
+
+`GET /extensions/browser/sessions`
+
+Recovery: `safe-read`.
+
+## listBrowserViews
+
+`GET /extensions/browser/sessions/{session_id}`
+
+Recovery: `safe-read`.
+
+## openBrowserView
+
+`GET /extensions/browser/view/{session_id}/{browser_id}`
+
+Recovery: `safe-read`.
+
 ## listHosts
 
 `GET /hosts`

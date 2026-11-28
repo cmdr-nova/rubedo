@@ -66,6 +66,7 @@ export function windowName(board: Board, window: string): string {
   if (node.type === 'extensions') return `the extensions of ${name}`;
   if (node.type === 'chip')
     return `the ${node.data.chip === 'model' ? 'context' : node.data.chip} of ${name}`;
+  if (node.type === 'browser') return `the browser of ${name}`;
   if (node.type === 'pty')
     return node.data.cwd
       ? `the terminal in ${place(node.data.cwd)}`

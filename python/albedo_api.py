@@ -321,6 +321,9 @@ class PythonApi:
         ]
         | None
     ) = None
+    # Registers a coroutine function run after each attach of a daemon, so a
+    # plugin can repeat what it told a daemon that has since restarted.
+    on_attach: Callable[[Callable[[], Awaitable[None]]], None] | None = None
     # A resource that cannot survive a namespace save keeps this kernel alive.
     owns_resources: Callable[[Callable[[], bool]], None] | None = None
     # The session's namespace, where a plugin may re-run source the session

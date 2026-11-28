@@ -49,6 +49,12 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "deleteArtifact":
 		return RecoveryPolicy("no-automatic-replay")
+	case "listBrowserSessions":
+		return RecoveryPolicy("safe-read")
+	case "listBrowserViews":
+		return RecoveryPolicy("safe-read")
+	case "openBrowserView":
+		return RecoveryPolicy("safe-read")
 	case "listDiscordBots":
 		return RecoveryPolicy("safe-read")
 	case "createDiscordBot":

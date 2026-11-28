@@ -440,6 +440,24 @@ def guard_memory() -> None:
             continue  # an allocation failed at the limit: sample again
 
 
+# Plugins' coroutines for each attach of a daemon (api.on_attach).
+ATTACH_HOOKS: list[Callable[[], Awaitable[None]]] = []
+
+
+def attached() -> None:
+    """Starts the plugins' attach hooks on the loop; called on the link's thread."""
+
+    async def run(hook: Callable[[], Awaitable[None]]) -> None:
+        with contextlib.suppress(Exception):
+            await hook()
+
+    def start() -> None:
+        for hook in list(ATTACH_HOOKS):
+            _ = LOOP.create_task(run(hook))
+
+    LOOP.call_soon_threadsafe(start)
+
+
 def hello() -> dict[str, object]:
     """What a detached kernel tells each attach about itself."""
     pgid = os.getpgid(0)
@@ -3318,6 +3336,7 @@ def open_link(argv: list[str]) -> list[str]:
         hello,
         bundle=albedo_bundle.digest(),
         grace=FIRST_ATTACH_GRACE,
+        attached=attached,
     )
     return cast(list[str], json.loads(argv[3]))
 
@@ -3461,6 +3480,7 @@ def main() -> None:
         owns_resources=RESOURCE_OWNERS.append,
         bounded=bounded,
         namespace=NAMESPACE,
+        on_attach=ATTACH_HOOKS.append,
         on_state=lambda name, save, restore: STATE_HOOKS.update(
             {name: (save, restore)}
         ),
