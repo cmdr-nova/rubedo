@@ -26,7 +26,7 @@ screens, click a row to select it or a field to focus it. Scroll over the detail
 pane to read it while keeping the current selection. On a selected row, click a
 toggle indicator to change its displayed setting.
 
-In Discord and
+Returning to a session retries a failed transcript preview. In Discord and
 webhook setup, Up and Down select a matching session, Left and Right edit the
 search, and Tab moves between fields. A search with no matches clears the
 destination and blocks creation until a session is selected.

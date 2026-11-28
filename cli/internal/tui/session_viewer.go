@@ -869,8 +869,12 @@ func (m SessionViewer) suggestions() (int, int, []daemon.FilterSuggestion) {
 
 // previewAfter schedules a preview once the highlight moves to a new row.
 func (m *SessionViewer) previewAfter(before string) tea.Cmd {
-	if item, ok := m.Highlighted(); ok && item.ID == before {
+	item, ok := m.Highlighted()
+	if ok && item.ID == before {
 		return nil
+	}
+	if c := m.previews[item.ID]; ok && c != nil && c.err {
+		delete(m.previews, item.ID)
 	}
 	return m.PreviewCmd()
 }
