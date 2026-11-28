@@ -108,6 +108,14 @@ func Chip(text string, emphasized bool) string {
 	return style.Background(lipgloss.Color(bg)).Render(" " + text + " ")
 }
 
+// MenuSpacing gives wide popovers room around their rows and between columns.
+func MenuSpacing(width int) (inset, columnGap int) {
+	if width >= 64 {
+		return 2, 3
+	}
+	return 1, 2
+}
+
 func PopoverStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

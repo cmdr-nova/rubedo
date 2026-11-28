@@ -22,13 +22,15 @@ type shortcutLine struct {
 // Each action occupies one selectable row, with continuation lines when its
 // aliases exceed the available width.
 type ShortcutMenu struct {
-	actions                                    []shortcutAction
-	lines                                      []shortcutLine
-	selected, first, visible, inner, left, top int
+	actions                                           []shortcutAction
+	lines                                             []shortcutLine
+	selected, first, visible, inner, inset, left, top int
 }
 
 func NewShortcutMenu(hints []Hint, selected, offset, width, height int) ShortcutMenu {
-	m := ShortcutMenu{inner: max(1, min(56, width-4))}
+	inset, gap := MenuSpacing(width)
+	frame := 2 * (1 + inset)
+	m := ShortcutMenu{inset: inset, inner: max(1, min(56, width-frame))}
 	bindings := map[string][]string{}
 	primary := map[string]bool{}
 	for _, h := range hints {
@@ -58,7 +60,7 @@ func NewShortcutMenu(hints []Hint, selected, offset, width, height int) Shortcut
 			start = len(m.lines)
 		}
 		label := ansi.Truncate(a.name, labelWidth, "…")
-		column := labelWidth + 2
+		column := labelWidth + gap
 		line := shortcutLine{action: i, aliasColumn: column, text: DefaultStyles.Faint.Render(label) + strings.Repeat(" ", column-ansi.StringWidth(label))}
 		for k, key := range a.keys {
 			separator := ""
@@ -81,7 +83,7 @@ func NewShortcutMenu(hints []Hint, selected, offset, width, height int) Shortcut
 	}
 	m.visible = min(len(m.lines), max(1, height-6))
 	m.first = min(max(0, len(m.lines)-m.visible), min(start, max(offset, end-m.visible)))
-	m.left = max(0, (width-m.inner-4)/2) + 2
+	m.left = max(0, (width-m.inner-frame)/2) + 1 + inset
 	m.top = max(0, (height-min(height, m.visible+6))/2) + 3
 	return m
 }
@@ -134,7 +136,7 @@ func (m ShortcutMenu) Render(base string, width, height int) string {
 		lines = append(lines, s)
 	}
 	lines = append(lines, "", DefaultStyles.Muted.Render(ansi.Truncate(m.actionHint()+" · "+closeHint, m.inner, "…")))
-	box := PopoverStyle().Width(m.inner+4).Padding(0, 1).Render(strings.Join(lines, "\n"))
+	box := PopoverStyle().Width(m.inner+2*(1+m.inset)).Padding(0, m.inset).Render(strings.Join(lines, "\n"))
 	return terminalui.Dialog(base, strings.Split(box, "\n"), width, height, DefaultStyles.Decor)
 }
 

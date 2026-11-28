@@ -233,7 +233,8 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 	if menu {
 		hintText = "space"
 	}
-	inner := min(width-4, maxTok+2+maxDesc+len(hintText)+6)
+	inset, columnGap := chrome.MenuSpacing(width)
+	inner := min(width-4-2*inset, maxTok+columnGap+maxDesc+len(hintText)+6)
 	rows := make([]string, len(visible))
 	for i, item := range visible {
 		token := item.Token
@@ -242,7 +243,7 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 		}) {
 			token = chrome.DefaultStyles.Prompt.Bold(true).Render(item.Token)
 		}
-		pad := strings.Repeat(" ", maxTok-ansi.StringWidth(item.Token)+2)
+		pad := strings.Repeat(" ", maxTok-ansi.StringWidth(item.Token)+columnGap)
 		row := token + pad + chrome.DefaultStyles.Faint.Render(item.Description)
 		if i == selected {
 			hint := ""
@@ -262,13 +263,13 @@ func (m *SessionViewer) floatPopup(base string, items []daemon.FilterSuggestion,
 			rows[i] = text
 		}
 	}
-	popup := chrome.PopoverStyle().Render(strings.Join(rows, "\n"))
+	popup := chrome.PopoverStyle().Padding(0, inset).Render(strings.Join(rows, "\n"))
 	xOff := 0
 	if runes := []rune(m.SearchInput.Value()); start > 0 && start <= len(runes) {
 		xOff = ansi.StringWidth(string(runes[:start]))
 	}
 	x := max(1, min(ansi.StringWidth(chrome.PromptLead())+xOff, width-lipgloss.Width(popup)-1))
-	m.suggestionBounds = image.Rect(x+1, y+1, x+1+inner, y+1+len(visible))
+	m.suggestionBounds = image.Rect(x+1, y+1, x+1+inner+2*inset, y+1+len(visible))
 	m.suggestionFirst = first
 	return lipgloss.NewCompositor(
 		lipgloss.NewLayer(base),
