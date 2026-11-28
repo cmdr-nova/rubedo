@@ -414,20 +414,12 @@ func (m *ChatModel) View() string {
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)
-		menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width)
-		lines := m.composer()
-		padded := m.composerPadding(len(lines), menu != "") > 0
-		if padded {
-			page.Input = append(page.Input, "")
-		}
 		m.frame.composerTop = 2 + len(page.Notices) + len(page.Messages) + 2 + len(page.Accessories) + len(page.Input)
+		lines := m.composer()
 		m.frame.composerHeight = len(lines)
 		page.Input = append(page.Input, lines...)
-		if menu != "" {
+		if menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width); menu != "" {
 			page.Input = append(page.Input, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
-		}
-		if padded {
-			page.Input = append(page.Input, "")
 		}
 	}
 	m.frame.content = m.frame.transcript.Render(page, stripPrivateMarks)

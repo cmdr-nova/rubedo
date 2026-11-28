@@ -107,22 +107,12 @@ func (m ChatModel) promptHeight() int {
 	return min(m.promptLines(), m.maxPromptHeight())
 }
 
-// Height excludes the outer frame. Keep draft and command choices together
-// when a multiline prompt needs the space.
-func (m ChatModel) composerPadding(promptRows int, hasMenu bool) int {
-	if m.Height >= 22 && (promptRows == 1 || !hasMenu) {
-		return 1
-	}
-	return 0
-}
-
 func (m ChatModel) inputRows() int {
 	if len(m.effortOptions) > 0 {
 		return 4 + m.effortVisibleRows() // breathing room, title, source, choices, keys
 	}
 	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
-	prompt := m.promptHeight()
-	return prompt + menu + 2*m.composerPadding(prompt, menu != 0) + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth())) + len(m.editRows(m.chatWidth()))
+	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth())) + len(m.editRows(m.chatWidth()))
 }
 
 // chipHeight is the rows the attachment strip takes above the composer.
