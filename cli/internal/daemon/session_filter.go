@@ -67,7 +67,7 @@ func parseSessionToken(word string) (field int, value, ok bool) {
 func ParseSessionQuery(query string) (string, SessionFilter) {
 	var filter SessionFilter
 	var words []string
-	for _, word := range strings.Fields(query) {
+	for word := range strings.FieldsSeq(query) {
 		if at, value, ok := parseSessionToken(word); ok {
 			*filter.fields()[at] = new(value)
 		} else {

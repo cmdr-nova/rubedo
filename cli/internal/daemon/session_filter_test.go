@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -32,9 +33,9 @@ var notTokens = []string{"is:bogus", "-pinned", "is:", "wt", "is:worktree:x", "f
 
 func asked(f SessionFilter) map[string]bool {
 	out := map[string]bool{}
-	for i, value := range f.fields() {
-		if *value != nil {
-			out[sessionFilterNames[i]] = **value
+	for name, value := range map[string]*bool{"worktree": f.Worktree, "pinned": f.Pinned, "archived": f.Archived} {
+		if value != nil {
+			out[name] = *value
 		}
 	}
 	return out
@@ -62,13 +63,8 @@ func TestParseSessionQueryTakesOnlyKnownTokens(t *testing.T) {
 			r.Fatalf("text %q, want %q", gotText, strings.Join(text, " "))
 		}
 		got := asked(filter)
-		if len(got) != len(want) {
+		if !maps.Equal(got, want) {
 			r.Fatalf("filter %v, want %v", got, want)
-		}
-		for field, value := range want {
-			if has, ok := got[field]; !ok || has != value {
-				r.Fatalf("filter %v, want %v", got, want)
-			}
 		}
 	})
 }
@@ -87,22 +83,13 @@ func TestTypedFilterReplacesOnlyTheFieldsItNames(t *testing.T) {
 		base, typed := filter.Draw(r, "base"), filter.Draw(r, "typed")
 		before := asked(base)
 		want := asked(base)
-		for field, value := range asked(typed) {
-			want[field] = value
-		}
+		maps.Copy(want, asked(typed))
 		got := asked(base.Over(typed))
-		if len(got) != len(want) {
+		if !maps.Equal(got, want) {
 			r.Fatalf("over %v, want %v", got, want)
 		}
-		for field, value := range want {
-			if got[field] != value {
-				r.Fatalf("over %v, want %v", got, want)
-			}
-		}
-		for field, value := range asked(base) {
-			if before[field] != value {
-				r.Fatalf("Over changed the filter it started from: %v, was %v", asked(base), before)
-			}
+		if after := asked(base); !maps.Equal(before, after) {
+			r.Fatalf("Over changed the filter it started from: %v, was %v", after, before)
 		}
 	})
 }
@@ -110,21 +97,21 @@ func TestTypedFilterReplacesOnlyTheFieldsItNames(t *testing.T) {
 func TestSuggestSessionTokensAt(t *testing.T) {
 	for _, tc := range []struct {
 		query  string
-		cursor int
 		want   []string
+		cursor int
 		span   [2]int
 	}{
-		{"", 0, nil, [2]int{0, 0}},
-		{"auth", 4, nil, [2]int{0, 0}},
-		{"i", 1, nil, [2]int{0, 0}},
-		{"is", 2, []string{"is:worktree", "is:pinned", "is:archived"}, [2]int{0, 2}},
-		{"auth is:", 8, []string{"is:worktree", "is:pinned", "is:archived"}, [2]int{5, 8}},
-		{"-", 1, []string{"-is:worktree", "-is:pinned", "-is:archived"}, [2]int{0, 1}},
-		{"-is:w", 5, []string{"-is:worktree"}, [2]int{0, 5}},
-		{"is:wt", 5, []string{"is:worktree"}, [2]int{0, 5}},
-		{"is:worktree", 11, nil, [2]int{0, 0}},
-		{"is:worktree ", 12, nil, [2]int{0, 0}},
-		{"auth is:p bug", 9, []string{"is:pinned"}, [2]int{5, 9}},
+		{"", nil, 0, [2]int{0, 0}},
+		{"auth", nil, 4, [2]int{0, 0}},
+		{"i", nil, 1, [2]int{0, 0}},
+		{"is", []string{"is:worktree", "is:pinned", "is:archived"}, 2, [2]int{0, 2}},
+		{"auth is:", []string{"is:worktree", "is:pinned", "is:archived"}, 8, [2]int{5, 8}},
+		{"-", []string{"-is:worktree", "-is:pinned", "-is:archived"}, 1, [2]int{0, 1}},
+		{"-is:w", []string{"-is:worktree"}, 5, [2]int{0, 5}},
+		{"is:wt", []string{"is:worktree"}, 5, [2]int{0, 5}},
+		{"is:worktree", nil, 11, [2]int{0, 0}},
+		{"is:worktree ", nil, 12, [2]int{0, 0}},
+		{"auth is:p bug", []string{"is:pinned"}, 9, [2]int{5, 9}},
 	} {
 		start, end, items := SuggestSessionTokensAt(tc.query, tc.cursor)
 		var got []string
@@ -176,4 +163,39 @@ func TestCompletedTokenBeforeEmSpace(t *testing.T) {
 	if !changed || clean != "" || filter.Pinned == nil || !*filter.Pinned || !slices.Equal(order, []int{1}) {
 		t.Fatalf("got clean=%q, filter=%v, order=%v, changed=%v", clean, asked(filter), order, changed)
 	}
+}
+
+func TestPromoteCompletedFilterWords(t *testing.T) {
+	property.Check(t, func(r *rapid.T) {
+		space := rapid.SampledFrom([]string{" ", "\t", "\u0085", "\u00a0", "\u2003", "\u3000"}).Draw(r, "separator")
+		words := rapid.SliceOfN(rapid.SampledFrom([]string{"is:wt", "-is:worktree", "is:pinned", "-is:pinned", "is:archived", "café", "Å"}), 1, 12).Draw(r, "words")
+		trailing := rapid.Bool().Draw(r, "completed")
+		query := strings.Join(words, space)
+		if trailing {
+			query += space
+		}
+		var kept []string
+		var order []int
+		want := map[string]bool{}
+		for i, word := range words {
+			meaning, known := tokenMeaning[word]
+			if !known || (i == len(words)-1 && !trailing) {
+				kept = append(kept, word)
+				continue
+			}
+			order = append(order, slices.Index([]string{"worktree", "pinned", "archived"}, meaning.field))
+			want[meaning.field] = meaning.value
+		}
+		text := query
+		if len(order) > 0 {
+			text = strings.Join(kept, " ")
+			if text != "" && trailing {
+				text += " "
+			}
+		}
+		got, filter, indices, changed := ExtractCompletedTokens(query)
+		if got != text || !maps.Equal(asked(filter), want) || !slices.Equal(indices, order) || changed != (len(order) > 0) {
+			r.Fatalf("%q: got (%q, %v, %v, %t), want (%q, %v, %v, %t)", query, got, asked(filter), indices, changed, text, want, order, len(order) > 0)
+		}
+	})
 }

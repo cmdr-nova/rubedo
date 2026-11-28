@@ -198,12 +198,12 @@ seeds and a large budget until a time budget runs out:
 `test/discovery.sh [seconds] [cases]`. The defaults are one hour and 2000 cases
 per property. The suites are `gleam test`, the workspace packages, the
 contracts, the renderer, the web and Photon bridge properties, the Linux HEIC
-converter, the selected Python suites that import `hypothesis_profiles`, and the
-Go packages that import `property`. Each round sets one integer
-`ALBEDO_PROPERTY_SEED` for every suite. A failing suite's log stays under
-`/tmp/albedo-discovery/<start>/` with a `summary.txt` that names its seed. The
-gate does not run it. Turn each confirmed failure into a named regression test
-and a fix.
+converter, the harness, end-to-end, and perf suites that import
+`hypothesis_profiles`, and the Go packages that import `property`. Each round
+sets one integer `ALBEDO_PROPERTY_SEED` for every suite. A failing suite's log
+stays under `/tmp/albedo-discovery/<start>/` with a `summary.txt` that names its
+seed. The gate does not run it. Turn each confirmed failure into a named
+regression test and a fix.
 
 ## Gate and resource limits
 
