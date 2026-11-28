@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    extensionChoices,
+    type ExtensionChoices,
     listGlobalExtensions,
     readAuth,
     type Auth,
@@ -10,6 +12,8 @@
   import { settingsPanes, type Destination } from './settings/panes';
   import SettingsHeading from './settings/SettingsHeading.svelte';
   import SettingsIcon from './settings/SettingsIcon.svelte';
+  import ExtensionIcon from './settings/ExtensionIcon.svelte';
+  import ExtensionSwitch from './settings/ExtensionSwitch.svelte';
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
@@ -32,6 +36,7 @@
       ? [...available, editingMcp]
       : available,
   );
+  let choices = $state.raw<ExtensionChoices | null>(null);
   let inventoryReady = $state(false);
   let inventoryError = $state('');
   let read: AbortController | undefined;
@@ -40,20 +45,24 @@
     const request = new AbortController();
     read = request;
     try {
-      const [inventory, settings, accountResult] = await Promise.all([
-        listGlobalExtensions(request.signal),
-        readSettingsGroup<DeclaredSettings>(
-          'extension_settings',
-          request.signal,
-        ),
-        readAuth(request.signal).then(
-          (value) => ({ value, error: '' }),
-          (error) => ({ value: null, error: String(error) }),
-        ),
-      ]);
+      const [inventory, settings, accountResult, choiceResult] =
+        await Promise.all([
+          listGlobalExtensions(request.signal),
+          readSettingsGroup<DeclaredSettings>(
+            'extension_settings',
+            request.signal,
+          ),
+          readAuth(request.signal).then(
+            (value) => ({ value, error: '' }),
+            (error) => ({ value: null, error: String(error) }),
+          ),
+          // The enabled switches; a failure only hides them.
+          extensionChoices(undefined, request.signal).catch(() => null),
+        ]);
       if (!request.signal.aborted) {
         editingMcp = contributed.find((p) => p.id === 'mcp');
         if (accountResult.value) auth = accountResult.value;
+        choices = choiceResult;
         available = settingsPanes(inventory, settings.value.sections, auth);
         inventoryError = accountResult.error
           ? 'Couldn’t refresh tool accounts.'
@@ -134,12 +143,15 @@
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
   let extensionsSaving = $state(false);
+  let switchSaving = $state(false);
   /** The session whose own extension choices the extensions tab shows too; none shows the global defaults alone. */
   let extensionsSession = $state('');
   const pickedSession = $derived(
     sessions.byId.has(extensionsSession) ? extensionsSession : undefined,
   );
-  const saving = $derived(configurationSaving || extensionsSaving);
+  const saving = $derived(
+    configurationSaving || extensionsSaving || switchSaving,
+  );
   let configurationDirty = $state(false);
   let confirming = $state(false);
   let confirmation = $state<HTMLElement>();
@@ -266,8 +278,9 @@
               aria-current={navId === section.id ? 'page' : undefined}
               onclick={() => choose(section.id)}
             >
-              <SettingsIcon name={section.id} />
-              {section.label}
+              <span class="item"
+                ><SettingsIcon name={section.id} />{section.label}</span
+              >
               {#if section.id === 'extension-directory' && configurationDirty}<span
                   class="draft"
                   aria-label="unsaved changes">●</span
@@ -302,15 +315,31 @@
       bind:this={content}
     >
       {#if navId === 'extension-directory' && selected !== navId}
-        <button class="back" onclick={() => choose('extension-directory')}
-          >‹ extensions</button
-        >
+        <button class="back" onclick={() => choose('extension-directory')}>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+            ><path
+              d="M10 3.5 5.5 8l4.5 4.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg
+          >
+          extensions
+        </button>
       {/if}
       <SettingsHeading
         title={current.label}
         scope={selected === 'appearance' ? 'browser + daemon' : group.scope}
         description={extension ? undefined : current.description}
       />
+      {#if extension?.owner && choices}<ExtensionSwitch
+          owner={extension.owner}
+          {choices}
+          onchange={refreshPanes}
+          onbusy={(value) => (switchSaving = value)}
+        />{/if}
       {#if inventoryError}<p role="status">
           {inventoryError} <button onclick={refreshPanes}>retry</button>
         </p>{/if}
@@ -349,8 +378,16 @@
           </div>
           <div class="destinations">
             {#each matches as pane (pane.id)}
-              <button onclick={() => choose(pane.id)}>
-                {pane.label}
+              <button class:off={pane.off} onclick={() => choose(pane.id)}>
+                <span class="ext-icon"
+                  ><ExtensionIcon
+                    owner={pane.owner ?? ''}
+                    label={pane.label}
+                  /></span
+                >
+                <span class="label">{pane.label}</span>
+                {#if pane.off}<span class="off-tag">off</span>{/if}
+                <span class="chevron" aria-hidden="true">›</span>
               </button>
             {:else}
               {#if query}<p>
@@ -486,13 +523,45 @@
     overflow-y: auto;
   }
   .back {
-    padding: 0;
-    margin-bottom: 10px;
+    display: inline-flex;
+    align-items: center;
+    align-self: start;
+    justify-self: start;
+    gap: 4px;
+    margin: 0 0 12px -8px;
+    padding: 4px 10px 4px 6px;
+    border-radius: 8px;
     color: var(--muted);
     background: transparent;
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
   }
-  .back:hover {
+
+  .back svg {
+    transition: transform 140ms ease;
+  }
+
+  .back:hover,
+  .back:focus-visible {
     color: var(--text);
+    background: var(--hover);
+  }
+
+  .back:hover svg,
+  .back:focus-visible svg {
+    transform: translateX(-2px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .back,
+    .back svg {
+      transition: none;
+    }
+    .back:hover svg,
+    .back:focus-visible svg {
+      transform: none;
+    }
   }
   .directory {
     display: grid;
@@ -512,24 +581,143 @@
     width: 100%;
     gap: 8px;
     align-items: center;
-    padding: 9px 4px;
+    padding: 9px 8px;
     border-bottom: 1px solid var(--selected);
+    border-radius: 0;
     background: none;
     text-align: left;
+    transition:
+      color 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease,
+      border-radius 140ms ease;
   }
-  .destinations button:hover,
-  .directory-tools button:hover {
+
+  .destinations .ext-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--muted);
+    transition:
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .destinations button:hover .ext-icon,
+  .destinations button:focus-visible .ext-icon {
     color: var(--accent);
+  }
+
+  .destinations button.off .label {
+    color: var(--muted);
+  }
+  .destinations button.off .ext-icon {
+    opacity: 0.55;
+  }
+  .destinations button.off:hover .label,
+  .destinations button.off:focus-visible .label {
+    color: inherit;
+  }
+  .destinations .off-tag {
+    flex: none;
+    margin-block: -2px;
+    padding: 1px 7px;
+    border: 1px solid var(--selected);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: calc(var(--type-xs) * var(--ui-scale, 1));
+  }
+
+  .destinations .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: transform 140ms ease;
+  }
+
+  .destinations .chevron {
+    color: var(--muted);
+    opacity: 0;
+    transform: translateX(-4px);
+    transition:
+      opacity 140ms ease,
+      transform 140ms ease,
+      color 140ms ease;
+  }
+
+  .destinations button:hover,
+  .destinations button:focus-visible {
+    color: var(--accent);
+    background: var(--hover);
+    border-bottom-color: transparent;
+    border-radius: 8px;
+  }
+
+  .destinations button:hover .ext-icon,
+  .destinations button:focus-visible .ext-icon,
+  .destinations button:hover .label,
+  .destinations button:focus-visible .label {
+    transform: translateX(2px);
+  }
+
+  .destinations button:hover .chevron,
+  .destinations button:focus-visible .chevron {
+    color: var(--accent);
+    opacity: 1;
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .destinations button,
+    .destinations .ext-icon,
+    .destinations .label,
+    .destinations .chevron {
+      transition: none;
+    }
+    .destinations button:hover .ext-icon,
+    .destinations button:focus-visible .ext-icon,
+    .destinations button:hover .label,
+    .destinations button:focus-visible .label {
+      transform: none;
+    }
   }
   .directory-tools {
     display: flex;
     flex-wrap: wrap;
-    gap: 18px;
+    gap: 8px;
   }
   .directory-tools button {
+    padding: 5px 12px;
+    border: 1px solid var(--selected);
+    border-radius: 8px;
     background: none;
-    padding: 5px 0;
     color: var(--muted);
+    transition:
+      color 140ms ease,
+      border-color 140ms ease,
+      background-color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .directory-tools button:hover {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--selected));
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    transform: translateY(-1px);
+  }
+
+  .directory-tools button:active {
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .directory-tools button {
+      transition: none;
+    }
+    .directory-tools button:hover {
+      transform: none;
+    }
   }
   .section-picker {
     display: none;
@@ -544,8 +732,44 @@
     border-radius: 8px;
     background: transparent;
   }
-  nav button:hover {
+  nav button {
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
+  }
+  nav .item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    transition: transform 140ms ease;
+  }
+  nav .item > :global(span) {
+    transition: opacity 140ms ease;
+  }
+  nav button:hover,
+  nav button:focus-visible {
     background: var(--hover);
+  }
+  nav button:not([aria-current='page']):hover .item,
+  nav button:not([aria-current='page']):focus-visible .item {
+    transform: translateX(2px);
+  }
+  nav button:hover .item > :global(span),
+  nav button:focus-visible .item > :global(span),
+  nav button[aria-current='page'] .item > :global(span) {
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    nav button,
+    nav .item,
+    nav .item > :global(span) {
+      transition: none;
+    }
+    nav button:not([aria-current='page']):hover .item,
+    nav button:not([aria-current='page']):focus-visible .item {
+      transform: none;
+    }
   }
   nav button[aria-current='page'] {
     color: var(--accent);

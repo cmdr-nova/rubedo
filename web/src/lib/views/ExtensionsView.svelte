@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { providerLabel } from '../settings/providers';
+  import {
+    choiceQuestion,
+    displayName,
+    globalOn,
+    shelfOf,
+    strategy,
+  } from '../settings/extensionChoice';
   import { untrack, type Snippet } from 'svelte';
   import {
     ApiError,
@@ -94,15 +100,6 @@
   $effect(() => {
     onbusy?.(saving);
   });
-  /** A daemon that sends no extension metadata (older than the global inventory's) leaves rows on builtins. */
-  const shelfOf = (item: CatalogCandidate) =>
-    item.extension?.shelf ?? 'builtins';
-  const globalOn = (item: CatalogCandidate) => item.global_preference !== false;
-  function strategy(item: CatalogCandidate) {
-    return !!item.extension?.plugins.includes('compaction');
-  }
-  const displayName = (item: CatalogCandidate) =>
-    item.title && item.title !== item.id ? item.title : providerLabel(item.id);
   const titles = $derived(
     new Map(items.map((item) => [item.id, displayName(item)])),
   );
@@ -155,32 +152,8 @@
     error = '';
     notice = '';
     detail = item.id;
-    const memory = strategy(item);
     const choices = { [item.id]: value };
-    const where = scope === 'global' ? 'for all sessions' : 'for this session';
-    const active = strategies.find(
-      (candidate) =>
-        candidate.id !== item.id &&
-        (scope === 'global'
-          ? globalOn(candidate)
-          : candidate.effective_enabled),
-    );
-    let question =
-      value === null
-        ? `follow all sessions for ${displayName(item)} again?`
-        : `${value ? 'enable' : 'disable'} ${displayName(item)} ${where}?`;
-    if (memory && value) {
-      question = `switch memory to ${displayName(item)} ${where}?`;
-      if (active?.id === 'coding-lcm')
-        question +=
-          " coding-lcm's summaries stay readable through the lcm tools.";
-    }
-    if (!value && value !== null && shelfOf(item) === 'builtins')
-      question += ' this also turns off extensions that need it.';
-    question +=
-      scope === 'session'
-        ? ' this reloads the session.'
-        : ' reload open sessions to apply it.';
+    const question = choiceQuestion(item, scope, value, strategies);
     pending = { name: displayName(item), scope, choices, question };
   }
 
@@ -810,10 +783,12 @@
     margin: 0;
   }
   footer {
-    padding: 10px 18px;
+    flex: none;
+    padding: 10px 18px 12px;
+    border-top: 1px solid var(--selected);
     color: var(--muted);
     font-size: var(--type-xs);
-    background: var(--well);
+    font-variant-numeric: tabular-nums;
   }
   .empty {
     color: var(--muted);

@@ -19,7 +19,13 @@ is unchanged.
 | mistral.svg     | Lobe Icons `mistral`                                                            |
 | perplexity.svg  | Lobe Icons `perplexity`                                                         |
 | openrouter.svg  | Lobe Icons `openrouter`                                                         |
+| mcp.svg         | Lobe Icons `mcp` (the Model Context Protocol mark)                              |
+| exa.svg         | Lobe Icons `exa`                                                                |
+| searxng.svg     | Lobe Icons `searxng`                                                            |
+| discord.svg     | Simple Icons `discord` (CC0)                                                    |
 | compatible.svg  | drawn for albedo (a plug, for any OpenAI-compatible endpoint); not a brand mark |
+
+Simple Icons: https://simpleicons.org (`simple-icons`), CC0 1.0.
 
 Lobe Icons: https://github.com/lobehub/lobe-icons (`@lobehub/icons-static-svg`),
 MIT License, Copyright (c) 2023 LobeHub. The marks themselves are trademarks of

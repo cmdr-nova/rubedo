@@ -13,6 +13,8 @@ export interface Destination {
   owner?: string;
   hasAccount?: boolean;
   hasFields?: boolean;
+  /** The extension is installed but not on globally (or did not install). */
+  off?: boolean;
   screen?: Component<{ active: boolean; onopen: (id: string) => void }>;
 }
 
@@ -66,9 +68,13 @@ export function settingsPanes(
   auth: Auth | null,
 ): Destination[] {
   const byOwner = new Map(sections.map((section) => [section.name, section]));
+  const installed = new Map(inventory.map((owner) => [owner.id, owner]));
+  const off = (id: string) => {
+    const owner = installed.get(id);
+    return !!owner && (!owner.enabled || owner.quarantined);
+  };
   const panes: Destination[] = [];
   for (const owner of inventory) {
-    if (!owner.enabled || owner.quarantined) continue;
     const service = services.get(owner.id);
     const section = byOwner.get(owner.id);
     const hasFields = !!section?.fields.length;
@@ -81,6 +87,7 @@ export function settingsPanes(
         description: metadata.description,
         screen: service?.screen,
         hasFields,
+        off: off(owner.id),
       });
   }
   const owners = new Set([
@@ -104,6 +111,7 @@ export function settingsPanes(
         ),
         description: '',
         hasAccount: true,
+        off: off(owner),
       });
   }
   return panes.sort((a, b) => a.label.localeCompare(b.label));

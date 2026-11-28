@@ -55,6 +55,11 @@
     [/perplexity\.ai$/, 'perplexity'],
   ];
 
+  /** Whether a brand mark is bundled under this name. */
+  export function hasMark(name: string): boolean {
+    return icons.has(name);
+  }
+
   export function iconFor(key: {
     extension?: string;
     option?: string;
