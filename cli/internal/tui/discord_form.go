@@ -48,16 +48,16 @@ func (f *discordForm) current() string { return discordFields[f.Focus] }
 
 // update handles one key or paste; submit reports that the form should be saved.
 func (f *discordForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
+	query := f.Inputs[discordFieldSession].Value()
+	if key, ok := msg.(tea.KeyPressMsg); ok && f.current() == discordFieldSession && f.step(query, key.String()) {
+		return false, nil
+	}
 	if submit, handled := f.key(msg, discordFields, 0); handled {
 		if f.Editing != nil && f.current() == discordFieldSession {
 			// The session is fixed; step over it the way the key moved.
 			f.key(msg, discordFields, 0)
 		}
 		return submit, nil
-	}
-	query := f.Inputs[discordFieldSession].Value()
-	if key, ok := msg.(tea.KeyPressMsg); ok && f.current() == discordFieldSession && f.step(query, key.String()) {
-		return false, nil
 	}
 	input := f.Inputs[f.current()]
 	next, cmd := input.Update(msg)
@@ -178,14 +178,16 @@ func (f *discordForm) help() string {
 	return "you can always DM the bot. Discord → Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID"
 }
 
-// footer offers the keys every form shares, and ←→ on the session picker.
+// footer offers the keys every form shares, and ↑↓ on the session picker.
 func (f *discordForm) footer(render chrome.FooterRenderer, width int) string {
+	move := chrome.TabArrowKeys
 	var own []chrome.Hint
 	if f.current() == discordFieldSession && f.Editing == nil {
-		own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}}
+		move = chrome.TabKeys
+		own = []chrome.Hint{{Key: chrome.VerticalKeys, Does: "choose"}}
 	}
 	keys := append(own, chrome.Hint{Key: "ctrl+s", Does: "save"})
-	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
 	return render(width, keys, "", false)
 }
 

@@ -64,7 +64,6 @@ func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	tab := tea.KeyPressMsg{Code: tea.KeyTab}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
-	right := tea.KeyPressMsg{Code: tea.KeyRight}
 	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	ctrl := func(r rune) tea.Msg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
 	typed := func(text string) []tea.Msg {
@@ -114,7 +113,7 @@ func init() {
 		tuishots.State{Name: "form-add-session", View: discordShot(nil, ctrl('o'), tab)},
 		tuishots.State{Name: "form-add-owner", View: discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("albedo"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab})...)},
 		tuishots.State{Name: "form-invalid", View: discordShot(nil, ctrl('o'), ctrl('s'))},
-		tuishots.State{Name: "form-session-scrolled", View: discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{right}, 7))...)},
+		tuishots.State{Name: "form-session-scrolled", View: discordShot(func(m *DiscordPageModel) { m.Sessions = slices.Concat(discordSessions, moreDiscordSessions) }, keys([]tea.Msg{ctrl('o'), tab}, slices.Repeat([]tea.Msg{down}, 7))...)},
 		tuishots.State{Name: "form-saving", View: discordShot(nil, keys([]tea.Msg{ctrl('o')}, typed("lab"), []tea.Msg{tab, tab}, typed("MTEw.Gx.abc"), []tea.Msg{tab}, typed("80351110224678912"), []tea.Msg{ctrl('s')})...)},
 		tuishots.State{Name: "form-edit", View: discordShot(nil, ctrl('e'))},
 		tuishots.State{Name: "channels", View: discordOpenShot(nil)},

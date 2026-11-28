@@ -35,19 +35,22 @@ func (c sessionChoice) chosenIndex(matches []daemon.Session) int {
 	return slices.IndexFunc(matches, func(s daemon.Session) bool { return s.ID == c.Chosen })
 }
 
-// step chooses the next (left: previous) match, wrapping around; it reports
+// step chooses the next (up: previous) match, wrapping around; it reports
 // whether the key was for the picker.
 func (c *sessionChoice) step(query, key string) bool {
-	matches := c.matches(query)
-	if (key != "left" && key != "right") || len(matches) == 0 {
+	if key != "up" && key != "down" {
 		return false
+	}
+	matches := c.matches(query)
+	if len(matches) == 0 {
+		return true
 	}
 	i := c.chosenIndex(matches)
 	if i < 0 {
 		i = 0
 	} else {
 		by := 1
-		if key == "left" {
+		if key == "up" {
 			by = -1
 		}
 		i = (i + by + len(matches)) % len(matches)
@@ -58,13 +61,21 @@ func (c *sessionChoice) step(query, key string) bool {
 
 // follow keeps the choice among the matches after the query changed.
 func (c *sessionChoice) follow(query string) {
-	if matches := c.matches(query); len(matches) > 0 && c.chosenIndex(matches) < 0 {
+	matches := c.matches(query)
+	if len(matches) == 0 {
+		c.Chosen = ""
+	} else if c.chosenIndex(matches) < 0 {
 		c.Chosen = matches[0].ID
 	}
 }
 
 // label names the chosen session.
-func (c sessionChoice) label() string { return sessionLabel(c.Sessions, c.Chosen, c.Current) }
+func (c sessionChoice) label() string {
+	if c.Chosen == "" {
+		return "no session selected"
+	}
+	return sessionLabel(c.Sessions, c.Chosen, c.Current)
+}
 
 // rows lists the matching sessions around the chosen one.
 func (c sessionChoice) rows(query, indent string, width int) []string {

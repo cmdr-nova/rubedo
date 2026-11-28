@@ -26,6 +26,11 @@ screens, click a row to select it or a field to focus it. Scroll over the detail
 pane to read it while keeping the current selection. On a selected row, click a
 toggle indicator to change its displayed setting.
 
+In Discord and
+webhook setup, Up and Down select a matching session, Left and Right edit the
+search, and Tab moves between fields. A search with no matches clears the
+destination and blocks creation until a session is selected.
+
 The composer grows as the draft wraps. Chat and session previews give the
 transcript rail an extra column when their text pane has at least 48 columns.
 Filter chips use two columns between them when the complete strip fits.

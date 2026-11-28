@@ -39,6 +39,8 @@ func newWebhookForm(editing *webhookEntry, sessions []daemon.Session, current st
 		f.Inputs[hookFieldHeader].SetValue(hook.Header)
 		f.Inputs[hookFieldPrefix].SetValue(hook.Prefix)
 		f.Inputs[hookFieldSecret].Placeholder = "stored · leave blank to keep it"
+	} else {
+		f.follow("")
 	}
 	f.focus(f.current())
 	return f
@@ -48,16 +50,16 @@ func (f *webhookForm) current() string { return hookFields[f.Focus] }
 
 // update handles one key or paste; submit reports that the form should be saved.
 func (f *webhookForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
+	query := f.Inputs[hookFieldSession].Value()
+	if key, ok := msg.(tea.KeyPressMsg); ok && f.current() == hookFieldSession && f.step(query, key.String()) {
+		return false, nil
+	}
 	firstField := 0
 	if f.Editing != nil {
 		firstField = 2
 	}
 	if submit, handled := f.key(msg, hookFields, firstField); handled {
 		return submit, nil
-	}
-	query := f.Inputs[hookFieldSession].Value()
-	if key, ok := msg.(tea.KeyPressMsg); ok && f.current() == hookFieldSession && f.step(query, key.String()) {
-		return false, nil
 	}
 	input := f.Inputs[f.current()]
 	next, cmd := input.Update(msg)
@@ -132,11 +134,13 @@ func (f *webhookForm) view(width int, pick *terminalui.RowPick) []string {
 
 // footer explains the focused field and offers the keys every form shares.
 func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
+	move := chrome.TabArrowKeys
 	var own []chrome.Hint
 	var note string
 	switch f.current() {
 	case hookFieldSession:
-		note, own = "which session deliveries wake", []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}}
+		move = chrome.TabKeys
+		note, own = "which session deliveries wake", []chrome.Hint{{Key: chrome.VerticalKeys, Does: "choose"}}
 	case hookFieldName:
 		note = "letters, digits, _ or -"
 	case hookFieldSecret:
@@ -149,7 +153,7 @@ func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
 	case hookFieldPrefix:
 		note = "text before the hex digest · blank for none"
 	}
-	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"})
+	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: move, Does: "move"})
 	return render(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
 }
 
