@@ -53,7 +53,9 @@ pub fn forks_keep_the_zygote_and_an_idle_period_without_one_ends_it_test() -> Ni
   }
   let asks = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
   assert list.all(asks, asking)
+  // The holder restarts its timer before the caller receives its reply.
   let last = albedo_clock.monotonic_ms()
+  assert spare.zygote_path_of(zygote) == Some("/zygote/s")
   assert process.is_alive(zygote)
   let assert Ok(ended) = ended_at(zygote)
   // Never before a whole idle period since the last fork.
