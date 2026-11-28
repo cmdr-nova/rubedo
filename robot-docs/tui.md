@@ -28,7 +28,8 @@ toggle indicator to change its displayed setting.
 
 The chat composer adds a blank row above and below the input block in terminals
 at least 24 rows tall. A multiline draft with command suggestions uses that
-space for the choices.
+space for the choices. Chat and session previews give the transcript rail an
+extra column when their text pane has at least 48 columns.
 
 Click an active session filter chip to open the filter menu on that option.
 Click a suggestion to apply it. In the folder picker, click or scroll a folder

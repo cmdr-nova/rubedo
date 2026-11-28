@@ -718,7 +718,12 @@ func Separated(prev *HistoryEntry, next HistoryEntry, flags DisplayFlags) bool {
 }
 
 // railWidth is the rail and the space after it, at the start of every row.
-const railWidth = 2
+func (r TranscriptRenderer) railWidth() int {
+	if r.BodyWidth >= 48 {
+		return 3
+	}
+	return 2
+}
 
 // lane is the rail an entry hangs on. A turn is one unbroken rail: yours in
 // your color, albedo's in its color, dimmer while it works in tools.
@@ -756,15 +761,16 @@ func joint(above, below lane) lane {
 }
 
 func (r TranscriptRenderer) rail(l lane) string {
+	gap := strings.Repeat(" ", r.railWidth()-1)
 	switch l {
 	case laneYou:
-		return chrome.DefaultStyles.You.Render("│") + " "
+		return chrome.DefaultStyles.You.Render("│") + gap
 	case laneAgent:
-		return chrome.DefaultStyles.Agent.Render("│") + " "
+		return chrome.DefaultStyles.Agent.Render("│") + gap
 	case laneBusy:
-		return chrome.DefaultStyles.Busy.Render("│") + " "
+		return chrome.DefaultStyles.Busy.Render("│") + gap
 	}
-	return strings.Repeat(" ", railWidth)
+	return strings.Repeat(" ", r.railWidth())
 }
 
 // Block is an entry as finished transcript rows: the blank row that
@@ -811,7 +817,7 @@ func (r TranscriptRenderer) separator(before []HistoryEntry, entry HistoryEntry,
 
 // textWidth is the width an entry's markdown is rendered at: the body's width
 // beside its rail.
-func (r TranscriptRenderer) textWidth() int { return max(1, r.BodyWidth-railWidth) }
+func (r TranscriptRenderer) textWidth() int { return max(1, r.BodyWidth-r.railWidth()) }
 
 // frameRows adds a rendered body to rows: every line of it wrapped to the body
 // width beside rail, marked as the line it continues.

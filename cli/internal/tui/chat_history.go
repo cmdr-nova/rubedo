@@ -518,7 +518,7 @@ func (m *ChatModel) refreshViewportContent() int {
 	case m.toolLabel() != "" && (m.latestProgress() != nil || !m.Flags.Tools):
 		action = m.renderProgress()
 	case m.ThoughtProgressText != "" && !m.Flags.Thinking:
-		width := max(1, m.Renderer.BodyWidth-railWidth)
+		width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
 		action = markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.ThoughtProgressText, width, "…"))
 	}
 	if action != "" {

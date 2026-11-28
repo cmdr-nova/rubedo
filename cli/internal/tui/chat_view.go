@@ -101,7 +101,7 @@ func pythonSourceLine(preview *daemon.ToolCodePreview) string {
 // renderProgress holds the last tool action in one row; a call still being
 // generated also shows the newest end of its code.
 func (m ChatModel) renderProgress() string {
-	width := max(1, m.Renderer.BodyWidth-railWidth)
+	width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
 	row := oneLine(m.toolLabel())
 	if progress := m.latestProgress(); progress != nil && progress.Phase == "generating" {
 		if progress.Title != "" {
@@ -122,7 +122,7 @@ func (m ChatModel) renderProgress() string {
 // renderThought follows the newest line while the thought streams.
 func (m ChatModel) renderThought() string {
 	header := cmp.Or(thinkingLine(m.transcript.activeText), "thinking")
-	width := max(1, m.Renderer.BodyWidth-railWidth)
+	width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
 	return markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(header+"…", width, "…"))
 }
 
@@ -632,7 +632,7 @@ func (m ChatModel) sidebarColumn() []string {
 func (m *ChatModel) body() []string {
 	shown := m.Viewport
 	if m.History.Len() == 0 && len(m.pendingUsers) == 0 && m.transcript.activeText == "" && m.toolLabel() == "" {
-		textWidth := max(1, min(m.Renderer.BodyWidth, m.Viewport.Width())-railWidth)
+		textWidth := max(1, min(m.Renderer.BodyWidth, m.Viewport.Width())-m.Renderer.railWidth())
 		if len(m.openingPreview) > 0 {
 			rows := previewRows(m.openingPreview, m.Renderer, m.Flags)
 			shown.rows = rows[max(0, len(rows)-shown.Height()):]
@@ -653,7 +653,7 @@ func (m *ChatModel) body() []string {
 		// the selection is in transcript rows; the viewport shows from scrollOffset
 		anchor, head := *m.dragAnchor, m.dragHead
 		anchor.Row, head.Row = anchor.Row-m.scrollOffset, head.Row-m.scrollOffset
-		return HighlightSelection(rows, Selection{Anchor: anchor, Head: head, Gutter: railWidth})
+		return HighlightSelection(rows, Selection{Anchor: anchor, Head: head, Gutter: m.Renderer.railWidth()})
 	}
 	if m.frame != nil {
 		m.frame.bodyKey, m.frame.body, m.frame.bodyReady = key, rows, true

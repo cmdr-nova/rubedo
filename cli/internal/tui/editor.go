@@ -141,12 +141,12 @@ func (m *ChatModel) openFileAt(row, col int) tea.Cmd {
 // diffTargetAt names the line of a diff row: the path is the first row above
 // it that is neither a numbered row nor a hunk header.
 func (m *ChatModel) diffTargetAt(row int) (FileTarget, bool) {
-	gutter := diffGutter.FindStringSubmatch(rowBody(m.frameLines[row]))
+	gutter := diffGutter.FindStringSubmatch(m.Renderer.rowBody(m.frameLines[row]))
 	if gutter == nil {
 		return FileTarget{}, false
 	}
 	for prev := row - 1; prev >= 0; prev-- {
-		above := rowBody(m.frameLines[prev])
+		above := m.Renderer.rowBody(m.frameLines[prev])
 		if diffGutter.MatchString(above) || strings.Contains(above, "@@") {
 			continue
 		}
@@ -159,9 +159,9 @@ func (m *ChatModel) diffTargetAt(row int) (FileTarget, bool) {
 }
 
 // rowBody is a transcript row's plain text after its rail.
-func rowBody(row string) string {
+func (r TranscriptRenderer) rowBody(row string) string {
 	plain := ansi.Strip(row)
-	return ansi.Cut(plain, railWidth, ansi.StringWidth(plain))
+	return ansi.Cut(plain, r.railWidth(), ansi.StringWidth(plain))
 }
 
 // fileTargetAt is the existing file named by the token under column col of

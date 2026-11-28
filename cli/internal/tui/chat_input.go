@@ -263,7 +263,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				return nil, true
 			}
 			m.dragHead = point()
-			sel := Selection{Anchor: *m.dragAnchor, Head: m.dragHead, Gutter: railWidth}
+			sel := Selection{Anchor: *m.dragAnchor, Head: m.dragHead, Gutter: m.Renderer.railWidth()}
 			isCtrl := m.dragCtrl || mouse.Mod.Contains(tea.ModCtrl) || mouse.Mod.Contains(tea.ModSuper)
 			m.dragAnchor, m.dragDir, m.dragCtrl = nil, 0, false
 			if isCtrl {
