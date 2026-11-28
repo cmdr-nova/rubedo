@@ -170,3 +170,10 @@ func TestToggleFilterState(t *testing.T) {
 		t.Fatalf("second ToggleToken(is:pinned) should clear, got (%+v, %v)", f, added)
 	}
 }
+
+func TestCompletedTokenBeforeEmSpace(t *testing.T) {
+	clean, filter, order, changed := ExtractCompletedTokens("is:pinned\u2003")
+	if !changed || clean != "" || filter.Pinned == nil || !*filter.Pinned || !slices.Equal(order, []int{1}) {
+		t.Fatalf("got clean=%q, filter=%v, order=%v, changed=%v", clean, asked(filter), order, changed)
+	}
+}

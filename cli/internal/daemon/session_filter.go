@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -115,7 +116,8 @@ func (f SessionFilter) ToggleToken(token string, defaults SessionFilter) (Sessio
 
 // ExtractCompletedTokens promotes filter tokens followed by whitespace out of query.
 func ExtractCompletedTokens(query string) (clean string, promoted SessionFilter, order []int, changed bool) {
-	endsWithSpace := len(query) > 0 && unicode.IsSpace(rune(query[len(query)-1]))
+	last, _ := utf8.DecodeLastRuneInString(query)
+	endsWithSpace := unicode.IsSpace(last)
 	words := strings.Fields(query)
 	var kept []string
 	for i, word := range words {
