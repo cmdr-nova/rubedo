@@ -152,6 +152,12 @@
       else "${agentDirectory}/${serviceName}.plist";
     path = expectedPath configuration;
     executable = configuration.services.albedo.daemonProgram;
+    # The program may be home-manager's application-directory copy, which only
+    # exists after activation. This is the same binary in the store.
+    bundle =
+      if configuration.services.albedo.appBundle == null
+      then lib.getExe' configuration.services.albedo.package "albedo"
+      else "${configuration.services.albedo.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo";
   };
   activationEntries = configuration:
     lib.mapAttrs (_: entry: entry.data) (builtins.intersectAttrs {
@@ -388,6 +394,10 @@
     program = evaluated.config.services.albedo.daemonProgram;
     stable = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
     unbundled = evaluate {services.albedo.appBundle = null;};
+    noCopyApps = evaluate {
+      services.albedo.enable = true;
+      targets.darwin.copyApps.enable = false;
+    };
     overridden = evaluate {
       services.albedo.enable = true;
       services.albedo.darwinProgramPath = lib.mkIf (!isLinux) stable;
@@ -395,7 +405,17 @@
   in
     if isLinux
     then program == lib.getExe' evaluated.config.services.albedo.package "albedo"
-    else unbundled.config.services.albedo.daemonProgram == lib.getExe' unbundled.config.services.albedo.package "albedo" && lib.hasSuffix "/Applications/Albedo.app/Contents/MacOS/albedo" program && overridden.config.services.albedo.daemonProgram == stable;
+    else
+      # The bundle comes from home-manager's application directory, a stable path
+      # a granted permission survives, and it must be installed and copied first.
+      (lib.hasSuffix "/Home Manager Apps/Albedo.app/Contents/MacOS/albedo" program
+        && lib.hasPrefix evaluated.config.home.homeDirectory program
+        && lib.elem evaluated.config.services.albedo.appBundle evaluated.config.home.packages
+        && evaluated.config.home.activation ? albedoAppBundle
+        # Without copyApps the store bundle is the only stable-enough path.
+        && lib.hasSuffix "/Applications/Albedo.app/Contents/MacOS/albedo" noCopyApps.config.services.albedo.daemonProgram
+        && unbundled.config.services.albedo.daemonProgram == lib.getExe' unbundled.config.services.albedo.package "albedo"
+        && overridden.config.services.albedo.daemonProgram == stable);
 in
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";
   assert lib.assertMsg (lib.all rejectsSettings [{sessions.value = true;} {config = 1;} {config = [];}]) "Invalid settings accepted";

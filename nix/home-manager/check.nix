@@ -42,7 +42,7 @@ in
         --replace-fail ${lib.escapeShellArg "${native.homeDirectory}/.albedo"} '@HOME@' \
         --replace-fail ${lib.escapeShellArg service.executable} '@EXECUTABLE@'
       ${lib.optionalString (!isLinux) ''
-        test -x ${lib.escapeShellArg service.executable}
+        test -x ${lib.escapeShellArg service.bundle}
         substituteInPlace normalized --replace-fail ${lib.escapeShellArg native.serviceName} '@LABEL@'
       ''}
       diff -u ${fixtures}/${fixtureName} normalized

@@ -138,6 +138,22 @@
     })
   staticSettings);
   albedoHome = "${config.home.homeDirectory}/.albedo";
+  # macOS remembers a permission for a path, and a store path changes on every
+  # rebuild, so the LaunchAgent runs the bundle from home-manager's application
+  # directory instead: a real copy at a fixed address. Only copyApps qualifies.
+  # linkApps leaves that directory a symlink into the store, which moves.
+  appsDirectory =
+    lib.optionalString config.targets.darwin.copyApps.enable config.targets.darwin.copyApps.directory;
+  bundleFromAppsDirectory =
+    pkgs.stdenv.hostPlatform.isDarwin
+    && service.enable
+    && service.appBundle != null
+    && service.installAppBundle
+    && appsDirectory != "";
+  bundleProgram =
+    if bundleFromAppsDirectory
+    then "${config.home.homeDirectory}/${appsDirectory}/Albedo.app/Contents/MacOS/albedo"
+    else "${service.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo";
   # The daemon runs user commands, so its PATH keeps the standard system
   # directories after the Nix ones: Nix tools win, and `sw_vers`, `curl`, `ps`
   # and friends stay reachable by bare name, as in a login shell. These are
@@ -249,6 +265,14 @@ in {
           an Albedo.app built from services.albedo.package on macOS, null elsewhere'';
       description = "Application bundle used by the macOS LaunchAgent. Set to null to run the package executable directly.";
     };
+    installAppBundle =
+      (lib.mkEnableOption ''
+        home-manager installation of the application bundle, so the macOS
+        LaunchAgent runs it from the stable application directory rather than a
+        Nix store path'')
+      // {
+        default = true;
+      };
     darwinProgramPath = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -268,7 +292,7 @@ in {
         then service.darwinProgramPath
         else if service.appBundle == null
         then executable
-        else "${service.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo";
+        else bundleProgram;
       defaultText = lib.literalExpression ''
         services.albedo.darwinProgramPath, else the bundle executable on macOS
         or bin/albedo elsewhere'';
@@ -298,6 +322,15 @@ in {
 
   config = lib.mkMerge [
     (lib.mkIf client.enable {home.packages = [client.package];})
+    (lib.mkIf bundleFromAppsDirectory {
+      # copyApps copies every /Applications entry out of home.packages.
+      home.packages = [service.appBundle];
+      # home-manager leaves copyApps and setupLaunchAgents unordered, and the
+      # agent execs the copy, so the copy has to land before the reload.
+      home.activation.albedoAppBundle = lib.hm.dag.entryBetween [nativeActivation] ["copyApps"] ''
+        # Ordering only: the LaunchAgent runs the bundle copy made by copyApps.
+      '';
+    })
     (lib.mkIf (client.enable || service.enable) {
       home.file = lib.mapAttrs' (name: source:
         lib.nameValuePair ".albedo/skills/${name}" {inherit source;})

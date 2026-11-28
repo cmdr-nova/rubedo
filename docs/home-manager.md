@@ -341,26 +341,30 @@ find its tools.
 
 ## macOS permissions and the app bundle
 
-On macOS the LaunchAgent defaults to the executable in `Albedo.app`, built from
-`services.albedo.package` with the bundle identifier `systems.albedo.daemon`.
-The LaunchAgent declares this identifier in `AssociatedBundleIdentifiers`. Set
+macOS records a privacy permission against the application bundle that owns an
+executable, so the LaunchAgent runs the daemon from `Albedo.app`, built from
+`services.albedo.package` with the bundle identifier `systems.albedo.daemon` and
+declared in `AssociatedBundleIdentifiers`. Set
 `services.albedo.appBundle = null;` to run the package executable directly.
 
-To give the LaunchAgent a stable executable path, install the bundle in your
-nix-darwin system configuration:
+A permission is remembered for a path, and a store path changes on every
+rebuild, so the agent does not run the bundle from the store. When
+`targets.darwin.copyApps` is enabled, the default on macOS for state versions
+25.11 and newer, the bundle joins `home.packages` and home-manager copies it to
+`~/Applications/Home Manager Apps/Albedo.app`. That path is stable, so a grant
+survives updates. Set `services.albedo.installAppBundle = false;` to keep the
+store path instead.
+
+To install the bundle as a system application instead, add it to your nix-darwin
+configuration and point the service at the installed copy:
 
 ```nix
 environment.systemPackages = [self.packages.${system}.albedo-app];
-```
-
-Then point the Home Manager service at the installed copy:
-
-```nix
 services.albedo.darwinProgramPath = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
 ```
 
-The path stays the same across package updates. Attribution of privacy prompts
-to Albedo and retention of grants across updates are unverified.
+Attribution of privacy prompts to Albedo and retention of grants across updates
+are unverified.
 
 ## Migrate an installed service
 
