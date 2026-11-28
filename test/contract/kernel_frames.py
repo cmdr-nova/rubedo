@@ -147,6 +147,7 @@ kernel_frames = st.one_of(
     _frame("cells", live=small_ints, quiescent=st.booleans()),
     _frame("jobs", live=small_ints, items=st.lists(json_objects, max_size=3)),
     _frame("trace", id=ids, events=st.lists(json_values, max_size=3)),
+    _frame("hook_scope", id=ids, ok=st.booleans()),
     _frame("job_list", id=ids, ok=st.booleans(), jobs=st.lists(json_objects)),
     _frame("job_read", id=ids, ok=st.booleans(), text=st.text()),
     _frame("cell_claim", id=ids, ok=st.booleans(), done=json_objects),

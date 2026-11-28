@@ -105,6 +105,7 @@ fn prepare(
       // The hook reads its handle and session from the context it is asked
       // with: a captured handle would be copied with every composition.
       hook: Some(fn(context, event) { answered(letters, context, event) }),
+      inner_hook_calls: Some(["mail.submit"]),
     )
   Ok(Some(extension.owned(managed, managed.adopt, managed.close)))
 }

@@ -120,6 +120,13 @@ class JobStop(TypedDict):
     id: str
 
 
+class HookScope(TypedDict):
+    type: Literal["hook_scope"]
+    id: str
+    epoch: int
+    names: list[str] | None
+
+
 class JobList(TypedDict):
     """Ask for every job the kernel knows, finished ones included."""
 
@@ -156,6 +163,7 @@ Incoming = (
     | State
     | JobStop
     | JobList
+    | HookScope
     | JobRead
     | CellClaim
 )
@@ -261,6 +269,12 @@ class JobViewReply(TypedDict):
     error: NotRequired[str]
 
 
+class HookScopeReply(TypedDict):
+    type: Literal["hook_scope"]
+    id: str
+    ok: bool
+
+
 class CellClaimReply(TypedDict):
     """The answer to a `cell_claim`: the cell's done frame, if it knows one."""
 
@@ -293,6 +307,7 @@ RemoteMessage = (
     | JobStopReply
     | JobViewReply
     | CellClaimReply
+    | HookScopeReply
     | Blob
 )
 
@@ -508,6 +523,12 @@ def parse_incoming(value: object) -> Incoming:
         _field(message, "handle", "str", kind)
     elif kind in {"snapshot", "restore"}:
         _fields(message, kind, {"id": "str", "path": "str"}, {"originals": "str"})
+    elif kind == "hook_scope":
+        _fields(message, kind, {"id": "str", "epoch": "int"})
+        if "names" not in message or (
+            message["names"] is not None and not _is_str_list(message["names"])
+        ):
+            raise ValueError("hook_scope.names: expected list of names or null")
     elif kind in {"job_stop", "job_list"}:
         _field(message, "id", "str", kind)
     elif kind == "job_read":
@@ -575,6 +596,8 @@ def parse_remote(value: object) -> RemoteMessage:
         _fields(
             message, kind, {"id": "str", "ok": "bool"}, {"code": "str", "error": "str"}
         )
+    elif kind == "hook_scope":
+        _fields(message, kind, {"id": "str", "ok": "bool"})
     elif kind == "cell_claim":
         _fields(message, kind, {"id": "str", "ok": "bool"}, {"done": "dict"})
     elif kind == "blob":

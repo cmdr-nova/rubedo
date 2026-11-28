@@ -148,8 +148,27 @@ pub fn open_with_spare(
       python.Booted(lost_jobs, loss_reason, unreachable, fallback) ->
         runtime_state.Fresh(lost_jobs, loss_reason, unreachable, fallback)
     }
-    session_over(owner, id, cached, opened.0, origin)
+    attached_session(owner, id, cached, opened.0, origin)
   })
+}
+
+fn attached_session(
+  owner: store.Store,
+  id: String,
+  cached: runtime_state.Cached,
+  kernel: python.Kernel,
+  origin: runtime_state.Origin,
+) -> runtime_state.Session {
+  // Restrict only after the owner has installed this composition's routes.
+  // A missed optimization leaves the kernel reporting every call.
+  case composition.inner_hook_calls(cached.composition) {
+    Some(names) -> {
+      let _ = python.configure_hooks(kernel, Some(names))
+      Nil
+    }
+    None -> Nil
+  }
+  session_over(owner, id, cached, kernel, origin)
 }
 
 pub fn session_over(
@@ -206,7 +225,13 @@ pub fn upgrade(
   |> result.map(fn(upgraded) {
     let #(kernel, carried) = upgraded
     #(
-      session_over(owner, id, cached, kernel, runtime_state.Upgraded(carried)),
+      attached_session(
+        owner,
+        id,
+        cached,
+        kernel,
+        runtime_state.Upgraded(carried),
+      ),
       carried,
     )
   })
@@ -226,7 +251,7 @@ pub fn resume_kernel(
     composition.python_modules(cached.composition),
   )
   |> option.map(fn(kernel) {
-    session_over(owner, id, cached, kernel, runtime_state.Resumed)
+    attached_session(owner, id, cached, kernel, runtime_state.Resumed)
   })
 }
 

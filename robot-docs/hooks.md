@@ -42,6 +42,18 @@ the hook is prepared: the composition is copied between processes, and a
 captured handle is copied with it. See
 [extension storage](extensions.md#extension-storage).
 
+A managed hook may set `inner_hook_calls` to the complete list of Python call
+names it observes in either phase. The default receives every name. The agents
+hook declares `mail.submit`; command hooks keep the default because their
+matchers can change during a running cell. This declaration concerns only inner
+Python reports.
+
+The daemon sends the union of these declarations to kernels that support it. A
+kernel reader acknowledges unrestricted reporting before a live rebind installs
+new routes, including when jobs are still running. The new composition can then
+narrow reporting. Detach and reattach clear the filter, and a replay from an
+earlier attachment cannot install its filter.
+
 ## Combining verdicts
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the

@@ -12,6 +12,7 @@ from harness import (
     Provider,
     exclusive,
     operation_id,
+    wait_until,
     python,
     text,
     conversation,
@@ -164,6 +165,57 @@ class HooksTests(unittest.TestCase):
         result = json.dumps(conversation(requests[-1]))
         self.assertIn("REFUSED", result)
         self.assertIn("POST_BASH", result)
+
+    def test_enabling_hooks_reaches_an_existing_job_and_the_next_edit(self):
+        def enable_hooks(enabled):
+            route = f"/sessions/{self.sid}/configuration"
+            with self.app.api(route) as response:
+                etag = response.getheader("ETag")
+                response.read()
+            self.app.api(
+                route,
+                {"selection": {"extensions": {"hooks": enabled}}},
+                method="PATCH",
+                headers={"If-Match": etag},
+            ).close()
+            self.app.api(f"/sessions/{self.sid}/reload", {"target": "session"}).close()
+
+        enable_hooks(False)
+        (self.app.workspace / "wait.py").write_text(
+            "from pathlib import Path\nimport time\n"
+            "while not Path('release').exists(): time.sleep(0.05)\n"
+        )
+        self.replies[:] = [
+            python(
+                "files.write('target', 'before'); "
+                "job = run('python3', 'wait.py', service=True)"
+            ),
+            text("done"),
+        ]
+        before = self.turn()
+        self.assertTrue(
+            (self.app.workspace / "target").exists(), conversation(before[-1])
+        )
+        release = self.app.workspace / "release"
+        self.addCleanup(release.touch)
+        self.configure(
+            ("PostToolUse", "^Bash$", "touch observed", 5),
+            ("PreToolUse", "^Edit$", "echo EDIT_DENIED >&2; exit 2", 5),
+        )
+        enable_hooks(True)
+        release.touch()
+        wait_until(
+            (self.app.workspace / "observed").exists,
+            10,
+            "new hook missed the existing job's completion",
+        )
+        self.replies[:] = [
+            python("files.edit('target', 'before', 'after')"),
+            text("done"),
+        ]
+        requests = self.turn()
+        self.assertIn("EDIT_DENIED", json.dumps(conversation(requests[-1])))
+        self.assertEqual((self.app.workspace / "target").read_text(), "before")
 
     def test_async_plugin_calls_are_gated_and_rewritten(self):
         other = self.app.session()

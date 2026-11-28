@@ -359,6 +359,7 @@ pub type State {
     calls: Dict(String, Bool),
     stopping: Dict(String, List(StopWaiter)),
     asking: Dict(String, Asker),
+    hook_scope_epoch: Option(Int),
     /// The bundle the bridge announced, or the relay hashed.
     bundle: Option(String),
     expected_bundle: Option(String),
@@ -440,6 +441,7 @@ pub fn detached(
     calls: dict.new(),
     stopping: dict.new(),
     asking: dict.new(),
+    hook_scope_epoch: None,
     bundle: None,
     expected_bundle: None,
     kernel_bundle: None,
@@ -492,6 +494,10 @@ pub type Request {
     reply: Subject(Result(String, String)),
     question: wire.Question,
     within: Within,
+  )
+  ConfigureHooks(
+    reply: Subject(Result(String, String)),
+    names: Option(List(String)),
   )
   Rebind(reply: Subject(Nil), host: fn(String, Dynamic) -> String)
   Events(reply: Subject(List(String)))
@@ -854,6 +860,22 @@ pub fn os_pid(kernel: Kernel) -> Result(Int, Nil) {
   case found {
     Ok(pid) if pid > 1 -> Ok(pid)
     _ -> Error(Nil)
+  }
+}
+
+/// Set the inner-call reporting scope on the current attachment.
+pub fn configure_hooks(
+  kernel: Kernel,
+  names: Option(List(String)),
+) -> Result(Nil, Error) {
+  case call(kernel, ConfigureHooks(_, names)) {
+    Ok(Ok(answer)) ->
+      case json.parse(answer, decode.at(["ok"], decode.bool)) {
+        Ok(True) -> Ok(Nil)
+        _ -> Error(Unavailable("kernel hook scope changed during attachment"))
+      }
+    Ok(Error(reason)) -> Error(Unavailable(reason))
+    Error(Nil) -> Error(Lost)
   }
 }
 
@@ -1837,6 +1859,19 @@ fn requested(request: Request, state: State) -> Next {
         }
       }
     }
+    ConfigureHooks(reply, names) ->
+      case state.hook_scope_epoch {
+        None -> {
+          // Older kernels always send every hook report.
+          process.send(reply, Ok("{\"ok\":true}"))
+          Continue(state)
+        }
+        Some(epoch) ->
+          requested(
+            Ask(reply, wire.HookScope(epoch, names), Within(ask_timeout_ms)),
+            state,
+          )
+      }
     Rebind(reply, host) -> {
       process.send(reply, Nil)
       Continue(State(..state, host:))
@@ -2442,6 +2477,10 @@ fn hello_facts(greeting: Dynamic, state: State) -> State {
       State(
         ..state,
         target: Some(target),
+        hook_scope_epoch: case field_true(greeting, "hook_scope") {
+          True -> Some(epoch)
+          False -> None
+        },
         quiescent: field_true(greeting, "quiescent"),
         bloated: field_true(greeting, "bloated"),
       ),

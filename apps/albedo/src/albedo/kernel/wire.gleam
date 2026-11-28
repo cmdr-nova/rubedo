@@ -62,6 +62,7 @@ pub type InterruptReason {
 
 /// What an `Ask` asks.
 pub type Question {
+  HookScope(epoch: Int, names: Option(List(String)))
   JobList
   /// One page of job `job`'s output; `offset` None for the page that ends it.
   JobRead(job: String, offset: Option(Int), limit: Int)
@@ -72,6 +73,7 @@ pub type Question {
 /// The kind of answer a question gets back.
 pub fn question_kind(question: Question) -> kernel_frame.AskKind {
   case question {
+    HookScope(..) -> kernel_frame.HookScope
     JobList -> kernel_frame.JobList
     JobRead(..) -> kernel_frame.JobRead
     CellClaim(..) -> kernel_frame.CellClaim
@@ -113,6 +115,10 @@ pub fn encode(frame: Outgoing) -> String {
     JobStop(id:) -> typed("job_stop", id, [])
     Ask(id:, question:) ->
       typed(kernel_frame.ask_name(question_kind(question)), id, case question {
+        HookScope(epoch:, names:) -> [
+          #("epoch", json.int(epoch)),
+          #("names", json.nullable(names, json.array(_, json.string))),
+        ]
         JobList -> []
         JobRead(job:, offset:, limit:) ->
           case offset {

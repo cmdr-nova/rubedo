@@ -251,12 +251,27 @@ fn rebound(
             && composition.python_modules(session.composition)
             == composition.python_modules(fresh.composition)
           {
-            True ->
+            True -> {
+              // The reader acknowledges unrestricted reporting before new
+              // routes become visible, including to already-running jobs.
+              let previous = composition.inner_hook_calls(session.composition)
+              let next = composition.inner_hook_calls(fresh.composition)
+              use _ <- result.try(case previous, previous == next {
+                Some(_), False -> python.configure_hooks(session.kernel, None)
+                _, _ -> Ok(Nil)
+              })
               python.rebind(
                 session.kernel,
                 kernels.kernel_routes(inventory.ledger, id, fresh),
               )
               |> result.map(fn(_) {
+                case next, previous == next {
+                  Some(_), False -> {
+                    let _ = python.configure_hooks(session.kernel, next)
+                    Nil
+                  }
+                  _, _ -> Nil
+                }
                 runtime_state.RoutesRebound(kernels.session_over(
                   inventory.ledger,
                   id,
@@ -265,6 +280,7 @@ fn rebound(
                   runtime_state.Kept,
                 ))
               })
+            }
             False -> {
               python.mark_stale(session.kernel, python.Modules)
               case runtime_state.upgradable(session) {

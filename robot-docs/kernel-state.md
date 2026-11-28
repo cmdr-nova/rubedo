@@ -27,7 +27,10 @@ CPython cache tag (for example, `cpython-311`) in `writer_python`. Older
 snapshots omit this field. The snapshot also records the working directory and
 added `sys.path` entries. It writes a temporary file and replaces the
 destination. Definition source is saved whatever its name, so a private helper
-that a saved function calls comes back with it.
+that a saved function calls comes back with it. Several dotted imports can share
+one top-level name. The kernel indexes their replay entries by that name so
+rebinding it removes all of them in time proportional to its own entries.
+Restore rebuilds this index from the saved definition keys.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
 Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.

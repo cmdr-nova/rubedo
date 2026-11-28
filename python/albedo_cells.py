@@ -205,6 +205,8 @@ class Namespace(albedo_state.LazyNamespace):
 
 NAMESPACE = Namespace({"__name__": "__main__"})
 DEFINITIONS: collections.OrderedDict[str, str] = collections.OrderedDict()
+# Dotted imports can have several replay entries for one Python binding.
+DEFINITION_ALIASES: dict[str, set[str]] = {}
 CLEANUP: list[albedo_api.Cleanup] = []
 STOP_HANDLERS: list[Callable[[str], Awaitable[dict[str, object] | None]]] = []
 JOB_VIEWS: list[Callable[[dict[str, object]], Awaitable[dict[str, object] | None]]] = []
@@ -324,6 +326,11 @@ def receive(frame: object) -> None:
         return
     if message["type"] == "shutdown":
         die()
+    elif message["type"] == "hook_scope":
+        ok = isinstance(LINK, albedo_link.SocketLink) and LINK.configure_hooks(
+            message["epoch"], message["names"]
+        )
+        send({"type": "hook_scope", "id": message["id"], "ok": ok})
     elif message["type"] == "interrupt":
         capture = CELL_CAPTURES.get(message["id"])
         if capture is not None:
@@ -430,6 +437,7 @@ def hello() -> dict[str, object]:
         "pid": os.getpid(),
         "pgid": pgid if pgid == os.getpid() else None,
         "leader": albedo_proc.leader_token(os.getpid()),
+        "hook_scope": True,
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
         "background_cells": live_background_cells(),
@@ -507,7 +515,25 @@ class WorkError(Exception):
         self.code: str = code
 
 
+def unobserved_hook(method: str, args: dict[str, object]) -> bool:
+    if method not in ("hook.call", "hook.called") or not isinstance(
+        LINK, albedo_link.SocketLink
+    ):
+        return False
+    names = LINK.inner_hooks
+    if names is None:
+        return False
+    call = args if method == "hook.call" else args.get("call")
+    return (
+        isinstance(call, dict)
+        and isinstance(name := call.get("name"), str)
+        and name not in names
+    )
+
+
 async def host(method: str, args: dict[str, object]) -> object:
+    if unobserved_hook(method, args):
+        return {}
     async with HOST_SLOTS:
         return await _host(method, args)
 
@@ -531,6 +557,8 @@ def host_now(method: str, args: dict[str, object]) -> object:
     """A host call for a synchronous API: blocks the calling thread, the
     loop's included, until the reply. Only for calls the host answers at
     once; an interrupt still ends the wait."""
+    if unobserved_hook(method, args):
+        return {}
     key = secrets.token_hex(16)
     arrived = threading.Event()
     answers: list[albedo_api.HostReply] = []
@@ -1379,10 +1407,15 @@ def _bound_names(node: ast.AST) -> set[str]:
     return names
 
 
+def _index_definition(key: str) -> None:
+    if "#" in key:
+        DEFINITION_ALIASES.setdefault(key.partition("#")[0], set()).add(key)
+
+
 def _drop_definition(name: str) -> None:
-    for key in list(DEFINITIONS):
-        if key == name or key.startswith(name + "#"):
-            DEFINITIONS.pop(key, None)
+    DEFINITIONS.pop(name, None)
+    for key in DEFINITION_ALIASES.pop(name, ()):
+        del DEFINITIONS[key]
 
 
 def _definition_changes(
@@ -1483,6 +1516,7 @@ def capture_definitions(
             # One source segment is replayed once; its imports bind every listed name.
             if segment not in DEFINITIONS.values():
                 DEFINITIONS[key] = segment
+                _index_definition(key)
 
 
 async def evaluate(
@@ -1879,6 +1913,10 @@ def state_reply(
                 record_death,
             )
         )
+        if message["type"] != "snapshot":
+            DEFINITION_ALIASES.clear()
+            for key in DEFINITIONS:
+                _index_definition(key)
         if "lazy" in state and "error" not in state:
             identity = file_id(path)
             if identity is not None:

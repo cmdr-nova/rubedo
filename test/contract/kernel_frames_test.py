@@ -42,6 +42,7 @@ KINDS = {
     "jobs": "jobs",
     "trace": "trace",
     "blob": "blob",
+    "hook_scope": "answer:hook_scope",
     "job_list": "answer:job_list",
     "job_read": "answer:job_read",
     "cell_claim": "answer:cell_claim",

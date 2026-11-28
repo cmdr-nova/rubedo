@@ -454,6 +454,18 @@ pub fn hooks(
 }
 
 /// Whether any contribution hooks the session.
+/// The union of inner calls observed by this composition. An unrestricted
+/// hook can consult live configuration and therefore requires every report.
+pub fn inner_hook_calls(
+  composition: Composition,
+) -> option.Option(List(String)) {
+  contributions(composition)
+  |> list.filter(fn(item) { option.is_some(item.value.hook) })
+  |> list.map(fn(item) { item.value.inner_hook_calls })
+  |> option.all
+  |> option.map(fn(names) { list.unique(list.flatten(names)) })
+}
+
 fn hooked(composition: Composition) -> Bool {
   list.any(contributions(composition), fn(item) {
     option.is_some(item.value.hook)

@@ -152,6 +152,9 @@ pub type Managed {
     /// `hook.Context` carries the session and this extension's handle bound
     /// to it.
     hook: Option(fn(hook.Context, hook.Event) -> hook.Verdict),
+    /// Inner Python calls this hook observes, before or after execution.
+    /// None receives every call, including calls added by future plugins.
+    inner_hook_calls: Option(List(String)),
     close: fn() -> Nil,
     /// Hands the contribution's resources from its preparation to the
     /// runtime; called only by the runtime, before the composition is
@@ -2136,6 +2139,7 @@ pub fn empty() -> Managed {
     [],
     [],
     fn(_, _) { Nil },
+    None,
     None,
     fn() { Nil },
     fn() { Ok(Nil) },

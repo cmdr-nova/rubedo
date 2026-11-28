@@ -415,6 +415,11 @@ fn execute() -> Generator(wire.Outgoing) {
 
 fn question() -> Generator(wire.Question) {
   qcheck.from_generators(qcheck.return(wire.JobList), [
+    qcheck.map2(
+      any_int(),
+      qcheck.option_from(qcheck.generic_list(text(), qcheck.bounded_int(0, 3))),
+      wire.HookScope,
+    ),
     qcheck.map3(text(), qcheck.option_from(any_int()), any_int(), fn(j, o, l) {
       wire.JobRead(job: j, offset: o, limit: l)
     }),
@@ -546,6 +551,7 @@ fn required_fields(frame: wire.Outgoing) -> List(String) {
     wire.Interrupt(..) -> ["id"]
     wire.Shutdown -> []
     wire.JobStop(..) -> ["id"]
+    wire.Ask(question: wire.HookScope(..), ..) -> ["id", "epoch", "names"]
     wire.Ask(question: wire.JobList, ..) -> ["id"]
     wire.Ask(question: wire.JobRead(..), ..) -> ["id", "job", "limit"]
     wire.Ask(question: wire.CellClaim(..), ..) -> ["id", "cell"]

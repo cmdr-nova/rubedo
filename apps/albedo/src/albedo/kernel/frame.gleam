@@ -11,6 +11,7 @@ import gleam/option.{type Option, Some}
 /// What the driver asks the kernel for and the kernel answers with a frame
 /// of the same name.
 pub type AskKind {
+  HookScope
   JobList
   JobRead
   CellClaim
@@ -19,6 +20,7 @@ pub type AskKind {
 /// The wire name of an ask, which its answer repeats.
 pub fn ask_name(kind: AskKind) -> String {
   case kind {
+    HookScope -> "hook_scope"
     JobList -> "job_list"
     JobRead -> "job_read"
     CellClaim -> "cell_claim"
@@ -70,6 +72,7 @@ fn kind(body: Dynamic) -> Kind {
     Some("jobs") -> Jobs
     Some("trace") -> Trace
     Some("blob") -> Blob
+    Some("hook_scope") -> Answer(HookScope)
     Some("job_list") -> Answer(JobList)
     Some("job_read") -> Answer(JobRead)
     Some("cell_claim") -> Answer(CellClaim)

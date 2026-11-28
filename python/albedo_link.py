@@ -337,6 +337,7 @@ class SocketLink:
         self.jobs = JobBook()
         self.kept: collections.OrderedDict[str, int] = collections.OrderedDict()
         self.epoch = 0
+        self.inner_hooks: frozenset[str] | None = None
         self.connection: socket.socket | None = None
         self.threads: set[threading.Thread] = set()
         self.detached_at = time.monotonic()
@@ -436,6 +437,13 @@ class SocketLink:
             sockets = [self.listener, self.connection]
             return set(self.threads), {s.fileno() for s in sockets if s is not None}
 
+    def configure_hooks(self, epoch: int, names: list[str] | None) -> bool:
+        with self.lock:
+            if self.connection is None or self.epoch != epoch:
+                return False
+            self.inner_hooks = None if names is None else frozenset(names)
+            return True
+
     def idle_for(self) -> float:
         """Seconds with nothing attached; zero while attached."""
         if self.connection is not None:
@@ -466,6 +474,7 @@ class SocketLink:
         with self.lock:
             if self.connection is connection:
                 self.connection = None
+                self.inner_hooks = None
                 self.detached_at = time.monotonic()
         try:
             connection.close()
@@ -490,6 +499,7 @@ class SocketLink:
                 self.grace = max(float(grace), 0.0)
             previous, self.connection = self.connection, connection
             self.epoch += 1
+            self.inner_hooks = None
             if previous is not None:
                 try:
                     previous.shutdown(socket.SHUT_RDWR)

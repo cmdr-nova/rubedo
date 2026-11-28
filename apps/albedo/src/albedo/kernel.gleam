@@ -555,6 +555,14 @@ pub fn detach(kernel: Kernel) -> Nil {
   driver.detach(kernel)
 }
 
+/// Set the inner-call reporting scope on the current attachment.
+pub fn configure_hooks(
+  kernel: Kernel,
+  names: Option(List(String)),
+) -> Result(Nil, Error) {
+  driver.configure_hooks(kernel, names) |> result.map_error(from_driver)
+}
+
 /// Swap the live host RPC closure: a refreshed extension snapshot rebinds the
 /// routes Python reaches without restarting the kernel, so skills.read and its
 /// sibling routes resolve against the new catalog immediately. A host call
