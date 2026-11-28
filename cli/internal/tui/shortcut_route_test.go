@@ -23,12 +23,12 @@ func TestShortcutSelectionAcrossRouteChange(t *testing.T) {
 		}
 		client.Update(openSettingsMsg{})
 		client.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		if !strings.Contains(client.View().Content, "Shortcuts") {
+		if !strings.Contains(client.View().Content, "shortcuts") {
 			t.Fatal("Enter ran the command under the old cursor on a new screen")
 		}
 		client.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		client.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		if strings.Contains(client.View().Content, "Shortcuts") {
+		if strings.Contains(client.View().Content, "shortcuts") {
 			t.Fatal("could not run a newly selected command")
 		}
 	})

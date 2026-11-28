@@ -545,15 +545,16 @@ func (m SessionViewer) row(item PickerItem, s daemon.Session, sec int, selected 
 	}
 
 	if sec == secAction {
-		glyph, title, hint, fg := "✦ ", "New session", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
+		glyph, hint, fg := "✦ ", "in "+sessionText(filepath.Base(m.Workspace)), chrome.DefaultStyles.You
 		switch item.ID {
 		case "settings":
-			glyph, title, hint, fg = "◇ ", "settings", "connections and preferences", chrome.DefaultStyles.Muted
+			glyph, hint, fg = "◇ ", "connections and preferences", chrome.DefaultStyles.Muted
 		case "archive":
-			glyph, title, hint, fg = "▤ ", "Archive", counted(len(m.archivedIDs), "session"), chrome.DefaultStyles.Muted
+			glyph, hint, fg = "▤ ", counted(len(m.archivedIDs), "session"), chrome.DefaultStyles.Muted
 		case "login":
-			glyph, title, hint, fg = "◇ ", "Accounts", "sign-ins", chrome.DefaultStyles.Muted
+			glyph, hint, fg = "◇ ", "sign-ins", chrome.DefaultStyles.Muted
 		}
+		title := item.Label
 		titleWidth := min(ansi.StringWidth(title), cols.title)
 		return fill(bar + st(fg).Render(glyph) + st(lipgloss.NewStyle()).Render(" ") +
 			st(titleStyle.Inherit(fg)).Render(chrome.Cell(title, titleWidth, false)) +
@@ -641,7 +642,7 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 	case !ok:
 		return paneBox(nil, inner, width, height)
 	case !isSession:
-		return paneBox(m.actionPreview(item.ID, inner, height), inner, width, height)
+		return paneBox(m.actionPreview(item, inner, height), inner, width, height)
 	}
 
 	var top []string
@@ -681,24 +682,24 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 }
 
 // actionPreview is a centred splash for the New session and Accounts rows.
-func (m SessionViewer) actionPreview(id string, inner, height int) []string {
+func (m SessionViewer) actionPreview(item PickerItem, inner, height int) []string {
 	var lines []string
-	switch id {
+	switch item.ID {
 	case "new":
 		if logo := svLogo(); height >= len(logo)+8 {
 			lines = append(append(lines, ""), logo...)
 		}
-		lines = append(lines, "", chrome.GradientText("New session", true), "",
+		lines = append(lines, "", chrome.GradientText(item.Label, true), "",
 			chrome.DefaultStyles.Muted.Render("start fresh in ")+lipgloss.NewStyle().Render(sessionText(m.workspacePlace())), "",
 			chrome.DefaultStyles.Faint.Render("enter ")+chrome.DefaultStyles.Muted.Render("begin"))
 	case "settings":
-		lines = []string{"", chrome.DefaultStyles.Bold.Render("settings"), "", chrome.DefaultStyles.Muted.Render("connections and preferences"), "", chrome.DefaultStyles.Faint.Render("enter open")}
+		lines = []string{"", chrome.DefaultStyles.Bold.Render(item.Label), "", chrome.DefaultStyles.Muted.Render("connections and preferences"), "", chrome.DefaultStyles.Faint.Render("enter open")}
 	case "archive":
-		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ Archive"), "",
+		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ " + item.Label), "",
 			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list."), "",
 			chrome.DefaultStyles.Faint.Render("enter ") + chrome.DefaultStyles.Muted.Render("browse")}
 	default:
-		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("◇ Accounts"), "",
+		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("◇ " + item.Label), "",
 			chrome.DefaultStyles.Muted.Render("sign in to Claude, ChatGPT, Gemini"), chrome.DefaultStyles.Muted.Render("or a key; rotation and sign-out."), "",
 			chrome.DefaultStyles.Faint.Render("enter ") + chrome.DefaultStyles.Muted.Render("manage")}
 	}

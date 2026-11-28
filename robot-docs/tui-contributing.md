@@ -52,15 +52,17 @@ and refresh flow.
 
 Use these conventions for new list actions. Show screen-specific actions in the
 footer. Put the primary action first, movement next, secondary actions after
-that, and Escape last. Prefer a short verb for an action or a noun for a
-destination. Use back for navigation, cancel for an edit or confirmation, close
-for a panel, quit for leaving the client, and hide when work continues. The
-compact footer keeps labels and drops secondary actions as it narrows. F1 shows
-the active screen’s shortcut list using the same hint definitions. Set
-`Hint.AliasFor` to the primary binding when two shortcuts run the same action.
-Keep the input in `Hint.Key`. Use `Hint.Label` for a different caption, and use
-the paired binding constants in `chrome` for labels such as ↑↓. The footer
-records clickable cell spans for the hints it displays. F1 uses the full list.
+that, and Escape last. Use lowercase for navigation labels and menu headings.
+Preserve the spelling of proper names, key names, and user content. Prefer a
+short verb for an action or a noun for a destination. Use back for navigation,
+cancel for an edit or confirmation, close for a panel, quit for leaving the
+client, and hide when work continues. The compact footer keeps labels and drops
+secondary actions as it narrows. F1 shows the active screen’s shortcut list
+using the same hint definitions. Set `Hint.AliasFor` to the primary binding when
+two shortcuts run the same action. Keep the input in `Hint.Key`. Use
+`Hint.Label` for a different caption, and use the paired binding constants in
+`chrome` for labels such as ↑↓. The footer records clickable cell spans for the
+hints it displays. F1 uses the full list.
 
 Use the row targets recorded when the page was drawn to handle list clicks. In
 chat, use `ChatModel.chatLayout` for transcript, editor, and suggestion row

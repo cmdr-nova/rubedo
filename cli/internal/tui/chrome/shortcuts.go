@@ -131,7 +131,7 @@ func (m ShortcutMenu) actionHint() string {
 }
 
 func (m ShortcutMenu) Render(base string, width, height int) string {
-	lines := []string{DefaultStyles.Bold.Render("Shortcuts"), ""}
+	lines := []string{DefaultStyles.Bold.Render("shortcuts"), ""}
 	for _, row := range m.lines[m.first : m.first+m.visible] {
 		s := ansi.Truncate(row.text, m.inner, "…")
 		if row.action == m.selected {

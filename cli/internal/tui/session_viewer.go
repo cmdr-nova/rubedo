@@ -165,9 +165,9 @@ func NewSessionViewer(workspace string) SessionViewer {
 
 func sessionViewerActions(workspace string) []PickerItem {
 	return []PickerItem{
-		{ID: "new", Label: "New session", Detail: workspace},
-		{ID: "login", Label: "Accounts", Detail: "sign in, rotation, sign-out"},
-		{ID: "archive", Label: "Archive", Detail: "browse archived sessions"},
+		{ID: "new", Label: "new session", Detail: workspace},
+		{ID: "login", Label: "accounts", Detail: "sign in, rotation, sign-out"},
+		{ID: "archive", Label: "archive", Detail: "browse archived sessions"},
 		{ID: "settings", Label: "settings", Detail: "connections and preferences"},
 	}
 }
