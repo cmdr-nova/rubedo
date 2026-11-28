@@ -686,22 +686,19 @@ func (m SessionViewer) actionPreview(item PickerItem, inner, height int) []strin
 	var lines []string
 	switch item.ID {
 	case "new":
-		if logo := svLogo(); height >= len(logo)+8 {
+		if logo := svLogo(); height >= len(logo)+6 {
 			lines = append(append(lines, ""), logo...)
 		}
 		lines = append(lines, "", chrome.GradientText(item.Label, true), "",
-			chrome.DefaultStyles.Muted.Render("start fresh in ")+lipgloss.NewStyle().Render(sessionText(m.workspacePlace())), "",
-			chrome.DefaultStyles.Faint.Render("enter ")+chrome.DefaultStyles.Muted.Render("begin"))
+			chrome.DefaultStyles.Muted.Render("start fresh in ")+lipgloss.NewStyle().Render(sessionText(m.workspacePlace())))
 	case "settings":
-		lines = []string{"", chrome.DefaultStyles.Bold.Render(item.Label), "", chrome.DefaultStyles.Muted.Render("connections and preferences"), "", chrome.DefaultStyles.Faint.Render("enter open")}
+		lines = []string{"", chrome.DefaultStyles.Bold.Render(item.Label), "", chrome.DefaultStyles.Muted.Render("connections and preferences")}
 	case "archive":
 		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("▤ " + item.Label), "",
-			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list."), "",
-			chrome.DefaultStyles.Faint.Render("enter ") + chrome.DefaultStyles.Muted.Render("browse")}
+			chrome.DefaultStyles.Muted.Render("Sessions kept out of the main list.")}
 	default:
 		lines = []string{"", "", chrome.DefaultStyles.Muted.Bold(true).Render("◇ " + item.Label), "",
-			chrome.DefaultStyles.Muted.Render("sign in to Claude, ChatGPT, Gemini"), chrome.DefaultStyles.Muted.Render("or a key; rotation and sign-out."), "",
-			chrome.DefaultStyles.Faint.Render("enter ") + chrome.DefaultStyles.Muted.Render("manage")}
+			chrome.DefaultStyles.Muted.Render(item.Detail)}
 	}
 	for i, l := range lines {
 		lines[i] = strings.Repeat(" ", max(0, (inner-ansi.StringWidth(l))/2)) + l

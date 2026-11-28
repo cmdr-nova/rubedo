@@ -17,6 +17,8 @@ type ChatCommand struct {
 	Description string
 }
 
+const accountsDescription = "sign in or add an API key"
+
 var CommonCommands = []ChatCommand{
 	{Name: "/a", Description: "browse sessions"},
 	{Name: "/t", Description: "show or hide thinking"},
@@ -39,7 +41,7 @@ var AppCommands = []ChatCommand{
 	{Name: "/kernel", Description: "upgrade or restart the session kernel"},
 	{Name: "/model", Description: "choose a model"},
 	{Name: "/context", Description: "inspect prepared context"},
-	{Name: "/accounts", Description: "sign in to Claude, ChatGPT, Gemini or a key; rotation and sign-out"},
+	{Name: "/accounts", Description: accountsDescription},
 	{Name: "/login", Description: "same as /accounts"},
 	{Name: "/new", Description: "start a new coding session"},
 	{Name: "/sessions", Description: "switch to another session"},
