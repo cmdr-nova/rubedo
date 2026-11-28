@@ -243,8 +243,11 @@ describe which mappings each counter includes.
 
 [`guard_memory`](../python/albedo_cells.py) samples while cells run, at 100 ms
 intervals. It interrupts cells that pass their threshold and tries to stop their
-worker threads. Sampling can overshoot the cap. A cell that starts above it gets
-8 MiB of cleanup slack so it can release retained objects.
+worker threads. If an interrupt lands during a namespace deletion, the kernel
+defers its signal on the deadline thread while the same cell is active. This
+lets the deletion finish without swallowing the interrupt as a name error.
+Sampling can overshoot the cap. A cell that starts above it gets 8 MiB of
+cleanup slack so it can release retained objects.
 [`albedo_spill.relieve`](../python/albedo_spill.py) can move large namespace
 values to disk and replace them with `Paged` handles when memory remains high.
 

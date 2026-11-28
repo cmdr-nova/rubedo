@@ -874,23 +874,9 @@ def native_output(fd: int) -> None:
         return
 
 
-def interrupt_after(caller: FrameType) -> None:
-    """Raises KeyboardInterrupt in `caller` once the statement it runs has
-    finished: at its next line, or as it returns. A trace that fires once,
-    and then puts back whatever trace the cell had."""
-    previous = sys.gettrace()
-
-    def once(frame: FrameType, event: str, _arg: object) -> object:
-        if frame is not caller:
-            return None
-        if event in ("line", "return"):
-            caller.f_trace = None
-            sys.settrace(previous)
-            raise KeyboardInterrupt()
-        return once
-
-    caller.f_trace = once
-    sys.settrace(lambda *_: None)
+def signal_if_active(capture: Capture) -> None:
+    if capture is interrupt_capture and capture.id in ACTIVE_CAPTURES:
+        os.kill(os.getpid(), signal.SIGINT)
 
 
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
@@ -913,9 +899,12 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
             cur = _frame
             while cur is not None:
                 if cur.f_code is Namespace.__delitem__.__code__ and cur.f_back:
-                    # `del name` reports anything __delitem__ raises as a
-                    # NameError and drops it: let the delete finish.
-                    interrupt_after(cur.f_back)
+                    # DELETE_NAME turns exceptions here into NameError. Deliver
+                    # SIGINT outside the delete. A Python trace hook can stall
+                    # on 3.11 while a blocked worker has a pending exception.
+                    albedo_alarms.deadlines.after(
+                        0.001, lambda: signal_if_active(capture)
+                    )
                     return
                 if cur.f_code is Namespace.__setitem__.__code__:
                     ns = cur.f_locals.get("self")
