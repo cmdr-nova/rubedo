@@ -26,6 +26,10 @@ screens, click a row to select it or a field to focus it. Scroll over the detail
 pane to read it while keeping the current selection. On a selected row, click a
 toggle indicator to change its displayed setting.
 
+The chat composer adds a blank row above and below the input block in terminals
+at least 24 rows tall. A multiline draft with command suggestions uses that
+space for the choices.
+
 Click an active session filter chip to open the filter menu on that option.
 Click a suggestion to apply it. In the folder picker, click or scroll a folder
 in the list or a session in its preview.
