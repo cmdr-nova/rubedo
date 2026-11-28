@@ -16,9 +16,10 @@ navigation animation. It reserves two columns on either side at widths of 40 or
 more and one row above and below at heights of 16 or more. Screens receive the
 remaining size and pointer coordinates relative to that area. In chat, the wheel
 scrolls the transcript or the open side question. In the session picker,
-scrolling over the list changes the selection. Scrolling over the preview moves
-through the latest 16 stored history entries while keeping the session selected.
-Click a session row to select it, then click the footer’s Open hint or
+scrolling over the list changes the selection. The preview starts with the
+latest 16 history entries. Scroll up to its top to load earlier entries. The
+session stays selected and the visible messages stay in place when a page
+arrives. Click a session row to select it, then click the footer’s Open hint or
 double-click the row to open it. In chat, click the Sessions hint to return. The
 preview also scrolls independently when stacked below the list. On list and form
 screens, click a row to select it or a field to focus it. Scroll over the detail

@@ -625,6 +625,12 @@ func (m SessionViewer) preview(width, height int, now time.Time) []string {
 	meta = append(meta, chrome.DefaultStyles.Faint.Render(presentation.AssistantAge(s.LastAssistantAt, now)))
 	if c := m.previews[s.ID]; c != nil && !c.loading && !c.err {
 		meta = append(meta, chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%d messages", s.TranscriptCount)))
+		switch {
+		case c.olderFailed:
+			meta = []string{chrome.DefaultStyles.Warning.Render("Earlier messages unavailable · scroll up to retry")}
+		case c.request != nil:
+			meta = []string{chrome.DefaultStyles.Faint.Render("loading earlier messages…")}
+		}
 	}
 	top = append(top, strings.Join(meta, chrome.DefaultStyles.Decor.Render(" · ")))
 	switch {
@@ -691,22 +697,73 @@ func (m SessionViewer) transcript(s daemon.Session, width, height int) []string 
 	}
 
 	if c.width != width || c.flags != m.previewFlags {
-		c.rows = previewRows(c.entries, TranscriptRenderer{BodyWidth: width, Workspace: s.Workspace}, m.previewFlags)
+		// Paging can join a turn split between two responses. Remember the
+		// visible entry as well as the row inside its rendered block.
+		oldRows, oldSpans := c.rows, c.spans
+		oldTop := max(0, len(oldRows)-c.offset-c.height)
+		c.rows, c.spans = renderPreview(c.entries, TranscriptRenderer{BodyWidth: width, Workspace: s.Workspace}, m.previewFlags, true)
+		if (c.expanded || c.offset != 0) && oldTop < len(oldRows) {
+			for _, old := range oldSpans {
+				if oldTop < old.start || oldTop >= old.end {
+					continue
+				}
+				for _, span := range c.spans {
+					if span.id != old.id || span.seq != old.seq || span.kind != old.kind {
+						continue
+					}
+					row := placeWithin(c.rows[span.start:span.end], oldTop-old.start, old.end-old.start, oldRows[oldTop], true)
+					c.offset = len(c.rows) - height - (span.start + row)
+					break
+				}
+				break
+			}
+		}
 		c.width, c.flags = width, m.previewFlags
+	} else if c.height != height && c.offset < 0 {
+		c.offset = 0
 	}
+	c.height = height
 	c.maxOffset = max(0, len(c.rows)-height)
 	c.offset = min(c.offset, c.maxOffset)
-	end := len(c.rows) - c.offset
-	return c.rows[max(0, end-height):end]
+	start := max(0, len(c.rows)-height-c.offset)
+	return c.rows[start:min(len(c.rows), start+height)]
+}
+
+type previewSpan struct {
+	id         string
+	kind       EntryKind
+	seq        int64
+	start, end int
 }
 
 func previewRows(entries []HistoryEntry, renderer TranscriptRenderer, flags DisplayFlags) []string {
+	rows, _ := renderPreview(entries, renderer, flags, false)
+	return rows
+}
+
+func renderPreview(entries []HistoryEntry, renderer TranscriptRenderer, flags DisplayFlags, track bool) ([]string, []previewSpan) {
 	var rows []string
-	for i, entry := range entries {
-		block, _ := renderer.Settle(entries[:i], entry, flags)
+	var spans []previewSpan
+	appendBlock := func(entry HistoryEntry, block []string) {
+		if track && len(block) > 0 {
+			spans = append(spans, previewSpan{entry.ID, entry.Kind, entry.Seq, len(rows), len(rows) + len(block)})
+		}
 		rows = append(rows, block...)
 	}
-	return append(rows, renderer.OpenBurst(entries, flags)...)
+	for i, entry := range entries {
+		block, _ := renderer.Settle(entries[:i], entry, flags)
+		// Inter-turn signoffs are synthetic; the following user entry
+		// supplies their durable boundary. The final signoff stays at zero.
+		if entry.Kind == EntryTurnEnd && entry.Seq == 0 && i+1 < len(entries) {
+			entry.Seq = entries[i+1].Seq
+			entry.ID = entries[i+1].ID
+		}
+		appendBlock(entry, block)
+	}
+	if len(entries) > 0 {
+		appendBlock(entries[len(entries)-1], renderer.OpenBurst(entries, flags))
+	}
+	return rows, spans
 }
 
 // svWrap word-wraps plain text into at most maxLines lines of width columns.

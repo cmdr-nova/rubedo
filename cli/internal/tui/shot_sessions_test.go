@@ -122,7 +122,7 @@ func sessionsModel(width, height int, setup func(*SessionViewer)) SessionViewer 
 	recent, older := now.Add(-5*time.Minute).Unix(), now.Add(-3*24*time.Hour).Unix()
 	m := viewerAt(now)
 	m.SetSize(width, height)
-	m.Fetch = func(string) tea.Cmd { return nil }
+	m.Fetch = func(string, string) (*daemon.HistoryPage, error) { return nil, nil }
 	m.SetSessions([]daemon.Session{
 		{ID: "pin", Title: "Refactor the session viewer", Model: "claude-sonnet-4", Workspace: "/Users/dawn/proj/albedo", LastAssistantAt: &recent, Pinned: true, Cursor: &daemon.Cursor{}, TranscriptCount: 42},
 		{ID: "live", Title: "Fix flaky warm test", Model: "gpt-5", Workspace: "/Users/dawn/proj/albedo", LastAssistantAt: &recent, Cursor: &daemon.Cursor{}, TranscriptCount: 9},
@@ -132,7 +132,7 @@ func sessionsModel(width, height int, setup func(*SessionViewer)) SessionViewer 
 	// The screen is open before anything acts on it: it has built its rows.
 	m.Init()
 	m.focus("live")
-	m.previews["live"] = &cachedPreview{stamp: recent, entries: []HistoryEntry{
+	m.previews["live"] = &cachedPreview{stamp: stampOf(m.raw[1]), entries: []HistoryEntry{
 		{Kind: EntryUser, Text: "why does the warm test flake under load"},
 		{Kind: EntryAssistant, Text: "the cache ttl was racing the stamp"},
 	}}

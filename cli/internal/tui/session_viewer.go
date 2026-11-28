@@ -42,21 +42,34 @@ const (
 // SessionPreviewMsg carries a fetched preview back to the viewer.
 type SessionPreviewMsg struct {
 	Err     error
+	request *previewRequest
+	page    *daemon.HistoryPage
 	ID      string
-	Entries []HistoryEntry
 }
+
+type previewRequest struct{ older string }
 
 type sessionPreviewTickMsg struct{ ID string }
 
+type previewStamp struct {
+	activity int64
+	count    int
+}
+
 type cachedPreview struct {
-	flags             DisplayFlags
-	entries           []HistoryEntry
-	rows              []string
-	width             int
-	offset, maxOffset int
-	stamp             int64 // LastAssistantAt when fetched; a newer reply invalidates it
-	loading           bool
-	err               bool
+	request               *previewRequest
+	older                 string
+	flags                 DisplayFlags
+	recent                []HistoryEntry // newest page, handed to chat while it opens
+	events                []daemon.StreamEvent
+	entries               []HistoryEntry
+	spans                 []previewSpan
+	rows                  []string
+	width, height         int
+	offset, maxOffset     int
+	stamp                 previewStamp
+	expanded, olderFailed bool
+	loading, err          bool
 }
 
 type sessionGroup struct {
@@ -71,7 +84,7 @@ type SessionViewer struct {
 	previewFlags DisplayFlags
 	active       *daemon.Session
 	// Fetch loads a preview; nil disables previews.
-	Fetch        func(id string) tea.Cmd
+	Fetch        func(id, older string) (*daemon.HistoryPage, error)
 	now          func() time.Time
 	previews     map[string]*cachedPreview
 	section      map[string]int
@@ -79,6 +92,7 @@ type SessionViewer struct {
 	archivedIDs  map[string]bool
 	clickedAt    time.Time
 	clickedID    string
+	expandedID   string
 	rowIDs       []string
 	Workspace    string
 	notice       string
@@ -232,6 +246,8 @@ func (m *SessionViewer) ensure() {
 		}
 	}
 	m.focus(target)
+	item, _ := m.Highlighted()
+	m.trimExpandedPreview(item.ID)
 }
 
 // rebuild orders the listing into sections and refreshes the picker items,
@@ -525,6 +541,8 @@ func (m *SessionViewer) setArchive(open bool) {
 	if !open {
 		m.focus("archive")
 	}
+	item, _ := m.Highlighted()
+	m.trimExpandedPreview(item.ID)
 }
 
 func (m *SessionViewer) ForgetPreview(id string) {
@@ -584,7 +602,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 			open := id == before.ID && m.clickedID == id && now.Sub(m.clickedAt) <= 500*time.Millisecond
 			m.clickedID, m.clickedAt = id, now
 			if !open {
-				return m, m.previewAfter(before.ID)
+				cmd := m.previewAfter(before.ID)
+				return m, cmd
 			}
 			m.clickedID = ""
 			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
@@ -610,7 +629,15 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 		_, _, suggestions := m.suggestions()
 		if !m.filterMenu && !m.confirm.Asking() && !m.rename.Active() && len(suggestions) == 0 && image.Pt(wheel.X, wheel.Y).In(m.detailBounds) {
 			if c := m.previews[before.ID]; c != nil {
-				c.offset = min(c.maxOffset, max(0, c.offset+3*step))
+				if step > 0 {
+					c.offset = min(c.maxOffset, c.offset+3)
+				} else if c.offset > 0 {
+					c.offset = max(0, c.offset-3)
+				}
+				if step > 0 && c.offset == c.maxOffset && c.older != "" && c.request == nil && m.Fetch != nil {
+					cmd := m.readPreview(before.ID, c, c.older)
+					return m, cmd
+				}
 			}
 			return m, nil
 		}
@@ -618,12 +645,42 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case SessionPreviewMsg:
-		if c := m.previews[msg.ID]; c != nil {
-			c.loading, c.err = false, msg.Err != nil
-			if !c.err {
-				c.entries = msg.Entries
-				c.width, c.offset = 0, 0
-			}
+		c := m.previews[msg.ID]
+		if c == nil || c.request != msg.request || msg.request == nil {
+			return m, nil
+		}
+		c.request = nil
+		s, ok := m.session(msg.ID)
+		if !ok || stampOf(s) != c.stamp {
+			delete(m.previews, msg.ID)
+			cmd := m.PreviewCmd()
+			return m, cmd
+		}
+		c.loading = false
+		older := msg.request.older != ""
+		if msg.Err != nil {
+			c.olderFailed = older
+			c.err = !older
+			return m, nil
+		}
+		page := msg.page
+		c.older = page.Older
+		if c.older == msg.request.older {
+			c.older = ""
+		}
+		c.events = slices.Concat(page.Events, c.events)
+		entries, tail := replayTranscript(c.events, "albedo")
+		if s.Status.Idle && tail != nil {
+			state := transcriptState{turn: tail}
+			entries = append(entries, state.closeTurn(false)...)
+		}
+		if !older {
+			c.recent = entries
+		}
+		c.entries = entries
+		c.width = 0
+		if c.older == "" {
+			c.events = nil
 		}
 		return m, nil
 	case sessionPreviewTickMsg:
@@ -675,7 +732,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 				}
 				m.applyFilter()
 				m.rebuildGroups()
-				return m, m.previewAfter(before.ID)
+				cmd := m.previewAfter(before.ID)
+				return m, cmd
 			default:
 				m.filterMenu = false
 			}
@@ -687,7 +745,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 			m.syncChips()
 			m.applyFilter()
 			m.rebuildGroups()
-			return m, m.previewAfter(before.ID)
+			cmd := m.previewAfter(before.ID)
+			return m, cmd
 		}
 		if start, end, items := m.suggestions(); len(items) > 0 {
 			switch msg.String() {
@@ -698,7 +757,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 				m.suggestDismissed = ""
 				m.applyFilter()
 				m.rebuildGroups()
-				return m, m.previewAfter(before.ID)
+				cmd := m.previewAfter(before.ID)
+				return m, cmd
 			case "shift+tab":
 				m.suggestIdx = (m.suggestIdx + 1) % len(items)
 				return m, nil
@@ -728,7 +788,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 			return m, func() tea.Msg { return SessionFoldersMsg{Query: query} }
 		case key == "tab" || key == "shift+tab" || ((key == "left" || key == "right") && m.SearchInput.Value() == ""):
 			m.switchGroup()
-			return m, m.previewAfter(before.ID)
+			cmd := m.previewAfter(before.ID)
+			return m, cmd
 		}
 	}
 	query := m.SearchInput.Value()
@@ -751,7 +812,8 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 		}
 		m.rebuildGroups()
 	}
-	return m, tea.Batch(cmd, m.previewAfter(before.ID))
+	preview := m.previewAfter(before.ID)
+	return m, tea.Batch(cmd, preview)
 }
 
 // TypedFilter returns the filter chips currently toggled or completed on the viewer.
@@ -806,8 +868,8 @@ func (m SessionViewer) suggestions() (int, int, []daemon.FilterSuggestion) {
 }
 
 // previewAfter schedules a preview once the highlight moves to a new row.
-func (m SessionViewer) previewAfter(before string) tea.Cmd {
-	if item, ok := m.Highlighted(); !ok || item.ID == before {
+func (m *SessionViewer) previewAfter(before string) tea.Cmd {
+	if item, ok := m.Highlighted(); ok && item.ID == before {
 		return nil
 	}
 	return m.PreviewCmd()
@@ -818,6 +880,7 @@ func (m SessionViewer) previewAfter(before string) tea.Cmd {
 func (m *SessionViewer) PreviewCmd() tea.Cmd {
 	m.ensure()
 	item, ok := m.Highlighted()
+	m.trimExpandedPreview(item.ID)
 	if !ok || m.Fetch == nil || m.fresh(item.ID) {
 		return nil
 	}
@@ -831,14 +894,17 @@ func (m SessionViewer) fresh(id string) bool {
 		return true // actions have no transcript
 	}
 	c := m.previews[id]
-	return c != nil && (c.loading || c.stamp == stampOf(s))
+	return c != nil && c.stamp == stampOf(s)
 }
 
-func stampOf(s daemon.Session) int64 {
-	if s.LastAssistantAt == nil {
-		return 0
+func stampOf(s daemon.Session) previewStamp {
+	var activity int64
+	if s.ActivityAt != nil {
+		activity = *s.ActivityAt
+	} else if s.LastAssistantAt != nil {
+		activity = *s.LastAssistantAt * 1000
 	}
-	return *s.LastAssistantAt
+	return previewStamp{activity: activity, count: s.TranscriptCount}
 }
 
 func (m *SessionViewer) fetchPreview(id string) tea.Cmd {
@@ -849,11 +915,32 @@ func (m *SessionViewer) fetchPreview(id string) tea.Cmd {
 	if m.previews == nil {
 		m.previews = map[string]*cachedPreview{}
 	}
-	c := m.previews[id]
-	if c == nil {
-		c = &cachedPreview{}
-		m.previews[id] = c
+	c := &cachedPreview{stamp: stampOf(s), loading: true}
+	m.previews[id] = c
+	return m.readPreview(id, c, "")
+}
+
+// A long scroll grows only the active session's preview. Keep the usual
+// one-page cache for other sessions, and invalidate any pending prepend.
+func (m *SessionViewer) trimExpandedPreview(keep string) {
+	if m.expandedID != "" && m.expandedID != keep {
+		delete(m.previews, m.expandedID)
+		m.expandedID = ""
 	}
-	c.stamp, c.loading = stampOf(s), true
-	return m.Fetch(id)
+}
+
+func (m *SessionViewer) readPreview(id string, c *cachedPreview, older string) tea.Cmd {
+	if older != "" {
+		m.trimExpandedPreview(id)
+		m.expandedID = id
+	}
+	req := &previewRequest{older: older}
+	c.request = req
+	c.olderFailed = false
+	c.expanded = older != ""
+	fetch := m.Fetch
+	return func() tea.Msg {
+		page, err := fetch(id, older)
+		return SessionPreviewMsg{ID: id, request: req, page: page, Err: err}
+	}
 }

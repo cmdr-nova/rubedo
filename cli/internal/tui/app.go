@@ -160,9 +160,8 @@ func NewWorkspace(conn *daemon.Connection, bootstrap Bootstrap, initialSession *
 
 	// Seed the shared owner before constructing a screen that reads preferences.
 	m.SessionPicker = NewSessionViewer(workspace)
-	m.SessionPicker.Fetch = func(id string) tea.Cmd {
-		session, _ := m.session(id)
-		return sessionPreviewCmd(conn, session)
+	m.SessionPicker.Fetch = func(id, older string) (*daemon.HistoryPage, error) {
+		return daemon.NewChatClient(conn, id).HistoryWindow(context.Background(), older, 16)
 	}
 	baseFilter := prefs.sessionFilter()
 	m.SessionPicker.Filter = baseFilter.Chips(daemon.SessionFilter{})
