@@ -467,9 +467,11 @@ pub fn booted(
           runtime_state.holding(state, id, runtime_state.handed_out(session))
         Error(_), _ -> state
       }
+      // A waiter can immediately submit another open. Queue the lifecycle
+      // work that waited for this boot before waking any of its callers.
       let state =
         finish_commands(
-          state,
+          runtime_state.replay(state, id),
           id,
           dict.get(state.compositions, id)
             |> result.replace_error(case result {
@@ -478,7 +480,7 @@ pub fn booted(
             }),
         )
       list.each(list.reverse(waiters), fn(waiter) { waiter.answer(result) })
-      runtime_state.replay(state, id)
+      state
     }
   }
 }

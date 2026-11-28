@@ -123,9 +123,12 @@ Active cancellation holds its reservation until monitored settlement.
 Cancellation can race adoption; work already committed to publishing or
 reconciling ownership finishes that transition. A reload already applying its
 saved selection, upgrade, and accepted stop actions settle ownership even when
-their requester stops waiting. A deferred reload can still be withdrawn before
-it saves or applies the selection. Cancellation does not undo saved intent or
-stop external jobs independently of those existing lifecycle operations.
+their requester stops waiting. At boot completion the runtime queues deferred
+lifecycle work before it answers waiters, so a caller reopening the session
+after its reply cannot overtake a queued restart. A deferred reload can still be
+withdrawn before it saves or applies the selection. Cancellation does not undo
+saved intent or stop external jobs independently of those existing lifecycle
+operations.
 
 A reservation has one terminal delivery gate shared by completion, cancellation
 and runtime death. Finite calls retire their reply aliases and withdraw on
