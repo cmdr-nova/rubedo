@@ -275,7 +275,11 @@ func Located(name, place string) string {
 }
 
 // Hint is a key and what it does.
-type Hint struct{ Key, Does string }
+type Hint struct {
+	Key, Does string
+	// AliasFor identifies the primary key for this binding in the F1 menu.
+	AliasFor string
+}
 
 // KeyHints lists keys in Muted and what they do in Faint. A hint without a
 // key is a plain note.

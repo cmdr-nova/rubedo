@@ -55,5 +55,5 @@ func (c Confirm) Hints(failure string) []Hint {
 	if c.Failed || failure != "" {
 		verb = "retry"
 	}
-	return []Hint{{"enter", verb}, {"esc", "cancel"}}
+	return []Hint{{Key: "enter", Does: verb}, {Key: "esc", Does: "cancel"}}
 }

@@ -20,10 +20,10 @@ func (c *Client) keys(render chrome.FooterRenderer) string {
 func (c *Client) shortcuts() []chrome.Hint {
 	var actions []chrome.Hint
 	c.keys(func(_ int, hints []chrome.Hint, _ string, _ bool) string {
-		actions = chrome.ShortcutHints(hints)
+		actions = hints
 		return ""
 	})
-	return actions
+	return chrome.ShortcutHints(actions)
 }
 
 // Read only the leading sequence of advertised shortcuts on the footer row.
@@ -69,13 +69,16 @@ func (c *Client) footerKey(x int) (tea.KeyPressMsg, bool) {
 
 func shortcutKey(label string, column int) (tea.KeyPressMsg, bool) {
 	name := strings.ToLower(label)
+	if name == "tab/↑↓" && column < 3 {
+		name = "tab"
+	}
 	for _, pair := range []struct {
 		label, left, right string
 		split              int
 	}{
 		{"↑↓", "up", "down", 1}, {"←→", "left", "right", 1}, {"shift+↑↓", "shift+up", "shift+down", 7}, {"alt+↑↓", "alt+up", "alt+down", 5},
 		{"tab/↑↓", "up", "down", 5}, {"tab/shift+tab", "tab", "shift+tab", 4}, {"pgup/pgdn", "pgup", "pgdown", 5},
-		{"ctrl+n/p", "ctrl+n", "ctrl+p", 7}, {"ctrl+p/n", "ctrl+p", "ctrl+n", 7}, {"ctrl+home/end", "ctrl+home", "ctrl+end", 10}, {"/ or ~", "/", "~", 4},
+		{"ctrl+n/p", "ctrl+n", "ctrl+p", 7}, {"ctrl+p/n", "ctrl+p", "ctrl+n", 7}, {"ctrl+home/end", "ctrl+home", "ctrl+end", 10},
 	} {
 		if name == pair.label {
 			name = pair.right

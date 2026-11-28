@@ -88,5 +88,5 @@ func (f RenameField) View(width int) string {
 
 // RenameHints stand in for a screen's key hints while a name is being edited.
 func RenameHints(blank string) string {
-	return KeyHints(Hint{"enter", "save"}, Hint{"esc", "cancel"}, Hint{"", "empty " + blank})
+	return KeyHints(Hint{Key: "enter", Does: "save"}, Hint{Key: "esc", Does: "cancel"}, Hint{Key: "", Does: "empty " + blank})
 }

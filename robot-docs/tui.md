@@ -47,10 +47,10 @@ components, keyboard conventions, confirmation behavior, and stale-request
 handling.
 
 Click a footer shortcut to use it. Press F1 or click its hint to see the current
-screen’s shortcuts, including the ones in its footer. Use the wheel or arrow
-keys to scroll the list and Escape or F1 to close it. Click a menu row to run
-that shortcut. The shortcuts and session filter menus use the terminal’s default
-background.
+screen’s shortcuts, including the ones in its footer. Aliases for the same
+action share a row. Use Up and Down to select an action and Enter to run it, or
+click a row. Escape or F1 closes the menu. The shortcuts and session filter
+menus use the terminal’s default background.
 
 In the Agents graph, click a node to inspect it. Scroll over the graph to
 navigate or over the tail to read earlier output.

@@ -308,9 +308,9 @@ func (m SessionViewer) hints() []chrome.Hint {
 		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
 	}
 	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
-		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}}
+		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}}
 	}
-	return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}}, m.rowActions(), []chrome.Hint{{Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "@", Does: "hosts"}, {Key: "esc", Does: esc}})
+	return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}}, m.rowActions(), []chrome.Hint{{Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}})
 }
 
 // counts is how many sessions the list holds, and how many of them today.
@@ -703,9 +703,9 @@ func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
 	}
 	hints := m.hints()
 	if m.filterMenu {
-		hints = append(hints, chrome.Hint{Key: "tab/shift+tab", Does: "select"}, chrome.Hint{Key: "ctrl+n/p", Does: "select"}, chrome.Hint{Key: "ctrl+t", Does: "close"})
+		hints = append(hints, chrome.Hint{Key: "tab/shift+tab", Does: "select", AliasFor: "↑↓"}, chrome.Hint{Key: "ctrl+n/p", Does: "select", AliasFor: "↑↓"}, chrome.Hint{Key: "ctrl+t", Does: "close", AliasFor: "esc"})
 	} else {
-		hints = append(hints, chrome.Hint{Key: "ctrl+p/n", Does: "select"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+p/n", Does: "select", AliasFor: "↑↓"})
 		if _, _, suggestions := m.suggestions(); len(suggestions) > 0 {
 			for i := range hints {
 				switch hints[i].Key {
@@ -717,18 +717,22 @@ func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
 			}
 			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "next suggestion"})
 		} else {
-			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "groups"})
+			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "groups", AliasFor: "tab"})
 			if m.SearchInput.Value() == "" {
-				hints = append(hints, chrome.Hint{Key: "←→", Does: "groups"})
+				hints = append(hints, chrome.Hint{Key: "←→", Does: "groups", AliasFor: "tab"})
 			}
 		}
 		if m.ArchiveView {
 			if _, ok := m.Highlighted(); ok {
-				hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "delete"})
+				hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "delete", AliasFor: "ctrl+d"})
 			}
 		} else {
 			if m.SearchInput.Value() == "" {
-				hints = append(hints, chrome.Hint{Key: "/ or ~", Does: "folders"})
+				hints = append(hints,
+					chrome.Hint{Key: "/", Does: "root folder"},
+					chrome.Hint{Key: "~", Does: "home folder"},
+					chrome.Hint{Key: "@", Does: "hosts"},
+				)
 			}
 			if len(m.typedOrder) > 0 && m.SearchInput.Value() == "" {
 				hints = append(hints, chrome.Hint{Key: "backspace", Does: "remove filter"})

@@ -50,7 +50,7 @@ func guideStep(width int, n, title, detail string) []string {
 func halfPane(width int) int { return width - width/2 - ansi.StringWidth(svSep()) }
 
 func pageTheme() terminalui.Chrome {
-	return terminalui.Chrome{Shortcuts: chrome.Shortcuts, Title: chrome.TitleRule, Rule: chrome.DefaultStyles.Decor, Divider: svSep()}
+	return terminalui.Chrome{Title: chrome.TitleRule, Rule: chrome.DefaultStyles.Decor, Divider: svSep()}
 }
 
 // notice is a notice in the colour of what it reports: a warning, or a save

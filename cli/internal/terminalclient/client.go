@@ -74,19 +74,19 @@ type Workspace interface {
 }
 
 type Client struct {
-	painted       *tea.View
-	theme         func() terminalui.Chrome
-	workspace     Workspace
-	screens       [RouteCount]Screen
-	entrance      anim.Presence
-	width, height int
-	side, top     int
-	detailBounds  image.Rectangle
-	detailOffset  int
-	detailRoute   Route
-	keysOffset    int
-	keysOpen      bool
-	focused       bool
+	painted                  *tea.View
+	theme                    func() terminalui.Chrome
+	workspace                Workspace
+	screens                  [RouteCount]Screen
+	entrance                 anim.Presence
+	width, height            int
+	side, top                int
+	detailBounds             image.Rectangle
+	detailOffset             int
+	detailRoute              Route
+	keysOffset, keysSelected int
+	keysOpen                 bool
+	focused                  bool
 }
 
 func New(workspace Workspace, screens [RouteCount]Screen, theme func() terminalui.Chrome) *Client {
@@ -173,49 +173,46 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && key.Code == tea.KeyF1 {
 		c.keysOpen = !c.keysOpen
-		c.keysOffset = 0
+		c.keysSelected, c.keysOffset = 0, 0
 		return c, nil
 	}
 	if c.keysOpen {
 		switch v := msg.(type) {
 		case tea.KeyPressMsg:
+			menu := c.shortcutMenu()
 			switch v.String() {
 			case "esc":
 				c.keysOpen = false
 			case "up":
-				c.keysOffset--
+				c.keysSelected = max(0, c.keysSelected-1)
 			case "down":
-				c.keysOffset++
+				c.keysSelected++
 			case "pgup":
-				c.keysOffset -= max(1, c.visible().height-3)
+				c.keysSelected = max(0, c.keysSelected-menu.PageSize())
 			case "pgdown":
-				c.keysOffset += max(1, c.visible().height-3)
+				c.keysSelected += menu.PageSize()
+			case "enter":
+				return c.runShortcut(menu.PrimaryKey(), 0)
 			}
 			return c, nil
 		case tea.MouseClickMsg:
 			if v.Button == tea.MouseLeft {
-				host := c.visible()
-				hints := host.shortcuts()
-				index, col, close := chrome.ShortcutAt(len(hints), c.keysOffset, host.width, host.height, v.X, v.Y)
+				label, col, close := c.shortcutMenu().Hit(v.X, v.Y)
 				if close {
 					c.keysOpen = false
 				}
-				if index >= 0 {
-					if key, ok := shortcutKey(hints[index].Key, col); ok {
-						c.keysOpen = false
-						if key.Code != tea.KeyF1 {
-							return c.Update(key)
-						}
-					}
+				if label != "" {
+					return c.runShortcut(label, col)
 				}
 			}
 			return c, nil
 		case tea.MouseWheelMsg:
+			c.shortcutMenu()
 			switch v.Button {
 			case tea.MouseWheelUp:
-				c.keysOffset -= 3
+				c.keysSelected = max(0, c.keysSelected-3)
 			case tea.MouseWheelDown:
-				c.keysOffset += 3
+				c.keysSelected += 3
 			}
 			return c, nil
 		case tea.MouseMsg, tea.PasteMsg, tea.KeyReleaseMsg:
@@ -276,8 +273,23 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	before := c.visible()
 	route := before.workspace.Route()
+	var selection chrome.Hint
+	var modal bool
+	if c.keysOpen {
+		selection = c.shortcutMenu().Selection()
+		modal = before.workspace.PointerModal()
+	}
 	cmd := c.Dispatch(msg)
 	after := c.visible()
+	if c.keysOpen {
+		// An asynchronous update may change the route or replace a command
+		// while Enter is queued. Keep focus only on the same command.
+		if before == after && route == after.workspace.Route() && modal == after.workspace.PointerModal() {
+			c.keysSelected = c.shortcutMenu().IndexOf(selection)
+		} else {
+			c.keysSelected, c.keysOffset = -1, 0
+		}
+	}
 	if c.focused && (before != after || route != after.workspace.Route()) && after.workspace.Route() != Chat {
 		c.entrance = anim.NewPresence(anim.Duration(180*time.Millisecond), anim.FPS(24))
 		cmd = tea.Batch(cmd, c.entrance.Show())
@@ -285,13 +297,30 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return c, cmd
 }
 
+func (c *Client) shortcutMenu() chrome.ShortcutMenu {
+	host := c.visible()
+	menu := chrome.NewShortcutMenu(host.shortcuts(), c.keysSelected, c.keysOffset, host.width, host.height)
+	c.keysSelected, c.keysOffset = menu.Cursor()
+	return menu
+}
+
+func (c *Client) runShortcut(label string, col int) (tea.Model, tea.Cmd) {
+	key, ok := shortcutKey(label, col)
+	if !ok {
+		return c, nil
+	}
+	c.keysOpen = false
+	if key.Code == tea.KeyF1 {
+		return c, nil
+	}
+	return c.Update(key)
+}
+
 func (c *Client) View() tea.View {
 	view := c.contentView()
 	if c.keysOpen {
 		host := c.visible()
-		help := host.keys(chrome.KeyList)
-		lines := strings.Split(help, "\n")
-		view.SetContent(host.theme().Shortcuts(view.Content, lines, &c.keysOffset, host.width, host.height))
+		view.SetContent(c.shortcutMenu().Render(view.Content, host.width, host.height))
 		view.Cursor = nil
 	}
 	if c.side != 0 {

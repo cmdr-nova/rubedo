@@ -40,10 +40,9 @@ type Page struct {
 }
 
 type Chrome struct {
-	Shortcuts func(string, []string, *int, int, int) string
-	Title     func(int, string, string) string
-	Rule      lipgloss.Style
-	Divider   string
+	Title   func(int, string, string) string
+	Rule    lipgloss.Style
+	Divider string
 }
 
 const SideWidth = 96

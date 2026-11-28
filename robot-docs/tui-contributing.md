@@ -56,7 +56,9 @@ that, and Escape last. Prefer a short verb for an action or a noun for a
 destination. Use back for navigation, cancel for an edit or confirmation, close
 for a panel, quit for leaving the client, and hide when work continues. The
 compact footer keeps labels and drops secondary actions as it narrows. F1 shows
-the active screen’s shortcut list using the same hint definitions.
+the active screen’s shortcut list using the same hint definitions. Set
+`Hint.AliasFor` to the primary binding when two shortcuts run the same action.
+Actions with the same description can still do different things.
 
 | Key                                          | Action                                                       |
 | -------------------------------------------- | ------------------------------------------------------------ |
