@@ -125,6 +125,10 @@ func svSep() string { return chrome.DefaultStyles.Decor.Render(" │ ") }
 // Page shows the grouped session list beside its preview when there is room,
 // and the list alone on narrow terminals.
 func (m *SessionViewer) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m *SessionViewer) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	m.ensure()
 	width := cmp.Or(m.Width, 80)
 	now := m.clock()
@@ -141,7 +145,7 @@ func (m *SessionViewer) Page() terminalui.Page {
 		FilterBounds: &m.filterBounds,
 		ListBounds:   &m.listBounds,
 		DetailBounds: &m.detailBounds,
-		Footer:       m.footer(chrome.FooterLine, width, now),
+		Footer:       m.footer(render, width, now),
 	}
 }
 
@@ -288,7 +292,7 @@ func (m SessionViewer) brandName() string {
 // footer is the keys and the status, or the question while one is asked.
 func (m SessionViewer) footer(render chrome.FooterRenderer, width int, now time.Time) string {
 	if m.confirm.Asking() {
-		return m.confirm.Footer(width, "")
+		return m.confirm.RenderFooter(render, width, "")
 	}
 	status, urgent := m.footerStatus(now)
 	return render(width, m.hints(), status, urgent)
@@ -330,24 +334,24 @@ func (m SessionViewer) rowActions() []chrome.Hint {
 func (m SessionViewer) hints() []chrome.Hint {
 	switch {
 	case m.rename.Active():
-		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}, {Key: "", Does: "blank restores title"}}
+		return append(chrome.RenameHints(), chrome.Hint{Does: "blank restores title"})
 	case m.ArchiveView:
 		if _, ok := m.Highlighted(); !ok {
 			return []chrome.Hint{{Key: "esc", Does: "back"}}
 		}
-		return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}}, m.rowActions(), []chrome.Hint{{Key: "esc", Does: "back"}})
+		return slices.Concat([]chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "open"}}, m.rowActions(), []chrome.Hint{{Key: "esc", Does: "back"}})
 	}
 	esc := "quit"
 	if m.HasActive {
 		esc = "back"
 	}
 	if m.filterMenu {
-		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
+		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "space", Does: "toggle"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "close"}}
 	}
 	if item, ok := m.Highlighted(); !ok || m.section[item.ID] == secAction {
-		return []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}}
+		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}, {Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}}
 	}
-	return slices.Concat([]chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}}, m.rowActions(), []chrome.Hint{{Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}})
+	return slices.Concat([]chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "open"}, {Key: "ctrl+t", Does: "filters"}}, m.rowActions(), []chrome.Hint{{Key: "tab", Does: "groups"}, {Key: "ctrl+f", Does: "folders"}, {Key: "esc", Does: esc}})
 }
 
 // counts is how many sessions the list holds, and how many of them today.
@@ -372,8 +376,7 @@ func (m SessionViewer) counts(now time.Time) string {
 // column renders items with section headings at exactly width × height,
 // scrolled to keep the cursor visible.
 func (m *SessionViewer) column(width, height int, now time.Time) []string {
-	m.rowIDs = slices.Grow(m.rowIDs[:0], height)[:height]
-	clear(m.rowIDs)
+	rows := m.measureListRows(height)
 	if len(m.Filtered) == 0 {
 		message := "   No matching sessions"
 		switch {
@@ -385,6 +388,39 @@ func (m *SessionViewer) column(width, height int, now time.Time) []string {
 		return scrollWindow([]string{chrome.DefaultStyles.Faint.Render(message)}, -1, width, height)
 	}
 
+	out := make([]string, height)
+	cols := svLayout(width)
+	for i, row := range rows {
+		var line string
+		switch {
+		case row.id != "":
+			item := m.Filtered[row.index]
+			session, _ := m.session(row.id)
+			line = m.row(item, session, row.section, row.index == m.Cursor, width, cols, now)
+		case row.overflow:
+			line = chrome.DefaultStyles.Faint.Render("   ···")
+		case row.section != secAction:
+			line = chrome.SectionRule(sectionTitles[row.section], m.sectionCounts[row.section], width)
+		}
+		out[i] = chrome.Fit(line, width)
+	}
+	return out
+}
+
+// Keep the painted ID so a refresh between drawing and clicking cannot
+// turn the same screen row into an action on another session.
+type sessionListRow struct {
+	id             string
+	index, section int
+	overflow       bool
+}
+
+func (m *SessionViewer) measureListRows(height int) []sessionListRow {
+	m.visibleRows = slices.Grow(m.visibleRows[:0], height)[:height]
+	clear(m.visibleRows)
+	if len(m.Filtered) == 0 {
+		return m.visibleRows
+	}
 	selectedAt, total := -1, 0
 	for _, group := range m.groups {
 		if group.section != secAction {
@@ -411,26 +447,19 @@ func (m *SessionViewer) column(width, height int, now time.Time) []string {
 	}
 	m.windowStart = start
 	end := min(total, start+height)
-	out := make([]string, height)
-	blank := strings.Repeat(" ", width)
-	for i := range out {
-		out[i] = blank
-	}
 	// Overflow markers replace edge rows rather than adding to the window.
 	first, last := start, end
 	if total > height && height >= 3 {
-		more := chrome.Fit(chrome.DefaultStyles.Faint.Render("   ···"), width)
 		if start > 0 {
-			out[0] = more
+			m.visibleRows[0].overflow = true
 			first++
 		}
 		if end < total {
-			out[height-1] = more
+			m.visibleRows[height-1].overflow = true
 			last--
 		}
 	}
 
-	cols := svLayout(width)
 	position := 0
 	for _, group := range m.groups {
 		if group.section != secAction {
@@ -438,20 +467,17 @@ func (m *SessionViewer) column(width, height int, now time.Time) []string {
 				position++
 			}
 			if position >= first && position < last {
-				out[position-start] = chrome.Fit(chrome.SectionRule(sectionTitles[group.section], m.sectionCounts[group.section], width), width)
+				m.visibleRows[position-start].section = group.section
 			}
 			position++
 		}
 		for offset := max(0, first-position); offset < min(group.count, last-position); offset++ {
 			index := group.first + offset
-			item := m.Filtered[index]
-			session, _ := m.session(item.ID)
-			m.rowIDs[position+offset-start] = item.ID
-			out[position+offset-start] = chrome.Fit(m.row(item, session, group.section, index == m.Cursor, width, cols, now), width)
+			m.visibleRows[position+offset-start] = sessionListRow{id: m.Filtered[index].ID, index: index, section: group.section}
 		}
 		position += group.count
 	}
-	return out
+	return m.visibleRows
 }
 
 // scrollWindow shows exactly width × height of lines, centred on selectedAt
@@ -797,9 +823,9 @@ func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
 	}
 	hints := m.hints()
 	if m.filterMenu {
-		hints = append(hints, chrome.Hint{Key: "tab/shift+tab", Does: "select", AliasFor: "↑↓"}, chrome.Hint{Key: "ctrl+n/p", Does: "select", AliasFor: "↑↓"}, chrome.Hint{Key: "ctrl+t", Does: "close", AliasFor: "esc"})
+		hints = append(hints, chrome.Hint{Key: chrome.TabKeys, Does: "select", AliasFor: chrome.VerticalKeys}, chrome.Hint{Key: chrome.NextPreviousKeys, Does: "select", AliasFor: chrome.VerticalKeys}, chrome.Hint{Key: "ctrl+t", Does: "close", AliasFor: "esc"})
 	} else {
-		hints = append(hints, chrome.Hint{Key: "ctrl+p/n", Does: "select", AliasFor: "↑↓"})
+		hints = append(hints, chrome.Hint{Key: chrome.PreviousNextKeys, Does: "select", AliasFor: chrome.VerticalKeys})
 		if _, _, suggestions := m.suggestions(); len(suggestions) > 0 {
 			for i := range hints {
 				switch hints[i].Key {
@@ -813,7 +839,7 @@ func (m SessionViewer) Keys(width int, render chrome.FooterRenderer) string {
 		} else {
 			hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "groups", AliasFor: "tab"})
 			if m.SearchInput.Value() == "" {
-				hints = append(hints, chrome.Hint{Key: "←→", Does: "groups", AliasFor: "tab"})
+				hints = append(hints, chrome.Hint{Key: chrome.HorizontalKeys, Does: "groups", AliasFor: "tab"})
 			}
 		}
 		if m.ArchiveView {

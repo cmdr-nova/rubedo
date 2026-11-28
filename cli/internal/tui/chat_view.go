@@ -367,7 +367,8 @@ func (m ChatModel) reaching() string {
 // with its glance column, and the input block — are built once per change and
 // reused, and a frame nothing changed in returns the string the last one
 // returned, so Bubble Tea's own comparison can skip parsing and painting it.
-func (m *ChatModel) View() string {
+func (m *ChatModel) View() string { return m.ViewWithFooter(chrome.FooterLine) }
+func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	if m.frame == nil {
 		m.frame = &frameCache{}
 	}
@@ -377,7 +378,7 @@ func (m *ChatModel) View() string {
 		Notices:  m.noticeRows(width),
 		Messages: m.body(),
 		Rule:     chrome.DefaultStyles.Decor.Render(strings.Repeat("─", width)),
-		Footer:   m.renderFooter(),
+		Footer:   m.footerLine(render),
 	}
 	// one row: a job's command may span lines, or run past the width
 	status := ansi.Truncate(oneLine(m.statusLine()), width, "…")
@@ -414,9 +415,7 @@ func (m *ChatModel) View() string {
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)
-		m.frame.composerTop = 2 + len(page.Notices) + len(page.Messages) + 2 + len(page.Accessories) + len(page.Input)
 		lines := m.composer()
-		m.frame.composerHeight = len(lines)
 		page.Input = append(page.Input, lines...)
 		if menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width); menu != "" {
 			page.Input = append(page.Input, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
@@ -472,7 +471,6 @@ type frameCache struct {
 	bodyKey     bodyKey
 	composerKey composerKey
 
-	composerTop, composerHeight            int
 	sidebarReady, bodyReady, composerReady bool
 }
 

@@ -40,8 +40,8 @@ const (
 // Screen binds a model's three terminal operations to the same route.
 type Screen struct {
 	Keys   func(int, chrome.FooterRenderer) string
-	Page   func() terminalui.Page
-	Draw   func() string
+	Page   func(chrome.FooterRenderer) terminalui.Page
+	Draw   func(chrome.FooterRenderer) string
 	Input  func(tea.Msg) tea.Cmd
 	Resize func(int, int)
 }
@@ -49,11 +49,11 @@ type Screen struct {
 func BindPage[T any, P interface {
 	*T
 	Update(tea.Msg) (T, tea.Cmd)
-	Page() terminalui.Page
+	PageWithFooter(chrome.FooterRenderer) terminalui.Page
 	Keys(int, chrome.FooterRenderer) string
 	SetSize(int, int)
 }](p P) Screen {
-	return Screen{Keys: p.Keys, Page: p.Page, Resize: p.SetSize, Input: func(msg tea.Msg) tea.Cmd {
+	return Screen{Keys: p.Keys, Page: p.PageWithFooter, Resize: p.SetSize, Input: func(msg tea.Msg) tea.Cmd {
 		next, cmd := p.Update(msg)
 		*p = next
 		return cmd
@@ -75,6 +75,8 @@ type Workspace interface {
 
 type Client struct {
 	painted                  *tea.View
+	footerSpans              []chrome.FooterSpan
+	rowPick                  *terminalui.RowPick
 	theme                    func() terminalui.Chrome
 	workspace                Workspace
 	screens                  [RouteCount]Screen
@@ -106,6 +108,9 @@ func (c *Client) visible() *Client {
 // presentation frames, so a forwarded message cannot start a second animation.
 func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	c.painted = nil
+	host := c.visible()
+	host.rowPick = nil
+	host.footerSpans = nil
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
 		switch c.visible().workspace.Route() {
 		case Chat, Sessions, Agents, Folders: // These screens use the pointer position.
@@ -243,7 +248,7 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return c, nil
 		}
 		if click.Y != host.height-1 {
-			if pick := host.pickRow(click.X, click.Y); pick != nil {
+			if pick := host.rowPick.Hit(image.Pt(click.X, click.Y)); pick != nil {
 				if pick.Action != "" {
 					for _, hint := range host.shortcuts() {
 						if hint.Key == pick.Action && hint.Does == pick.Description {
@@ -346,13 +351,23 @@ func (c *Client) contentView() tea.View {
 	if c.painted == nil || !animated {
 		screen := host.screens[route]
 		var body string
+		host.footerSpans = nil
+		footer := func(w int, h []chrome.Hint, status string, urgent bool) string {
+			line, spans := chrome.LayoutFooter(w, h, status, urgent)
+			if len(h) > 0 {
+				host.footerSpans = spans
+			}
+			return line
+		}
+		host.rowPick = nil
 		host.detailBounds = image.Rectangle{}
 		if host.detailRoute != route {
 			host.detailOffset = 0
 		}
 		host.detailRoute = route
 		if screen.Page != nil {
-			page := screen.Page()
+			page := screen.Page(footer)
+			host.rowPick = page.Pick
 			page.DetailBounds = &host.detailBounds
 			if detail := page.Detail; detail != nil && host.detailOffset > 0 {
 				page.Detail = func(w, h int) []string {
@@ -367,7 +382,7 @@ func (c *Client) contentView() tea.View {
 			}
 			body = page.Render(host.width, host.height, host.theme())
 		} else {
-			body = screen.Draw()
+			body = screen.Draw(footer)
 		}
 		view := tea.NewView(host.workspace.Overlay(body))
 		view.WindowTitle = host.workspace.WindowTitle()

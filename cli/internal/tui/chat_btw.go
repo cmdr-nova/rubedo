@@ -378,7 +378,7 @@ func (m ChatModel) btwPanelHints(hasAnswer bool) []chrome.Hint {
 		}
 	}
 	if hasAnswer {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "scroll"})
+		hints = append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "scroll"})
 	}
 	return append(hints, chrome.Hint{Key: "esc", Does: "close"})
 }

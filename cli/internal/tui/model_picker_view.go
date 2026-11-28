@@ -85,6 +85,10 @@ func (m ModelPickerModel) tag(r modelRow) string {
 }
 
 func (m ModelPickerModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m ModelPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	pick := &terminalui.RowPick{}
 	f := terminalui.Page{Pick: pick,
@@ -93,7 +97,7 @@ func (m ModelPickerModel) Page() terminalui.Page {
 		Filter: chrome.PromptLead() + m.search.View(),
 		List:   func(w, h int) []string { return m.list(w, h, pick) },
 		Detail: m.details,
-		Footer: m.footer(chrome.FooterLine, width),
+		Footer: m.footer(render, width),
 	}
 	if r, ok := m.highlighted(); ok {
 		f.Summary = m.summary(r)
@@ -496,13 +500,13 @@ func (m ModelPickerModel) details(width, height int) []string {
 
 func (m ModelPickerModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() {
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
-	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
 	if !m.Saving {
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "use model"})
 	}
-	hints = append(hints, chrome.Hint{Key: "←→", Does: "reasoning"}, chrome.Hint{Key: "ctrl+s", Does: "save default"})
+	hints = append(hints, chrome.Hint{Key: chrome.HorizontalKeys, Does: "reasoning"}, chrome.Hint{Key: "ctrl+s", Does: "save default"})
 	if r, ok := m.highlighted(); ok && m.effort(r) != "inherit" {
 		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "inherit"})
 	}

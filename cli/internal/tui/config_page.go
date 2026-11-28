@@ -597,7 +597,7 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 
 // hints are the keys this screen answers now for the highlighted row.
 func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
-	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
 	switch kind := place.setting.Kind; {
 	case !ok:
 		if row, selected := m.highlighted(); selected && (row.key == "account" || row.key == "service") {
@@ -608,7 +608,7 @@ func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
 	case kind == daemon.SettingMap && place.entry != "":
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
 	case kind == daemon.SettingChoices && place.entry != "":
-		hints = append(hints, chrome.Hint{Key: "←→", Does: "pick"})
+		hints = append(hints, chrome.Hint{Key: chrome.HorizontalKeys, Does: "pick"})
 	case kind != daemon.SettingInfo && !place.inline():
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"})
 	}
@@ -656,7 +656,7 @@ func (m ConfigPageModel) footer(render chrome.FooterRenderer, width int) string 
 		}
 		return render(width, hints, status, urgent)
 	case m.confirm.Asking():
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	place, ok := m.current()
 	return render(width, m.hints(place, ok), status, urgent)
@@ -682,6 +682,10 @@ func (m ConfigPageModel) formList(width, height int, pick *terminalui.RowPick) [
 }
 
 func (m ConfigPageModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m ConfigPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
 	lv.Empty = "No settings."
@@ -698,7 +702,7 @@ func (m ConfigPageModel) Page() terminalui.Page {
 			title = "/settings › " + m.paneLabel
 		}
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(chrome.FooterLine, width))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(title), "", m.footer(render, width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formList(w, h, frame.Pick) }
 	} else if m.paneOwner != "" {

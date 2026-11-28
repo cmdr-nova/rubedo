@@ -58,7 +58,13 @@ for a panel, quit for leaving the client, and hide when work continues. The
 compact footer keeps labels and drops secondary actions as it narrows. F1 shows
 the active screen’s shortcut list using the same hint definitions. Set
 `Hint.AliasFor` to the primary binding when two shortcuts run the same action.
-Actions with the same description can still do different things.
+Keep the input in `Hint.Key`. Use `Hint.Label` for a different caption, and use
+the paired binding constants in `chrome` for labels such as ↑↓. The footer
+records clickable cell spans for the hints it displays. F1 uses the full list.
+
+Use the row targets recorded when the page was drawn to handle list clicks. In
+chat, use `ChatModel.chatLayout` for transcript, editor, and suggestion row
+bounds. Include notices and wrapped input when sizing the viewport.
 
 | Key                                          | Action                                                       |
 | -------------------------------------------- | ------------------------------------------------------------ |

@@ -410,12 +410,12 @@ func (m ChatModel) update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Err == nil && msg.Status != nil && msg.Revision == m.statusRevision {
-			previousChrome := m.chromeRows()
+			previousHeight := m.chatLayout().transcriptHeight
 			m.Status = *msg.Status
 			m.Glances = msg.Glances
 			if m.sidebarWidth() != m.layoutSidebar {
 				m.SetSize(m.Width, m.Height)
-			} else if m.chromeRows() != previousChrome {
+			} else if m.chatLayout().transcriptHeight != previousHeight {
 				m.syncViewportHeight()
 			}
 			defer m.reseedMood()

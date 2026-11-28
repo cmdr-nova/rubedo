@@ -20,7 +20,7 @@ func (m *ChatModel) syncViewportHeight() {
 	if m == nil || m.History == nil || m.Height <= 0 {
 		return
 	}
-	m.Viewport.SetHeight(max(1, m.Height-6-m.chromeRows()))
+	m.Viewport.SetHeight(m.chatLayout().transcriptHeight)
 	m.refreshViewportContent()
 }
 
@@ -469,7 +469,7 @@ func (m *ChatModel) settleActiveStream() {
 }
 
 func (m *ChatModel) refreshViewportContent() int {
-	if m.Viewport.Height() != max(1, m.Height-6-m.chromeRows()) {
+	if m.Viewport.Height() != m.chatLayout().transcriptHeight {
 		m.SetSize(m.Width, m.Height)
 		return m.scrollLimit
 	}

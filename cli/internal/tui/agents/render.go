@@ -205,7 +205,8 @@ func (m Model) graphOffset(height int) int {
 	return max(0, min(bottom-height, y-1))
 }
 
-func (m *Model) View() string {
+func (m *Model) View() string { return m.ViewWithFooter(chrome.FooterLine) }
+func (m *Model) ViewWithFooter(render chrome.FooterRenderer) string {
 	if m.Width <= 0 || m.Height <= 0 {
 		return ""
 	}
@@ -265,7 +266,7 @@ func (m *Model) View() string {
 		status = chrome.DefaultStyles.Muted.Render(m.notice)
 	}
 	if m.confirm.Asking() {
-		page.Actions = strings.Split(m.confirm.Footer(max(1, m.Width), ""), "\n")
+		page.Actions = strings.Split(m.confirm.RenderFooter(render, max(1, m.Width), ""), "\n")
 	} else {
 		page.Actions = append(page.Actions, " "+status)
 	}
@@ -282,18 +283,21 @@ func (m *Model) View() string {
 	switch n := m.nodes[m.rename.ID]; {
 	case m.confirm.Asking():
 	case m.find.active():
-		page.Actions = append(page.Actions, " "+m.findLine(), chrome.FooterLine(m.Width, hints, "", false))
+		page.Actions = append(page.Actions, " "+m.findLine(), render(m.Width, hints, "", false))
 	case n != nil && m.rename.Active():
-		page.Actions = append(page.Actions, " "+chrome.DefaultStyles.Prompt.Render("✎ ")+m.rename.View(m.Width-chrome.PromptMarkWidth-1), " "+chrome.RenameHints("restores "+renameBlank(n)))
+		draft := " " + chrome.DefaultStyles.Prompt.Render("✎ ") + m.rename.View(m.Width-chrome.PromptMarkWidth-1)
+		keys := render(m.Width, chrome.RenameHints(), "", false)
+		note := chrome.DefaultStyles.Faint.Render("empty restores " + renameBlank(n))
+		page.Actions = append(page.Actions, draft, keys+chrome.DefaultStyles.Decor.Render(" · ")+note)
 	default:
-		page.Actions = append(page.Actions, " "+chrome.PromptLead()+input, chrome.FooterLine(m.Width, hints, "", false))
+		page.Actions = append(page.Actions, " "+chrome.PromptLead()+input, render(m.Width, hints, "", false))
 	}
 	return page.Render(m.Width, m.Height)
 }
 
 func (m Model) hints() []chrome.Hint {
 	if m.find.active() {
-		return []chrome.Hint{{Key: "↑↓", Does: "next match"}, {Key: "enter", Does: "open"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "next match"}, {Key: "enter", Does: "open"}, {Key: "esc", Does: "back"}}
 	}
 	verb, exit := "open", "back"
 	if m.input.Value() != "" {
@@ -313,7 +317,7 @@ func (m Model) Keys(width int, render chrome.FooterRenderer) string {
 		return render(width, m.confirm.Hints(""), "", false)
 	}
 	if m.rename.Active() {
-		return render(width, []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}, "", false)
+		return render(width, chrome.RenameHints(), "", false)
 	}
 	return render(width, m.hints(), "", false)
 }

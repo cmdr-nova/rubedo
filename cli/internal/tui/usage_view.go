@@ -504,7 +504,7 @@ func (m UsageModel) asOf() string {
 }
 
 func (m UsageModel) footer(render chrome.FooterRenderer, width int) string {
-	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
 	if m.Error != "" {
 		// A failed read offers the retry every list screen offers.
 		hints = []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
@@ -523,6 +523,10 @@ func (m UsageModel) footer(render chrome.FooterRenderer, width int) string {
 }
 
 func (m UsageModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m UsageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	switch {
 	case m.Loading:
@@ -533,7 +537,7 @@ func (m UsageModel) Page() terminalui.Page {
 		lv.Empty = "Nothing used yet."
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/usage")
-	f := lv.frame(title, chrome.DefaultStyles.Faint.Render(m.period()), m.footer(chrome.FooterLine, max(1, m.Width)))
+	f := lv.frame(title, chrome.DefaultStyles.Faint.Render(m.period()), m.footer(render, max(1, m.Width)))
 	f.Summary = m.summary()
 	return f
 }

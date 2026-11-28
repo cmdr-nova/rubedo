@@ -1,8 +1,9 @@
 package chrome
 
 import (
-	"github.com/charmbracelet/x/ansi"
 	"slices"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 type FooterRenderer func(int, []Hint, string, bool) string
@@ -16,7 +17,7 @@ func orderedHints(hints []Hint) []Hint {
 			return 0
 		case h.Key == "enter":
 			return 1
-		case h.Key == "↑↓" || h.Key == "←→" || h.Key == "tab/↑↓":
+		case h.Key == VerticalKeys || h.Key == HorizontalKeys || h.Key == TabArrowKeys:
 			return 2
 		default:
 			return 3
@@ -27,9 +28,9 @@ func orderedHints(hints []Hint) []Hint {
 	return out
 }
 
-func FitHints(hints []Hint, room int) string {
+func fitHints(hints []Hint, room int) (string, []Hint) {
 	if room <= 0 {
-		return ""
+		return "", nil
 	}
 	ordered := orderedHints(hints)
 	var exit []Hint
@@ -47,19 +48,24 @@ func FitHints(hints []Hint, room int) string {
 			continue
 		}
 		if line := " " + KeyHints(list...); ansi.StringWidth(line) <= room {
-			return line
+			return line, list
 		}
 	}
 	if len(ordered) > 0 && len(exit) > 0 {
 		line := " " + KeyHints(ordered[0], exit[0])
 		if ansi.StringWidth(line) <= room {
-			return line
+			return line, []Hint{ordered[0], exit[0]}
 		}
 	}
+	fallback := exit
 	if len(ordered) > 0 {
-		return " " + ansi.Truncate(KeyHints(ordered[0]), max(0, room-1), "…")
+		fallback = ordered[:1]
 	}
-	return " " + ansi.Truncate(KeyHints(exit...), max(0, room-1), "…")
+	line := KeyHints(fallback...)
+	if ansi.StringWidth(line) <= room-1 {
+		return " " + line, fallback
+	}
+	return " " + ansi.Truncate(line, max(0, room-1), "…"), nil
 }
 
 // ShortcutHints includes F1 in the active screen's advertised actions.

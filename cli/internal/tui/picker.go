@@ -27,6 +27,8 @@ type PickerSelectMsg struct {
 type PickerCancelMsg struct{}
 
 type PickerModel struct {
+	// Text is the part of the search that matches items; all of it when nil.
+	Text        func(search string) string
 	Title       string
 	Items       []PickerItem
 	Filtered    []PickerItem
@@ -35,8 +37,6 @@ type PickerModel struct {
 	Width       int
 	Height      int
 	WithSearch  bool
-	// Text is the part of the search that matches items; all of it when nil.
-	Text func(search string) string
 }
 
 func NewPickerModel(title string, items []PickerItem, withSearch bool, initialSelection string) PickerModel {
@@ -202,6 +202,6 @@ func (m PickerModel) View() string {
 		b.WriteString(m.SearchInput.View())
 	}
 	b.WriteByte('\n')
-	b.WriteString(chrome.KeyHints(chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "enter", Does: "choose"}, chrome.Hint{Key: "esc", Does: "cancel"}))
+	b.WriteString(chrome.KeyHints(chrome.Hint{Key: chrome.VerticalKeys, Does: "select"}, chrome.Hint{Key: "enter", Does: "choose"}, chrome.Hint{Key: "esc", Does: "cancel"}))
 	return b.String()
 }

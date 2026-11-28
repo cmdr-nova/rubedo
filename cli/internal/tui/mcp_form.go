@@ -248,7 +248,7 @@ func (f *mcpForm) footer(render chrome.FooterRenderer, width int) string {
 	switch f.current() {
 	case fieldTransport:
 		if f.Editing == "" {
-			own = []chrome.Hint{{Key: "←→", Does: "http or stdio"}}
+			own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "http or stdio"}}
 		}
 	case fieldToken:
 		note = "optional · sent as an Authorization: Bearer header"

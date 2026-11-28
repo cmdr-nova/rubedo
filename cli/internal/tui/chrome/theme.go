@@ -285,6 +285,8 @@ func Located(name, place string) string {
 // Hint is a key and what it does.
 type Hint struct {
 	Key, Does string
+	// Label overrides the printed key without changing its binding.
+	Label string
 	// AliasFor identifies the primary key for this binding in the F1 menu.
 	AliasFor string
 }
@@ -298,9 +300,9 @@ func KeyHints(hints ...Hint) string {
 		case h.Key == "":
 			parts[i] = DefaultStyles.Faint.Render(h.Does)
 		case h.Does == "":
-			parts[i] = DefaultStyles.Prompt.Bold(true).Render(h.Key)
+			parts[i] = DefaultStyles.Prompt.Bold(true).Render(h.KeyLabel())
 		default:
-			parts[i] = DefaultStyles.Prompt.Bold(true).Render(h.Key) + " " + DefaultStyles.Faint.Render(h.Does)
+			parts[i] = DefaultStyles.Prompt.Bold(true).Render(h.KeyLabel()) + " " + DefaultStyles.Faint.Render(h.Does)
 		}
 	}
 	return strings.Join(parts, DefaultStyles.Decor.Render(" · "))

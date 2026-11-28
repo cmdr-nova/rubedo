@@ -19,6 +19,10 @@ import (
 // channels or DMs beside the highlighted one. A form takes the list's place,
 // and a question takes the footer.
 func (m DiscordPageModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m DiscordPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/discord")
 	lv, right := m.listView, chrome.DefaultStyles.Faint.Render("all sessions")
 	bot, open := m.bot(m.Open)
@@ -29,7 +33,7 @@ func (m DiscordPageModel) Page() terminalui.Page {
 	} else {
 		lv.Empty = "No bots match."
 	}
-	frame := lv.frame(title, right, m.footer(chrome.FooterLine, max(1, m.Width)))
+	frame := lv.frame(title, right, m.footer(render, max(1, m.Width)))
 	switch {
 	case m.Form != nil:
 		frame.Filter, frame.Detail = "", nil
@@ -189,7 +193,7 @@ func (m DiscordPageModel) footer(render chrome.FooterRenderer, width int) string
 	case m.Person != nil:
 		return m.formFooter(render, width, m.Person.footer(render, width))
 	case m.confirm.Asking():
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	status, urgent := m.status()
 	return render(width, m.hints(), status, urgent)

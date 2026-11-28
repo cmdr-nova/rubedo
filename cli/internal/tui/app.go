@@ -88,10 +88,10 @@ type Workspace struct {
 	PageView         PageViewModel
 	Login            LoginModel
 	Agents           agents.Model
-	SessionPicker    SessionViewer
 	// listedFilter is the filter the last listing was asked under.
 	listedFilter   daemon.SessionFilter
 	Chat           ChatModel
+	SessionPicker  SessionViewer
 	Width          int
 	Height         int
 	State          AppState
@@ -631,7 +631,7 @@ func (m *Workspace) chatInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 func (m *Workspace) mount() {
-	chat := terminalclient.Screen{Keys: func(w int, r chrome.FooterRenderer) string { return m.Chat.Keys(w, r) }, Input: m.chatInput, Draw: m.Chat.View, Resize: func(w, h int) {
+	chat := terminalclient.Screen{Keys: func(w int, r chrome.FooterRenderer) string { return m.Chat.Keys(w, r) }, Input: m.chatInput, Draw: m.Chat.ViewWithFooter, Resize: func(w, h int) {
 		if m.ActiveSession != nil && m.Chat.History != nil {
 			m.Chat.SetSize(w, h)
 		}
@@ -647,13 +647,15 @@ func (m *Workspace) mount() {
 		return cmd
 	}
 	sessions.Page = nil
-	sessions.Draw = func() string {
-		base := m.sessionsPage().Render(m.Width, m.Height, pageTheme())
+	sessions.Draw = func(render chrome.FooterRenderer) string {
+		base := m.sessionsPageWithFooter(render).Render(m.Width, m.Height, pageTheme())
 		return m.SessionPicker.filterOverlay(base)
 	}
 	folders := terminalclient.BindPage(&m.FolderPicker)
 	folders.Page = nil
-	folders.Draw = func() string { return m.FolderPicker.Page().Render(m.Width, m.Height, pageTheme()) }
+	folders.Draw = func(render chrome.FooterRenderer) string {
+		return m.FolderPicker.PageWithFooter(render).Render(m.Width, m.Height, pageTheme())
+	}
 	m.Client = terminalclient.New(m, [terminalclient.RouteCount]terminalclient.Screen{
 		terminalclient.Chat:         chat,
 		terminalclient.Sessions:     sessions,
@@ -670,7 +672,7 @@ func (m *Workspace) mount() {
 		terminalclient.Settings:     terminalclient.BindPage(&m.Settings),
 		terminalclient.Agents: {
 			Keys:   func(w int, r chrome.FooterRenderer) string { return m.Agents.Keys(w, r) },
-			Draw:   func() string { return m.Agents.View() },
+			Draw:   func(r chrome.FooterRenderer) string { return m.Agents.ViewWithFooter(r) },
 			Resize: m.Agents.SetSize,
 			Input: func(msg tea.Msg) tea.Cmd {
 				next, cmd := m.Agents.Update(msg)

@@ -111,6 +111,10 @@ func (m LoginModel) overlay(screen string) string {
 }
 
 func (m LoginModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m LoginModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	path := "/accounts"
 	if m.destination != "" {
@@ -138,7 +142,7 @@ func (m LoginModel) Page() terminalui.Page {
 	if right != "" {
 		right = chrome.DefaultStyles.Faint.Render(right)
 	}
-	footer := m.footer(chrome.FooterLine, width)
+	footer := m.footer(render, width)
 	if m.Step == StepChoose && m.accountsEmpty() {
 		pick := &terminalui.RowPick{}
 		return terminalui.Page{Pick: pick, Title: title, Meta: right, List: func(w, h int) []string { return m.firstRunList(w, h, pick) }, Footer: footer}
@@ -298,9 +302,9 @@ func (m LoginModel) hints() []chrome.Hint {
 	case (m.Step == StepModels || m.Step == StepOAuthModels) && !m.listing():
 		return []chrome.Hint{{Key: "esc", Does: "back"}}
 	case m.Step == StepCredential:
-		return []chrome.Hint{{Key: "space", Does: "toggle"}, {Key: "enter", Does: m.enterVerb()}, {Key: "↑↓", Does: "select"}, {Key: "esc", Does: "back"}}
+		return []chrome.Hint{{Key: "space", Does: "toggle"}, {Key: "enter", Does: m.enterVerb()}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "esc", Does: "back"}}
 	case m.listing():
-		hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
+		hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
 		if verb := m.enterVerb(); verb != "" {
 			hints = append(hints, chrome.Hint{Key: "enter", Does: verb})
 		}
@@ -439,13 +443,13 @@ func (m LoginModel) footer(render chrome.FooterRenderer, width int) string {
 		return m.accountsFooter(render, width)
 	}
 	if m.Step == StepRemove && m.Removing.Kind == "account" {
-		return m.signOutFooter(width)
+		return m.signOutFooter(render, width)
 	}
 	if m.Step == StepRotationPrompt {
-		return render(width, []chrome.Hint{{Key: "↑↓", Does: "choose"}, {Key: "enter", Does: "continue"}, {Key: "esc", Does: "no"}}, chrome.DefaultStyles.Warning.Render(m.confirm.Prompt), true)
+		return render(width, []chrome.Hint{{Key: chrome.VerticalKeys, Does: "choose"}, {Key: "enter", Does: "continue"}, {Key: "esc", Does: "no"}}, chrome.DefaultStyles.Warning.Render(m.confirm.Prompt), true)
 	}
 	if m.Step == StepRemove {
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	if m.Error != "" {
 		return render(width, m.hints(), chrome.DefaultStyles.Error.Render(m.Error), true)

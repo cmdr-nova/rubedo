@@ -12,20 +12,32 @@ import (
 // a row of its own above the keys, and any other status gives way to them.
 // Narrow footers drop secondary actions before the exit hint.
 func FooterLine(width int, hints []Hint, status string, urgent bool) string {
+	line, _ := LayoutFooter(width, hints, status, urgent)
+	return line
+}
+
+type FooterSpan struct {
+	Key        string
+	Start, End int
+}
+
+// LayoutFooter measures the bindings chosen for the final row.
+func LayoutFooter(width int, hints []Hint, status string, urgent bool) (string, []FooterSpan) {
 	if len(hints) == 0 {
-		return StatusRows(width, status)
+		return StatusRows(width, status), nil
 	}
+	keys, visible := fitHints(hints, width-1)
 	if status != "" {
-		left := FitHints(hints, width-ansi.StringWidth(status)-3)
-		if left != "" && (urgent || left == FitHints(hints, width-1)) && ansi.StringWidth(left) <= width-ansi.StringWidth(status)-3 {
-			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status
+		left, fits := fitHints(hints, width-ansi.StringWidth(status)-3)
+		if left != "" && (urgent || left == keys) && ansi.StringWidth(left) <= width-ansi.StringWidth(status)-3 {
+			return left + strings.Repeat(" ", width-ansi.StringWidth(left)-ansi.StringWidth(status)-1) + status, footerSpans(fits)
 		}
 	}
-	keys := FitHints(hints, width-1)
+	spans := footerSpans(visible)
 	if urgent && status != "" {
-		return StatusRows(width, status) + "\n" + keys
+		return StatusRows(width, status) + "\n" + keys, spans
 	}
-	return keys
+	return keys, spans
 }
 
 // StatusRows is a status on rows of its own, wrapped to two at most.
@@ -36,4 +48,17 @@ func StatusRows(width int, status string) string {
 		rows[1] = ansi.Truncate(rows[1], max(1, width-3), "") + "…"
 	}
 	return " " + strings.Join(rows, "\n ")
+}
+
+func footerSpans(hints []Hint) []FooterSpan {
+	var spans []FooterSpan
+	x := 1
+	for _, h := range hints {
+		end := x + ansi.StringWidth(KeyHints(h))
+		if h.Key != "" {
+			spans = append(spans, FooterSpan{h.Key, x, end})
+		}
+		x = end + 3
+	}
+	return spans
 }

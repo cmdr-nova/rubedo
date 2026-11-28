@@ -233,17 +233,19 @@ func (l listView) list(width, height int) []string {
 	lines := layout.index.Window(l.Cursor, height, chrome.DefaultStyles.Faint.Render("   ···"), func(i int, selected bool) string {
 		return l.row(l.shown[i], selected, width, layout.lead, layout.name)
 	}, l.pick)
-	if p := l.pick; p != nil && p.Found && p.Steps == 0 {
+	if p := l.pick; p != nil {
 		r := l.rows[l.shown[l.Cursor].row]
-		x := p.Point.X - p.Bounds.Min.X - 2
-		action := chrome.Hint{}
-		if x >= 0 && x < ansi.StringWidth(r.lead) {
-			action = r.leadAction
+		p.SelectedAction = func(x int) (string, string) {
+			x -= 2
+			action := chrome.Hint{}
+			if x >= 0 && x < ansi.StringWidth(r.lead) {
+				action = r.leadAction
+			}
+			if r.scopeActions {
+				action = shelfAction(x, max(1, width-3))
+			}
+			return action.Key, action.Does
 		}
-		if r.scopeActions {
-			action = shelfAction(x, max(1, width-3))
-		}
-		p.Action, p.Description = action.Key, action.Does
 	}
 	for i, line := range lines {
 		lines[i] = chrome.Fit(line, width)

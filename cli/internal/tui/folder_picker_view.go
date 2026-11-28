@@ -69,6 +69,10 @@ func (m FolderPicker) visibleRows() (first, last int) {
 }
 
 func (m *FolderPicker) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m *FolderPicker) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	heading, title := "sessions by folder", ""
 	if !m.browse {
@@ -97,7 +101,7 @@ func (m *FolderPicker) Page() terminalui.Page {
 			}
 			return pane
 		},
-		Footer: m.footer(chrome.FooterLine, width),
+		Footer: m.footer(render, width),
 	}
 	if m.waitingForFolders() {
 		frame.Detail = nil
@@ -159,15 +163,15 @@ func (m FolderPicker) hints() []chrome.Hint {
 		hints = append(hints, m.retryHint())
 	}
 	if m.inSessions {
-		return append(hints, chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "enter", Does: "open"}, chrome.Hint{Key: "←", Does: "folders"})
+		return append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "select"}, chrome.Hint{Key: "enter", Does: "open"}, chrome.Hint{Key: "left", Does: "folders"})
 	}
 	row, ok := m.highlighted()
 	if ok {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "select"}, chrome.Hint{Key: "tab", Does: "open"})
+		hints = append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "select"}, chrome.Hint{Key: "tab", Does: "open"})
 	}
 	hints = append(hints, chrome.Hint{Key: "shift+tab", Does: "up"})
 	if ok && len(m.sessionsFor(row)) > 0 {
-		hints = append(hints, chrome.Hint{Key: "→", Does: "sessions"})
+		hints = append(hints, chrome.Hint{Key: "right", Does: "sessions"})
 	}
 	if ok && m.probe(row.hostKey).State == "needs_auth" {
 		hints = append(hints, chrome.Hint{Key: "ctrl+l", Does: "sign in"})

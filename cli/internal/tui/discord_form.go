@@ -182,10 +182,10 @@ func (f *discordForm) help() string {
 func (f *discordForm) footer(render chrome.FooterRenderer, width int) string {
 	var own []chrome.Hint
 	if f.current() == discordFieldSession && f.Editing == nil {
-		own = []chrome.Hint{{Key: "←→", Does: "choose"}}
+		own = []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}}
 	}
 	keys := append(own, chrome.Hint{Key: "ctrl+s", Does: "save"})
-	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
+	keys = append(keys, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"}, chrome.Hint{Key: "esc", Does: "cancel"})
 	return render(width, keys, "", false)
 }
 
@@ -243,7 +243,7 @@ func (f *discordPersonForm) view(width int, pick *terminalui.RowPick) []string {
 }
 
 func (f *discordPersonForm) footer(render chrome.FooterRenderer, width int) string {
-	return render(width, []chrome.Hint{{Key: "ctrl+s", Does: "allow"}, {Key: "enter", Does: "next"}, {Key: "tab/↑↓", Does: "move"}, {Key: "esc", Does: "cancel"}}, "", false)
+	return render(width, []chrome.Hint{{Key: "ctrl+s", Does: "allow"}, {Key: "enter", Does: "next"}, {Key: chrome.TabArrowKeys, Does: "move"}, {Key: "esc", Does: "cancel"}}, "", false)
 }
 
 func validDiscordName(name string) bool {

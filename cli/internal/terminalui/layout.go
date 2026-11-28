@@ -16,18 +16,45 @@ type Rows func(width, height int) []string
 // RowPick maps a pointer cell to navigation within the visible list. Renderers
 // record only selectable rows, after headers, clipping and overflow markers.
 type RowPick struct {
+	rows           map[int]int
+	SelectedAction func(x int) (key, description string)
+	Bounds         image.Rectangle
+	Offset         int
+}
+
+type RowTarget struct {
 	Action, Description string
-	Bounds              image.Rectangle
-	Point               image.Point
-	Offset              int
 	Steps               int
-	Found               bool
 }
 
 func (p *RowPick) Row(y, index, cursor int) {
-	if p != nil && p.Point.In(p.Bounds) && p.Point.Y == p.Bounds.Min.Y+y+p.Offset {
-		p.Steps, p.Found = index-cursor, index >= 0
+	if p == nil {
+		return
 	}
+	y += p.Offset
+	if index < 0 {
+		delete(p.rows, y)
+		return
+	}
+	if p.rows == nil {
+		p.rows = make(map[int]int)
+	}
+	p.rows[y] = index - cursor
+}
+
+func (p *RowPick) Hit(point image.Point) *RowTarget {
+	if p == nil || !point.In(p.Bounds) {
+		return nil
+	}
+	steps, ok := p.rows[point.Y-p.Bounds.Min.Y]
+	if !ok {
+		return nil
+	}
+	target := &RowTarget{Steps: steps}
+	if steps == 0 && p.SelectedAction != nil {
+		target.Action, target.Description = p.SelectedAction(point.X - p.Bounds.Min.X)
+	}
+	return target
 }
 
 type Page struct {

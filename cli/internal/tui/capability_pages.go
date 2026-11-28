@@ -675,7 +675,7 @@ func storedLabel(names daemon.MCPSecretNames) string {
 // the highlighted row or this extension state are left out.
 func (m CapabilityPageModel) hints(item capabilityItem, ok bool) []chrome.Hint {
 	mcp := m.Kind == "mcp"
-	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
 	if m.extensionOff() {
 		hints = append(hints, chrome.Hint{Key: "ctrl+t", Does: "enable extension"})
 	}
@@ -740,7 +740,7 @@ func (m CapabilityPageModel) diagnosticLine() string {
 
 func (m CapabilityPageModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.confirm.Asking() && !m.Saving {
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	status, urgent := m.status()
 	if m.Form != nil {
@@ -774,6 +774,10 @@ func (m CapabilityPageModel) formList(width, height int, pick *terminalui.RowPic
 }
 
 func (m CapabilityPageModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m CapabilityPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
 	noun := capabilityNouns[m.Kind]
@@ -784,7 +788,7 @@ func (m CapabilityPageModel) Page() terminalui.Page {
 	case m.Error != "" && len(m.Items) == 0:
 		lv.Empty = "Could not load " + noun + "s."
 	}
-	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(chrome.FooterLine, width))
+	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(render, width))
 	if m.Form != nil {
 		frame.Filter, frame.Detail, frame.List = "", nil, func(w, h int) []string { return m.formList(w, h, frame.Pick) }
 	} else {

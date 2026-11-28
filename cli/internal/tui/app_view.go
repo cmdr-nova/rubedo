@@ -107,8 +107,8 @@ func (m *Workspace) Overlay(content string) string {
 	}
 	return content
 }
-func (m *Workspace) sessionsPage() terminalui.Page {
-	page := m.SessionPicker.Page()
+func (m *Workspace) sessionsPageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+	page := m.SessionPicker.PageWithFooter(render)
 	for _, n := range m.Notices {
 		style := chrome.DefaultStyles.Faint
 		if n.Error {

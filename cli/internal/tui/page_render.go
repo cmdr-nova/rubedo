@@ -160,6 +160,10 @@ func pageNotice(msg pageActionExecutedMsg) string {
 // Page draws the rows beside the highlighted row's detail; a prompt or a
 // question takes the footer, and the filter rests while one is open.
 func (m PageViewModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m PageViewModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := cmp.Or(m.Width, 80)
 	lv := m.listView
 	lv.Empty = m.emptyText()
@@ -170,7 +174,7 @@ func (m PageViewModel) Page() terminalui.Page {
 	if m.Doc != nil {
 		right = chrome.DefaultStyles.Faint.Render(m.Doc.Summary)
 	}
-	f := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(m.Command), right, m.footer(chrome.FooterLine, width))
+	f := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render(m.Command), right, m.footer(render, width))
 	if m.Doc != nil && len(m.Doc.Rows) > 0 && !m.hasDetail() {
 		f.Detail = nil
 	}
@@ -234,7 +238,7 @@ func (m PageViewModel) textLead() string {
 // a notice, or work in flight.
 func (m PageViewModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.Mode == modeConfirm {
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	status, urgent := m.status()
 	line := render(width, m.hints(), status, urgent)
@@ -268,9 +272,9 @@ func (m PageViewModel) hints() []chrome.Hint {
 	case m.Mode == modeText:
 		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}
 	case m.Mode == modeChoice:
-		return []chrome.Hint{{Key: "←→", Does: "choose"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "cancel"}}
+		return []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}, {Key: "enter", Does: "apply"}, {Key: "esc", Does: "cancel"}}
 	case m.Mode == modeActions:
-		return []chrome.Hint{{Key: "↑↓", Does: "action"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "cancel"}}
+		return []chrome.Hint{{Key: chrome.VerticalKeys, Does: "action"}, {Key: "enter", Does: "choose"}, {Key: "esc", Does: "cancel"}}
 	}
 	return m.browseHints()
 }
@@ -280,7 +284,7 @@ func (m PageViewModel) hints() []chrome.Hint {
 func (m PageViewModel) browseHints() []chrome.Hint {
 	var hints, chords []chrome.Hint
 	if len(m.rows) > 1 {
-		hints = append(hints, chrome.Hint{Key: "↑↓", Does: "select"})
+		hints = append(hints, chrome.Hint{Key: chrome.VerticalKeys, Does: "select"})
 	}
 	for _, act := range m.Doc.Actions {
 		if act.Key != "" && (!act.Row || m.currentRow() != nil) {

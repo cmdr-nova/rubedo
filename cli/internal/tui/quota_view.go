@@ -379,7 +379,7 @@ func quotaPace(points []quotaPoint, r daemon.QuotaObservation, at time.Time) str
 }
 
 func (m QuotaModel) footer(render chrome.FooterRenderer, width int) string {
-	hints := []chrome.Hint{{Key: "↑↓", Does: "select"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"}}
 	if m.Error != "" {
 		hints = []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}
 	}
@@ -415,6 +415,10 @@ func (m QuotaModel) polled() string {
 }
 
 func (m QuotaModel) Page() terminalui.Page {
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m QuotaModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	switch {
 	case m.Loading:
@@ -425,7 +429,7 @@ func (m QuotaModel) Page() terminalui.Page {
 		lv.Empty = "No quota readings yet. Check back in a few minutes."
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/quota")
-	f := lv.frame(title, chrome.DefaultStyles.Faint.Render("provider limits"), m.footer(chrome.FooterLine, max(1, m.Width)))
+	f := lv.frame(title, chrome.DefaultStyles.Faint.Render("provider limits"), m.footer(render, max(1, m.Width)))
 	if r, ok := m.current(); ok {
 		f.Summary = m.summary(r)
 	}

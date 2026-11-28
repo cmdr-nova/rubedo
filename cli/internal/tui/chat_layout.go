@@ -107,12 +107,30 @@ func (m ChatModel) promptHeight() int {
 	return min(m.promptLines(), m.maxPromptHeight())
 }
 
-func (m ChatModel) inputRows() int {
-	if len(m.effortOptions) > 0 {
-		return 4 + m.effortVisibleRows() // breathing room, title, source, choices, keys
+// chatLayout measures the rows shared by the transcript, editor and its menu.
+type chatLayout struct {
+	transcriptTop, transcriptHeight  int
+	editorTop, editorHeight, menuTop int
+	inputRows                        int
+}
+
+func (m ChatModel) chatLayout() chatLayout {
+	l := chatLayout{transcriptTop: 2 + m.noticeChromeRows()}
+	extras := 0
+	if len(m.effortOptions) != 0 {
+		l.inputRows = 4 + m.effortVisibleRows()
+	} else {
+		width := m.chatWidth()
+		extras = m.chipHeight() + len(m.direnvRows(width)) + len(m.movedRows(width)) + len(m.editRows(width))
+		l.editorHeight = m.promptHeight()
+		menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
+		l.inputRows = extras + l.editorHeight + menu
 	}
-	menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
-	return m.promptHeight() + menu + m.chipHeight() + len(m.direnvRows(m.chatWidth())) + len(m.movedRows(m.chatWidth())) + len(m.editRows(m.chatWidth()))
+	// Status and top rule precede the editor; bottom rule and footer follow.
+	l.transcriptHeight = max(1, m.Height-l.transcriptTop-4-l.inputRows)
+	l.editorTop = l.transcriptTop + l.transcriptHeight + 2 + extras
+	l.menuTop = l.editorTop + l.editorHeight
+	return l
 }
 
 // chipHeight is the rows the attachment strip takes above the composer.
@@ -147,13 +165,9 @@ func (p pane) View() string {
 	return strings.Join(p.lines(), "\n")
 }
 
-func (m ChatModel) chromeRows() int {
-	return m.inputRows() + m.noticeChromeRows()
-}
-
 func (m *ChatModel) syncLayout() {
 	m.TextArea.SetHeight(m.maxPromptHeight())
-	m.Viewport.SetHeight(max(1, m.Height-6-m.chromeRows()))
+	m.Viewport.SetHeight(m.chatLayout().transcriptHeight)
 	m.refreshViewportContent()
 }
 
@@ -173,7 +187,7 @@ func (m *ChatModel) SetSize(width, height int) {
 	m.Viewport.SetWidth(transcriptWidth)
 	m.TextArea.SetWidth(available)
 	m.TextArea.SetHeight(m.maxPromptHeight())
-	m.Viewport.SetHeight(max(1, m.Height-6-m.chromeRows()))
+	m.Viewport.SetHeight(m.chatLayout().transcriptHeight)
 
 	// settled rows are rendered at the body width alone, so only a new body
 	// width renders them again

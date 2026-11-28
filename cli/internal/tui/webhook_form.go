@@ -136,7 +136,7 @@ func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
 	var note string
 	switch f.current() {
 	case hookFieldSession:
-		note, own = "which session deliveries wake", []chrome.Hint{{Key: "←→", Does: "choose"}}
+		note, own = "which session deliveries wake", []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "choose"}}
 	case hookFieldName:
 		note = "letters, digits, _ or -"
 	case hookFieldSecret:
@@ -149,7 +149,7 @@ func (f *webhookForm) footer(render chrome.FooterRenderer, width int) string {
 	case hookFieldPrefix:
 		note = "text before the hex digest · blank for none"
 	}
-	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: "tab/↑↓", Does: "move"})
+	keys := append(own, chrome.Hint{Key: "esc", Does: "cancel"}, chrome.Hint{Key: "ctrl+s", Does: "save"}, chrome.Hint{Key: "enter", Does: "next"}, chrome.Hint{Key: chrome.TabArrowKeys, Does: "move"})
 	return render(width, keys, chrome.DefaultStyles.Faint.Render(note), false)
 }
 

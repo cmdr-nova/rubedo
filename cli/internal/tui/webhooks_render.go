@@ -16,7 +16,11 @@ import (
 // Page draws the list beside the highlighted hook's detail. The form and the
 // secret shown once take the list's place, and a question takes the footer.
 func (m WebhooksPageModel) Page() terminalui.Page {
-	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(chrome.FooterLine, max(1, m.Width)))
+	return m.PageWithFooter(chrome.FooterLine)
+}
+
+func (m WebhooksPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
+	frame := m.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/webhooks"), chrome.DefaultStyles.Faint.Render("agent access "+onOff(m.AgentManagement)), m.footer(render, max(1, m.Width)))
 	switch {
 	case m.Reveal != nil:
 		frame.Filter, frame.Detail, frame.List = "", nil, m.revealRows
@@ -67,7 +71,7 @@ func (m WebhooksPageModel) footer(render chrome.FooterRenderer, width int) strin
 	case m.Form != nil:
 		return m.formFooter(render, width)
 	case m.confirm.Asking():
-		return m.confirm.Footer(width, m.Error)
+		return m.confirm.RenderFooter(render, width, m.Error)
 	}
 	status, urgent := m.status()
 	return render(width, m.browseHints(), status, urgent)

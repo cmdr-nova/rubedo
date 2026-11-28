@@ -182,14 +182,13 @@ func (m ChatModel) glanceRows(g PageGlance, limit int) []string {
 	return rows
 }
 
-func (m ChatModel) renderFooter() string {
-
+func (m ChatModel) footerLine(render chrome.FooterRenderer) string {
 	width := m.chatWidth()
 	right, compact := m.contextStat()
 	if width < 90 {
 		right = compact
 	}
-	return chrome.FooterLine(width, m.keyHints(), right, false)
+	return render(width, m.keyHints(), right, false)
 }
 
 func (m ChatModel) Keys(width int, render chrome.FooterRenderer) string {
@@ -201,7 +200,7 @@ func (m ChatModel) keyHints() []chrome.Hint {
 		return m.terms.hints()
 	}
 	if m.btw.open {
-		hints := []chrome.Hint{{Key: "↑↓", Does: "scroll"}, {Key: "pgup/pgdn", Does: "page"}}
+		hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "scroll"}, {Key: chrome.PageKeys, Does: "page"}}
 		exit := "close"
 		if x := m.btw.exchange; x != nil && x.Status == "answered" && !m.btw.continuing {
 			hints = append(hints, chrome.Hint{Key: "enter", Does: "continue"})
@@ -215,15 +214,15 @@ func (m ChatModel) keyHints() []chrome.Hint {
 		if !strings.HasPrefix(m.TextArea.Value(), "/") {
 			action = "complete"
 		}
-		return []chrome.Hint{{Key: "enter", Does: action}, {Key: "↑↓", Does: "select"}, {Key: "tab", Does: "complete"}, {Key: "esc", Does: "close"}}
+		return []chrome.Hint{{Key: "enter", Does: action}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "tab", Does: "complete"}, {Key: "esc", Does: "close"}}
 	}
 	if m.editing != nil {
 		return []chrome.Hint{{Key: "enter", Does: "save"}, {Key: "esc", Does: "cancel"}}
 	}
 	if len(m.effortOptions) > 0 {
-		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: "↑↓", Does: "select"}, {Key: "ctrl+x", Does: "inherit"}, {Key: "esc", Does: "cancel"}}
+		return []chrome.Hint{{Key: "enter", Does: "apply"}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "ctrl+x", Does: "inherit"}, {Key: "esc", Does: "cancel"}}
 	}
-	hints := []chrome.Hint{{Key: "enter", Does: "send"}, {Key: "/", Does: "commands"}, {Key: "←", Does: "sessions"}, {Key: "shift+↑↓", Does: "your messages"}, {Key: "pgup/pgdn", Does: "scroll"}, {Key: "ctrl+home/end", Does: "first/last"}, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+k", Does: "compaction"}, {Key: "ctrl+o", Does: "agents"}, {Key: "ctrl+n", Does: "new session"}, {Key: "ctrl+g", Does: "editor"}, {Key: "ctrl+v", Does: "paste image"}, {Key: "ctrl+c", Does: "quit"}}
+	hints := []chrome.Hint{{Key: "enter", Does: "send"}, {Key: "/", Does: "commands"}, {Key: "left", Does: "sessions"}, {Key: chrome.ShiftVerticalKeys, Does: "your messages"}, {Key: chrome.PageKeys, Does: "scroll"}, {Key: chrome.BoundaryKeys, Does: "first/last"}, {Key: "ctrl+j", Does: "diffs"}, {Key: "ctrl+k", Does: "compaction"}, {Key: "ctrl+o", Does: "agents"}, {Key: "ctrl+n", Does: "new session"}, {Key: "ctrl+g", Does: "editor"}, {Key: "ctrl+v", Does: "paste image"}, {Key: "ctrl+c", Does: "quit"}}
 	if slices.ContainsFunc(m.History.Entries(), func(e HistoryEntry) bool { return e.Kind == EntryShell }) {
 		hints = append(hints, chrome.Hint{Key: "ctrl+shift+o", Does: "shell output"}, chrome.Hint{Key: "ctrl+shift+x", Does: "stop shell"})
 	}

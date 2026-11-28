@@ -17,33 +17,68 @@ func TestShortcutAtPaintedBinding(t *testing.T) {
 		height := rapid.IntRange(11, 32).Draw(t, "height")
 		cursor := rapid.IntRange(0, 4).Draw(t, "action")
 		menu := NewShortcutMenu(ShortcutHints([]Hint{
-			{Key: "enter", Does: "apply"}, {Key: "↑↓", Does: "select"},
-			{Key: "tab/shift+tab", Does: "select", AliasFor: "↑↓"},
-			{Key: "ctrl+n/p", Does: "select", AliasFor: "↑↓"},
-			{Key: "ctrl+o", Does: "select"}, {Key: "esc", Does: "close"},
+			{Key: "enter", Does: "apply"}, {Key: VerticalKeys, Does: "select"},
+			{Key: TabKeys, Does: "select", AliasFor: VerticalKeys},
+			{Key: NextPreviousKeys, Does: "select", AliasFor: VerticalKeys},
+			{Key: "ctrl+o", Label: "open", Does: "select"}, {Key: "esc", Does: "close"},
 		}), cursor, rapid.IntRange(0, 10).Draw(t, "offset"), width, height)
-		want := []string{"enter", "↑↓", "ctrl+o", "F1", "esc"}[cursor]
+		want := []string{"enter", VerticalKeys, "ctrl+o", "F1", "esc"}[cursor]
 		if got := menu.PrimaryKey(); got != want {
 			t.Fatalf("action %d dispatched %q, want %q", cursor, got, want)
 		}
 		frame := strings.Split(ansi.Strip(menu.Render("", width, height)), "\n")
 		found := false
 		for y, row := range frame {
-			for _, key := range []string{"enter", "↑↓", "tab/shift+tab", "ctrl+n/p", "ctrl+o", "F1", "esc"} {
+			for key, binding := range map[string]string{
+				"enter": "enter", "↑↓": VerticalKeys, "tab/shift+tab": TabKeys,
+				"ctrl+n/p": NextPreviousKeys, "open": "ctrl+o", "F1": "F1", "esc": "esc",
+			} {
 				before, _, ok := strings.Cut(row, key)
 				if !ok || strings.Contains(row, "enter run") {
 					continue
 				}
 				col := ansi.StringWidth(key) - 1
 				got, at, close := menu.Hit(ansi.StringWidth(before)+col, y)
-				if got != key || at != col || close {
+				if got != binding || at != col || close {
 					t.Fatalf("click on %q in %q returned %q at %d", key, row, got, at)
 				}
-				found = found || key == want
+				found = found || binding == want
 			}
 		}
 		if !found {
 			t.Fatalf("selected binding %q missing from %q", want, frame)
+		}
+	})
+}
+
+// A clipped binding, a separator, and status text must never trigger a key.
+func TestFooterTargetsOnlyCompleteBindings(t *testing.T) {
+	hints := []Hint{
+		{Key: "enter", Label: "↵", Does: "open"}, {Key: VerticalKeys, Does: "select"},
+		{Key: "ctrl+r", Does: "refresh"}, {Key: "esc", Does: "back"},
+	}
+	property.Check(t, func(t *rapid.T) {
+		width := rapid.IntRange(3, 90).Draw(t, "width")
+		urgent := rapid.Bool().Draw(t, "urgent")
+		text, spans := LayoutFooter(width, hints, "12 sessions", urgent)
+		lines := strings.Split(ansi.Strip(text), "\n")
+		row := lines[len(lines)-1]
+		for _, h := range ShortcutHints(hints) {
+			label := ansi.Strip(KeyHints(h))
+			before, _, painted := strings.Cut(row, label)
+			start := ansi.StringWidth(before)
+			var matched bool
+			for _, span := range spans {
+				if span.Key == h.Key {
+					if !painted || span.Start != start || span.End != start+ansi.StringWidth(label) {
+						t.Fatalf("%q has misplaced target %+v in %q", label, span, row)
+					}
+					matched = true
+				}
+			}
+			if painted != matched {
+				t.Fatalf("binding %q painted=%t clickable=%t in %q", h.Key, painted, matched, row)
+			}
 		}
 	})
 }

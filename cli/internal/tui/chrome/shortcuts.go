@@ -22,6 +22,7 @@ type shortcutLine struct {
 // Each action occupies one selectable row, with continuation lines when its
 // aliases exceed the available width.
 type ShortcutMenu struct {
+	labels                                            map[string]string
 	actions                                           []shortcutAction
 	lines                                             []shortcutLine
 	selected, first, visible, inner, inset, left, top int
@@ -31,9 +32,11 @@ func NewShortcutMenu(hints []Hint, selected, offset, width, height int) Shortcut
 	inset, gap := MenuSpacing(width)
 	frame := 2 * (1 + inset)
 	m := ShortcutMenu{inset: inset, inner: max(1, min(56, width-frame))}
+	m.labels = make(map[string]string, len(hints))
 	bindings := map[string][]string{}
 	primary := map[string]bool{}
 	for _, h := range hints {
+		m.labels[h.Key] = h.KeyLabel()
 		if h.AliasFor == "" {
 			primary[h.Key] = true
 			continue
@@ -62,7 +65,8 @@ func NewShortcutMenu(hints []Hint, selected, offset, width, height int) Shortcut
 		label := ansi.Truncate(a.name, labelWidth, "…")
 		column := labelWidth + gap
 		line := shortcutLine{action: i, aliasColumn: column, text: DefaultStyles.Faint.Render(label) + strings.Repeat(" ", column-ansi.StringWidth(label))}
-		for k, key := range a.keys {
+		for k, id := range a.keys {
+			key := m.labels[id]
 			separator := ""
 			if k != line.firstKey {
 				separator = "  "
@@ -168,7 +172,7 @@ func (m ShortcutMenu) Hit(x, y int) (label string, col int, close bool) {
 	keys := m.actions[line.action].keys
 	x -= line.aliasColumn
 	for _, key := range keys[line.firstKey:line.endKey] {
-		w := ansi.StringWidth(key)
+		w := ansi.StringWidth(m.labels[key])
 		if x >= 0 && x < w {
 			return key, x, false
 		}

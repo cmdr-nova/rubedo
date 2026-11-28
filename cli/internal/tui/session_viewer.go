@@ -93,7 +93,7 @@ type SessionViewer struct {
 	clickedAt    time.Time
 	clickedID    string
 	expandedID   string
-	rowIDs       []string
+	visibleRows  []sessionListRow
 	Workspace    string
 	notice       string
 	confirm      chrome.Confirm
@@ -110,8 +110,8 @@ type SessionViewer struct {
 	typed            daemon.SessionFilter
 	typedOrder       []int
 	suggestDismissed string
+	rename           chrome.RenameField
 	PickerModel
-	rename                                                   chrome.RenameField
 	filterBounds, listBounds, detailBounds, suggestionBounds image.Rectangle
 	suggestionFirst                                          int
 
@@ -587,10 +587,10 @@ func (m SessionViewer) Update(msg tea.Msg) (SessionViewer, tea.Cmd) {
 		}
 		if image.Pt(click.X, click.Y).In(m.listBounds) {
 			row := click.Y - m.listBounds.Min.Y
-			if row >= len(m.rowIDs) {
+			if row >= len(m.visibleRows) {
 				return m, nil
 			}
-			id := m.rowIDs[row]
+			id := m.visibleRows[row].id
 			// Use the painted ID even if a listing refresh reordered the rows.
 			m.focus(id)
 			item, ok := m.Highlighted()

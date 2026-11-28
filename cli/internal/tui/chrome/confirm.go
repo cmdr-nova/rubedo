@@ -40,6 +40,9 @@ func (c *Confirm) Key(msg tea.KeyPressMsg) (yes bool) {
 
 // Footer is the question, the last failure if there was one, and the keys.
 func (c Confirm) Footer(width int, failure string) string {
+	return c.RenderFooter(FooterLine, width, failure)
+}
+func (c Confirm) RenderFooter(render FooterRenderer, width int, failure string) string {
 	var rows []string
 	for line := range strings.SplitSeq(ansi.Wrap(c.Prompt, max(1, width-1), " "), "\n") {
 		rows = append(rows, " "+DefaultStyles.Warning.Render(line))
@@ -47,7 +50,7 @@ func (c Confirm) Footer(width int, failure string) string {
 	if failure != "" {
 		rows = append(rows, " "+DefaultStyles.Error.Render(ansi.Truncate(failure, max(1, width-1), "…")))
 	}
-	return strings.Join(append(rows, " "+KeyHints(c.Hints(failure)...)), "\n")
+	return strings.Join(append(rows, render(width, c.Hints(failure), "", false)), "\n")
 }
 
 func (c Confirm) Hints(failure string) []Hint {

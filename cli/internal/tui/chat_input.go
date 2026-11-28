@@ -244,7 +244,8 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		firstRow := 2 + m.noticeChromeRows()
+		layout := m.chatLayout()
+		firstRow := layout.transcriptTop
 		mouse := msg.Mouse()
 		point := func() Point {
 			screen := max(0, min(m.Viewport.Height()-1, mouse.Y-firstRow))
@@ -254,7 +255,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		case tea.MouseReleaseMsg:
 			if m.composerDragging && m.frame != nil {
 				m.frame.forgetComposer()
-				m.TextArea.ExtendSelection(mouse.X, mouse.Y-m.frame.composerTop)
+				m.TextArea.ExtendSelection(mouse.X, mouse.Y-layout.editorTop)
 				m.TextArea.EndSelection()
 				m.composerDragging = false
 				return nil, true
@@ -283,7 +284,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		case tea.MouseMotionMsg:
 			if m.composerDragging && m.frame != nil {
 				m.frame.forgetComposer()
-				m.TextArea.ExtendSelection(mouse.X, mouse.Y-m.frame.composerTop)
+				m.TextArea.ExtendSelection(mouse.X, mouse.Y-layout.editorTop)
 				return nil, true
 			}
 			if m.dragAnchor != nil {
@@ -294,15 +295,15 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		case tea.MouseClickMsg:
 			if msg.Button == tea.MouseLeft && len(m.effortOptions) > 0 {
 				visible := m.effortVisibleRows()
-				row := mouse.Y - (firstRow + m.Viewport.Height() + 5)
+				row := mouse.Y - (layout.editorTop + 3)
 				if row >= 0 && row < visible {
 					m.effortSelected = m.effortWindowStart() + row
 				}
 				return nil, true
 			}
-			if msg.Button == tea.MouseLeft && m.frame != nil && mouse.Y >= m.frame.composerTop {
-				y := mouse.Y - m.frame.composerTop
-				if y < m.frame.composerHeight {
+			if msg.Button == tea.MouseLeft && m.frame != nil && mouse.Y >= layout.editorTop {
+				y := mouse.Y - layout.editorTop
+				if y < layout.editorHeight {
 					cmd := m.TextArea.Focus()
 					m.frame.forgetComposer()
 					m.TextArea.BeginSelection(mouse.X, y)
@@ -312,7 +313,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 				}
 				matches := m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())
 				start, end := m.CommandMenu.window(len(matches))
-				if i := start + y - m.frame.composerHeight; i >= start && i < end {
+				if i := start + y - layout.editorHeight; i >= start && i < end {
 					m.CommandMenu.Selected = i
 				}
 				return nil, true
@@ -327,7 +328,7 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 			if len(m.effortOptions) == 0 && m.frame != nil {
 				matches := m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())
 				start, end := m.CommandMenu.window(len(matches))
-				y := mouse.Y - m.frame.composerTop - m.frame.composerHeight
+				y := mouse.Y - layout.menuTop
 				if y >= 0 && y < end-start {
 					switch msg.Button {
 					case tea.MouseWheelDown:
@@ -404,13 +405,13 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *ChatModel) updateComposer(msg tea.Msg, cmds []tea.Cmd) tea.Cmd {
-	oldRows := m.inputRows()
+	oldRows := m.chatLayout().inputRows
 	var taCmd tea.Cmd
 	m.TextArea, taCmd = m.TextArea.Update(msg)
 	// any message may move the caret, a selection or the virtual cursor without
 	// changing the value the input block is cached on
 	m.frame.forgetComposer()
-	if m.inputRows() != oldRows {
+	if m.chatLayout().inputRows != oldRows {
 		m.syncLayout()
 	}
 	cmds = append(cmds, taCmd)
