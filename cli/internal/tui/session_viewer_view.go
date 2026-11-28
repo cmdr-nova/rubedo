@@ -157,14 +157,23 @@ func (m *SessionViewer) filterChips() string {
 		return ""
 	}
 	chips := make([]string, len(m.Filter))
-	x := 1
+	// The first label lines up with search text after the prompt.
+	x := chrome.PromptMarkWidth - 1
+	used := x
 	for i, chip := range m.Filter {
 		chips[i] = chrome.Chip(chip.Token, chip.Typed)
+		used += ansi.StringWidth(chips[i])
+	}
+	gap := 1
+	if used+2*(len(chips)-1) <= cmp.Or(m.Width, 80) {
+		gap = 2
+	}
+	for i, chip := range m.Filter {
 		end := x + ansi.StringWidth(chips[i])
 		m.chipSpans = append(m.chipSpans, chipSpan{chip.Token, x, end})
-		x = end + 1
+		x = end + gap
 	}
-	return " " + strings.Join(chips, " ")
+	return strings.Repeat(" ", chrome.PromptMarkWidth-1) + strings.Join(chips, strings.Repeat(" ", gap))
 }
 
 // filterChipAt returns the token under a visible chip cell. Gaps and the
