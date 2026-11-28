@@ -181,7 +181,8 @@ fn initialise(
         inbox,
         invalidate,
         enabled,
-        config.debounce_ms(),
+        // The queued reconciliation reads settings before launching any bot.
+        config.default_debounce,
         open,
         memory,
         self,

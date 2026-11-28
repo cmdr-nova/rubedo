@@ -8,6 +8,8 @@ import albedo/support/store_fixture
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/owner
+import albedo_sdk/settings
+import albedo_sdk/settings_store
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
@@ -99,8 +101,16 @@ pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
   })
   let assert Ok(initialize) = process.receive(gates, 10_000)
   process.receive(answer, 50) |> should.equal(Error(Nil))
-  process.send(initialize, Nil)
-  let assert Ok(register) = process.receive(gates, 5000)
+  // Startup must acknowledge the manager even while settings are locked.
+  let assert Ok(register) =
+    settings_store.lock(
+      settings.home(),
+      fn() {
+        process.send(initialize, Nil)
+        process.receive(gates, 5000)
+      },
+      fn(_) { Error(Nil) },
+    )
   let assert Ok(supervisor) = process.receive(started, 0)
   manager.pid(gateway) |> result.is_ok |> should.be_true
   process.receive(answer, 50) |> should.equal(Error(Nil))

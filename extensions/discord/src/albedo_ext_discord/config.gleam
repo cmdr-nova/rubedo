@@ -3,7 +3,7 @@ import albedo_sdk/settings
 import gleam/dynamic/decode
 import gleam/result
 
-const default_debounce = 1500
+pub const default_debounce = 1500
 
 fn debounce() -> settings.Setting(Int) {
   settings.whole(

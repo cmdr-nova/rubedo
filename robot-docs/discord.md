@@ -132,10 +132,12 @@ The shared
 [supervisor owner](../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
 runs the manager's supervisor in an owner process and registers the owner's stop
 with `store.stop_before_close`. Startup succeeds only after the manager has
-initialized and the store has accepted that registration. A failed startup
-returns only after the owner has stopped the supervisor. At store close the stop
-returns once the supervisor and the manager have terminated. A startup failure
-is distinct from a bot's connection state.
+initialized and the store has accepted that registration. The first
+reconciliation reads the debounce setting before launching bots, so actor
+initialization can finish while another process holds the settings lock. A
+failed startup returns only after the owner has stopped the supervisor. At store
+close the stop returns once the supervisor and the manager have terminated. A
+startup failure is distinct from a bot's connection state.
 
 ## Related pages
 
