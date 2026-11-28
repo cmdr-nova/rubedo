@@ -4,7 +4,7 @@
     pkgs,
     beamPackages,
     gleam,
-    gleamRebar3,
+    workspaceLibraries,
     config,
     ...
   }: {
@@ -16,7 +16,11 @@
         inherit beamPackages gleam;
         kernelPython = config.packages.albedo-kernel-python;
         photon = config.packages.albedo-photon;
-        rebar3 = gleamRebar3;
+        inherit workspaceLibraries;
+        hex = config.packages.workspace-hex;
+        extensions =
+          pkgs.lib.mapAttrsToList (_: project: project.package)
+          (pkgs.lib.filterAttrs (path: _: pkgs.lib.hasPrefix "extensions/" path) config.gleamProjects);
         inherit (config.packages) chrome-headless-shell render usageCore;
       };
     };

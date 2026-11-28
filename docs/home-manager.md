@@ -37,6 +37,30 @@ daemon home and service name. It does not change this module's
 directory with mode 0700, preserves an existing directory, and keeps data when
 you disable the service.
 
+## Build with extra extensions
+
+Override the package's `extensions` argument with the complete list to install.
+The service inherits `programs.albedo.package` by default. For example, keep the
+bundled packages except Discord and add a packaged notes extension:
+
+```nix
+{ inputs, pkgs, ... }:
+let
+  system = pkgs.stdenv.hostPlatform.system;
+  packages = inputs.albedo.packages.${system};
+in {
+  programs.albedo.package = packages.albedo.override (old: {
+    extensions = builtins.filter (p: p != packages.albedo_ext_discord) old.extensions
+      ++ [ inputs.my-notes.packages.${system}.default ];
+  });
+  services.albedo.settings.extensions.enabled.my_notes = true;
+}
+```
+
+Use the same override outside Home Manager. For a minimal build set
+`extensions = [];`. The Python harness is always installed. See the
+[extension package contract](../robot-docs/extensions.md#external-extensions-in-nix-builds).
+
 ## Run the web gateway at login
 
 `services.albedo.web.enable` declares a separate `albedo-web.service` systemd

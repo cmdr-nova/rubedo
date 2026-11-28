@@ -11,26 +11,30 @@
     daemon = config.packages.albedo-daemon;
     web = pkgs.callPackage ./web.nix {};
     photon = pkgs.callPackage ./photon.nix {};
-    tui = pkgs.callPackage ./tui.nix {inherit daemon;};
+    mkTui = daemon: pkgs.callPackage ./tui.nix {inherit daemon;};
+    tui = mkTui daemon;
+    mkServer = daemon: tui:
+      pkgs.symlinkJoin {
+        name = "albedo-server-${daemon.version}";
+        paths = [daemon];
+        nativeBuildInputs = [pkgs.makeBinaryWrapper];
+        postBuild = ''
+          makeBinaryWrapper ${tui}/libexec/albedo/albedo-server $out/bin/albedo-server \
+            --set-default ALBEDO_DAEMON ${daemon}/bin/albedo-daemon
+        '';
+        meta = daemon.meta // {mainProgram = "albedo-server";};
+      };
     albedo = pkgs.callPackage ./albedo.nix {
-      inherit tui daemon web render usageCore photon;
-      server = config.packages.albedo-server;
+      inherit mkTui web render usageCore photon mkServer;
+      baseDaemon = daemon;
+      inherit (daemon) extensions;
     };
   in {
     packages =
       {
         inherit chrome-headless-shell render usageCore albedo tg daemon;
         albedo-client = tui;
-        albedo-server = pkgs.symlinkJoin {
-          name = "albedo-server-${daemon.version}";
-          paths = [daemon];
-          nativeBuildInputs = [pkgs.makeBinaryWrapper];
-          postBuild = ''
-            makeBinaryWrapper ${tui}/libexec/albedo/albedo-server $out/bin/albedo-server \
-              --set-default ALBEDO_DAEMON ${daemon}/bin/albedo-daemon
-          '';
-          meta = daemon.meta // {mainProgram = "albedo-server";};
-        };
+        albedo-server = mkServer daemon tui;
         albedo-photon = photon;
         albedo-web = web;
         default = albedo;

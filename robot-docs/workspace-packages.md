@@ -702,17 +702,18 @@ Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
 `albedo_sdk` depends on the patched mist under `vendor/`, so its check proves
 that a vendored path dependency builds.
 
-[the daemon shipment](../apps/albedo/shipment.nix) compiles the packages from
-source as path dependencies. Its source includes each package's `gleam.toml` and
-`src` only, so a change to a package's tests does not rebuild the daemon.
-[gleam-deps.nix](../nix/packages/gleam-deps.nix) stages a manifest's Hex
-packages for the offline build and touches each path dependency's fingerprint,
-so gleam does not try to resolve versions over the network. The daemon, the
-packages, and
-[the lint and Marmot shipments](../nix/lib/gleam-tool-shipment.nix) share it.
-Each tool shipment builds from its package manifest, project file, and `src`.
-Marmot also takes its dependency patch as an input and ships with Gleam on its
-runtime path.
+The [daemon shipment](../apps/albedo/shipment.nix) compiles the daemon against
+the production library outputs of the selected extension packages. The
+`extensions` package argument defaults to the bundled extensions. The selected
+extensions and the daemon's runtime dependencies supply the shipment's compiled
+applications and resources. See the
+[package override](../docs/home-manager.md#build-with-extra-extensions). The
+workspace package checks and
+[the lint and Marmot shipments](../nix/lib/gleam-tool-shipment.nix) use
+[gleam-deps.nix](../nix/packages/gleam-deps.nix) to stage locked Hex packages
+for offline builds. Each tool shipment builds from its package manifest, project
+file, and `src`. Marmot also takes its dependency patch as an input and ships
+with Gleam on its runtime path.
 
 A flake sees only files that git tracks. Add a new package's files to git before
 building it with Nix.

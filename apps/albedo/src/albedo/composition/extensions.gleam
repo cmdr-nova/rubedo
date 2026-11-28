@@ -79,6 +79,7 @@ pub fn defaults() -> Config {
 /// names belong to this daemon and cannot be stored in the declaration cache.
 pub fn runtime_defaults() -> Config {
   let config = defaults()
+  // nix:begin discord honcho
   let gateway = albedo_ext_discord.memory_manager()
   let memory = albedo_ext_honcho.memory_manager()
   let defaults = selection.capability(config.extensions, config.default_enabled)
@@ -164,91 +165,94 @@ pub fn runtime_defaults() -> Config {
       }
     }),
   )
+  // nix:otherwise config
+  // nix:end
 }
 
 /// Calls every extension's constructor. Declarations must not capture the
 /// environment: a sealed build caches this value.
 pub fn declared() -> Config {
-  Config(
-    [
-      albedo_ext_run.extension(),
-      albedo_ext_work.extension(),
-      albedo_ext_mail.extension(),
-      albedo_ext_jj.extension(),
-      albedo_ext_git.extension(),
-      albedo_ext_worktrees.extension(),
-      albedo_ext_agents.extension(),
-      albedo_ext_schedule.extension(),
-      albedo_ext_paperclips.extension(),
-      albedo_ext_checklist.extension(),
-      albedo_ext_artifacts.extension(),
-      albedo_ext_files.extension(),
-      albedo_ext_memory.extension(),
-      albedo_ext_links.extension(worktree.origins()),
-      albedo_ext_instructions.extension(),
-      albedo_ext_commands.extension(),
-      albedo_ext_skills.extension(),
-      // Ahead of models.dev: it answers only for its own endpoint, where a
-      // shared id such as claude-sonnet-4-6 has Antigravity's limits.
-      albedo_ext_antigravity.extension(),
-      albedo_ext_opencode_go.extension(),
-      albedo_ext_opencode_zen.extension(),
-      albedo_ext_github_copilot.extension(),
-      albedo_ext_bedrock.extension(),
-      albedo_ext_anthropic_api.extension(),
-      albedo_ext_claude.extension(),
-      albedo_ext_vertex.extension(),
-      albedo_ext_google_ai_studio.extension(),
-      // Ahead of models.dev: its `perplexity-agent` namespace lists a staler
-      // catalog than the Agent API's own /models, and a catalog that answers
-      // first is the one the picker shows.
-      albedo_ext_perplexity.extension(),
-      // Ahead of models.dev: models.dev names no endpoint for Mistral, so this
-      // catalog is what answers at api.mistral.ai.
-      albedo_ext_mistral.extension(),
-      // Before models.dev so Codex's picker keeps its own series filter, and a
-      // generic openai endpoint lists its own /models; api.openai.com still
-      // gets models.dev's full catalog.
-      albedo_ext_codex.extension(),
-      albedo_ext_openai.extension(),
-      albedo_ext_models.extension(),
-      albedo_ext_snapcompact.extension(),
-      albedo_ext_rolling.extension(),
-      albedo_ext_lcm.memory_extension(),
-      // After lcm-memory: the archive covers history past LCM's folds.
-      albedo_ext_snapcompact.memory(),
-      albedo_ext_lcm.extension(),
-      albedo_ext_persistent_agent.extension(),
-      albedo_ext_notes.extension(),
-      albedo_ext_mcp.configured_extension(),
-      albedo_ext_mcp.editor_extension(),
-      albedo_ext_remote.extension(),
-      albedo_ext_colab.extension(),
-      albedo_ext_browser.extension(),
-      albedo_ext_cua.extension(),
-      albedo_ext_view.extension(),
-      albedo_ext_proxy.extension(),
-      albedo_ext_webhooks.extension(),
-      albedo_ext_discord.extension(),
-      albedo_ext_photon.extension(),
-      albedo_ext_honcho.extension(),
-      albedo_ext_hooks.extension(),
-      albedo_ext_warm.extension(),
-      albedo_ext_exa.extension(),
-      albedo_ext_searxng.extension(),
-      albedo_ext_web_search.extension(),
-      albedo_ext_imagegen.extension(),
-    ],
-    [
-      "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
-      "files", "memory", "links", "instructions", "commands", "skills",
-      "paperclips", "artifacts", "models", "openai", "codex", "opencode-go",
-      "opencode-zen", "bedrock", "claude", "vertex", "google-ai-studio",
-      "rolling", "snapcompact-memory", "lcm-memory", "notes", "remote",
-      "browser", "warm", "exa", "perplexity", "mistral", "github-copilot",
-      "web-search", "editor-mcp", "anthropic-api",
-    ],
-  )
+  let installed: List(extension.Extension) = [
+    albedo_ext_run.extension(),
+    albedo_ext_work.extension(),
+    albedo_ext_mail.extension(),
+    albedo_ext_jj.extension(),
+    albedo_ext_git.extension(),
+    albedo_ext_worktrees.extension(),
+    albedo_ext_agents.extension(),
+    albedo_ext_schedule.extension(),
+    albedo_ext_paperclips.extension(),
+    albedo_ext_checklist.extension(),
+    albedo_ext_artifacts.extension(),
+    albedo_ext_files.extension(),
+    albedo_ext_memory.extension(),
+    albedo_ext_links.extension(worktree.origins()),
+    albedo_ext_instructions.extension(),
+    albedo_ext_commands.extension(),
+    albedo_ext_skills.extension(),
+    // Ahead of models.dev: it answers only for its own endpoint, where a
+    // shared id such as claude-sonnet-4-6 has Antigravity's limits.
+    albedo_ext_antigravity.extension(),
+    albedo_ext_opencode_go.extension(),
+    albedo_ext_opencode_zen.extension(),
+    albedo_ext_github_copilot.extension(),
+    albedo_ext_bedrock.extension(),
+    albedo_ext_anthropic_api.extension(),
+    albedo_ext_claude.extension(),
+    albedo_ext_vertex.extension(),
+    albedo_ext_google_ai_studio.extension(),
+    // Ahead of models.dev: its `perplexity-agent` namespace lists a staler
+    // catalog than the Agent API's own /models, and a catalog that answers
+    // first is the one the picker shows.
+    albedo_ext_perplexity.extension(),
+    // Ahead of models.dev: models.dev names no endpoint for Mistral, so this
+    // catalog is what answers at api.mistral.ai.
+    albedo_ext_mistral.extension(),
+    // Before models.dev so Codex's picker keeps its own series filter, and a
+    // generic openai endpoint lists its own /models; api.openai.com still
+    // gets models.dev's full catalog.
+    albedo_ext_codex.extension(),
+    albedo_ext_openai.extension(),
+    albedo_ext_models.extension(),
+    albedo_ext_snapcompact.extension(),
+    albedo_ext_rolling.extension(),
+    albedo_ext_lcm.memory_extension(),
+    // After lcm-memory: the archive covers history past LCM's folds.
+    albedo_ext_snapcompact.memory(),
+    albedo_ext_lcm.extension(),
+    albedo_ext_persistent_agent.extension(),
+    albedo_ext_notes.extension(),
+    albedo_ext_mcp.configured_extension(),
+    albedo_ext_mcp.editor_extension(),
+    albedo_ext_remote.extension(),
+    albedo_ext_colab.extension(),
+    albedo_ext_browser.extension(),
+    albedo_ext_cua.extension(),
+    albedo_ext_view.extension(),
+    albedo_ext_proxy.extension(),
+    albedo_ext_webhooks.extension(),
+    albedo_ext_discord.extension(),
+    albedo_ext_photon.extension(),
+    albedo_ext_honcho.extension(),
+    albedo_ext_hooks.extension(),
+    albedo_ext_warm.extension(),
+    albedo_ext_exa.extension(),
+    albedo_ext_searxng.extension(),
+    albedo_ext_web_search.extension(),
+    albedo_ext_imagegen.extension(),
+    // Packaged extension constructors.
+  ]
+  let defaults = [
+    "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
+    "files", "memory", "links", "instructions", "commands", "skills",
+    "paperclips", "artifacts", "models", "openai", "codex", "opencode-go",
+    "opencode-zen", "bedrock", "claude", "vertex", "google-ai-studio", "rolling",
+    "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",
+    "exa", "perplexity", "mistral", "github-copilot", "web-search", "editor-mcp",
+    "anthropic-api",
+  ]
+  let names = list.map(installed, fn(item) { item.name })
+  Config(installed, list.filter(defaults, list.contains(names, _)))
 }
 
 /// The ACP plan reads retained checklist rows even if the session later
@@ -259,11 +263,14 @@ pub fn acp_plan(
   session: String,
 ) -> Result(List(json.Json), String) {
   case extension.named(installed, "checklist") {
+    // nix:begin checklist
     Ok(owner) ->
       albedo_ext_checklist.plan(
         extension.session_storage_of(owner, ledger, session),
         session,
       )
     Error(_) -> Ok([])
+    // nix:otherwise _ -> Ok([])
+    // nix:end
   }
 }

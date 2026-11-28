@@ -46,6 +46,27 @@ A quarantined extension appears in summaries with its reason and no
 capabilities. See
 [selection.gleam](../apps/albedo/src/albedo/composition/selection.gleam).
 
+## External extensions in Nix builds
+
+Publish the extension as a Nix package from its own flake, for example as
+`packages.${system}.default`. Compile it against the consuming daemon's
+`albedo_sdk` and compatible Gleam and Erlang versions. Use a shared Albedo flake
+input to keep those revisions aligned.
+
+The [Nix shipment](../apps/albedo/shipment.nix) reads `passthru.albedoExtension`
+from the derivation. Set it to the Gleam package's top-level module name, for
+example `"my_notes"`. The package installs `lib/my_notes/ebin/my_notes.app`,
+`lib/my_notes/ebin/my_notes.beam`, and the rest of its compiled application
+under `lib/my_notes/`, including any `priv/` resources. Export a public
+`extension()` returning `albedo_sdk/extension.Extension` with a unique extension
+name.
+
+Package any additional runtime OTP applications under `lib/<app>/`. Use the
+daemon's existing copies of shared dependencies such as the SDK. The shipment
+includes each compiled application before sealing and registers constructors in
+the order supplied. Session selection follows the usual defaults. See the
+[Home Manager example](../docs/home-manager.md#build-with-extra-extensions).
+
 ## Session composition
 
 [`composition.compose`](../apps/albedo/src/albedo/composition/composition.gleam)

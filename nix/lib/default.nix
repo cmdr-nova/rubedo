@@ -19,6 +19,7 @@
       description = "Colocated Gleam project configuration, keyed by repository path.";
     };
     config = {
+      _module.args.workspaceLibraries = workspace.libraries;
       _module.args.gleamRebar3 = workspace.rebar3;
       _module.args.mkGleamPackage = import ./mkGleamPackage.nix {
         inherit workspace;

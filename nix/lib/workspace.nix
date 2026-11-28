@@ -180,7 +180,11 @@
         gleam export package-interface --out $out/package-interface.json
         runHook postInstall
       '';
-      passthru.library = libraryOf dir;
+      passthru =
+        {library = libraryOf dir;}
+        // lib.optionalAttrs (lib.hasPrefix "extensions/" (relative dir)) {
+          albedoExtension = name;
+        };
       meta = {
         description = config.description or "albedo workspace Gleam package ${name}";
         license = map lib.meta.getLicenseFromSpdxId config.licences;
