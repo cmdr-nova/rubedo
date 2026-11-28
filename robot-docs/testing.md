@@ -249,14 +249,15 @@ suite's process tree misses. Gleam lint runs in
 [test/quick.sh](../test/quick.sh) before the suites start, so its peak does not
 add to theirs. See [Gleam lint memory](gleam-lint.md#memory).
 
-The suites start together, so the gate's peak memory is what they all hold at
-that moment. CI's [workflow](../.tangled/workflows/test.yml) puts `TMPDIR` and
-`ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same memory. Do not
-let a test start background work that it does not check. For example,
-[dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server
-options from `vite.config.ts`. With the config's plugins, Vite pre-bundles the
-client's dependencies when its server starts, and CI's fresh `node_modules` has
-no cache for that work.
+The full gate runs unit suites together, then the web check, Go end-to-end
+suite, and Python end-to-end suite one at a time. The selected local gate runs
+its suites together. CI's [workflow](../.tangled/workflows/test.yml) puts
+`TMPDIR` and `ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same
+memory. Do not let a test start background work that it does not check. For
+example, [dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the
+server options from `vite.config.ts`. With the config's plugins, Vite
+pre-bundles the client's dependencies when its server starts, and CI's fresh
+`node_modules` has no cache for that work.
 
 A test signals only processes it can show are its own: a pid it started, or a
 command line that names its own scratch directory. Suites run side by side, and

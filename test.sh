@@ -5,7 +5,7 @@
 # main.
 #
 # test/quick.sh runs first, then the other quick checks. Then the daemon is
-# compiled once and every suite runs at the same time, each into its own log,
+# compiled once. Each suite writes its own log,
 # which is printed only if that suite fails. The e2e suites boot their daemons
 # from that one snapshot (ALBEDO_TEST_DAEMON) instead of through gleam, so none
 # of them waits on the build lock `gleam test` holds for its whole run.
@@ -122,8 +122,13 @@ suite "web client" node --test web/scripts/*.test.mjs
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
 go_parallel="$ALBEDO_TEST_GO_JOBS"
 if $full; then
+  # The hosted VM cannot hold the unit suites, TypeScript compiler, and
+  # both end-to-end harnesses at once. Each harness still uses its lane plan.
+  settle
   suite "web check" npm --prefix web run check
+  settle
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
+  settle
   suite "python e2e" python3 e2e/run.py
 else
   if changed cli/; then
