@@ -556,3 +556,56 @@ test('an empty relay field before the first pairing changes nothing', async () =
   await store.create('', { relay: '' }, undefined, callbacks());
   assert.deepEqual(names(), ['invite', 'read']);
 });
+
+test('a reconnect reports only what the lost change had sent', async () => {
+  const link = pairedLink();
+  // The web address went out and its answer was lost; the relay never did.
+  let store = await started(link);
+  reply('configure', transportLost());
+  await store.create(
+    '',
+    { web_url: 'https://web.example', relay: '' },
+    undefined,
+    callbacks(),
+  );
+  assert.equal(store.phase, 'unknown');
+  reply('read', listing({ etag: '"e2"' }));
+  assert.deepEqual(await store.reconnect(), {
+    web_url: 'https://web.example',
+  });
+  // A reset whose confirmation was lost names the relay the computer
+  // measured, so the listing can show whether it took effect.
+  store = await started(link);
+  link.settling = deferred();
+  reply('prepare', prepared(newRelay));
+  const creating = store.create('', { relay: '' }, undefined, callbacks());
+  await calls(3);
+  link.proving.resolve();
+  link.settling.resolve('unknown');
+  await creating;
+  reply('read', listing({ relay: newRelay, relay_source: 'automatic' }));
+  assert.deepEqual(await store.reconnect(), { relay: newRelay });
+  // After a change that succeeded, a change that loses its answer without
+  // sending an address reports nothing, and neither does a reconnect with
+  // nothing in doubt.
+  reply('configure', {
+    web_url: 'https://web.example',
+    relay: newRelay,
+    etag: '"e3"',
+  });
+  reply('invite', invitation(newRelay));
+  reply('read', listing({ web_url: 'https://web.example', relay: newRelay }));
+  await store.create(
+    '',
+    { web_url: 'https://web.example' },
+    undefined,
+    callbacks(),
+  );
+  assert.ok(store.invitation);
+  reply('disable', transportLost());
+  await store.disable(() => {});
+  assert.equal(store.phase, 'unknown');
+  reply('read', listing());
+  assert.equal(await store.reconnect(), undefined);
+  assert.equal(await store.reconnect(), undefined);
+});

@@ -11,7 +11,14 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 );
-const { addressChange, nameFits, relayChange, shownRelay, trimName } =
+const {
+  addressChange,
+  nameFits,
+  relayChange,
+  settledEdits,
+  shownRelay,
+  trimName,
+} =
   await import(
     `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
   );
@@ -122,6 +129,60 @@ test('the relay warning fires exactly when saving would move the relay', () => {
                 : 'move';
         assert.equal(relayChange(current, shown, draft, reset), expected);
         assert.equal(relayChange(current, shown, undefined, reset), 'none');
+      },
+    ),
+    500,
+  );
+});
+
+// After a reconnect, an edit the lost change never sent stays as typed, even
+// when the listing changed elsewhere meanwhile. A sent one goes exactly when
+// the listing shows it, in any spelling of the relay.
+test('only a sent edit the listing shows is forgotten after a reconnect', () => {
+  const webs = ['https://app.albedo.sh', 'https://web.example'];
+  check(
+    fc.property(
+      fc.record({
+        web_url: fc.constantFrom(...webs),
+        relay: relay,
+      }),
+      fc.record(
+        {
+          web_url: fc.constantFrom('', ...webs),
+          relay: fc.constantFrom('', ...relays),
+        },
+        { requiredKeys: [] },
+      ),
+      fc.option(
+        fc.record(
+          {
+            web_url: fc.constantFrom(null, ...webs),
+            relay: fc.tuple(relay, fc.nat()),
+          },
+          { requiredKeys: [] },
+        ),
+        { nil: undefined },
+      ),
+      (now, draft, picked) => {
+        const sent = picked && {
+          ...picked,
+          ...(picked.relay && {
+            relay:
+              spellings[picked.relay[0]][
+                picked.relay[1] % spellings[picked.relay[0]].length
+              ],
+          }),
+        };
+        const kept = settledEdits(now, draft, sent);
+        const webDone =
+          typeof sent?.web_url === 'string' && sent.web_url === now.web_url;
+        const relayDone =
+          picked?.relay !== undefined && picked.relay[0] === now.relay;
+        assert.equal(kept.applied, webDone || relayDone);
+        assert.equal('web_url' in kept.draft, 'web_url' in draft && !webDone);
+        assert.equal('relay' in kept.draft, 'relay' in draft && !relayDone);
+        for (const key of Object.keys(kept.draft))
+          assert.equal(kept.draft[key], draft[key]);
       },
     ),
     500,

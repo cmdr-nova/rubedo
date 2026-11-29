@@ -542,10 +542,15 @@ saves the relay and writes `commit <tag>`, and the helper closes the old
 endpoint. Any other end writes `abort <tag>` and keeps the old relay. A paired
 browser's plain `PATCH /server/iroh` that would move the relay gets 409
 `iroh_move_required`. Do not save anything before the confirmation: a lost
-answer or an unreachable relay must leave the browser a way back. Do not add a
-route allowlist for a paired browser. Do not hide a view in a paired browser to
-limit what it can do. A paired app can already run commands as the daemon's
-user, so such a limit protects nothing.
+answer or an unreachable relay must leave the browser a way back. After a lost
+answer, the settings form drops an address edit only when the listing read on
+reconnect shows the value that change sent, which for a reset is the relay the
+computer measured
+([`settledEdits`](../web/src/lib/settings/pairing-addresses.ts)). An edit the
+change never sent stays as typed, even when the ETag changed. Do not add a route
+allowlist for a paired browser. Do not hide a view in a paired browser to limit
+what it can do. A paired app can already run commands as the daemon's user, so
+such a limit protects nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before

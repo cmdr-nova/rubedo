@@ -17,7 +17,12 @@ import {
   type PairingMove,
 } from '../api';
 import { encodeInvitation, InvitationError } from '../invitation';
-import { addressChange, shownRelay, trimName } from './pairing-addresses';
+import {
+  addressChange,
+  shownRelay,
+  trimName,
+  type Sent,
+} from './pairing-addresses';
 
 type Listing = Awaited<ReturnType<typeof pairingSettings>>;
 
@@ -92,6 +97,9 @@ export class PairingStore {
   // Each read takes a number. Only the newest read may change the screen,
   // and starting a change makes every read in flight stale.
   #reads = 0;
+  // What the change in flight has sent so far, kept for a reconnect when its
+  // answer is lost.
+  #sent: Sent | undefined;
   // Aborts when the screen closes. Waits end then, and nothing more is asked
   // of the daemon for the screen, but a move already confirmed still saves.
   #life = new AbortController();
@@ -151,6 +159,7 @@ export class PairingStore {
     if (this.busy) return;
     this.busy = true;
     this.error = '';
+    this.#sent = undefined;
     this.#reads++;
     let reread = true;
     try {
@@ -187,6 +196,8 @@ export class PairingStore {
     return this.apply(async () => {
       const saved = this.listing;
       if (!saved) return;
+      const sent: Sent = {};
+      this.#sent = sent;
       const base = from ?? saved;
       const { relay, ...others } = addressChange(
         { web_url: base.web_url, relay: shownRelay(base) },
@@ -204,6 +215,7 @@ export class PairingStore {
         ? others
         : { ...others, ...(relay === undefined ? {} : { relay }) };
       if (Object.keys(together).length) {
+        sent.web_url = together.web_url;
         const now = await changePairingAddresses(etag, together).catch(
           (failure: unknown) => Promise.reject(stale(failure)),
         );
@@ -247,6 +259,7 @@ export class PairingStore {
           throw stale(failure);
         }
         if ('move' in prepared) {
+          sent.relay = prepared.relay;
           const outcome = await this.#follow(prepared);
           // After a lost answer, nothing more goes out until a reconnect.
           if (outcome !== 'moved') return outcome !== 'unknown';
@@ -356,14 +369,17 @@ export class PairingStore {
 
   /**
    * The paired connection came back, so the daemon can be asked again.
-   * Resolves once the listing is read again, when there was one to read.
+   * Resolves once the listing is read again, when there was one to read,
+   * with what the change whose answer was lost had sent, if any.
    */
-  async reconnect() {
-    if (this.phase === 'paused' || this.phase === 'unknown') {
-      this.phase = 'ready';
-      this.move = undefined;
-      this.error = '';
-      await this.refresh();
-    }
+  async reconnect(): Promise<Sent | undefined> {
+    if (this.phase !== 'paused' && this.phase !== 'unknown') return;
+    const sent = this.phase === 'unknown' ? this.#sent : undefined;
+    this.#sent = undefined;
+    this.phase = 'ready';
+    this.move = undefined;
+    this.error = '';
+    await this.refresh();
+    return sent;
   }
 }

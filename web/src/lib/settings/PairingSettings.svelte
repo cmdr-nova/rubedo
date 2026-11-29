@@ -19,6 +19,7 @@
   import {
     nameFits,
     relayChange,
+    settledEdits,
     shownRelay,
     trimName,
   } from './pairing-addresses';
@@ -80,19 +81,18 @@
     };
     window.addEventListener('focus', onFocus);
     const stop = onApiReconnect(async () => {
-      await settings.reconnect();
-      // A move whose answer was lost may have happened. Edits that it carried
+      const sent = await settings.reconnect();
+      // A change whose answer was lost may have happened. Edits it carried
       // out are done, and keeping them would name addresses that changed.
+      // Edits it never sent stay as typed.
       const now = settings.listing;
-      if (
-        now &&
-        editingFrom &&
-        editingFrom.etag !== now.etag &&
-        relayChange(now.relay, shownRelay(now), relay, now.default_relay) !==
-          'move' &&
-        (webUrl === undefined || webUrl.trim() === now.web_url)
-      )
-        forget();
+      if (!now || !sent) return;
+      const kept = settledEdits(now, { web_url: webUrl, relay }, sent);
+      if (!kept.applied) return;
+      webUrl = kept.draft.web_url;
+      relay = kept.draft.relay;
+      editingFrom =
+        webUrl === undefined && relay === undefined ? undefined : now;
     });
     return () => {
       window.removeEventListener('focus', onFocus);

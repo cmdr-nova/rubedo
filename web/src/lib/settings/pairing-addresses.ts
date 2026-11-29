@@ -68,6 +68,42 @@ export function relayChange(
   return spelled(destination) === spelled(current) ? 'none' : 'move';
 }
 
+/**
+ * What a change from a paired browser had sent when its answer was lost: the
+ * web address it saved, and the relay its staged move named. A field it had
+ * not sent yet is absent.
+ */
+export type Sent = { web_url?: string | null; relay?: string };
+
+/**
+ * The edits to keep once the paired connection is back and `now` is read
+ * again. An edit that was never sent stays, whatever changed meanwhile. A sent
+ * one goes once `now` shows it took effect, and stays when it did not.
+ * `applied` says whether one took effect, so the edits that remain are now
+ * relative to `now`.
+ */
+export function settledEdits(
+  now: Addresses,
+  draft: Draft,
+  sent: Sent | undefined,
+): { draft: Draft; applied: boolean } {
+  const kept = { ...draft };
+  let applied = false;
+  if (
+    sent?.web_url !== undefined &&
+    sent.web_url !== null &&
+    sent.web_url === now.web_url
+  ) {
+    delete kept.web_url;
+    applied = true;
+  }
+  if (sent?.relay !== undefined && spelled(sent.relay) === spelled(now.relay)) {
+    delete kept.relay;
+    applied = true;
+  }
+  return { draft: kept, applied };
+}
+
 /** The most UTF-8 bytes the daemon takes in a paired app's name. */
 const nameBytes = 80;
 
