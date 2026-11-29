@@ -48,8 +48,7 @@ and the page then shows the pairing screen instead of your sessions.
 These actions restart the gateway for you and keep its options and sign-in key.
 
 - Upgrading the deb, rpm, or Arch package restarts a gateway that runs as a user
-  service. This covers the service from `albedo web install` and the Home
-  Manager unit.
+  service from that package, such as the service from `albedo web install`.
 - A Home Manager switch to a new package restarts the Home Manager gateway.
 - The next `albedo web` replaces a gateway in the background when that gateway
   runs an older build or serves older web files. The same happens on

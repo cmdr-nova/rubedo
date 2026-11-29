@@ -35,12 +35,23 @@ The [daemon launcher](../release/albedo-daemon) runs the bundled shipment.
 The deb, rpm, and Arch packages run
 [restart-web.sh](../release/packages/restart-web.sh) after install and upgrade
 (deb `postinst`, rpm `%post`, Arch `post_install` and `post_upgrade`). For each
-user with a running user service manager, it runs `systemctl --user try-restart`
-on `albedo-web.service` (Home Manager) and `systems.albedo.web-*.service`
-(`albedo web install`), so service gateways run the new `albedo-web`. It ignores
-every failure, so a package transaction never fails because of it. A detached
-gateway and the AppImage have no hook. The next `albedo web` replaces a gateway
-from another build. See [web gateway](web.md#server-and-authentication).
+user with a running user service manager, it lists the active
+`albedo-web.service` and `systems.albedo.web-*.service` units and reads the
+program each loaded definition starts. It runs `systemctl --user try-restart`
+only on units whose program is one of this package's executables, so service
+gateways run the new `albedo-web`. Those are the `/usr/bin` launchers and
+`/usr/lib/albedo/bin/albedo` and `albedo-web` from
+[nfpm.yaml](../release/packages/nfpm.yaml). The same rule decides whether a
+service starts this installation in
+[`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go). A Home
+Manager unit runs its own Nix store path, and Home Manager restarts it on a
+switch. The hook leaves that unit, a unit from another installation, and a unit
+whose program it cannot read alone. It ignores every failure, so a package
+transaction never fails because of it.
+[`restart_web_test.py`](../test/harness/restart_web_test.py) runs it against a
+fake `systemctl`. A detached gateway and the AppImage have no hook. The next
+`albedo web` replaces a gateway from another build. See
+[web gateway](web.md#server-and-authentication).
 
 ## Nix packages
 
