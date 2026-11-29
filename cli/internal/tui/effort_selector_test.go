@@ -154,3 +154,20 @@ func TestUnsupportedInheritedEffortWarnsAndCanBypassProfile(t *testing.T) {
 		t.Fatal("model default bypass failed or mutated saved intent")
 	}
 }
+
+// The selector opens on the tier the session uses, so Enter without a move
+// keeps it. The end-to-end flow checks that a move commits through the daemon.
+func TestEffortSelectorOpensOnTheSessionsTier(t *testing.T) {
+	levels := []string{"low", "medium", "high"}
+	for _, tier := range levels {
+		conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+		session := &daemon.Session{ID: "effort-test", Provider: "work", Model: "reasoner", Effort: tier}
+		m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+		m.SetSize(70, 20)
+		m.openEffortSelector(levels)
+		if got := m.selectedEffort(); got != tier {
+			t.Errorf("session at %q opened the selector on %q", tier, got)
+		}
+		m.Close()
+	}
+}

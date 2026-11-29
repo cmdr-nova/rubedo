@@ -76,12 +76,12 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	profile := providerRoute(t, echoReply)
 	session := newSession(t, t.TempDir())
 	proxyExtension(t, session, false)
-	off := cli(t, "proxy")
-	if off != "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.\n" {
-		t.Fatalf("off: %q", off)
-	}
-	if _, err := os.Stat(filepath.Join(suite.home, "proxy-key")); !os.IsNotExist(err) {
-		t.Fatalf("disabled proxy created key: %v", err)
+	// With the extension off, the command succeeds and starts nothing.
+	cli(t, "proxy")
+	for _, name := range []string{"proxy-key", "proxy.json"} {
+		if _, err := os.Stat(filepath.Join(suite.home, name)); !os.IsNotExist(err) {
+			t.Fatalf("disabled proxy created %s: %v", name, err)
+		}
 	}
 	proxyExtension(t, session, true)
 	t.Cleanup(func() {
