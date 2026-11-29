@@ -269,13 +269,15 @@ sign in, paste the code, or the address the page ended on, into that box.
 
 Artifact previews work in a paired browser. A preview runs in a frame with an
 origin of its own, away from the app's key and data. The app fetches the
-artifact's files over the paired connection and hands them to that frame. Some
-pages load in part. A reference the page builds while it runs, such as
-`img.src = './x.png'`, does not load. A relative `import` inside a module script
-does not load either. `XMLHttpRequest` and `srcset` do not load. The **open in a
-browser tab** action for an artifact does not appear in a paired browser, and
-browser popout windows do not appear either. Artifact previews in a paired
-browser have had testing only in Chrome.
+artifact's files over the paired connection and hands them to that frame.
+
+A few things an artifact page can do in the page that `albedo web` serves do not
+work in a paired browser. A page cannot move itself to another of its pages from
+a script, for example with `location = './two.html'`. A relative address set
+through a style property at run time, such as
+`element.style.backgroundImage = 'url(./x.png)'`, does not load. The **open in a
+browser tab** action for an artifact does not appear, and browser popout windows
+do not appear either.
 
 Board layout and drafts stay in each browser. They do not follow you from one
 browser to another.

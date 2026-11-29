@@ -71,33 +71,67 @@ fails.
 The app answers that document's requests itself.
 [`serveFrame`](../web/src/lib/artifact-frame.ts) takes each request over a
 message port, fetches the file through the paired connection, and posts the
-bytes back. The framed document then writes the artifact's page into itself. It
-swaps the file references it can see in the parsed page for blob URLs. It also
-replaces `fetch` so the page's own requests for its files, and the bridge's
-saves, go back through the port.
+bytes back. The framed document then writes the artifact's page into itself, so
+the page's scripts run in order as they do on a load.
+
+The framed document's address is the site's, so an address that the page writes
+for one of its own files means nothing to the browser. The document therefore
+answers each way a page names a file. It gives each file a blob URL and points
+the reference at it:
+
+- Markup: any element's `src`, `href`, `poster`, `data`, or `srcset`. It reads
+  the attributes, not a list of element types.
+- Later changes: the same attributes set by property or by `setAttribute`, on
+  elements in the page or outside it, and markup added later.
+- Stylesheets: `url()` and `@import`, in files, `style` elements, and `style`
+  attributes.
+- Modules: static and dynamic relative imports, each loaded as a module too.
+- Requests: `fetch` and `XMLHttpRequest`. The bridge's saves use `fetch`.
+- Frames: a frame on another file of the artifact loads this same document
+  inside it.
+- Links: a click on a link to another page of the artifact asks the app to show
+  that page.
+
+An entry that is not HTML goes to the browser in an `object` element, which
+shows any file the browser can show. A file that the browser cannot show in
+place gets a download link. Do not add a case for a kind of file.
 
 `frameRequest` in [`artifact-frame.ts`](../web/src/lib/artifact-frame.ts)
 decides what the page may reach. The page stays untrusted. The function admits a
 `GET` or a `HEAD` for a file under the artifact's own `/frame/{id}.{key}/` root.
 It admits a `POST` only to that artifact's `.albedo/state` and `.albedo/errors`
 paths. It refuses a path with a dot segment, a backslash, an empty middle
-segment, or an escaped dot, slash, or backslash. Everything else gets a refusal,
-and an admitted request maps to `/api/extensions/artifacts` plus the frame path.
-[`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs) pins this
-rule with examples and with a property test. Do not widen `frameRequest` without
-a test that shows the wider rule still keeps the page inside its own artifact.
+segment, or an escaped dot, slash, or backslash. An admitted request maps to
+`/api/extensions/artifacts` plus the frame path. A folder maps to its
+`index.html`, and the characters of a file name that
+[`albedo-iroh`](../native/iroh/src/routes.rs) takes only when escaped are
+escaped. [`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs)
+pins this rule with examples and with a property test. Do not widen
+`frameRequest` without a test that shows the wider rule still keeps the page
+inside its own artifact.
 
-Four kinds of reference do not load on this path. A reference the page builds
-while it runs does not load. An example is `img.src = './x.png'`. A relative
-`import` inside a module script does not load. `XMLHttpRequest` does not load,
-because the framed document replaces only `fetch`. A `srcset` reference does not
-load, because the document swaps only the attributes it lists. The **open in a
-browser tab** action does not appear in a paired browser. See
-[`ArtifactTab.svelte`](../web/src/lib/ArtifactTab.svelte). A site that ignores
-the `/artifact-frame.html` header rule serves pairing and the workspace, and
-only artifact previews stay blocked. The paired preview path has had testing
-only in Chrome. The manual check is
-[`test/manual/artifact-frame/probe.mjs`](../test/manual/artifact-frame/probe.mjs).
+The following do not work on this path:
+
+- A relative address set through a style property at run time, such as
+  `element.style.backgroundImage = 'url(./x.png)'`.
+- Navigation that a script starts, such as `location = './two.html'` or
+  `window.open('./two.html')`, and a form that submits to an artifact file.
+- A synchronous `XMLHttpRequest`.
+- Modules that import each other in a cycle, and `import.meta.url`, which is a
+  blob URL.
+- The **open in a browser tab** action, which a paired browser does not show.
+  See [`ArtifactTab.svelte`](../web/src/lib/ArtifactTab.svelte).
+
+A site that ignores the `/artifact-frame.html` header rule serves pairing and
+the workspace, and only artifact previews stay blocked.
+
+Two manual checks cover this path.
+[`probe.mjs`](../test/manual/artifact-frame/probe.mjs) loads the built document
+under the site's headers with a table of files in place of the daemon. It passes
+in Chromium, Firefox, and WebKit. Set `BROWSER` to pick one.
+[`paired_test.py`](../test/manual/artifact-frame/paired_test.py) makes a real
+artifact on a real daemon, pairs headless Chrome over the real relay, and opens
+the artifact. Its header says how to run it.
 
 ## Waiting for versions
 

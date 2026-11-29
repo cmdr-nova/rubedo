@@ -210,8 +210,7 @@ static file `/artifact-frame.html` with a `sandbox` attribute, and the site
 sends a sandbox `Content-Security-Policy` for that path. The framed document
 gets an origin of its own. The app then answers that document's requests for the
 artifact's files over the paired connection through a message port. The **open
-in a browser tab** action does not appear in a paired browser. Only Chrome has
-had testing for this path.
+in a browser tab** action does not appear in a paired browser.
 
 Provider sign-in works in a paired browser. A device-code sign-in needs no
 change. A sign-in that redirects to the daemon's loopback address cannot finish
