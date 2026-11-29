@@ -469,7 +469,9 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 	}
 	gone := dead.Addr().(*net.TCPAddr).Port
 	dead.Close()
+	var rediscovered atomic.Int32
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) {
+		rediscovered.Add(1)
 		return daemon.ConnectionSnapshot{}, errors.New("no daemon.json")
 	})
 	server, err := New(dist, conn, false)
@@ -478,9 +480,26 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request(http.MethodGet, "/api/sessions", server.key))
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "looking for a restarted daemon: no daemon.json") {
-		t.Fatalf("%d %s", response.Code, response.Body)
+	if code := errorCode(t, response); response.Code != http.StatusBadGateway || code != "daemon_unavailable" {
+		t.Fatalf("answered %d with code %q", response.Code, code)
 	}
+	if rediscovered.Load() == 0 {
+		t.Fatal("the gateway did not look for a restarted daemon")
+	}
+}
+
+// errorCode is the code of a JSON error answer (writeError).
+func errorCode(t *testing.T, response *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("answer %q is not a JSON error: %v", response.Body, err)
+	}
+	return body.Error.Code
 }
 
 // The shell (index.html) must revalidate by its bytes: Nix gives every
@@ -751,8 +770,8 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 		}
 	}
 	held := post("art.right", `{"text":"tick"}`)
-	if held.Code != http.StatusTooManyRequests || !strings.Contains(held.Body.String(), "beside the chat") {
-		t.Errorf("past the loop guard: %d %s", held.Code, held.Body)
+	if code := errorCode(t, held); held.Code != http.StatusTooManyRequests || code != "held" {
+		t.Errorf("past the loop guard: %d with code %q", held.Code, code)
 	}
 	if response := post("art.right", `{"text":"a click","gesture":true}`); response.Code != http.StatusNoContent {
 		t.Errorf("a message with a gesture past the guard answered %d", response.Code)

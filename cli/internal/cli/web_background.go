@@ -58,7 +58,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 			cmd.Flags().Changed("allow") && !options.SameAllow(running) ||
 			selection.BindURL != nil && options.BindURL != running.BindURL ||
 			selection.NoAuth != nil && !sameAuthOverride(options, running) {
-			return fmt.Errorf("albedo web is already serving with different options; run albedo web --stop first")
+			return errDifferentOptions
 		}
 	}
 	// A gateway from another build is replaced with the same options and key,
@@ -214,6 +214,10 @@ func relaunchOptions(cmd *cobra.Command, manifest webui.Manifest, requested webu
 func staleTailnet(recorded, relaunch webui.Options) bool {
 	return recorded.TailnetHTTPS && (!relaunch.TailnetHTTPS || relaunch.Port != recorded.Port)
 }
+
+// errDifferentOptions is a running gateway whose options this command would
+// change. Only a stop changes them.
+var errDifferentOptions = errors.New("albedo web is already serving with different options; run albedo web --stop first")
 
 // errUnprovenListener is a recorded listener that did not prove it is the
 // gateway, so it gets no sign-in link: the key would sign a stranger in.

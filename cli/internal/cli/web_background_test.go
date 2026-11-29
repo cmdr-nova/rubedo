@@ -11,6 +11,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -112,8 +113,11 @@ func TestBackgroundWebRefusesDifferentOptions(t *testing.T) {
 	recordedWeb(t, webui.Options{Port: 4317})
 	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
 	err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "5000"}, Dependencies{}, streams)
-	if err == nil || !strings.Contains(err.Error(), "different options") {
+	if !errors.Is(err, errDifferentOptions) {
 		t.Fatalf("a different port returned %v", err)
+	}
+	if kept, err := webui.ReadManifest(webui.ManifestPath()); err != nil || kept.PID != os.Getpid() || kept.Port != 4317 {
+		t.Fatalf("web.json after the refusal: %+v, %v", kept, err)
 	}
 }
 
