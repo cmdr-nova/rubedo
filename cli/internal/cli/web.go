@@ -210,7 +210,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("stop", "new-link")
 	command.MarkFlagsMutuallyExclusive("foreground", "new-link")
 	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
-	command.AddCommand(webInstall(), webUninstall(), webStatus())
+	command.AddCommand(webInstall(deps), webUninstall(), webStatus())
 	return command
 }
 

@@ -973,6 +973,64 @@ exit 0
 	return calls, replacement, reloaded
 }
 
+// albedo web install after an update that changed only the web files
+// restarts a service gateway that serves another directory than the refreshed
+// definition names, and reports a restart that brought back the old
+// directory instead of claiming success.
+func TestInstallRestartsAServiceServingOtherWebFiles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the systemctl stub stands in for systemd")
+	}
+	for _, test := range []struct {
+		name                 string
+		recordedNew, backNew bool
+		restarted, fails     bool
+	}{
+		{name: "old files, restart serves new", backNew: true, restarted: true},
+		{name: "old files, restart serves old", restarted: true, fails: true},
+		{name: "new files", recordedNew: true, backNew: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upgradeHome(t)
+			calls, replacement, _ := serviceStub(t)
+			unit, err := loginservice.FindWeb(config.HomeDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = unit.Install(t.Context(), "--no-open", "--port", "4317"); err != nil {
+				t.Fatal(err)
+			}
+			serviceCalls(t, calls)
+			current, previous := os.Getenv("ALBEDO_WEB_DIST"), t.TempDir()
+			dist := func(fresh bool) string {
+				if fresh {
+					return current
+				}
+				return previous
+			}
+			old := startFakeGateway(t)
+			record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			record.Mode, record.WebDist = webui.LaunchService, dist(test.recordedNew)
+			writeGateway(t, webui.ManifestPath(), record)
+			next := startFakeGateway(t)
+			comesBack := next.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			comesBack.Mode, comesBack.WebDist = webui.LaunchService, dist(test.backNew)
+			writeGateway(t, replacement, comesBack)
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			err = ExecuteComponent(t.Context(), WebRoot, []string{"install"}, Dependencies{}, streams)
+			if (err != nil) != test.fails {
+				t.Fatalf("returned %v, want failure %v", err, test.fails)
+			}
+			log := serviceCalls(t, calls)
+			stop := slices.Index(log, "--user stop "+unit.Name())
+			start := slices.Index(log, "--user start "+unit.Name())
+			if test.restarted != (stop >= 0 && start > stop) {
+				t.Fatalf("restarted %v, want %v; calls:\n%s", stop >= 0 && start > stop, test.restarted, strings.Join(log, "\n"))
+			}
+		})
+	}
+}
+
 // A CLI registration controls only the definition the service manager loaded
 // for this home. When the manager has loaded another home's gateway under the
 // same name, the commands that stop, restart or refresh the service refuse

@@ -26,6 +26,10 @@ type WebUnit struct {
 	Declared bool
 }
 
+// Saved is a value the CLI registration sets in the gateway's environment,
+// such as ALBEDO_WEB_DIST, or empty.
+func (unit WebUnit) Saved(key string) string { return unit.savedEnvironment[key] }
+
 func (unit WebUnit) Registered() bool { return unit.Declared || unit.SavedOptions != nil }
 
 // NeedsInstall distinguishes a disabled unit after a failed first install.

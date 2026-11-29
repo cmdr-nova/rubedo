@@ -621,14 +621,17 @@ the `--no-auth` override. See
 [`web_options.go`](../cli/internal/cli/web_options.go) and
 [`web_background.go`](../cli/internal/cli/web_background.go).
 
-Refreshing an active service restarts it in four cases. The restart happens when
+Refreshing an active service restarts it in five cases. The restart happens when
 the bind URL changes, when the port changes, when the network selection or auth
-override changes, and when the running gateway comes from another build.
-Refreshing a stopped service writes the definition for its next launch. A
-refresh from another shell keeps the saved `ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`,
-and `ALBEDO_ROOT` values when that shell gives no replacement. On macOS,
-stopping and starting the CLI service reloads the plist. Stop a detached gateway
-before you install.
+override changes, when the running gateway comes from another build, and when it
+serves another web files directory than the refreshed definition selects.
+`serviceWebDist` in [`web_lifecycle.go`](../cli/internal/cli/web_lifecycle.go)
+selects that directory the way the gateway does, and the check after the restart
+compares the replacement's `web_dist` with it. Refreshing a stopped service
+writes the definition for its next launch. A refresh from another shell keeps
+the saved `ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`, and `ALBEDO_ROOT` values when that
+shell gives no replacement. On macOS, stopping and starting the CLI service
+reloads the plist. Stop a detached gateway before you install.
 
 On Linux, retrying an install that left the unit disabled enables the unit and
 starts it. An enabled unit that sits stopped stays stopped on a refresh. The CLI

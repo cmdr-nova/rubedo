@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/loginservice"
@@ -11,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func webInstall() *cobra.Command {
+func webInstall(deps Dependencies) *cobra.Command {
 	var port int
 	var allow []string
 	cmd := &cobra.Command{Use: "install", Short: "install or refresh the web login service", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -82,12 +84,18 @@ func webInstall() *cobra.Command {
 			if err = unit.Refresh(cmd.Context(), args...); err != nil {
 				return err
 			}
+			refreshed, err := loginservice.FindWeb(config.HomeDir())
+			if err != nil {
+				return err
+			}
 			// Compare with the gateway that is serving as well as with the
 			// old definition: a refresh whose restart failed has already
 			// saved the new one. The refreshed definition starts this
-			// installation, so a gateway from another build restarts too.
+			// installation, so a gateway from another build, or one serving
+			// other web files, restarts too.
+			dist := serviceWebDist(refreshed, deps.ProjectRoot)
 			manifest, readErr = webui.ReadManifest(webui.ManifestPath())
-			upgrade := staleGateway(manifest, "")
+			upgrade := staleGateway(manifest, dist)
 			changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
 			if readErr == nil && webui.ManifestAlive(manifest) && changed {
 				if err = unit.Stop(cmd.Context()); err != nil {
@@ -104,7 +112,7 @@ func webInstall() *cobra.Command {
 					return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
 				}
 				if upgrade {
-					if err = checkUpgraded(replacement, "", serviceByHand(unit)); err != nil {
+					if err = checkUpgraded(replacement, dist, serviceByHand(unit)); err != nil {
 						return err
 					}
 				}
@@ -134,6 +142,25 @@ func webInstall() *cobra.Command {
 	cmd.Flags().StringArrayVar(&allow, "allow", nil, "allow a network; default is loopback only")
 	cmd.MarkFlagsMutuallyExclusive("local", "allow")
 	return cmd
+}
+
+// serviceWebDist is the web files directory a CLI service's gateway serves,
+// chosen as the gateway chooses it (newWeb): ALBEDO_WEB_DIST from the
+// definition; else the one a Nix package wrapper sets at launch, which this
+// process got from the same wrapper, since the definition starts this
+// installation; else web/dist under the saved ALBEDO_ROOT or this process's
+// project root.
+func serviceWebDist(unit loginservice.WebUnit, projectRoot string) string {
+	if dist := unit.Saved("ALBEDO_WEB_DIST"); dist != "" {
+		return absolutePath(dist)
+	}
+	if dist := os.Getenv("ALBEDO_WEB_DIST"); strings.HasPrefix(dist, "/nix/store/") {
+		return dist
+	}
+	if root := unit.Saved("ALBEDO_ROOT"); root != "" {
+		projectRoot = root
+	}
+	return absolutePath(filepath.Join(projectRoot, "web", "dist"))
 }
 
 // gatewayDiffers reports whether a gateway with the running options listens or
