@@ -347,7 +347,7 @@ func recordedWeb(t *testing.T, options webui.Options) string {
 	secret := webui.NewGatewaySecret()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == webui.IdentityPath {
-			webui.AnswerIdentity(w, r, secret, os.Getpid())
+			(&webui.Identity{Secret: secret, PID: os.Getpid()}).ServeHTTP(w, r)
 		}
 	}))
 	t.Cleanup(backend.Close)

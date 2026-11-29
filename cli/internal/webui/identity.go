@@ -53,12 +53,6 @@ type Identity struct {
 	stopped bool
 }
 
-// AnswerIdentity answers a challenge sent to IdentityPath for the gateway
-// with secret running as pid. It accepts no stop request.
-func AnswerIdentity(w http.ResponseWriter, r *http.Request, secret string, pid int) {
-	(&Identity{Secret: secret, PID: pid}).ServeHTTP(w, r)
-}
-
 // ServeHTTP answers a proof (GET with a challenge) and a stop request (POST
 // with a nonce and its proof). Only a process that read the manifest can
 // answer or send either, and both name the gateway's own process.
@@ -163,12 +157,9 @@ func stopProof(secret, nonce string, pid int) string {
 }
 
 // ErrUnproven is a listener that did not prove it is the gateway recorded in
-// the manifest. Nothing was asked of it.
+// the manifest, or a proven gateway that handed out no nonce because it
+// accepts no stop request. Nothing was asked of it.
 var ErrUnproven = errors.New("the listener did not prove it is the recorded gateway")
-
-// ErrStopUnsupported is a proven gateway that accepts no stop request: one
-// from a release before stop requests.
-var ErrStopUnsupported = errors.New("the gateway does not accept stop requests")
 
 // ErrStopUnanswered is a stop request that may have reached the gateway but
 // got no answer. The gateway may be stopping, so the caller checks whether its
@@ -201,7 +192,7 @@ func RequestStop(manifest Manifest) error {
 	}
 	nonce := response.Header.Get(nonceHeader)
 	if nonce == "" {
-		return ErrStopUnsupported
+		return ErrUnproven
 	}
 	request, err = http.NewRequest(http.MethodPost, target, nil)
 	if err != nil {

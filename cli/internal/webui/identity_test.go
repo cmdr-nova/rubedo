@@ -79,10 +79,10 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 		t.Fatalf("the gateway stopped %d times, want once", stops.Load())
 	}
 
-	// A gateway that accepts no stop request is reported, not asked.
+	// A gateway that accepts no stop request is refused, not asked.
 	quiet := httptest.NewServer(&Identity{Secret: identity.Secret, PID: os.Getpid()})
 	t.Cleanup(quiet.Close)
-	if err := RequestStop(Manifest{URL: quiet.URL, PID: os.Getpid(), Secret: identity.Secret}); !errors.Is(err, ErrStopUnsupported) {
+	if err := RequestStop(Manifest{URL: quiet.URL, PID: os.Getpid(), Secret: identity.Secret}); !errors.Is(err, ErrUnproven) {
 		t.Fatalf("a gateway without stop requests returned %v", err)
 	}
 }

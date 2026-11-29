@@ -255,7 +255,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (exited bool, err e
 		wait = watch.Wait
 	}
 	switch err := webui.RequestStop(manifest); {
-	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
+	case errors.Is(err, webui.ErrUnproven):
 		return false, s.refuse(manifest)
 	case errors.Is(err, webui.ErrStopUnanswered):
 		// The request may have reached the server, which may be stopping:
