@@ -2,6 +2,7 @@
 //// the `albedo-iroh` companion.
 
 import albedo/lifecycle/iroh.{type Message}
+import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing
 import albedo/refusal
 import albedo/storage/iroh_grants
@@ -133,16 +134,30 @@ pub fn handle(
 ) -> Response(ResponseData) {
   let outcome = case operation {
     Invite -> {
-      use name <- result.try(
-        http_api.body(req, ["name"], {
+      use #(name, web_url) <- result.try(
+        http_api.body(req, ["name", "web_url"], {
           use name <- decode.optional_field(
             "name",
             None,
             decode.map(browser_name_decoder(), Some),
           )
-          decode.success(name)
+          use web_url <- decode.optional_field(
+            "web_url",
+            None,
+            decode.map(http_api.bounded_string(512, True), Some),
+          )
+          decode.success(#(name, web_url))
         }),
       )
+      // A web address for this invitation only. It is checked before the
+      // invitation is made, because a new invitation replaces the open one.
+      use web_url <- result.try(case web_url {
+        None -> Ok(None)
+        Some(value) ->
+          pairing.web_address(string.trim(value))
+          |> result.map(Some)
+          |> result.replace_error(http_api.invalid(web_address_problem))
+      })
       use invite <- result.try(
         iroh.invite(owner, name) |> result.map_error(refusal.failure),
       )
@@ -159,7 +174,7 @@ pub fn handle(
               #("expires_at", json.int(invite.expires_at)),
               #("endpoint_id", json.string(invite.endpoint.id)),
               #("relay", json.string(invite.endpoint.relay)),
-              #("web_url", json.string(invite.web_url)),
+              #("web_url", json.string(option.unwrap(web_url, invite.web_url))),
             ],
           ]),
         ),
@@ -198,13 +213,14 @@ pub fn handle(
       use web_url <- result.try(checked(
         web_url,
         pairing.web_address,
-        "The web address must use HTTPS, or HTTP on this computer such as http://localhost:8080.",
+        web_address_problem,
       ))
       use relay <- result.try(checked(
         relay,
         pairing.relay_origin,
         "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
       ))
+      use relay <- result.try(helper_checked(relay))
       use observed <- result.try(
         request.get_header(req, "if-match")
         |> result.replace_error(http_api.Failure(
@@ -364,6 +380,35 @@ fn checked(
       check(value)
       |> result.map(pairing.Set)
       |> result.replace_error(http_api.invalid(problem))
+    pairing.Keep | pairing.Reset -> Ok(change)
+  }
+}
+
+const web_address_problem =
+  "The web address must use HTTPS, or HTTP on this computer such as http://localhost:8080."
+
+/// A relay the daemon accepts goes to the pairing helper's own parser before
+/// it is saved, in the spelling the helper writes it.
+fn helper_checked(
+  change: pairing.Change,
+) -> Result(pairing.Change, http_api.Failure) {
+  case change {
+    pairing.Set(value) ->
+      case iroh_relay.check(value) {
+        Ok(relay) -> Ok(pairing.Set(relay))
+        Error(iroh_relay.Refused) ->
+          Error(http_api.Failure(
+            400,
+            "iroh_relay_refused",
+            "The pairing helper cannot use this relay. Check the host name.",
+          ))
+        Error(iroh_relay.Unavailable) ->
+          Error(http_api.Failure(
+            503,
+            "iroh_unavailable",
+            "albedo-iroh is not installed on the daemon host, or could not check the relay.",
+          ))
+      }
     pairing.Keep | pairing.Reset -> Ok(change)
   }
 }

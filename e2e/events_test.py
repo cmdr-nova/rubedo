@@ -526,6 +526,14 @@ class EventsTest(unittest.TestCase):
                             (response.code, json.load(response)["code"]),
                             (400, "invalid_request"),
                         )
+            # A host only the pairing helper's parser refuses is not saved.
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                change({"relay": "https://xn--0.example/"})
+            with caught.exception as response:
+                self.assertEqual(
+                    (response.code, json.load(response)["code"]),
+                    (400, "iroh_relay_refused"),
+                )
             # An address a companion can use is still accepted.
             self.assertEqual(
                 change({"relay": "https://10.0.0.1:8443"})["relay"],

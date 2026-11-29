@@ -484,7 +484,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn pairing on and issue a five-minute invitation */
+        /**
+         * Turn pairing on and issue a five-minute invitation
+         * @description A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+         */
         post: operations["createPairingInvitation"];
         delete?: never;
         options?: never;
@@ -561,7 +564,7 @@ export interface paths {
         head?: never;
         /**
          * Choose the web address and relay used for pairing
-         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
          */
         patch: operations["configurePairing"];
         trace?: never;
@@ -2681,6 +2684,8 @@ export interface components {
         IrohEndpointId: string;
         IrohInviteRequest: {
             name?: components["schemas"]["IrohBrowserName"];
+            /** @description A web address for this invitation only, checked like a saved one before the invitation is made. It is not saved. The response's web_url is the address the invitation opens. */
+            web_url?: components["schemas"]["IrohWebUrl"];
         };
         IrohRenameRequest: {
             name: components["schemas"]["IrohBrowserName"];

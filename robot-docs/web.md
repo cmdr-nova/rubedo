@@ -141,14 +141,29 @@ address defaults to `https://app.albedo.sh`. These addresses do not belong to a
 pairing settings form. The request needs `If-Match` with the ETag from the
 pairing listing. Each invitation reports the web address in `web_url`, and
 clients build the link from that field. Do not keep a second default for either
-address, and do not add a client-side setting for one. `albedo pair --url`
-overrides the web address for one invitation. A relay change restarts
+address, and do not add a client-side setting for one. A relay change restarts
 `albedo-iroh` and drops the invitation still waiting.
 
-One address rule needs care. The URL parser in `albedo-iroh` reads a host whose
-last label looks numeric, such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4
-address. [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam)
-therefore accepts such a host only as four decimal octets without leading zeros.
+`albedo pair --url` sends a web address for one invitation in the invitation
+request's `web_url`. The daemon checks it with the same `web_address` rule as a
+saved address before it replaces the open invitation, and does not save it. The
+CLI refuses only a value that cannot be a link at all, such as a port out of
+range. Keep the address policy in the daemon.
+
+Address rules need care in two places:
+
+- The URL parser in `albedo-iroh` reads a host whose last label looks numeric,
+  such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4 address.
+  [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) therefore
+  accepts such a host only as four decimal octets without leading zeros.
+- Only the helper's parser knows every host it refuses, such as a malformed
+  internationalized name like `xn--0.example`. Before it saves a relay, the
+  daemon runs `albedo-iroh relay <value>` through
+  [`iroh_relay`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam). The
+  helper prints the relay as it would register with it, and the daemon saves
+  that spelling. It answers `iroh_relay_refused` when the helper refuses the
+  relay and `iroh_unavailable` when the helper is missing. `test.sh` builds the
+  helper and exports `ALBEDO_IROH_BIN` for the end-to-end suites.
 
 Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).
@@ -377,7 +392,12 @@ end-to-end scenarios for them.
   checks that a paired app reaches pairing management and never reaches the
   callbacks for `albedo-iroh`. Change this test together with `paired_route`.
 - [`iroh_addresses_test`](../apps/albedo/test/albedo/http/iroh_addresses_test.gleam)
-  fuzzes relay, web address, host, and name checks.
+  fuzzes relay, web address, host, and name checks. It also checks that an
+  invitation's web address is refused before the pairing actor is asked.
+- The `pairing_addresses` contract
+  ([pairing_addresses_test.py](../test/contract/pairing_addresses_test.py))
+  checks that the CLI builds a link from every web address the daemon accepts,
+  and that the helper reads every accepted relay in the daemon's spelling.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
 

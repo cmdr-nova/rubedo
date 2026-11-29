@@ -304,6 +304,9 @@ class Daemon:
             self.env["ALBEDO_DAEMON"] = _executable
         if "ALBEDO_TEST_CLI" in os.environ:
             self.env["ALBEDO_TEST_CLI"] = os.environ["ALBEDO_TEST_CLI"]
+        # The pairing helper test.sh builds; the daemon runs it to check relays.
+        if "ALBEDO_IROH_BIN" in os.environ:
+            self.env["ALBEDO_IROH_BIN"] = os.environ["ALBEDO_IROH_BIN"]
         # Opt-in: NAME=VALUE pairs, space separated, for every test daemon, so
         # the whole suite can run under a non-default daemon setting. A test's
         # own `prepare` still overrides them.

@@ -1949,6 +1949,9 @@ type IrohInvitation struct {
 type IrohInviteRequest struct {
 	// Name Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
 	Name *IrohBrowserName `json:"name,omitempty"`
+
+	// WebURL A web address for this invitation only, checked like a saved one before the invitation is made. It is not saved. The response's web_url is the address the invitation opens.
+	WebURL *IrohWebURL `json:"web_url,omitempty"`
 }
 
 // IrohRedemption defines model for IrohRedemption.
@@ -6853,7 +6856,7 @@ type ClientInterface interface {
 
 	// ConfigurePairingWithBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6862,7 +6865,7 @@ type ClientInterface interface {
 
 	// ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -6905,12 +6908,16 @@ type ClientInterface interface {
 
 	// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 	//
+	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
 	CreatePairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreatePairingInvitation Turn pairing on and issue a five-minute invitation
+	//
+	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9985,7 +9992,7 @@ func (c *Client) DisablePairing(ctx context.Context, reqEditors ...RequestEditor
 
 // ConfigurePairingWithBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10004,7 +10011,7 @@ func (c *Client) ConfigurePairingWithBody(ctx context.Context, params *Configure
 
 // ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
@@ -10117,6 +10124,8 @@ func (c *Client) RecordPairedBrowserConnection(ctx context.Context, signerID Iro
 
 // CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 //
+// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
@@ -10133,6 +10142,8 @@ func (c *Client) CreatePairingInvitationWithBody(ctx context.Context, contentTyp
 }
 
 // CreatePairingInvitation Turn pairing on and issue a five-minute invitation
+//
+// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
 //
 // Takes a body of the `application/json` content type.
 //

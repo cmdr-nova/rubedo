@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -31,12 +30,14 @@ The link opens Albedo's web client at https://app.albedo.sh. Run albedo pair con
 to use a copy of the web client at another address, or pass --url for one invitation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var page *url.URL
+			// The daemon checks the address before it replaces the open
+			// invitation. Refuse here only what no daemon would accept.
+			var override *protocol.IrohWebURL
 			if cmd.Flags().Changed("url") {
-				var err error
-				if page, err = invitationPage(pageURL); err != nil {
+				if _, err := invitationPage(pageURL); err != nil {
 					return err
 				}
+				override = &pageURL
 			}
 			conn, err := deps.Application.Connect(cmd.Context())
 			if err != nil {
@@ -46,7 +47,7 @@ to use a copy of the web client at another address, or pass --url for one invita
 			if cmd.Flags().Changed("name") {
 				grantName = &browserName
 			}
-			invite, err := daemon.InviteBrowser(cmd.Context(), conn, grantName)
+			invite, err := daemon.InviteBrowser(cmd.Context(), conn, grantName, override)
 			if err != nil {
 				return err
 			}
@@ -54,12 +55,7 @@ to use a copy of the web client at another address, or pass --url for one invita
 			if !hexID(invite.EndpointID) {
 				return fmt.Errorf("the daemon returned an invalid computer ID %q", invite.EndpointID)
 			}
-			if page == nil {
-				if page, err = invitationPage(invite.WebURL); err != nil {
-					return err
-				}
-			}
-			link, err := invitationLink(*page, invite)
+			link, err := PairingLink(invite)
 			if err != nil {
 				return err
 			}
@@ -154,6 +150,16 @@ func addressChange[T ~string](value string) protocol.NullablePatchField[T] {
 	return protocol.SetNullablePatch(T(value))
 }
 
+// PairingLink is the invitation link for invite: its web address with the
+// invitation in the fragment.
+func PairingLink(invite protocol.IrohInvitation) (string, error) {
+	page, err := invitationPage(invite.WebURL)
+	if err != nil {
+		return "", err
+	}
+	return invitationLink(*page, invite)
+}
+
 func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error) {
 	payload, err := json.Marshal(struct {
 		EndpointID string  `json:"endpoint_id"`
@@ -177,6 +183,9 @@ func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error
 	return page.String(), nil
 }
 
+// invitationPage reads a web address as a link base. Whether the address is
+// one an invitation may open is the daemon's decision; this refuses only what
+// cannot be a link base at all.
 func invitationPage(value string) (*url.URL, error) {
 	page, err := url.Parse(value)
 	if err != nil || page.Hostname() == "" || page.User != nil || page.Fragment != "" {
@@ -187,14 +196,7 @@ func invitationPage(value string) (*url.URL, error) {
 			return nil, fmt.Errorf("the Albedo web address has port %s; use a port from 1 to 65535", text)
 		}
 	}
-	if page.Scheme == "https" {
-		return page, nil
-	}
-	ip := net.ParseIP(page.Hostname())
-	if page.Scheme == "http" && (page.Hostname() == "localhost" || ip.IsLoopback()) {
-		return page, nil
-	}
-	return nil, fmt.Errorf("the Albedo web address must use HTTPS unless it is on this computer")
+	return page, nil
 }
 
 func newPairList(deps Dependencies) *cobra.Command {

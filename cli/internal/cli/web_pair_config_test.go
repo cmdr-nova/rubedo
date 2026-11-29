@@ -49,6 +49,19 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"changed"`)
 			_, _ = w.Write([]byte(`{"web_url":"https://app.albedo.sh","relay":"` + changed + `"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/server/iroh/invitations":
+			// The daemon answers with the address the invitation opens, which
+			// the command must use. This fake writes a given one in lowercase.
+			var request map[string]any
+			_ = json.Unmarshal(body, &request)
+			webURL := "https://app.albedo.sh"
+			if given, ok := request["web_url"].(string); ok {
+				webURL = strings.ToLower(given)
+			}
+			invitation, _ := json.Marshal(fakeInvitation(relay, webURL))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(invitation)
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/server/iroh/browsers/"):
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -62,6 +75,14 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 	}
 	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
 	return Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return conn, nil }}}
+}
+
+// fakeInvitation is the invitation pairingDaemon answers with.
+func fakeInvitation(relay, webURL string) map[string]any {
+	return map[string]any{
+		"code": strings.Repeat("A", 43), "endpoint_id": strings.Repeat("ab", 32), "relay": relay,
+		"web_url": webURL, "expires_at": 2000000000, "name": "studio",
+	}
 }
 
 func TestPairConfigSendsOnlyNamedAddressesAndResetsDefault(t *testing.T) {
@@ -196,6 +217,30 @@ func TestPairRefusesAWebAddressPortOutOfRange(t *testing.T) {
 	}
 	if _, err := invitationPage("https://albedo.example.org:65535"); err != nil {
 		t.Fatalf("the highest port was refused: %v", err)
+	}
+}
+
+// The daemon decides whether a web address for one invitation is usable, so
+// --url goes to it, and the link opens the address the daemon answers with.
+func TestPairSendsAWebAddressAndLinksTheOneTheDaemonReturns(t *testing.T) {
+	var sent []string
+	deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+	var stdout bytes.Buffer
+	args := []string{"pair", "--url", "https://Albedo.Example.org/app"}
+	if err := Execute(t.Context(), args, deps, Streams{Out: &stdout, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("sent %q, want one invitation request", sent)
+	}
+	_, body, _ := strings.Cut(sent[0], "POST /server/iroh/invitations ")
+	var request map[string]any
+	if err := json.Unmarshal([]byte(body), &request); err != nil || request["web_url"] != "https://Albedo.Example.org/app" {
+		t.Fatalf("sent %q, want the given web_url", sent[0])
+	}
+	page, _ := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+	if page != "https://albedo.example.org/app" {
+		t.Fatalf("link opens %q, want the daemon's address", page)
 	}
 }
 

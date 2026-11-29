@@ -8,14 +8,17 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-func InviteBrowser(ctx context.Context, conn *Connection, name *string) (protocol.IrohInvitation, error) {
+// InviteBrowser creates an invitation, which replaces the open one. A non-nil
+// webURL is the address this invitation opens in place of the saved one; the
+// daemon refuses an unusable one before it replaces anything.
+func InviteBrowser(ctx context.Context, conn *Connection, name *string, webURL *protocol.IrohWebURL) (protocol.IrohInvitation, error) {
 	var invitation protocol.IrohInvitation
 	err := executeMutation(ctx, conn, operation{
 		Name: "invite a browser",
 		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 			return protocol.NewCreatePairingInvitationRequestWithBody(base, "application/json", body)
 		},
-		Body: protocol.IrohInviteRequest{Name: name},
+		Body: protocol.IrohInviteRequest{Name: name, WebURL: webURL},
 	}, []int{http.StatusCreated}, func(data []byte, _ int) error {
 		return decodeRequired(data, &invitation)
 	})

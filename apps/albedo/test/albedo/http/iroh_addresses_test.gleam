@@ -13,11 +13,20 @@ import albedo/http/http_iroh
 import albedo/lifecycle/iroh
 import albedo/lifecycle/pairing
 import albedo_property
+import gleam/bit_array
+import gleam/bytes_tree
+import gleam/dynamic/decode
+import gleam/erlang/process
+import gleam/http
+import gleam/http/request
+import gleam/http/response
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/uri
+import mist
 import qcheck
 
 fn pick(values: List(String)) -> qcheck.Generator(String) {
@@ -380,6 +389,107 @@ pub fn one_relay_has_one_saved_spelling_test() -> Nil {
     fn(typed) {
       assert pairing.relay_origin(typed) == Ok("https://relay.example.org/")
         as typed
+    },
+  )
+}
+
+// ---- One invitation's web address ----
+
+type Outcome {
+  /// The handler asked the pairing actor for an invitation.
+  Asked(iroh.Message)
+  Answered(response.Response(mist.ResponseData))
+}
+
+fn invite_request(web_url: String) -> request.Request(BitArray) {
+  request.new()
+  |> request.set_method(http.Post)
+  |> request.set_header("content-type", "application/json")
+  |> request.set_body(<<
+    json.to_string(json.object([#("web_url", json.string(web_url))])):utf8,
+  >>)
+}
+
+fn body_json(reply: response.Response(mist.ResponseData)) -> String {
+  let assert mist.Bytes(tree) = reply.body
+  let assert Ok(text) = bit_array.to_string(bytes_tree.to_bit_array(tree))
+  text
+}
+
+/// A new invitation replaces the open one, so a web address for one
+/// invitation that the daemon would not save is refused before the pairing
+/// actor is asked: the open invitation stays redeemable. An accepted address
+/// is the one the response names.
+pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil {
+  albedo_property.run(1000, url(), fn(value) {
+    let owner = process.new_subject()
+    let answered = process.new_subject()
+    let handler =
+      process.spawn_unlinked(fn() {
+        let operation =
+          http_iroh.operation(http.Post, ["server", "iroh", "invitations"])
+        process.send(
+          answered,
+          http_iroh.handle(operation, owner, invite_request(value)),
+        )
+      })
+    let outcome =
+      process.new_selector()
+      |> process.select_map(owner, Asked)
+      |> process.select_map(answered, Answered)
+      |> process.selector_receive_forever
+    case pairing.web_address(string.trim(value)), outcome {
+      Error(Nil), Answered(reply) -> {
+        assert reply.status == 400 as value
+        assert string.contains(body_json(reply), "\"invalid_request\"") as value
+      }
+      Ok(accepted), Asked(iroh.Invite(reply:, ..)) -> {
+        process.send(
+          reply,
+          Ok(pairing.Invitation(
+            code: string.repeat("A", 43),
+            expires_at: 2_000_000_000,
+            endpoint: pairing.Endpoint(
+              string.repeat("a", 64),
+              pairing.default_relay,
+            ),
+            web_url: pairing.default_web_url,
+            name: "",
+          )),
+        )
+        let assert Ok(reply) = process.receive(answered, 5000) as value
+        assert reply.status == 201 as value
+        let assert Ok(sent) =
+          json.parse(body_json(reply), decode.at(["web_url"], decode.string))
+          as value
+        assert sent == accepted as value
+      }
+      Error(Nil), Asked(_) -> {
+        process.kill(handler)
+        panic as { "the actor was asked for " <> string.inspect(value) }
+      }
+      Ok(_), _ -> panic as { "refused " <> string.inspect(value) }
+    }
+  })
+}
+
+/// A web address must survive a link reader that decodes its path: a stray
+/// `%` is refused, and a valid escape is kept as written.
+pub fn a_web_address_with_a_stray_percent_is_refused_test() -> Nil {
+  list.each(
+    [
+      "https://example.org/%",
+      "https://example.org/%2",
+      "https://example.org/%zz/a",
+    ],
+    fn(value) {
+      assert pairing.web_address(value) == Error(Nil) as value
+    },
+  )
+  list.each(
+    ["https://example.org/a%2Fb", "https://example.org/%e2%82%ac"],
+    fn(value) {
+      assert pairing.web_address(value) == Ok(value) as value
     },
   )
 }

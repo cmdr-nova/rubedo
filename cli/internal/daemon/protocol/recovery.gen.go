@@ -397,6 +397,8 @@ const (
 	ProblemInputConflict        = "input_conflict"
 	ProblemInputUnknown         = "input_unknown"
 	ProblemInvalidRequest       = "invalid_request"
+	ProblemIrohRelayRefused     = "iroh_relay_refused"
+	ProblemIrohUnavailable      = "iroh_unavailable"
 	ProblemPreconditionFailed   = "precondition_failed"
 	ProblemPreconditionRequired = "precondition_required"
 	ProblemRequestUnavailable   = "request_unavailable"

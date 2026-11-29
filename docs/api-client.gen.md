@@ -90,6 +90,14 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `iroh_relay_refused`
+- `iroh_unavailable`
+- `precondition_failed`
+- `precondition_required`
+
 ## disablePairing
 
 `DELETE /server/iroh`

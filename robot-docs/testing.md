@@ -180,6 +180,17 @@ reads, and one Go process
 ([skill-mentions-check.mjs](../web/scripts/skill-mentions-check.mjs)) answer
 where each composer offers completion, in runes and in UTF-16 units.
 
+The `pairing_addresses` contract checks the pairing addresses the daemon accepts
+([pairing.gleam](../apps/albedo/src/albedo/lifecycle/pairing.gleam)) where they
+are used. Its Python side,
+[pairing_addresses_test.py](../test/contract/pairing_addresses_test.py),
+generates web addresses and relays. One Go process
+([pairlinkcheck](../cli/internal/cli/pairlinkcheck/main.go)) builds the
+invitation link from each accepted web address. The pairing helper,
+`albedo-iroh relay`, reads each accepted relay and must write it as the daemon
+does. The test uses `ALBEDO_IROH_BIN` when it is set, and otherwise builds the
+helper with cargo.
+
 To add a contract, follow these steps:
 
 1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its

@@ -1344,6 +1344,9 @@ paths:
     post:
       operationId: createPairingInvitation
       summary: Turn pairing on and issue a five-minute invitation
+      description: >-
+        A new invitation replaces the open one. A request with an invalid
+        web_url is refused before that, so the open invitation stays usable.
       tags:
         - server
       requestBody:
@@ -1546,7 +1549,10 @@ paths:
         relay restarts the companion and cancels the open invitation. Apps
         paired through the old relay need a new invitation. If-Match carries the
         ETag from the pairing listing or the last address change, so a change
-        made from older addresses is refused.
+        made from older addresses is refused. A relay is checked by the pairing
+        helper's own parser and saved as the helper writes it:
+        iroh_relay_refused when the helper refuses it, and iroh_unavailable when
+        the helper is missing.
       tags:
         - server
       parameters:
@@ -1585,6 +1591,12 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+      x-albedo-problem-codes:
+        - invalid_request
+        - iroh_relay_refused
+        - iroh_unavailable
+        - precondition_failed
+        - precondition_required
   /server/iroh/ready:
     post:
       operationId: registerIrohCompanion
@@ -9855,6 +9867,13 @@ components:
       properties:
         name:
           $ref: '#/components/schemas/IrohBrowserName'
+        web_url:
+          description:
+            A web address for this invitation only, checked like a saved one
+            before the invitation is made. It is not saved. The response's
+            web_url is the address the invitation opens.
+          allOf:
+            - $ref: '#/components/schemas/IrohWebUrl'
     IrohRenameRequest:
       type: object
       additionalProperties: false

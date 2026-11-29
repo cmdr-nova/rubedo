@@ -315,8 +315,9 @@ fn changed(change: Change, saved: Option(String)) -> Option(String) {
 
 /// Whether `value` may be saved as the web address invitations open: an HTTPS
 /// URL on a `plain_host` or loopback host, or an HTTP URL on a loopback host,
-/// with no user information or fragment and a port from 1 to 65535 when one
-/// is given. An accepted value is returned unchanged.
+/// with no user information or fragment, a port from 1 to 65535 when one
+/// is given, and a `%` in the path only as the start of an escape such as
+/// `%2F`. An accepted value is returned unchanged.
 pub fn web_address(value: String) -> Result(String, Nil) {
   case uri.parse(value) {
     Ok(uri.Uri(
@@ -324,6 +325,7 @@ pub fn web_address(value: String) -> Result(String, Nil) {
       host: Some(host),
       userinfo: None,
       port:,
+      path:,
       fragment: None,
       ..,
     )) -> {
@@ -337,7 +339,8 @@ pub fn web_address(value: String) -> Result(String, Nil) {
         "http" -> loopback
         _ -> False
       }
-      case reachable && in_range(port) {
+      // A link reader that decodes the path, such as Go's, refuses a stray `%`.
+      case reachable && in_range(port) && escaped(<<path:utf8>>) {
         True -> Ok(value)
         False -> Error(Nil)
       }
@@ -364,12 +367,13 @@ pub fn relay_origin(value: String) -> Result(String, Nil) {
       if path == "" || path == "/"
     ->
       case plain_host(host) && in_range(port) {
-        // Written as the companion reports it: a lowercase host and no
-        // default port. Two spellings of one relay must not read as a move.
+        // Written as the companion reports it: a lowercase host, no
+        // trailing dot after an IPv4 address, and no default port. Two
+        // spellings of one relay must not read as a move.
         True ->
           Ok(
             "https://"
-            <> string.lowercase(host)
+            <> address_host(string.lowercase(host))
             <> case port {
               Some(443) | None -> ""
               Some(port) -> ":" <> int.to_string(port)
@@ -430,6 +434,37 @@ pub fn plain_host(host: String) -> Bool {
   case list.last(labels) {
     Ok(last) -> named && { !numeric(last) || address }
     Error(Nil) -> False
+  }
+}
+
+/// Whether every `%` in `path` starts an escape of two hexadecimal digits.
+fn escaped(path: BitArray) -> Bool {
+  case path {
+    <<>> -> True
+    <<"%":utf8, high, low, rest:bits>> ->
+      hex_digit(high) && hex_digit(low) && escaped(rest)
+    <<"%":utf8, _:bits>> -> False
+    <<_, rest:bits>> -> escaped(rest)
+    _ -> False
+  }
+}
+
+fn hex_digit(code: Int) -> Bool {
+  is_digit(code)
+  || { code >= 65 && code <= 70 }
+  || { code >= 97 && code <= 102 }
+}
+
+/// `host`, accepted by `plain_host`, without the trailing dot that the
+/// companion drops from an IPv4 address. A name keeps its dot.
+fn address_host(host: String) -> String {
+  case list.reverse(string.split(host, ".")) {
+    ["", last, ..rest] if last != "" ->
+      case all_in(last, is_digit) {
+        True -> string.join(list.reverse([last, ..rest]), ".")
+        False -> host
+      }
+    _ -> host
   }
 }
 

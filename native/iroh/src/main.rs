@@ -13,11 +13,46 @@ mod testgen;
 #[cfg(not(target_family = "wasm"))]
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some("relay".as_ref()) {
+        return check_relay(args.collect());
+    }
     match companion::run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("albedo-iroh: {error}");
             std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// The refusal status of `albedo-iroh relay`, distinct from the status 1 that
+/// every other failure exits with, so the daemon can tell a relay this parser
+/// refuses from a helper that could not answer.
+#[cfg(not(target_family = "wasm"))]
+const RELAY_REFUSED: u8 = 65;
+
+/// `albedo-iroh relay <value>` prints the relay as `serve --relay` would use
+/// it and exits zero, or exits with `RELAY_REFUSED` when `serve` would refuse
+/// it. The daemon asks this before it saves a relay.
+#[cfg(not(target_family = "wasm"))]
+fn check_relay(args: Vec<std::ffi::OsString>) -> std::process::ExitCode {
+    let [value] = args.as_slice() else {
+        eprintln!("usage: albedo-iroh relay <HTTPS origin>");
+        return std::process::ExitCode::FAILURE;
+    };
+    match value.to_str().map(albedo_iroh::canonical_relay) {
+        Some(Ok(relay)) => {
+            println!("{relay}");
+            std::process::ExitCode::SUCCESS
+        }
+        Some(Err(error)) => {
+            eprintln!("albedo-iroh: {error}");
+            std::process::ExitCode::from(RELAY_REFUSED)
+        }
+        None => {
+            eprintln!("albedo-iroh: the relay is not UTF-8");
+            std::process::ExitCode::from(RELAY_REFUSED)
         }
     }
 }

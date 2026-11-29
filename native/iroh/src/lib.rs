@@ -160,6 +160,12 @@ pub fn parse_relay(value: &str) -> Result<RelayUrl> {
     Ok(relay)
 }
 
+/// `value` as the companion writes the relay it registers with, when
+/// `parse_relay` accepts it.
+pub fn canonical_relay(value: &str) -> Result<String> {
+    Ok(parse_relay(value)?.to_string())
+}
+
 pub async fn write_json<T: Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
     value: &T,
@@ -671,6 +677,26 @@ mod tests {
                 Err(_) => (),
             }
         }
+    }
+
+    /// The daemon saves a relay only after `albedo-iroh relay` accepts it, in
+    /// the spelling this returns. A malformed A-label passes the daemon's own
+    /// host check, so only this parser can refuse it; a valid one is kept.
+    #[test]
+    fn canonical_relay_refuses_a_malformed_a_label_and_keeps_a_valid_one() {
+        assert!(canonical_relay("https://xn--0.example/").is_err());
+        assert_eq!(
+            canonical_relay("https://XN--BCHER-KVA.example").unwrap(),
+            "https://xn--bcher-kva.example/"
+        );
+        assert_eq!(
+            canonical_relay("https://relay.Example:443").unwrap(),
+            "https://relay.example/"
+        );
+        assert_eq!(
+            canonical_relay("https://127.0.0.1./").unwrap(),
+            "https://127.0.0.1/"
+        );
     }
 
     #[test]

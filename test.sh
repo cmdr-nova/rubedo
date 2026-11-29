@@ -33,6 +33,9 @@ export ALBEDO_KERNEL_GRACE_SECONDS=20
 test/quick.sh
 cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml
 cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml
+# the daemon asks the pairing helper about a relay before it saves one
+cargo build --quiet --locked --manifest-path native/iroh/Cargo.toml --bin albedo-iroh
+export ALBEDO_IROH_BIN="$PWD/native/iroh/target/debug/albedo-iroh"
 native/render/install.sh
 # the Python e2e suite drives the CLI through this binary
 go -C cli build -o bin/ ./cmd/albedo...

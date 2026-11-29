@@ -4,6 +4,7 @@
 //// environment, saves what they return, and runs the companion.
 
 import albedo/kernel/environment
+import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing.{
   type Addresses, type Change, type Endpoint, type Invitation, Invitation,
 }
@@ -360,11 +361,7 @@ fn start_companion(state: State, binary: Result(String, Nil)) -> State {
 }
 
 fn executable() -> Result(String, Nil) {
-  let binary = case albedo_env.get("ALBEDO_IROH_BIN") {
-    "" -> "albedo-iroh"
-    path -> path
-  }
-  albedo_ports.find_executable(binary)
+  iroh_relay.executable()
 }
 
 fn spawn(

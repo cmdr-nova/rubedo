@@ -1,0 +1,39 @@
+//// Pairing addresses: the daemon's side of the contract.
+////
+//// `test/contract/pairing_addresses_test.py` asks which generated web
+//// addresses and relays the daemon accepts, then checks that the CLI builds
+//// an invitation link from every accepted web address and that the pairing
+//// helper reads every accepted relay in the same spelling
+//// (robot-docs/testing.md#cross-language-contracts).
+
+import albedo/contract/peer
+import albedo/lifecycle/pairing
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/json.{type Json}
+import gleam/list
+
+pub const contract = "pairing_addresses"
+
+pub fn ops() -> List(peer.Op) {
+  [
+    peer.Op(contract:, op: "web_address", run: answer(_, pairing.web_address)),
+    peer.Op(contract:, op: "relay_origin", run: answer(_, pairing.relay_origin)),
+  ]
+}
+
+/// The accepted spelling of each case's `value`, or null when refused.
+fn answer(
+  cases: List(Dynamic),
+  check: fn(String) -> Result(String, Nil),
+) -> List(Json) {
+  use case_ <- list.map(cases)
+  case decode.run(case_, decode.at(["value"], decode.string)) {
+    Ok(value) ->
+      case check(value) {
+        Ok(accepted) -> json.string(accepted)
+        Error(Nil) -> json.null()
+      }
+    Error(_) -> json.null()
+  }
+}

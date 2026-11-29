@@ -11,6 +11,7 @@
 
 import albedo/contract/kernel_frames
 import albedo/contract/openapi_encodings
+import albedo/contract/pairing_addresses
 import albedo/contract/peer.{type Peer}
 import albedo/contract/similarity
 import albedo/contract/skill_mentions
@@ -53,7 +54,11 @@ fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
 }
 
 fn ops() -> List(peer.Op) {
-  list.append(kernel_frames.ops(), skill_mentions.ops())
+  list.flatten([
+    kernel_frames.ops(),
+    skill_mentions.ops(),
+    pairing_addresses.ops(),
+  ])
 }
 
 pub fn main() -> Nil {
