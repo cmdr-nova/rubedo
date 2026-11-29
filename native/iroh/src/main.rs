@@ -83,9 +83,10 @@ fn check_web(args: &[std::ffi::OsString]) -> std::process::ExitCode {
 }
 
 /// `albedo-iroh nearest <relay>...` prints the candidate relay this computer
-/// reaches fastest, in the spelling `albedo-iroh relay` writes, and exits
-/// zero. It exits with `RELAY_REFUSED` when a candidate is not a relay `serve`
-/// would use, and with status 1 when it cannot measure. The daemon asks this
+/// connects to first, in the spelling `albedo-iroh relay` writes, and exits
+/// zero (`nearest::measure`). It exits with `RELAY_REFUSED` when a candidate
+/// is not a relay `serve` would use, and with status 1 when no candidate
+/// connects in time. The daemon asks this
 /// when it chooses a relay automatically.
 #[cfg(not(target_family = "wasm"))]
 async fn nearest(args: &[std::ffi::OsString]) -> std::process::ExitCode {

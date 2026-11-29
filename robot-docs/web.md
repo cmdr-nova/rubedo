@@ -593,9 +593,12 @@ and do not infer that from `relay_source` or `enabled`: a home paused with an
 app paired is `unchosen` but does not measure. Both run
 [`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
 which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
-(`iroh_relay.nearest_ms`), and the helper's
-[`nearest`](../native/iroh/src/nearest.rs) reads iroh's own home relay choice
-from a throwaway endpoint. The actor never waits for the network. It decides
+(`iroh_relay.nearest_ms`). The helper's
+[`nearest`](../native/iroh/src/nearest.rs) starts one throwaway endpoint per
+candidate at once and names the first whose relay connection is up, so the
+answer is a relay that works, does not depend on the argument order, and leaves
+out a candidate that never connects. Its whole run, binding included, takes at
+most six seconds, and closing the endpoints at most one more. The actor never waits for the network. It decides
 again with `pairing.enable` or `pairing.configure` against its current state, so
 a measurement that raced another change is ignored or refused by the ETag.
 

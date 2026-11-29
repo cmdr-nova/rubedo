@@ -84,9 +84,10 @@ chose automatically, and before it has chosen one, the built-in US East relay.
 
 The daemon chooses automatically when the first invitation turns pairing on,
 with no saved relay, no `ALBEDO_IROH_RELAY`, and no app paired. It runs
-`albedo-iroh nearest`, which measures n0's four public relays from this computer
-and names the one with the lowest latency, within about eight seconds. The
-daemon saves that relay in `iroh-grants.json` before it starts `albedo-iroh`. If
+`albedo-iroh nearest`, which connects to n0's four public relays from this
+computer at once and names the first one it connects to, within about seven
+seconds. A relay this computer cannot connect to is never chosen. The daemon
+saves that relay in `iroh-grants.json` before it starts `albedo-iroh`. If
 the measurement fails, it saves the built-in relay instead. Turning pairing off
 during the measurement cancels that invitation, and pairing stays off. An
 invitation request may take up to 33 seconds in all, and `albedo pair` waits 35.

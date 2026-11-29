@@ -1,28 +1,30 @@
 //! `albedo-iroh nearest <relay>...`: which of the candidate relays this
-//! computer reaches fastest.
+//! computer connects to fastest.
 //!
-//! The measurement is iroh's own. An endpoint built with several relays runs a
-//! net report, which times each relay, and takes the one with the lowest
-//! latency as its home relay. This command binds such an endpoint, waits a
-//! bounded time for its first home relay, prints that relay in the spelling
-//! `albedo-iroh relay` writes, and closes the endpoint. It accepts no
-//! connections and keeps no state.
+//! Every candidate gets its own endpoint, with that candidate as its only
+//! relay, and all of them start at once. The first endpoint whose relay
+//! connection is up names the winner: it reached a working relay in the
+//! fewest round trips, and it proved the relay works, which a latency probe
+//! alone does not. A candidate that has not connected by then is slower, so
+//! nothing it could still do would change the answer, and the order of the
+//! arguments does not matter. A candidate that never connects inside the
+//! budget is left out. The command prints the winner in the spelling
+//! `albedo-iroh relay` writes, closes every endpoint, and keeps no state.
 
-use std::time::Duration;
+use std::{future::Future, sync::Mutex, time::Duration};
 
 use albedo_iroh::{Result, parse_relay};
-use iroh::{
-    Endpoint, RelayMode, RelayUrl, Watcher,
-    endpoint::{RelayStatus, presets},
-};
-use tokio::time;
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use iroh::{Endpoint, RelayMode, RelayUrl, Watcher, endpoint::presets};
+use tokio::time::{self, Instant};
 
-/// How long the net report may take to name a home relay. iroh gives one
-/// report five seconds, and a usable report from a working network arrives in
-/// well under one.
+/// How long the whole measurement may take, from the first bind to the first
+/// connected relay. A relay connection from a working network is up in well
+/// under a second.
 const MEASURE_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// How long closing the endpoint may take before the process exits anyway.
+/// How long closing the endpoints may take before the process exits anyway.
+/// With `MEASURE_TIMEOUT` it stays inside the daemon's eight-second deadline.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Parses every candidate, refusing the whole list when any one is not a relay
@@ -38,44 +40,83 @@ pub fn candidates(values: &[&str]) -> Result<Vec<RelayUrl>> {
     values.iter().map(|value| parse_relay(value)).collect()
 }
 
-/// The relay iroh chose as home, as `serve --relay` would spell it, when it is
-/// one of the candidates. `None` until iroh has chosen one.
-pub fn chosen<'a>(
-    home: impl IntoIterator<Item = &'a RelayUrl>,
-    candidates: &[RelayUrl],
-) -> Option<String> {
-    home.into_iter()
-        .find(|url| candidates.contains(url))
-        .map(ToString::to_string)
+/// Whether `status`, each home relay with whether it is connected, shows a
+/// working connection to `relay`, and not only a relay iroh chose and is
+/// still dialing.
+pub fn connected<'a>(
+    status: impl IntoIterator<Item = (&'a RelayUrl, bool)>,
+    relay: &RelayUrl,
+) -> bool {
+    status.into_iter().any(|(url, up)| up && url == relay)
 }
 
-/// Measures `candidates` and returns the closest.
+/// The value of the first attempt to finish with one, when that happens
+/// before `deadline`. An attempt that finishes with `None` drops out.
+pub async fn first<T>(
+    attempts: impl IntoIterator<Item = impl Future<Output = Option<T>>>,
+    deadline: Instant,
+) -> Option<T> {
+    let mut pending: FuturesUnordered<_> = attempts.into_iter().collect();
+    time::timeout_at(deadline, async {
+        while let Some(outcome) = pending.next().await {
+            if outcome.is_some() {
+                return outcome;
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Measures `candidates` and returns the one this computer connected to
+/// first.
 ///
 /// # Errors
 ///
-/// Fails when the endpoint cannot bind or no relay answers within
-/// `MEASURE_TIMEOUT`.
+/// Fails when no candidate connected within `MEASURE_TIMEOUT`, endpoint setup
+/// included.
 pub async fn measure(candidates: Vec<RelayUrl>) -> Result<String> {
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::custom(candidates.clone()))
-        .bind()
-        .await?;
-    let mut home = endpoint.home_relay_status();
-    let waited = time::timeout(MEASURE_TIMEOUT, async {
-        let mut value = home.get();
-        loop {
-            if let Some(relay) = chosen(value.iter().map(RelayStatus::url), &candidates) {
-                return Some(relay);
-            }
-            value = home.updated().await.ok()?;
-        }
-    })
+    let deadline = Instant::now() + MEASURE_TIMEOUT;
+    let bound = Mutex::new(Vec::new());
+    let winner = first(
+        candidates.iter().map(|relay| attempt(relay, &bound)),
+        deadline,
+    )
     .await;
-    let _ = time::timeout(CLOSE_TIMEOUT, endpoint.close()).await;
-    match waited {
-        Ok(Some(relay)) => Ok(relay),
-        _ => Err("no relay answered in time".into()),
+    let endpoints = bound.into_inner().unwrap_or_else(|e| e.into_inner());
+    let closing = endpoints.iter().map(Endpoint::close);
+    let _ = time::timeout(CLOSE_TIMEOUT, futures_util::future::join_all(closing)).await;
+    winner
+        .map(|relay| relay.to_string())
+        .ok_or_else(|| "no relay connected in time".into())
+}
+
+/// Binds an endpoint with `relay` as its only relay, keeps it in `bound` so
+/// it is closed however the measurement ends, and finishes with `relay` once
+/// the endpoint is connected to it.
+async fn attempt<'a>(relay: &'a RelayUrl, bound: &Mutex<Vec<Endpoint>>) -> Option<&'a RelayUrl> {
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::custom([relay.clone()]))
+        .bind()
+        .await
+        .ok()?;
+    let mut status = endpoint.home_relay_status();
+    bound
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(endpoint);
+    let mut value = status.get();
+    while !connected(
+        value
+            .iter()
+            .map(|entry| (entry.url(), entry.is_connected())),
+        relay,
+    ) {
+        value = status.updated().await.ok()?;
     }
+    Some(relay)
 }
 
 #[cfg(test)]
@@ -96,14 +137,67 @@ mod tests {
     }
 
     #[test]
-    fn only_a_candidate_counts_as_chosen() {
+    fn only_a_connected_candidate_counts() {
         let listed = candidates(&["https://a.example.org", "https://b.example.org"]).unwrap();
-        let other = parse_relay("https://c.example.org").unwrap();
-        assert_eq!(chosen([], &listed), None);
-        assert_eq!(chosen([&other], &listed), None);
-        assert_eq!(
-            chosen([&other, &listed[1]], &listed).as_deref(),
-            Some("https://b.example.org/")
-        );
+        let [a, b] = [&listed[0], &listed[1]];
+        assert!(!connected([], a));
+        assert!(!connected([(a, false)], a));
+        assert!(!connected([(b, true)], a));
+        assert!(connected([(b, false), (a, true)], a));
+    }
+
+    /// An attempt that finishes with `outcome` after `after`, or never.
+    async fn after(after: Option<u64>, outcome: Option<&str>) -> Option<&str> {
+        match after {
+            Some(ms) => {
+                time::sleep(Duration::from_millis(ms)).await;
+                outcome
+            }
+            None => std::future::pending().await,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fastest_success_wins_in_any_order() {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let attempts = [
+            (Some(300), Some("west")),
+            (Some(50), None),
+            (Some(120), Some("east")),
+            (None, Some("blocked")),
+        ];
+        for rotation in 0..attempts.len() {
+            let mut order = attempts.to_vec();
+            order.rotate_left(rotation);
+            let started = Instant::now();
+            let won = first(order.iter().map(|(ms, value)| after(*ms, *value)), deadline).await;
+            assert_eq!(won, Some("east"), "rotation {rotation}");
+            assert_eq!(started.elapsed(), Duration::from_millis(120));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_wins_when_no_attempt_succeeds_by_the_deadline() {
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(6);
+        let attempts = [
+            (Some(10), None),
+            (None, Some("blocked")),
+            (Some(7000), Some("late")),
+        ];
+        let won = first(
+            attempts.iter().map(|(ms, value)| after(*ms, *value)),
+            deadline,
+        )
+        .await;
+        assert_eq!(won, None);
+        assert_eq!(started.elapsed(), Duration::from_secs(6));
+        let failed = [(Some(10), None::<&str>), (Some(20), None)];
+        let won = first(
+            failed.iter().map(|(ms, value)| after(*ms, *value)),
+            deadline,
+        )
+        .await;
+        assert_eq!(won, None);
     }
 }
