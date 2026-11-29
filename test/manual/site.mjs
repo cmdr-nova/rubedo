@@ -1,25 +1,29 @@
-// Serves web/dist the way a static host does, with the rules in its _headers
-// file. Shared by the checks in this folder.
+// Serves a build of web/ the way a static host does, with the rules in its
+// _headers file. Shared by the browser checks under test/manual.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 
-export const dist = join(import.meta.dirname, '../../../web/dist');
+export const dist = join(import.meta.dirname, '../../web/dist');
 
-const rules = [];
-for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  if (!/^\s/.test(line)) rules.push({ path: line.trim(), headers: [] });
-  else {
-    // `! Name` drops a header that a wider pattern set.
-    const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
-    const [, name, value] = /^\s+([^:!]+):\s*(.*)$/.exec(line) ?? [];
-    rules.at(-1).headers.push(dropped ? [dropped, null] : [name, value]);
+/** The rules in a build's _headers file. */
+function readRules(root) {
+  const rules = [];
+  for (const line of readFileSync(join(root, '_headers'), 'utf8').split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (!/^\s/.test(line)) rules.push({ path: line.trim(), headers: [] });
+    else {
+      // `! Name` drops a header that a wider pattern set.
+      const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
+      const [, name, value] = /^\s+([^:!]+):\s*(.*)$/.exec(line) ?? [];
+      rules.at(-1).headers.push(dropped ? [dropped, null] : [name, value]);
+    }
   }
+  return rules;
 }
 
-/** The response headers the site sends for a path. */
-function headersFor(pathname) {
+/** The response headers the rules give a path. */
+function headersFor(rules, pathname) {
   const merged = new Map();
   for (const { path, headers } of rules) {
     const matches = path.endsWith('*')
@@ -36,11 +40,15 @@ function headersFor(pathname) {
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
   '.css': 'text/css',
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain',
 };
 
 const isFile = (file) => existsSync(file) && statSync(file).isFile();
@@ -52,8 +60,8 @@ const isFolder = (file) => existsSync(file) && statSync(file).isDirectory();
  * `pages` also takes the rest of Cloudflare Pages' rules: an address that
  * ends in `.html` or `/index.html` moves to the same address without it.
  */
-function redirectFor(pathname, pages) {
-  const file = join(dist, pathname);
+function redirectFor(root, pathname, pages) {
+  const file = join(root, pathname);
   if (!pathname.endsWith('/') && isFolder(file)) return pathname + '/';
   if (!pages) return null;
   if (pathname.endsWith('/index.html') && isFile(file))
@@ -64,9 +72,9 @@ function redirectFor(pathname, pages) {
 }
 
 /** The file a host serves for a path, or null. */
-function fileFor(pathname, pages) {
-  const file = normalize(join(dist, pathname));
-  if (!file.startsWith(dist) || pathname === '/_headers') return null;
+function fileFor(root, pathname, pages) {
+  const file = normalize(join(root, pathname));
+  if (!file.startsWith(root) || pathname === '/_headers') return null;
   if (pathname.endsWith('/'))
     return isFile(join(file, 'index.html')) ? join(file, 'index.html') : null;
   if (isFile(file)) return file;
@@ -76,25 +84,35 @@ function fileFor(pathname, pages) {
 }
 
 /**
- * A server for the built site. `extra` answers a request first when it
+ * A server for the build in `root`. `extra` answers a request first when it
  * returns true. `pages` imitates Cloudflare Pages, which moves a request to
  * its final address first and then applies _headers to that address.
+ * `headers: false` ignores _headers, as a plain file server does. `head` is
+ * markup to add at the start of every page's head.
  */
-export async function serveSite(extra = () => false, { pages = false } = {}) {
+export async function serveSite(
+  extra = () => false,
+  { root = dist, pages = false, headers = true, head = '' } = {},
+) {
+  root = normalize(root);
+  const rules = headers ? readRules(root) : [];
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://site.invalid');
-    for (const [name, value] of headersFor(pathname))
+    for (const [name, value] of headersFor(rules, pathname))
       res.setHeader(name, value);
     if (extra(req, res, pathname)) return;
-    const moved = redirectFor(pathname, pages);
+    const moved = redirectFor(root, pathname, pages);
     if (moved) return res.writeHead(308, { location: moved }).end();
-    const file = fileFor(pathname, pages);
+    const file = fileFor(root, pathname, pages);
     if (!file) return res.writeHead(404).end();
+    let body = readFileSync(file);
+    if (head && extname(file) === '.html')
+      body = body.toString().replace('<head>', `<head>${head}`);
     res
       .writeHead(200, {
         'content-type': types[extname(file)] ?? 'application/octet-stream',
       })
-      .end(readFileSync(file));
+      .end(body);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return { server, origin: `http://127.0.0.1:${server.address().port}` };

@@ -3,17 +3,17 @@
 // static site as the paired app. Run through run.sh.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { extname, join, normalize } from 'node:path';
+import { join } from 'node:path';
+import { serveSite } from '../site.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(
   process.env.PLAYWRIGHT_MODULE || 'playwright-core',
 );
 const evidence = process.env.ALBEDO_PAIRING_EVIDENCE;
-const root = normalize(process.env.SITE_DIST);
+const root = process.env.SITE_DIST;
 // The relay adds a few seconds to every connection.
 const relayWait = 45_000;
 // A second public relay for the relay move made from the paired page.
@@ -28,73 +28,8 @@ const hiddenRelay =
 // A relay address nothing answers at, so the computer cannot come online.
 const deadRelay = 'https://relay.invalid/';
 
-// Serve web/dist as a static host would, with the rules in its _headers file.
-function parseHeaders(text) {
-  const rules = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    if (!/^\s/.test(line)) rules.push({ path: line.trim(), headers: [] });
-    else {
-      // `! Name` drops a header that a wider pattern set.
-      const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
-      const [, name, value] = /^\s+([^:!]+):\s*(.*)$/.exec(line) ?? [];
-      rules.at(-1).headers.push(dropped ? [dropped, null] : [name, value]);
-    }
-  }
-  return rules;
-}
-const headerRules = parseHeaders(readFileSync(join(root, '_headers'), 'utf8'));
-function headersFor(pathname) {
-  const merged = new Map();
-  for (const { path, headers } of headerRules) {
-    const matches = path.endsWith('*')
-      ? pathname.startsWith(path.slice(0, -1))
-      : pathname === path;
-    if (matches)
-      for (const [k, v] of headers)
-        if (v === null) merged.delete(k.toLowerCase());
-        else merged.set(k.toLowerCase(), v);
-  }
-  return merged;
-}
-const mime = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.css': 'text/css',
-  '.wasm': 'application/wasm',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.txt': 'text/plain',
-};
+// The paths the static site served, to check the bundle loaded its WASM.
 const siteRequests = [];
-const host = createServer((req, res) => {
-  const pathname = decodeURIComponent(
-    new URL(req.url, 'http://localhost').pathname,
-  );
-  siteRequests.push(pathname);
-  const file = normalize(
-    join(root, pathname === '/' ? 'index.html' : pathname),
-  );
-  for (const [key, value] of headersFor(pathname)) res.setHeader(key, value);
-  if (
-    !file.startsWith(root + '/') ||
-    pathname === '/_headers' ||
-    !existsSync(file) ||
-    !statSync(file).isFile()
-  ) {
-    res.writeHead(404).end();
-    return;
-  }
-  res.setHeader(
-    'Content-Type',
-    mime[extname(file)] ?? 'application/octet-stream',
-  );
-  res.end(readFileSync(file));
-});
 
 // The shipped iroh binding, as the bundle loads it.
 const binding =
@@ -361,8 +296,7 @@ function step(message) {
   console.log('ok - ' + message);
 }
 
-async function probe() {
-  const origin = 'http://127.0.0.1:' + host.address().port;
+async function probe(origin) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME,
     args: ['--no-sandbox'],
@@ -987,13 +921,17 @@ async function probe() {
 }
 
 (async () => {
-  await new Promise((r) => host.listen(0, '127.0.0.1', r));
+  // Serve the build as a static host would, with the rules in its _headers.
+  const site = await serveSite(
+    (req, res, pathname) => void siteRequests.push(pathname),
+    { root },
+  );
   // Nothing that fails, from starting the browser to closing it, may leave
   // the static server holding the process open.
   try {
-    await probe();
+    await probe(site.origin);
   } finally {
-    host.close();
+    site.server.close();
   }
 })().catch((error) => {
   console.error(error);

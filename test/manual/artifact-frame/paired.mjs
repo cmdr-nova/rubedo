@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { serveSite } from './site.mjs';
+import { serveSite } from '../site.mjs';
 
 const require = createRequire(import.meta.url);
 // BROWSER picks chromium (the default), firefox, or webkit. The last two come

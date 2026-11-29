@@ -9,49 +9,32 @@
 // It builds web/ into a temporary folder with ALBEDO_IROH_WEB set to fake-iroh/.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
+import { serveSite } from '../site.mjs';
 
 const require = createRequire(import.meta.url);
 const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const web = join(import.meta.dirname, '../../../web');
 const wait = 20_000;
 
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.svg': 'image/svg+xml',
-  '.wasm': 'application/wasm',
-};
 // The page `albedo web` serves carries this mark (cli/internal/webui).
 const gatewayMark = '<meta name="albedo-gateway" content="1" />';
 
-// Serves the build, as a static host does or, with `gateway`, as `albedo web`
-// does. Each server is its own origin, so its pages keep their own storage.
+// Serves the build, without its _headers, as a plain static host does or, with
+// `gateway`, as `albedo web` does. Each server is its own origin, so its pages
+// keep their own storage.
 async function serve(gateway) {
-  const server = createServer((request, response) => {
-    const path = new URL(request.url, 'http://site').pathname;
-    const file = join(dist, normalize(path === '/' ? '/index.html' : path));
-    if (!file.startsWith(dist) || !existsSync(file)) {
-      response.writeHead(404).end();
-      return;
-    }
-    let body = readFileSync(file);
-    if (gateway && extname(file) === '.html')
-      body = body.toString().replace('<head>', `<head>${gatewayMark}`);
-    response.writeHead(200, {
-      'content-type': types[extname(file)] ?? 'application/octet-stream',
-    });
-    response.end(body);
-  }).listen(0, '127.0.0.1');
+  const { server, origin } = await serveSite(undefined, {
+    root: dist,
+    headers: false,
+    head: gateway ? gatewayMark : '',
+  });
   servers.push(server);
-  await new Promise((resolve) => server.once('listening', resolve));
-  return `http://127.0.0.1:${server.address().port}`;
+  return origin;
 }
 
 // Setup runs in a hook, after cleanup is registered: a failed build or browser

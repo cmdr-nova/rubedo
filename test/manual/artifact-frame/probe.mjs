@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
-import { dist, serveSite, settle } from './site.mjs';
+import { dist, serveSite, settle } from '../site.mjs';
 
 const require = createRequire(import.meta.url);
 // BROWSER picks chromium (the default), firefox, or webkit. The last two come
