@@ -61,6 +61,13 @@ pub const events_extension = "io.modelcontextprotocol/events"
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
 
+/// Channel notifications a server may push before `on_channel` registers,
+/// kept for the listener that follows. A server may push as soon as the
+/// connection opens, which is a message hop before the listener registers; a
+/// full backlog loses its oldest notification, so a slow listener loses the
+/// oldest events first.
+const channel_backlog = 32
+
 /// Reconnections in a row that may hear nothing before the server's stream
 /// is given up, and the longest wait between them.
 const max_listen_failures = 8
@@ -165,6 +172,8 @@ type Message {
   Watch(changed: fn() -> Nil)
   /// The server said its event types changed, or which they are.
   WatchEvents(changed: fn() -> Nil)
+  /// Hand each channel notification the server pushes to `notify`.
+  WatchChannel(notify: fn(Dynamic) -> Nil)
   Transfer(owner: Pid, reply: Subject(Result(Nil, Nil)))
   OwnerDown
   Close
@@ -250,6 +259,11 @@ type State {
     changed: Option(fn() -> Nil),
     /// Called when the server says its event types changed.
     events_changed: Option(fn() -> Nil),
+    /// Called with each channel notification's params.
+    channel: Option(fn(Dynamic) -> Nil),
+    /// Channel notifications pushed before `on_channel` registered, oldest
+    /// first, never more than `channel_backlog` of them.
+    channel_backlog: List(Dynamic),
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
@@ -378,6 +392,35 @@ pub fn extension(client: Client, identifier: String) -> Option(Dynamic) {
       )
       |> option.from_result
   }
+}
+
+/// Whether the server declared the Claude Code channel capability
+/// (`capabilities.experimental["claude/channel"]`) when it opened. Only its
+/// presence matters: the contract leaves its value an empty object. The
+/// experimental object is not revision-scoped, so a server opened with the
+/// legacy `initialize` handshake declares it too, and `modern` is not asked.
+pub fn channel(client: Client) -> Bool {
+  declares_channel(declared(client.opened))
+}
+
+/// Whether a `capabilities` object declares the channel capability.
+fn declares_channel(capabilities: Dynamic) -> Bool {
+  decode.run(
+    capabilities,
+    decode.at(["experimental", "claude/channel"], decode.dynamic),
+  )
+  |> result.is_ok
+}
+
+/// Has the client hand `params` to `notify` each time the server pushes
+/// `notifications/claude/channel`: first what the server pushed before this
+/// registration (oldest first, at most `channel_backlog` of them), then each
+/// later one. `params` is the notification's raw params value, JSON null when
+/// it carried none, so the consumer decodes and bounds untrusted server data.
+/// Registering again replaces the callback; a server that declared no channel
+/// capability has its pushes dropped, never held.
+pub fn on_channel(client: Client, notify: fn(Dynamic) -> Nil) -> Nil {
+  process.send(client.subject, WatchChannel(notify))
 }
 
 fn declared(opened: Dynamic) -> Dynamic {
@@ -556,6 +599,8 @@ fn run(
               capabilities: dynamic.properties([]),
               changed: None,
               events_changed: None,
+              channel: None,
+              channel_backlog: [],
               listener: Silent,
               last_event: "",
               owner_monitors: owner_monitors,
@@ -709,6 +754,10 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     Expired(id) -> expire(state, id)
     Watch(changed) -> Ok(State(..state, changed: Some(changed)))
     WatchEvents(changed) -> Ok(State(..state, events_changed: Some(changed)))
+    WatchChannel(notify) -> {
+      list.each(state.channel_backlog, notify)
+      Ok(State(..state, channel: Some(notify), channel_backlog: []))
+    }
     Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
     OwnerDown -> Error("the MCP client owner exited")
     Close -> Error("the MCP connection closed")
@@ -1112,16 +1161,16 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
         [],
         10_000,
       )
-    jsonrpc.Notification("notifications/tools/list_changed")
-    | jsonrpc.Notification("notifications/resources/list_changed")
-    | jsonrpc.Notification("notifications/prompts/list_changed") -> {
+    jsonrpc.Notification("notifications/tools/list_changed", _)
+    | jsonrpc.Notification("notifications/resources/list_changed", _)
+    | jsonrpc.Notification("notifications/prompts/list_changed", _) -> {
       case state.changed {
         Some(changed) -> changed()
         None -> Nil
       }
       Ok(state)
     }
-    jsonrpc.Notification("notifications/events/list_changed") -> {
+    jsonrpc.Notification("notifications/events/list_changed", _) -> {
       case state.events_changed {
         Some(changed) -> {
           changed()
@@ -1130,8 +1179,43 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
         None -> Ok(state)
       }
     }
-    jsonrpc.Notification(_) -> Ok(state)
+    // The Claude Code channel contract: a server pushes one message per
+    // notification. Its params are untrusted server data, handed over raw so
+    // the consumer decodes and bounds them.
+    jsonrpc.Notification("notifications/claude/channel", params) ->
+      Ok(channel_notification(state, params))
+    jsonrpc.Notification(_, _) -> Ok(state)
   }
+}
+
+/// Hands a channel notification to the listener, or holds it for the one that
+/// registers next: a server pushing as the connection opens sends one before
+/// the listener's registration reaches the client, and every reconnect begins
+/// with that gap again. A server that declared no channel capability has no
+/// listener to wait for, so its stray notification is dropped, not held.
+fn channel_notification(state: State, params: Dynamic) -> State {
+  case state.channel {
+    Some(notify) -> {
+      notify(params)
+      state
+    }
+    None ->
+      case declares_channel(state.capabilities) {
+        True -> hold_channel(state, params)
+        False -> state
+      }
+  }
+}
+
+/// Holds one notification for the listener, oldest first, dropping the oldest
+/// once the backlog is full.
+fn hold_channel(state: State, params: Dynamic) -> State {
+  let held = list.append(state.channel_backlog, [params])
+  let count = list.length(held)
+  State(..state, channel_backlog: case count > channel_backlog {
+    True -> list.drop(held, count - channel_backlog)
+    False -> held
+  })
 }
 
 /// A request's answer. Albedo declares only the extensions it understands and

@@ -15,6 +15,15 @@ import gleam/string
 import gleeunit/should
 import qcheck
 
+fn input(source: String) -> Dynamic {
+  let assert Ok(value) = json.parse(source, decode.dynamic)
+  value
+}
+
+fn saved(source: String) -> Result(Nil, String) {
+  servers.validate_settings("fake", Some(input(source)), input("{}"))
+}
+
 fn allowed(url: String) -> Bool {
   servers.url_allowed(url)
 }
@@ -230,4 +239,42 @@ pub fn mcp_fingerprint_changes_with_the_socket_path_test() -> Nil {
 fn config(text: String) -> Dynamic {
   let assert Ok(config) = json.parse(text, decode.dynamic)
   config
+}
+
+/// The channel flag asks for a listener that keeps a connection of its own,
+/// not for a different catalogue, so it must not invalidate a saved one.
+pub fn the_channel_flag_is_left_out_of_the_fingerprint_test() -> Nil {
+  let plain = input("{\"type\":\"http\",\"url\":\"https://example.com/mcp\"}")
+  let asking =
+    input(
+      "{\"type\":\"http\",\"url\":\"https://example.com/mcp\",\"channel\":true}",
+    )
+  servers.fingerprint(plain, input("{}"))
+  |> should.equal(servers.fingerprint(asking, input("{}")))
+  // Anything else that changes the server does change it.
+  servers.fingerprint(plain, input("{}"))
+  |> should.not_equal(servers.fingerprint(
+    input("{\"type\":\"http\",\"url\":\"https://other.example.com/mcp\"}"),
+    input("{}"),
+  ))
+}
+
+pub fn the_channel_flag_must_be_a_bool_test() -> Nil {
+  saved("{\"type\":\"http\",\"url\":\"https://example.com/mcp\"}")
+  |> should.be_ok
+  saved(
+    "{\"type\":\"http\",\"url\":\"https://example.com/mcp\",\"channel\":true}",
+  )
+  |> should.be_ok
+  saved(
+    "{\"type\":\"http\",\"url\":\"https://example.com/mcp\",\"channel\":false}",
+  )
+  |> should.be_ok
+  saved(
+    "{\"type\":\"http\",\"url\":\"https://example.com/mcp\",\"channel\":\"yes\"}",
+  )
+  |> should.equal(Error(
+    "invalid MCP name, transport references, or credentials",
+  ))
+  Nil
 }

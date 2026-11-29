@@ -29,7 +29,10 @@ pub type Incoming {
   Response(id: Int, outcome: Result(Dynamic, Rejection))
   /// A request the server sent, which needs an answer.
   Request(id: Id, method: String)
-  Notification(method: String)
+  /// A notification the server sent, which needs no answer. `params` is the
+  /// value it carried, JSON null when it carried none: untrusted, so each
+  /// consumer decodes and bounds what it reads.
+  Notification(method: String, params: Dynamic)
 }
 
 pub const method_not_found = -32_601
@@ -138,7 +141,14 @@ fn incoming() -> decode.Decoder(Option(Incoming)) {
   use id <- decode.optional_field("id", None, decode.optional(id_decoder()))
   case method, id {
     Some(method), Some(id) -> decode.success(Some(Request(id, method)))
-    Some(method), None -> decode.success(Some(Notification(method)))
+    Some(method), None -> {
+      use params <- decode.optional_field(
+        "params",
+        dynamic.nil(),
+        decode.dynamic,
+      )
+      decode.success(Some(Notification(method, params)))
+    }
     None, Some(NumberId(id)) -> response(id)
     None, _ -> decode.success(None)
   }

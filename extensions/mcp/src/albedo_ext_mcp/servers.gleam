@@ -102,8 +102,10 @@ pub fn socket_allowed(path: String) -> Bool {
 
 /// Names one server's configuration and credentials, so a saved catalogue
 /// is only trusted for the setup that produced it. A sign-in's tokens change
-/// on every refresh, so they are left out, and so is the `tools` class,
-/// which changes how a catalogue is shown, not what it is.
+/// on every refresh, so they are left out, and so are the `tools` class,
+/// which changes how a catalogue is shown, not what it is, and `channel`,
+/// which asks for a listener that keeps a server's own connection, not for a
+/// different catalogue.
 pub fn fingerprint(
   config: Dynamic,
   secrets: Dynamic,
@@ -116,7 +118,11 @@ pub fn fingerprint(
     decode.run(secrets, native_map())
     |> result.replace_error("MCP server entry must be an object"),
   )
-  let server = dict.delete(config, dynamic.string("tools")) |> from_map
+  let server =
+    config
+    |> dict.delete(dynamic.string("tools"))
+    |> dict.delete(dynamic.string("channel"))
+    |> from_map
   let stable = dict.delete(secrets, dynamic.string("oauth")) |> from_map
   term_codec.encode_deterministic(#(server, stable))
   |> digest.sha256
@@ -149,6 +155,12 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
   let get = fn(key, default) { dict.get(fields, key) |> result.unwrap(default) }
   use _ <- result.try(
     decode.run(get("enabled", dynamic.bool(True)), decode.bool)
+    |> result.replace_error(Nil),
+  )
+  // A server may ask for its Claude Code channel, which keeps a listener of
+  // its own; it is off unless the saved settings say otherwise.
+  use _ <- result.try(
+    decode.run(get("channel", dynamic.bool(False)), decode.bool)
     |> result.replace_error(Nil),
   )
   use oauth <- result.try(
