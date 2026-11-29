@@ -166,6 +166,20 @@ pub fn parse_relay(value: &str) -> Result<RelayUrl> {
     Ok(relay)
 }
 
+/// Whether a browser can open `value` as the web address of an invitation
+/// link. `RelayUrl` parses with the `url` crate, which follows the WHATWG URL
+/// standard and checks each `xn--` label as IDNA. Firefox checks those labels
+/// too, while Chromium and WebKit skip the check, so this accepts only what all
+/// three open. The daemon asks this through `albedo-iroh web` before it uses a
+/// web address. Whether the address suits an invitation is the daemon's own
+/// policy.
+pub fn check_web_address(value: &str) -> Result<()> {
+    value
+        .parse::<RelayUrl>()
+        .map(|_| ())
+        .map_err(|error| format!("cannot use the web address {value:?}: {error}").into())
+}
+
 /// `value` as the companion writes the relay it registers with, when
 /// `parse_relay` accepts it.
 pub fn canonical_relay(value: &str) -> Result<String> {
@@ -682,6 +696,28 @@ mod tests {
                 Ok(None) => assert!(stream.is_empty()),
                 Err(_) => (),
             }
+        }
+    }
+
+    /// A web address a browser would refuse is refused: Firefox checks each
+    /// `xn--` label, which the other engines skip.
+    #[test]
+    fn a_web_address_with_a_malformed_a_label_is_refused() {
+        for refused in [
+            "https://xn--0.example/",
+            "https://xn--a-ecp.example/",
+            "https://a.xn--/",
+            "not a url",
+        ] {
+            assert!(check_web_address(refused).is_err(), "{refused}");
+        }
+        for accepted in [
+            "https://xn--bcher-kva.example/app",
+            "https://XN--BCHER-KVA.example",
+            "http://localhost:8080/a%2Fb?x=1",
+            "https://app.albedo.sh",
+        ] {
+            assert!(check_web_address(accepted).is_ok(), "{accepted}");
         }
     }
 

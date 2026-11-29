@@ -37,9 +37,9 @@ fn pick(values: List(String)) -> qcheck.Generator(String) {
 
 fn label() -> qcheck.Generator(String) {
   pick([
-    "example", "a", "relay-1", "ABC", "xn--e1a", "1", "0", "255", "256", "999",
-    "1000", "08", "010", "00", "0x1", "0X", "0xg", "-a", "a-", "", "é", "a_b",
-    "localhost",
+    "example", "a", "relay-1", "ABC", "xn--e1a", "xn--0", "1", "0", "255", "256",
+    "999", "1000", "08", "010", "00", "0x1", "0X", "0xg", "-a", "a-", "", "é",
+    "a_b", "localhost",
   ])
 }
 
@@ -418,9 +418,10 @@ fn body_json(reply: response.Response(mist.ResponseData)) -> String {
 }
 
 /// A new invitation replaces the open one, so a web address for one
-/// invitation that the daemon would not save is refused before the pairing
-/// actor is asked: the open invitation stays redeemable. An accepted address
-/// is the one the response names.
+/// invitation that the daemon would not save, or that the pairing helper's
+/// parser (a browser's) refuses, is refused before the pairing actor is
+/// asked: the open invitation stays redeemable. An accepted address is the
+/// one the response names.
 pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil {
   albedo_property.run(1000, url(), fn(value) {
     let owner = process.new_subject()
@@ -439,10 +440,13 @@ pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil 
       |> process.select_map(owner, Asked)
       |> process.select_map(answered, Answered)
       |> process.selector_receive_forever
-    case pairing.web_address(string.trim(value)), outcome {
-      Error(Nil), Answered(reply) -> {
+    case iroh_relay.web_address(string.trim(value)), outcome {
+      Error(iroh_relay.Refused), Answered(reply) -> {
         assert reply.status == 400 as value
         assert string.contains(body_json(reply), "\"invalid_request\"") as value
+      }
+      Error(iroh_relay.Unavailable), Answered(reply) -> {
+        assert reply.status == 503 as value
       }
       Ok(accepted), Asked(iroh.Invite(reply:, ..)) -> {
         process.send(
@@ -465,7 +469,7 @@ pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil 
           as value
         assert sent == accepted as value
       }
-      Error(Nil), Asked(_) -> {
+      Error(_), Asked(_) -> {
         process.kill(handler)
         panic as { "the actor was asked for " <> string.inspect(value) }
       }

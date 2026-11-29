@@ -184,9 +184,9 @@ address, and do not add a client-side setting for one. A relay change restarts
 `albedo-iroh` and drops the invitation still waiting.
 
 `albedo pair --url` sends a web address for one invitation in the invitation
-request's `web_url`. The daemon checks it with the same `web_address` rule as a
-saved address before it replaces the open invitation, and does not save it. The
-CLI refuses only a value that cannot be a link at all, such as a port out of
+request's `web_url`. The daemon checks it with the same rules as a saved
+address, below, before it replaces the open invitation, and does not save it.
+The CLI refuses only a value that cannot be a link at all, such as a port out of
 range. Keep the address policy in the daemon.
 
 Address rules need care in two places:
@@ -209,6 +209,15 @@ Address rules need care in two places:
   the helper, so a stale change launches nothing. Do not run the helper through
   a port read without a deadline, or a stuck helper keeps running after the
   request ends.
+- Browsers disagree on some host names. Firefox checks each `xn--` label as
+  IDNA, and Chromium and WebKit do not, so `https://xn--0.example/` opens in two
+  of them. A web address is accepted only when the WHATWG URL parser accepts it
+  and every `xn--` label is valid IDNA. The daemon asks
+  `albedo-iroh web <value>`, whose `url` crate applies both, after
+  `pairing.web_address` accepts the value (`iroh_relay.web_address`). This
+  covers a saved address and one sent for a single invitation. A refusal answers
+  `invalid_request`, and a missing helper answers `iroh_unavailable`. Do not
+  judge `xn--` labels with Go's parser or in Gleam; neither applies IDNA.
 - Clients compare relays as strings, so each relay has one spelling.
   `pairing.addresses` reads a saved relay, including one saved by an older
   daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The

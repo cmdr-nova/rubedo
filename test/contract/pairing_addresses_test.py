@@ -1,20 +1,24 @@
 """Every pairing address the daemon accepts works where it is used.
 
 The daemon decides which web addresses and relays may be saved or used for
-one invitation (apps/albedo/src/albedo/lifecycle/pairing.gleam). The CLI
-builds the invitation link from the web address with Go's URL parser
-(cli/internal/cli/web_pair.go), and the pairing helper registers with the
-relay through its own parser (native/iroh/src/lib.rs). An address the daemon
-accepts and Go refuses turns an invitation the daemon already made into an
-error. A relay the daemon writes in another spelling than the helper reads as
-a move in the settings screen. Only running the three parsers on the same
+one invitation (apps/albedo/src/albedo/lifecycle/pairing.gleam), and asks the
+pairing helper's parser about each one it accepts
+(apps/albedo/src/albedo/lifecycle/iroh_relay.gleam). The CLI builds the
+invitation link from the web address with Go's URL parser
+(cli/internal/cli/web_pair.go), a browser opens that link with its own parser,
+and the pairing helper registers with the relay through its parser
+(native/iroh/src/lib.rs). An address the daemon accepts and Go or a browser
+refuses turns an invitation the daemon already made into one that cannot be
+opened. A relay the daemon writes in another spelling than the helper reads
+as a move in the settings screen. Only running the parsers on the same
 generated addresses catches a disagreement.
 
 Each generated batch goes to the daemon. Every accepted web address must give
-a link that opens the same page; every accepted relay that the helper also
-accepts must come back from it in the daemon's spelling. The daemon asks the
-helper before it saves a relay, so a relay only the helper refuses is not a
-disagreement.
+a link that Go reads back and that every browser engine that started opens as
+the same page (test/contract/pairing_browsers.mjs). Every accepted relay must
+come back from the helper in the daemon's spelling. The helper may refuse an
+address the daemon's policy accepts only for a malformed `xn--` label, which
+the policy cannot judge, so a helper that refuses more fails the test.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -136,18 +141,35 @@ class Helper:
             args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
 
+    def line(self) -> object:
+        assert self._process.stdout is not None
+        return json.loads(self._process.stdout.readline())
+
     def call(self, cases: list[dict]) -> list:
-        assert self._process.stdin is not None and self._process.stdout is not None
+        assert self._process.stdin is not None
         self._process.stdin.write(json.dumps(cases) + "\n")
         self._process.stdin.flush()
-        answer = json.loads(self._process.stdout.readline())
+        answer = self.line()
         assert isinstance(answer, list) and len(answer) == len(cases)
         return answer
 
     def close(self) -> None:
         assert self._process.stdin is not None
         self._process.stdin.close()
-        self._process.wait(timeout=10)
+        try:
+            self._process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
+
+
+def a_label_host(value: str) -> bool:
+    """Whether a label of the host in `value` is an IDNA A-label."""
+    try:
+        host = urlsplit(value).hostname or value
+    except ValueError:
+        host = value
+    return any(label.lower().startswith("xn--") for label in host.split("."))
 
 
 def pairing_helper() -> str:
@@ -174,12 +196,20 @@ def pairing_helper() -> str:
 class PairingAddressesTest(unittest.TestCase):
     peer: GleamPeer
     links: Helper
+    browsers: Helper | None
+    engines: list[str]
     helper: str
 
     @classmethod
     def setUpClass(cls) -> None:
+        cls.helper = pairing_helper()
+        # The peer asks the helper as the daemon does.
+        os.environ.setdefault("ALBEDO_IROH_BIN", cls.helper)
         cls.peer = GleamPeer()
-        binary = Path(tempfile.mkdtemp(prefix="pairlinkcheck-")) / "pairlinkcheck"
+        cls.addClassCleanup(cls.peer.close)
+        build = tempfile.TemporaryDirectory(prefix="pairlinkcheck-")
+        cls.addClassCleanup(build.cleanup)
+        binary = Path(build.name) / "pairlinkcheck"
         subprocess.run(
             ["go", "build", "-o", str(binary), "./internal/cli/pairlinkcheck"],
             cwd=ROOT / "cli",
@@ -187,26 +217,63 @@ class PairingAddressesTest(unittest.TestCase):
             env=dict(os.environ, CGO_ENABLED="0"),
         )
         cls.links = Helper([str(binary)])
-        cls.helper = pairing_helper()
+        cls.addClassCleanup(cls.links.close)
+        cls.browsers, cls.engines = None, []
+        if not os.environ.get("PLAYWRIGHT_MODULE"):
+            print(
+                "pairing_addresses: PLAYWRIGHT_MODULE is unset, so no browser "
+                "opens the links; run inside nix develop",
+                file=sys.stderr,
+            )
+            return
+        cls.browsers = Helper(["node", str(HERE / "pairing_browsers.mjs")])
+        cls.addClassCleanup(cls.browsers.close)
+        started = cls.browsers.line()
+        assert isinstance(started, dict)
+        cls.engines = started["engines"]
+        for engine, reason in started["skipped"].items():
+            print(
+                f"pairing_addresses: {engine} did not start, so it does not "
+                f"open the links ({reason}). Set PLAYWRIGHT_BROWSERS_PATH to "
+                "the Playwright browsers to include it.",
+                file=sys.stderr,
+            )
+        print(
+            f"pairing_addresses: links opened in {', '.join(cls.engines) or 'no browser'}",
+            file=sys.stderr,
+        )
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.peer.close()
-        cls.links.close()
-
-    @settings(max_examples=hypothesis_profiles.cases(200))
+    @settings(max_examples=hypothesis_profiles.cases(100))
     @given(st.lists(address, min_size=1, max_size=40))
     def test_an_accepted_web_address_gives_a_working_link(
         self, values: list[str]
     ) -> None:
-        accepted = self.peer.call(
-            "pairing_addresses", "web_address", [{"value": v} for v in values]
+        cases: list[object] = [{"value": v} for v in values]
+        policy = self.peer.call("pairing_addresses", "web_address", cases)
+        accepted = self.peer.call("pairing_addresses", "web_address_checked", cases)
+        for value, allowed, chosen in zip(values, policy, accepted):
+            if allowed is None:
+                self.assertIsNone(chosen, value)
+            elif chosen is None:
+                # Only the helper's IDNA check refuses what the policy allows.
+                self.assertTrue(a_label_host(value), f"the daemon refuses {value!r}")
+            else:
+                self.assertEqual(chosen, allowed, value)
+        kept = [a for a in accepted if isinstance(a, str)]
+        links = self.links.call([{"web_url": a} for a in kept])
+        for value, link in zip(kept, links):
+            self.assertNotIn("error", link, f"the daemon accepts {value!r}")
+        if self.browsers is None or not kept:
+            return
+        opened = self.browsers.call(
+            [
+                {"link": link["link"], "page": value, "invitation": link["invitation"]}
+                for value, link in zip(kept, links)
+            ]
         )
-        kept = [a for a in accepted if a is not None]
-        for value, refusal in zip(
-            kept, self.links.call([{"web_url": a} for a in kept])
-        ):
-            self.assertIsNone(refusal, f"the daemon accepts {value!r}")
+        for value, engines in zip(kept, opened):
+            for engine, reason in engines.items():
+                self.assertIsNone(reason, f"{engine} cannot open {value!r}")
 
     @settings(max_examples=hypothesis_profiles.cases(100))
     @given(st.lists(relay, min_size=1, max_size=20))
@@ -224,12 +291,28 @@ class PairingAddressesTest(unittest.TestCase):
                 run = subprocess.run(
                     [self.helper, "relay", given_], capture_output=True, text=True
                 )
-                if run.returncode == 65:
+                if run.returncode == 65 and a_label_host(given_):
                     continue
-                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.returncode, 0, f"{given_!r}: {run.stderr}")
                 self.assertEqual(
                     run.stdout.strip(), origin, f"{given_!r} from {value!r}"
                 )
+
+    def test_the_helper_accepts_the_default_addresses(self) -> None:
+        """A helper that refuses everything would pass the properties above
+        only for want of an accepted case."""
+        for op, value in [
+            ("web_address_checked", "https://app.albedo.sh"),
+            ("relay_origin", "https://use1-1.relay.n0.iroh.link/"),
+        ]:
+            [accepted] = self.peer.call("pairing_addresses", op, [{"value": value}])
+            self.assertEqual(accepted, value)
+        run = subprocess.run(
+            [self.helper, "relay", "https://use1-1.relay.n0.iroh.link/"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 if __name__ == "__main__":

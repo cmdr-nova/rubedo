@@ -89,7 +89,11 @@ pub fn stop(peer: Peer) -> Nil {
 }
 
 fn receive(port: Port) -> Dynamic {
-  let selector = process.new_selector() |> process.select_other(fn(m) { m })
+  // Only this port's messages: an op that runs a program through a port of
+  // its own can leave that port's last messages behind.
+  let selector =
+    process.new_selector()
+    |> process.select_record(tag: port, fields: 1, mapping: fn(m) { m })
   let message = case process.selector_receive(selector, 600_000) {
     Ok(message) -> message
     Error(Nil) ->
@@ -137,7 +141,11 @@ pub fn serve(ops: List(Op)) -> Nil {
 }
 
 fn serve_loop(port: Port, ops: List(Op)) -> Nil {
-  let selector = process.new_selector() |> process.select_other(fn(m) { m })
+  // Only this port's messages: an op that runs a program through a port of
+  // its own can leave that port's last messages behind.
+  let selector =
+    process.new_selector()
+    |> process.select_record(tag: port, fields: 1, mapping: fn(m) { m })
   let message = process.selector_receive_forever(selector)
   let request = {
     use contract <- decode.field("contract", decode.string)

@@ -190,9 +190,7 @@ pub fn handle(
       use web_url <- result.try(case web_url {
         None -> Ok(None)
         Some(value) ->
-          pairing.web_address(string.trim(value))
-          |> result.map(Some)
-          |> result.replace_error(http_api.invalid(web_address_problem))
+          helper_web_address(string.trim(value)) |> result.map(Some)
       })
       use invite <- result.try(
         iroh.invite(owner, caller, name) |> result.map_error(refusal.failure),
@@ -247,11 +245,13 @@ pub fn handle(
           decode.success(#(web_url, relay))
         }),
       )
-      use web_url <- result.try(checked(
-        web_url,
-        pairing.web_address,
-        web_address_problem,
-      ))
+      use web_url <- result.try(case web_url {
+        pairing.Set(value) ->
+          pairing.web_address(value)
+          |> result.replace(web_url)
+          |> result.replace_error(http_api.invalid(web_address_problem))
+        pairing.Keep | pairing.Reset -> Ok(web_url)
+      })
       use relay <- result.try(checked(
         relay,
         pairing.relay_origin,
@@ -276,6 +276,11 @@ pub fn handle(
         relay,
         listing.addresses.default_relay,
       ))
+      use web_url <- result.try(case web_url {
+        pairing.Set(value) ->
+          helper_web_address(value) |> result.map(pairing.Set)
+        pairing.Keep | pairing.Reset -> Ok(web_url)
+      })
       use iroh.Configured(addresses:, acknowledge:) <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
@@ -472,6 +477,28 @@ fn helper_checked(
       helper_relay(reset_target, "the ALBEDO_IROH_RELAY setting")
       |> result.replace(change)
     pairing.Keep -> Ok(change)
+  }
+}
+
+/// A web address the daemon's policy and the helper's parser both accept.
+/// The policy is checked first, so its refusal keeps its own detail.
+fn helper_web_address(value: String) -> Result(String, http_api.Failure) {
+  case iroh_relay.web_address(value) {
+    Ok(accepted) -> Ok(accepted)
+    Error(iroh_relay.Refused) ->
+      case pairing.web_address(value) {
+        Error(Nil) -> Error(http_api.invalid(web_address_problem))
+        Ok(_) ->
+          Error(http_api.invalid(
+            "A browser cannot open this web address. Check the host name.",
+          ))
+      }
+    Error(iroh_relay.Unavailable) ->
+      Error(http_api.Failure(
+        503,
+        "iroh_unavailable",
+        "albedo-iroh is not installed on the daemon host, or could not check the web address.",
+      ))
   }
 }
 

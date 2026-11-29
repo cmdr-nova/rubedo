@@ -4,6 +4,10 @@
 //// internationalized name. A saved relay the helper refuses would stop
 //// pairing until someone changed it.
 ////
+//// A web address goes through the same parser, which follows the WHATWG URL
+//// standard and checks each `xn--` label as IDNA, as Firefox does. A link
+//// that one supported browser refuses must not replace a working invitation.
+////
 //// Each check runs the helper as a child process through
 //// `albedo_ports/subprocess`, which ends it on every path: the helper exits on
 //// its own with its answer, or it is killed at an absolute deadline, however
@@ -72,6 +76,24 @@ pub fn check_with(
     Ok(#(0, output)) -> canonical(output)
     Ok(#(status, _)) if status == refused_status -> Error(Refused)
     _ -> Error(Unavailable)
+  }
+}
+
+/// `web_url` when it passes `pairing.web_address` and the helper's parser
+/// accepts it. A refusal of either is `Refused`.
+pub fn web_address(web_url: String) -> Result(String, Problem) {
+  case pairing.web_address(web_url) {
+    Error(Nil) -> Error(Refused)
+    Ok(accepted) ->
+      case executable() {
+        Error(Nil) -> Error(Unavailable)
+        Ok(binary) ->
+          case probe(binary, ["web", accepted], check_ms) {
+            Ok(#(0, _)) -> Ok(accepted)
+            Ok(#(status, _)) if status == refused_status -> Error(Refused)
+            _ -> Error(Unavailable)
+          }
+      }
   }
 }
 

@@ -184,12 +184,25 @@ The `pairing_addresses` contract checks the pairing addresses the daemon accepts
 ([pairing.gleam](../apps/albedo/src/albedo/lifecycle/pairing.gleam)) where they
 are used. Its Python side,
 [pairing_addresses_test.py](../test/contract/pairing_addresses_test.py),
-generates web addresses and relays. One Go process
+generates web addresses and relays. The daemon's side answers with its policy
+alone and with the pairing helper's check added. The helper may refuse what the
+policy accepts only for a host with an `xn--` label. One Go process
 ([pairlinkcheck](../cli/internal/cli/pairlinkcheck/main.go)) builds the
-invitation link from each accepted web address. The pairing helper,
-`albedo-iroh relay`, reads each accepted relay and must write it as the daemon
-does. The test uses `ALBEDO_IROH_BIN` when it is set, and otherwise builds the
-helper with cargo.
+invitation link from each accepted web address. One Node process
+([pairing_browsers.mjs](../test/contract/pairing_browsers.mjs)) opens each link
+in every browser engine that starts, and each must read it as the same page with
+the same invitation. The pairing helper, `albedo-iroh relay`, reads each
+accepted relay and must write it as the daemon does. The test uses
+`ALBEDO_IROH_BIN` when it is set, and otherwise builds the helper with cargo.
+
+The browser run needs `PLAYWRIGHT_MODULE` from the development shell. Chromium
+is `CHROME` or `chrome-headless-shell` on `PATH`. Firefox and WebKit start only
+when `PLAYWRIGHT_BROWSERS_PATH` names the Playwright browsers, for example the
+path that
+`nix build --inputs-from . --print-out-paths --no-link nixpkgs#playwright-driver.browsers`
+prints, which matches the shell's `playwright-core`. The test prints the engines
+that opened the links and why any others did not. Firefox is the engine that
+checks `xn--` labels, so run with it after changing an address rule.
 
 To add a contract, follow these steps:
 

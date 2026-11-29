@@ -10041,7 +10041,7 @@ components:
       pattern: '^https?://'
       description:
         The web client an invitation link opens. HTTPS, or HTTP on the loopback
-        interface.
+        interface, with a host every supported browser can open.
     IrohAddresses:
       type: object
       additionalProperties: false

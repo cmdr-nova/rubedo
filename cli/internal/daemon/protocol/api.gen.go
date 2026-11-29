@@ -1889,7 +1889,7 @@ type IrohAddressPatch struct {
 type IrohAddresses struct {
 	Relay IrohRelay `json:"relay"`
 
-	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open.
 	WebURL IrohWebURL `json:"web_url"`
 }
 
@@ -1919,7 +1919,7 @@ type IrohBrowsers struct {
 	Enabled bool      `json:"enabled"`
 	Relay   IrohRelay `json:"relay"`
 
-	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open.
 	WebURL IrohWebURL `json:"web_url"`
 }
 
@@ -1944,7 +1944,7 @@ type IrohInvitation struct {
 	Name  *string   `json:"name,omitempty"`
 	Relay IrohRelay `json:"relay"`
 
-	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open.
 	WebURL IrohWebURL `json:"web_url"`
 }
 
@@ -1973,7 +1973,7 @@ type IrohRenameRequest struct {
 	Name IrohBrowserName `json:"name"`
 }
 
-// IrohWebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+// IrohWebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open.
 type IrohWebURL = string
 
 // JJFacts defines model for JJFacts.

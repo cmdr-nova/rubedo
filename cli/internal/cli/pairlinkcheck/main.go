@@ -3,9 +3,10 @@
 // (robot-docs/testing.md#cross-language-contracts).
 //
 // It reads one batch per line on stdin, a JSON array of {"web_url"} cases, and
-// writes one line per batch: for each case, null when the link was built and
-// reads back as the page the address names with the invitation in its fragment, else the
-// reason it was not.
+// writes one line per batch: for each case, {"link", "invitation"} when the
+// link was built and Go reads it back as the page the address names with the
+// invitation in its fragment, else {"error"} with the reason it was not. The
+// contract then opens each link in browsers, whose parsers differ from Go's.
 package main
 
 import (
@@ -20,30 +21,37 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-func check(webURL string) error {
+type answer struct {
+	Link       string `json:"link,omitempty"`
+	Invitation string `json:"invitation,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+func check(webURL string) answer {
 	link, err := cli.PairingLink(protocol.IrohInvitation{
 		Code: strings.Repeat("A", 43), EndpointID: strings.Repeat("a", 64),
 		Relay: "https://relay.example.org/", WebURL: webURL, ExpiresAt: 2000000000,
 	})
 	if err != nil {
-		return err
+		return answer{Error: err.Error()}
 	}
 	parsed, err := url.Parse(link)
 	if err != nil {
-		return err
+		return answer{Error: err.Error()}
 	}
-	if !strings.HasPrefix(parsed.Fragment, "pair=") {
-		return fmt.Errorf("link %q has fragment %q", link, parsed.Fragment)
+	invitation, found := strings.CutPrefix(parsed.Fragment, "pair=")
+	if !found {
+		return answer{Error: fmt.Sprintf("link %q has fragment %q", link, parsed.Fragment)}
 	}
 	page, err := url.Parse(webURL)
 	if err != nil {
-		return err
+		return answer{Error: err.Error()}
 	}
 	parsed.Fragment, parsed.RawFragment = "", ""
 	if parsed.String() != page.String() {
-		return fmt.Errorf("link %q opens %q", link, parsed.String())
+		return answer{Error: fmt.Sprintf("link %q opens %q", link, parsed.String())}
 	}
-	return nil
+	return answer{Link: link, Invitation: invitation}
 }
 
 func main() {
@@ -58,12 +66,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		answers := make([]*string, len(batch))
+		answers := make([]answer, len(batch))
 		for i, c := range batch {
-			if err := check(c.WebURL); err != nil {
-				reason := err.Error()
-				answers[i] = &reason
-			}
+			answers[i] = check(c.WebURL)
 		}
 		encoded, _ := json.Marshal(answers)
 		_, _ = out.Write(append(encoded, '\n'))
