@@ -242,7 +242,7 @@ type MovePhase {
 
 /// What follows a retiring companion.
 type Afterwards {
-  /// A replacement starts, as after a relay move.
+  /// A replacement starts, as when pairing is turned on again meanwhile.
   Replace
   /// Nothing starts, as after pairing was turned off.
   Stop
@@ -752,17 +752,13 @@ fn delivered(state: State, token: String, stream: String) -> Bool {
   }
 }
 
-/// Takes the running companion out of service and then does `afterwards`.
-/// A local caller's companion closes at once. A paired caller's answer
-/// travels through that companion, so it retires instead: the actor sends
-/// it `retire <stream>`, which names the one answer it still delivers, and
-/// it cancels everything else. The signal does not ride on the answer, so it
-/// holds whether the operation answers success or a problem.
-fn stop_companion(
-  state: State,
-  caller: Caller,
-  afterwards: Afterwards,
-) -> State {
+/// Takes the running companion out of service. A local caller's companion
+/// closes at once. A paired caller's answer travels through that companion,
+/// so it retires instead: the actor sends it `retire <stream>`, which names
+/// the one answer it still delivers, and it cancels everything else. The
+/// signal does not ride on the answer, so it holds whether the operation
+/// answers success or a problem.
+fn stop_companion(state: State, caller: Caller) -> State {
   let state = drop_retiring(state)
   case state.companion, caller {
     Some(companion), Paired(signer:, stream:, ..) -> {
@@ -774,14 +770,14 @@ fn stop_companion(
           state.effects.delivery_ms,
           RetireExpired(id),
         )
-      let retiring = Retiring(companion, signer, stream, id, timer, afterwards)
+      let retiring = Retiring(companion, signer, stream, id, timer, Stop)
       State(..state, companion: None, retiring: Some(retiring))
     }
     Some(companion), Local -> {
       albedo_ports.close(companion.port)
-      next_companion(State(..state, companion: None), afterwards)
+      State(..state, companion: None)
     }
-    None, _ -> next_companion(state, afterwards)
+    None, _ -> state
   }
 }
 
@@ -1052,7 +1048,10 @@ fn configure(
                   retry: None,
                   retry_ms: initial_retry_ms,
                 )
-              #(stop_companion(state, caller, Replace), Ok(addresses))
+              // Only a local caller restarts the companion: a paired app's
+              // relay change is staged instead.
+              let state = stop_companion(state, Local)
+              #(start_companion(state, state.effects.find()), Ok(addresses))
             }
           }
         }
@@ -1105,7 +1104,7 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
         // The file still says pairing is on, but the computer asked for the
         // helper to stop, and it stops until the next start or invitation.
         Error(reason), Local -> #(
-          cancel_waiting(stop_companion(state, Local, Stop), reason),
+          cancel_waiting(stop_companion(state, Local), reason),
           Error(reason),
         )
         Error(reason), Paired(..) -> #(state, Error(reason))
@@ -1119,7 +1118,7 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
             )
           #(
             State(
-              ..stop_companion(state, caller, Stop),
+              ..stop_companion(state, caller),
               invite: next.invitation,
               retry: None,
               retry_ms: initial_retry_ms,
