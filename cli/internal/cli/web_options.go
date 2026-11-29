@@ -48,8 +48,11 @@ func (s webSelection) apply(options *webui.Options) {
 	}
 }
 
+// webGatewayArgs starts every launched gateway's command line: no browser,
+// its port, and its bind and sign-in overrides. Each launch mode adds its
+// networks after these.
 func webGatewayArgs(options webui.Options) []string {
-	var args []string
+	args := []string{"--no-open", "--port", strconv.Itoa(options.Port)}
 	if options.BindURL != "" {
 		args = append(args, "--bind-url="+options.BindURL)
 	}

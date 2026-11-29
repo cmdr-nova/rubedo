@@ -383,7 +383,7 @@ func prepareServiceRestart(ctx context.Context, unit loginservice.WebUnit, manif
 
 // serviceArgs is the command line a CLI login service starts the gateway with.
 func serviceArgs(options webui.Options) []string {
-	args := append([]string{"--no-open", "--port", strconv.Itoa(options.Port)}, webGatewayArgs(options)...)
+	args := webGatewayArgs(options)
 	if options.Local {
 		args = append(args, "--local")
 	}

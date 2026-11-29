@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -120,7 +119,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 	}
 	// Keep the registration present across reconfiguration. A failed restart
 	// can be retried through the same native service.
-	args := append([]string{"--no-open", "--port", strconv.Itoa(options.Port)}, webGatewayArgs(options)...)
+	args := webGatewayArgs(options)
 	if save && installed {
 		if err = service.Refresh(ctx, args...); err != nil {
 			return err

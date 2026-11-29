@@ -264,8 +264,7 @@ func printRunningWebLinks(cmd *cobra.Command, deps Dependencies, manifest webui.
 // origin that no longer parses is left out, rather than handed to the child to
 // reject.
 func serveArgs(options webui.Options) []string {
-	args := []string{"--serve", "--no-open", "--port", strconv.Itoa(options.Port)}
-	args = append(args, webGatewayArgs(options)...)
+	args := append([]string{"--serve"}, webGatewayArgs(options)...)
 	for _, network := range options.Allow {
 		args = append(args, "--allow", network)
 	}
