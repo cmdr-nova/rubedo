@@ -364,13 +364,17 @@ invitations from settings and from the CLI use that address. Run
 `albedo pair --url <address>` to change the address for one invitation only.
 
 The **relay** field and `albedo pair config --relay <origin>` choose the relay
-that paired apps connect through. Unless you choose one, your computer picks the
-closest of four public relays the first time you create an invitation, which
-adds a few seconds to that invitation. The relays are in US East, US West, the
-EU, and Asia Pacific. They belong to n0, the company that makes iroh, and n0
-limits how much traffic each user sends through them. If you need more, run your
-own relay and save it here. Settings shows **(chosen automatically)** next to a
-relay your computer picked, and `albedo pair config` prints the same.
+that paired apps connect through. Unless you choose one or set
+`ALBEDO_IROH_RELAY`, your computer picks the closest of four public relays when
+an invitation first turns pairing on and no app is paired yet. That adds a few
+seconds to that invitation. Until then, settings shows **(chosen when you
+pair)** and `albedo pair config` says the same. With an app already paired, your
+computer keeps the built-in US East relay that app uses. The relays are in US
+East, US West, the EU, and Asia Pacific. They belong to n0, the company that
+makes iroh, and n0 limits how much traffic each user sends through them. If you
+need more, run your own relay and save it here. Settings shows **(chosen
+automatically)** next to a relay your computer picked, and `albedo pair config`
+prints the same.
 
 Your computer keeps that relay. It does not pick again on its own, even after
 you move to another place, because every paired app finds your computer only

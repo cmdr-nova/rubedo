@@ -25,6 +25,18 @@ import (
 // probe.
 func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependencies {
 	t.Helper()
+	return listingDaemon(t, map[string]any{"relay": relay, "relay_source": "saved", "measures_relay": false}, changed, sent)
+}
+
+// listingDaemon is pairingDaemon with the listing's relay fields given:
+// relay, relay_source, and measures. A change saves the relay changed.
+func listingDaemon(t *testing.T, fields map[string]any, changed string, sent *[]string) Dependencies {
+	t.Helper()
+	current := map[string]any{"browsers": []any{}, "enabled": true, "web_url": "https://app.albedo.sh"}
+	for key, value := range fields {
+		current[key] = value
+	}
+	relay, _ := current["relay"].(string)
 	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
 			_, _ = w.Write([]byte(testwire.Server))
@@ -36,7 +48,8 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 		case r.Method == http.MethodGet && r.URL.Path == "/server/iroh/browsers":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"observed"`)
-			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"measures_relay":false,"web_url":"https://app.albedo.sh","relay":"` + relay + `","relay_source":"saved"}`))
+			listing, _ := json.Marshal(current)
+			_, _ = w.Write(listing)
 		case r.Method == http.MethodPatch && r.URL.Path == "/server/iroh":
 			// A change is made from the addresses the command just read.
 			if got := r.Header.Get("If-Match"); got != `"observed"` {
@@ -48,9 +61,18 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 				_, _ = w.Write([]byte(`{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"stale","code":"precondition_failed"}`))
 				return
 			}
+			var request map[string]any
+			_ = json.Unmarshal(body, &request)
+			if given, ok := request["web_url"].(string); ok {
+				current["web_url"] = given
+			} else if _, ok := request["web_url"]; ok {
+				current["web_url"] = "https://app.albedo.sh"
+			}
+			current["relay"], current["relay_source"], current["measures_relay"] = changed, "saved", false
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"changed"`)
-			_, _ = w.Write([]byte(`{"web_url":"https://app.albedo.sh","relay":"` + changed + `","relay_source":"saved"}`))
+			addresses, _ := json.Marshal(map[string]any{"web_url": current["web_url"], "relay": changed, "relay_source": "saved"})
+			_, _ = w.Write(addresses)
 		case r.Method == http.MethodPost && r.URL.Path == "/server/iroh/invitations":
 			// The daemon answers with the address the invitation opens, which
 			// the command must use. This fake writes a given one in lowercase.
@@ -125,7 +147,7 @@ func TestPairConfigShowsWhereTheRelayCameFrom(t *testing.T) {
 		{source: "unchosen", enabled: true, named: true},
 		{source: "unchosen", enabled: false},
 	} {
-		line := relayInUse(protocol.IrohAddresses{Relay: relay, RelaySource: test.source}, test.enabled)
+		line := relayInUse(protocol.IrohBrowsers{Relay: relay, RelaySource: protocol.IrohRelaySource(test.source), MeasuresRelay: test.source == "unchosen" && !test.enabled})
 		if strings.Contains(line, relay) != test.named {
 			t.Errorf("%s (enabled %v): %q names the relay: %v", test.source, test.enabled, line, !test.named)
 		}
@@ -203,19 +225,21 @@ func TestPairConfigWithOnlyAURLLeavesTheRelay(t *testing.T) {
 	}
 }
 
-// lastAddressChange decodes the body of the last request, which must be an
-// address change.
+// lastAddressChange decodes the body of the last address change sent, which
+// must exist.
 func lastAddressChange(t *testing.T, sent []string) map[string]any {
 	t.Helper()
-	if len(sent) == 0 {
-		t.Fatal("no change was sent")
+	for i := len(sent) - 1; i >= 0; i-- {
+		if _, body, found := strings.Cut(sent[i], "PATCH /server/iroh "); found {
+			var change map[string]any
+			if json.Unmarshal([]byte(body), &change) != nil {
+				t.Fatalf("request %q is not a change", sent[i])
+			}
+			return change
+		}
 	}
-	_, body, found := strings.Cut(sent[len(sent)-1], "PATCH /server/iroh ")
-	var change map[string]any
-	if !found || json.Unmarshal([]byte(body), &change) != nil {
-		t.Fatalf("last request %q is not a change", sent[len(sent)-1])
-	}
-	return change
+	t.Fatalf("no change was sent in %q", sent)
+	return nil
 }
 
 // A change refused as stale was not made, so the command must fail rather

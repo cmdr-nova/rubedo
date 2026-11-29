@@ -30,21 +30,15 @@ function spelled(relay: string): string {
   }
 }
 
-/** Where the daemon's relay came from, as the pairing listing names it. */
-export type RelaySource = 'saved' | 'environment' | 'automatic' | 'unchosen';
-
 /**
- * The relay the form shows: the relay in effect, or nothing before pairing
- * first turns on with none chosen, since the daemon picks one then.
+ * The relay the form shows: the relay the next invitation uses, or nothing
+ * when the daemon says that invitation measures the public relays first.
  */
 export function shownRelay(listing: {
   relay: string;
-  relay_source: RelaySource;
-  enabled: boolean;
+  measures_relay: boolean;
 }): string {
-  return listing.relay_source === 'unchosen' && !listing.enabled
-    ? ''
-    : listing.relay;
+  return listing.measures_relay ? '' : listing.relay;
 }
 
 /**

@@ -76,6 +76,7 @@ const listing = (fields = {}) => ({
   web_url: 'https://app.albedo.sh',
   relay: oldRelay,
   relay_source: 'saved',
+  measures_relay: false,
   etag: '"e1"',
   ...fields,
 });
@@ -548,7 +549,10 @@ test('a reset from a paired browser with no fixed target names no relay until th
 test('an empty relay field before the first pairing changes nothing', async () => {
   const store = await started(undefined);
   api.reset();
-  reply('read', listing({ enabled: false, relay_source: 'unchosen' }));
+  reply(
+    'read',
+    listing({ enabled: false, relay_source: 'unchosen', measures_relay: true }),
+  );
   await store.refresh();
   api.calls.length = 0;
   reply('invite', invitation());
@@ -608,4 +612,33 @@ test('a reconnect reports only what the lost change had sent', async () => {
   reply('read', listing());
   assert.equal(await store.reconnect(), undefined);
   assert.equal(await store.reconnect(), undefined);
+});
+
+// Pairing is off with nothing chosen, but an app is paired, so the daemon
+// keeps the built-in relay rather than measuring. The field shows that relay,
+// and clearing it is a reset the daemon must hear.
+test('a paused pairing that will not measure shows and resets its relay', async () => {
+  const store = await started(undefined);
+  api.reset();
+  reply(
+    'read',
+    listing({
+      enabled: false,
+      relay_source: 'unchosen',
+      measures_relay: false,
+    }),
+  );
+  await store.refresh();
+  api.calls.length = 0;
+  reply('configure', {
+    web_url: 'https://app.albedo.sh',
+    relay: newRelay,
+    relay_source: 'automatic',
+    etag: '"e2"',
+  });
+  reply('invite', invitation(newRelay));
+  reply('read', listing({ relay: newRelay, relay_source: 'automatic' }));
+  await store.create('', { relay: '' }, undefined, callbacks());
+  assert.deepEqual(names(), ['configure', 'invite', 'read']);
+  assert.deepEqual(api.calls[0][2], { relay: null });
 });

@@ -324,14 +324,13 @@
           >
           <label
             ><span
-              >relay {#if listing.relay_source === 'automatic'}<em
+              >relay {#if listing.measures_relay}<em>(chosen when you pair)</em
+                >{:else if listing.relay_source === 'automatic'}<em
                   >(chosen automatically)</em
                 >{:else if listing.relay_source === 'environment'}<em
                   >(from ALBEDO_IROH_RELAY)</em
                 >{:else if listing.relay_source === 'unchosen'}<em
-                  >{listing.enabled
-                    ? '(built-in)'
-                    : '(chosen when you pair)'}</em
+                  >(built-in)</em
                 >{/if}</span
             ><input
               id="pairing-relay"

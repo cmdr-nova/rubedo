@@ -506,6 +506,10 @@ class EventsTest(unittest.TestCase):
             def addresses() -> dict[str, str]:
                 return read()[0]
 
+            def measures() -> bool:
+                with app.api("/server/iroh/browsers") as response:
+                    return json.load(response)["measures_relay"]
+
             def change(
                 fields: Mapping[str, str | None], etag: str | None = None
             ) -> dict[str, str]:
@@ -530,6 +534,8 @@ class EventsTest(unittest.TestCase):
 
             defaults = addresses()
             self.assertEqual(defaults["web_url"], "https://app.albedo.sh")
+            # Nothing chose a relay yet, so the first invitation measures.
+            self.assertTrue(measures())
             chosen = {
                 "web_url": "http://localhost:8080/albedo",
                 "relay": "https://relay.example.org/",
@@ -538,6 +544,7 @@ class EventsTest(unittest.TestCase):
                 change(chosen | {"relay": "https://relay.example.org"}), chosen
             )
             self.assertEqual(addresses(), chosen)
+            self.assertFalse(measures())
             # The daemon saved them: a restart reads back the same addresses
             # under the same validator.
             saved = read()
@@ -611,5 +618,6 @@ class EventsTest(unittest.TestCase):
             with app.api("/server/iroh/browsers") as response:
                 listing = json.load(response)
             self.assertEqual(
-                (listing["relay"], listing["relay_source"]), (nearest, "automatic")
+                (listing["relay"], listing["relay_source"], listing["measures_relay"]),
+                (nearest, "automatic", False),
             )

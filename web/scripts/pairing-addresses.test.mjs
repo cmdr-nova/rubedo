@@ -18,10 +18,9 @@ const {
   settledEdits,
   shownRelay,
   trimName,
-} =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-  );
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+);
 
 const builtin = 'https://use1-1.relay.n0.iroh.link/';
 const base = { web_url: 'https://app.albedo.sh', relay: builtin };
@@ -92,7 +91,7 @@ test('the relay warning fires exactly when saving would move the relay', () => {
       fc.option(relay),
       fc.boolean(),
       fc.option(fc.tuple(relay, fc.nat())),
-      (saved, environment, chosen, enabled, typed) => {
+      (saved, environment, chosen, measures, typed) => {
         const source = saved
           ? 'saved'
           : environment
@@ -101,11 +100,16 @@ test('the relay warning fires exactly when saving would move the relay', () => {
               ? 'automatic'
               : 'unchosen';
         const current = saved ?? environment ?? chosen ?? builtin;
-        const listing = { relay: current, relay_source: source, enabled };
+        const listing = {
+          relay: current,
+          relay_source: source,
+          measures_relay: measures,
+        };
         const shown = shownRelay(listing);
-        // Only before the daemon chose anything, with pairing off, is the
-        // field empty, so an untouched empty field changes nothing.
-        assert.equal(shown === '', source === 'unchosen' && !enabled);
+        // The field is empty exactly when the daemon says the next
+        // invitation measures, and otherwise names the relay it uses, so an
+        // untouched empty field changes nothing.
+        assert.equal(shown, measures ? '' : current);
         const draft = typed
           ? spellings[typed[0]][typed[1] % spellings[typed[0]].length]
           : '';

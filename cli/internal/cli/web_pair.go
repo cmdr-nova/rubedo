@@ -117,8 +117,9 @@ through a relay. This shows which web client and relay are in use. They only
 need changing if you host your own: pass --url or --relay to save a different
 one.
 
-Unless you choose one, the daemon picks the closest of n0's public relays when
-you first pair, and keeps it. n0 runs these relays and limits how much each
+Unless you choose one or set ALBEDO_IROH_RELAY, the daemon picks the closest of
+n0's public relays when an invitation first turns pairing on with no app paired,
+and keeps it. n0 runs these relays and limits how much each
 user sends through them, so save your own relay if you need more.
 
 The word default clears the saved value. The web client goes back to the
@@ -144,16 +145,20 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 			if err != nil {
 				return err
 			}
-			addresses := protocol.IrohAddresses{WebURL: listing.WebURL, Relay: listing.Relay, RelaySource: listing.RelaySource}
+			now := listing
 			if cmd.Flags().Changed("url") || cmd.Flags().Changed("relay") {
-				if addresses, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
+				if _, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
+					return err
+				}
+				// Only the listing says whether the next invitation measures.
+				if now, _, err = daemon.ListPairedBrowsers(cmd.Context(), conn); err != nil {
 					return err
 				}
 			}
-			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", addresses.WebURL, relayInUse(addresses, listing.Enabled)); err != nil {
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", now.WebURL, relayInUse(now)); err != nil {
 				return err
 			}
-			if addresses.Relay != listing.Relay {
+			if now.Relay != listing.Relay {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Apps paired through another relay can no longer connect. Run albedo pair to invite them again.")
 			}
 			return nil
@@ -164,22 +169,21 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 	return command
 }
 
-// relayInUse names the relay paired apps use and where it came from. Before
-// pairing first turns on with nothing chosen, there is no relay yet: the
-// daemon measures when you pair.
-func relayInUse(addresses protocol.IrohAddresses, enabled bool) string {
-	switch addresses.RelaySource {
-	case "automatic":
-		return addresses.Relay + " (closest public relay, chosen automatically)"
-	case "environment":
-		return addresses.Relay + " (from ALBEDO_IROH_RELAY)"
-	case "unchosen":
-		if !enabled {
-			return "the closest public relay, chosen when you pair"
-		}
-		return addresses.Relay + " (built-in)"
+// relayInUse names the relay the next invitation uses and where it came from.
+// When the daemon says that invitation measures first, there is no relay yet.
+func relayInUse(listing protocol.IrohBrowsers) string {
+	if listing.MeasuresRelay {
+		return "the closest public relay, chosen when you pair"
 	}
-	return addresses.Relay
+	switch listing.RelaySource {
+	case "automatic":
+		return listing.Relay + " (closest public relay, chosen automatically)"
+	case "environment":
+		return listing.Relay + " (from ALBEDO_IROH_RELAY)"
+	case "unchosen":
+		return listing.Relay + " (built-in)"
+	}
+	return listing.Relay
 }
 
 // addressChange is the patch field for one address flag. The word default

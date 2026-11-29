@@ -116,7 +116,8 @@ gateway. Run `albedo web` to open its link. Read
 [Use it from your other devices](web.md#use-it-from-your-other-devices) for the
 gateway options outside Home Manager. Set `services.albedo.irohRelay` to choose
 the relay that paired browsers connect through. Leave it unset to let the daemon
-pick the closest of n0's public relays when you first pair.
+pick the closest of n0's public relays when an invitation first turns pairing on
+with no app paired.
 
 Before enabling the declaration, stop a detached gateway with
 `albedo web --stop` or remove a CLI-installed web service with

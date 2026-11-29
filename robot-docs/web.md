@@ -603,9 +603,10 @@ which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
 candidate at once and names the first whose relay connection is up, so the
 answer is a relay that works, does not depend on the argument order, and leaves
 out a candidate that never connects. Its whole run, binding included, takes at
-most six seconds, and closing the endpoints at most one more. The actor never waits for the network. It decides
-again with `pairing.enable` or `pairing.configure` against its current state, so
-a measurement that raced another change is ignored or refused by the ETag.
+most six seconds, and closing the endpoints at most one more. The actor never
+waits for the network. It decides again with `pairing.enable` or
+`pairing.configure` against its current state, so a measurement that raced
+another change is ignored or refused by the ETag.
 
 The pairing actor owns the first invitation's measurement, as "The first
 invitation" in [`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam)
