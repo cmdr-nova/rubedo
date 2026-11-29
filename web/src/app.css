@@ -26,6 +26,7 @@
   --z-pane: 50;
   --z-docking: 60;
   --z-palette: 100;
+  --z-top-edge: 1000;
 }
 
 :root {
@@ -415,6 +416,27 @@ input:focus-visible,
 .tray.picked,
 .canvas-tile.picked {
   box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* iOS 26 and later blur the top of an installed web app under the status bar,
+   which smears the header. WebKit skips the blur and fills the status bar with
+   a colour when the topmost box at the middle of the top edge is fixed or
+   sticky, at least 90% of the viewport wide, more than 10px tall, and has a
+   background colour. This strip is that box. It declares the surface colour
+   and clips it to text it does not have, so it paints nothing over the page,
+   and it takes no pointer events. Keep it above every other layer, or the box
+   WebKit finds there decides instead. */
+.top-edge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-top-edge);
+  height: 11px;
+  background-color: var(--surface);
+  -webkit-background-clip: text;
+  background-clip: text;
+  pointer-events: none;
 }
 
 /* A pane hanging under a top-bar button (About.svelte, UsageMenu.svelte), on the side the
