@@ -172,11 +172,6 @@ export async function proveRelay(
 let active: IrohTransport | undefined;
 
 /**
- * Makes `proof` the page's connection after a move through its relay, and
- * closes the connection through the old one. Returns false when the page has
- * no paired connection to replace, and closes `proof` then.
- */
-/**
  * Checks the staged move over the page's connection. A screen waiting on a
  * move hears a reconnect once the move is settled, also when a reconnect
  * already settled it while the screen was still waiting.
@@ -185,13 +180,14 @@ export function recheckMove() {
   active?.recheck(true);
 }
 
-export function adoptConnection(proof: Proof): boolean {
-  if (!active) {
-    proof.close();
-    return false;
-  }
-  active.adopt(proof.client);
-  return true;
+/**
+ * Makes `proof` the page's connection after a move through its relay, and
+ * closes the connection through the old one. Closes `proof` when the page has
+ * no paired connection to replace.
+ */
+export function adoptConnection(proof: Proof) {
+  if (active) active.adopt(proof.client);
+  else proof.close();
 }
 
 export type LinkState =
@@ -236,7 +232,7 @@ export class IrohTransport implements ApiTransport {
       this.#state !== 'revoked' &&
       this.#state !== 'invalid-pairing'
     )
-      void this.#connect();
+      this.#connect();
   };
 
   close() {
@@ -300,7 +296,6 @@ export class IrohTransport implements ApiTransport {
     this.#report('connecting');
     this.#pending = this.#reach()
       .then((client) => {
-        if (!client) return;
         if (this.#closed || this.#client) {
           client.close();
           return;
@@ -315,7 +310,6 @@ export class IrohTransport implements ApiTransport {
         }
       })
       .finally(() => (this.#pending = undefined));
-    return this.#pending;
   }
 
   /**
