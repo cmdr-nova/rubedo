@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -139,5 +140,48 @@ func TestNoncesFromOtherClientsDoNotBlockAStop(t *testing.T) {
 	now = func() time.Time { return previous().Add(nonceLifetime + time.Minute) }
 	if status := redeem(stale); status != http.StatusForbidden {
 		t.Fatalf("a stale nonce answered %d", status)
+	}
+}
+
+// The proof and the stop request share one challenge exchange. It sends the
+// challenge to the origin's identity route whatever path the address carries,
+// a redirect proves nothing, and a stop request that gets no answer is told
+// apart from a gateway that never proved itself.
+func TestTheStopRequestKeepsTheProofsBoundaries(t *testing.T) {
+	identity := &Identity{Secret: NewGatewaySecret(), PID: os.Getpid(), Stop: func() {}}
+	routes := http.NewServeMux()
+	routes.Handle(IdentityPath, identity)
+	gateway := httptest.NewServer(routes)
+	t.Cleanup(gateway.Close)
+	manifest := Manifest{URL: gateway.URL, PID: os.Getpid(), Secret: identity.Secret}
+
+	origin, _ := url.Parse(gateway.URL + "/some/page?q=1#part")
+	if !ProveAt(manifest, origin) {
+		t.Error("an address with a path did not reach the identity route")
+	}
+
+	redirect := httptest.NewServer(http.RedirectHandler(gateway.URL+IdentityPath, http.StatusTemporaryRedirect))
+	t.Cleanup(redirect.Close)
+	moved := Manifest{URL: redirect.URL, PID: manifest.PID, Secret: manifest.Secret}
+	if ProveGateway(moved) {
+		t.Error("a redirect to the gateway proved it")
+	}
+	if err := RequestStop(moved); !errors.Is(err, ErrUnproven) {
+		t.Errorf("a redirect to the gateway returned %v", err)
+	}
+
+	// This gateway proves itself and drops the stop request unanswered.
+	dropping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			connection, _, _ := http.NewResponseController(w).Hijack()
+			connection.Close()
+			return
+		}
+		identity.ServeHTTP(w, r)
+	}))
+	t.Cleanup(dropping.Close)
+	err := RequestStop(Manifest{URL: dropping.URL, PID: manifest.PID, Secret: manifest.Secret})
+	if !errors.Is(err, ErrStopUnanswered) || errors.Is(err, ErrUnproven) {
+		t.Errorf("an unanswered stop request returned %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -171,36 +172,18 @@ var ErrStopUnanswered = errors.New("the gateway did not answer the stop request"
 // asked nothing. The gateway accepts the request and then stops; the caller
 // waits for the process to exit.
 func RequestStop(manifest Manifest) error {
-	if manifest.Secret == "" || manifest.URL == "" || manifest.PID <= 0 {
+	origin, err := url.Parse(manifest.URL)
+	if err != nil {
 		return ErrUnproven
 	}
-	target := strings.TrimSuffix(manifest.URL, "/") + IdentityPath
-	challenge := rand.Text()
-	request, err := http.NewRequest(http.MethodGet, target, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set(identityHeader, challenge)
-	response, err := identityClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnproven, err)
-	}
-	answer, err := io.ReadAll(io.LimitReader(response.Body, 256))
-	response.Body.Close()
-	if err != nil || response.StatusCode != http.StatusOK || !hmac.Equal(answer, []byte(gatewayProof(manifest.Secret, challenge, manifest.PID))) {
+	target, nonce, proven := challengeGateway(manifest, origin)
+	if !proven || nonce == "" {
 		return ErrUnproven
 	}
-	nonce := response.Header.Get(nonceHeader)
-	if nonce == "" {
-		return ErrUnproven
-	}
-	request, err = http.NewRequest(http.MethodPost, target, nil)
-	if err != nil {
-		return err
-	}
+	request := &http.Request{Method: http.MethodPost, URL: target, Header: http.Header{}}
 	request.Header.Set(nonceHeader, nonce)
 	request.Header.Set(stopHeader, stopProof(manifest.Secret, nonce, manifest.PID))
-	response, err = identityClient.Do(request)
+	response, err := identityClient.Do(request)
 	if err != nil {
 		// The gateway may have accepted the request and closed the
 		// connection before its answer arrived. The client cannot tell that
@@ -212,4 +195,33 @@ func RequestStop(manifest Manifest) error {
 		return fmt.Errorf("the gateway refused the stop request (status %d)", response.StatusCode)
 	}
 	return nil
+}
+
+// challengeGateway sends a fresh challenge to IdentityPath at origin and
+// reports whether the answer proves the gateway that wrote manifest. It also
+// returns the identity URL it used and the nonce the gateway handed out with
+// its proof, empty when the gateway accepts no stop request. A wrong backend,
+// a timeout, or a redirect proves nothing.
+func challengeGateway(manifest Manifest, origin *url.URL) (*url.URL, string, bool) {
+	if manifest.Secret == "" || manifest.PID <= 0 || origin == nil || origin.Host == "" {
+		return nil, "", false
+	}
+	target := *origin
+	target.Path, target.RawPath, target.RawQuery, target.Fragment = IdentityPath, "", "", ""
+	challenge := rand.Text()
+	request, err := http.NewRequest(http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, "", false
+	}
+	request.Header.Set(identityHeader, challenge)
+	response, err := identityClient.Do(request)
+	if err != nil {
+		return nil, "", false
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 256))
+	if err != nil || response.StatusCode != http.StatusOK || !hmac.Equal(answer, []byte(gatewayProof(manifest.Secret, challenge, manifest.PID))) {
+		return nil, "", false
+	}
+	return &target, response.Header.Get(nonceHeader), true
 }

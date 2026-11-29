@@ -263,27 +263,8 @@ func ProveGateway(manifest Manifest) bool {
 // network address, comes back answered for the recorded process. A wrong
 // backend, a timeout, or a redirect proves nothing.
 func ProveAt(manifest Manifest, origin *url.URL) bool {
-	if manifest.Secret == "" || manifest.PID <= 0 || origin == nil || origin.Host == "" {
-		return false
-	}
-	target := *origin
-	target.Path, target.RawPath, target.RawQuery, target.Fragment = IdentityPath, "", "", ""
-	challenge := rand.Text()
-	request, err := http.NewRequest(http.MethodGet, target.String(), nil)
-	if err != nil {
-		return false
-	}
-	request.Header.Set(identityHeader, challenge)
-	response, err := identityClient.Do(request)
-	if err != nil {
-		return false
-	}
-	defer response.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(response.Body, 256))
-	if err != nil || response.StatusCode != http.StatusOK {
-		return false
-	}
-	return hmac.Equal(answer, []byte(gatewayProof(manifest.Secret, challenge, manifest.PID)))
+	_, _, proven := challengeGateway(manifest, origin)
+	return proven
 }
 
 var identityClient = &http.Client{
