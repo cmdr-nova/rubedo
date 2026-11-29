@@ -159,7 +159,11 @@ version 1 link without those fields. [Startup](../web/src/main.ts) removes the
 fragment before it loads the pairing screen. An invitation opened in the same
 tab during an attempt waits for that attempt to finish before it shows its own
 review screen. [`invitation.ts`](../web/src/lib/invitation.ts) parses the link
-on the web side.
+on the web side. It also holds the one invitation a stale-build reload puts back
+in the address. The pairing screen replaces it when another invitation
+supersedes it and clears it when the user cancels, when pairing succeeds, and
+when the computer refuses the invitation for good. Do not keep a second copy for
+the reload.
 
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte) keeps two values apart. The
 invitation supplies a display name. The
@@ -385,9 +389,9 @@ The [paired startup probe](../test/manual/paired-startup/probe.mjs) builds the
 client with a fake pairing binding and drives headless Chrome with real site
 storage and Web Locks. It checks that a waiting tab writes no board keys and
 keeps the first tab's saved boards when it takes over. It checks the blocked
-storage screen. Run it from the repository root in the Nix development shell
-with `CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no
-network.
+storage screen and which invitation a stale-build reload carries. Run it from
+the repository root in the Nix development shell with
+`CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no network.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in

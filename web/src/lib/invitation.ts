@@ -4,6 +4,20 @@ export type InvitationTarget = {
   expiresAt?: number;
 };
 
+// The invitation a reload must open again. Startup takes it out of the
+// address, so main.ts puts it back before a stale-build reload. Pairing.svelte
+// replaces it when another invitation supersedes it and clears it once the
+// invitation is cancelled, used, or refused for good.
+let carried: string | null = null;
+
+export function carryInvitation(code: string | null) {
+  carried = code;
+}
+
+export function carriedInvitation(): string | null {
+  return carried;
+}
+
 export function takeInvitation(): string | null {
   const fragment = new URLSearchParams(location.hash.slice(1));
   if (!fragment.has('pair')) return null;

@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import {
     browserGrantName,
+    carriedInvitation,
+    carryInvitation,
     computerID,
     pastedInvitation,
     takeInvitation,
@@ -26,12 +28,12 @@
   import { FRAME_MS } from './moods';
   import { installApiTransport, notifyApiConnected } from './transport';
 
-  let {
-    client,
-    invitation: offered,
-  }: { client: Snippet; invitation: string | null } = $props();
+  let { client }: { client: Snippet } = $props();
 
-  let invitation = $state(untrack(() => offered));
+  // What this screen shows. The invitation a reload carries lives in
+  // invitation.ts and changes with it, except that a refused invitation stays
+  // on screen but is not carried.
+  let invitation = $state(carriedInvitation());
   type InvitationReview =
     | {
         step:
@@ -222,6 +224,7 @@
     prepared = undefined;
     saved = signer;
     invitation = null;
+    carryInvitation(null);
     hasConnected = false;
     completion = pairedTarget;
     connect(signer);
@@ -350,6 +353,7 @@
     if (code === null) return;
     if (accepting) {
       queuedInvitation = code;
+      carryInvitation(code);
       return;
     }
     void inspect(code);
@@ -357,6 +361,7 @@
 
   async function inspect(code: string) {
     invitation = code;
+    carryInvitation(code);
     problem = pasteProblem = '';
     replaces = undefined;
     review = { step: 'inspecting' };
@@ -382,9 +387,10 @@
       });
     } catch (error) {
       if (invitation !== code) return;
-      if (error instanceof Error && error.name === 'IrohInvitationInvalid')
+      if (error instanceof Error && error.name === 'IrohInvitationInvalid') {
         review = { step: 'invalid' };
-      else review = { step: 'inspection-failed' };
+        carryInvitation(null);
+      } else review = { step: 'inspection-failed' };
     }
   }
 
@@ -498,6 +504,16 @@
       });
     } catch (error) {
       const name = error instanceof Error ? error.name : '';
+      // These end the invitation: a reload must not open it again.
+      if (
+        [
+          'IrohInvitationDenied',
+          'IrohInvitationUsed',
+          'IrohInvitationInvalid',
+        ].includes(name) ||
+        invalidCredential(error)
+      )
+        carryInvitation(null);
       if (name === 'IrohInvitationDenied') {
         review = { step: 'denied' };
       } else if (name === 'IrohInvitationUsed') {
@@ -532,6 +548,7 @@
 
   function resume() {
     invitation = null;
+    carryInvitation(null);
     problem = '';
     const pending = prepared;
     prepared = undefined;

@@ -1,11 +1,15 @@
 import { mount } from 'svelte';
-import { takeInvitation } from './lib/invitation';
+import {
+  carriedInvitation,
+  carryInvitation,
+  takeInvitation,
+} from './lib/invitation';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
 import { paired } from './lib/mode';
 
 // Remove the one-time credential before loading the paired connection code.
-const invitation = paired ? takeInvitation() : null;
+if (paired) carryInvitation(takeInvitation());
 
 // Code a page loads later is fetched by hashed name; after `albedo web` starts
 // serving a newer build those files are gone, and reloading picks up the new ones.
@@ -19,8 +23,9 @@ addEventListener('vite:preloadError', () => {
   } catch {
     return;
   }
-  // The invitation was taken out of the address bar at startup. Put it back,
+  // The invitation still open was taken out of the address bar. Put it back,
   // or the reloaded page would not know about it.
+  const invitation = carriedInvitation();
   if (invitation !== null) location.hash = 'pair=' + invitation;
   location.reload();
 });
@@ -76,7 +81,7 @@ window.addEventListener(
 const target = document.getElementById('app')!;
 if (paired) {
   const { default: PairedApp } = await import('./PairedApp.svelte');
-  mount(PairedApp, { target, props: { invitation } });
+  mount(PairedApp, { target });
 } else {
   const [{ popup }, { default: App }, { default: Popout }] = await Promise.all([
     import('./lib/popouts.svelte'),

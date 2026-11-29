@@ -180,3 +180,59 @@ test('blocked site storage shows its own screen and redeems nothing', async () =
   assert.deepEqual(await page.evaluate(() => window.fakeIroh ?? null), null);
   await context.close();
 });
+
+test('a stale-build reload carries only the invitation still open', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  // The address each document starts with, before startup takes the
+  // invitation out of it.
+  await page.addInitScript(() => {
+    const seen = JSON.parse(sessionStorage.getItem('probe.addresses') ?? '[]');
+    seen.push(location.hash);
+    sessionStorage.setItem('probe.addresses', JSON.stringify(seen));
+  });
+  async function reloadForStaleBuild() {
+    await page.evaluate(() => dispatchEvent(new Event('vite:preloadError')));
+    await page.waitForFunction(
+      () => JSON.parse(sessionStorage.getItem('probe.addresses')).length > 0,
+    );
+    await page.waitForLoadState('load');
+    const seen = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('probe.addresses')),
+    );
+    await page.evaluate(() => sessionStorage.removeItem('probe.addresses'));
+    return seen;
+  }
+  const review = () =>
+    page.locator('main.gate[data-screen="review"]').waitFor({ timeout: wait });
+  const inspected = () => page.evaluate(() => window.fakeIroh.inspected.at(-1));
+
+  await page.goto(`${origin}/#pair=first`);
+  await review();
+  await page.evaluate(() => sessionStorage.removeItem('probe.addresses'));
+  assert.deepEqual(await reloadForStaleBuild(), ['#pair=first']);
+
+  // A later link replaces the one on screen.
+  await review();
+  await page.evaluate(() => (location.hash = 'pair=second'));
+  await page.waitForFunction(
+    () => window.fakeIroh.inspected.at(-1) === 'second',
+  );
+  await review();
+  assert.equal(await inspected(), 'second');
+  assert.deepEqual(await reloadForStaleBuild(), ['#pair=second']);
+
+  // Cancelling drops it.
+  await review();
+  await page.getByRole('button', { name: 'cancel' }).click();
+  await page.locator('main.gate[data-screen="setup"]').waitFor();
+  assert.deepEqual(await reloadForStaleBuild(), ['']);
+
+  // So does using it.
+  await page.evaluate(() => (location.hash = 'pair=third'));
+  await review();
+  await page.getByRole('button', { name: 'pair this browser' }).click();
+  await page.locator('main.gate[data-screen="success"]').waitFor();
+  assert.deepEqual(await reloadForStaleBuild(), ['']);
+  await context.close();
+});
