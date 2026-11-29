@@ -969,10 +969,10 @@ func TestGatewayImageNamesAlbedoWeb(t *testing.T) {
 // serviceStub is a systemctl that records its calls, reports the loaded
 // definition as changed until a daemon-reload when stale is set, and on start
 // writes the manifest at $REPLACEMENT as the new gateway's.
-func serviceStub(t *testing.T) (calls, replacement, reloaded string) {
+func serviceStub(t *testing.T) (calls, replacement string) {
 	t.Helper()
 	dir := t.TempDir()
-	calls, replacement, reloaded = filepath.Join(dir, "calls"), filepath.Join(dir, "replacement.json"), filepath.Join(dir, "reloaded")
+	calls, replacement = filepath.Join(dir, "calls"), filepath.Join(dir, "replacement.json")
 	stub := filepath.Join(dir, "systemctl")
 	script := `#!/bin/sh
 echo "$*" >>"$CALLS"
@@ -1015,11 +1015,11 @@ exit 0
 	t.Setenv("ALBEDO_SYSTEMCTL", stub)
 	t.Setenv("CALLS", calls)
 	t.Setenv("REPLACEMENT", replacement)
-	t.Setenv("RELOADED", reloaded)
+	t.Setenv("RELOADED", filepath.Join(dir, "reloaded"))
 	t.Setenv("PROGRAM", program)
 	t.Setenv("STALE", "")
 	t.Setenv("LOADED_HOME", "")
-	return calls, replacement, reloaded
+	return calls, replacement
 }
 
 // albedo web install after an update that changed only the web files
@@ -1041,7 +1041,7 @@ func TestInstallRestartsAServiceServingOtherWebFiles(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			upgradeHome(t)
-			calls, replacement, _ := serviceStub(t)
+			calls, replacement := serviceStub(t)
 			unit, err := loginservice.FindWeb(config.HomeDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1091,7 +1091,7 @@ func TestAnotherHomesLoadedUnitIsNotControlled(t *testing.T) {
 	for _, args := range [][]string{{"--stop"}, {"--new-link", "--no-open"}, {"install"}, {"uninstall"}} {
 		t.Run(args[0], func(t *testing.T) {
 			upgradeHome(t)
-			calls, _, _ := serviceStub(t)
+			calls, _ := serviceStub(t)
 			unit, err := loginservice.FindWeb(config.HomeDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1155,7 +1155,7 @@ func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/recorded %s/comes back %s/other program %v", name, test.recorded, test.comesBack, test.otherProgram), func(t *testing.T) {
 				upgradeHome(t)
-				calls, replacement, _ := serviceStub(t)
+				calls, replacement := serviceStub(t)
 				unit, err := loginservice.FindWeb(config.HomeDir())
 				if err != nil {
 					t.Fatal(err)

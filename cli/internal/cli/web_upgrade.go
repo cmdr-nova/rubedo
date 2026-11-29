@@ -280,11 +280,12 @@ func replacementOptions(recorded webui.Manifest) webui.Options {
 // may still serve keeps its record. When the replacement does not come up, it
 // writes the recorded gateway back as one to restore, so the next albedo web
 // starts it with its options, and says that the gateway is down.
-func replaceDetached(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) (webui.Manifest, error) {
+func replaceDetached(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) error {
 	if exited, err := stopGateway(recorded); !exited {
-		return webui.Manifest{}, err
+		return err
 	}
-	return startReplacement(ctx, recorded, launch)
+	_, err := startReplacement(ctx, recorded, launch)
+	return err
 }
 
 func startReplacement(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) (webui.Manifest, error) {
@@ -331,21 +332,21 @@ func serviceByHand(unit loginservice.WebUnit) string {
 // build, after checking that the loaded definition starts this installation
 // and that it will not carry a no-sign-in choice onto a wider listener, and
 // checks that the restart brought up this build.
-func restartStaleService(ctx context.Context, unit loginservice.WebUnit, manifest webui.Manifest) (webui.Manifest, error) {
+func restartStaleService(ctx context.Context, unit loginservice.WebUnit, manifest webui.Manifest) error {
 	if err := prepareServiceRestart(ctx, unit, manifest); err != nil {
-		return webui.Manifest{}, err
+		return err
 	}
 	if err := unit.Stop(ctx); err != nil {
-		return webui.Manifest{}, err
+		return err
 	}
 	if err := unit.Start(ctx); err != nil {
-		return webui.Manifest{}, err
+		return err
 	}
 	replacement, err := waitWebManifest(ctx)
 	if err != nil {
-		return replacement, err
+		return err
 	}
-	return replacement, checkUpgraded(replacement, "", serviceByHand(unit))
+	return checkUpgraded(replacement, "", serviceByHand(unit))
 }
 
 // prepareServiceRestart checks a CLI login service before a restart for a
@@ -414,7 +415,7 @@ func ReplaceStaleWeb(ctx context.Context, projectRoot string) (bool, error) {
 		if !unit.StartsThisInstallation() || manifest.Mode == webui.LaunchDetached || manifest.Mode == webui.LaunchForeground {
 			return false, nil
 		}
-		_, err = restartStaleService(ctx, unit, manifest)
+		err = restartStaleService(ctx, unit, manifest)
 		return err == nil, err
 	}
 	if err = detachedReplaceable(manifest); err != nil {
@@ -424,6 +425,6 @@ func ReplaceStaleWeb(ctx context.Context, projectRoot string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("albedo web is still running the older build: %w", err)
 	}
-	_, err = replaceDetached(ctx, manifest, launch)
+	err = replaceDetached(ctx, manifest, launch)
 	return err == nil, err
 }
