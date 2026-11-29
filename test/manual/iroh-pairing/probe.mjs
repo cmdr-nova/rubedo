@@ -253,20 +253,11 @@ function step(message) {
   console.log('ok - ' + message);
 }
 
-(async () => {
-  await new Promise((r) => host.listen(0, '127.0.0.1', r));
+async function probe() {
   const origin = 'http://127.0.0.1:' + host.address().port;
-  // A browser that cannot start must not leave the static server holding the
-  // process open.
-  const browser = await chromium
-    .launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] })
-    .catch((error) => {
-      host.close();
-      throw error;
-    });
-  const admin = await browser.newPage({
-    viewport: { width: 1320, height: 950 },
-    colorScheme: 'dark',
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME,
+    args: ['--no-sandbox'],
   });
   const profilePath = join(process.env.ALBEDO_HOME, 'review-browser');
   const launchProfile = () =>
@@ -283,9 +274,14 @@ function step(message) {
     others.push(context);
     return context.newPage();
   }
+  let admin;
   let profile;
   let paired;
   try {
+    admin = await browser.newPage({
+      viewport: { width: 1320, height: 950 },
+      colorScheme: 'dark',
+    });
     profile = await launchProfile();
     paired = profile.pages()[0] ?? (await profile.newPage());
 
@@ -679,8 +675,18 @@ function step(message) {
     throw error;
   } finally {
     for (const context of others) await context.close().catch(() => {});
-    await profile?.close();
+    await profile?.close().catch(() => {});
     await browser.close();
+  }
+}
+
+(async () => {
+  await new Promise((r) => host.listen(0, '127.0.0.1', r));
+  // Nothing that fails, from starting the browser to closing it, may leave
+  // the static server holding the process open.
+  try {
+    await probe();
+  } finally {
     host.close();
   }
 })().catch((error) => {
