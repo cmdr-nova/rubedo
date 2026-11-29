@@ -8,6 +8,7 @@
   hex,
   kernelPython,
   photon,
+  iroh,
   bash,
   coreutils,
   ripgrep,
@@ -147,9 +148,12 @@ in
         mkdir -p $out/lib/albedo/albedo/priv/bin
         ln -s ${render}/bin/albedo-render $out/lib/albedo/albedo/priv/bin/albedo-render
         ln -s ${usageCore}/bin/usage $out/lib/albedo/albedo/priv/bin/usage
+        mkdir -p $out/libexec/albedo
+        install -m 755 ${iroh}/bin/albedo-iroh $out/libexec/albedo/albedo-iroh
         makeWrapper $out/lib/albedo/albedo/priv/bin/albedo-daemon $out/bin/albedo-daemon \
           --add-flags "$out/lib/albedo/entrypoint.sh run" \
           --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
+          --set-default ALBEDO_IROH_BIN $out/libexec/albedo/albedo-iroh \
           --set ALBEDO_KERNEL_PYTHON ${kernelPython}/bin/python3 \
           --prefix PATH : ${lib.makeBinPath [erlang photon kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
           --suffix PATH : ${lib.makeBinPath [openssh]}

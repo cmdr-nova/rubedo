@@ -33,6 +33,6 @@ in
     meta =
       tui.meta
       // {
-        description = "coding agent daemon with a Charm terminal client";
+        description = "coding agent daemon with a terminal client";
       };
   }

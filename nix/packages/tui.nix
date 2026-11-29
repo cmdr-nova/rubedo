@@ -45,7 +45,7 @@ in
         ${lib.optionalString (clipboardTools != []) "--prefix PATH : ${lib.makeBinPath clipboardTools}"}
     '';
     meta = {
-      description = "Charm terminal client for the albedo coding agent";
+      description = "Terminal client for Albedo";
       license = with lib.licenses; [agpl3Only classpathException20];
       mainProgram = "albedo";
       platforms = lib.platforms.unix;

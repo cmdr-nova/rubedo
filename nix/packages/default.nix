@@ -6,10 +6,11 @@
   }: let
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
     render = pkgs.callPackage ./render.nix {};
+    irohWeb = pkgs.callPackage ./iroh.nix {browser = true;};
     usageCore = pkgs.callPackage ./usage-core.nix {src = inputs.usage-core;};
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = config.packages.albedo-daemon;
-    web = pkgs.callPackage ./web.nix {};
+    web = pkgs.callPackage ./web.nix {inherit irohWeb;};
     photon = pkgs.callPackage ./photon.nix {};
     mkTui = daemon: pkgs.callPackage ./tui.nix {inherit daemon;};
     tui = mkTui daemon;

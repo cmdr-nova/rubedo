@@ -1,8 +1,11 @@
 {
   lib,
   buildNpmPackage,
+  irohWeb,
 }:
-# The browser client `albedo web` serves: a static Vite build of web/.
+# The browser client: one static Vite build of web/. `albedo web` serves it
+# for the daemon on this machine, and a static host serves the same files for
+# pairing.
 buildNpmPackage {
   pname = "albedo-web";
   version = "1.0.0";
@@ -17,12 +20,14 @@ buildNpmPackage {
       ../../web/tsconfig.json
       ../../web/vite.config.ts
       ../../web/src
+      ../../web/scripts/site-policy.mjs
     ];
   };
   npmDepsHash = "sha256-5Itp6k2TUvIcXBzZELdivWbPq/te8srjmJMy40s4YXo=";
+  env = {ALBEDO_IROH_WEB = toString irohWeb;};
   installPhase = ''
     runHook preInstall
-    cp -R dist $out
+    cp -R dist "$out"
     runHook postInstall
   '';
   meta = {

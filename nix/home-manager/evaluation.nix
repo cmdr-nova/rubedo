@@ -198,6 +198,16 @@
           then lib.hasSuffix "\"4317\"" (lib.concatStringsSep " " c.systemd.user.services.albedo-web.Service.ExecStart)
           else lib.last c.launchd.agents.albedo-web.config.ProgramArguments == "4317"
         )
+        # The unit runs albedo-web by its store path, so a switch to another
+        # package changes the unit or plist, and sd-switch or the launchd
+        # activation restarts the gateway on the new binary.
+        (
+          lib.hasPrefix (toString c.services.albedo.web.package) (
+            if isLinux
+            then lib.removePrefix ":\"" (lib.concatStringsSep " " c.systemd.user.services.albedo-web.Service.ExecStart)
+            else lib.head c.launchd.agents.albedo-web.config.ProgramArguments
+          )
+        )
       ];
     };
     disabled = {

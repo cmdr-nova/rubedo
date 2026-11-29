@@ -6,7 +6,19 @@
 }: let
   inherit (service) web;
   webArgs =
-    [(lib.getExe' web.package "albedo-web") "--foreground" "--service" "--no-open" "--port" (toString web.port)]
+    [
+      (lib.getExe' web.package "albedo-web")
+      "--foreground"
+      "--service"
+      "--no-open"
+      "--bind-url=${
+        if web.bindURL == null
+        then ""
+        else web.bindURL
+      }"
+    ]
+    ++ lib.optional (web.noAuth != null) "--no-auth=${lib.boolToString web.noAuth}"
+    ++ ["--port" (toString web.port)]
     ++ lib.optionals (web.allowedNetworks != null) (
       if web.allowedNetworks == []
       then ["--local"]
@@ -169,10 +181,12 @@
     if pkgs.stdenv.hostPlatform.isLinux
     then config.systemd.user.sessionVariables.PATH or defaultServicePath
     else defaultServicePath;
-  environment = {
-    ALBEDO_HOME = albedoHome;
-    PATH = servicePath;
-  };
+  environment =
+    {
+      ALBEDO_HOME = albedoHome;
+      PATH = servicePath;
+    }
+    // lib.optionalAttrs (service.irohRelay != null) {ALBEDO_IROH_RELAY = service.irohRelay;};
   # systemd and the CLI's unit renderer reject newlines and NUL in service values.
   homeHasControlCharacters = builtins.match ".*[[:cntrl:]].*" albedoHome != null;
   logPath = "${albedoHome}/daemon.log";
@@ -206,6 +220,12 @@ in {
     };
   };
   options.services.albedo = {
+    irohRelay = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "https://relay.example.org";
+      description = "HTTPS relay origin for paired browsers, used until a relay is saved with albedo pair config. Null selects the bundled default.";
+    };
     enable = lib.mkEnableOption "the albedo daemon as a login user service";
     enableMcpIntegration = lib.mkOption {
       type = lib.types.bool;
@@ -308,12 +328,37 @@ in {
     port = lib.mkOption {
       type = lib.types.port;
       default = 4317;
-      description = "Web gateway listening port.";
+      description = "Web gateway listening port when bindURL does not specify a port.";
+    };
+    bindURL = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "http://0.0.0.0:4317";
+      description = ''
+        HTTP URL for the web gateway listener. Use an IPv4 address or localhost,
+        with an optional port. The address 0.0.0.0 listens on all IPv4 interfaces.
+        Null lets the gateway choose its listener from allowedNetworks.
+      '';
+    };
+    noAuth = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      description = ''
+        Require browser sign-in when false and disable it when true. Null lets
+        the gateway require sign-in for non-loopback listeners, public URLs,
+        and Tailscale Serve. When sign-in is disabled, any peer that can reach
+        the gateway and passes its network filters can control the daemon.
+      '';
     };
     allowedNetworks = lib.mkOption {
       type = lib.types.nullOr (lib.types.listOf lib.types.str);
       default = null;
-      description = "By default, follow albedo web: use saved networks, or serve the available tailnet. An empty list serves loopback only. A nonempty list selects the networks to serve.";
+      description = ''
+        A nonempty list selects the client networks to serve. An empty list
+        serves loopback only and requires a loopback listener. Null uses saved
+        networks when present. With no saved networks or bindURL, the gateway
+        serves the available tailnet.
+      '';
     };
   };
 
