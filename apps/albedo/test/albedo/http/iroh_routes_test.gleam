@@ -43,6 +43,7 @@ const callbacks = [
   #(Post, ["redeem"]),
   #(Get, ["browsers", "*"]),
   #(Post, ["browsers", "*", "connected"]),
+  #(Post, ["delivered", "*"]),
 ]
 
 fn matches(pattern: List(String), path: List(String)) -> Bool {
@@ -71,7 +72,7 @@ fn method() -> qcheck.Generator(Method) {
 fn segment() -> qcheck.Generator(String) {
   let words = [
     "server", "iroh", "invitations", "browsers", "ready", "redeem", "connected",
-    "sessions", "settings",
+    "delivered", "sessions", "settings",
   ]
   let assert [first, ..rest] = words
   qcheck.from_weighted_generators(

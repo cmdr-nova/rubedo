@@ -274,9 +274,23 @@ signing key and the helper's credential, on to the iroh actor with each
 management operation. The actor checks both again against its current state
 before it applies the operation. A revoke or a disable can reach the actor
 between the two checks, so do not pass a bare flag that says the caller was
-admitted. Do not add a route allowlist for a paired browser. Do not hide a view
-in a paired browser to limit what it can do. A paired app can already run
-commands as the daemon's user, so such a limit protects nothing.
+admitted.
+
+Turning pairing off or moving the relay from a paired browser stops the helper
+that carries that browser's own connection. The helper forwards each request
+with `x-albedo-iroh-stream`, which names its stream. The actor retires the
+helper instead of closing it: its credential stops authenticating at once, and
+the answer carries `x-albedo-iroh-acknowledge` with that stream. In
+[`companion.rs`](../native/iroh/src/companion.rs), `serve_stream` finishes the
+stream and waits up to two seconds for the browser's transport to acknowledge
+every byte. It then calls `POST /server/iroh/delivered/{stream}`. The actor
+accepts only the retiring credential and that stream. It closes the helper on
+that call, when the helper exits, or after five seconds, and then starts the
+helper for a new relay. Do not move the reply ahead of the close instead: the
+close discards bytes still in flight. Local callers keep the immediate close. Do
+not add a route allowlist for a paired browser. Do not hide a view in a paired
+browser to limit what it can do. A paired app can already run commands as the
+daemon's user, so such a limit protects nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before

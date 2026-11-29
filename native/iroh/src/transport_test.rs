@@ -13,12 +13,12 @@ use std::{
 use albedo_iroh::{ALPN, HttpRequest, Request, Response, Result, read_json, write_json};
 use iroh::{
     Endpoint, RelayMode,
-    endpoint::{Connection, presets},
+    endpoint::{Connection, QuicTransportConfig, VarInt, presets},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
-    sync::Semaphore,
+    sync::{Notify, Semaphore, mpsc},
     time,
 };
 
@@ -31,6 +31,7 @@ pub const TOKEN: &str = "test-helper-token";
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub path: String,
+    pub headers: HashMap<String, String>,
 }
 
 /// The stand-in daemon's answer: status, headers, and body.
@@ -108,7 +109,7 @@ async fn serve_http(
         let mut body = vec![0; length];
         read.read_exact(&mut body).await?;
         let _ = (method, body);
-        let seen = Seen { path };
+        let seen = Seen { path, headers };
         log.lock().unwrap().push(seen.clone());
         let (status, headers, body) = handler(seen).await;
         let mut head = format!("HTTP/1.1 {status} X\r\n");
@@ -145,8 +146,14 @@ where
 }
 
 /// A browser's connection to a companion that serves it as an admitted peer
-/// of `daemon`.
-pub async fn admitted_connection(daemon: &FakeDaemon) -> (Connection, Endpoint) {
+/// of `daemon`. Notifying `Peer::close` closes the companion's endpoint, as
+/// the daemon does when it closes the companion's input.
+pub async fn admitted_connection(daemon: &FakeDaemon) -> Peer {
+    admitted_connection_with(daemon, QuicTransportConfig::builder().build()).await
+}
+
+/// `admitted_connection` with the browser's transport set to `browser`.
+pub async fn admitted_connection_with(daemon: &FakeDaemon, browser: QuicTransportConfig) -> Peer {
     let server = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
         .alpns(vec![ALPN.to_vec()])
@@ -156,21 +163,39 @@ pub async fn admitted_connection(daemon: &FakeDaemon) -> (Connection, Endpoint) 
         .unwrap();
     let client = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
+        .transport_config(browser)
         .bind()
         .await
         .unwrap();
     let address = server.addr();
     let companion = Arc::new(Daemon::new(daemon.port, TOKEN).unwrap());
+    let close = Arc::new(Notify::new());
+    let closing = close.clone();
     tokio::spawn(async move {
         let connection = server.accept().await.unwrap().await.unwrap();
         let slots = Slots::new(1, 1);
         let mut slot = slots.reserve(SIGNER).unwrap();
-        let _ = serve_peer(&companion, SIGNER, &connection, &mut slot).await;
-        connection.close(0u32.into(), b"");
+        tokio::select! {
+            _ = serve_peer(&companion, SIGNER, &connection, &mut slot) => {
+                connection.close(0u32.into(), b"");
+            }
+            _ = closing.notified() => (),
+        }
         server.close().await;
     });
     let connection = client.connect(address, ALPN).await.unwrap();
-    (connection, client)
+    Peer {
+        connection,
+        _endpoint: client,
+        close,
+    }
+}
+
+pub struct Peer {
+    pub connection: Connection,
+    /// Kept so the browser's endpoint stays open.
+    pub _endpoint: Endpoint,
+    pub close: Arc<Notify>,
 }
 
 /// Sends one request on its own stream, as the browser binding does, and
@@ -222,7 +247,8 @@ async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
         }
     }))
     .await;
-    let (connection, _client) = admitted_connection(&daemon).await;
+    let peer = admitted_connection(&daemon).await;
+    let connection = peer.connection.clone();
 
     let held: Vec<_> = (0..MAX_STREAMS_PER_CONNECTION)
         .map(|n| {
@@ -260,4 +286,128 @@ async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
         assert_eq!(response.status, 200);
         assert_eq!(body, format!("/held/{n}").into_bytes());
     }
+}
+
+/// A stand-in daemon that retires the companion on `PATCH /server/iroh`: it
+/// answers with a large body and asks for its delivery to be confirmed. Each
+/// confirmation's stream and bearer go to the returned receiver, with the
+/// stream the retiring request named.
+async fn retiring_daemon() -> (
+    FakeDaemon,
+    mpsc::UnboundedReceiver<(String, String, String)>,
+) {
+    let (confirmed, confirmations) = mpsc::unbounded_channel();
+    let named = Arc::new(Mutex::new(String::new()));
+    let daemon = FakeDaemon::start(handler(move |seen: Seen| {
+        let confirmed = confirmed.clone();
+        let named = named.clone();
+        async move {
+            if seen.path == "/server/iroh" {
+                let stream = seen.headers["x-albedo-iroh-stream"].clone();
+                *named.lock().unwrap() = stream.clone();
+                let headers = vec![("x-albedo-iroh-acknowledge".to_owned(), stream)];
+                return (200, headers, vec![b'r'; ANSWER_BYTES]);
+            }
+            if let Some(stream) = seen.path.strip_prefix("/server/iroh/delivered/") {
+                let bearer = seen.headers["authorization"].clone();
+                let named = named.lock().unwrap().clone();
+                let _ = confirmed.send((stream.to_owned(), bearer, named));
+                return (204, vec![], vec![]);
+            }
+            (200, vec![], b"other".to_vec())
+        }
+    }))
+    .await;
+    (daemon, confirmations)
+}
+
+/// Large enough that sending it takes far longer than a confirmation's trip
+/// to the daemon.
+const ANSWER_BYTES: usize = 16 * 1024 * 1024;
+
+async fn retiring_request(connection: &Connection) -> (iroh::endpoint::RecvStream, Response) {
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    let request = Request::Http(HttpRequest {
+        method: "PATCH".into(),
+        path: "/server/iroh".into(),
+        headers: vec![],
+        body_bytes: 0,
+    });
+    write_json(&mut send, &request).await.unwrap();
+    send.finish().unwrap();
+    let response: Response = read_json(&mut recv).await.unwrap();
+    (recv, response)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retiring_companion_confirms_delivery_after_the_browser_has_the_answer() {
+    let (daemon, mut confirmations) = retiring_daemon().await;
+    // The browser can take the whole answer without reading it, so the
+    // companion finishes writing long before the bytes arrive.
+    let window = VarInt::from_u32(2 * ANSWER_BYTES as u32);
+    let browser = QuicTransportConfig::builder()
+        .stream_receive_window(window)
+        .receive_window(window)
+        .build();
+    let peer = admitted_connection_with(&daemon, browser).await;
+    let (mut recv, response) = retiring_request(&peer.connection).await;
+    assert_eq!(response.status, 200);
+    // The daemon's request to confirm is not forwarded to the browser.
+    assert!(
+        response
+            .headers
+            .iter()
+            .all(|(name, _)| !name.contains("albedo"))
+    );
+    let (stream, bearer, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
+        .await
+        .expect("no confirmation")
+        .unwrap();
+    // The browser had every byte of the answer when the daemon heard back.
+    let received = peer.connection.stats().udp_rx.bytes;
+    assert!(received >= ANSWER_BYTES as u64, "{received}");
+    assert_eq!(stream, named);
+    assert_eq!(bearer, format!("Bearer {TOKEN}"));
+    // The daemon closes the companion as soon as it hears back, and the
+    // answer is still whole.
+    peer.close.notify_one();
+    let body = recv.read_to_end(ANSWER_BYTES * 2).await.unwrap();
+    assert_eq!(body.len(), ANSWER_BYTES);
+    assert!(confirmations.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retiring_companion_confirms_at_once_when_the_browser_is_gone() {
+    let (daemon, mut confirmations) = retiring_daemon().await;
+    let peer = admitted_connection(&daemon).await;
+    let (_recv, _) = retiring_request(&peer.connection).await;
+    peer.connection.close(0u32.into(), b"");
+    let started = time::Instant::now();
+    let (stream, _, named) = time::timeout(Duration::from_secs(5), confirmations.recv())
+        .await
+        .expect("no confirmation")
+        .unwrap();
+    assert_eq!(stream, named);
+    assert!(
+        started.elapsed() < super::DELIVERY_WAIT,
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retiring_companion_confirms_after_its_wait_when_the_browser_stalls() {
+    let (daemon, mut confirmations) = retiring_daemon().await;
+    let peer = admitted_connection(&daemon).await;
+    let started = time::Instant::now();
+    // The browser keeps the connection but never reads the answer.
+    let (_recv, _) = retiring_request(&peer.connection).await;
+    let (stream, _, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
+        .await
+        .expect("no confirmation")
+        .unwrap();
+    assert_eq!(stream, named);
+    let waited = started.elapsed();
+    assert!(waited >= super::DELIVERY_WAIT, "{waited:?}");
+    assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
 }

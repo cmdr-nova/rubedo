@@ -5,7 +5,10 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -27,7 +30,7 @@ use tokio::{
 
 #[path = "upstream.rs"]
 mod upstream;
-use upstream::Daemon;
+use upstream::{Daemon, Delivery};
 
 #[cfg(test)]
 #[path = "transport_test.rs"]
@@ -49,6 +52,11 @@ const ACKNOWLEDGEMENT_GRACE: Duration = Duration::from_secs(1);
 const CALLBACK_INTERVAL: Duration = Duration::from_millis(250);
 const CALLBACK_BURST: u32 = 8;
 const MEMBERSHIP_POLL: Duration = Duration::from_secs(1);
+/// How long a retiring companion waits, from the daemon's answer, for the
+/// browser to receive that answer before it confirms delivery anyway. The
+/// daemon closes the companion when it hears back, and closing discards data
+/// still in flight. The daemon's own deadline is longer than this.
+const DELIVERY_WAIT: Duration = Duration::from_secs(2);
 /// A restarted companion starts while the previous one still holds the lock
 /// and closes its endpoint, so the lock gets a short wait before it counts as
 /// held by another running companion.
@@ -286,6 +294,9 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
     Ok(())
 }
 
+/// Numbers each stream this companion serves, across its connections.
+static NEXT_STREAM: AtomicU64 = AtomicU64::new(1);
+
 /// Why an admitted connection's serving loop ended.
 enum Ended {
     /// The transport closed or the daemon stopped listing the signer.
@@ -340,9 +351,10 @@ async fn serve_peer(
                 let (mut send, recv) = request?;
                 let daemon = daemon.clone();
                 let signer = signer.to_owned();
+                let stream = NEXT_STREAM.fetch_add(1, Ordering::Relaxed);
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if serve_stream(&daemon, &signer, &mut send, recv).await.is_err() {
+                    if serve_stream(&daemon, &signer, stream, &mut send, recv).await.is_err() {
                         // A partial response needs to surface as a read error.
                         let _ = send.reset(1u32.into());
                     }
@@ -613,23 +625,38 @@ impl Drop for Slot {
 async fn serve_stream(
     daemon: &Daemon,
     signer: &str,
+    stream: u64,
     send: &mut SendStream,
     mut recv: RecvStream,
 ) -> Result<()> {
     let stopped = send.stopped();
-    tokio::select! {
+    let mut delivery = Delivery::Plain;
+    let outcome = tokio::select! {
         biased;
         _ = stopped => Ok(()),
         outcome = async {
             let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
             match request {
-                Request::Http(request) => daemon.http(signer, request, send, recv).await,
+                Request::Http(request) => {
+                    daemon.http(signer, stream, request, send, recv, &mut delivery).await
+                }
                 Request::Socket { path } => daemon.socket(signer, path, send, recv).await,
             }?;
             send.finish()?;
-            Ok(())
+            Result::Ok(())
         } => outcome,
+    };
+    if let Delivery::Acknowledge(deadline) = delivery {
+        // The browser has every byte once its transport acknowledges them.
+        // When the answer failed, the browser is gone or stalled, so there
+        // is nothing to wait for. Either way the daemon may close this
+        // companion now.
+        if outcome.is_ok() {
+            let _ = time::timeout_at(deadline, send.stopped()).await;
+        }
+        daemon.delivered(stream).await;
     }
+    outcome
 }
 
 #[derive(Serialize)]
@@ -655,6 +682,16 @@ impl Daemon {
             return Err(format!("daemon refused iroh readiness: {}", response.status()).into());
         }
         Ok(())
+    }
+
+    /// Confirms that the answer on `stream` reached the browser, or that the
+    /// wait for it ended. The daemon then closes this companion.
+    async fn delivered(&self, stream: u64) {
+        let request = self.control(
+            reqwest::Method::POST,
+            &format!("/server/iroh/delivered/{stream}"),
+        );
+        let _ = request.timeout(GRANT_TIMEOUT).send().await;
     }
 
     async fn check_membership(&self, signer: &str) -> Grant {

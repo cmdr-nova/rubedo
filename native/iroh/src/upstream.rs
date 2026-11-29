@@ -18,6 +18,21 @@ const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const RESPONSE_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
 const SIGNER_HEADER: &str = "x-albedo-iroh-signer";
+/// Names the stream that carries a forwarded request, so the daemon can ask
+/// for that stream's delivery to be confirmed.
+const STREAM_HEADER: &str = "x-albedo-iroh-stream";
+/// Set by the daemon on an answer whose delivery the companion must confirm,
+/// to the stream that carries it. The daemon is retiring this companion.
+const ACKNOWLEDGE_HEADER: &str = "x-albedo-iroh-acknowledge";
+
+/// What the companion owes the daemon once a forwarded answer is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Plain,
+    /// Confirm delivery of the answer with `Daemon::delivered` once the
+    /// browser has it, or at this instant at the latest.
+    Acknowledge(time::Instant),
+}
 
 pub struct Daemon {
     client: reqwest::Client,
@@ -67,34 +82,41 @@ impl Daemon {
         format!("{scheme}://127.0.0.1:{}{path}", self.port)
     }
 
+    /// Forwards one request and writes its answer to `send`. `delivery` is
+    /// set before the body is written, so it holds even when the browser goes
+    /// away while the body is on its way.
     pub async fn http(
         &self,
         signer: &str,
+        stream: u64,
         request: HttpRequest,
         send: &mut SendStream,
         recv: RecvStream,
+        delivery: &mut Delivery,
     ) -> Result<()> {
         let method = Method::from_bytes(request.method.as_bytes())?;
         let uri = Uri::from_str(&request.path)?;
         if !valid_path(&uri) {
-            return write_problem(
+            write_problem(
                 send,
                 403,
                 "iroh_path_invalid",
                 "The request path is invalid.",
             )
-            .await;
+            .await?;
+            return Ok(());
         }
         if request.body_bytes > MAX_BODY {
-            return write_problem(
+            write_problem(
                 send,
                 413,
                 "body_too_large",
                 "Request body exceeds the transport limit.",
             )
-            .await;
+            .await?;
+            return Ok(());
         }
-        let headers = self.forwarded_headers(signer, request.headers)?;
+        let headers = self.forwarded_headers(signer, stream, request.headers)?;
         let mut upstream = self
             .client
             .request(method, self.url("http", &request.path))
@@ -114,12 +136,15 @@ impl Daemon {
             biased;
             response = upstream.send() => match response {
                 Ok(response) => response,
-                Err(_) => return write_problem(
-                    send,
-                    502,
-                    "daemon_unavailable",
-                    "The companion could not complete the request to the Albedo daemon.",
-                ).await,
+                Err(_) => {
+                    write_problem(
+                        send,
+                        502,
+                        "daemon_unavailable",
+                        "The companion could not complete the request to the Albedo daemon.",
+                    ).await?;
+                    return Ok(());
+                }
             },
             timeout = upstream_timeout(upload_progress) => {
                 let (status, code, detail) = match timeout {
@@ -134,10 +159,17 @@ impl Daemon {
                         "The Albedo daemon did not send response headers in time.",
                     ),
                 };
-                return write_problem(send, status, code, detail).await;
+                write_problem(send, status, code, detail).await?;
+                return Ok(());
             },
         };
         let status = response.status().as_u16();
+        let stream_name = stream.to_string();
+        if let Some(named) = response.headers().get(ACKNOWLEDGE_HEADER)
+            && named.as_bytes() == stream_name.as_bytes()
+        {
+            *delivery = Delivery::Acknowledge(time::Instant::now() + super::DELIVERY_WAIT);
+        }
         let headers = response
             .headers()
             .iter()
@@ -151,16 +183,23 @@ impl Daemon {
         write_json(send, &Response { status, headers }).await?;
 
         let mut body = response.bytes_stream();
-        while let Some(chunk) = body.next().await {
-            send.write_all(&chunk?).await?;
+        let written = async {
+            while let Some(chunk) = body.next().await {
+                send.write_all(&chunk?).await?;
+            }
+            Result::Ok(())
+        };
+        match *delivery {
+            // A browser that stops reading must not hold up the daemon.
+            Delivery::Acknowledge(deadline) => time::timeout_at(deadline, written).await?,
+            Delivery::Plain => written.await,
         }
-        Ok(())
     }
 
     /// The headers of a request forwarded to the daemon: the peer's headers
-    /// that the allowlist names, then the companion's bearer and the proven
-    /// signer, which replace any value the peer sent.
-    fn forwarded_headers(&self, signer: &str, peer: Headers) -> Result<HeaderMap> {
+    /// that the allowlist names, then the companion's bearer, the proven
+    /// signer, and the stream, which replace any value the peer sent.
+    fn forwarded_headers(&self, signer: &str, stream: u64, peer: Headers) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
         for (name, value) in peer {
             let name = HeaderName::from_bytes(name.as_bytes())?;
@@ -173,6 +212,7 @@ impl Daemon {
             HeaderName::from_static(SIGNER_HEADER),
             HeaderValue::from_str(signer)?,
         );
+        headers.insert(HeaderName::from_static(STREAM_HEADER), stream.into());
         Ok(headers)
     }
 
@@ -337,8 +377,8 @@ fn response_header_allowed(name: &HeaderName) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Daemon, SIGNER_HEADER, UPLOAD_TOTAL_TIMEOUT, UpstreamTimeout, request_header_allowed,
-        upstream_timeout,
+        Daemon, SIGNER_HEADER, STREAM_HEADER, UPLOAD_TOTAL_TIMEOUT, UpstreamTimeout,
+        request_header_allowed, upstream_timeout,
     };
     use crate::testgen::{self, Rng};
     use futures_util::poll;
@@ -354,6 +394,8 @@ mod tests {
         let name = *rng.pick(&[
             "authorization",
             "x-albedo-iroh-signer",
+            "x-albedo-iroh-stream",
+            "x-albedo-iroh-acknowledge",
             "host",
             "origin",
             "upgrade",
@@ -409,6 +451,7 @@ mod tests {
     fn forwarded_requests_carry_only_the_companions_credentials() {
         let daemon = Daemon::new(4321, TOKEN).unwrap();
         let signer_header = HeaderName::from_static(SIGNER_HEADER);
+        let stream_header = HeaderName::from_static(STREAM_HEADER);
         let mut forwarded = 0;
         testgen::run(
             "forwarded_requests_carry_only_the_companions_credentials",
@@ -417,7 +460,7 @@ mod tests {
                 let peer: Vec<(String, String)> = (0..rng.below(10))
                     .map(|_| (header_name(rng), header_value(rng)))
                     .collect();
-                let Ok(headers) = daemon.forwarded_headers(SIGNER, peer.clone()) else {
+                let Ok(headers) = daemon.forwarded_headers(SIGNER, 41, peer.clone()) else {
                     // A malformed header refuses the whole request.
                     return;
                 };
@@ -432,8 +475,12 @@ mod tests {
                 let bearer = format!("Bearer {TOKEN}");
                 assert_eq!(all(&header::AUTHORIZATION), [bearer.as_bytes()], "{peer:?}");
                 assert_eq!(all(&signer_header), [SIGNER.as_bytes()], "{peer:?}");
+                assert_eq!(all(&stream_header), [b"41"], "{peer:?}");
                 for name in headers.keys() {
-                    if *name == header::AUTHORIZATION || *name == signer_header {
+                    if *name == header::AUTHORIZATION
+                        || *name == signer_header
+                        || *name == stream_header
+                    {
                         continue;
                     }
                     assert!(request_header_allowed(name), "{name} from {peer:?}");

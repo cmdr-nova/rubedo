@@ -24,6 +24,14 @@ import mist.{type ResponseData}
 
 pub const signer_header = "x-albedo-iroh-signer"
 
+/// Names the companion's stream that carries a forwarded request.
+pub const stream_header = "x-albedo-iroh-stream"
+
+/// Set on an answer to a paired request that retired the companion carrying
+/// it, to the request's stream. The companion confirms delivery of that
+/// answer with `POST /server/iroh/delivered/{stream}` and then is closed.
+pub const acknowledge_header = "x-albedo-iroh-acknowledge"
+
 fn bearer(req: Request(body)) -> String {
   case request.get_header(req, "authorization") {
     Ok("Bearer " <> token) -> token
@@ -42,6 +50,7 @@ pub opaque type Operation {
   CompanionReady
   Redeem
   CheckBrowser(id: String)
+  Delivered(stream: String)
   Unknown
 }
 
@@ -58,6 +67,7 @@ pub fn operation(method: Method, path: List(String)) -> Operation {
     Post, ["server", "iroh", "ready"] -> CompanionReady
     Post, ["server", "iroh", "redeem"] -> Redeem
     Get, ["server", "iroh", "browsers", id] -> CheckBrowser(id)
+    Post, ["server", "iroh", "delivered", stream] -> Delivered(stream)
     _, _ -> Unknown
   }
 }
@@ -77,6 +87,9 @@ pub fn preauthorize(
       iroh.call(owner, iroh.Authenticate(bearer(req), _))
       |> result.replace(True)
       |> result.map_error(ingress_failure)
+    // Only a retiring companion sends this, and its credential no longer
+    // authenticates. The actor checks it against the retiring one.
+    Delivered(_) -> Ok(True)
     Invite
     | ListBrowsers
     | RenameBrowser(_)
@@ -104,8 +117,9 @@ pub fn forwarded(
     Error(forbidden()),
   )
   let credential = bearer(req)
+  let stream = request.get_header(req, stream_header) |> result.unwrap("")
   iroh.call(owner, iroh.Authorize(credential, signer, _))
-  |> result.replace(iroh.Paired(signer:, credential:))
+  |> result.replace(iroh.Paired(signer:, credential:, stream:))
   |> result.map_error(ingress_failure)
 }
 
@@ -125,6 +139,7 @@ pub fn paired_route(method: Method, path: List(String)) -> Bool {
         | Redeem
         | CheckBrowser(_)
         | BrowserConnected(_)
+        | Delivered(_)
         | Unknown -> False
       }
     _ -> True
@@ -240,12 +255,13 @@ pub fn handle(
           "If-Match is required. Read the pairing addresses and send their ETag with the change.",
         )),
       )
-      use addresses <- result.try(
+      use iroh.Configured(addresses:, acknowledge:) <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
       Ok(
         http_api.reply(200, json.object(addresses_json(addresses)))
-        |> response.set_header("etag", pairing.addresses_tag(addresses)),
+        |> response.set_header("etag", pairing.addresses_tag(addresses))
+        |> acknowledged(caller, acknowledge),
       )
     }
     RenameBrowser(id) -> {
@@ -281,7 +297,12 @@ pub fn handle(
     }
     Disable -> {
       use _ <- result.try(http_api.empty_body(req))
-      use _ <- result.try(call(owner, iroh.Disable(caller, _)))
+      use acknowledge <- result.try(call(owner, iroh.Disable(caller, _)))
+      Ok(no_content() |> acknowledged(caller, acknowledge))
+    }
+    Delivered(stream) -> {
+      use _ <- result.try(http_api.empty_body(req))
+      use _ <- result.try(call(owner, iroh.Delivered(bearer(req), stream, _)))
       Ok(no_content())
     }
     CompanionReady -> {
@@ -326,6 +347,20 @@ fn call(
   message: fn(Subject(Result(value, refusal.Refusal))) -> Message,
 ) -> Result(value, http_api.Failure) {
   iroh.call(owner, message) |> result.map_error(refusal.failure)
+}
+
+/// Asks the companion to confirm delivery of `reply` when the operation
+/// retired it.
+fn acknowledged(
+  reply: Response(ResponseData),
+  caller: Caller,
+  acknowledge: Bool,
+) -> Response(ResponseData) {
+  case caller, acknowledge {
+    iroh.Paired(stream:, ..), True ->
+      response.set_header(reply, acknowledge_header, stream)
+    _, _ -> reply
+  }
 }
 
 fn no_content() -> Response(ResponseData) {

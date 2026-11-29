@@ -42,6 +42,11 @@ const initial_retry_ms = 2000
 // The child allows the relay 15 seconds, then has to reach our HTTP listener.
 const companion_start_ms = 18_000
 
+/// How long a retiring companion may take to deliver the answer that retired
+/// it. It waits up to two seconds for the browser to receive the answer, then
+/// acknowledges, so this covers that wait and the acknowledgement's trip.
+const delivery_ms = 5000
+
 // Keep the operation and reply wait within the CLI's invitation deadline.
 const invitation_wait_ms = 18_500
 
@@ -59,8 +64,16 @@ pub type Caller {
   /// A paired app, through a request `albedo-iroh` forwarded under its
   /// credential. The actor checks both again against its current state before
   /// it applies the operation, because a revoke or a disable can land between
-  /// the HTTP layer's check and this message.
-  Paired(signer: String, credential: String)
+  /// the HTTP layer's check and this message. `stream` names the stream that
+  /// carries the request and its answer within that companion.
+  Paired(signer: String, credential: String, stream: String)
+}
+
+/// What a successful address change answers.
+pub type Configured {
+  /// `acknowledge` asks the companion that carried the request to confirm it
+  /// delivered this answer; see `Disable`.
+  Configured(addresses: Addresses, acknowledge: Bool)
 }
 
 pub type Message {
@@ -70,7 +83,12 @@ pub type Message {
     name: Option(String),
     reply: Subject(Result(Invitation, Refusal)),
   )
-  Disable(Caller, Subject(Result(Nil, Refusal)))
+  /// Answers whether the companion that carried the request must confirm it
+  /// delivered the answer. A paired caller's own connection runs through the
+  /// companion this stops, so that companion retires instead of closing at
+  /// once: it admits no new work, and it closes after it sends `Delivered`
+  /// for the caller's stream, after it exits, or after `delivery_ms`.
+  Disable(Caller, Subject(Result(Bool, Refusal)))
   ListBrowsers(Caller, Subject(Result(Listing, Refusal)))
   /// `observed` is the `addresses_tag` the caller edited from. A change made
   /// from older addresses is refused.
@@ -79,7 +97,7 @@ pub type Message {
     observed: String,
     web_url: Change,
     relay: Change,
-    reply: Subject(Result(Addresses, Refusal)),
+    reply: Subject(Result(Configured, Refusal)),
   )
   Rename(Caller, String, String, Subject(Result(Bool, Refusal)))
   Connected(String, String, Subject(Result(Nil, Refusal)))
@@ -89,15 +107,39 @@ pub type Message {
   Ready(String, Endpoint, Subject(Result(Nil, Refusal)))
   Redeem(String, String, String, String, Subject(Result(Nil, Refusal)))
   Authorize(String, String, Subject(Result(Nil, Refusal)))
+  /// The retiring companion with this credential delivered the answer on
+  /// this stream.
+  Delivered(String, String, Subject(Result(Nil, Refusal)))
+  RetireExpired(Reference)
   Boot
   Retry(Reference)
   Starting(Port)
   InvitationExpired(Reference)
-  PortEvent(albedo_ports.Event)
+  PortEvent(Port, albedo_ports.Event)
 }
 
 type Companion {
   Companion(port: Port, token: String, endpoint: Option(Endpoint))
+}
+
+/// What follows a retiring companion.
+type Afterwards {
+  /// A replacement starts, as after a relay move.
+  Replace
+  /// Nothing starts, as after pairing was turned off.
+  Stop
+}
+
+/// A companion taken out of service while it delivers the answer to the
+/// paired request that stopped it.
+type Retiring {
+  Retiring(
+    companion: Companion,
+    stream: String,
+    id: Reference,
+    timer: Timer,
+    afterwards: Afterwards,
+  )
 }
 
 type WaitingInvitation {
@@ -124,6 +166,8 @@ pub type Effects {
     save: fn(Grants) -> Result(Nil, iroh_grants.SaveError),
     /// Makes the last save durable after it returned `NotDurable`.
     sync: fn() -> Result(Nil, Nil),
+    /// How long a retiring companion may take to deliver its last answer.
+    delivery_ms: Int,
   )
 }
 
@@ -134,6 +178,7 @@ type State {
     subject: Subject(Message),
     grants: Result(Grants, Nil),
     companion: Option(Companion),
+    retiring: Option(Retiring),
     invite: Option(pairing.Pending),
     waiting: Option(WaitingInvitation),
     retry: Option(Reference),
@@ -155,6 +200,7 @@ pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
       load: fn() { iroh_grants.load(home) },
       save: fn(grants) { iroh_grants.save(home, grants) },
       sync: fn() { iroh_grants.sync(home) },
+      delivery_ms:,
     )
   let daemon = process.self()
   let _ =
@@ -199,6 +245,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         subject:,
         grants: effects.load(),
         companion: None,
+        retiring: None,
         invite: None,
         waiting: None,
         retry: None,
@@ -254,7 +301,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
     Disable(caller, reply) -> {
       use state <- managed(state, caller, reply)
-      disable(state)
+      disable(state, caller)
     }
     ListBrowsers(caller, reply) -> {
       process.send(
@@ -272,7 +319,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     }
     Configure(caller, observed, web_url, relay, reply) -> {
       use state <- managed(state, caller, reply)
-      configure(state, observed, web_url, relay)
+      configure(state, caller, observed, web_url, relay)
     }
     Rename(caller, id, name, reply) -> {
       use state <- managed(state, caller, reply)
@@ -324,6 +371,23 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       process.send(reply, authorize(state, token, id))
       state
     }
+    Delivered(token, stream, reply) ->
+      case delivered(state, token, stream) {
+        True -> {
+          let state = finish_retiring(state)
+          process.send(reply, Ok(Nil))
+          state
+        }
+        False -> {
+          process.send(reply, Error(refusal.IrohAuthenticationRequired))
+          state
+        }
+      }
+    RetireExpired(id) ->
+      case state.retiring {
+        Some(retiring) if retiring.id == id -> finish_retiring(state)
+        _ -> state
+      }
     Boot ->
       case state.grants, state.companion, state.retry {
         Ok(Grants(enabled: True, ..)), None, None ->
@@ -350,8 +414,14 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         }
         _ -> state
       }
-    PortEvent(albedo_ports.Exited(_)) -> reconnect(state)
-    PortEvent(_) -> state
+    PortEvent(port, albedo_ports.Exited(_)) ->
+      case state.companion, state.retiring {
+        Some(companion), _ if companion.port == port -> reconnect(state)
+        _, Some(retiring) if retiring.companion.port == port ->
+          finish_retiring(state)
+        _, _ -> state
+      }
+    PortEvent(_, _) -> state
   }
   actor.continue(state) |> actor.with_selector(selector(state))
 }
@@ -380,7 +450,7 @@ fn managed(
 fn admitted(state: State, caller: Caller) -> Result(Nil, Refusal) {
   case caller {
     Local -> Ok(Nil)
-    Paired(signer:, credential:) ->
+    Paired(signer:, credential:, ..) ->
       authorized_browser(state, credential, signer) |> result.replace(Nil)
   }
 }
@@ -390,9 +460,91 @@ fn selector(state: State) -> Selector(Message) {
     process.new_selector()
     |> process.select(state.owner)
     |> process.select(state.subject)
-  case state.companion {
-    Some(companion) -> albedo_ports.select(selector, companion.port, PortEvent)
+  let selector = case state.companion {
+    Some(companion) -> select_port(selector, companion.port)
     None -> selector
+  }
+  case state.retiring {
+    Some(retiring) -> select_port(selector, retiring.companion.port)
+    None -> selector
+  }
+}
+
+fn select_port(selector: Selector(Message), port: Port) -> Selector(Message) {
+  albedo_ports.select(selector, port, PortEvent(port, _))
+}
+
+/// Whether `token` and `stream` name the retiring companion and the stream
+/// that carried the answer it is delivering.
+fn delivered(state: State, token: String, stream: String) -> Bool {
+  case state.retiring {
+    Some(retiring) ->
+      digest.secure_equal(<<token:utf8>>, <<retiring.companion.token:utf8>>)
+      && retiring.stream == stream
+    None -> False
+  }
+}
+
+/// Takes the running companion out of service and then does `afterwards`.
+/// A local caller's companion closes at once. A paired caller's answer
+/// travels through that companion, so it retires instead and the result
+/// asks the caller to have its delivery acknowledged.
+fn stop_companion(
+  state: State,
+  caller: Caller,
+  afterwards: Afterwards,
+) -> #(State, Bool) {
+  let state = drop_retiring(state)
+  case state.companion, caller {
+    Some(companion), Paired(stream:, ..) -> {
+      let id = reference.new()
+      let timer =
+        process.send_after(
+          state.subject,
+          state.effects.delivery_ms,
+          RetireExpired(id),
+        )
+      let retiring = Retiring(companion, stream, id, timer, afterwards)
+      #(State(..state, companion: None, retiring: Some(retiring)), True)
+    }
+    Some(companion), Local -> {
+      albedo_ports.close(companion.port)
+      #(next_companion(State(..state, companion: None), afterwards), False)
+    }
+    None, _ -> #(next_companion(state, afterwards), False)
+  }
+}
+
+fn next_companion(state: State, afterwards: Afterwards) -> State {
+  case afterwards {
+    Replace -> start_companion(state, state.effects.find())
+    Stop -> state
+  }
+}
+
+/// Closes the retiring companion, if any, without starting what was to
+/// follow it.
+fn drop_retiring(state: State) -> State {
+  case state.retiring {
+    None -> state
+    Some(retiring) -> {
+      let _ = process.cancel_timer(retiring.timer)
+      albedo_ports.close(retiring.companion.port)
+      State(..state, retiring: None)
+    }
+  }
+}
+
+/// Closes the retiring companion, which delivered its answer, exited, or ran
+/// out of time, and starts its replacement when one is due.
+fn finish_retiring(state: State) -> State {
+  case state.retiring {
+    None -> state
+    Some(retiring) ->
+      next_companion(
+        State(..drop_retiring(state), retry: None, retry_ms: initial_retry_ms),
+        retiring.afterwards,
+      )
   }
 }
 
@@ -409,6 +561,16 @@ fn reconnect(state: State) -> State {
 }
 
 fn start_companion(state: State, binary: Result(String, Nil)) -> State {
+  case state.retiring {
+    // The retiring companion still holds the state directory's lock. Start
+    // the next one when it is gone.
+    Some(retiring) ->
+      State(..state, retiring: Some(Retiring(..retiring, afterwards: Replace)))
+    None -> launch_companion(state, binary)
+  }
+}
+
+fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
   let relay = case state.grants {
     Ok(grants) -> addresses(grants).relay
     Error(Nil) -> pairing.default_relay
@@ -566,10 +728,11 @@ pub fn computer_name(host: String) -> String {
 
 fn configure(
   state: State,
+  caller: Caller,
   observed: String,
   web_url: Change,
   relay: Change,
-) -> #(State, Result(Addresses, Refusal)) {
+) -> #(State, Result(Configured, Refusal)) {
   let decided = {
     use grants <- result.try(grants(state))
     pairing.configure(
@@ -584,19 +747,15 @@ fn configure(
     Error(reason) -> #(state, Error(reason))
     Ok(pairing.Reconfiguration(save: False, addresses:, ..)) -> #(
       state,
-      Ok(addresses),
+      Ok(Configured(addresses, False)),
     )
     Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)) ->
       case save(state, next.grants) {
         #(_, Error(reason)) -> #(state, Error(reason))
         #(state, Ok(Nil)) ->
           case restart {
-            False -> #(state, Ok(addresses))
+            False -> #(state, Ok(Configured(addresses, False)))
             True -> {
-              case state.companion {
-                Some(companion) -> albedo_ports.close(companion.port)
-                None -> Nil
-              }
               let state =
                 cancel_waiting(
                   state,
@@ -607,12 +766,12 @@ fn configure(
               let state =
                 State(
                   ..state,
-                  companion: None,
                   invite: next.invitation,
                   retry: None,
                   retry_ms: initial_retry_ms,
                 )
-              #(start_companion(state, state.effects.find()), Ok(addresses))
+              let #(state, acknowledge) = stop_companion(state, caller, Replace)
+              #(state, Ok(Configured(addresses, acknowledge)))
             }
           }
       }
@@ -642,7 +801,7 @@ fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
   }
 }
 
-fn disable(state: State) -> #(State, Result(Nil, Refusal)) {
+fn disable(state: State, caller: Caller) -> #(State, Result(Bool, Refusal)) {
   let decided =
     grants(state)
     |> result.map(fn(grants) {
@@ -650,16 +809,12 @@ fn disable(state: State) -> #(State, Result(Nil, Refusal)) {
     })
   case decided {
     Error(reason) -> #(state, Error(reason))
-    Ok(None) -> #(state, Ok(Nil))
+    Ok(None) -> #(state, Ok(False))
     Ok(Some(next)) -> {
       let #(state, outcome) = save(state, next.grants)
       case outcome {
-        Error(_) -> #(state, outcome)
+        Error(reason) -> #(state, Error(reason))
         Ok(Nil) -> {
-          case state.companion {
-            Some(companion) -> albedo_ports.close(companion.port)
-            None -> Nil
-          }
           let state =
             cancel_waiting(
               state,
@@ -667,15 +822,15 @@ fn disable(state: State) -> #(State, Result(Nil, Refusal)) {
                 "Pairing was paused before the invitation was ready.",
               ),
             )
+          let #(state, acknowledge) = stop_companion(state, caller, Stop)
           #(
             State(
               ..state,
-              companion: None,
               invite: next.invitation,
               retry: None,
               retry_ms: initial_retry_ms,
             ),
-            outcome,
+            Ok(acknowledge),
           )
         }
       }

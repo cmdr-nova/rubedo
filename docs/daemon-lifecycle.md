@@ -99,6 +99,14 @@ request replaces a wait still pending, and turning pairing off cancels the wait.
 The daemon closes the process's input pipe when you turn pairing off and when
 the daemon exits. The process reads that closure as its shutdown signal.
 
+A paired app can turn pairing off or move the relay too. Its own connection runs
+through the process that the change stops, so the daemon does not close that
+process at once. It stops taking new requests through the process and lets the
+process finish sending the app its answer. The daemon closes the process when
+the process reports the answer delivered, when the process exits, or after five
+seconds. For a relay move, the process for the new relay starts then. A change
+from the CLI or the page from `albedo web` closes the process at once.
+
 The daemon saves the pairing on/off state and the list of paired apps in
 `iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
 grants, and the public keys you revoked. The daemon flushes the file and its

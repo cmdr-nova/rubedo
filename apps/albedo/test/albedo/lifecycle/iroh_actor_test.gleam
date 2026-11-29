@@ -6,6 +6,11 @@
 //// cases drive the real actor with a stand-in helper: `cat`, which runs until
 //// its input closes, under credentials the test reads back.
 ////
+//// A disable or a relay move asked for by a paired app stops the helper that
+//// carries the app's own connection. That helper retires: it admits no new
+//// work, and the actor closes it only once it confirms it delivered the
+//// answer, or after a deadline. A local caller's helper closes at once.
+////
 //// A revoke or a disable must also survive a crash once it is acknowledged.
 //// A stand-in grants file lets a test fail the directory sync after the new
 //// file is in place.
@@ -18,6 +23,9 @@ import albedo_bytes/ids
 import albedo_clock
 import albedo_ports
 import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option, None}
 import gleam/otp/actor
@@ -35,9 +43,14 @@ const relay = "https://relay.example/"
 type Harness {
   Harness(
     owner: Subject(Message),
-    started: Subject(String),
+    started: Subject(Helper),
     disk: Subject(Disk),
   )
+}
+
+/// A stand-in helper the actor started.
+type Helper {
+  Helper(port: Port, credential: String, relay: String)
 }
 
 /// The stand-in grants file: what a reader sees, and whether a directory
@@ -84,12 +97,16 @@ fn disk() -> Subject(Disk) {
 }
 
 fn harness() -> Harness {
+  harness_with(5000)
+}
+
+fn harness_with(delivery_ms: Int) -> Harness {
   let started = process.new_subject()
   let disk = disk()
   let effects =
     iroh.Effects(
       find: fn() { albedo_ports.find_executable("cat") },
-      spawn: fn(binary, _relay) {
+      spawn: fn(binary, relay) {
         let credential = "helper-" <> ids.random_url(8)
         use port <- result.map(
           albedo_ports.start(binary, [
@@ -98,12 +115,13 @@ fn harness() -> Harness {
           ])
           |> result.replace_error(Nil),
         )
-        process.send(started, credential)
+        process.send(started, Helper(port, credential, relay))
         #(port, credential)
       },
       load: fn() { Ok(Grants(False, dict.new(), [], None, None)) },
       save: fn(grants) { process.call(disk, 1000, Save(grants, _)) },
       sync: fn() { process.call(disk, 1000, Sync) },
+      delivery_ms:,
     )
   let name = process.new_name("iroh_actor_test")
   let assert Ok(_) = iroh.start(effects, name)
@@ -112,9 +130,22 @@ fn harness() -> Harness {
 
 /// The credential of the helper the actor started next.
 fn next_helper(harness: Harness) -> String {
-  let assert Ok(credential) = process.receive(harness.started, 1000)
-  credential
+  started(harness).credential
 }
+
+fn started(harness: Harness) -> Helper {
+  let assert Ok(helper) = process.receive(harness.started, 1000)
+  helper
+}
+
+/// Whether the helper behind `port` still runs: the actor closes its input
+/// to stop it.
+fn running(port: Port) -> Bool {
+  port_info(port) != atom.to_dynamic(atom.create("undefined"))
+}
+
+@external(erlang, "erlang", "port_info")
+fn port_info(port: Port) -> Dynamic
 
 fn send_invite(
   harness: Harness,
@@ -146,11 +177,12 @@ fn answer(
   outcome
 }
 
-/// Pairs `signer` through a local invitation and returns the credential of
-/// the helper that is now ready, with the invitation's code.
-fn paired(harness: Harness, signer: String) -> #(String, String) {
+/// Pairs `signer` through a local invitation and returns the helper that is
+/// now ready, with the invitation's code.
+fn paired(harness: Harness, signer: String) -> #(Helper, String) {
   let reply = send_invite(harness, Local)
-  let credential = next_helper(harness)
+  let helper = started(harness)
+  let credential = helper.credential
   ready(harness, credential)
   let assert Ok(invitation) = answer(reply)
   let assert Ok(Nil) =
@@ -161,8 +193,29 @@ fn paired(harness: Harness, signer: String) -> #(String, String) {
       "phone",
       _,
     ))
-  #(credential, invitation.code)
+  #(helper, invitation.code)
 }
+
+/// Waits until the actor has handled everything sent before.
+fn settle(harness: Harness) -> Nil {
+  let _ = iroh.call(harness.owner, iroh.ListBrowsers(Local, _))
+  Nil
+}
+
+fn move_relay(harness: Harness, caller: Caller) -> iroh.Configured {
+  let assert Ok(listing) = iroh.call(harness.owner, iroh.ListBrowsers(Local, _))
+  let assert Ok(configured) =
+    iroh.call(harness.owner, iroh.Configure(
+      caller,
+      pairing.addresses_tag(listing.addresses),
+      pairing.Keep,
+      pairing.Set(moved),
+      _,
+    ))
+  configured
+}
+
+const moved = "https://moved.example/"
 
 fn enabled(harness: Harness) -> Bool {
   let assert Ok(listing) = iroh.call(harness.owner, iroh.ListBrowsers(Local, _))
@@ -178,8 +231,8 @@ fn code(outcome: Result(value, Refusal)) -> Option(String) {
 
 pub fn a_paired_operation_admitted_before_a_revoke_is_refused_test() -> Nil {
   let harness = harness()
-  let #(credential, used) = paired(harness, phone)
-  let caller = Paired(phone, credential)
+  let #(Helper(credential:, ..), used) = paired(harness, phone)
+  let caller = Paired(phone, credential, "7")
   // While paired, the app can manage pairing.
   assert iroh.call(harness.owner, iroh.Rename(caller, phone, "mine", _))
     == Ok(True)
@@ -199,10 +252,10 @@ pub fn a_paired_operation_admitted_before_a_revoke_is_refused_test() -> Nil {
 
 pub fn a_paired_invitation_after_a_disable_leaves_pairing_off_test() -> Nil {
   let harness = harness()
-  let #(credential, _) = paired(harness, phone)
-  let assert Ok(Nil) = iroh.call(harness.owner, iroh.Disable(Local, _))
+  let #(Helper(credential:, ..), _) = paired(harness, phone)
+  let assert Ok(False) = iroh.call(harness.owner, iroh.Disable(Local, _))
   assert !enabled(harness)
-  assert code(answer(send_invite(harness, Paired(phone, credential))))
+  assert code(answer(send_invite(harness, Paired(phone, credential, "7"))))
     == option.Some("authentication_required")
   assert !enabled(harness)
   // No helper started for the refused request.
@@ -219,17 +272,9 @@ pub fn a_revoke_while_an_invitation_waits_for_the_helper_refuses_it_test() -> Ni
   let harness = harness()
   let _ = paired(harness, phone)
   // A relay move restarts the helper, so the next invitation has to wait.
-  let assert Ok(listing) = iroh.call(harness.owner, iroh.ListBrowsers(Local, _))
-  let assert Ok(_) =
-    iroh.call(harness.owner, iroh.Configure(
-      Local,
-      pairing.addresses_tag(listing.addresses),
-      pairing.Keep,
-      pairing.Set("https://moved.example/"),
-      _,
-    ))
+  let _ = move_relay(harness, Local)
   let credential = next_helper(harness)
-  let reply = send_invite(harness, Paired(phone, credential))
+  let reply = send_invite(harness, Paired(phone, credential, "7"))
   let assert Ok(Nil) = iroh.call(harness.owner, iroh.Revoke(Local, phone, _))
   ready(harness, credential)
   assert code(answer(reply)) == option.Some("iroh_browser_forbidden")
@@ -237,7 +282,7 @@ pub fn a_revoke_while_an_invitation_waits_for_the_helper_refuses_it_test() -> Ni
 
 pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
   let harness = harness()
-  let #(credential, _) = paired(harness, phone)
+  let #(Helper(credential:, ..), _) = paired(harness, phone)
   process.send(harness.disk, FailSync(True))
   assert code(iroh.call(harness.owner, iroh.Revoke(Local, phone, _)))
     == option.Some("request_unavailable")
@@ -261,7 +306,7 @@ pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
 
 pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
   let harness = harness()
-  let #(credential, _) = paired(harness, phone)
+  let #(Helper(credential:, ..), _) = paired(harness, phone)
   process.send(harness.disk, FailSync(True))
   assert code(iroh.call(harness.owner, iroh.Disable(Local, _)))
     == option.Some("request_unavailable")
@@ -269,6 +314,77 @@ pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
   assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
     == Error(refusal.IrohAuthenticationRequired)
   process.send(harness.disk, FailSync(False))
-  assert iroh.call(harness.owner, iroh.Disable(Local, _)) == Ok(Nil)
+  assert iroh.call(harness.owner, iroh.Disable(Local, _)) == Ok(False)
   assert !enabled(harness)
+}
+
+pub fn a_paired_disable_keeps_the_helper_until_it_delivers_the_answer_test() -> Nil {
+  let harness = harness()
+  let #(helper, _) = paired(harness, phone)
+  let credential = helper.credential
+  assert iroh.call(harness.owner, iroh.Disable(
+      Paired(phone, credential, "7"),
+      _,
+    ))
+    == Ok(True)
+  assert !enabled(harness)
+  // The old credential admits no new work while the answer is delivered.
+  assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
+    == Error(refusal.IrohAuthenticationRequired)
+  assert iroh.call(harness.owner, iroh.Authenticate(credential, _))
+    == Error(refusal.IrohAuthenticationRequired)
+  assert running(helper.port)
+  // Only the retiring helper can confirm, and only for the request's stream.
+  assert iroh.call(harness.owner, iroh.Delivered(credential, "8", _))
+    == Error(refusal.IrohAuthenticationRequired)
+  assert iroh.call(harness.owner, iroh.Delivered("helper-other", "7", _))
+    == Error(refusal.IrohAuthenticationRequired)
+  assert running(helper.port)
+  // The computer turns pairing back on meanwhile. The next helper waits for
+  // the retiring one, which still holds the state directory.
+  let reply = send_invite(harness, Local)
+  settle(harness)
+  assert process.receive(harness.started, 100) == Error(Nil)
+  assert iroh.call(harness.owner, iroh.Delivered(credential, "7", _)) == Ok(Nil)
+  assert !running(helper.port)
+  assert iroh.call(harness.owner, iroh.Delivered(credential, "7", _))
+    == Error(refusal.IrohAuthenticationRequired)
+  let next = started(harness)
+  ready(harness, next.credential)
+  let assert Ok(_) = answer(reply)
+  assert enabled(harness)
+}
+
+pub fn a_paired_relay_move_starts_the_new_helper_after_delivery_test() -> Nil {
+  let harness = harness()
+  let #(helper, _) = paired(harness, phone)
+  let configured = move_relay(harness, Paired(phone, helper.credential, "3"))
+  assert configured.acknowledge
+  assert configured.addresses.relay == moved
+  assert running(helper.port)
+  assert process.receive(harness.started, 100) == Error(Nil)
+  assert iroh.call(harness.owner, iroh.Delivered(helper.credential, "3", _))
+    == Ok(Nil)
+  assert !running(helper.port)
+  assert started(harness).relay == moved
+}
+
+pub fn a_retiring_helper_that_never_confirms_closes_at_the_deadline_test() -> Nil {
+  let harness = harness_with(100)
+  let #(helper, _) = paired(harness, phone)
+  let configured = move_relay(harness, Paired(phone, helper.credential, "3"))
+  assert configured.acknowledge
+  assert started(harness).relay == moved
+  assert !running(helper.port)
+}
+
+pub fn a_local_caller_closes_the_helper_at_once_test() -> Nil {
+  let harness = harness()
+  let #(helper, _) = paired(harness, phone)
+  let configured = move_relay(harness, Local)
+  assert !configured.acknowledge
+  let next = started(harness)
+  assert !running(helper.port)
+  assert iroh.call(harness.owner, iroh.Disable(Local, _)) == Ok(False)
+  assert !running(next.port)
 }
