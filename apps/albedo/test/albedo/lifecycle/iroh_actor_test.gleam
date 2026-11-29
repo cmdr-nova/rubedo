@@ -30,6 +30,7 @@ import gleam/erlang/atom
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
@@ -71,11 +72,16 @@ type Disk {
   FailSync(Bool)
   Visible(Subject(Grants))
   /// Makes the next save wait until the answered subject gets a message.
-  Hold(Subject(Subject(Nil)))
+  /// The save sends to `entered` once it is waiting.
+  Hold(entered: Subject(Nil), reply: Subject(Subject(Nil)))
 }
 
 type File {
-  File(visible: Grants, fail_sync: Bool, hold: Option(Subject(Nil)))
+  File(
+    visible: Grants,
+    fail_sync: Bool,
+    hold: Option(#(Subject(Nil), Subject(Nil))),
+  )
 }
 
 fn disk() -> Subject(Disk) {
@@ -85,7 +91,8 @@ fn disk() -> Subject(Disk) {
       case message {
         Save(grants, reply) -> {
           case file.hold {
-            Some(release) -> {
+            Some(#(entered, release)) -> {
+              process.send(entered, Nil)
               let _ = process.receive(release, 10_000)
               Nil
             }
@@ -97,10 +104,10 @@ fn disk() -> Subject(Disk) {
           })
           actor.continue(File(..file, visible: grants, hold: None))
         }
-        Hold(reply) -> {
+        Hold(entered, reply) -> {
           let release = process.new_subject()
           process.send(reply, release)
-          actor.continue(File(..file, hold: Some(release)))
+          actor.continue(File(..file, hold: Some(#(entered, release))))
         }
         Sync(reply) -> {
           process.send(reply, case file.fail_sync {
@@ -166,9 +173,25 @@ fn next_helper(harness: Harness) -> String {
   started(harness).credential
 }
 
+/// The helper the actor started next, once the actor has also published its
+/// credential: the stand-in reports the start before the actor publishes.
 fn started(harness: Harness) -> Helper {
   let assert Ok(helper) = process.receive(harness.started, wait_ms)
+  settle(harness)
   helper
+}
+
+/// Runs `body` with `harness`, then stops the actor, which closes the
+/// stand-in helpers it owns, and the stand-in disk. A failing test stops
+/// them too, because both are linked to the test process.
+fn with(harness: Harness, body: fn(Harness) -> Nil) -> Nil {
+  body(harness)
+  let assert Ok(actor) = process.named(harness.name)
+  [actor, process.subject_owner(harness.disk) |> result.unwrap(actor)]
+  |> list.each(fn(pid) {
+    process.unlink(pid)
+    process.kill(pid)
+  })
 }
 
 /// Whether the helper behind `port` still runs: the actor closes its input
@@ -263,7 +286,7 @@ fn code(outcome: Result(value, Refusal)) -> Option(String) {
 }
 
 pub fn a_paired_operation_admitted_before_a_revoke_is_refused_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(Helper(credential:, ..), used) = paired(harness, phone)
   let caller = Paired(phone, credential, "7")
   // While paired, the app can manage pairing.
@@ -284,7 +307,7 @@ pub fn a_paired_operation_admitted_before_a_revoke_is_refused_test() -> Nil {
 }
 
 pub fn a_paired_invitation_after_a_disable_leaves_pairing_off_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(Helper(credential:, ..), _) = paired(harness, phone)
   let assert Ok(False) = iroh.call(harness.owner, iroh.Disable(Local, _))
   assert !enabled(harness)
@@ -302,7 +325,7 @@ pub fn a_paired_invitation_after_a_disable_leaves_pairing_off_test() -> Nil {
 }
 
 pub fn a_revoke_while_an_invitation_waits_for_the_helper_refuses_it_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let _ = paired(harness, phone)
   // A relay move restarts the helper, so the next invitation has to wait.
   let _ = move_relay(harness, Local)
@@ -314,7 +337,7 @@ pub fn a_revoke_while_an_invitation_waits_for_the_helper_refuses_it_test() -> Ni
 }
 
 pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(Helper(credential:, ..), _) = paired(harness, phone)
   process.send(harness.disk, FailSync(True))
   assert code(iroh.call(harness.owner, iroh.Revoke(Local, phone, _)))
@@ -344,7 +367,7 @@ fn loaded_after_a_revoke() -> iroh_grants.Loaded {
 }
 
 pub fn a_retried_revoke_after_a_restart_waits_for_the_directory_sync_test() -> Nil {
-  let harness = harness_loading(5000, loaded_after_a_revoke())
+  use harness <- with(harness_loading(5000, loaded_after_a_revoke()))
   let _ = started(harness)
   process.send(harness.disk, FailSync(True))
   // The file already records the revoke, but nothing has synced its
@@ -356,7 +379,7 @@ pub fn a_retried_revoke_after_a_restart_waits_for_the_directory_sync_test() -> N
 }
 
 pub fn a_local_disable_closes_the_helper_while_the_sync_fails_test() -> Nil {
-  let harness = harness_loading(5000, loaded_after_a_revoke())
+  use harness <- with(harness_loading(5000, loaded_after_a_revoke()))
   let helper = started(harness)
   process.send(harness.disk, FailSync(True))
   assert code(iroh.call(harness.owner, iroh.Disable(Local, _)))
@@ -366,7 +389,7 @@ pub fn a_local_disable_closes_the_helper_while_the_sync_fails_test() -> Nil {
 }
 
 pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(Helper(credential:, ..), _) = paired(harness, phone)
   process.send(harness.disk, FailSync(True))
   assert code(iroh.call(harness.owner, iroh.Disable(Local, _)))
@@ -380,7 +403,7 @@ pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
 }
 
 pub fn a_paired_disable_keeps_the_helper_until_it_delivers_the_answer_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(helper, _) = paired(harness, phone)
   let credential = helper.credential
   assert iroh.call(harness.owner, iroh.Disable(
@@ -421,7 +444,7 @@ pub fn a_paired_disable_keeps_the_helper_until_it_delivers_the_answer_test() -> 
 }
 
 pub fn a_paired_relay_move_starts_the_new_helper_after_delivery_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(helper, _) = paired(harness, phone)
   let configured = move_relay(harness, Paired(phone, helper.credential, "3"))
   assert configured.acknowledge
@@ -435,7 +458,7 @@ pub fn a_paired_relay_move_starts_the_new_helper_after_delivery_test() -> Nil {
 }
 
 pub fn a_retiring_helper_that_never_confirms_closes_at_the_deadline_test() -> Nil {
-  let harness = harness_with(100)
+  use harness <- with(harness_with(100))
   let #(helper, _) = paired(harness, phone)
   let configured = move_relay(harness, Paired(phone, helper.credential, "3"))
   assert configured.acknowledge
@@ -444,7 +467,7 @@ pub fn a_retiring_helper_that_never_confirms_closes_at_the_deadline_test() -> Ni
 }
 
 pub fn a_local_caller_closes_the_helper_at_once_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(helper, _) = paired(harness, phone)
   let configured = move_relay(harness, Local)
   assert !configured.acknowledge
@@ -476,16 +499,17 @@ fn forwarded_with(harness: Harness, credential: String) -> Result(Caller, Int) {
 }
 
 pub fn a_wrong_credential_is_refused_without_waiting_for_a_busy_actor_test() -> Nil {
-  let harness = harness()
+  use harness <- with(harness())
   let #(helper, _) = paired(harness, phone)
   assert iroh.current(harness.ingress, helper.credential)
   // The actor is busy in a grants write it cannot finish yet.
-  let release = process.call(harness.disk, 1000, Hold)
+  let entered = process.new_subject()
+  let release = process.call(harness.disk, 1000, Hold(entered, _))
   process.send(
     harness.owner,
     iroh.Rename(Local, phone, "held", process.new_subject()),
   )
-  settle_until(fn() { queued(harness) == 0 })
+  let assert Ok(Nil) = process.receive(entered, wait_ms)
   assert forwarded_with(harness, "helper-wrong") == Error(401)
   assert forwarded_with(harness, "") == Error(401)
   assert queued(harness) == 0

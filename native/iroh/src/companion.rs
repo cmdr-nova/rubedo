@@ -874,7 +874,7 @@ fn grant_outcome(status: StatusCode, problem: Option<&[u8]>) -> Grant {
 mod tests {
     use super::{
         Arrival, Grant, Line, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace,
-        Roster, Slot, Slots, decide, grant_outcome, lock_within, read_limited,
+        Roster, Slot, Slots, grant_outcome, lock_within, read_limited,
     };
     use crate::testgen;
     use reqwest::StatusCode;
@@ -963,29 +963,6 @@ mod tests {
             read_limited(response(vec![]), MAX_PROBLEM_BODY).await,
             Some(vec![])
         );
-    }
-
-    /// Decides with a counting stand-in for the pace and the daemon, which
-    /// answers `answer`, and returns the grant with the number of calls.
-    async fn decided(verified: albedo_iroh::Result<()>, answer: Grant) -> (Grant, u32) {
-        let calls = std::cell::Cell::new(0);
-        let grant = decide(verified, || async {
-            calls.set(calls.get() + 1);
-            answer
-        })
-        .await;
-        (grant, calls.get())
-    }
-
-    #[tokio::test]
-    async fn an_invalid_proof_never_reaches_the_daemon() {
-        for answer in [Grant::Accepted, Grant::InvitationUsed, Grant::Unavailable] {
-            assert_eq!(
-                decided(Err("bad proof".into()), answer).await,
-                (Grant::Denied, 0)
-            );
-            assert_eq!(decided(Ok(()), answer).await, (answer, 1));
-        }
     }
 
     #[test]

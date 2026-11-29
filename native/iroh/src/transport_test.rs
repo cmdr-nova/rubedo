@@ -10,9 +10,12 @@ use std::{
     time::Duration,
 };
 
-use albedo_iroh::{ALPN, HttpRequest, Request, Response, Result, read_json, write_json};
+use albedo_iroh::{
+    ALPN, Challenge, Grant, Hello, HttpRequest, Purpose, Request, Response, Result, proof_message,
+    read_json, write_json,
+};
 use iroh::{
-    Endpoint, RelayMode,
+    Endpoint, RelayMode, SecretKey,
     endpoint::{Connection, QuicTransportConfig, VarInt, presets},
 };
 use tokio::{
@@ -22,7 +25,7 @@ use tokio::{
     time,
 };
 
-use super::{Daemon, MAX_STREAMS_PER_CONNECTION, Slots, serve_peer, transport};
+use super::{Daemon, Gate, MAX_STREAMS_PER_CONNECTION, Pace, Slots, admit, serve_peer, transport};
 
 pub const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
 pub const TOKEN: &str = "test-helper-token";
@@ -410,4 +413,104 @@ async fn a_retiring_companion_confirms_after_its_wait_when_the_browser_stalls() 
     let waited = started.elapsed();
     assert!(waited >= super::DELIVERY_WAIT, "{waited:?}");
     assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
+}
+
+/// Runs one admission of a browser holding `signer` against a companion of
+/// `daemon`. With `forge`, the proof is signed by another key, so it does
+/// not prove possession of `signer`. Returns the grant the browser read.
+async fn admission(
+    daemon: &FakeDaemon,
+    signer: &SecretKey,
+    purpose: Purpose,
+    forge: bool,
+) -> Grant {
+    let server = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(transport())
+        .bind()
+        .await
+        .unwrap();
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let daemon_id = server.id();
+    let address = server.addr();
+    let companion = Daemon::new(daemon.port, TOKEN).unwrap();
+    let serving = tokio::spawn(async move {
+        let connection = server.accept().await.unwrap().await.unwrap();
+        let slots = Slots::new(4, 4);
+        let pace = Pace::new(Duration::from_millis(1), 8);
+        let gate = Gate {
+            slots: &slots,
+            pace: &pace,
+            deadline: time::Instant::now() + Duration::from_secs(10),
+        };
+        let _ = admit(&companion, daemon_id, &connection, gate).await;
+        connection.closed().await;
+        server.close().await;
+    });
+    let connection = client.connect(address, ALPN).await.unwrap();
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    let hello = Hello {
+        signer: signer.public(),
+        purpose,
+    };
+    write_json(&mut send, &hello).await.unwrap();
+    let challenge: Challenge = read_json(&mut recv).await.unwrap();
+    let message = proof_message(&connection, daemon_id, &challenge, &hello).unwrap();
+    let key = if forge {
+        SecretKey::generate()
+    } else {
+        signer.clone()
+    };
+    write_json(&mut send, &key.sign(&message)).await.unwrap();
+    send.finish().unwrap();
+    let grant = read_json(&mut recv).await.unwrap();
+    connection.close(0u32.into(), b"");
+    client.close().await;
+    let _ = time::timeout(Duration::from_secs(5), serving).await;
+    grant
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forged_proof_is_denied_before_the_daemon_hears_of_it() {
+    // The stand-in daemon accepts every grant callback, so only the proof
+    // check stands between a forged proof and an accepted grant.
+    let daemon = FakeDaemon::start(handler(|_| async { (204, vec![], vec![]) })).await;
+    let callbacks = || {
+        daemon
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| seen.path.ends_with("/connected") || seen.path == "/server/iroh/redeem")
+            .count()
+    };
+    let signer = SecretKey::generate();
+    let pair = || Purpose::Pair {
+        code: "code".into(),
+        name: None,
+    };
+    assert_eq!(
+        admission(&daemon, &signer, Purpose::Connect, true).await,
+        Grant::Denied
+    );
+    assert_eq!(
+        admission(&daemon, &signer, pair(), true).await,
+        Grant::Denied
+    );
+    assert_eq!(callbacks(), 0);
+    // The same exchange with a genuine proof reaches the daemon.
+    assert_eq!(
+        admission(&daemon, &signer, Purpose::Connect, false).await,
+        Grant::Accepted
+    );
+    assert_eq!(
+        admission(&daemon, &signer, pair(), false).await,
+        Grant::Accepted
+    );
+    assert_eq!(callbacks(), 2);
 }
