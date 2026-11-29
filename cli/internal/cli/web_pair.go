@@ -75,7 +75,14 @@ to use a copy of the web client at another address, or pass --url for one invita
 			id := invite.EndpointID
 			fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[min(4, len(id)):], id[min(8, len(id)):])
 			fmt.Fprintf(stderr, "  expires      %s\n\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
-			if code := terminalQR(stderr, link); code != "" {
+			// Someone reading the link from a file or a pipe has no use for
+			// a code drawn on the terminal, so draw it only when both
+			// streams are terminals.
+			code := ""
+			if _, _, ok := terminalSize(cmd.OutOrStdout()); ok {
+				code = terminalQR(stderr, link)
+			}
+			if code != "" {
 				fmt.Fprint(stderr, code)
 				fmt.Fprintln(stderr, "\nOpen the link in the app you want to pair, or scan the code with your phone.")
 			} else {

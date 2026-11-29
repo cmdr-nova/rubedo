@@ -9,16 +9,29 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-func terminalQR(output io.Writer, link string) string {
-	if writer, ok := output.(*checkedWriter); ok {
-		output = preserveFile(writer)
-	}
-	file, ok := output.(*os.File)
-	if !ok {
-		return ""
+// windowSize reports the size of the terminal output writes to, or false when
+// it is not a terminal. Tests replace it.
+var windowSize = func(output io.Writer) (width, height int, ok bool) {
+	file, isFile := output.(*os.File)
+	if !isFile {
+		return 0, 0, false
 	}
 	width, height, err := term.GetSize(file.Fd())
-	if err != nil {
+	return width, height, err == nil
+}
+
+// terminalSize is windowSize of the stream behind a command's writer.
+func terminalSize(output io.Writer) (width, height int, ok bool) {
+	if writer, isChecked := output.(*checkedWriter); isChecked {
+		output = writer.Writer
+	}
+	return windowSize(output)
+}
+
+// terminalQR is the QR code for link when output is a terminal it fits.
+func terminalQR(output io.Writer, link string) string {
+	width, height, ok := terminalSize(output)
+	if !ok {
 		return ""
 	}
 	code, err := qr.Encode(link)

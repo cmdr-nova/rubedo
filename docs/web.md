@@ -217,7 +217,8 @@ Follow these steps.
 1. On your computer, run `albedo pair --name 'work laptop'`. You can also open
    **settings → pairing** in the page that `albedo web` serves, type a name, and
    choose **create invitation**. Both give you an invitation link. The CLI also
-   prints a QR code when the code fits your terminal.
+   prints a QR code when the code fits your terminal. When you send the output
+   to a file or another program, the CLI prints only the link.
 2. Open the link in the browser you want to pair. If you cannot open the link
    there, open the website in that browser instead. Paste the link into the
    **paste an invitation link** field and choose **continue**.

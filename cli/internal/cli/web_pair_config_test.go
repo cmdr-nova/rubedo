@@ -14,6 +14,7 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/qr"
 	"albedo/cli/internal/testwire"
 )
 
@@ -286,6 +287,51 @@ func TestPairPrintsTheDaemonsInvitation(t *testing.T) {
 		if got["expires_at"] != float64(2000000000) {
 			t.Errorf("%q invitation expires_at is %v", test.args, got["expires_at"])
 		}
+	}
+}
+
+// The QR code goes to stderr only when stdout is a terminal too: with stdout
+// redirected, the reader takes the link from the file. Either way stdout is
+// the one link line.
+func TestPairDrawsTheQRCodeOnlyWhenBothStreamsAreTerminals(t *testing.T) {
+	var stdoutTerminal bool
+	var stdout, stderr bytes.Buffer
+	original := windowSize
+	t.Cleanup(func() { windowSize = original })
+	windowSize = func(output io.Writer) (int, int, bool) {
+		switch output {
+		case &stderr:
+			return 400, 200, true
+		case &stdout:
+			return 400, 200, stdoutTerminal
+		}
+		return 0, 0, false
+	}
+	var links []string
+	for _, terminal := range []bool{false, true} {
+		stdoutTerminal = terminal
+		stdout.Reset()
+		stderr.Reset()
+		var sent []string
+		deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+		if err := Execute(t.Context(), []string{"pair"}, deps, Streams{Out: &stdout, Err: &stderr}); err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n"); len(lines) != 1 {
+			t.Fatalf("stdout terminal %v: stdout has %d lines", terminal, len(lines))
+		}
+		page, _ := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+		links = append(links, page)
+		code, err := qr.Encode(strings.TrimSpace(stdout.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drawn := strings.Contains(stderr.String(), code.Render()); drawn != terminal {
+			t.Errorf("stdout terminal %v: QR code drawn %v", terminal, drawn)
+		}
+	}
+	if links[0] != links[1] {
+		t.Errorf("the link differs: %q and %q", links[0], links[1])
 	}
 }
 
