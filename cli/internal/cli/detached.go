@@ -185,25 +185,58 @@ func (s recordedServer) stop(manifest webui.Manifest) (stopResult, error) {
 }
 
 // requestStop asks a proven server to stop itself and waits for its process
-// to exit. A wait for a PID cannot tell the server from a process that took
-// its PID, so a server that has not exited by the deadline is reported as
-// uncertain rather than killed.
+// to exit. It watches for the exit before it sends the request, so an exit
+// right after the request is not missed. A server that has not exited by the
+// deadline is reported as uncertain rather than killed.
 func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error) {
+	watch, err := watchExit(manifest.PID)
+	switch {
+	case errors.Is(err, errProcessGone):
+		return stopExited, nil
+	case err != nil:
+		watch = nil
+	default:
+		defer watch.Close()
+	}
 	switch err := webui.RequestStop(manifest); {
 	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
 		return stopRefused, s.unproven
 	case errors.Is(err, webui.ErrStopUnanswered):
-		// The request reached the server, which may be stopping: its exit
-		// decides.
+		// The request may have reached the server, which may be stopping:
+		// its exit decides.
 	case err != nil:
 		return stopRefused, err
 	}
-	until := time.Now().Add(webGrace)
-	for !errors.Is(syscall.Kill(manifest.PID, 0), syscall.ESRCH) {
+	if watch == nil {
+		watch = pidPoll(manifest.PID)
+	}
+	if watch.Wait(webGrace) {
+		return stopExited, nil
+	}
+	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; stop it from its terminal or service manager", s.name, manifest.PID)
+}
+
+// exitWatch reports when one process exits.
+type exitWatch interface {
+	// Wait reports whether the process exited within the duration.
+	Wait(time.Duration) bool
+	Close() error
+}
+
+// pidPoll waits for a PID to disappear, where the system offers no exit
+// event. A zombie or a process that took the PID keeps it, so such a wait
+// ends at its deadline and the exit stays unestablished.
+type pidPoll int
+
+func (p pidPoll) Wait(d time.Duration) bool {
+	until := time.Now().Add(d)
+	for !errors.Is(syscall.Kill(int(p), 0), syscall.ESRCH) {
 		if time.Now().After(until) {
-			return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; stop it from its terminal or service manager", s.name, manifest.PID)
+			return false
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	return stopExited, nil
+	return true
 }
+
+func (pidPoll) Close() error { return nil }

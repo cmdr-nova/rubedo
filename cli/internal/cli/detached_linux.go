@@ -50,3 +50,7 @@ func (p pidfd) Wait(d time.Duration) bool {
 }
 
 func (p pidfd) Close() error { return unix.Close(int(p)) }
+
+// watchExit watches pid through a pidfd, which reads as ready once the
+// process exits.
+func watchExit(pid int) (exitWatch, error) { return openPidfd(pid) }

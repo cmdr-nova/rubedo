@@ -76,8 +76,9 @@ func upgradeHome(t *testing.T) (executable string, key []byte) {
 }
 
 // fakeGateway stands in for a running gateway: a process whose exit is reaped
-// at once, so a stopped gateway stops answering signals, and a listener that
-// answers the identity challenge for that process.
+// at once, so a stopped gateway stops answering signals, and a listener wired
+// as production wires it (serveGateway) that answers the identity challenge
+// for that process. A stop request ends the process and closes the listener.
 type fakeGateway struct {
 	pid    int
 	exited <-chan struct{}
@@ -94,15 +95,33 @@ func startFakeGateway(t *testing.T) fakeGateway {
 	exited := make(chan struct{})
 	go func() { _ = process.Wait(); close(exited) }()
 	t.Cleanup(func() { _ = process.Process.Kill(); <-exited })
-	gateway := fakeGateway{pid: process.Process.Pid, exited: exited, secret: webui.NewGatewaySecret()}
-	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == webui.IdentityPath {
-			webui.AnswerIdentity(w, r, gateway.secret, gateway.pid)
-		}
-	}))
-	t.Cleanup(listener.Close)
-	gateway.url = listener.URL
-	return gateway
+	return serveFakeGateway(t, process.Process, exited)
+}
+
+// serveFakeGateway serves the identity route for process until a stop
+// request kills it.
+func serveFakeGateway(t *testing.T, process *os.Process, exited <-chan struct{}) fakeGateway {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, shutdown := context.WithCancel(context.Background())
+	identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: process.Pid, Stop: func() {
+		_ = process.Kill()
+		shutdown()
+	}}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = serveGateway(ctx, listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == webui.IdentityPath {
+				identity.ServeHTTP(w, r)
+			}
+		}))
+	}()
+	t.Cleanup(func() { shutdown(); <-served })
+	return fakeGateway{pid: process.Pid, exited: exited, url: "http://" + listener.Addr().String(), secret: identity.Secret}
 }
 
 // record is the manifest a detached gateway of build writes for options.
@@ -663,6 +682,36 @@ func TestStopWithoutAProcessHandleAsksTheGateway(t *testing.T) {
 			}
 			waitExited(t, exited)
 		})
+	}
+}
+
+// Without a PID-bound signal handle, a stop request is answered by the
+// gateway's own exit. The CLI watches for that exit from before the request,
+// so a gateway that exits but is not yet reaped, which still holds its PID,
+// counts as stopped instead of running out the grace period.
+func TestAStopRequestSeesTheExitOfAnUnreapedGateway(t *testing.T) {
+	upgradeHome(t)
+	previous := openProcess
+	openProcess = func(int) (processHandle, error) { return nil, errNoProcessHandle }
+	t.Cleanup(func() { openProcess = previous })
+	process := exec.Command("sleep", "60")
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing reaps the process until the test ends, so once killed it
+	// stays a zombie under its PID.
+	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
+	gateway := serveFakeGateway(t, process.Process, nil)
+	writeGateway(t, webui.ManifestPath(), gateway.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1"))
+	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+	started := time.Now()
+	if err := ExecuteComponent(t.Context(), WebRoot, []string{"--stop"}, Dependencies{}, streams); err != nil {
+		t.Fatal(err)
+	}
+	// The grace period is 30 seconds; an exit seen through the watch takes
+	// far less, even on a loaded machine.
+	if elapsed := time.Since(started); elapsed > webGrace/2 {
+		t.Fatalf("the stop took %v", elapsed)
 	}
 }
 

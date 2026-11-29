@@ -81,17 +81,24 @@ it sends the proven gateway a stop request at `/.albedo/gateway`, signed with
 the secret and a one-time nonce from the gateway, and does not escalate. The
 gateway flushes its acknowledgement before it closes its connections. A request
 that gets no answer may still have stopped the gateway, so the CLI then waits
-for the process to exit as it does after an acknowledgement. It reports one of
-three outcomes: the gateway exited, it was killed and its exit was confirmed, or
-its exit was not established. A replacement starts after either confirmed exit.
-When the exit is not established, the old gateway may still serve, so the CLI
-keeps its `web.json` and returns the error. Do not signal a gateway by its bare
-PID, and do not replace this with a second proof just before a signal: the PID
-can still change in between. If the replacement fails to start, the CLI writes
-the old options back for the next `albedo web`. `albedo proxy --stop` and the
-proxy's `--save` handoff stop a recorded proxy the same way: the proxy records a
-secret in `proxy.json` and answers the same challenge. A detached start that
-never becomes ready ends its own child through the child's process handle in
+for the process to exit as it does after an acknowledgement. It watches for that
+exit from before it sends the request: through kqueue's `EVFILT_PROC` and
+`NOTE_EXIT` on macOS and the BSDs in
+[`detached_kqueue.go`](../cli/internal/cli/detached_kqueue.go), and through a
+pidfd on Linux. The watch follows the process, so a zombie counts as exited and
+a process that takes the PID does not. Elsewhere the CLI waits for the PID to
+disappear, and a zombie or reused PID leaves the exit not established. It
+reports one of three outcomes: the gateway exited, it was killed and its exit
+was confirmed, or its exit was not established. A replacement starts after
+either confirmed exit. When the exit is not established, the old gateway may
+still serve, so the CLI keeps its `web.json` and returns the error. Do not
+signal a gateway by its bare PID, and do not replace this with a second proof
+just before a signal: the PID can still change in between. If the replacement
+fails to start, the CLI writes the old options back for the next `albedo web`.
+`albedo proxy --stop` and the proxy's `--save` handoff stop a recorded proxy the
+same way: the proxy records a secret in `proxy.json` and answers the same
+challenge. A detached start that never becomes ready ends its own child through
+the child's process handle in
 [`startExecutable`](../cli/internal/cli/detached.go), not by PID.
 
 The CLI restarts a CLI login service through its service manager when that
