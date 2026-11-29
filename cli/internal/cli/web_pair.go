@@ -43,9 +43,11 @@ to use a copy of the web client at another address, or pass --url for one invita
 			if err != nil {
 				return err
 			}
+			// A blank name is left out, as the web form does, so the daemon
+			// names the app itself.
 			var grantName *string
-			if cmd.Flags().Changed("name") {
-				grantName = &browserName
+			if name := strings.TrimSpace(browserName); name != "" {
+				grantName = &name
 			}
 			invite, err := daemon.InviteBrowser(cmd.Context(), conn, grantName, override)
 			if err != nil {

@@ -244,6 +244,51 @@ func TestPairSendsAWebAddressAndLinksTheOneTheDaemonReturns(t *testing.T) {
 	}
 }
 
+// albedo pair prints only the link, which carries the daemon's invitation. A
+// blank --name is left out of the request rather than refused by the daemon.
+func TestPairPrintsTheDaemonsInvitation(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		name any
+	}{
+		{args: []string{"pair"}},
+		{args: []string{"pair", "--name", ""}},
+		{args: []string{"pair", "--name", "  "}},
+		{args: []string{"pair", "--name", " phone "}, name: "phone"},
+	} {
+		var sent []string
+		deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+		var stdout bytes.Buffer
+		if err := Execute(t.Context(), test.args, deps, Streams{Out: &stdout, Err: io.Discard}); err != nil {
+			t.Fatalf("%q: %v", test.args, err)
+		}
+		if len(sent) != 1 {
+			t.Fatalf("%q sent %q, want one invitation request", test.args, sent)
+		}
+		_, body, _ := strings.Cut(sent[0], "POST /server/iroh/invitations ")
+		var request map[string]any
+		if err := json.Unmarshal([]byte(body), &request); err != nil {
+			t.Fatalf("%q sent %q", test.args, sent[0])
+		}
+		if name, present := request["name"]; present != (test.name != nil) || name != test.name {
+			t.Errorf("%q sent name %v, want %v", test.args, name, test.name)
+		}
+		want := fakeInvitation("https://relay.example.org/", "https://app.albedo.sh")
+		page, got := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+		if page != want["web_url"] {
+			t.Errorf("%q link opens %q", test.args, page)
+		}
+		for _, field := range []string{"code", "endpoint_id", "relay", "name"} {
+			if got[field] != want[field] {
+				t.Errorf("%q invitation %s is %v, want %v", test.args, field, got[field], want[field])
+			}
+		}
+		if got["expires_at"] != float64(2000000000) {
+			t.Errorf("%q invitation expires_at is %v", test.args, got["expires_at"])
+		}
+	}
+}
+
 // The computer ID is what the user compares with the app before pairing, so a
 // malformed one from the daemon must not be printed as an invitation.
 func TestPairRefusesAMalformedComputerID(t *testing.T) {
