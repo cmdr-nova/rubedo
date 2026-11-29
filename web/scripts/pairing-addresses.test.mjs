@@ -18,29 +18,6 @@ const { addressChange, relayWouldChange } = await import(
 const builtin = 'https://use1-1.relay.n0.iroh.link/';
 const base = { web_url: 'https://app.albedo.sh', relay: builtin };
 
-test('only edited fields are sent, and an emptied field restores its default', () => {
-  for (const [draft, expected] of [
-    [{}, {}],
-    [{ web_url: base.web_url, relay: base.relay }, {}],
-    [{ web_url: ' https://example.org ' }, { web_url: 'https://example.org' }],
-    [
-      { relay: 'https://relay.example.org' },
-      { relay: 'https://relay.example.org' },
-    ],
-    [{ web_url: '' }, { web_url: null }],
-    [
-      { web_url: '   ', relay: '' },
-      { web_url: null, relay: null },
-    ],
-  ]) {
-    assert.deepEqual(
-      addressChange(base, draft),
-      expected,
-      JSON.stringify(draft),
-    );
-  }
-});
-
 const { check, fc } = await import('./property.mjs');
 const address = fc.oneof(
   fc.constantFrom('', ' ', base.web_url, base.relay),
