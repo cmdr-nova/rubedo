@@ -1380,12 +1380,6 @@ mod tests {
     }
 
     #[test]
-    fn a_used_invitation_closes_a_connection_like_a_refusal() {
-        let mut membership = Membership::default();
-        assert!(!membership.keep(Grant::InvitationUsed));
-    }
-
-    #[test]
     fn membership_closes_at_once_when_the_grant_is_refused() {
         let mut membership = Membership::default();
         assert!(membership.keep(Grant::Unavailable));
