@@ -68,9 +68,11 @@ pub type State {
 }
 
 /// The addresses in effect: the web client an invitation opens and the relay
-/// the companion registers with.
+/// the companion registers with. `default_relay` is where a reset relay goes,
+/// `default_relay_for` of the environment, so the listing, the ETag, and the
+/// check of a reset all read one value.
 pub type Addresses {
-  Addresses(web_url: String, relay: String)
+  Addresses(web_url: String, relay: String, default_relay: String)
 }
 
 /// One address in a configure request. `Reset` returns it to the default.
@@ -247,12 +249,14 @@ pub fn disable(state: State) -> Option(State) {
 /// spellings of one relay never read as a move. A relay `relay_origin`
 /// refuses is kept as written, so the companion's start can name it.
 pub fn addresses(grants: Grants, environment_relay: String) -> Addresses {
+  let reset = default_relay_for(environment_relay)
   Addresses(
     web_url: option.unwrap(grants.web_url, default_web_url),
     relay: case grants.relay {
       Some(saved) -> canonical_relay(saved)
-      None -> default_relay_for(environment_relay)
+      None -> reset
     },
+    default_relay: reset,
   )
 }
 
@@ -270,9 +274,17 @@ pub fn canonical_relay(relay: String) -> String {
   result.unwrap(relay_origin(relay), relay)
 }
 
-/// The validator a client sends back to change the addresses it read.
+/// The validator a client sends back to change the addresses it read. It
+/// covers where a reset relay goes, so a client that reviewed one reset target
+/// cannot reset onto another after the environment changed.
 pub fn addresses_tag(addresses: Addresses) -> String {
-  etag.strong(addresses.web_url <> "\n" <> addresses.relay)
+  etag.strong(
+    addresses.web_url
+    <> "\n"
+    <> addresses.relay
+    <> "\n"
+    <> addresses.default_relay,
+  )
 }
 
 pub type Reconfiguration {

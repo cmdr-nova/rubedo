@@ -8334,7 +8334,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful result. The ETag validates the pairing addresses. */
+            /** @description Successful result. The ETag validates the pairing addresses, default_relay included. */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];

@@ -213,8 +213,12 @@ Address rules need care in two places:
   `pairing.addresses` reads a saved relay, including one saved by an older
   daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The
   ready callback stores the helper's reported relay the same way. ETags and the
-  restart decision use that value. An environment relay `relay_origin` refuses
-  stays as written, and the companion's start logs it.
+  restart decision use that value. `pairing.Addresses` also carries
+  `default_relay`, the relay a reset goes to. The listing, the ETag, and the
+  reset check all read that one field. A browser that reviewed one reset target
+  therefore cannot reset onto another after a restart changed
+  `ALBEDO_IROH_RELAY`. An environment relay `relay_origin` refuses stays as
+  written, and the companion's start logs it.
 
 Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).

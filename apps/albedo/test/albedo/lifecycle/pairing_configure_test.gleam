@@ -6,8 +6,9 @@
 //// on and the relay in effect moves; and the tag changes whenever an address
 //// in effect does. Equivalent spellings of one relay, saved, set, or from
 //// `ALBEDO_IROH_RELAY`, are one relay: the same tag, no restart, and the
-//// open invitation kept. `pairing.configure` is pure, so this is checked
-//// there.
+//// open invitation kept. The tag also covers where a reset relay goes, so
+//// a change read under another `ALBEDO_IROH_RELAY` is refused.
+//// `pairing.configure` is pure, so this is checked there.
 
 import albedo/lifecycle/pairing.{type Change, Keep, Reset, Set}
 import albedo/refusal
@@ -23,6 +24,9 @@ type Observed {
   Current
   /// The tag of the addresses as they would be with these saved values.
   Older(web_url: Option(String), relay: Option(String))
+  /// The tag of the same saved addresses read under another
+  /// `ALBEDO_IROH_RELAY`, as before a restart that changed it.
+  Restarted(environment: String)
   Text(String)
 }
 
@@ -85,6 +89,14 @@ fn observed() -> qcheck.Generator(Observed) {
       qcheck.map2(qcheck.option_from(web()), qcheck.option_from(relay()), Older),
     ),
     #(1, qcheck.map(pick("", ["*", "\"x\""]), Text)),
+    #(1, qcheck.map(environment(), Restarted)),
+  ])
+}
+
+fn environment() -> qcheck.Generator(String) {
+  pick("", [
+    "https://env.example", "https://env.example/", "https://ENV.example:443",
+    "https://127.0.0.1./", "not a relay",
   ])
 }
 
@@ -94,10 +106,7 @@ fn case_() -> qcheck.Generator(Case) {
       qcheck.bool(),
       qcheck.option_from(web()),
       qcheck.option_from(relay()),
-      pick("", [
-        "https://env.example", "https://env.example/", "https://ENV.example:443",
-        "https://127.0.0.1./", "not a relay",
-      ]),
+      environment(),
     ),
   )
   use #(open, observed, web_change, relay_change) <- qcheck.map(qcheck.tuple4(
@@ -133,6 +142,7 @@ fn effective(
   pairing.Addresses(
     option.unwrap(web_url, pairing.default_web_url),
     option.map(relay, spelled) |> option.unwrap(from_environment),
+    from_environment,
   )
 }
 
@@ -183,7 +193,23 @@ pub fn address_changes_follow_the_tag_and_name_their_fields_test() -> Nil {
       Current -> current
       Older(web_url, relay) ->
         pairing.addresses_tag(effective(web_url, relay, c.environment))
+      Restarted(environment) ->
+        pairing.addresses_tag(effective(c.web_url, c.relay, environment))
       Text(text) -> text
+    }
+    // A client that read another reset target holds another tag, so it
+    // cannot reset onto a relay it never saw.
+    case c.observed {
+      Restarted(environment) -> {
+        let reviewed = effective(c.web_url, c.relay, environment)
+        assert { tag == current }
+          == {
+            reviewed.default_relay == before.default_relay
+            && reviewed.relay == before.relay
+          }
+          as string.inspect(c)
+      }
+      _ -> Nil
     }
     let outcome =
       pairing.configure(state, c.environment, tag, c.web_change, c.relay_change)

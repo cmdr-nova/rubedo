@@ -1387,7 +1387,8 @@ paths:
       responses:
         '200':
           description:
-            Successful result. The ETag validates the pairing addresses.
+            Successful result. The ETag validates the pairing addresses,
+            default_relay included.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
