@@ -39,6 +39,28 @@ export function frameRequest(
   const saves = /\/\.albedo\/(state|errors)$/.test(pathname);
   if (method !== 'GET' && method !== 'HEAD' && !(method === 'POST' && saves))
     return null;
+  // The connection to the daemon takes no `#`, `?`, or `%` in a path, even
+  // escaped (native/iroh/src/routes.rs). A file whose name holds one is read
+  // by name from the daemon's file selector instead, with each segment
+  // decoded once. The page's own query is dropped, so it cannot add a name.
+  const [version, ...name] = segments;
+  if (name.length && name[0] !== '.albedo') {
+    let decoded: string[];
+    try {
+      decoded = name.map((segment) => decodeURIComponent(segment));
+    } catch {
+      return null;
+    }
+    if (decoded.some((segment) => /[#?%]/.test(segment))) {
+      if (decoded.some((segment) => /[/\\]/.test(segment))) return null;
+      const file = decoded.join('/');
+      const query = new URLSearchParams({
+        name: file.endsWith('/') ? `${file}index.html` : file,
+      });
+      // A space as %20, which every query decoder reads the same way.
+      return `/api/extensions/artifacts${root}${version}/.albedo/file?${String(query).replaceAll('+', '%20')}`;
+    }
+  }
   // The connection to the daemon takes these characters of a file name only
   // when they are escaped (native/iroh/src/routes.rs).
   const escaped = pathname.replace(

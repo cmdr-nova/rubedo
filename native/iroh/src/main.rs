@@ -8,6 +8,9 @@ mod companion;
 mod routes;
 
 #[cfg(test)]
+mod frame_selectors;
+
+#[cfg(test)]
 mod testgen;
 
 #[cfg(not(target_family = "wasm"))]

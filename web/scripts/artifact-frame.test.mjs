@@ -99,3 +99,72 @@ test('no accepted request leaves the artifact folder', async () => {
     2000,
   );
 });
+
+// A paired browser cannot put `#`, `?`, or `%` in a path to its daemon
+// (native/iroh/src/routes.rs), so such a file is read by name. The fixture
+// fixes what the browser sends; the helper's and the daemon's tests read it
+// too (native/iroh/src/frame_selectors.rs, e2e/artifacts_test.py).
+const selectors = JSON.parse(
+  await readFile(
+    new URL(
+      '../../test/fixtures/artifact-file-selectors.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+
+test('a page names each of its files as the fixture says', () => {
+  for (const { reference, target } of selectors.reads) {
+    // As the artifact document resolves a page's reference.
+    const url = new URL(reference, `https://artifact.invalid${root}1/`);
+    assert.equal(
+      frameRequest(root, 'GET', url.pathname + url.search),
+      target,
+      reference,
+    );
+  }
+});
+
+test('a file selector names exactly the file the page named', async () => {
+  const segment = fc.string({
+    unit: fc.constantFrom(...'ab#?% ./\\é(,)&=+'),
+    minLength: 1,
+    maxLength: 6,
+  });
+  await check(
+    fc.property(
+      fc.array(segment, { minLength: 1, maxLength: 3 }),
+      fc.constantFrom('', '?name=other', '?a=1&name=x'),
+      (segments, query) => {
+        const path =
+          root + '1/' + segments.map(encodeURIComponent).join('/') + query;
+        const target = frameRequest(root, 'GET', path);
+        const plain = segments.every((one) => !/[#?%]/.test(one));
+        const escapes = segments.some((one) => one === '.' || one === '..');
+        if (escapes || segments.some((one) => /[/\\]/.test(one))) {
+          assert.equal(target, null, path);
+          return;
+        }
+        const url = new URL(target, 'http://daemon.invalid');
+        const prefix = `/api/extensions/artifacts${root}1/`;
+        if (plain) {
+          // An ordinary path, with the page's own query kept.
+          assert.deepEqual(
+            url.pathname
+              .slice(prefix.length)
+              .split('/')
+              .map(decodeURIComponent),
+            segments,
+          );
+          assert.equal(url.search, query);
+          return;
+        }
+        assert.equal(url.pathname, `${prefix}.albedo/file`);
+        assert.deepEqual(url.searchParams.getAll('name'), [segments.join('/')]);
+        assert.deepEqual([...url.searchParams.keys()], ['name']);
+      },
+    ),
+    2000,
+  );
+});

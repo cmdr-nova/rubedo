@@ -1,0 +1,53 @@
+{
+  "about": "How a paired browser names an artifact's files to its daemon. A page writes `reference`; web/src/lib/artifact-frame.ts turns it into `target`; native/iroh accepts the target's path; the daemon serves `bytes` for the file called `name`. Each side's test reads this file. `/frame/art1.k3y/` stands for a real artifact's capability.",
+  "reads": [
+    {
+      "name": "report#1?%.png",
+      "reference": "report%231%3F%25.png",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=report%231%3F%25.png",
+      "bytes": "number sign, question mark, percent"
+    },
+    {
+      "name": "x%2Fy.png",
+      "reference": "x%252Fy.png",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=x%252Fy.png",
+      "bytes": "the text %2F"
+    },
+    {
+      "name": "x/y.png",
+      "reference": "x/y.png",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/x/y.png",
+      "bytes": "a folder"
+    },
+    {
+      "name": "docs/50% off/index.html",
+      "reference": "docs/50%25%20off/",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=docs%2F50%25%20off%2Findex.html",
+      "bytes": "<p>a folder's page</p>"
+    },
+    {
+      "name": "a b (1).png",
+      "reference": "a%20b%20(1).png",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/a%20b%20%281%29.png",
+      "bytes": "a plain name"
+    },
+    {
+      "name": "report#1.png",
+      "reference": "report%231.png?name=x%2Fy.png",
+      "target": "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=report%231.png",
+      "bytes": "a query of the page's own"
+    }
+  ],
+  "refusals": [
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=..%2Fx%2Fy.png",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=x%2F..%2Fa%20b%20(1).png",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=%2Fx%2Fy.png",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=.albedo%2Fstate",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=x%5Cy.png",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=x%2Fy.png&name=report%231.png",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file?name=x%2Fy.png&other=1",
+    "/api/extensions/artifacts/frame/art1.k3y/1/.albedo/file",
+    "/api/extensions/artifacts/frame/art1.wrong/1/.albedo/file?name=x%2Fy.png",
+    "/api/extensions/artifacts/frame/art1.k3y/9/.albedo/file?name=x%2Fy.png"
+  ]
+}

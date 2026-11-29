@@ -10,7 +10,18 @@ import time
 import unittest
 import urllib.error
 
+from pathlib import Path
+
 from harness import Albedo, Provider, fresh_prompt, python, text
+
+# How a paired browser names an artifact's files, shared with the web client's
+# and the iroh helper's tests.
+SELECTORS = json.loads(
+    (
+        Path(__file__).resolve().parents[1]
+        / "test/fixtures/artifact-file-selectors.json"
+    ).read_text()
+)
 
 PAGE = (
     "<!doctype html><html><HEAD lang=en><title>timeline</title></HEAD>"
@@ -43,6 +54,7 @@ print(json.dumps({
     "files": [sorted((await artifacts.get(made.id, i)).files) for i in (1, 2, 3)],
 }))
 """,
+    "make selectors": "a = await artifacts.create('names', files={read['name']: read['bytes'] for read in json.loads(SELECTORS)['reads']}, entry='docs/50% off/index.html')\nprint(json.dumps(a))",
     "make plain": "a = await artifacts.create('counter', files={'index.html': '<p>one</p>', 'app.js': '1'})\nprint(json.dumps(a))",
     "update plain": "a = await artifacts.update(ID, files={'index.html': '<p>two</p>', 'app.js': '2'})\nprint(json.dumps(a))",
     "refused": """for make in (
@@ -64,7 +76,10 @@ class ArtifactsTest(unittest.TestCase):
         def script(request):
             prompt = fresh_prompt(request)
             if prompt in CELLS:
-                prelude = f"import json\nPAGE = {PAGE!r}\nID = {self.artifact!r}\n"
+                prelude = (
+                    f"import json\nPAGE = {PAGE!r}\nID = {self.artifact!r}\n"
+                    f"SELECTORS = {json.dumps(SELECTORS)!r}\n"
+                )
                 return python(prelude + CELLS[prompt])
             return text("done")
 
@@ -273,6 +288,30 @@ class ArtifactsTest(unittest.TestCase):
                 "files": [["home.html", "old.js"], ["home.html"], ["new.html"]],
             },
         )
+
+    def test_a_paired_browser_reads_any_file_name_by_selector(self):
+        # A name a paired browser cannot put in a path is read by name, with
+        # nothing the page adds able to reach another file or artifact.
+        made = json.loads(self.run_cell(self.app.session(), "make selectors")[0])
+        _, _, body = self.get(f"/extensions/artifacts/items/{made['id']}")
+        key = json.loads(body)["key"]
+
+        def daemon_path(target):
+            return (
+                target.removeprefix("/api")
+                .replace("/frame/art1.", f"/frame/{made['id']}.")
+                .replace(f"/frame/{made['id']}.k3y/", f"/frame/{made['id']}.{key}/")
+            )
+
+        for read in SELECTORS["reads"]:
+            with self.subTest(name=read["name"]):
+                status, _, served = self.get(daemon_path(read["target"]))
+                self.assertEqual(status, 200)
+                # A page comes with the bridge in front of its own bytes.
+                self.assertTrue(served.endswith(read["bytes"].encode()), served)
+        for target in SELECTORS["refusals"]:
+            with self.subTest(target=target):
+                self.assertIn(self.refused(daemon_path(target)), (400, 404))
 
     def boot(self, page):
         found = re.search(rb"window.__albedo=(.*?);\n", page)

@@ -179,6 +179,21 @@ fn dispatch(
         |> response.set_header("cache-control", "no-store"),
       )
     }
+    // A file whose name holds `#`, `?`, or `%`, which a paired browser cannot
+    // put in a path (robot-docs/artifacts.md): `.albedo/file?name=`, with the
+    // name taken exactly as given.
+    Get, ["frame", capability, version, ".albedo", "file"] -> {
+      use #(artifact, found) <- result.try(framed(daemon, capability, version))
+      use query <- result.try(api.parameters(req, ["name"]))
+      use name <- result.try(case query {
+        [#("name", name)] -> Ok(name)
+        _ -> Error(api.invalid("a file selector takes one name"))
+      })
+      use <- bool.lazy_guard(!ledger.valid_path(name), fn() {
+        Error(no_file(name))
+      })
+      file(daemon, req, artifact, found, version == "latest", name)
+    }
     Get, ["frame", capability, version, ..rest] -> {
       use #(artifact, found) <- result.try(framed(daemon, capability, version))
       let following = version == "latest"
@@ -206,81 +221,84 @@ fn dispatch(
         _, True -> path <> "/"
         _, False -> path
       }
-      use file <- result.try(
-        frame.resolve(found.files, path)
-        |> result.replace_error(api.Failure(
-          404,
-          "not_found",
-          "this artifact has no " <> scalars.take(path, 200),
-        )),
-      )
-      let etag = "\"" <> file.hash <> "\""
-      case frame.is_html(file.path) {
-        False -> {
-          let cache = case following {
-            // `latest/` names another version's file after the next update.
-            True -> "no-cache"
-            // A version's files never change, so they keep for good.
-            False -> "private, max-age=31536000, immutable"
-          }
-          let fresh = request.get_header(req, "if-none-match") == Ok(etag)
-          use <- bool.lazy_guard(fresh, fn() {
-            Ok(
-              response.new(304)
-              |> response.set_header("cache-control", cache)
-              |> response.set_header("etag", etag)
-              |> response.set_body(mist.Bytes(bytes_tree.new())),
-            )
-          })
-          use data <- result.try(
-            ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
-          )
-          Ok(
-            response.new(200)
-            |> response.set_header(
-              "content-type",
-              frame.content_type(file.path),
-            )
-            |> response.set_header("cache-control", cache)
-            |> response.set_header("etag", etag)
-            |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(data))),
-          )
-        }
-        True -> {
-          use data <- result.try(
-            ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
-          )
-          use source <- result.try(
-            bridge() |> result.map_error(api.Failure(503, "bridge_missing", _)),
-          )
-          use state <- result.try(
-            ledger.state(daemon.storage, artifact.id)
-            |> result.map_error(failure),
-          )
-          let page =
-            frame.inject(
-              data,
-              source,
-              artifact,
-              found.version,
-              following,
-              state,
-            )
-          Ok(
-            response.new(200)
-            |> response.set_header(
-              "content-type",
-              frame.content_type(file.path),
-            )
-            // The page carries its saved storage, which changes.
-            |> response.set_header("cache-control", "no-store")
-            |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(page))),
-          )
-        }
-      }
+      file(daemon, req, artifact, found, following, path)
     }
     _, ["items"] | _, ["items", _] -> Error(method_not_allowed())
     _, _ -> Error(not_found())
+  }
+}
+
+fn no_file(path: String) -> api.Failure {
+  api.Failure(
+    404,
+    "not_found",
+    "this artifact has no " <> scalars.take(path, 200),
+  )
+}
+
+/// The response for one file of a version: the page with its bridge, or the
+/// file as stored.
+fn file(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  artifact: ledger.Artifact,
+  found: ledger.Version,
+  following: Bool,
+  path: String,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use file <- result.try(
+    frame.resolve(found.files, path) |> result.replace_error(no_file(path)),
+  )
+  let etag = "\"" <> file.hash <> "\""
+  case frame.is_html(file.path) {
+    False -> {
+      let cache = case following {
+        // `latest/` names another version's file after the next update.
+        True -> "no-cache"
+        // A version's files never change, so they keep for good.
+        False -> "private, max-age=31536000, immutable"
+      }
+      let fresh = request.get_header(req, "if-none-match") == Ok(etag)
+      use <- bool.lazy_guard(fresh, fn() {
+        Ok(
+          response.new(304)
+          |> response.set_header("cache-control", cache)
+          |> response.set_header("etag", etag)
+          |> response.set_body(mist.Bytes(bytes_tree.new())),
+        )
+      })
+      use data <- result.try(
+        ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
+      )
+      Ok(
+        response.new(200)
+        |> response.set_header("content-type", frame.content_type(file.path))
+        |> response.set_header("cache-control", cache)
+        |> response.set_header("etag", etag)
+        |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(data))),
+      )
+    }
+    True -> {
+      use data <- result.try(
+        ledger.data(daemon.storage, file.hash) |> result.map_error(failure),
+      )
+      use source <- result.try(
+        bridge() |> result.map_error(api.Failure(503, "bridge_missing", _)),
+      )
+      use state <- result.try(
+        ledger.state(daemon.storage, artifact.id)
+        |> result.map_error(failure),
+      )
+      let page =
+        frame.inject(data, source, artifact, found.version, following, state)
+      Ok(
+        response.new(200)
+        |> response.set_header("content-type", frame.content_type(file.path))
+        // The page carries its saved storage, which changes.
+        |> response.set_header("cache-control", "no-store")
+        |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(page))),
+      )
+    }
   }
 }
 

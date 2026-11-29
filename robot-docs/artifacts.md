@@ -127,10 +127,23 @@ segment, or an escaped dot, slash, or backslash. An admitted request maps to
 `/api/extensions/artifacts` plus the frame path. A folder maps to its
 `index.html`, and the characters of a file name that
 [`albedo-iroh`](../native/iroh/src/routes.rs) takes only when escaped are
-escaped. [`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs)
-pins this rule with examples and with a property test. Do not widen
-`frameRequest` without a test that shows the wider rule still keeps the page
-inside its own artifact.
+escaped.
+
+`albedo-iroh` takes no `#`, `?`, or `%` in a path, even escaped. A read of a
+file whose name holds one maps to the service's file selector instead,
+`/frame/{id}.{key}/{version}/.albedo/file?name=...`. `frameRequest` decodes each
+segment of the file's address once, refuses a separator inside a segment, and
+builds the query with `URLSearchParams`. It drops the page's own query, so the
+page cannot add a second `name`. The service checks the capability and version
+as it does for any frame route, reads exactly one `name`, checks it with
+`ledger.valid_path`, and serves the file as the path route does.
+[`artifact-file-selectors.json`](../test/fixtures/artifact-file-selectors.json)
+fixes what the browser sends. The web client's test, the helper's
+[`frame_selectors.rs`](../native/iroh/src/frame_selectors.rs), and
+[`artifacts_test.py`](../e2e/artifacts_test.py) each read it.
+[`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs) pins this
+rule with examples and with a property test. Do not widen `frameRequest` without
+a test that shows the wider rule still keeps the page inside its own artifact.
 
 The following do not work on this path:
 
