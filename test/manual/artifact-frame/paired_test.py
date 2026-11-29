@@ -3,7 +3,8 @@
 A real daemon makes an artifact through a kernel cell. `paired.mjs` then
 serves web/dist as a static site, pairs headless Chrome with the daemon over
 the real relay, opens the artifact from the palette, and reads what its page
-found. This is the only test that loads a real artifact over a paired
+found. While the page stays open, a second cell reads the storage the page
+saved back from the daemon. This is the only test that loads a real artifact over a paired
 connection. It needs the network, so it is not part of the gate.
 
 Run it from the repository root in the Nix development shell, after
@@ -16,6 +17,7 @@ Run it from the repository root in the Nix development shell, after
 import json
 import os
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -72,13 +74,20 @@ made = await artifacts.create({TITLE!r}, files={{
 print(json.dumps(made))
 """
 
+# What the page saved, as the agent reads it.
+READ_BACK = "import json\nprint(json.dumps(await artifacts.state({id!r})))"
+
 
 @exclusive_class
 class PairedArtifactTest(unittest.TestCase):
     def test_a_paired_browser_shows_an_artifact_with_its_files(self):
+        made = {}
+
         def script(request):
             if fresh_prompt(request) == "make":
                 return python(f"PAGE = {PAGE!r}\n" + MAKE)
+            if fresh_prompt(request) == "read back":
+                return python(READ_BACK.format(id=made["id"]))
             return text("done")
 
         provider = Provider(script)
@@ -90,7 +99,28 @@ class PairedArtifactTest(unittest.TestCase):
             with app.api("/extensions/artifacts/items") as response:
                 listed = json.load(response)
             self.assertIn(TITLE, json.dumps(listed))
-            result = subprocess.run(
+            made["id"] = next(
+                item["id"] for item in listed["items"] if item["title"] == TITLE
+            )
+
+            def saved():
+                """The page's storage as the daemon has it."""
+                app.prompt(session, "read back").close()
+                app.idle(session)
+                tool = [
+                    entry
+                    for entry in app.history(session)["items"]
+                    if entry["kind"] == "tool_result"
+                ][-1]
+                result = next(
+                    json.loads(part["value"])
+                    for part in tool["content"]
+                    if part["kind"] == "json" and part["field"] == "result"
+                )
+                self.assertEqual(result["status"], "ok", result)
+                return json.loads(result["output"])
+
+            browser = subprocess.Popen(
                 ["node", str(ROOT / "test/manual/artifact-frame/paired.mjs")],
                 cwd=ROOT,
                 env={
@@ -99,6 +129,7 @@ class PairedArtifactTest(unittest.TestCase):
                         "ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")
                     ),
                     "ARTIFACT_TITLE": TITLE,
+                    "ARTIFACT_HOLD": "1",
                     "CHROME": os.environ.get("CHROME", ""),
                     **{
                         name: os.environ[name]
@@ -112,11 +143,36 @@ class PairedArtifactTest(unittest.TestCase):
                         if name in os.environ
                     },
                 },
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
-                capture_output=True,
-                timeout=240,
             )
-            print(result.stdout, result.stderr, flush=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.addCleanup(browser.kill)
+            assert browser.stdout and browser.stdin
+            printed = []
+            # paired.mjs gives up on each step within a minute, so a failure
+            # ends its output.
+            for line in browser.stdout:
+                print(line, end="", flush=True)
+                printed.append(line)
+                if line.startswith("holding the page open"):
+                    break
+            self.assertTrue(
+                printed and printed[-1].startswith("holding"), "".join(printed)
+            )
+            # The bridge saves the page's storage 400 ms after it changes,
+            # through the open page. Wait for it, with the page still open.
+            state = saved()
+            deadline = time.monotonic() + 20
+            while state != {"saved": "yes"} and time.monotonic() < deadline:
+                time.sleep(0.5)
+                state = saved()
+            browser.stdin.write("\n")
+            browser.stdin.flush()
+            rest, _ = browser.communicate(timeout=60)
+            print(rest, flush=True)
+            self.assertEqual(browser.returncode, 0, "".join(printed) + rest)
             # The page's saved state reached the daemon through the browser.
+            self.assertEqual(state, {"saved": "yes"})
             app.cli("pair", "disable")

@@ -109,6 +109,13 @@ try {
   console.log(
     'ok - the artifact page loaded its files over the paired connection',
   );
+  // The page's storage reaches the daemon a moment after the page saves it.
+  // ARTIFACT_HOLD keeps the page open until the caller has read it there and
+  // writes a line.
+  if (process.env.ARTIFACT_HOLD) {
+    console.log('holding the page open');
+    await new Promise((resolve) => process.stdin.once('data', resolve));
+  }
 } finally {
   await browser.close();
   server.close();
