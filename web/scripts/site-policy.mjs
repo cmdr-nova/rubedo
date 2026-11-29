@@ -73,6 +73,22 @@ await writeFile(
   ),
 );
 
+// The artifact document is served at a folder's address, which is final on
+// every host. A host matches a rule against the address it finally serves, and
+// Cloudflare Pages moves `/name.html` to `/name` and `/name/index.html` to
+// `/name/` first. The file's own address gets the rule too, for a host that
+// serves it as named.
+const frameRules = ['/artifact-frame/', '/artifact-frame/index.html']
+  .map(
+    (path) => `${path}
+  ! Content-Security-Policy
+  ! X-Frame-Options
+  Content-Security-Policy: ${sandbox}; frame-ancestors 'self'
+  Cache-Control: no-cache
+`,
+  )
+  .join('');
+
 // Cloudflare Pages and Netlify static deployments read this format. Other
 // servers must install these response headers explicitly.
 await writeFile(
@@ -83,12 +99,7 @@ await writeFile(
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: same-origin
-/artifact-frame.html
-  ! Content-Security-Policy
-  ! X-Frame-Options
-  Content-Security-Policy: ${sandbox}; frame-ancestors 'self'
-  Cache-Control: no-cache
-/
+${frameRules}/
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache

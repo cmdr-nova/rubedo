@@ -280,7 +280,7 @@ a reconnect.
 
 Artifact previews work in a paired browser. The design lives in
 [Artifacts](artifacts.md#serving-and-isolation). In short, the app frames the
-static file `/artifact-frame.html` with a `sandbox` attribute, and the site
+static document `/artifact-frame/` with a `sandbox` attribute, and the site
 sends a sandbox `Content-Security-Policy` for that path. The framed document
 gets an origin of its own. The app then answers that document's requests for the
 artifact's files over the paired connection through a message port. The **open
@@ -320,18 +320,41 @@ host, turn those lines into response headers before you publish. Send the policy
 on the document and on any fallback that serves the document. The built HTML
 carries a second copy of the content directives for a host that ignores
 `_headers`. That copy must also allow what `albedo web` needs, so it permits
-same-origin frames and blob workers that the header policy forbids. `albedo web`
-sends its own stricter header as well. Only a response header can stop another
-site from framing the document. Without one, another site can frame the pairing
-screen and trick a user into clicking through it. Each host must send
-`frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
+blob workers that the header policy forbids. Both copies allow same-origin
+frames with `frame-src 'self'`. That directive limits what the document may
+frame. `frame-ancestors` limits who may frame the document, and only a response
+header can carry it. `albedo web` sends its own stricter header as well. Only a
+response header can stop another site from framing the document. Without one,
+another site can frame the pairing screen and trick a user into clicking through
+it. Each host must send `frame-ancestors 'none'` and `X-Frame-Options: DENY` on
+the document.
 
-One path needs its own rule. `/artifact-frame.html` must drop the site-wide
-policy and send the sandbox policy instead, with `frame-ancestors 'self'`. In
-`dist/_headers` the `! Header` lines do that drop. Cloudflare Pages reads that
-form, and the Caddy image above honors it through `caddyfile.mjs`. A host that
-ignores the rule still serves pairing and the workspace. Only artifact previews
-stay blocked.
+One document needs its own rule. The artifact document lives at the folder
+address `/artifact-frame/`, from `artifact-frame/index.html`. It must drop the
+site-wide policy and send the sandbox policy instead, with
+`frame-ancestors 'self'`. In `dist/_headers` the `! Header` lines do that drop,
+for `/artifact-frame/` and for `/artifact-frame/index.html`. Cloudflare Pages
+reads that form, and the Caddy image above honors it through `caddyfile.mjs`.
+
+A host matches a header rule against the address it finally serves. Cloudflare
+Pages moves `/name.html` to `/name` and `/name/index.html` to `/name/` before it
+applies `_headers`. Caddy serves `/artifact-frame/index.html` as named. Both
+move `/artifact-frame` to `/artifact-frame/`. The folder address is therefore
+final on both, and the rule names it. Do not move the document back to a file
+address such as `/artifact-frame.html`. On Cloudflare Pages that address ends on
+`/artifact-frame`, which gets only the site-wide rule, and every preview stays
+blank.
+
+Hosts that do not honor this rule fail in two ways:
+
+- A host that sends the site-wide rule but ignores the document's exception
+  sends `frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
+  The browser refuses to frame it, so artifact previews stay blocked. Pairing
+  and the workspace still work.
+- A host that ignores all of `_headers` sends neither rule. Artifact previews
+  work, because the app's `sandbox` attribute gives the document an origin of
+  its own. The app loses its response-level protection against framing by
+  another site, as described above.
 
 Serve JavaScript, WebAssembly, and CSS with their declared MIME types.
 Revalidate the document. Cache the content-hashed assets as immutable. Keep the
@@ -352,7 +375,7 @@ headers you deploy.
 links and turns remote images into links. A paired browser fetches daemon
 attachments through iroh and shows them as image or media object URLs. Keep API
 routes off the static site. Keep frame routes off it too, apart from the static
-`/artifact-frame.html` file. The site operator controls the JavaScript that can
+`/artifact-frame/` document. The site operator controls the JavaScript that can
 use the origin's signing key and read daemon data. Response headers do not
 protect against a compromised build or a compromised origin.
 
@@ -547,7 +570,7 @@ The client also renders artifacts. The page from `albedo web` loads them from a
 separate `/frame/` path in
 [`Server.ServeHTTP`](../cli/internal/webui/server.go). That handler sends
 sandbox headers and forwards artifact requests apart from authenticated `/api`
-requests. A paired browser frames `/artifact-frame.html` instead and answers its
+requests. A paired browser frames `/artifact-frame/` instead and answers its
 requests over the paired connection. Read
 [Artifacts](artifacts.md#serving-and-isolation) for both paths and for the
 limits of the paired path.

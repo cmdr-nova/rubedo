@@ -58,8 +58,8 @@ route. [`Server.ServeHTTP`](../cli/internal/webui/server.go) sends a sandbox
 document an origin of its own.
 
 A paired browser has no gateway and no `/frame/` route to load. A static site
-cannot add one. The app therefore frames the static file
-[`/artifact-frame.html`](../web/public/artifact-frame.html) with the `sandbox`
+cannot add one. The app therefore frames the static document
+[`/artifact-frame/`](../web/public/artifact-frame/index.html) with the `sandbox`
 attribute. See
 [`ArtifactView.svelte`](../web/src/lib/views/ArtifactView.svelte). The site also
 sends a sandbox `Content-Security-Policy` for that path. Read the header rule in
@@ -122,13 +122,18 @@ The following do not work on this path:
 - The **open in a browser tab** action, which a paired browser does not show.
   See [`ArtifactTab.svelte`](../web/src/lib/ArtifactTab.svelte).
 
-A site that ignores the `/artifact-frame.html` header rule serves pairing and
-the workspace, and only artifact previews stay blocked.
+A site that ignores the `/artifact-frame/` header rule but sends the site-wide
+one serves pairing and the workspace, and only artifact previews stay blocked.
+[Deploy the static site](web.md#deploy-the-static-site) describes each host's
+behavior.
 
 Two manual checks cover this path.
 [`probe.mjs`](../test/manual/artifact-frame/probe.mjs) loads the built document
-under the site's headers with a table of files in place of the daemon. It passes
-in Chromium, Firefox, and WebKit. Set `BROWSER` to pick one.
+under the site's headers with a table of files in place of the daemon. Its
+server imitates Cloudflare Pages, which moves an address before it applies
+`_headers`. The probe follows each host's redirects from every address of the
+document and checks the headers at the final address. It passes in Chromium,
+Firefox, and WebKit. Set `BROWSER` to pick one.
 [`paired_test.py`](../test/manual/artifact-frame/paired_test.py) makes a real
 artifact on a real daemon, pairs headless Chrome over the real relay, and opens
 the artifact. Its header says how to run it.

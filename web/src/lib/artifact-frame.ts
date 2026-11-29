@@ -1,11 +1,16 @@
 // An artifact's page in a browser that reached its daemon by pairing. `albedo
 // web` serves these pages itself, from /frame/. A static site cannot, so the
-// app frames /artifact-frame.html, sandboxed, and answers that document's
+// app frames /artifact-frame/, sandboxed, and answers that document's
 // requests for the artifact's files here (robot-docs/artifacts.md).
 import { apiFetch } from './transport';
 
-/** The static document that shows an artifact's page. */
-export const FRAME_SHELL = '/artifact-frame.html';
+/**
+ * The static document that shows an artifact's page, at a folder's address.
+ * Cloudflare Pages moves `/name.html` to `/name` and then applies the
+ * site-wide headers, which forbid framing; a folder's address is final on
+ * every host (robot-docs/web.md#deploy-the-static-site).
+ */
+export const FRAME_SHELL = '/artifact-frame/';
 
 /** `/frame/{id}.{key}/`: every file of one artifact is below it. */
 export function frameRoot(artifact: { id: string; key: string }): string {

@@ -1,52 +1,35 @@
-// Loads the built artifact document (web/dist/artifact-frame.html) in headless
-// Chrome the way a paired browser does: framed and sandboxed by a page that
-// carries the static site's headers, with the artifact's files answered over a
-// message port. No daemon runs. The page stands in for the app, and a table of
-// files stands in for the daemon. Run it from the repository root in the Nix
-// development shell, after `npm --prefix web run build`:
+// Loads the built artifact document (web/dist/artifact-frame/index.html) in a
+// headless browser the way a paired browser does: framed and sandboxed by a
+// page that carries the static site's headers, with the artifact's files
+// answered over a message port. No daemon runs. The page stands in for the
+// app, and a table of files stands in for the daemon. The site is served as
+// Cloudflare Pages serves it, which moves an address to its final form before
+// it applies _headers. Run it from the repository root in the Nix development
+// shell, after `npm --prefix web run build`:
 //
 //   node test/manual/artifact-frame/probe.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { serveSite, settle } from './site.mjs';
 
 const require = createRequire(import.meta.url);
 // BROWSER picks chromium (the default), firefox, or webkit. The last two come
 // from PLAYWRIGHT_BROWSERS_PATH.
 const engine = process.env.BROWSER ?? 'chromium';
 const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
-const dist = join(import.meta.dirname, '../../../web/dist');
 const bridge = readFileSync(
   join(import.meta.dirname, '../../../apps/albedo/priv/artifacts/bridge.js'),
   'utf8',
 );
-
-// The _headers rules, as a static host applies them.
-const rules = [];
-for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  if (!/^\s/.test(line)) rules.push({ path: line.trim(), headers: [] });
-  else {
-    const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
-    const [, name, value] = /^\s+([^:!]+):\s*(.*)$/.exec(line) ?? [];
-    rules.at(-1).headers.push(dropped ? [dropped, null] : [name, value]);
-  }
-}
-function headersFor(pathname) {
-  const merged = new Map();
-  for (const { path, headers } of rules) {
-    const matches = path.endsWith('*')
-      ? pathname.startsWith(path.slice(0, -1))
-      : pathname === path;
-    if (!matches) continue;
-    for (const [name, value] of headers)
-      if (value === null) merged.delete(name.toLowerCase());
-      else merged.set(name.toLowerCase(), value);
-  }
-  return merged;
-}
+// The address the app frames, as the app names it.
+const shell = /export const FRAME_SHELL = '([^']+)'/.exec(
+  readFileSync(
+    join(import.meta.dirname, '../../../web/src/lib/artifact-frame.ts'),
+    'utf8',
+  ),
+)[1];
 
 const root = '/frame/art1.k3y/';
 const base = root + '2/';
@@ -140,7 +123,7 @@ dispatchEvent(new CustomEvent('module-ran', { detail: value + lazy.default }));`
 
 // The app's side of the port: what ArtifactView and artifact-frame.ts do.
 const app = `<!doctype html><meta charset="utf-8"><title>app</title>
-<iframe id="frame" src="/artifact-frame.html"
+<iframe id="frame" src="${shell}"
   sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"></iframe>
 <script src="/app-under-test.js"></script>`;
 const appScript = `
@@ -172,36 +155,64 @@ addEventListener('message', async (event) => {
 });`;
 
 const posted = [];
-const host = createServer((req, res) => {
-  const { pathname } = new URL(req.url, 'http://x');
-  for (const [name, value] of headersFor(pathname)) res.setHeader(name, value);
+/** Answers the app's page and the daemon's files; the site serves the rest. */
+function stand(req, res, pathname) {
   if (pathname.startsWith('/daemon/')) {
     const path = pathname.slice('/daemon'.length);
     if (req.method === 'POST') {
       posted.push(path);
-      return res.writeHead(204).end();
+      res.writeHead(204).end();
+      return true;
     }
     const file = files[path];
-    if (!file) return res.writeHead(404).end();
-    return res.writeHead(200, { 'content-type': file[0] }).end(file[1]);
+    if (!file) res.writeHead(404).end();
+    else res.writeHead(200, { 'content-type': file[0] }).end(file[1]);
+    return true;
   }
+  // The app's own page keeps the static site's policy.
   if (pathname === '/') {
-    // The app's own page keeps the static site's policy.
-    return res.writeHead(200, { 'content-type': 'text/html' }).end(app);
+    res.writeHead(200, { 'content-type': 'text/html' }).end(app);
+    return true;
   }
-  if (pathname === '/app-under-test.js')
-    return res
-      .writeHead(200, { 'content-type': 'text/javascript' })
-      .end(appScript);
-  if (pathname === '/artifact-frame.html')
-    return res
-      .writeHead(200, { 'content-type': 'text/html' })
-      .end(readFileSync(join(dist, 'artifact-frame.html')));
-  res.writeHead(404).end();
-});
+  if (pathname === '/app-under-test.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' }).end(appScript);
+    return true;
+  }
+  return false;
+}
 
-await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve));
-const origin = `http://127.0.0.1:${host.address().port}`;
+// Each way a host may reach the document ends on the document with the
+// sandbox policy and no rule against its own site framing it, whether the
+// host redirects as Cloudflare Pages does or serves what it is asked for.
+for (const pages of [true, false]) {
+  const { server, origin } = await serveSite(stand, { pages });
+  try {
+    for (const path of [
+      shell,
+      '/artifact-frame/index.html',
+      '/artifact-frame',
+    ]) {
+      const found = await settle(origin, path);
+      const policy = found.headers.get('content-security-policy') ?? '';
+      assert.equal(found.status, 200, path);
+      assert.match(policy, /^sandbox /, path);
+      assert.match(policy, /frame-ancestors 'self'/, path);
+      assert.equal(found.headers.get('x-frame-options'), null, path);
+    }
+    // The app's page still refuses every frame.
+    const app = await settle(origin, '/');
+    assert.match(
+      app.headers.get('content-security-policy'),
+      /frame-ancestors 'none'/,
+    );
+    assert.equal(app.headers.get('x-frame-options'), 'DENY');
+  } finally {
+    server.close();
+  }
+}
+console.log('ok - the document keeps its own headers at its final address');
+
+const { server: host, origin } = await serveSite(stand, { pages: true });
 const browser = await browsers[engine]
   .launch(
     engine === 'chromium'
@@ -334,7 +345,7 @@ try {
   const alone = await browser.newPage();
   const requests = [];
   alone.on('request', (request) => requests.push(request.url()));
-  await alone.goto(origin + '/artifact-frame.html');
+  await alone.goto(origin + shell);
   assert.equal(await alone.evaluate(() => window.origin), 'null');
   assert.equal(requests.length, 1);
   console.log('ok - the document alone is sandboxed by its header and idle');

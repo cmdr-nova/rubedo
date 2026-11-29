@@ -67,7 +67,7 @@ try {
   await page.getByText(process.env.ARTIFACT_TITLE).first().waitFor();
   await page.keyboard.press('Enter');
   const shown = page
-    .frameLocator('iframe[src="/artifact-frame.html"]')
+    .frameLocator('iframe[src^="/artifact-frame/"]')
     .locator('body[data-report]');
   await shown.waitFor({ timeout: wait });
   const report = JSON.parse(await shown.getAttribute('data-report'));
