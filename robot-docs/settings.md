@@ -1,9 +1,10 @@
 # Persisted settings
 
 The daemon owns persisted settings groups and exposes projections for clients.
-Session-specific choices also use SQL-backed configuration. See
-[commands](commands.md) for command access and [sessions](sessions.md) for
-session state.
+The iroh actor owns the [pairing addresses](web.md#hosted-client) and saves them
+with the paired apps, outside these groups. Session-specific choices also use
+SQL-backed configuration. See [commands](commands.md) for command access and
+[sessions](sessions.md) for session state.
 
 The `ui` group persists `assistant_name` in `picker.json`. An empty or absent
 name displays as `albedo` in chat.
@@ -29,15 +30,17 @@ fall into these classes:
 - `400 invalid_request` with `invalid settings candidate`: a malformed value, an
   unknown field, a profile its owner rejects, or a crash in an MCP plugin
   callback. Provider checks also answer `400` with `credential_conflict`,
-  `account_unknown`, `provider_unknown`, `account_ids must not be empty`, or
-  `two profiles cannot take one name`.
+  `account_unknown`, `provider_unknown`, or `two profiles cannot take one name`.
+  An empty `account_ids` list returns `400 invalid_request`. Send `null` to
+  clear the list.
 - `409`: `invalid_default_profile`, `unknown_profile`, `profile_exists`,
   `catalog_changed`, and `settings_capacity`.
 - `503 settings_unavailable` with the reason: a busy lock or a failed recovery.
-- `503 settings_unavailable` with `settings could not be published`: a saved
-  document that cannot be read, a saved section that is not an object, a patch
-  section such as `profiles` or `definitions` that is present but not an object,
-  a failed publication, or a failed MCP connection probe.
+- `503 settings_unavailable` with “Albedo could not complete the settings
+  request.” covers several failures. The daemon may be unable to read a saved
+  document, publish changes, or probe an MCP connection. It also returns this
+  error when a saved section or a patch section such as `profiles` or
+  `definitions` is present but is not an object.
 - `503 mcp_unavailable`: an `mcp` patch that saves a server when no extension
   checks MCP servers.
 

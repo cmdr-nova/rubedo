@@ -270,7 +270,7 @@ fn actions(session: String) -> Result(client_api.Actions, String) {
       id: "drop",
       label: "drop",
       keyboard_hint: "ctrl+x",
-      confirmation: Some("take this out of the queue?"),
+      confirmation: Some("Drop this queued item?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults(
@@ -302,7 +302,7 @@ fn actions(session: String) -> Result(client_api.Actions, String) {
       id: "clear",
       label: "clear the queue",
       keyboard_hint: "",
-      confirmation: Some("drop everything waiting in the queue?"),
+      confirmation: Some("Clear the waiting queue?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults("clearQueue", Delete, base, 200),

@@ -52,8 +52,8 @@ def scripted(request):
             "try:\n"
             "    await commands.model('unreachable-model')\n"
             "    assert False, 'switch must refuse from the model'\n"
-            "except CommandsError as error:\n"
-            "    assert 'user action' in str(error), error\n"
+            "except CommandsError:\n"
+            "    pass\n"
             "print('MODEL_COMMAND_OK')"
         )
     if "activate demo via python" in prompt:

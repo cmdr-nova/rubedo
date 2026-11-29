@@ -523,7 +523,7 @@ fn actions(workspace: String) -> List(client_api.Action) {
       id: "delete",
       label: "remove",
       keyboard_hint: "ctrl+x",
-      confirmation: Some("Delete this item?"),
+      confirmation: Some("Remove this work item?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults(

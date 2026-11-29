@@ -36,8 +36,7 @@ pub fn assess(
   let failures = case missing {
     [] -> failures
     _ -> [
-      "termination helper did not confirm every requested target: "
-        <> string.join(missing, ", "),
+      "Albedo could not confirm these stops: " <> string.join(missing, ", "),
       ..failures
     ]
   }

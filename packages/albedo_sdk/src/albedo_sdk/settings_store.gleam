@@ -176,9 +176,10 @@ pub fn recover(home: String) -> Result(Nil, String) {
 /// can include credentials.
 fn recovery_reason(failure: journal.RecoveryError(StoreError)) -> String {
   case failure {
-    journal.UnsafeRecord -> "settings recovery record is unsafe or unreadable"
+    journal.UnsafeRecord ->
+      "Albedo cannot safely read the settings recovery record."
     journal.InvalidRecord | journal.RefusedRecord(Refused) ->
-      "settings recovery could not complete: the record is invalid"
+      "Albedo cannot recover settings because the recovery record is invalid."
     journal.RefusedRecord(Unavailable(reason)) ->
       "settings recovery could not complete: " <> reason
     journal.RecoveryFailed(step, reason) ->

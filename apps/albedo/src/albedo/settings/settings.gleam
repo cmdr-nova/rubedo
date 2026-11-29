@@ -283,10 +283,19 @@ fn matched(inputs: Inputs, etag: String) -> Result(#(Object, Object), Refusal) {
   use prior <- result.try(group_value(inputs.group, groups))
   use revisions <- result.try(load(inputs.home, revisions_file))
   use _ <- result.try(case etag {
-    "" -> Error(#(428, "precondition_required", "If-Match is required"))
+    "" ->
+      Error(#(
+        428,
+        "precondition_required",
+        "If-Match is required. Read this settings group and send its current ETag with the change.",
+      ))
     _ -> {
       use current <- result.try(group_etag(inputs.group, prior, revisions))
-      ensure(etag == current, #(412, "precondition_failed", "settings changed"))
+      ensure(etag == current, #(
+        412,
+        "precondition_failed",
+        "These settings changed since you loaded them. Reload this settings group before applying your edits again.",
+      ))
     }
   })
   Ok(#(documents, revisions))
@@ -554,7 +563,7 @@ fn profile_change(
       ensure(ids != [], #(
         400,
         "invalid_request",
-        "account_ids must not be empty",
+        "account_ids must contain at least one account ID. Send null to clear the list.",
       ))
     }
   })
@@ -564,7 +573,7 @@ fn profile_change(
       #(
         400,
         "credential_conflict",
-        "Clear account_id before selecting a rotation",
+        "Set account_id to null when selecting an account rotation.",
       ),
     ),
   )
@@ -872,7 +881,7 @@ fn validate_provider_accounts(
             Error(#(
               400,
               "invalid_request",
-              "account_ids must be a nonempty list",
+              "account_ids must be null or a list with at least one account ID.",
             ))
         }
     })
@@ -932,7 +941,11 @@ fn declared_candidate(
   use _ <- result.try(fields(patch, ["values"]))
   use values <- result.try(
     dict.get(patch, "values")
-    |> result.replace_error(#(400, "invalid_request", "values is required")),
+    |> result.replace_error(#(
+      400,
+      "invalid_request",
+      "Include a values object with the settings to change, grouped by section name.",
+    )),
   )
   use extensions <- result.try(
     dict.get(documents, "extensions.json") |> result.replace_error(invalid()),
@@ -1536,7 +1549,11 @@ fn invalid() -> Refusal {
 }
 
 fn unpublished() -> Refusal {
-  #(503, "settings_unavailable", "settings could not be published")
+  #(
+    503,
+    "settings_unavailable",
+    "Albedo could not complete the settings request.",
+  )
 }
 
 fn ensure(condition: Bool, refusal: Refusal) -> Result(Nil, Refusal) {

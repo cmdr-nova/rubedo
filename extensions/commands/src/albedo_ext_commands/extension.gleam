@@ -62,8 +62,10 @@ const naming_instructions =
   <> command.naming_guidance
   <> " Rename it when the work turns out to be something else, but not for small shifts. If the user has already named the session, rename keeps their name. `await commands.rename()` says who named it."
 
-fn user_action(what: String, command: String) -> String {
-  what <> " is a user action between turns; ask the user to run " <> command
+fn user_action(command: String) -> String {
+  "This is a user action, so the model cannot do it. Ask the user to run "
+  <> command
+  <> " between turns."
 }
 
 fn rename() -> Command(Invocation) {
@@ -126,7 +128,7 @@ fn effort() -> Command(Invocation) {
     None,
     fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "level") {
-        ModelCall, Ok(_) -> Error(user_action("switching effort", "/effort"))
+        ModelCall, Ok(_) -> Error(user_action("/effort"))
         _, Error(_) -> state(ctx, EffortGet)
         UserCall, Ok(level) -> state(ctx, EffortSelect(level))
       })
@@ -181,7 +183,7 @@ fn model() -> Command(Invocation) {
       }
       let provider = given("provider")
       use value <- result.try(case caller, dict.get(args, "model") {
-        ModelCall, Ok(_) -> Error(user_action("switching models", "/model"))
+        ModelCall, Ok(_) -> Error(user_action("/model"))
         _, Error(_) ->
           case provider, given("effort") {
             None, None -> state(ctx, ModelGet)
@@ -312,8 +314,7 @@ fn compact_at() -> Command(Invocation) {
     None,
     fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "window") {
-        ModelCall, Ok(_) ->
-          Error(user_action("changing the context window", "/compact-at"))
+        ModelCall, Ok(_) -> Error(user_action("/compact-at"))
         _, Error(_) -> state(ctx, CompactAtGet)
         UserCall, Ok(raw) -> {
           use tokens <- result.try(case string.lowercase(string.trim(raw)) {
@@ -346,7 +347,7 @@ fn compact() -> Command(Invocation) {
     None,
     fn(ctx: Invocation, caller, args) {
       case caller {
-        ModelCall -> Error(user_action("compaction", "/compact"))
+        ModelCall -> Error(user_action("/compact"))
         UserCall ->
           state(ctx, Compact(option.from_result(dict.get(args, "strategy"))))
           |> result.map(Data)
@@ -406,9 +407,7 @@ fn raise_cap() -> Command(Invocation) {
     fn(ctx: Invocation, caller, args) {
       case caller {
         ModelCall ->
-          Error(
-            "the context cap is the user's choice; ask the user to run /raise-cap",
-          )
+          Error("Ask the user to run /raise-cap to change the context cap.")
         UserCall -> {
           use model <- result.try(case dict.get(args, "model") {
             Ok(model) -> Ok(model)

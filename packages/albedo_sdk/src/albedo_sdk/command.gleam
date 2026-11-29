@@ -564,7 +564,7 @@ fn run(
     ModelCall, Turn(..) ->
       Error(
         command.name
-        <> " submits a user turn and cannot run from the model; ask the user to run it",
+        <> " submits a user turn, so the model cannot run it. Ask the user to run it.",
       )
     UserCall, Turn(display, text, skill) if command.user_turn -> {
       use _ <- result.try(

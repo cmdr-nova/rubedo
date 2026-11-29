@@ -191,7 +191,9 @@ fn validate(
     {
       True -> Ok(Nil)
       False ->
-        Error("MCP subscription limits must be within 1..1024 and 1..4096")
+        Error(
+          "Events per session must be between 1 and 1024. Events per daemon must be between 1 and 4096.",
+        )
     },
   )
   use _ <- result.try(

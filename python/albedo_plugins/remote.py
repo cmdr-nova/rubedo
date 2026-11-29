@@ -1174,7 +1174,7 @@ class RemoteConnection:
         except asyncio.TimeoutError:
             return {
                 "ok": False,
-                "error": "remote job stop was not confirmed after 15s",
+                "error": "Albedo could not confirm that the remote job stopped within 15 seconds. It may still be running. Check the job before starting the work again.",
             }
         except Exception as error:
             return {

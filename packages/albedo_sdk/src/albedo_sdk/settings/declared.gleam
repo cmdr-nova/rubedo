@@ -193,7 +193,7 @@ pub fn patch(
       decode.dict(decode.string, decode.dict(decode.string, decode.dynamic)),
     )
     |> result.replace_error(invalid(
-      "values must map section names to objects of settings",
+      "Each key in values must be a settings section name. Its value must be an object with the settings to change.",
     )),
   )
   use sections <- result.map(
@@ -201,7 +201,11 @@ pub fn patch(
       let #(name, entries) = change
       use entry <- result.try(
         list.find(declared, fn(entry) { entry.declaration.section == name })
-        |> result.replace_error(invalid("no settings section named " <> name)),
+        |> result.replace_error(invalid(
+          "There is no settings section named "
+          <> name
+          <> ". Reload the extension settings to see the available sections.",
+        )),
       )
       use section <- result.try(
         list.try_fold(
@@ -214,7 +218,7 @@ pub fn patch(
             use field <- result.try(
               list.find(entry.declaration.fields, fn(field) { field.key == key })
               |> result.replace_error(invalid(
-                name <> " declares no setting " <> key,
+                "The " <> name <> " section has no setting named " <> key <> ".",
               )),
             )
             use _ <- result.try(case field.kind {

@@ -468,7 +468,7 @@ fn publish_overlay_and_reload(
         sdk_http_api.Failure(
           503,
           "overlay_update_uncertain",
-          "overlay publication has not been confirmed",
+          "Albedo could not confirm the editor MCP server update. It may still complete.",
         )
       acp_session.ReloadFailed(reason) ->
         sdk_http_api.Failure(503, "overlay_installed_reload_failed", reason)

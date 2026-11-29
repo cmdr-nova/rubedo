@@ -437,7 +437,7 @@ fn actions(session: String) -> List(client_api.Action) {
       id: "delete",
       label: "delete",
       keyboard_hint: "ctrl+x",
-      confirmation: Some("Delete this item?"),
+      confirmation: Some("Delete this scheduled prompt?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults(

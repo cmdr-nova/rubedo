@@ -436,7 +436,7 @@ fn actions(id: String) -> Result(client_api.Actions, String) {
       id: "stop",
       label: "stop",
       keyboard_hint: "ctrl+x",
-      confirmation: Some("stop this background job?"),
+      confirmation: Some("Stop this background job?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults(

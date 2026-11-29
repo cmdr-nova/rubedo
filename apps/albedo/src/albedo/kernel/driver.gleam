@@ -2068,7 +2068,9 @@ fn ticked(tick: Tick, state: State) -> Next {
           process.demonitor_process(waiter.caller)
           process.send(
             waiter.reply,
-            Error(StopFailed("remote job stop was not confirmed after 15s")),
+            Error(StopFailed(
+              "Albedo could not confirm that the remote job stopped within 15 seconds. It may still be running. Check the job before starting the work again.",
+            )),
           )
           let stopping = case remaining {
             [] -> dict.delete(state.stopping, id)

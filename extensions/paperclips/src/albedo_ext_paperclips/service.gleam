@@ -457,7 +457,7 @@ fn actions() -> List(client_api.Action) {
       id: "delete",
       label: "delete",
       keyboard_hint: "ctrl+d",
-      confirmation: Some("Delete this item?"),
+      confirmation: Some("Delete this paperclip?"),
       fields: [],
       operation: client_api.Operation(
         ..client_api.operation_defaults(

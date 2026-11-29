@@ -21,7 +21,7 @@ const invalid = #(400, "invalid_request", "invalid settings candidate")
 const unpublished = #(
   503,
   "settings_unavailable",
-  "settings could not be published",
+  "Albedo could not complete the settings request.",
 )
 
 const config =
@@ -82,7 +82,7 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
     Case("extension_settings", "{}", #(
       400,
       "invalid_request",
-      "values is required",
+      "Include a values object with the settings to change, grouped by section name.",
     )),
     Case("capabilities", "{\"choices\": \"changed\"}", #(
       409,
@@ -121,7 +121,7 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
     Case("providers", "{\"profiles\": {\"b\": {\"account_ids\": []}}}", #(
       400,
       "invalid_request",
-      "account_ids must not be empty",
+      "account_ids must contain at least one account ID. Send null to clear the list.",
     )),
     Case(
       "providers",
@@ -129,7 +129,7 @@ pub fn malformed_patches_answer_their_refusal_test() -> Nil {
       #(
         400,
         "credential_conflict",
-        "Clear account_id before selecting a rotation",
+        "Set account_id to null when selecting an account rotation.",
       ),
     ),
     Case("providers", "{\"profiles\": {\"b\": {\"account_id\": \"zz\"}}}", #(
@@ -194,10 +194,20 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
   use home <- with_home
   patch(home, "ui", "", "{\"tools\": true}")
   |> should_equal(
-    Error(#(428, "precondition_required", "If-Match is required")),
+    Error(#(
+      428,
+      "precondition_required",
+      "If-Match is required. Read this settings group and send its current ETag with the change.",
+    )),
   )
   patch(home, "ui", "\"stale\"", "{\"tools\": true}")
-  |> should_equal(Error(#(412, "precondition_failed", "settings changed")))
+  |> should_equal(
+    Error(#(
+      412,
+      "precondition_failed",
+      "These settings changed since you loaded them. Reload this settings group before applying your edits again.",
+    )),
+  )
   let assert Ok(etag) = etag(home, "mcp")
   patch_with(
     home,
@@ -215,7 +225,7 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
     Error(#(
       503,
       "settings_unavailable",
-      "settings recovery record is unsafe or unreadable",
+      "Albedo cannot safely read the settings recovery record.",
     )),
   )
 }

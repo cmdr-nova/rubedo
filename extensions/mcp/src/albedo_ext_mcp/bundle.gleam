@@ -378,7 +378,10 @@ pub fn call(
     #(operation, link)
   }
   case found {
-    Error(Nil) -> Error("MCP tool is unavailable")
+    Error(Nil) ->
+      Error(
+        "This MCP tool is unavailable in the current session. The request did not run.",
+      )
     Ok(#(operation, link)) ->
       albedo_protect.attempt(fn() { call_link(link, operation, arguments) })
       |> result.unwrap(Error("MCP request failed before dispatch"))

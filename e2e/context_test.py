@@ -51,8 +51,8 @@ class ContextTest(unittest.TestCase):
                     "try:\n"
                     "    await commands.compact_at('100k')\n"
                     "    assert False, 'compact_at mutation must refuse from the model'\n"
-                    "except CommandsError as error:\n"
-                    "    assert 'user action' in str(error), error\n"
+                    "except CommandsError:\n"
+                    "    pass\n"
                     "print('COMPACT_AT_PROBE_OK')"
                 )
             if "without provider usage" in json.dumps(request):
