@@ -153,6 +153,22 @@ pub trait Source {
     async fn receive(&mut self) -> Result<Option<Vec<u8>>, Self::Error>;
     /// Whether the request was canceled.
     fn canceled(&self) -> bool;
+    /// Lets the page run before more decoding.
+    async fn pause(&mut self);
+}
+
+/// Decoding steps between pauses. Each frame header, block, or skipped piece
+/// is one step, so a run of tiny blocks cannot keep the page busy.
+const PAUSE_STEPS: u32 = 256;
+
+/// Decoded bytes between pauses, so large blocks also share the page.
+const PAUSE_BYTES: usize = 1 << 20;
+
+/// The decoding done since the last pause.
+#[derive(Default)]
+struct Work {
+    steps: u32,
+    bytes: usize,
 }
 
 /// Why a body read stopped short of the body's end.
@@ -173,6 +189,7 @@ pub enum Stop<E> {
 /// through this, and so do the helper's tests.
 pub struct Body {
     state: State,
+    work: Work,
 }
 
 enum State {
@@ -190,12 +207,17 @@ impl Body {
         } else {
             State::Identity
         };
-        Self { state }
+        Self {
+            state,
+            work: Work::default(),
+        }
     }
 
     /// The next bytes of the body, or `None` at its end. Decoded output is
     /// never empty. Once the request is canceled, every read fails. The
     /// decoder is dropped as soon as the body ends, fails, or is canceled.
+    /// Decoding pauses every [`PAUSE_STEPS`] steps or [`PAUSE_BYTES`] bytes,
+    /// counted across reads.
     pub async fn read<S: Source>(
         &mut self,
         source: &mut S,
@@ -213,19 +235,30 @@ impl Body {
         if source.canceled() {
             return Err(Stop::Canceled);
         }
-        let decoder = match &mut self.state {
+        let Self { state, work } = self;
+        let decoder = match state {
             State::Identity => return source.receive().await.map_err(Stop::Source),
             State::Zstd(decoder) => decoder,
             State::Ended => return Ok(None),
             State::Failed => return Err(Stop::Failed),
         };
         loop {
+            if work.steps >= PAUSE_STEPS || work.bytes >= PAUSE_BYTES {
+                *work = Work::default();
+                source.pause().await;
+            }
             if source.canceled() {
                 return Err(Stop::Canceled);
             }
             match decoder.next() {
-                Ok(Some(bytes)) if !bytes.is_empty() => return Ok(Some(bytes)),
-                Ok(Some(_)) => continue,
+                Ok(Some(bytes)) => {
+                    work.steps += 1;
+                    work.bytes += bytes.len();
+                    if !bytes.is_empty() {
+                        return Ok(Some(bytes));
+                    }
+                    continue;
+                }
                 Ok(None) => {}
                 Err(Invalid) => return Err(Stop::Invalid),
             }
@@ -275,7 +308,9 @@ struct Frame {
 /// output, and one call returns at most the window and that output.
 pub struct Decoder {
     frames: FrameDecoder,
+    /// Input received and not yet decoded starts at `start`.
     input: Vec<u8>,
+    start: usize,
     step: Step,
     frame: Frame,
     /// Whether a zstd frame has begun. A coded body holds at least one.
@@ -295,13 +330,21 @@ impl Decoder {
         Self {
             frames,
             input: Vec::new(),
+            start: 0,
             step: Step::Frame,
             frame: Frame::default(),
             started: false,
         }
     }
 
+    fn rest(&self) -> &[u8] {
+        &self.input[self.start..]
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
+        // Compact once per refill rather than once per block.
+        self.input.drain(..self.start);
+        self.start = 0;
         self.input.extend_from_slice(bytes);
     }
 
@@ -319,24 +362,24 @@ impl Decoder {
     /// Checks the end of the stream: it must end between frames, after at
     /// least one frame. A frame that decodes to nothing counts.
     pub fn finish(&self) -> Result<(), Invalid> {
-        match (&self.step, self.input.is_empty(), self.started) {
+        match (&self.step, self.rest().is_empty(), self.started) {
             (Step::Frame, true, true) => Ok(()),
             _ => Err(Invalid),
         }
     }
 
     fn frame(&mut self) -> Result<Option<Vec<u8>>, Invalid> {
-        let Some(magic) = self.input.first_chunk::<4>() else {
+        let Some(magic) = self.rest().first_chunk::<4>() else {
             return Ok(None);
         };
         let magic = u32::from_le_bytes(*magic);
         if magic & 0xFFFF_FFF0 == 0x184D_2A50 {
             // A skippable frame: a length, then that many bytes to ignore,
             // discarded as they arrive.
-            let Some(&[a, b, c, d]) = self.input.get(4..8) else {
+            let Some(&[a, b, c, d]) = self.rest().get(4..8) else {
                 return Ok(None);
             };
-            self.input.drain(..8);
+            self.start += 8;
             self.step = Step::Skip {
                 remaining: u32::from_le_bytes([a, b, c, d]),
             };
@@ -345,7 +388,7 @@ impl Decoder {
         if magic != FRAME_MAGIC {
             return Err(Invalid);
         }
-        let Some(&descriptor) = self.input.get(4) else {
+        let Some(&descriptor) = self.rest().get(4) else {
             return Ok(None);
         };
         let single_segment = descriptor & 0x20 != 0;
@@ -357,13 +400,13 @@ impl Decoder {
         };
         let dictionary = [0, 1, 2, 4][usize::from(descriptor & 3)];
         let length = 5 + usize::from(!single_segment) + dictionary + content_size;
-        if self.input.len() < length {
+        if self.rest().len() < length {
             return Ok(None);
         }
         self.frames
-            .reset(&self.input[..length])
+            .reset(&self.input[self.start..][..length])
             .map_err(|_| Invalid)?;
-        self.input.drain(..length);
+        self.start += length;
         self.step = Step::Block;
         self.started = true;
         self.frame = Frame {
@@ -375,11 +418,11 @@ impl Decoder {
     }
 
     fn skip(&mut self, remaining: u32) -> Option<Vec<u8>> {
-        let count = self.input.len().min(remaining as usize);
+        let count = self.rest().len().min(remaining as usize);
         if count == 0 && remaining > 0 {
             return None;
         }
-        self.input.drain(..count);
+        self.start += count;
         let remaining = remaining - count as u32;
         self.step = if remaining == 0 {
             Step::Frame
@@ -390,7 +433,7 @@ impl Decoder {
     }
 
     fn block(&mut self) -> Result<Option<Vec<u8>>, Invalid> {
-        let Some(header) = self.input.first_chunk::<BLOCK_HEADER>() else {
+        let Some(header) = self.rest().first_chunk::<BLOCK_HEADER>() else {
             return Ok(None);
         };
         let header = u32::from_le_bytes([header[0], header[1], header[2], 0]);
@@ -406,17 +449,17 @@ impl Decoder {
         }
         let checksum = last && self.frame.checksum;
         let length = BLOCK_HEADER + body + if checksum { CHECKSUM } else { 0 };
-        if self.input.len() < length {
+        if self.rest().len() < length {
             return Ok(None);
         }
-        let mut source = &self.input[..length];
+        let mut source = &self.input[self.start..][..length];
         self.frames
             .decode_blocks(&mut source, BlockDecodingStrategy::UptoBlocks(1))
             .map_err(|_| Invalid)?;
         if !source.is_empty() {
             return Err(Invalid);
         }
-        self.input.drain(..length);
+        self.start += length;
         let output = self.frames.collect().unwrap_or_default();
         self.frame.produced += output.len() as u64;
         if self
@@ -449,7 +492,10 @@ impl Decoder {
 
 #[cfg(test)]
 mod tests {
-    use super::{Body, Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, Source, State, Stop, ask, coded};
+    use super::{
+        Body, Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, PAUSE_BYTES, PAUSE_STEPS, Source, State,
+        Stop, ask, coded,
+    };
     use crate::testgen::{self, Rng};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
@@ -743,7 +789,7 @@ mod tests {
                 sent += piece.len();
                 decoder.push(&piece);
                 while decoder.next().unwrap().is_some() {}
-                assert!(decoder.input.is_empty(), "kept skipped bytes");
+                assert!(decoder.rest().is_empty(), "kept skipped bytes");
             }
             // The stream ended inside the skippable frame.
             assert!(decoder.finish().is_err());
@@ -784,6 +830,7 @@ mod tests {
     struct Chunks {
         chunks: std::collections::VecDeque<Vec<u8>>,
         canceled: bool,
+        pauses: usize,
     }
 
     impl Source for Chunks {
@@ -796,11 +843,65 @@ mod tests {
         fn canceled(&self) -> bool {
             self.canceled
         }
+
+        async fn pause(&mut self) {
+            self.pauses += 1;
+        }
     }
 
     fn zstd_body() -> Body {
         let mut headers = vec![("content-encoding".to_owned(), "zstd".to_owned())];
         Body::new(&mut headers)
+    }
+
+    #[tokio::test]
+    async fn decoding_pauses_between_batches_of_steps() {
+        testgen::run_async(
+            "decoding_pauses_between_batches_of_steps",
+            30,
+            async |rng| {
+                // Runs of empty blocks, which decode to nothing, between blocks
+                // of a 128 KiB window's worth of content, all in one chunk.
+                let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
+                frame.extend_from_slice(&[0, 7 << 3]);
+                let (mut steps, mut content) = (1, Vec::new());
+                let blocks = 1 + rng.below(30);
+                for n in 0..blocks {
+                    let empty = rng.below(3000);
+                    for _ in 0..empty {
+                        frame.extend_from_slice(&[0, 0, 0]);
+                    }
+                    let last = n + 1 == blocks;
+                    let size = rng.below(MAX_BLOCK);
+                    let header = u32::from(last) | 1 << 1 | (size as u32) << 3;
+                    frame.extend_from_slice(&header.to_le_bytes()[..3]);
+                    frame.push(b'z');
+                    content.extend(std::iter::repeat_n(b'z', size));
+                    steps += empty + 1;
+                    if last {
+                        break;
+                    }
+                }
+                let mut source = Chunks {
+                    chunks: [frame].into(),
+                    canceled: false,
+                    pauses: 0,
+                };
+                let mut body = zstd_body();
+                let mut out = Vec::new();
+                while let Some(bytes) = body.read(&mut source).await.unwrap() {
+                    out.extend_from_slice(&bytes);
+                }
+                assert!(out == content);
+                let least = (steps / PAUSE_STEPS as usize).max(content.len() / PAUSE_BYTES);
+                assert!(
+                    source.pauses + 1 >= least,
+                    "{} pauses for {steps} steps",
+                    source.pauses
+                );
+            },
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -817,6 +918,7 @@ mod tests {
                 let mut source = Chunks {
                     chunks: [frame].into(),
                     canceled: false,
+                    pauses: 0,
                 };
                 let mut body = zstd_body();
                 for _ in 0..rng.below(3) {
@@ -853,6 +955,7 @@ mod tests {
                         .map(<[u8]>::to_vec)
                         .collect(),
                     canceled: false,
+                    pauses: 0,
                 };
                 let mut body = zstd_body();
                 let mut out = Vec::new();

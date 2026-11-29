@@ -764,6 +764,9 @@ impl coding::Source for Wire<'_> {
     fn canceled(&self) -> bool {
         false
     }
+    async fn pause(&mut self) {
+        tokio::task::yield_now().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

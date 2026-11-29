@@ -467,6 +467,11 @@ impl coding::Source for Received<'_> {
     fn canceled(&self) -> bool {
         *self.0.cancel.borrow()
     }
+    /// A timer task, unlike a resolved promise, lets the browser handle
+    /// input and paint before decoding goes on.
+    async fn pause(&mut self) {
+        time::sleep(Duration::ZERO).await;
+    }
 }
 
 impl IrohRequest {
