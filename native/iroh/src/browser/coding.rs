@@ -146,6 +146,66 @@ pub fn coded(headers: &mut Vec<(String, String)>) -> bool {
     zstd
 }
 
+/// What reading a response body needs from the stream beneath it.
+pub trait Source {
+    type Error;
+    /// The next bytes as they crossed the connection, or `None` at its end.
+    async fn receive(&mut self) -> Result<Option<Vec<u8>>, Self::Error>;
+}
+
+/// Why a body read stopped short of the body's end.
+#[derive(Debug)]
+pub enum Stop<E> {
+    /// The coded body is not one the decoder accepts.
+    Invalid,
+    /// The stream beneath failed.
+    Source(E),
+}
+
+/// A response body as the page reads it: the bytes as they arrive, or
+/// decoded when the response is zstd. The bindings read every paired body
+/// through this, and so do the helper's tests.
+pub struct Body {
+    decoder: Option<Box<Decoder>>,
+}
+
+impl Body {
+    /// The body of a response with `headers`, which [`coded`] adjusts.
+    pub fn new(headers: &mut Vec<(String, String)>) -> Self {
+        Self {
+            decoder: coded(headers).then(|| Box::new(Decoder::new())),
+        }
+    }
+
+    /// The next bytes of the body, or `None` at its end. Decoded output is
+    /// never empty.
+    pub async fn read<S: Source>(
+        &mut self,
+        source: &mut S,
+    ) -> Result<Option<Vec<u8>>, Stop<S::Error>> {
+        let Some(decoder) = self.decoder.as_mut() else {
+            return source.receive().await.map_err(Stop::Source);
+        };
+        loop {
+            match decoder.next() {
+                Ok(Some(bytes)) if !bytes.is_empty() => return Ok(Some(bytes)),
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(Invalid) => return Err(Stop::Invalid),
+            }
+            match source.receive().await.map_err(Stop::Source)? {
+                Some(bytes) => decoder.push(&bytes),
+                None => {
+                    return decoder
+                        .finish()
+                        .map(|()| None)
+                        .map_err(|Invalid| Stop::Invalid);
+                }
+            }
+        }
+    }
+}
+
 /// A coded body that is not a zstd stream this decoder accepts: corrupt,
 /// truncated, empty, failing its checksum or declared size, or declaring a
 /// window larger than [`MAX_WINDOW`].
@@ -655,27 +715,32 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_streams_fail_without_panicking() {
-        testgen::run("corrupt_streams_fail_without_panicking", 300, |rng| {
+    fn corrupt_streams_never_decode_to_other_bytes() {
+        testgen::run("corrupt_streams_never_decode_to_other_bytes", 300, |rng| {
             let content = self::content(rng);
             let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
             for _ in 0..1 + rng.below(4) {
                 let at = rng.below(stream.len());
                 stream[at] = rng.next() as u8;
             }
-            // The decoder returns output or an error; it must not panic.
+            // A changed stream may still be a valid one, such as a frame that
+            // declares a different window, but then its checksum holds and it
+            // decodes to the same content. It must not panic either way.
             let mut decoder = Decoder::new();
+            let mut out = Vec::new();
             for piece in stream.chunks(1 + rng.below(5000)) {
                 decoder.push(piece);
                 loop {
                     match decoder.next() {
-                        Ok(Some(_)) => {}
+                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
                         Ok(None) => break,
                         Err(Invalid) => return,
                     }
                 }
             }
-            let _ = decoder.finish();
+            if decoder.finish().is_ok() {
+                assert!(out == content, "decoded a corrupt stream to other bytes");
+            }
         });
     }
 

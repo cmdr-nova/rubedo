@@ -455,7 +455,10 @@ and its headers as they arrived, as `fetch` does with a coding it cannot decode.
 Page code therefore sees the decoded body, as it would from `fetch`. No browser
 decodes zstd through `DecompressionStream`, so the decoder ships in the
 bindings. It is the pure-Rust `ruzstd` crate, and only the WebAssembly build and
-the helper's tests compile it.
+the helper's tests compile it. `IrohRequest` reads every body through `Body` in
+`coding.rs`. The helper's
+[transport tests](../native/iroh/src/transport_test.rs) read a real companion's
+replies through that same reader.
 
 The decoder takes one block at a time. The format caps a block's output at 128
 KiB, but `ruzstd` checks that cap only while it runs a block's sequences. A

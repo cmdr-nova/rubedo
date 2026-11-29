@@ -730,6 +730,39 @@ async fn a_retiring_answer_without_headers_still_confirms_by_the_deadline() {
     opened.abort();
 }
 
+/// A response body as it crosses the browser's stream, in reads of at most
+/// 4 KiB, counted.
+struct Wire<'a> {
+    recv: &'a mut iroh::endpoint::RecvStream,
+    reads: usize,
+    bytes: usize,
+}
+
+impl<'a> Wire<'a> {
+    fn new(recv: &'a mut iroh::endpoint::RecvStream) -> Self {
+        Self {
+            recv,
+            reads: 0,
+            bytes: 0,
+        }
+    }
+}
+
+impl coding::Source for Wire<'_> {
+    type Error = iroh::endpoint::ReadError;
+
+    async fn receive(&mut self) -> std::result::Result<Option<Vec<u8>>, Self::Error> {
+        let mut chunk = vec![0; 4096];
+        let count = self.recv.read(&mut chunk).await?;
+        Ok(count.map(|count| {
+            self.reads += 1;
+            self.bytes += count;
+            chunk.truncate(count);
+            chunk
+        }))
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
     // Several blocks, so the body reaches the browser in many reads.
@@ -778,23 +811,22 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
     assert_eq!(response.status, 200);
     let length = ("content-length".to_owned(), coded.len().to_string());
     assert!(response.headers.contains(&length), "{:?}", response.headers);
-    assert!(coding::coded(&mut response.headers));
+    // The bindings' own body reader, as `IrohRequest` uses it.
+    let mut reader = coding::Body::new(&mut response.headers);
     assert!(!response.headers.contains(&length));
-
-    let mut decoder = coding::Decoder::new();
-    let (mut body, mut wire, mut reads) = (Vec::new(), 0, 0);
-    let mut chunk = vec![0; 4096];
-    while let Some(count) = recv.read(&mut chunk).await.unwrap() {
-        wire += count;
-        reads += 1;
-        decoder.push(&chunk[..count]);
-        while let Some(bytes) = decoder.next().unwrap() {
-            body.extend_from_slice(&bytes);
-        }
+    assert!(
+        !response
+            .headers
+            .iter()
+            .any(|(name, _)| name == "content-encoding")
+    );
+    let mut wire = Wire::new(&mut recv);
+    let mut body = Vec::new();
+    while let Some(bytes) = reader.read(&mut wire).await.unwrap() {
+        body.extend_from_slice(&bytes);
     }
-    decoder.finish().unwrap();
-    assert_eq!(wire, coded.len());
-    assert!(reads > 1);
+    assert_eq!(wire.bytes, coded.len());
+    assert!(wire.reads > 1);
     assert!(
         body == json,
         "decoded {} of {} bytes",
@@ -809,14 +841,14 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
         .await
         .unwrap();
     send.finish().unwrap();
-    let response: Response = read_json(&mut recv).await.unwrap();
-    assert!(
-        !response
-            .headers
-            .iter()
-            .any(|(name, _)| name == "content-encoding")
-    );
-    assert_eq!(recv.read_to_end(64).await.unwrap(), b"identity");
+    let mut response: Response = read_json(&mut recv).await.unwrap();
+    let mut reader = coding::Body::new(&mut response.headers);
+    let mut wire = Wire::new(&mut recv);
+    let mut body = Vec::new();
+    while let Some(bytes) = reader.read(&mut wire).await.unwrap() {
+        body.extend_from_slice(&bytes);
+    }
+    assert_eq!(body, b"identity");
     let seen = daemon.seen.lock().unwrap().clone();
     let asked = |path: &str| {
         seen.iter()

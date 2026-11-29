@@ -233,7 +233,7 @@ impl IrohClient {
         let exchange = Exchange::start(self.connection.clone(), request, Some(body));
         Ok(IrohRequest {
             exchange,
-            decoder: Mutex::new(None),
+            body: Mutex::new(None),
         })
     }
 
@@ -402,47 +402,34 @@ async fn until_cancel<T>(
 #[wasm_bindgen]
 pub struct IrohRequest {
     exchange: Exchange,
-    /// Set when the response is zstd: `read` yields the decoded body.
-    decoder: Mutex<Option<coding::Decoder>>,
+    /// Set once the response opens; decodes a zstd body.
+    body: Mutex<Option<coding::Body>>,
 }
 
 #[wasm_bindgen]
 impl IrohRequest {
     pub async fn response(&self) -> JsResult<String> {
         let mut response = self.exchange.ready().await?;
-        if coding::coded(&mut response.headers) {
-            *self.decoder.lock().await = Some(coding::Decoder::new());
-        }
+        *self.body.lock().await = Some(coding::Body::new(&mut response.headers));
         serde_json::to_string(&response)
             .map_err(|_| transport_error("Invalid Albedo response headers."))
     }
 
     pub async fn read(&self) -> JsResult<Option<Uint8Array>> {
-        let mut decoder = self.decoder.lock().await;
-        let Some(decoder) = decoder.as_mut() else {
-            return Ok(self
-                .received()
-                .await?
-                .map(|bytes| Uint8Array::from(&bytes[..])));
+        let mut body = self.body.lock().await;
+        let mut source = Received(&self.exchange);
+        let Some(body) = body.as_mut() else {
+            // The response has not opened, so there is no body yet.
+            return if *self.exchange.cancel.borrow() {
+                Err(aborted())
+            } else {
+                Ok(None)
+            };
         };
-        loop {
-            match decoder.next() {
-                Ok(Some(bytes)) if !bytes.is_empty() => {
-                    return Ok(Some(Uint8Array::from(&bytes[..])));
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) => {}
-                Err(coding::Invalid) => return Err(self.undecodable()),
-            }
-            match self.received().await? {
-                Some(bytes) => decoder.push(&bytes),
-                None => {
-                    return match decoder.finish() {
-                        Ok(()) => Ok(None),
-                        Err(coding::Invalid) => Err(self.undecodable()),
-                    };
-                }
-            }
+        match body.read(&mut source).await {
+            Ok(bytes) => Ok(bytes.map(|bytes| Uint8Array::from(&bytes[..]))),
+            Err(coding::Stop::Invalid) => Err(self.undecodable()),
+            Err(coding::Stop::Source(error)) => Err(error),
         }
     }
 
@@ -451,10 +438,14 @@ impl IrohRequest {
     }
 }
 
-impl IrohRequest {
-    /// The next bytes of the body as they crossed the connection.
-    async fn received(&self) -> JsResult<Option<Vec<u8>>> {
-        self.exchange
+/// The body bytes of an exchange as they cross the connection.
+struct Received<'a>(&'a Exchange);
+
+impl coding::Source for Received<'_> {
+    type Error = JsValue;
+
+    async fn receive(&mut self) -> JsResult<Option<Vec<u8>>> {
+        self.0
             .receive(async |recv| {
                 let mut chunk = vec![0; CHUNK_SIZE];
                 Ok(recv.read(&mut chunk).await?.map(|count| {
@@ -464,7 +455,9 @@ impl IrohRequest {
             })
             .await
     }
+}
 
+impl IrohRequest {
     /// Stops a response whose zstd body cannot be decoded.
     fn undecodable(&self) -> JsValue {
         self.exchange.close();
