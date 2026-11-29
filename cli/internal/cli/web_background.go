@@ -64,13 +64,17 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	// A gateway from another build is replaced with the same options and key,
 	// when it is a detached gateway that proves it owns web.json.
 	upgrade := false
-	if alive && !stop && staleGateway(manifest) {
+	dist := ""
+	if alive && !stop {
+		dist = detachedWebDist(manifest, deps.ProjectRoot)
+	}
+	if alive && !stop && staleGateway(manifest, dist) {
 		if err := detachedReplaceable(manifest); err != nil {
 			fmt.Fprintln(cmd.ErrOrStderr(), err)
 		} else {
 			upgrade = true
 		}
-	} else if alive && !stop && stuckGateway(manifest) {
+	} else if alive && !stop && stuckGateway(manifest, dist) {
 		fmt.Fprintln(cmd.ErrOrStderr(), errReplaceByHand)
 	}
 	// A failed replacement left the gateway it stopped to be started again.

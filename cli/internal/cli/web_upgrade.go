@@ -19,8 +19,9 @@ import (
 
 // A running gateway keeps the binary it started from but reads the web files
 // from disk, so after an upgrade it serves the new page without the tags and
-// headers the new page expects. A gateway that records another build in
-// web.json is replaced with the same options instead of reused.
+// headers the new page expects. A detached gateway that records another build
+// or another web files directory in web.json is replaced with the same
+// options instead of reused.
 //
 // A replacement is automatic, so it must not do what the user did not choose:
 // it signals only a detached gateway that proves it owns web.json, it checks
@@ -87,6 +88,25 @@ func prepareGateway(recorded *webui.Manifest, options webui.Options, projectRoot
 	if info, err := os.Stat(executable); err != nil || info.IsDir() {
 		return gatewayLaunch{}, fmt.Errorf("cannot find albedo-web at %s", executable)
 	}
+	dist, err := selectWebDist(recorded, projectRoot)
+	if err != nil {
+		return gatewayLaunch{}, err
+	}
+	args := serveArgs(options)
+	if recorded != nil {
+		if port := replacementPort(*recorded, options); port != 0 {
+			args = append(args, "--replace-port", strconv.Itoa(port))
+		}
+	}
+	return gatewayLaunch{Executable: executable, Args: args, WebDist: dist}, nil
+}
+
+// selectWebDist is the web files directory a detached gateway started now
+// serves, as an absolute path: ALBEDO_WEB_DIST from this shell, else the
+// directory the recorded gateway served, else web/dist in the checkout. The
+// first with an index.html wins. The staleness check, the launch, and the
+// check after the start all use it, so they agree on which files are current.
+func selectWebDist(recorded *webui.Manifest, projectRoot string) (string, error) {
 	var candidates []string
 	if dist := os.Getenv("ALBEDO_WEB_DIST"); dist != "" {
 		candidates = append(candidates, dist)
@@ -97,18 +117,24 @@ func prepareGateway(recorded *webui.Manifest, options webui.Options, projectRoot
 		candidates = append(candidates, recorded.WebDist)
 	}
 	candidates = append(candidates, filepath.Join(projectRoot, "web", "dist"))
-	args := serveArgs(options)
-	if recorded != nil {
-		if port := replacementPort(*recorded, options); port != 0 {
-			args = append(args, "--replace-port", strconv.Itoa(port))
-		}
-	}
 	for _, dist := range candidates {
 		if info, err := os.Stat(filepath.Join(dist, "index.html")); err == nil && !info.IsDir() {
-			return gatewayLaunch{Executable: executable, Args: args, WebDist: absolutePath(dist)}, nil
+			return absolutePath(dist), nil
 		}
 	}
-	return gatewayLaunch{}, fmt.Errorf("the web client is not built (%s has no index.html); set ALBEDO_WEB_DIST or run npm ci && npm run build in web/", strings.Join(candidates, ", "))
+	return "", fmt.Errorf("the web client is not built (%s has no index.html); set ALBEDO_WEB_DIST or run npm ci && npm run build in web/", strings.Join(candidates, ", "))
+}
+
+// detachedWebDist is the web files directory a restart of the recorded
+// gateway would serve when this command starts it, and empty for a gateway a
+// service manager starts with its own environment, or when no directory
+// qualifies.
+func detachedWebDist(manifest webui.Manifest, projectRoot string) string {
+	if manifest.Mode != webui.LaunchDetached {
+		return ""
+	}
+	dist, _ := selectWebDist(&manifest, projectRoot)
+	return dist
 }
 
 func absolutePath(path string) string {
@@ -124,19 +150,38 @@ func absolutePath(path string) string {
 // gateway that cannot prove it, so the user stops it where it runs.
 var errReplaceByHand = errors.New("albedo web is running an older build that this command cannot replace; stop it from its terminal or service manager, then run albedo web")
 
-// staleGateway reports whether a live gateway runs another build than the one
-// a restart would start. A gateway that one restart already failed to bring up
-// to this build is not stale again: restarting it would repeat the failure.
-func staleGateway(manifest webui.Manifest) bool {
+// upgradeTarget names what a restart brings a gateway up to: this build and,
+// for a gateway this command starts, the web files directory dist. An empty
+// dist leaves the directory to the gateway's launcher.
+func upgradeTarget(dist string) string {
 	build := webBuild()
-	return manifest.RunsOtherBuild(build) && manifest.FailedUpgrade != build
+	if build == "" || dist == "" {
+		return build
+	}
+	return build + "\n" + dist
+}
+
+// outdated reports whether a gateway runs another build than this one, or
+// serves another web files directory than dist. An update can change only the
+// web files. A gateway that recorded no directory, or an empty dist, proves
+// nothing about the files.
+func outdated(manifest webui.Manifest, dist string) bool {
+	build := webBuild()
+	return manifest.RunsOtherBuild(build) || build != "" && dist != "" && manifest.WebDist != "" && manifest.WebDist != dist
+}
+
+// staleGateway reports whether a live gateway differs from what a restart
+// would start (outdated). A gateway that one restart already failed to bring
+// up to the same target is not stale again: restarting it would repeat the
+// failure.
+func staleGateway(manifest webui.Manifest, dist string) bool {
+	return outdated(manifest, dist) && manifest.FailedUpgrade != upgradeTarget(dist)
 }
 
 // stuckGateway reports whether a restart already failed to bring the live
-// gateway up to this build.
-func stuckGateway(manifest webui.Manifest) bool {
-	build := webBuild()
-	return build != "" && manifest.FailedUpgrade == build && manifest.RunsOtherBuild(build)
+// gateway up to the same target.
+func stuckGateway(manifest webui.Manifest, dist string) bool {
+	return webBuild() != "" && manifest.FailedUpgrade == upgradeTarget(dist) && outdated(manifest, dist)
 }
 
 // gatewayOwned reports whether the process recorded in manifest is this home's
@@ -242,18 +287,18 @@ func startReplacement(ctx context.Context, recorded webui.Manifest, launch gatew
 		}
 		return webui.Manifest{}, fmt.Errorf("albedo web is down: it was stopped to start another build, and the replacement did not start: %w. Run albedo web to start it again with its previous settings", err)
 	}
-	return replacement, checkUpgraded(replacement, "albedo web --stop, then albedo web")
+	return replacement, checkUpgraded(replacement, launch.WebDist, "albedo web --stop, then albedo web")
 }
 
 // checkUpgraded reports an error when a gateway restarted to run this build
-// records another one. It marks the gateway so later commands do not repeat
-// the restart, and names what to run by hand.
-func checkUpgraded(replacement webui.Manifest, byHand string) error {
-	build := webBuild()
-	if build == "" || replacement.Build == build {
+// and serve dist records another build or directory. It marks the gateway so
+// later commands do not repeat the restart, and names what to run by hand. An
+// empty dist checks the build only.
+func checkUpgraded(replacement webui.Manifest, dist, byHand string) error {
+	if webBuild() == "" || !outdated(replacement, dist) {
 		return nil
 	}
-	replacement.FailedUpgrade = build
+	replacement.FailedUpgrade = upgradeTarget(dist)
 	if err := webui.WriteManifest(webui.ManifestPath(), replacement); err != nil {
 		return fmt.Errorf("albedo web restarted but still runs another build, and web.json could not record it: %w", err)
 	}
@@ -286,7 +331,7 @@ func restartStaleService(ctx context.Context, unit loginservice.WebUnit, manifes
 	if err != nil {
 		return replacement, err
 	}
-	return replacement, checkUpgraded(replacement, serviceByHand(unit))
+	return replacement, checkUpgraded(replacement, "", serviceByHand(unit))
 }
 
 // prepareServiceRestart checks a CLI login service before a restart for a
@@ -299,7 +344,7 @@ func prepareServiceRestart(ctx context.Context, unit loginservice.WebUnit, manif
 		return err
 	}
 	if !starts {
-		manifest.FailedUpgrade = webBuild()
+		manifest.FailedUpgrade = upgradeTarget("")
 		_ = webui.WriteManifest(webui.ManifestPath(), manifest)
 		return fmt.Errorf("%s still runs another build's definition; run %s", unit.Name(), serviceByHand(unit))
 	}
@@ -341,7 +386,7 @@ func ReplaceStaleWeb(ctx context.Context, projectRoot string) (bool, error) {
 	}
 	defer lock.Close()
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
-	if err != nil || !webui.ManifestAlive(manifest) || !staleGateway(manifest) {
+	if err != nil || !webui.ManifestAlive(manifest) || !staleGateway(manifest, detachedWebDist(manifest, projectRoot)) {
 		return false, nil
 	}
 	unit, err := loginservice.FindWebForControl(ctx, config.HomeDir())

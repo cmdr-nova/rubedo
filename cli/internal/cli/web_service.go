@@ -73,13 +73,13 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 	if installed && !restart && service.StartsThisInstallation() {
 		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
 			switch {
-			case staleGateway(manifest) && manifest.Mode != webui.LaunchDetached && manifest.Mode != webui.LaunchForeground:
+			case staleGateway(manifest, "") && manifest.Mode != webui.LaunchDetached && manifest.Mode != webui.LaunchForeground:
 				if err = prepareServiceRestart(ctx, service, manifest); err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), err)
 				} else {
 					restart, upgrade = true, true
 				}
-			case stuckGateway(manifest):
+			case stuckGateway(manifest, ""):
 				fmt.Fprintf(cmd.ErrOrStderr(), "albedo web is running an older build; run %s\n", serviceByHand(service))
 			}
 		}
@@ -145,7 +145,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		if err != nil {
 			return err
 		}
-		if err = checkUpgraded(replacement, serviceByHand(service)); err != nil {
+		if err = checkUpgraded(replacement, "", serviceByHand(service)); err != nil {
 			return err
 		}
 	}

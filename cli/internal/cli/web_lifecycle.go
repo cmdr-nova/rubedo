@@ -87,7 +87,7 @@ func webInstall() *cobra.Command {
 			// saved the new one. The refreshed definition starts this
 			// installation, so a gateway from another build restarts too.
 			manifest, readErr = webui.ReadManifest(webui.ManifestPath())
-			upgrade := staleGateway(manifest)
+			upgrade := staleGateway(manifest, "")
 			changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
 			if readErr == nil && webui.ManifestAlive(manifest) && changed {
 				if err = unit.Stop(cmd.Context()); err != nil {
@@ -104,7 +104,7 @@ func webInstall() *cobra.Command {
 					return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
 				}
 				if upgrade {
-					if err = checkUpgraded(replacement, serviceByHand(unit)); err != nil {
+					if err = checkUpgraded(replacement, "", serviceByHand(unit)); err != nil {
 						return err
 					}
 				}

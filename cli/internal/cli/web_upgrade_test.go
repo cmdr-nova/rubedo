@@ -187,7 +187,9 @@ func fakeStarts(t *testing.T, build string, fail error) *[]gatewayLaunch {
 			return fail
 		}
 		replacement := startFakeGateway(t)
-		writeGateway(t, webui.ManifestPath(), replacement.record(launchedOptions(t, launch.Args), build, "127.0.0.1"))
+		record := replacement.record(launchedOptions(t, launch.Args), build, "127.0.0.1")
+		record.WebDist = launch.WebDist
+		writeGateway(t, webui.ManifestPath(), record)
 		return nil
 	}
 	t.Cleanup(func() { startWebGateway = previous })
@@ -707,6 +709,40 @@ func TestAnUnprovenListenerGetsNoSignInLink(t *testing.T) {
 			}
 			if strings.Contains(out.String(), string(key)) || len(opened) != 0 {
 				t.Fatalf("an unproven listener got the key: output %q, opened %q", out.String(), opened)
+			}
+		})
+	}
+}
+
+// An update can change only the web files: a gateway of this build that
+// serves another directory than the one a start would select is replaced
+// with the new directory, and the replacement is then reused.
+func TestAGatewayServingOtherWebFilesIsReplaced(t *testing.T) {
+	for name, run := range upgradeEntries {
+		t.Run(name, func(t *testing.T) {
+			upgradeHome(t)
+			selected := os.Getenv("ALBEDO_WEB_DIST")
+			previous := t.TempDir()
+			if err := os.WriteFile(filepath.Join(previous, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			old := startFakeGateway(t)
+			record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			record.WebDist = previous
+			writeGateway(t, webui.ManifestPath(), record)
+			launches := fakeStarts(t, thisBuild, nil)
+			if err := run(t); err != nil {
+				t.Fatal(err)
+			}
+			if len(*launches) != 1 || (*launches)[0].WebDist != selected {
+				t.Fatalf("launches %+v, want one serving %s", *launches, selected)
+			}
+			waitExited(t, old.exited)
+			if err := run(t); err != nil {
+				t.Fatal(err)
+			}
+			if len(*launches) != 1 {
+				t.Fatalf("replaced the replacement: %d starts", len(*launches))
 			}
 		})
 	}

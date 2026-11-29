@@ -52,8 +52,8 @@ These actions restart the gateway for you and keep its options and sign-in key.
   Manager unit.
 - A Home Manager switch to a new package restarts the Home Manager gateway.
 - The next `albedo web` replaces a gateway in the background when that gateway
-  runs an older build. The same happens on `albedo web install` and when
-  `albedo` restarts the daemon for a new build.
+  runs an older build or serves older web files. The same happens on
+  `albedo web install` and when `albedo` restarts the daemon for a new build.
 
 Two kinds of gateway stay running. The first is a gateway that was already
 running when you upgraded from a release without this check. The CLI cannot
