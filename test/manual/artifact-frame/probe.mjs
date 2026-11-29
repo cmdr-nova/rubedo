@@ -44,6 +44,7 @@ const page = `<!doctype html><html><head><script>window.__albedo=${boot};${bridg
 <link rel="stylesheet" href="./style.css"><script src="./app.js"></script>
 <script type="module" src="./main.js"></script></head>
 <body><img id="dot" src="img/dot.png"><img id="set" srcset="img/dot.png 1x">
+<img id="comma" srcset="img/dot,small.png 1x">
 <a id="next" href="./two.html">two</a><iframe id="inner" src="./two.html"></iframe>
 <div id="late"></div>
 <script>
@@ -69,6 +70,20 @@ const tasks = {
   }),
   image: loaded(document.getElementById('dot')),
   srcset: loaded(document.getElementById('set')),
+  comma: loaded(document.getElementById('comma')),
+  // A missing candidate stays as written. Writing it back must not count as
+  // another change to answer, which would loop and starve every timer.
+  partial: new Promise((done) => {
+    const image = document.createElement('img');
+    document.body.append(image);
+    let writes = 0;
+    new MutationObserver(() => writes++).observe(image, {
+      attributes: true,
+      attributeFilter: ['srcset'],
+    });
+    image.srcset = 'img/dot.png 1x, img/missing.png 2x';
+    loaded(image).then((width) => setTimeout(() => done({ width, writes }), 300));
+  }),
   detached: (() => { const image = new Image(); image.src = './img/dot.png'; return loaded(image); })(),
   attribute: (() => { const image = new Image(); image.setAttribute('src', 'img/dot.png'); return loaded(image); })(),
   markup: (() => {
@@ -119,6 +134,7 @@ dispatchEvent(new CustomEvent('module-ran', { detail: value + lazy.default }));`
   [base + 'more.css']: ['text/css', ':root { --imported: yes; }'],
   [base + 'data.json']: ['application/json', '{"answer":42}'],
   [base + 'img/dot.png']: ['image/png', png],
+  [base + 'img/dot,small.png']: ['image/png', png],
 };
 
 // The app's side of the port: what ArtifactView and artifact-frame.ts do.
@@ -264,6 +280,8 @@ try {
       xhr: report.xhr,
       image: report.image,
       srcset: report.srcset,
+      comma: report.comma,
+      partial: report.partial,
       detached: report.detached,
       attribute: report.attribute,
       markup: report.markup,
@@ -286,6 +304,9 @@ try {
       // an element outside the page, and in markup added later.
       image: 1,
       srcset: 1,
+      // A comma inside an address, and a set with one missing file.
+      comma: 1,
+      partial: { width: 1, writes: 1 },
       detached: 1,
       attribute: 1,
       markup: 1,

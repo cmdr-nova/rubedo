@@ -156,17 +156,52 @@
       });
     }
 
+    /**
+     * Where each candidate's address lies in a `srcset` value, as [start, end]
+     * offsets. It follows the HTML grammar: an address runs to the next
+     * whitespace and may hold commas, a comma that ends it is not part of it,
+     * and a comma ends a candidate's descriptors outside parentheses.
+     */
+    function srcset(value) {
+      const found = [];
+      const space = (at) => ' \t\n\f\r'.includes(value[at]);
+      let at = 0;
+      while (at < value.length) {
+        while (at < value.length && (space(at) || value[at] === ',')) at++;
+        if (at === value.length) break;
+        const start = at;
+        while (at < value.length && !space(at)) at++;
+        let end = at;
+        while (end > start && value[end - 1] === ',') end--;
+        if (end > start) found.push([start, end]);
+        // An address that ended in a comma has no descriptors.
+        if (end < at) continue;
+        let inside = false;
+        for (; at < value.length; at++) {
+          if (value[at] === '(') inside = true;
+          else if (value[at] === ')') inside = false;
+          else if (value[at] === ',' && !inside) break;
+        }
+      }
+      return found;
+    }
+
+    /** A `srcset` value with each artifact file it names loaded. */
     async function candidates(value) {
-      const parts = await Promise.all(
-        value.split(',').map(async (candidate) => {
-          const [, lead, name, rest] =
-            /^(\s*)(\S+)(.*)$/s.exec(candidate) ?? [];
-          const path = artifactPath(name);
-          const url = path ? await fileUrl(path) : null;
-          return url ? lead + url + rest : candidate;
+      const ranges = srcset(value);
+      const urls = await Promise.all(
+        ranges.map(([start, end]) => {
+          const path = artifactPath(value.slice(start, end));
+          return path ? fileUrl(path) : null;
         }),
       );
-      return parts.join(',');
+      let written = value;
+      for (let index = ranges.length - 1; index >= 0; index--) {
+        const [start, end] = ranges[index];
+        if (urls[index])
+          written = written.slice(0, start) + urls[index] + written.slice(end);
+      }
+      return written;
     }
 
     // The browser's own setters, kept before the page can reach them.
@@ -184,40 +219,65 @@
       );
     }
 
+    /** The newest assignment the page made to each element's attributes. */
+    const assigned = new WeakMap();
+
     /**
      * Loads the artifact file an attribute names and points the attribute at
      * it. False when the value names something else, which the browser loads
      * itself.
+     *
+     * The page's own assignment (`explicit`) installs its result. A change
+     * seen afterwards, such as markup added later or the result of an earlier
+     * rewrite, is only reconciled: the attribute is written when the result
+     * differs from it and it still holds the value that was rewritten. A
+     * `srcset` with a missing candidate keeps that candidate, so writing it
+     * back regardless would be seen as another change, without end.
      */
-    function point(element, name, value) {
+    function point(element, name, value, explicit) {
       if (!NAMES.includes(name) || typeof value !== 'string') return false;
       // A link goes somewhere when followed. It loads nothing now.
       if (element.matches('a, area')) return false;
+      let result;
       if (name === 'srcset') {
         if (
-          !value
-            .split(',')
-            .some((part) => artifactPath(part.trim().split(/\s+/)[0]))
+          !srcset(value).some(([start, end]) =>
+            artifactPath(value.slice(start, end)),
+          )
         )
           return false;
-        candidates(value).then((set) => setAttribute.call(element, name, set));
-        return true;
+        result = candidates(value);
+      } else {
+        const path = artifactPath(value);
+        if (!path) return false;
+        if (element.matches('iframe, frame')) {
+          nest(element, path);
+          return true;
+        }
+        const load = element.matches('link[rel~="stylesheet" i]')
+          ? stylesheetUrl
+          : element.matches(
+                'script[type="module" i], link[rel~="modulepreload" i]',
+              )
+            ? moduleUrl
+            : fileUrl;
+        result = load(path);
       }
-      const path = artifactPath(value);
-      if (!path) return false;
-      if (element.matches('iframe, frame')) {
-        nest(element, path);
-        return true;
-      }
-      const load = element.matches('link[rel~="stylesheet" i]')
-        ? stylesheetUrl
-        : element.matches(
-              'script[type="module" i], link[rel~="modulepreload" i]',
-            )
-          ? moduleUrl
-          : fileUrl;
-      load(path).then((url) => {
-        if (url) setAttribute.call(element, name, url);
+      const names = assigned.get(element) ?? new Map();
+      assigned.set(element, names);
+      const turn = {};
+      if (explicit) names.set(name, turn);
+      result.then((written) => {
+        if (written == null) return;
+        if (explicit) {
+          // A later assignment to the same attribute wins.
+          if (names.get(name) === turn)
+            setAttribute.call(element, name, written);
+          return;
+        }
+        const now = element.getAttribute(name);
+        if (now === value && written !== now)
+          setAttribute.call(element, name, written);
       });
       return true;
     }
@@ -231,12 +291,12 @@
       for (const element of elements)
         for (const name of NAMES)
           if (element.hasAttribute(name))
-            point(element, name, element.getAttribute(name));
+            point(element, name, element.getAttribute(name), false);
     }
 
     // A page also names files after it loads: `image.src = './x.png'`.
     Element.prototype.setAttribute = function (name, value) {
-      if (point(this, String(name).toLowerCase(), String(value))) return;
+      if (point(this, String(name).toLowerCase(), String(value), true)) return;
       return setAttribute.call(this, name, value);
     };
     for (const key of Object.getOwnPropertyNames(window)) {
@@ -249,7 +309,7 @@
         Object.defineProperty(prototype, name, {
           ...property,
           set(value) {
-            if (!point(this, name, String(value)))
+            if (!point(this, name, String(value), true))
               property.set.call(this, value);
           },
         });
@@ -438,6 +498,7 @@
               record.target,
               record.attributeName,
               record.target.getAttribute(record.attributeName) ?? undefined,
+              false,
             );
           for (const node of record.addedNodes)
             if (node.nodeType === Node.ELEMENT_NODE) pointAll(node);
