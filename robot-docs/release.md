@@ -37,10 +37,14 @@ The deb, rpm, and Arch packages run
 (deb `postinst`, rpm `%post`, Arch `post_install` and `post_upgrade`). For each
 user with a running user service manager, it lists the active
 `albedo-web.service` and `systems.albedo.web-*.service` units and reads the
-program each loaded definition starts. It runs `systemctl --user try-restart`
-only on units whose program is one of this package's executables, so service
-gateways run the new `albedo-web`. Those are the `/usr/bin` launchers and
-`/usr/lib/albedo/bin/albedo` and `albedo-web` from
+program each loaded definition starts. It reads the `ExecStart` property as JSON
+through `busctl --user --json=short`, because `systemctl show` prints it as text
+that does not quote a path containing `;`. That needs systemd 240 or later and
+the user's session bus. A manager without them is skipped, and so is a unit
+whose definition starts more than one command. It runs
+`systemctl --user try-restart` only on units whose program is one of this
+package's executables, so service gateways run the new `albedo-web`. Those are
+the `/usr/bin` launchers and `/usr/lib/albedo/bin/albedo` and `albedo-web` from
 [nfpm.yaml](../release/packages/nfpm.yaml). The same rule decides whether a
 service starts this installation in
 [`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go). A Home
