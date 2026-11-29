@@ -20,6 +20,13 @@ fn host() -> qcheck.Generator(String) {
       qcheck.return(" "),
       qcheck.return("é"),
       qcheck.return(":"),
+      // Unicode format characters render as nothing, so a rule that skips
+      // them would show a name that looks plain but is not.
+      qcheck.return("\u{2066}"),
+      qcheck.return("\u{200B}"),
+      qcheck.return("\u{200D}"),
+      qcheck.return("\u{00AD}"),
+      qcheck.return("\u{FEFF}"),
     ])
   qcheck.generic_list(piece, qcheck.bounded_int(0, 12))
   |> qcheck.map(string.concat)
