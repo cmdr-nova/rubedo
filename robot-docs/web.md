@@ -96,7 +96,9 @@ restart service gateways with
 [`restart-web.sh`](../release/packages/restart-web.sh). Without one of these
 actions, a gateway started before an upgrade keeps its old binary. It serves the
 new page without the `albedo-gateway` mark, and the page shows the pairing
-screen until the user runs `albedo web --stop` and `albedo web`. Read
+screen until the user stops that gateway and runs `albedo web`. A gateway from a
+release before the ownership check cannot prove itself, so `albedo web --stop`
+refuses it and the user ends its process by hand. Read
 [Updating](../docs/web.md#updating).
 
 ## Paired browser
