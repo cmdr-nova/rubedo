@@ -348,6 +348,13 @@
     }
     const code = takeInvitation();
     if (code === null) return;
+    if (storageBlocked) {
+      // Hold the latest invitation for `start`, which opens it once storage
+      // works. Nothing reads it before then.
+      invitation = code;
+      carryInvitation(code);
+      return;
+    }
     if (accepting) {
       queuedInvitation = code;
       carryInvitation(code);

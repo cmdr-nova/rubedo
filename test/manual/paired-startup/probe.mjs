@@ -199,6 +199,42 @@ test('blocked site storage shows its own screen and redeems nothing', async () =
   await context.close();
 });
 
+test('a link opened while storage is blocked waits for a retry', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.storageBlocked = true;
+    const storage = window.localStorage;
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        if (window.storageBlocked)
+          throw new DOMException('blocked', 'SecurityError');
+        return storage;
+      },
+    });
+  });
+  await page.goto(`${origin}/#pair=first`);
+  const blocked = page.locator('main.gate[data-screen="storage"]');
+  await blocked.waitFor({ timeout: wait });
+
+  // A later link leaves the address at once and replaces the first, but
+  // nothing opens it while storage stays blocked.
+  await page.evaluate(() => (location.hash = 'pair=second'));
+  await page.waitForFunction(() => location.hash === '');
+  assert.equal(await screen(page), 'storage');
+  assert.deepEqual(await page.evaluate(() => window.fakeIroh ?? null), null);
+
+  await page.evaluate(() => (window.storageBlocked = false));
+  await page.getByRole('button', { name: 'try again' }).click();
+  await page
+    .locator('main.gate[data-screen="review"]')
+    .waitFor({ timeout: wait });
+  assert.deepEqual(await page.evaluate(() => window.fakeIroh.inspected), [
+    'second',
+  ]);
+  await context.close();
+});
+
 test('a stale-build reload carries only the invitation still open', async () => {
   const context = await browser.newContext();
   const page = await context.newPage();

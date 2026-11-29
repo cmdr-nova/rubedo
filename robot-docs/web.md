@@ -280,12 +280,15 @@ started page loads later counts as the workspace's. After the one reload a
 failed import shows the startup error, whose **try again** button reloads. The
 error screen and the workspace's loading line use only the styles in
 [`index.html`](../web/index.html), because the app's own stylesheet may be what
-failed. The optional input trace never stops startup. A page restored from the
-back-forward cache gave up the connection when it was hidden, so a page that
-showed the workspace reloads instead of reconnecting. If the gate cannot read
-site storage, it shows its own screen before any other, an invitation's review
-included. It keeps the invitation in memory and opens it when the user tries
-again.
+failed. The optional input trace never stops startup.
+
+A page restored from the back-forward cache gave up the connection when it was
+hidden, so a page that showed the workspace reloads instead of reconnecting. If
+the gate cannot read site storage, it shows its own screen before any other, an
+invitation's review included. It keeps the invitation in memory and opens it
+when the user tries again. A link opened while that screen shows leaves the
+address at once and replaces the invitation held in memory. Nothing opens it
+until a retry can read storage.
 
 Browser popout windows stay off in a paired browser. Clearing site data removes
 the pairing. Pairing again with a new invitation replaces the saved key. The
@@ -540,13 +543,13 @@ The [paired startup probe](../test/manual/paired-startup/probe.mjs) builds the
 client with a fake pairing binding and drives headless Chrome with real site
 storage and Web Locks. It checks that a waiting tab writes no board keys and
 keeps the first tab's saved boards when it takes over. It checks the blocked
-storage screen and which invitation a stale-build reload carries. It serves the
-same build as `albedo web` does too, and checks that a workspace file that stays
-missing reloads once and then shows the startup error on either kind of page,
-that **try again** recovers once the file is back, and that a missing popout
-file leaves the ordinary page alone. Run it from the repository root in the Nix
-development shell with `CHROME=$(command -v chrome-headless-shell)`. It needs no
-daemon and no network.
+storage screen, a link opened while storage is blocked, and which invitation a
+stale-build reload carries. It serves the same build as `albedo web` does too,
+and checks that a workspace file that stays missing reloads once and then shows
+the startup error on either kind of page, that **try again** recovers once the
+file is back, and that a missing popout file leaves the ordinary page alone. Run
+it from the repository root in the Nix development shell with
+`CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no network.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in
