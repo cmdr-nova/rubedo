@@ -42,7 +42,12 @@ const png = Buffer.from(
 // Each way a page can name one of its own files, with what it should find.
 const page = `<!doctype html><html><head><script>window.__albedo=${boot};${bridge}</script>
 <link rel="stylesheet" href="./style.css"><script src="./app.js"></script>
-<script type="importmap">{ "imports": { "named": "./lib/named.js" } }</script>
+<script type="importmap">{ "imports": {
+  "named": "./lib/named.js",
+  "https://artifact.invalid/frame/art1.k3y/2/other.js": "./lib/named.js",
+  "HTTPS://ARTIFACT.INVALID:443/frame/art1.k3y/2/other.js": "data:text/javascript,export const six = 0"
+} }</script>
+<script type="importmap">null</script>
 <script type="module" src="./main.js"></script></head>
 <body><img id="dot" src="img/dot.png"><img id="set" srcset="img/dot.png 1x">
 <img id="comma" srcset="img/dot,small.png 1x">
@@ -689,7 +694,9 @@ try {
       // A frame on another page of the artifact, which loads its own script.
       nested: true,
       // A module with a static import, an import above its folder, and a
-      // dynamic one: 6 + 1 + 35. A string that reads like an import stays as
+      // dynamic one: 6 + 1 + 35. The page's import map names the address
+      // the document gives other.js, spelled two ways, and a second map is
+      // null; neither changes what loads. A string that reads like an import stays as
       // written, two modules that import each other load, a name from the
       // page's import map reaches its file, and import.meta stays the
       // module's own.

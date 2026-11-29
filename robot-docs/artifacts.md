@@ -161,6 +161,9 @@ the reference at it:
   any module runs sends that address to the module's blob URL, so modules may
   import each other in a cycle. The page's own import map is merged into that
   one, and its entries that name the artifact's files point at their blob URLs.
+  Keys are compared as the browser compares them, resolved against the
+  document's address. The made-up addresses win over any spelling of them in the
+  page's map. A page map that is not an object maps nothing.
 - Requests: `fetch` and `XMLHttpRequest`. The bridge's saves use `fetch`. Both
   send the page's method and body through the same path. An asynchronous
   `XMLHttpRequest` then loads the reply's bytes from a blob, so its response

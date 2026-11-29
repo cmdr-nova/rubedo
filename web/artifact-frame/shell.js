@@ -414,6 +414,41 @@ function shell() {
    * at their blob addresses. Removes the page's own maps from `parsed`,
    * since some browsers take only the first map of a page.
    */
+  /** Whether a value of an import map is a JSON object. */
+  const isMap = (value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+
+  /**
+   * An import map key as the browser compares it: an address resolved
+   * against the document's, or a bare name as written. Null for a key the
+   * browser ignores.
+   */
+  function keyOf(key) {
+    if (key === '') return null;
+    try {
+      return /^\.{0,2}\//.test(key)
+        ? new URL(key, document.baseURI).href
+        : new URL(key).href;
+    } catch {
+      return /^\.{0,2}\//.test(key) ? null : key;
+    }
+  }
+
+  /**
+   * Adds a map's entries under their keys as the browser compares them. In
+   * one map a later key wins, as the browser reads it. Between maps the
+   * first wins, as a browser that takes several merges them.
+   */
+  function merge(into, entries, value = (target) => target) {
+    const found = {};
+    for (const [key, target] of Object.entries(isMap(entries) ? entries : {})) {
+      const normal = keyOf(key);
+      if (normal !== null) found[normal] = target;
+    }
+    for (const [key, target] of Object.entries(found))
+      if (!Object.hasOwn(into, key)) into[key] = value(target);
+  }
+
   async function importMap(parsed) {
     const imports = {};
     const scopes = {};
@@ -428,29 +463,46 @@ function shell() {
       } catch {
         continue;
       }
-      const targets = async (entries) => {
-        const out = {};
-        for (const [name, target] of Object.entries(entries ?? {})) {
-          const path = typeof target === 'string' && artifactPath(target);
-          out[name] = path ? ((await moduleUrl(path)) ?? target) : target;
-        }
-        return out;
-      };
-      Object.assign(imports, await targets(own.imports));
+      // A map that is not an object maps nothing.
+      if (!isMap(own)) continue;
+      merge(imports, own.imports);
       // A scope names the address of a module that imports. The page's own
       // modules have blob addresses, so a scope of the page's folders
       // never applies.
-      for (const [prefix, entries] of Object.entries(own.scopes ?? {}))
-        if (!artifactPath(prefix)) scopes[prefix] = await targets(entries);
-      Object.assign(integrity, own.integrity ?? {});
+      const kept = {};
+      for (const [prefix, entries] of Object.entries(
+        isMap(own.scopes) ? own.scopes : {},
+      ))
+        if (!artifactPath(prefix)) kept[prefix] = entries;
+      merge(scopes, kept, (entries) => {
+        const out = {};
+        merge(out, entries);
+        return out;
+      });
+      merge(integrity, own.integrity);
     }
+    // Entries that name the artifact's files point at their blob addresses.
+    const targets = async (entries) => {
+      for (const [name, target] of Object.entries(entries)) {
+        const path = typeof target === 'string' && artifactPath(target);
+        if (path) entries[name] = (await moduleUrl(path)) ?? target;
+      }
+    };
+    await targets(imports);
+    for (const entries of Object.values(scopes)) await targets(entries);
     while (setSize(early)) await SafePromise.all([...early]);
     for (const [key, made] of loads)
       if (key.startsWith('module ')) {
         const url = await made;
         if (url) mapSet(mapped, key.slice('module '.length), url);
       }
-    for (const [path, url] of mapped) imports[moduleKey(path)] = url;
+    // The made-up address of each module is this document's own: an entry
+    // of the page's for the same address, however spelled, gives way.
+    for (const [path, url] of mapped) {
+      const key = keyOf(moduleKey(path));
+      delete imports[key];
+      imports[key] = url;
+    }
     if (!Object.keys(imports).length && !Object.keys(scopes).length) return;
     const map = parsed.createElement('script');
     map.type = 'importmap';
