@@ -75,6 +75,27 @@ export async function readSigner(id: string) {
   };
 }
 
+/**
+ * Points the saved pairing `id` at `relay` and keeps its key. A relay move
+ * made from this browser keeps its grant, and the computer keeps its
+ * computer ID, so the browser reconnects through the new relay unchanged.
+ */
+export async function changeSignerRelay(id: string, relay: string) {
+  await navigator.locks.request(pairingKey, async () => {
+    const signer: Signer | undefined = await transaction('readonly', (store) =>
+      store.get(id),
+    );
+    if (!signer) return;
+    const host = { ...JSON.parse(signer.host), relay };
+    await transaction('readwrite', (store) =>
+      store.put(
+        { host: JSON.stringify(host), key: signer.key } satisfies Signer,
+        id,
+      ),
+    );
+  });
+}
+
 export async function retainSigners(active: string | null) {
   const keys = await transaction('readonly', (store) => store.getAllKeys());
   for (const key of keys) {

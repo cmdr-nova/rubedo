@@ -200,6 +200,20 @@ endpoint key, and the daemon decides whether an invitation has expired. If a
 long relay address or web address makes the link too long for the QR encoder,
 the user opens the printed link instead.
 
+[`pairing.svelte.ts`](../web/src/lib/settings/pairing.svelte.ts) owns the
+requests of the pairing settings. In a paired browser, turning pairing off or
+moving the relay ends the connection the page talks through. The store sends
+nothing on that connection after such a change. After turning pairing off it
+shows the off state without reading the listing. After a relay move it saves the
+relay the daemon reports with the browser's key, through `changeSignerRelay` in
+[`pairing-key.ts`](../web/src/lib/pairing-key.ts). It then waits for the
+transport's next connection before it asks for the invitation. The grant and the
+computer ID survive a relay move, so the same key works on the new relay. Each
+listing read takes a number, and starting a change makes every read in flight
+stale, so an older read cannot erase a new invitation.
+[`pairing-settings.test.mjs`](../web/scripts/pairing-settings.test.mjs) checks
+the requests each mode sends.
+
 Pairing screens use one set of words. Keep it that way in
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte), in
 [`PairingSettings.svelte`](../web/src/lib/settings/PairingSettings.svelte), and
@@ -484,8 +498,11 @@ invitation. It checks that copied Web Storage fails and that a bad proof fails.
 It checks the non-extractable key. It also checks rename, disable and re-enable,
 reconnect after a browser restart and after a daemon restart, pairing again
 while paired, and removal. After removal the browser must forget its key, and
-its old invitation must fail. Run the probe from the repository root in the Nix
-development shell.
+its old invitation must fail. From the paired page's own settings, the probe
+moves the relay and back, and it turns pairing off. The page must get each
+answer, follow the relay, and reconnect once the computer turns pairing back on.
+`ALBEDO_PAIRING_OTHER_RELAY` names the second relay. Run the probe from the
+repository root in the Nix development shell.
 
 ```sh
 ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \

@@ -1,40 +1,59 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import {
-    ApiError,
-    changePairedBrowser,
-    changePairingAddresses,
-    pairingSettings,
-    createPairingInvitation,
-    disablePairing,
-    type PairedBrowser,
-  } from '../api';
+  import { type PairedBrowser } from '../api';
   import { computerID } from '../invitation';
-  import { addressChange, relayWouldChange } from './pairing-addresses';
+  import { paired } from '../mode';
+  import { changeSignerRelay, pairingKey } from '../pairing-key';
+  import { onApiReconnect } from '../transport';
+  import { relayWouldChange } from './pairing-addresses';
+  import { PairingStore, type PairedLink } from './pairing.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
-  let listing = $state<Awaited<ReturnType<typeof pairingSettings>>>();
-  let busy = $state(false);
-  let error = $state('');
+  // How long a relay move waits for this browser to reconnect through the
+  // new relay. The computer first starts albedo-iroh there and registers.
+  const reconnectMs = 90_000;
+
+  const link: PairedLink | undefined = paired
+    ? {
+        async moveRelay(relay) {
+          const signer = localStorage.getItem(pairingKey);
+          if (signer) await changeSignerRelay(signer, relay);
+        },
+        reconnected() {
+          let cancel = () => {};
+          const done = new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              stop();
+              reject(new Error('couldn’t reconnect through the new relay.'));
+            }, reconnectMs);
+            const stop = onApiReconnect(() => {
+              cancel();
+              resolve();
+            });
+            cancel = () => {
+              clearTimeout(timer);
+              stop();
+            };
+          });
+          return { done, cancel: () => cancel() };
+        },
+      }
+    : undefined;
+
+  const settings = new PairingStore(link);
   let inviteName = $state('');
   // Undefined until edited, so the fields follow the saved addresses.
   let webUrl = $state<string>();
   let relay = $state<string>();
   // The listing as it was when an address was first edited. A refresh keeps
   // the edits, so the change has to name what the user was looking at.
-  let editingFrom = $state<typeof listing>();
+  let editingFrom = $state<typeof settings.listing>();
 
   function edit(field: 'web' | 'relay', value: string) {
-    editingFrom ??= listing;
+    editingFrom ??= settings.listing;
     if (field === 'web') webUrl = value;
     else relay = value;
   }
-  let invitation = $state<{
-    link: string;
-    expires: number;
-    endpoint: string;
-    relay: string;
-  }>();
   let copied = $state(false);
   let editing = $state('');
   let editedName = $state('');
@@ -42,97 +61,37 @@
 
   onMount(() => {
     const read = new AbortController();
-    void refresh(read.signal);
+    void settings.refresh(read.signal);
     const onFocus = () => {
-      if (!busy) void refresh(read.signal);
+      if (!settings.busy && settings.phase === 'ready')
+        void settings.refresh(read.signal);
     };
     window.addEventListener('focus', onFocus);
+    const stop = onApiReconnect(() => settings.reconnect());
     return () => {
       window.removeEventListener('focus', onFocus);
+      stop();
       read.abort();
     };
   });
 
-  function report(errorValue: unknown) {
-    error =
-      errorValue instanceof Error ? errorValue.message : String(errorValue);
+  function forget() {
+    webUrl = relay = editingFrom = undefined;
   }
 
-  async function refresh(signal?: AbortSignal) {
-    try {
-      const updated = await pairingSettings(signal);
-      if (!signal?.aborted) {
-        listing = updated;
-        // The daemon drops an open invitation when pairing is turned off or
-        // the relay moves, here or from the CLI.
-        if (
-          invitation &&
-          (!updated.enabled || updated.relay !== invitation.relay)
-        )
-          invitation = undefined;
-        // A failed background refresh must not linger over a fresh list.
-        if (!busy) error = '';
-      }
-    } catch (failure) {
-      if (!signal?.aborted) {
-        if (failure instanceof ApiError && [401, 403].includes(failure.status))
-          listing = undefined;
-        report(failure);
-      }
-    }
-  }
-
-  async function apply(action?: () => Promise<void>) {
-    if (busy) return;
-    busy = true;
-    error = '';
-    try {
-      await action?.();
-    } catch (failure) {
-      report(failure);
-    } finally {
-      await refresh();
-      busy = false;
-    }
-  }
-
-  async function create() {
-    await apply(async () => {
-      const saved = listing;
-      if (!saved) return;
-      // Save edited addresses first, so the invitation carries them. The
-      // change is made from the addresses shown when editing began, so the
-      // daemon refuses it if they changed elsewhere since.
-      const from = editingFrom ?? saved;
-      const change = addressChange(from, { web_url: webUrl, relay });
-      if (Object.keys(change).length) {
-        try {
-          const now = await changePairingAddresses(from.etag, change);
-          // The daemon cancels an open invitation when the relay moves.
-          if (now.relay !== saved.relay) invitation = undefined;
-        } catch (failure) {
-          // Show what the addresses are now instead of the stale edits.
-          if (failure instanceof ApiError && failure.status === 412)
-            webUrl = relay = editingFrom = undefined;
-          throw failure;
-        }
-      }
-      webUrl = relay = editingFrom = undefined;
-      const value = await createPairingInvitation(inviteName.trim());
-      const { web_url: page, ...fields } = value;
-      const encoded = btoa(JSON.stringify({ ...fields, v: 1 }))
-        .replaceAll('+', '-')
-        .replaceAll('/', '_')
-        .replace(/=+$/, '');
-      invitation = {
-        link: page + '#pair=' + encoded,
-        expires: value.expires_at,
-        endpoint: value.endpoint_id,
-        relay: value.relay,
-      };
-      copied = false;
-      inviteName = '';
-    });
+  function create() {
+    void settings.create(
+      inviteName,
+      { web_url: webUrl, relay },
+      editingFrom,
+      () => {
+        forget();
+        copied = false;
+        inviteName = '';
+      },
+      // Show what the addresses are now instead of the stale edits.
+      forget,
+    );
   }
 
   async function copy(link: string) {
@@ -140,29 +99,20 @@
       await navigator.clipboard.writeText(link);
       copied = true;
     } catch {
-      error = 'couldn’t copy. select the link and copy it yourself.';
+      settings.error = 'couldn’t copy. select the link and copy it yourself.';
     }
   }
 
   function rename(browser: PairedBrowser) {
-    void apply(async () => {
-      await changePairedBrowser(browser.id, editedName);
-      editing = '';
-    });
+    void settings.rename(browser, editedName, () => (editing = ''));
   }
 
   function confirm() {
     const choice = confirming;
     if (!choice) return;
-    void apply(async () => {
-      if (choice === 'stop') {
-        await disablePairing();
-        invitation = undefined;
-      } else {
-        await changePairedBrowser(choice.browser.id);
-      }
-      confirming = undefined;
-    });
+    const done = () => (confirming = undefined);
+    if (choice === 'stop') void settings.disable(done);
+    else void settings.remove(choice.browser, done);
   }
 
   function date(seconds: number) {
@@ -185,19 +135,48 @@
 
 {#snippet confirmation(action: string)}
   <div class="actions">
-    <button disabled={busy} onclick={() => (confirming = undefined)}
+    <button disabled={settings.busy} onclick={() => (confirming = undefined)}
       >cancel</button
     >
-    <button class="danger" disabled={busy} onclick={confirm}>{action}</button>
+    <button class="danger" disabled={settings.busy} onclick={confirm}
+      >{action}</button
+    >
   </div>
 {/snippet}
 
-{#if error}
-  <p class="warn" role="alert">{error}</p>
+{#if settings.error}
+  <p class="warn" role="alert">{settings.error}</p>
 {/if}
 
-{#if listing}
+{#if settings.phase === 'paused'}
+  <div class="card notice" role="status" data-phase="paused">
+    <p class="state">
+      <span class="dot"></span>pairing is off
+    </p>
+    <p class="sub">
+      this browser disconnected with it. to turn pairing back on, run <code
+        >albedo pair</code
+      > on your computer, or create an invitation in its settings. this browser then
+      reconnects on its own.
+    </p>
+  </div>
+{:else if settings.phase === 'unknown'}
+  <div class="card notice" role="alert" data-phase="unknown">
+    <p class="state">
+      <span class="dot"></span>connection lost
+    </p>
+    <p class="sub">
+      the connection closed before your computer answered, so the change may not
+      have been saved. this browser reconnects when it can. check here again
+      then.
+    </p>
+  </div>
+{:else if settings.listing}
+  {@const listing = settings.listing}
   <div class="panels">
+    {#if settings.phase === 'reconnecting'}
+      <p class="muted" role="status">reconnecting through the new relay…</p>
+    {/if}
     <SettingsPanel label="pairing">
       <div class="group-head">
         <p class="state" data-pairing={listing.enabled ? 'on' : 'off'}>
@@ -210,7 +189,7 @@
           >
         </p>
         {#if listing.enabled && confirming !== 'stop'}
-          <button disabled={busy} onclick={() => (confirming = 'stop')}
+          <button disabled={settings.busy} onclick={() => (confirming = 'stop')}
             >disable</button
           >
         {/if}
@@ -227,7 +206,7 @@
         class="group"
         onsubmit={(event) => {
           event.preventDefault();
-          void create();
+          create();
         }}
       >
         <h4>invite an app</h4>
@@ -264,22 +243,29 @@
         </div>
         {#if relayWouldChange(listing.relay, relay, listing.default_relay)}
           <p class="warn" id="relay-note">
-            a new relay disconnects every paired app. each one needs a new
-            invitation.
+            {#if link}
+              a new relay disconnects every other paired app. each one needs a
+              new invitation. this browser reconnects on its own.
+            {:else}
+              a new relay disconnects every paired app. each one needs a new
+              invitation.
+            {/if}
           </p>
         {/if}
         <div class="inline">
-          <button class="primary" disabled={busy}>create invitation</button>
+          <button class="primary" disabled={settings.busy}
+            >create invitation</button
+          >
           <span class="sub"
             >pairs one app · lasts five minutes · replaces the last invitation</span
           >
         </div>
       </form>
-      {#if invitation}
+      {#if settings.invitation}
         <div class="card">
           <div class="head">
             <strong>invitation ready</strong>
-            <span class="tag">expires {time(invitation.expires)}</span>
+            <span class="tag">expires {time(settings.invitation.expires)}</span>
           </div>
           <div class="inline">
             <input
@@ -287,23 +273,25 @@
               id="invitation-link"
               aria-label="invitation link"
               readonly
-              value={invitation.link}
+              value={settings.invitation.link}
               onclick={(event) => event.currentTarget.select()}
             />
-            <button onclick={() => invitation && void copy(invitation.link)}
+            <button
+              onclick={() =>
+                settings.invitation && void copy(settings.invitation.link)}
               >{copied ? 'copied' : 'copy link'}</button
             >
             <a
               class="button"
-              href={invitation.link}
+              href={settings.invitation.link}
               target="_blank"
               rel="noopener noreferrer">open link</a
             >
           </div>
           <p class="sub">
             open the link in the app you want to pair and check it shows
-            computer ID <code>{computerID(invitation.endpoint)}</code>. anyone
-            with the link can pair, so keep it private.
+            computer ID <code>{computerID(settings.invitation.endpoint)}</code>.
+            anyone with the link can pair, so keep it private.
           </p>
         </div>
       {/if}
@@ -312,7 +300,9 @@
     <SettingsPanel label="paired apps">
       <div class="group-head">
         <h4>paired apps</h4>
-        <button disabled={busy} onclick={() => apply()}>refresh</button>
+        <button disabled={settings.busy} onclick={() => settings.apply()}
+          >refresh</button
+        >
       </div>
       <ul class="cards">
         {#each listing.browsers as browser (browser.id)}
@@ -321,7 +311,7 @@
               <strong>{browser.name}</strong>
               <div class="actions end">
                 <button
-                  disabled={busy}
+                  disabled={settings.busy}
                   onclick={() => {
                     editing = browser.id;
                     editedName = browser.name;
@@ -329,7 +319,7 @@
                 >
                 <button
                   class="danger"
-                  disabled={busy}
+                  disabled={settings.busy}
                   onclick={() => (confirming = { browser })}>remove</button
                 >
               </div>
@@ -367,7 +357,9 @@
                   maxlength={80}
                   required
                 />
-                <button disabled={busy || !editedName.trim()}>save</button>
+                <button disabled={settings.busy || !editedName.trim()}
+                  >save</button
+                >
                 <button type="button" onclick={() => (editing = '')}
                   >cancel</button
                 >
@@ -380,13 +372,13 @@
       </ul>
     </SettingsPanel>
   </div>
-{:else if !error}
+{:else if !settings.error}
   <p class="muted" role="status">loading pairings…</p>
 {:else}
   <button
     onclick={() => {
-      error = '';
-      void refresh();
+      settings.error = '';
+      void settings.refresh();
     }}>try again</button
   >
 {/if}

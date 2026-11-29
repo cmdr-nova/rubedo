@@ -16,6 +16,10 @@ const evidence = process.env.ALBEDO_PAIRING_EVIDENCE;
 const root = normalize(process.env.SITE_DIST);
 // The relay adds a few seconds to every connection.
 const relayWait = 45_000;
+// A second public relay for the relay move made from the paired page.
+const otherRelay =
+  process.env.ALBEDO_PAIRING_OTHER_RELAY ??
+  'https://euc1-1.relay.n0.iroh.link/';
 
 // Serve web/dist as a static host would, with the rules in its _headers file.
 function parseHeaders(text) {
@@ -232,16 +236,26 @@ async function refreshAdmin(admin) {
     'the pairing list to refresh',
   );
 }
-async function createInvitation(admin, name = '') {
+async function createInvitation(admin, name = '', timeout = relayWait) {
   const field = admin.locator('#invitation-link');
   const before = (await field.count()) ? await field.inputValue() : '';
   await admin.locator('#invitation-name').fill(name);
   await button(admin, 'create invitation').click();
-  return until(async () => {
-    const value = (await field.count()) ? await field.inputValue() : '';
-    return value && value !== before ? value : false;
-  }, 'a new invitation link');
+  return until(
+    async () => {
+      const value = (await field.count()) ? await field.inputValue() : '';
+      return value && value !== before ? value : false;
+    },
+    'a new invitation link',
+    timeout,
+  );
 }
+// The relay an invitation link names.
+function invitedRelay(link) {
+  const encoded = new URL(link).hash.replace(/^#pair=/, '');
+  return JSON.parse(Buffer.from(encoded, 'base64url').toString()).relay;
+}
+const settingsPhase = (page, phase) => page.locator(`[data-phase="${phase}"]`);
 const pairingStatus = (admin, state) =>
   admin.locator(`p.state[data-pairing="${state}"]`);
 const card = (admin, id) =>
@@ -582,6 +596,49 @@ async function probe() {
     await admin.screenshot({ path: join(evidence, 'paired-settings.png') });
     await paired.screenshot({ path: join(evidence, 'reconnected-phone.png') });
     step('Reconnected after a daemon restart, which recorded the connection.');
+
+    // A relay move from the paired page stops the connection that carries
+    // it. The page still gets the answer, follows the relay with its key,
+    // and creates the invitation through the new relay. Then it moves back.
+    await goSettings(paired, 'pairing');
+    await paired.locator('#pairing-relay').fill(otherRelay);
+    const moved = await createInvitation(paired, '', 120_000);
+    assert.equal(invitedRelay(moved), otherRelay);
+    assert.equal((await listing(admin)).relay, otherRelay);
+    // Edit from the listing read after the move, as a person would see it.
+    await until(
+      async () =>
+        (await paired.locator('#pairing-relay').inputValue()) === otherRelay,
+      'the form to show the new relay',
+    );
+    await paired.locator('#pairing-relay').fill('');
+    const back = await createInvitation(paired, '', 120_000);
+    assert.notEqual(invitedRelay(back), otherRelay);
+    assert.equal((await listing(admin)).relay, invitedRelay(back));
+    assert.deepEqual(pairedIds(), [first]);
+    step('A relay move from the paired page reached it, and it followed.');
+
+    // Disabling from the paired page delivers the answer before the
+    // connection closes, keeps the key, and reconnects once the computer
+    // turns pairing back on.
+    await button(paired, 'disable').click();
+    await button(paired, 'disable pairing').click();
+    await settingsPhase(paired, 'paused').waitFor({ timeout: relayWait });
+    await paired.screenshot({ path: join(evidence, 'paused-phone.png') });
+    assert.equal((await listing(admin)).enabled, false);
+    assert.deepEqual((await pairingState(paired)).keys, [first]);
+    await refreshAdmin(admin);
+    await createInvitation(admin);
+    await settingsPhase(paired, 'paused').waitFor({
+      state: 'detached',
+      timeout: 120_000,
+    });
+    await pairingStatus(paired, 'on').waitFor({ timeout: relayWait });
+    await paired.keyboard.press('Escape');
+    await connected(paired);
+    step(
+      'Disabling from the paired page reached it, and it came back when the computer turned pairing on.',
+    );
 
     // Pairing again while paired replaces the browser's key. The daemon keeps
     // an open invitation in memory, so the restart dropped the last one.

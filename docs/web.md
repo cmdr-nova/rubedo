@@ -327,7 +327,9 @@ invitations from settings and from the CLI use that address. Run
 
 The **relay** field and `albedo pair config --relay <origin>` choose the relay
 that paired apps connect through. Change the relay and every paired app
-disconnects. Each app needs a new invitation after the change.
+disconnects. Each app needs a new invitation after the change. A paired browser
+that changes the relay in its own settings is the exception: it keeps its
+pairing and reconnects through the new relay on its own.
 
 Clear a field in settings or pass `default` to `albedo pair config` to stop
 using a saved address. The web address returns to `https://app.albedo.sh`. The
@@ -346,6 +348,13 @@ same state.
 The daemon saves this state, and the state survives a restart. Start the daemon
 first if it is down. Create an invitation to turn pairing back on for every
 paired app on the list.
+
+You can also turn pairing off from a paired browser's settings. That browser
+disconnects with the rest. Its settings then show **pairing is off** and say how
+to turn pairing back on from your computer. The browser keeps its key and
+reconnects once pairing is back on. If the connection closes before your
+computer answers, settings show **connection lost** instead, and the change may
+or may not have been saved.
 
 `albedo pair disable` does not stop the gateway. Run `albedo web --stop` for
 that.
