@@ -430,7 +430,7 @@ pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil 
           http_iroh.operation(http.Post, ["server", "iroh", "invitations"])
         process.send(
           answered,
-          http_iroh.handle(operation, owner, invite_request(value)),
+          http_iroh.handle(operation, owner, iroh.Local, invite_request(value)),
         )
       })
     let outcome =
