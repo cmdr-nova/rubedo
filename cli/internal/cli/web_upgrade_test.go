@@ -37,6 +37,7 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/webui"
 
 	"pgregory.net/rapid"
@@ -240,7 +241,7 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 					launches := fakeStarts(t, thisBuild, nil)
 					err := run(t)
 					if !test.replaced {
-						if err != nil && !errors.Is(err, errReplaceByHand) {
+						if err != nil && !errors.Is(err, errReplaceByHand) && !errors.Is(err, errUnprovenListener) {
 							t.Fatal(err)
 						}
 						if len(*launches) != 0 || !running(old.exited) {
@@ -631,6 +632,54 @@ func TestStopWithoutAProcessHandleAsksTheGateway(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitExited(t, exited)
+		})
+	}
+}
+
+// A sign-in link goes only to a listener that proves it is the recorded
+// gateway. Another listener on the recorded port gets no key in the output and
+// no browser, whether the record looks stale or current, and the recorded
+// process keeps running. A gateway in a terminal proves itself, so the command
+// attaches to it even though it may not replace it.
+func TestAnUnprovenListenerGetsNoSignInLink(t *testing.T) {
+	for _, test := range []struct {
+		name, build, mode string
+		proven            bool
+	}{
+		{name: "older build", build: "older-build", mode: webui.LaunchDetached},
+		{name: "this build", build: thisBuild, mode: webui.LaunchDetached},
+		{name: "proven in a terminal", build: thisBuild, mode: webui.LaunchForeground, proven: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, key := upgradeHome(t)
+			old := startFakeGateway(t)
+			record := old.record(webui.Options{Port: 4317}, test.build, "127.0.0.1")
+			record.Mode = test.mode
+			if !test.proven {
+				record.Secret = webui.NewGatewaySecret()
+			}
+			writeGateway(t, webui.ManifestPath(), record)
+			launches := fakeStarts(t, thisBuild, nil)
+			var out strings.Builder
+			var opened []string
+			deps := Dependencies{Terminal: &terminal.Service{OpenBrowser: func(link string) { opened = append(opened, link) }}}
+			streams := Streams{In: strings.NewReader(""), Out: &out, Err: io.Discard}
+			err := ExecuteComponent(t.Context(), WebRoot, nil, deps, streams)
+			if !running(old.exited) || len(*launches) != 0 {
+				t.Fatalf("the recorded process stopped or a gateway started (%d starts)", len(*launches))
+			}
+			if test.proven {
+				if err != nil || len(opened) != 1 || !strings.Contains(opened[0], string(key)) {
+					t.Fatalf("a proven gateway: %v, opened %q", err, opened)
+				}
+				return
+			}
+			if !errors.Is(err, errUnprovenListener) {
+				t.Fatalf("returned %v, want the unproven listener error", err)
+			}
+			if strings.Contains(out.String(), string(key)) || len(opened) != 0 {
+				t.Fatalf("an unproven listener got the key: output %q, opened %q", out.String(), opened)
+			}
 		})
 	}
 }

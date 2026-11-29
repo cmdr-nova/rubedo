@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -214,9 +215,20 @@ func staleTailnet(recorded, relaunch webui.Options) bool {
 	return recorded.TailnetHTTPS && (!relaunch.TailnetHTTPS || relaunch.Port != recorded.Port)
 }
 
+// errUnprovenListener is a recorded listener that did not prove it is the
+// gateway, so it gets no sign-in link: the key would sign a stranger in.
+var errUnprovenListener = errors.New("albedo web cannot prove that the listener in web.json is its gateway, so it printed no sign-in link; stop the gateway from its terminal or service manager, then run albedo web")
+
+// printRunningWebLinks prints the links of the gateway recorded in manifest.
+// A keyed link goes only to a listener that proves it is that gateway, which
+// a gateway in a terminal or under a service manager can do even though this
+// command may not replace it.
 func printRunningWebLinks(cmd *cobra.Command, deps Dependencies, manifest webui.Manifest, noOpen bool) error {
 	if manifest.NoAuth {
 		return printWebLinks(cmd, deps, "", manifest, noOpen)
+	}
+	if !webui.ProveGateway(manifest) {
+		return errUnprovenListener
 	}
 	key, err := os.ReadFile(webui.KeyPath())
 	if err != nil {

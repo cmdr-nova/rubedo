@@ -302,11 +302,14 @@ func TestNewLinkRevokesTheKeyBehindAKeylessGateway(t *testing.T) {
 func recordedWeb(t *testing.T, options webui.Options) {
 	t.Helper()
 	t.Setenv("ALBEDO_HOME", t.TempDir())
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
+	secret := webui.NewGatewaySecret()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == webui.IdentityPath {
+			webui.AnswerIdentity(w, r, secret, os.Getpid())
+		}
 	}))
 	t.Cleanup(backend.Close)
-	manifest := webui.Manifest{Options: options, PID: os.Getpid(), URL: backend.URL}
+	manifest := webui.Manifest{Options: options, PID: os.Getpid(), URL: backend.URL, Secret: secret}
 	if err := webui.WriteManifest(webui.ManifestPath(), manifest); err != nil {
 		t.Fatal(err)
 	}

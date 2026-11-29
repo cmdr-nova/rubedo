@@ -55,7 +55,12 @@ ownership by answering a challenge at `/.albedo/gateway` with the secret from
 tells the user to stop it from its terminal or service manager. That case covers
 a gateway from a release before this check, a gateway in the foreground, and
 another process on the recorded port. A replacement never reaches beyond
-loopback without sign-in unless the recorded gateway already did.
+loopback without sign-in unless the recorded gateway already did. A sign-in link
+goes only to a listener that proves it is the recorded gateway.
+[`printRunningWebLinks`](../cli/internal/cli/web_background.go) checks the proof
+before it reads `web-key` or opens a browser, for attach, a new start, and the
+service paths. A gateway in the foreground passes that check even though the CLI
+does not replace it.
 
 [`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
 commands stop a recorded gateway: `--stop`, `--new-link`, an automatic
