@@ -452,13 +452,15 @@ The decoder takes one block at a time, so one block of input never expands past
 128 KiB at once. It discards a skippable frame as its bytes arrive, so a large
 one costs no memory. It refuses a frame whose window is larger than 8 MiB, the
 same cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
-declare at most 64 KiB. A corrupt, truncated, or refused body fails only that
-request, with an `IrohTransportError`. `ruzstd` holds back the newest window of
-a frame until the frame ends. A flushed event would therefore wait for later
-output, so an event stream is asked for as identity. Paired pages follow
-sessions over the event socket and never fall back to an event stream today. Do
-not ask for zstd on a stream that must deliver each chunk as it arrives. Request
-bodies and socket messages are not compressed.
+declare at most 64 KiB. The decoder checks a frame's checksum and declared
+content size when the frame has them. A coded body must hold at least one frame,
+though that frame may decode to nothing. A corrupt, truncated, or refused body
+fails only that request, with an `IrohTransportError`. `ruzstd` holds back the
+newest window of a frame until the frame ends. A flushed event would therefore
+wait for later output, so an event stream is asked for as identity. Paired pages
+follow sessions over the event socket and never fall back to an event stream
+today. Do not ask for zstd on a stream that must deliver each chunk as it
+arrives. Request bodies and socket messages are not compressed.
 
 A paired browser and the page from `albedo web` show the same views. The daemon
 checks the browser's grant in

@@ -53,7 +53,8 @@ pub fn coded(headers: &mut Vec<(String, String)>) -> bool {
 }
 
 /// A coded body that is not a zstd stream this decoder accepts: corrupt,
-/// truncated, or declaring a window larger than [`MAX_WINDOW`].
+/// truncated, empty, failing its checksum or declared size, or declaring a
+/// window larger than [`MAX_WINDOW`].
 #[derive(Debug)]
 pub struct Invalid;
 
@@ -62,8 +63,16 @@ enum Step {
     Frame,
     /// Inside a skippable frame, with this many bytes left to discard.
     Skip { remaining: u32 },
-    /// Inside a frame whose descriptor sets `checksum`.
-    Block { checksum: bool },
+    /// Inside a frame.
+    Block,
+}
+
+/// What the current frame's header declared, and what it has produced.
+#[derive(Default)]
+struct Frame {
+    checksum: bool,
+    size: Option<u64>,
+    produced: u64,
 }
 
 /// Decodes a zstd stream that arrives in pieces of any size. Feed input with
@@ -74,6 +83,9 @@ pub struct Decoder {
     frames: FrameDecoder,
     input: Vec<u8>,
     step: Step,
+    frame: Frame,
+    /// Whether a zstd frame has begun. A coded body holds at least one.
+    started: bool,
 }
 
 impl Default for Decoder {
@@ -90,6 +102,8 @@ impl Decoder {
             frames,
             input: Vec::new(),
             step: Step::Frame,
+            frame: Frame::default(),
+            started: false,
         }
     }
 
@@ -104,14 +118,15 @@ impl Decoder {
         match self.step {
             Step::Frame => self.frame(),
             Step::Skip { remaining } => Ok(self.skip(remaining)),
-            Step::Block { checksum } => self.block(checksum),
+            Step::Block => self.block(),
         }
     }
 
-    /// Checks the end of the stream: it must end between frames.
+    /// Checks the end of the stream: it must end between frames, after at
+    /// least one frame. A frame that decodes to nothing counts.
     pub fn finish(&self) -> Result<(), Invalid> {
-        match (&self.step, self.input.is_empty()) {
-            (Step::Frame, true) => Ok(()),
+        match (&self.step, self.input.is_empty(), self.started) {
+            (Step::Frame, true, true) => Ok(()),
             _ => Err(Invalid),
         }
     }
@@ -155,8 +170,12 @@ impl Decoder {
             .reset(&self.input[..length])
             .map_err(|_| Invalid)?;
         self.input.drain(..length);
-        self.step = Step::Block {
+        self.step = Step::Block;
+        self.started = true;
+        self.frame = Frame {
             checksum: descriptor & 4 != 0,
+            size: (content_size > 0).then(|| self.frames.content_size()),
+            produced: 0,
         };
         Ok(Some(Vec::new()))
     }
@@ -176,7 +195,7 @@ impl Decoder {
         Some(Vec::new())
     }
 
-    fn block(&mut self, checksum: bool) -> Result<Option<Vec<u8>>, Invalid> {
+    fn block(&mut self) -> Result<Option<Vec<u8>>, Invalid> {
         let Some(header) = self.input.first_chunk::<BLOCK_HEADER>() else {
             return Ok(None);
         };
@@ -191,7 +210,8 @@ impl Decoder {
         if size > MAX_BLOCK {
             return Err(Invalid);
         }
-        let length = BLOCK_HEADER + body + if last && checksum { CHECKSUM } else { 0 };
+        let checksum = last && self.frame.checksum;
+        let length = BLOCK_HEADER + body + if checksum { CHECKSUM } else { 0 };
         if self.input.len() < length {
             return Ok(None);
         }
@@ -203,10 +223,33 @@ impl Decoder {
             return Err(Invalid);
         }
         self.input.drain(..length);
+        let output = self.frames.collect().unwrap_or_default();
+        self.frame.produced += output.len() as u64;
+        if self
+            .frame
+            .size
+            .is_some_and(|size| self.frame.produced > size)
+        {
+            return Err(Invalid);
+        }
         if last {
+            // The last block's output includes the frame's held window, so
+            // the whole frame has now passed through the checksum.
+            if checksum
+                && self.frames.get_calculated_checksum() != self.frames.get_checksum_from_data()
+            {
+                return Err(Invalid);
+            }
+            if self
+                .frame
+                .size
+                .is_some_and(|size| self.frame.produced != size)
+            {
+                return Err(Invalid);
+            }
             self.step = Step::Frame;
         }
-        Ok(Some(self.frames.collect().unwrap_or_default()))
+        Ok(Some(output))
     }
 }
 
@@ -222,19 +265,23 @@ mod tests {
         base + base / 8 * usize::from(descriptor & 7)
     }
 
-    /// One frame of `content` in raw and RLE blocks of arbitrary sizes,
-    /// without a content size, as a streaming encoder writes it when it
-    /// flushes after each block. Returns the frame and, for each block, where
-    /// it ends in the frame and how much content precedes that point.
+    /// One frame of `content` in raw and RLE blocks of arbitrary sizes, as a
+    /// streaming encoder writes it when it flushes after each block, with no
+    /// checksum and declaring content size `size`, if any. Returns the frame
+    /// and, for each block, where it ends in the frame and how much content
+    /// precedes that point.
     fn flushed_frame(
         rng: &mut Rng,
         content: &[u8],
         descriptor: u8,
+        size: Option<u64>,
     ) -> (Vec<u8>, Vec<(usize, usize)>) {
-        let checksum = rng.chance(1, 4);
         let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
-        frame.push(if checksum { 4 } else { 0 });
+        frame.push(if size.is_some() { 0xC0 } else { 0 });
         frame.push(descriptor);
+        if let Some(size) = size {
+            frame.extend_from_slice(&size.to_le_bytes());
+        }
         let largest = MAX_BLOCK.min(window(descriptor));
         let mut ends = Vec::new();
         let mut at = 0;
@@ -250,10 +297,6 @@ mod tests {
                 frame.push(piece[0]);
             } else {
                 frame.extend_from_slice(piece);
-            }
-            if last && checksum {
-                // Not verified: the decoder is built without the hash.
-                frame.extend_from_slice(&rng.array::<4>());
             }
             ends.push((frame.len(), at));
             if last {
@@ -322,7 +365,8 @@ mod tests {
             for _ in 0..1 + rng.below(3) {
                 let piece = self::content(rng);
                 let descriptor = rng.below(8 << 3) as u8;
-                let (frame, ends) = flushed_frame(rng, &piece, descriptor);
+                let size = rng.chance(1, 3).then_some(piece.len() as u64);
+                let (frame, ends) = flushed_frame(rng, &piece, descriptor, size);
                 let (base, frame_start) = (content.len(), stream.len());
                 let total = piece.len();
                 for (end, before) in ends {
@@ -388,7 +432,7 @@ mod tests {
             let stream = if rng.chance(1, 2) {
                 compress_to_vec(content.as_slice(), CompressionLevel::Fastest)
             } else {
-                flushed_frame(rng, &content, 7 << 3).0
+                flushed_frame(rng, &content, 7 << 3, None).0
             };
             let cut = 1 + rng.below(stream.len() - 1);
             let result = decode(rng, &stream[..cut], |_| 0, &content);
@@ -408,11 +452,49 @@ mod tests {
             // Exactly 8 MiB, then the next window the descriptor can name.
             let (largest, past) = ((23 - 10) << 3, ((23 - 10) << 3) | 1);
             assert_eq!(window(largest) as u64, MAX_WINDOW);
-            let (frame, _) = flushed_frame(rng, &content, largest);
+            let (frame, _) = flushed_frame(rng, &content, largest, None);
             assert_eq!(decode(rng, &frame, |_| 0, &content).unwrap(), content);
-            let (frame, _) = flushed_frame(rng, &content, past);
+            let (frame, _) = flushed_frame(rng, &content, past, None);
             assert!(decode(rng, &frame, |_| 0, &content).is_err());
         });
+    }
+
+    #[test]
+    fn frames_that_fail_their_checks_are_refused() {
+        testgen::run("frames_that_fail_their_checks_are_refused", 100, |rng| {
+            let content = self::content(rng);
+            // The encoder writes a checksum; flip one of its bits.
+            let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
+            assert_ne!(stream[4] & 4, 0, "the encoder wrote no checksum");
+            let at = stream.len() - 1 - rng.below(4);
+            stream[at] ^= 1 << rng.below(8);
+            assert!(decode(rng, &stream, |_| 0, &content).is_err());
+
+            // A declared content size that the blocks do not match.
+            let actual = content.len() as u64;
+            let wrong = loop {
+                let size = rng.between(actual.saturating_sub(300), actual + 300);
+                if size != actual {
+                    break size;
+                }
+            };
+            let (frame, _) = flushed_frame(rng, &content, 7 << 3, Some(wrong));
+            assert!(decode(rng, &frame, |_| 0, &content).is_err());
+        });
+        // A coded body must hold a frame; a skippable frame is not one.
+        assert!(Decoder::new().finish().is_err());
+        let mut skipped = 0x184D_2A50u32.to_le_bytes().to_vec();
+        skipped.extend_from_slice(&0u32.to_le_bytes());
+        let mut rng = Rng::new(testgen::seed(
+            "frames_that_fail_their_checks_are_refused",
+            0,
+        ));
+        assert!(decode(&mut rng, &skipped, |_| 0, &[]).is_err());
+        // A frame of nothing is a complete, empty body.
+        let empty = compress_to_vec(&[][..], CompressionLevel::Fastest);
+        assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
+        let (empty, _) = flushed_frame(&mut rng, &[], 0, Some(0));
+        assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
     }
 
     #[test]
