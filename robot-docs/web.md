@@ -77,7 +77,11 @@ fails without the key and adds the signed direct link. The browser opens the
 main link when it is proven and the direct link otherwise. The QR code shows the
 first proven link another device can reach, or nothing. A foreground gateway
 prints its links only once it serves, so its own addresses can answer. Do not
-put the key in a link to an address that has not answered the challenge.
+put the key in a link to an address that has not answered the challenge. A
+gateway without sign-in does not hold the key, so `--new-link` revokes the key
+behind it without a restart, but only after it proves it wrote `web.json`
+([`provenKeyless`](../cli/internal/cli/web_background.go)). An unproven record
+that claims no sign-in leaves the key in place.
 
 [`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
 commands stop a recorded gateway: `--stop`, `--new-link`, an automatic

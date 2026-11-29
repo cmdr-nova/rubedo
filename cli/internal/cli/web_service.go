@@ -60,6 +60,9 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 			return err
 		}
 		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
+			if err := provenKeyless(manifest); err != nil {
+				return err
+			}
 			restart = !manifest.NoAuth
 		} else {
 			restart = !explicitlyKeyless(saved)
@@ -163,6 +166,9 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 	if alive && !stop && (!rotate || manifest.NoAuth) {
 		// A keyless gateway does not hold the key; revoke it without a restart.
 		if rotate {
+			if err = provenKeyless(manifest); err != nil {
+				return err
+			}
 			if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
 				return err
 			}

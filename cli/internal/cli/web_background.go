@@ -92,6 +92,11 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		options = relaunchOptions(cmd, manifest, options, selection)
 	}
 	// A keyless gateway does not hold the key, so a new link needs no restart.
+	if rotate && alive {
+		if err := provenKeyless(manifest); err != nil {
+			return err
+		}
+	}
 	restartLive := alive && !stop && (upgrade || rotate && !manifest.NoAuth)
 	var launch gatewayLaunch
 	if !stop && (!alive || restartLive) {
@@ -165,6 +170,18 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		}
 	}
 	return printRunningWebLinks(cmd, deps, manifest, noOpen)
+}
+
+// provenKeyless checks a live record that claims no sign-in before a new link
+// revokes the key without restarting it. Only the gateway that wrote the
+// record can say it does not hold the key: on an unproven record's word, the
+// key could be deleted while a gateway that holds it keeps accepting it. A
+// record that claims sign-in needs no check here, since its stop proves it.
+func provenKeyless(manifest webui.Manifest) error {
+	if manifest.NoAuth && !gatewayOwned(manifest) {
+		return errUnprovenGateway
+	}
+	return nil
 }
 
 // relaunchOptions starts from the options a recorded gateway ran with and

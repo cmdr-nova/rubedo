@@ -18,11 +18,10 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"albedo/cli/internal/config"
@@ -308,35 +307,35 @@ func TestARelaunchOffTheTailnetReleasesItsHandler(t *testing.T) {
 }
 
 // --new-link revokes the stored key even while a keyless gateway serves, and
-// leaves that gateway running.
+// leaves that gateway running. Only a gateway that proves it wrote web.json
+// can say it holds no key: on an unproven record's word, the key stays.
 func TestNewLinkRevokesTheKeyBehindAKeylessGateway(t *testing.T) {
-	t.Setenv("ALBEDO_HOME", t.TempDir())
-	gateway := exec.Command("sleep", "60")
-	if err := gateway.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = gateway.Process.Kill(); _ = gateway.Wait() })
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-	t.Cleanup(backend.Close)
-	manifest := webui.Manifest{Options: webui.Options{Port: 4317}, PID: gateway.Process.Pid, URL: backend.URL, NoAuth: true}
-	if err := webui.WriteManifest(webui.ManifestPath(), manifest); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(webui.KeyPath(), []byte(strings.Repeat("ab", 24)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
-	if err := ExecuteComponent(t.Context(), WebRoot, []string{"--new-link", "--no-open"}, Dependencies{}, streams); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(webui.KeyPath()); !os.IsNotExist(err) {
-		t.Fatalf("the old key survived: %v", err)
-	}
-	if err := gateway.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("the keyless gateway was stopped: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("ALBEDO_HOME"), "web.log")); err == nil {
-		t.Fatal("a replacement gateway was started")
+	for _, proven := range []bool{true, false} {
+		t.Run(strconv.FormatBool(proven), func(t *testing.T) {
+			upgradeHome(t)
+			gateway := startFakeGateway(t)
+			manifest := gateway.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			manifest.NoAuth = true
+			if !proven {
+				manifest.Secret = webui.NewGatewaySecret()
+			}
+			writeGateway(t, webui.ManifestPath(), manifest)
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			err := ExecuteComponent(t.Context(), WebRoot, []string{"--new-link", "--no-open"}, Dependencies{}, streams)
+			_, statErr := os.Stat(webui.KeyPath())
+			switch {
+			case proven && (err != nil || !os.IsNotExist(statErr)):
+				t.Fatalf("a proven keyless gateway: %v, key %v", err, statErr)
+			case !proven && (!errors.Is(err, errUnprovenGateway) || statErr != nil):
+				t.Fatalf("an unproven keyless record: %v, key %v", err, statErr)
+			}
+			if !running(gateway.exited) {
+				t.Fatal("the keyless gateway was stopped")
+			}
+			if _, err := os.Stat(filepath.Join(os.Getenv("ALBEDO_HOME"), "web.log")); err == nil {
+				t.Fatal("a replacement gateway was started")
+			}
+		})
 	}
 }
 
