@@ -537,7 +537,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     }
     Configure(caller, observed, web_url, relay, reply) -> {
       use state <- managed(state, caller, reply)
-      configure(state, caller, observed, web_url, relay)
+      case plan(state, observed, web_url, relay) {
+        Ok(decision) -> configure(state, caller, decision)
+        Error(reason) -> #(state, Error(reason))
+      }
     }
     PrepareMove(caller, observed, relay, reply) ->
       case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
@@ -991,35 +994,41 @@ pub fn computer_name(host: String) -> String {
   }
 }
 
-fn configure(
+/// The address change made from the addresses tagged `observed`, decided
+/// against the grants, the open invitation, and the environment now.
+fn plan(
   state: State,
-  caller: Caller,
   observed: String,
   web_url: Change,
   relay: Change,
+) -> Result(pairing.Reconfiguration, Refusal) {
+  use grants <- result.try(grants(state))
+  pairing.configure(
+    pairing.State(grants, state.invite),
+    albedo_env.get("ALBEDO_IROH_RELAY"),
+    observed,
+    web_url,
+    relay,
+  )
+}
+
+/// Saves a planned address change and restarts the companion on a new relay.
+fn configure(
+  state: State,
+  caller: Caller,
+  decision: pairing.Reconfiguration,
 ) -> #(State, Result(Addresses, Refusal)) {
-  let decided = {
-    use grants <- result.try(grants(state))
-    pairing.configure(
-      pairing.State(grants, state.invite),
-      albedo_env.get("ALBEDO_IROH_RELAY"),
-      observed,
-      web_url,
-      relay,
-    )
-  }
-  case decided, caller {
-    Error(reason), _ -> #(state, Error(reason))
-    Ok(pairing.Reconfiguration(save: False, addresses:, ..)), _ -> #(
+  case decision, caller {
+    pairing.Reconfiguration(save: False, addresses:, ..), _ -> #(
       state,
       Ok(addresses),
     )
     // The paired app would lose its own connection with nothing proven.
-    Ok(pairing.Reconfiguration(restart: True, ..)), Paired(..) -> #(
+    pairing.Reconfiguration(restart: True, ..), Paired(..) -> #(
       state,
       Error(refusal.IrohMoveRequired),
     )
-    Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)), _ ->
+    pairing.Reconfiguration(state: next, addresses:, restart:, ..), _ ->
       // A saved change ends the pending move. A failed save changes
       // nothing, so the move and its helper endpoint stay as they were.
       case save(state, next.grants) {
@@ -1413,22 +1422,14 @@ fn begin_move(
       Paired(signer:, ..) -> Ok(signer)
       Local -> Error(refusal.IrohBrowserForbidden)
     })
-    use grants <- result.try(grants(state))
-    use decision <- result.map(pairing.configure(
-      pairing.State(grants, state.invite),
-      albedo_env.get("ALBEDO_IROH_RELAY"),
-      observed,
-      pairing.Keep,
-      relay,
-    ))
+    use decision <- result.map(plan(state, observed, pairing.Keep, relay))
     #(signer, decision)
   }
   case decided, state.moving, state.companion {
     Error(reason), _, _ -> answer_move(state, reply, Error(reason))
     // Nothing moves: the effective relay stays the same.
-    Ok(#(_, pairing.Reconfiguration(restart: False, ..))), _, _ -> {
-      let #(state, outcome) =
-        configure(state, caller, observed, pairing.Keep, relay)
+    Ok(#(_, pairing.Reconfiguration(restart: False, ..) as decision)), _, _ -> {
+      let #(state, outcome) = configure(state, caller, decision)
       answer_move(state, reply, result.map(outcome, Moved))
     }
     Ok(#(signer, _)), Some(move), _ if move.signer != signer ->
@@ -1542,11 +1543,12 @@ fn commit_move(
   state: State,
   move: Move,
 ) -> #(State, Result(Addresses, Refusal)) {
+  // The relay may have changed since the move was prepared, so the change
+  // is planned again against the addresses in effect now.
   let decided = {
     use grants <- result.try(grants(state))
-    pairing.configure(
-      pairing.State(grants, state.invite),
-      albedo_env.get("ALBEDO_IROH_RELAY"),
+    plan(
+      state,
       pairing.addresses_tag(addresses(grants)),
       pairing.Keep,
       move.change,
