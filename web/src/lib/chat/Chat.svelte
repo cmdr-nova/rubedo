@@ -90,6 +90,7 @@
   import { terms } from '../terms.svelte';
   import type { Usage } from '../context';
   import { watchFamily } from '../agents';
+  import { workingBelow } from '../agentTree';
   import { sessions } from '../sessions.svelte';
   import { agentBubbleRole } from './mailRole';
   import { compose, drafts, finishNotes } from '../notes';
@@ -380,6 +381,16 @@
       if (found) family = found;
     });
   });
+  // The agents below this session with a turn in hand, from the family read
+  // the title bar's agents button already shares, so this adds no request.
+  let working = $state.raw<Session[]>([]);
+  $effect(() => {
+    const own = sessionId;
+    working = [];
+    return watchFamily(rootId, (found) => {
+      if (found) working = workingBelow(found, own, busy);
+    });
+  });
   const knownSessions = $derived.by(() => {
     if (!family.length) return sessions.byId;
     const merged = new Map(sessions.byId);
@@ -430,6 +441,12 @@
     view?.status?.phase === 'compacting'
       ? (transcript.compaction ?? view.status.compaction ?? null)
       : null,
+  );
+  // The end of the thread wears this session's own face while its turn runs,
+  // unless a collapsed work line already shows it.
+  const ownFace = $derived(
+    (running || answering) &&
+      (!!compaction || !(prefs.collapseTraces && last?.kind === 'work')),
   );
   const compactionElapsed = $derived.by(() => {
     clock.tick;
@@ -1880,18 +1897,31 @@
         {/each}
       </div>
 
-      {#if (running || answering) && (compaction || !(prefs.collapseTraces && last?.kind === 'work'))}
+      {#if ownFace || working.length}
         <p
           class="live"
-          class:settling={!running}
+          class:settling={!running && !working.length}
           class:compacting={!!compactionLabel}
         >
-          <LiveFace
-            session={view}
-            label={!compactionLabel}
-          />{#if compactionLabel}<span class="activity">{compactionLabel}</span
-            >{:else if !transcript.streaming && activity}<span class="activity"
-              >{activity}</span
+          {#if ownFace}<LiveFace
+              session={view}
+              label={!compactionLabel}
+            />{#if compactionLabel}<span class="activity"
+                >{compactionLabel}</span
+              >{:else if !transcript.streaming && activity}<span
+                class="activity">{activity}</span
+              >{/if}{:else if !running}<LiveFace
+              session={working[0]}
+            />{/if}{#if working.length}<button
+              class="agents-working"
+              title={working
+                .map((agent) => agent.name || 'untitled session')
+                .join('\n')}
+              onclick={openAgentsTree}
+              >{running ? '' : 'waiting on '}{working.length}
+              {working.length === 1 ? 'agent' : 'agents'}{running
+                ? ' working'
+                : ''}</button
             >{/if}
         </p>
       {/if}
@@ -2897,6 +2927,20 @@
     overflow: visible;
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+  .agents-working {
+    flex: none;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    white-space: nowrap;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .agents-working:hover {
+    text-decoration: underline;
   }
   .activity {
     min-width: 0;

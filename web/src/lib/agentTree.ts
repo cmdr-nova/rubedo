@@ -90,6 +90,22 @@ export function descendants(
   return found;
 }
 
+/**
+ * The agents below a session that have a turn in hand, however deep, the one
+ * that moved most recently first.
+ */
+export function workingBelow(
+  family: Session[],
+  id: string,
+  working: (session: Session) => boolean,
+): Session[] {
+  const latest = (session: Session) =>
+    Date.parse(session.activity_at ?? session.created_at ?? '') || 0;
+  return descendants(family, id)
+    .filter((agent) => !agent.closed && working(agent))
+    .sort((a, b) => latest(b) - latest(a));
+}
+
 function lower(a: number[], b: number[]): number {
   for (let at = 0; at < a.length; at++)
     if (a[at] !== b[at]) return a[at] - b[at];
