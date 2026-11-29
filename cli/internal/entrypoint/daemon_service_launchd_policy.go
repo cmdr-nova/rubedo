@@ -394,6 +394,11 @@ func (connector *connector) uninstallLaunchd(parent context.Context) (string, er
 	if discoverErr == nil && view.Class == localdaemon.UnknownService {
 		return "", fmt.Errorf("service state unavailable; registration and file retained: %s", view.Problem)
 	}
+	// A running agent whose daemon discovery cannot reach may still be a
+	// ready daemon, which only an HTTP shutdown ends with its kernels kept.
+	if discoverErr != nil && original.Launchd.PID != 0 {
+		return "", fmt.Errorf("daemon service runs a daemon that could not be reached; registration and file retained: %w", discoverErr)
+	}
 	if discoverErr == nil && view.Class == localdaemon.ManagedService {
 		if err = connector.stopLaunchd(ctx, view, false); err != nil {
 			return "", err
@@ -463,6 +468,9 @@ func (connector *connector) finishLaunchdRemoval(ctx context.Context, unit login
 	view, discoverErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
 	if discoverErr == nil && view.Class == localdaemon.UnknownService {
 		return "", fmt.Errorf("service state unavailable; registration retained: %s", view.Problem)
+	}
+	if discoverErr != nil && original.Launchd != nil && original.Launchd.PID != 0 {
+		return "", fmt.Errorf("daemon service runs a daemon that could not be reached; registration retained: %w", discoverErr)
 	}
 	if job := view.Observation.Launchd; discoverErr == nil && job != nil && job.Loaded && job.PID != 0 && job.PID == view.Discovery.Snapshot.Pid {
 		switch view.Discovery.Kind {

@@ -115,3 +115,44 @@ func TestLaunchdUninstallFinishesAnAgentWhosePlistIsGone(t *testing.T) {
 		})
 	}
 }
+
+// When discovery failed against the daemon a loaded agent ran, as when its
+// probe timed out, uninstall took the failure as nothing to stop and booted
+// the agent out, ending its ready daemon without the HTTP shutdown that keeps
+// kernels. It now keeps the agent, with or without its plist.
+func TestLaunchdUninstallKeepsADaemonItCouldNotReach(t *testing.T) {
+	for _, plistGone := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plist kept", true: "plist gone"}[plistGone], func(t *testing.T) {
+			manager, unit, home := fakeLaunchdHome(t)
+			if _, err := testConnector(home).Install(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if plistGone {
+				if err := os.Remove(unit.Path()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plist, _ := os.ReadFile(unit.Path())
+			daemon := manager.job(unit.Name()).main
+			// The daemon refuses a token that is not its own, so discovery
+			// fails while the daemon stays ready.
+			record := filepath.Join(home, "daemon.json")
+			data, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(record, bytes.Replace(data, []byte(daemon.token), []byte("other-token"), 1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = testConnector(home).Uninstall(context.Background()); err == nil {
+				t.Fatal("uninstall succeeded without reaching the agent's daemon")
+			}
+			if !daemon.isAlive() || manager.job(unit.Name()).loaded == nil {
+				t.Fatal("uninstall booted out the agent and its ready daemon")
+			}
+			if current, _ := os.ReadFile(unit.Path()); !bytes.Equal(current, plist) {
+				t.Fatal("uninstall changed the plist")
+			}
+		})
+	}
+}

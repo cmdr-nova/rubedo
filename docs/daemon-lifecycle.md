@@ -334,16 +334,16 @@ changes it. Status prints the `launchctl enable` command to run by hand.
 Uninstall still works while disabled and leaves the override in place.
 
 `uninstall` asks a managed daemon to stop first, so kernels normally survive. If
-that shutdown fails, or launchd cannot be observed well enough to tell whether
-it runs a ready daemon, the uninstall ends there and forces nothing down.
-Otherwise it removes the registration with one label-level `bootout` at this
-home's label. A replacement that arrives after the last check can be ended by
-that bootout, work in progress included. The checks keep every replacement they
-can see, but the last check and the removal are not atomic. A failed or
-cancelled change leaves the service file in place. Albedo does not roll it back
-by deleting state. The loaded-registration checks are not a guarantee against
-changes the manager does not report. Native-manager checks are
-platform-specific, as described under
+that shutdown fails, launchd cannot be observed well enough to tell whether it
+runs a ready daemon, or discovery cannot reach the daemon a running agent holds,
+the uninstall ends there and forces nothing down. Otherwise it removes the
+registration with one label-level `bootout` at this home's label. A replacement
+that arrives after the last check can be ended by that bootout, work in progress
+included. The checks keep every replacement they can see, but the last check and
+the removal are not atomic. A failed or cancelled change leaves the service file
+in place. Albedo does not roll it back by deleting state. The
+loaded-registration checks are not a guarantee against changes the manager does
+not report. Native-manager checks are platform-specific, as described under
 [verification](#implementation-and-verification).
 
 ## Authentication and defaults
