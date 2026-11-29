@@ -2823,7 +2823,7 @@ export interface components {
         /** @description A grant keyed by the browser public signing key. */
         IrohBrowser: {
             id: components["schemas"]["IrohEndpointId"];
-            name: string;
+            name: components["schemas"]["IrohBrowserName"];
             /**
              * Format: int64
              * @description Unix timestamp in seconds.

@@ -1898,8 +1898,10 @@ type IrohBrowser struct {
 	ID IrohEndpointID `json:"id"`
 
 	// LastConnectedAt Unix timestamp in seconds.
-	LastConnectedAt int64  `json:"last_connected_at"`
-	Name            string `json:"name"`
+	LastConnectedAt int64 `json:"last_connected_at"`
+
+	// Name Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
+	Name IrohBrowserName `json:"name"`
 
 	// PairedAt Unix timestamp in seconds.
 	PairedAt int64 `json:"paired_at"`

@@ -10257,9 +10257,7 @@ components:
         id:
           $ref: '#/components/schemas/IrohEndpointId'
         name:
-          type: string
-          minLength: 1
-          maxLength: 80
+          $ref: '#/components/schemas/IrohBrowserName'
         paired_at:
           type: integer
           format: int64
