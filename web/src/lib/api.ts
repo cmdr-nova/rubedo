@@ -920,6 +920,14 @@ export function sideQuestionsSupported(): Promise<boolean> {
   ));
 }
 
+/** The API digest the daemon reports, or null when it predates the field. */
+export async function readApiDigest(
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const server = await get<components['schemas']['Server']>('/server', signal);
+  return server.api_digest ?? null;
+}
+
 export type Job = components['schemas']['JobRecord'];
 
 /** A page of a job's output: the bytes from `offset` to `next_offset`, cut on characters. */

@@ -763,10 +763,52 @@ a refusal that makes the page forget its key. The binding reports that failure
 as `IrohProtocolMismatch`. [`reloadForProtocol`](../web/src/lib/startup.ts) then
 reloads the page once to load the build the site serves now, keeping an open
 invitation. Its session guard holds until a connection is admitted, so a page
-whose computer runs an older build retries on the usual backoff instead of
-reloading again. Give any change to the admission stream or the streams after it
-a new ALPN. A page built before the version existed cannot recognize the failure
-and retries until it is reloaded.
+whose computer runs another build retries on the usual backoff instead of
+reloading again. The helper refuses any ALPN but its own, so the page sees the
+refusal whichever side is newer. Give any change to the admission stream or the
+streams after it a new ALPN. A page built before the version existed cannot
+recognize the failure and retries until it is reloaded.
+
+#### Versions of the page and the daemon
+
+The static site and the daemon update separately, so a paired page warns about a
+difference and never blocks on one. Two checks run.
+
+- Sign-in protocol. After a declined reload, the transport reports the link
+  state `other-version` in place of `offline` and keeps retrying. It holds that
+  state through each retry, without a `connecting` step between, until a
+  connection succeeds or another kind of failure replaces it. The gate shows the
+  explanation for it in place of the offline screen, and `pair()` shows it as
+  the problem when an invitation meets another protocol.
+- API contract. The page carries the contract digest in
+  [`api-digest.gen.ts`](../web/src/lib/api-digest.gen.ts), which
+  [apigen](../cli/tools/apigen/main.go) writes with the Go and Gleam digests
+  from `docs/openapi.yaml`. Two seconds after each connection, `Pairing.svelte`
+  reads `api_digest` from `GET /server` once, so the read never competes with
+  the workspace's first requests. A reconnect reads it again, since the computer
+  may have been updated while the tab stayed open. A daemon that predates the
+  field counts as different. A failed read shows nothing.
+
+[`versions.ts`](../web/src/lib/versions.ts) decides what to show from the link
+state, both digests, and the pair the browser last dismissed. A dismissal is
+kept in local storage for that pair of digests only, so another page build or
+another daemon shows the notice again. A digest has no order, and nothing else
+`GET /server` reports orders two builds: `protocol` is a constant and `build` is
+a path label. The copy therefore names both actions, reload the page and update
+Albedo on the computer, instead of guessing which side is older. Do not compare
+`build` or capability numbers to guess.
+
+The check runs only on a paired page. Under `albedo web`, the gateway's own
+`CheckAPI` refuses a daemon with another digest, so a difference there can only
+come from a tab older than the gateway. The gateway page has no reconnect signal
+to recheck on, and this check does not add one.
+
+Tests: [`versions.test.mjs`](../web/scripts/versions.test.mjs) models the
+decision over connections, refusals, dismissals, and page builds;
+[`iroh-transport.test.mjs`](../web/scripts/iroh-transport.test.mjs) covers the
+`other-version` state; and the
+[paired startup probe](../test/manual/paired-startup/probe.mjs) drives both
+states in a browser through its fake bindings.
 
 The daemon makes its pairing decisions in pure functions in
 [`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam). The

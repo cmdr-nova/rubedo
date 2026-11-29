@@ -322,6 +322,30 @@ do not appear either.
 Board layout and drafts stay in each browser. They do not follow you from one
 browser to another.
 
+### When the page and your computer differ
+
+The website and Albedo on your computer update separately. The website serves
+its newest page, and your computer runs the Albedo you installed there. A paired
+browser tells you when the two differ.
+
+When the page connects but Albedo on your computer was built for a different
+version of the page, a notice says that the page and Albedo on your computer are
+different versions, and that some things may not work. Everything stays usable.
+Choose **reload** to load the page again. If the notice comes back, update
+Albedo on your computer. See [Install](install.md). Choose **dismiss** to hide
+the notice. It stays hidden in this browser until the page or your computer
+changes version again.
+
+When the two differ so much that the page cannot sign in at all, the page
+reloads once on its own. If that does not help, it shows **different albedo
+versions** in place of the usual offline screen. Reload the page, and if the
+screen stays, update Albedo on your computer. The page keeps trying in the
+meantime and opens your sessions on its own once a connection works.
+
+The page cannot tell which side is older, so it names both steps. A page built
+before this check existed cannot recognize a sign-in refused for its version. It
+shows the usual offline screen until you reload it.
+
 ### Manage paired apps
 
 ```sh

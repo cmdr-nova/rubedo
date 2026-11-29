@@ -28,9 +28,18 @@
     protocolMismatch,
     type LinkState,
   } from './iroh-transport';
+  import { readApiDigest } from './api';
+  import { apiDigest } from './api-digest.gen';
   import { FRAME_MS } from './moods';
   import { reloadForProtocol } from './startup';
   import { installApiTransport, notifyApiConnected } from './transport';
+  import {
+    pairKey,
+    readDismissed,
+    saveDismissed,
+    versionNotice,
+    type DaemonDigest,
+  } from './versions';
 
   let { client }: { client: Snippet } = $props();
 
@@ -52,6 +61,11 @@
     | { fingerprint: string; signer: string; target?: InvitationTarget }
     | undefined;
   let linkState = $state<LinkState>('connecting');
+  // The daemon's API digest, read once per connection (versions.ts).
+  let daemonDigest = $state<DaemonDigest>();
+  let dismissedVersions = $state(readDismissed());
+  let versionRead:
+    { timer: ReturnType<typeof setTimeout>; stop(): void } | undefined;
   let hasConnected = $state(false);
   let accepting = $state(false);
   let completion = $state<InvitationTarget>();
@@ -111,13 +125,20 @@
     workspace: { lead: '', face: [] },
   };
   const offline = $derived(step === 'connecting' && linkState === 'offline');
+  const notice = $derived(
+    versionNotice(linkState, apiDigest, daemonDigest, dismissedVersions),
+  );
+  const otherVersion = $derived(step === 'connecting' && notice === 'protocol');
   const lead = $derived.by(() => {
     if (step === 'review') return `pair with ${computer(target)}?`;
     if (offline) return `can’t reach ${computer(completion)}`;
+    if (otherVersion) return 'different albedo versions';
     if (step === 'connecting' && completion) return 'connecting';
     return screens[step].lead;
   });
-  const faceFrames = $derived(offline ? ['(・ω・;)ゞ'] : screens[step].face);
+  const faceFrames = $derived(
+    offline ? ['(・ω・;)ゞ'] : otherVersion ? ['(・_・;)'] : screens[step].face,
+  );
   let tick = $state(0);
   $effect(() => {
     if (
@@ -154,7 +175,46 @@
     return Array.from(new Uint8Array(digest)).join('.');
   }
 
+  // Two seconds after a connection, so the read never competes with the
+  // workspace's first requests. A reconnect reads again: the computer may
+  // have been updated while the tab stayed open.
+  const versionReadDelay = 2_000;
+
+  function readVersion(state: LinkState) {
+    versionRead?.stop();
+    versionRead = undefined;
+    if (state !== 'connected') {
+      daemonDigest = undefined;
+      return;
+    }
+    const controller = new AbortController();
+    const read = {
+      timer: setTimeout(() => {
+        void readApiDigest(controller.signal).then(
+          (digest) => {
+            if (versionRead === read) daemonDigest = digest;
+          },
+          // No answer says nothing about versions; the next connection asks
+          // again.
+          () => {},
+        );
+      }, versionReadDelay),
+      stop() {
+        clearTimeout(read.timer);
+        controller.abort();
+      },
+    };
+    versionRead = read;
+  }
+
+  function dismissVersions() {
+    if (daemonDigest === undefined) return;
+    dismissedVersions = pairKey(apiDigest, daemonDigest);
+    saveDismissed(dismissedVersions);
+  }
+
   function disconnect() {
+    readVersion('offline');
     transport?.close();
     transport = undefined;
     lifetime?.abort();
@@ -200,6 +260,7 @@
   function startTransport(signer: string) {
     const next = new IrohTransport(signer, (update) => {
       linkState = update;
+      readVersion(update);
       if (update === 'connected') {
         hasConnected = true;
         notifyApiConnected();
@@ -521,6 +582,10 @@
     } catch (error) {
       // The reload keeps the invitation and the key prepared for it.
       if (protocolMismatch(error) && reloadForProtocol()) return;
+      if (protocolMismatch(error)) {
+        problem = `this page and albedo on ${computer(pairedTarget)} are different versions. reload this page. if this stays, update albedo on that computer.`;
+        return;
+      }
       const name = error instanceof Error ? error.name : '';
       // These end the invitation: a reload must not open it again.
       if (
@@ -684,12 +749,36 @@
         ? 'waiting for the other albedo tab to close…'
         : linkState === 'connecting'
           ? 'reconnecting to your computer…'
-          : 'can’t reach your computer. retrying…'}
+          : linkState === 'other-version'
+            ? 'this page and your computer run different albedo versions. retrying…'
+            : 'can’t reach your computer. retrying…'}
     </p>
+  {:else if notice === 'api'}
+    <!-- data-notice names the notice for tests, which must not match on wording. -->
+    <aside class="banner notice" data-notice="versions" aria-label="versions">
+      <p>
+        this page and albedo on your computer are different versions. some
+        things may not work.
+      </p>
+      <p class="hint">
+        reload this page. if this stays, update albedo on your computer.
+      </p>
+      <div class="notice-actions">
+        <button class="quiet" type="button" onclick={dismissVersions}
+          >dismiss</button
+        >
+        <button type="button" onclick={() => location.reload()}>reload</button>
+      </div>
+    </aside>
   {/if}
 {:else}
-  <!-- data-screen names the screen for tests, which must not match on wording. -->
-  <main class="gate" data-screen={step} aria-labelledby="pairing-heading">
+  <!-- data-screen and data-link name the screen and the connection for tests, which must not match on wording. -->
+  <main
+    class="gate"
+    data-screen={step}
+    data-link={linkState}
+    aria-labelledby="pairing-heading"
+  >
     <div class="stage">
       <p class="face kaomoji" aria-hidden="true">
         {#each faceFrames as frame, index (frame + index)}<span
@@ -834,13 +923,22 @@
           {#if offline}
             check that albedo is running there and that this device is online.
             this browser keeps trying.
+          {:else if otherVersion}
+            this page and albedo on {computer(completion)} are different versions,
+            so they can’t connect. reload this page. if this stays, update albedo
+            on that computer. this browser keeps trying.
           {:else if completion}
             opening albedo on {computer(completion)}…
           {:else}
             connecting to your computer…
           {/if}
         </p>
-        {#if offline && transport}
+        {#if otherVersion && transport}
+          <div class="actions">
+            <button class="quiet" onclick={transport.retry}>try now</button>
+            <button onclick={() => location.reload()}>reload</button>
+          </div>
+        {:else if offline && transport}
           <div class="actions">
             <button onclick={transport.retry}>try now</button>
           </div>
@@ -1174,6 +1272,39 @@
     color: var(--text);
     pointer-events: none;
     box-shadow: var(--shadow);
+  }
+  /* Under the header: the board keeps its zoom controls, and the phone
+     layout its search, along the bottom. */
+  .banner.notice {
+    top: calc(64px + env(safe-area-inset-top));
+    bottom: auto;
+    width: min(360px, calc(100vw - 24px));
+    margin: 0;
+    display: grid;
+    gap: 6px;
+    padding: 12px 14px;
+    pointer-events: auto;
+  }
+  .notice p {
+    margin: 0;
+  }
+  .notice .hint {
+    color: var(--muted);
+  }
+  .notice-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .notice button {
+    min-height: 32px;
+    padding: 0 12px;
+    background: var(--hover);
+    box-shadow: none;
+  }
+  .notice button:not(.quiet) {
+    color: var(--surface);
+    background: var(--accent);
   }
   @media (pointer: coarse) {
     button,

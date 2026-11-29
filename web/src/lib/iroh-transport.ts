@@ -179,8 +179,19 @@ export function adoptConnection(proof: Proof) {
   else proof.close();
 }
 
+/**
+ * `other-version` means the computer refused this page's sign-in protocol
+ * after the one reload for it, so the two run different builds. The
+ * transport keeps retrying and holds that state through each retry until a
+ * connection succeeds or another kind of failure replaces it.
+ */
 export type LinkState =
-  'connecting' | 'connected' | 'offline' | 'revoked' | 'invalid-pairing';
+  | 'connecting'
+  | 'connected'
+  | 'offline'
+  | 'other-version'
+  | 'revoked'
+  | 'invalid-pairing';
 
 export function grantDenied(error: unknown): boolean {
   return error instanceof Error && error.name === 'IrohGrantDenied';
@@ -287,7 +298,7 @@ export class IrohTransport implements ApiTransport {
 
   #connect() {
     clearTimeout(this.#timer);
-    this.#report('connecting');
+    if (this.#state !== 'other-version') this.#report('connecting');
     this.#pending = this.#reach()
       .then((client) => {
         if (this.#closed || this.#client) {
@@ -302,7 +313,10 @@ export class IrohTransport implements ApiTransport {
           else if (invalidCredential(error)) this.#report('invalid-pairing');
           // The page is going away to load the matching build.
           else if (protocolMismatch(error) && reloadForProtocol()) return;
-          else this.#reconnect();
+          else
+            this.#reconnect(
+              protocolMismatch(error) ? 'other-version' : 'offline',
+            );
         }
       })
       .finally(() => (this.#pending = undefined));
@@ -342,8 +356,8 @@ export class IrohTransport implements ApiTransport {
     }
   }
 
-  #reconnect() {
-    this.#report('offline');
+  #reconnect(state: 'offline' | 'other-version' = 'offline') {
+    this.#report(state);
     this.#timer = setTimeout(this.retry, this.#delay);
     this.#delay = Math.min(retryMost, this.#delay * 2);
   }

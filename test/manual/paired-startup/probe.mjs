@@ -368,3 +368,59 @@ test('a missing popout chunk leaves the gateway workspace alone', async () => {
   assert.equal(await startupError(page).count(), 0);
   await context.close();
 });
+
+test('a computer of another protocol explains itself after one reload', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await pairAndOpen(page);
+  const starts = await countStarts(page);
+  // The computer is updated to a build whose sign-in protocol differs.
+  await page.evaluate(() => sessionStorage.setItem('probe.protocol', 'other'));
+  await page.reload();
+  await page
+    .locator('main.gate[data-screen="connecting"][data-link="other-version"]')
+    .waitFor({ timeout: wait });
+  // The reload this page asked for, and the one for the protocol.
+  assert.equal(await starts(), 2);
+  // It stays through the retries, and clears once a connection succeeds.
+  await page.waitForTimeout(1_500);
+  assert.equal(await gate(page).getAttribute('data-link'), 'other-version');
+  await page.evaluate(() => sessionStorage.removeItem('probe.protocol'));
+  await page.getByRole('button', { name: 'try now' }).click();
+  await gate(page).waitFor({ state: 'detached', timeout: wait });
+  assert.equal(await starts(), 2);
+  await context.close();
+});
+
+test('a computer of another API version shows a notice until dismissed', async () => {
+  const context = await browser.newContext({
+    viewport: { width: 1300, height: 850 },
+  });
+  const page = await context.newPage();
+  const notice = page.locator('[data-notice="versions"]');
+  await page.addInitScript(() =>
+    sessionStorage.setItem('probe.api-digest', 'f'.repeat(64)),
+  );
+  await pairAndOpen(page);
+  await notice.waitFor({ timeout: wait });
+  // The workspace stays usable under the notice.
+  await page.getByRole('button', { name: 'New board' }).click();
+  await page.waitForFunction(
+    () =>
+      JSON.parse(localStorage.getItem('albedo.boards.v1')).entries.length === 2,
+  );
+  await notice.getByRole('button', { name: 'dismiss' }).click();
+  await notice.waitFor({ state: 'detached' });
+  // A dismissed pair stays dismissed after a reload, which reads again.
+  await page.reload();
+  await page.locator('[role="tab"]').first().waitFor({ timeout: wait });
+  await page.waitForTimeout(3_000);
+  assert.equal(await notice.count(), 0);
+  // Another daemon build shows it again.
+  await page.addInitScript(() =>
+    sessionStorage.setItem('probe.api-digest', 'e'.repeat(64)),
+  );
+  await page.reload();
+  await notice.waitFor({ timeout: wait });
+  await context.close();
+});

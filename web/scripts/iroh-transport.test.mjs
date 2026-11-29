@@ -390,9 +390,81 @@ test('a refused protocol reloads the page or retries', async (t) => {
     const attempts = reloads ? 1 : 2;
     assert.equal(connect.mock.callCount(), attempts, `reloads: ${reloads}`);
     assert.equal(reload.mock.callCount(), attempts);
-    assert.deepEqual(
-      states,
-      reloads ? [] : ['offline', 'connecting', 'offline'],
+    // After a declined reload the page explains the versions, and holds that
+    // through each retry instead of flashing a reconnect.
+    assert.deepEqual(states, reloads ? [] : ['other-version']);
+  }
+});
+
+test('the other-version state lasts until a connection or another failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.window = new EventTarget();
+  globalThis.location = new URL('https://site.test');
+  const failure = (name) => Object.assign(new Error(name), { name });
+  const peer = { closed: () => new Promise(() => {}), close() {} };
+  const source = stripTypeScriptTypes(
+    await readFile(
+      new URL('../src/lib/iroh-transport.ts', import.meta.url),
+      'utf8',
+    ),
+    { mode: 'transform' },
+  )
+    .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
+    .replace(
+      /import [^;]* from '.\/pairing-key';/,
+      'const readSigner = async () => ({host: "host", sign: () => {}});' +
+        ' const hostOn = (host) => host; const settleSignerRelay = async () => {};',
+    )
+    .replace(
+      /import [^;]* from '.\/transport';/,
+      'const notifyApiConnected = () => {};',
+    )
+    .replace(/import [^;]* from '.\/api';/, '')
+    .replace(
+      /import [^;]* from '.\/startup';/,
+      'const reloadForProtocol = () => false; const protocolMatched = () => {};',
     );
+  // Each case is what successive attempts meet, and the states the page sees.
+  const cases = [
+    [
+      ['IrohProtocolMismatch', 'ok'],
+      ['other-version', 'connected'],
+    ],
+    [
+      ['IrohProtocolMismatch', 'Error', 'ok'],
+      ['other-version', 'offline', 'connecting', 'connected'],
+    ],
+    [
+      ['Error', 'IrohProtocolMismatch', 'ok'],
+      ['offline', 'connecting', 'other-version', 'connected'],
+    ],
+    [
+      ['IrohProtocolMismatch', 'IrohGrantDenied'],
+      ['other-version', 'revoked'],
+    ],
+  ];
+  for (const [attempts, expected] of cases) {
+    const queue = [...attempts];
+    const connect = async () => {
+      const next = queue.shift();
+      if (next === 'ok') return peer;
+      throw failure(next);
+    };
+    const IrohTransport = new Function(
+      'binding',
+      source.replaceAll('export ', '') + '\nreturn IrohTransport;',
+    )({ default: async () => {}, connect });
+    const states = [];
+    const transport = new IrohTransport('credential', (state) =>
+      states.push(state),
+    );
+    transport.retry();
+    for (let step = 0; step < attempts.length; step++) {
+      await setImmediate();
+      t.mock.timers.tick(15_000);
+    }
+    await setImmediate();
+    transport.close();
+    assert.deepEqual(states, expected, attempts.join(' then '));
   }
 });
