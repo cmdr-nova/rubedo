@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { paired } from '../mode';
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
   import TermsDialog from '../TermsDialog.svelte';
@@ -28,7 +29,9 @@
     (accounts) => ondone(accounts),
   );
   let code = $state('');
-  let pasting = $state(false);
+  // A paired browser is on another device than the daemon, so the provider's
+  // redirect cannot reach the daemon and pasting is the way to finish.
+  let pasting = $state(paired);
   let copied = $state(false);
   let warned = $state(false);
   const warning = $derived(warned ? null : provider.terms);
@@ -92,7 +95,8 @@
           {#if signIn.instructions}<p>{signIn.instructions}</p>{/if}
           <p class="hint" role="status">
             {hint}
-            {#if signIn.url || (manual && signIn.id)}Different computer?{/if}
+            {#if !paired && (signIn.url || (manual && signIn.id))}Different
+              computer?{/if}
             {#if signIn.url}<button class="link" onclick={copy}
                 >{copied ? 'link copied' : 'copy link'}</button
               >{/if}{#if signIn.url && manual && signIn.id}{' · '}{/if}{#if manual && signIn.id}<button
@@ -115,7 +119,7 @@
         <button onclick={cancel}>cancel</button>
       </div>
     </div>
-    {#if pasting && !signIn.problem}
+    {#if pasting && manual && signIn.id && !signIn.problem}
       <form
         class="paste"
         onsubmit={(event) => {
@@ -124,7 +128,11 @@
         }}
       >
         <label class="grow"
-          ><span>The code, or the address the sign-in page ended on</span><input
+          ><span
+            >{paired
+              ? 'After you sign in, paste the code, or the address the page ended on'
+              : 'The code, or the address the sign-in page ended on'}</span
+          ><input
             bind:value={code}
             placeholder="code, or the full address"
             spellcheck="false"

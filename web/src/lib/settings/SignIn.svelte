@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Account, LoginProvider } from '../api';
+  import { paired } from '../mode';
   import TermsDialog from '../TermsDialog.svelte';
   import { providerLabel } from './providers';
   import { SignInFlow } from './sign-in-flow.svelte';
@@ -100,8 +101,9 @@
         >
           <label class="grow"
             ><span
-              >Signing in on another machine? Paste the code or the address the
-              page ended on</span
+              >{paired
+                ? 'After you sign in, paste the code, or the address the page ended on'
+                : 'Signing in on another machine? Paste the code or the address the page ended on'}</span
             ><input
               bind:value={code}
               placeholder="code, or the full address"
