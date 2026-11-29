@@ -28,6 +28,10 @@ use tokio::{
 mod upstream;
 use upstream::Daemon;
 
+#[cfg(test)]
+#[path = "transport_test.rs"]
+mod transport_test;
+
 const GRANT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Time from accepting a connection to answering it: the QUIC handshake, the
@@ -63,10 +67,25 @@ const CLOSE_NORMAL: u32 = 0;
 /// The application close code for a connection replaced by a newer one from
 /// the same signer. The browser treats it like any other transport close.
 const CLOSE_REPLACED: u32 = 1;
+/// Stream handlers one admitted connection may run at once. An exchange past
+/// it waits, either unaccepted in the transport or in the browser's `open_bi`,
+/// instead of being reset. A reset would fail the request, and the page
+/// caches a failed artifact file as missing.
+///
+/// The long-lived streams share this budget: the page keeps one event socket
+/// and one socket per open terminal, and falls back to one event stream per
+/// followed session only when sockets fail. That leaves most of the budget
+/// for short requests such as an artifact's files, which finish and free
+/// their handler. Each handler can hold a loopback connection to the daemon,
+/// and the companion admits `MAX_CONNECTIONS` connections, so the product of
+/// the two bounds what it asks of the daemon.
 const MAX_STREAMS_PER_CONNECTION: usize = 32;
-/// The QUIC default. The stream semaphore above enforces the real limit and
-/// resets excess streams, which the browser reports as a request failure.
-const ADMITTED_BIDI_STREAMS: u32 = 100;
+/// Streams the peer may open beyond the handler budget. They wait unaccepted
+/// until a handler is free. QUIC announces new stream credit only after more
+/// than an eighth of the advertised streams have closed, so without these a
+/// freed handler would sit idle while the next exchange waited for credit.
+/// Eight is more than an eighth of the 40 streams advertised.
+const WAITING_STREAMS: usize = 8;
 /// Consecutive membership polls that may fail before the connection closes.
 /// The daemon's pairing actor can be briefly busy writing its file.
 const MEMBERSHIP_TOLERATED_UNAVAILABLE: u32 = 3;
@@ -180,19 +199,11 @@ pub async fn run() -> Result<()> {
     let options = Options::parse()?;
     let daemon = Arc::new(Daemon::from_env()?);
     let (secret, _lock) = open_identity(&options.state_dir)?;
-    // A peer gets only the admission stream until it proves a grant, so an
-    // unauthenticated connection cannot make the transport buffer more.
-    let transport = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(VarInt::from_u32(1))
-        .max_concurrent_uni_streams(VarInt::from_u32(0))
-        // The protocol never uses application datagrams.
-        .datagram_receive_buffer_size(None)
-        .build();
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
         .relay_mode(RelayMode::custom([options.relay.clone()]))
         .alpns(vec![ALPN.to_vec()])
-        .transport_config(transport)
+        .transport_config(transport())
         .bind()
         .await?;
     let mut terminate = signal(SignalKind::terminate())?;
@@ -215,6 +226,17 @@ pub async fn run() -> Result<()> {
     };
     endpoint.close().await;
     result
+}
+
+/// A peer gets only the admission stream until it proves a grant, so an
+/// unauthenticated connection cannot make the transport buffer more.
+fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        // The protocol never uses application datagrams.
+        .datagram_receive_buffer_size(None)
+        .build()
 }
 
 async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Result<()> {
@@ -277,7 +299,9 @@ async fn serve_peer(
     connection: &Connection,
     slot: &mut Slot,
 ) -> Result<Ended> {
-    connection.set_max_concurrent_bi_streams(VarInt::from_u32(ADMITTED_BIDI_STREAMS));
+    connection.set_max_concurrent_bi_streams(VarInt::from_u32(
+        (MAX_STREAMS_PER_CONNECTION + WAITING_STREAMS) as u32,
+    ));
     let streams = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONNECTION));
     let mut membership = Membership::default();
     // One check is in flight at a time, and the next starts one interval after
@@ -301,13 +325,18 @@ async fn serve_peer(
                 check.set(next_check());
             }
             _ = connection.closed() => return Ok(Ended::Finished),
-            request = connection.accept_bi() => {
-                let (mut send, mut recv) = request?;
-                let Ok(permit) = streams.clone().try_acquire_owned() else {
-                    let _ = send.reset(1u32.into());
-                    let _ = recv.stop(1u32.into());
-                    continue;
-                };
+            // A handler is free before the next stream is taken, so a stream
+            // the transport could not yet credit back waits rather than being
+            // reset. Both waits drop cleanly when another branch wins.
+            (permit, request) = async {
+                let permit = streams
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("the stream semaphore is never closed");
+                (permit, connection.accept_bi().await)
+            } => {
+                let (mut send, recv) = request?;
                 let daemon = daemon.clone();
                 let signer = signer.to_owned();
                 tokio::spawn(async move {

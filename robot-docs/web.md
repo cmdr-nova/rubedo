@@ -240,13 +240,18 @@ and it displays daemon data.
 
 [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
 bindings for daemon requests and for event and terminal sockets. Each exchange
-uses its own bidirectional QUIC stream. The binding reports a closed connection
-to the transport, and the transport reconnects. It does not resend a failed API
-operation. A session follow resumes from its last handled cursor, and the
-session list refreshes when its follow returns. A clear grant denial stops
-retries, and so does a missing signing key. The user pairs again with a new
-invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the shared
-request layer.
+uses its own bidirectional QUIC stream. `albedo-iroh` serves at most 32 streams
+of one connection at a time, and up to eight more wait unaccepted. A further
+exchange waits in the browser until a stream finishes. Do not reset a stream for
+being over that budget: the page caches a failed artifact file as missing. The
+[transport test](../native/iroh/src/transport_test.rs) runs the serving loop
+over a local iroh connection against a stand-in daemon. The binding reports a
+closed connection to the transport, and the transport reconnects. It does not
+resend a failed API operation. A session follow resumes from its last handled
+cursor, and the session list refreshes when its follow returns. A clear grant
+denial stops retries, and so does a missing signing key. The user pairs again
+with a new invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the
+shared request layer.
 
 The [wire module](../native/iroh/src/lib.rs) owns the message format. It defines
 length-prefixed JSON headers and length-prefixed text or binary socket messages.

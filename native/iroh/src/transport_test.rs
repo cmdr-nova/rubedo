@@ -1,0 +1,263 @@
+//! The companion's serving loop over a real local iroh connection, with a
+//! stand-in daemon on loopback. These tests see what the pure tests in
+//! `companion.rs` cannot: how streams queue, finish, and close on the wire.
+
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use albedo_iroh::{ALPN, HttpRequest, Request, Response, Result, read_json, write_json};
+use iroh::{
+    Endpoint, RelayMode,
+    endpoint::{Connection, presets},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    sync::Semaphore,
+    time,
+};
+
+use super::{Daemon, MAX_STREAMS_PER_CONNECTION, Slots, serve_peer, transport};
+
+pub const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
+pub const TOKEN: &str = "test-helper-token";
+
+/// A request the stand-in daemon received.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub path: String,
+}
+
+/// The stand-in daemon's answer: status, headers, and body.
+pub type Reply = (u16, Vec<(String, String)>, Vec<u8>);
+
+type Handler = Arc<dyn Fn(Seen) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
+
+/// A loopback HTTP/1.1 server that answers each request with `handler`,
+/// keeping every request it saw.
+pub struct FakeDaemon {
+    pub port: u16,
+    pub seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl FakeDaemon {
+    pub async fn start(handler: Handler) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let handler = handler.clone();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let _ = serve_http(socket, handler, log).await;
+                });
+            }
+        });
+        Self { port, seen }
+    }
+
+    pub fn paths(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| !seen.path.starts_with("/server/iroh/browsers/"))
+            .map(|seen| seen.path.clone())
+            .collect()
+    }
+}
+
+async fn serve_http(
+    socket: tokio::net::TcpStream,
+    handler: Handler,
+    log: Arc<Mutex<Vec<Seen>>>,
+) -> Result<()> {
+    let (read, mut write) = socket.into_split();
+    let mut read = BufReader::new(read);
+    loop {
+        let mut line = String::new();
+        if read.read_line(&mut line).await? == 0 {
+            return Ok(());
+        }
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap_or_default().to_owned();
+        let path = parts.next().unwrap_or_default().to_owned();
+        let mut headers = HashMap::new();
+        loop {
+            let mut header = String::new();
+            read.read_line(&mut header).await?;
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':') {
+                headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+            }
+        }
+        let length = headers
+            .get("content-length")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        read.read_exact(&mut body).await?;
+        let _ = (method, body);
+        let seen = Seen { path };
+        log.lock().unwrap().push(seen.clone());
+        let (status, headers, body) = handler(seen).await;
+        let mut head = format!("HTTP/1.1 {status} X\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        if status != 204 {
+            head.push_str(&format!("content-length: {}\r\n", body.len()));
+        }
+        head.push_str("\r\n");
+        write.write_all(head.as_bytes()).await?;
+        write.write_all(&body).await?;
+    }
+}
+
+/// Answers the companion's membership polls as paired, and everything else
+/// with `files`.
+pub fn handler<F, Fut>(files: F) -> Handler
+where
+    F: Fn(Seen) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Reply> + Send + 'static,
+{
+    let files = Arc::new(files);
+    Arc::new(move |seen: Seen| {
+        let files = files.clone();
+        Box::pin(async move {
+            if seen.path.starts_with("/server/iroh/browsers/") {
+                (204, vec![], vec![])
+            } else {
+                files(seen).await
+            }
+        })
+    })
+}
+
+/// A browser's connection to a companion that serves it as an admitted peer
+/// of `daemon`.
+pub async fn admitted_connection(daemon: &FakeDaemon) -> (Connection, Endpoint) {
+    let server = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(transport())
+        .bind()
+        .await
+        .unwrap();
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let address = server.addr();
+    let companion = Arc::new(Daemon::new(daemon.port, TOKEN).unwrap());
+    tokio::spawn(async move {
+        let connection = server.accept().await.unwrap().await.unwrap();
+        let slots = Slots::new(1, 1);
+        let mut slot = slots.reserve(SIGNER).unwrap();
+        let _ = serve_peer(&companion, SIGNER, &connection, &mut slot).await;
+        connection.close(0u32.into(), b"");
+        server.close().await;
+    });
+    let connection = client.connect(address, ALPN).await.unwrap();
+    (connection, client)
+}
+
+/// Sends one request on its own stream, as the browser binding does, and
+/// reads the whole response.
+pub async fn exchange(
+    connection: Connection,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> Result<(Response, Vec<u8>)> {
+    let (mut send, mut recv) = connection.open_bi().await?;
+    let request = Request::Http(HttpRequest {
+        method: method.into(),
+        path: path.into(),
+        headers: vec![],
+        body_bytes: body.len(),
+    });
+    write_json(&mut send, &request).await?;
+    send.write_all(body).await?;
+    send.finish()?;
+    let response: Response = read_json(&mut recv).await?;
+    let body = recv.read_to_end(1 << 20).await?;
+    Ok((response, body))
+}
+
+/// Waits until `ready` holds, polling, or fails after five seconds.
+pub async fn eventually(mut ready: impl FnMut() -> bool) {
+    time::timeout(Duration::from_secs(5), async {
+        while !ready() {
+            time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the condition did not hold in time");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_past_the_stream_budget_waits_for_a_free_handler() {
+    // Each held file waits for one permit; `/free` answers at once.
+    let gate = Arc::new(Semaphore::new(0));
+    let release = gate.clone();
+    let daemon = FakeDaemon::start(handler(move |seen: Seen| {
+        let gate = gate.clone();
+        async move {
+            if seen.path != "/free" {
+                gate.acquire().await.unwrap().forget();
+            }
+            (200, vec![], seen.path.into_bytes())
+        }
+    }))
+    .await;
+    let (connection, _client) = admitted_connection(&daemon).await;
+
+    let held: Vec<_> = (0..MAX_STREAMS_PER_CONNECTION)
+        .map(|n| {
+            let connection = connection.clone();
+            tokio::spawn(
+                async move { exchange(connection, "GET", &format!("/held/{n}"), b"").await },
+            )
+        })
+        .collect();
+    eventually(|| daemon.paths().len() == MAX_STREAMS_PER_CONNECTION).await;
+
+    let extra = tokio::spawn(exchange(connection.clone(), "GET", "/free", b""));
+    time::sleep(Duration::from_millis(500)).await;
+    assert!(!extra.is_finished(), "{:?}", extra.await);
+    assert!(!daemon.paths().contains(&"/free".to_owned()));
+
+    release.add_permits(1);
+    let (response, body) = time::timeout(Duration::from_secs(5), extra)
+        .await
+        .expect("the waiting request did not finish")
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(body, b"/free");
+    let free = daemon
+        .paths()
+        .iter()
+        .filter(|path| *path == "/free")
+        .count();
+    assert_eq!(free, 1);
+
+    release.add_permits(MAX_STREAMS_PER_CONNECTION);
+    for (n, held) in held.into_iter().enumerate() {
+        let (response, body) = held.await.unwrap().unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(body, format!("/held/{n}").into_bytes());
+    }
+}

@@ -32,7 +32,7 @@ impl Daemon {
         Self::new(port, &token)
     }
 
-    fn new(port: u16, token: &str) -> Result<Self> {
+    pub fn new(port: u16, token: &str) -> Result<Self> {
         if port == 0 || token.is_empty() {
             return Err("missing private daemon endpoint".into());
         }
