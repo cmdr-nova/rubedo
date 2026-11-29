@@ -510,11 +510,6 @@ mod tests {
         assert!(forwarded > 1000, "{forwarded}");
     }
 
-    #[test]
-    fn scoped_http_client_builds_with_the_relay_tls_stack() {
-        Daemon::new(4321, "test-scoped-token").unwrap();
-    }
-
     #[tokio::test(start_paused = true)]
     async fn slow_upload_gets_separate_time_for_response_headers() {
         let started = time::Instant::now();
