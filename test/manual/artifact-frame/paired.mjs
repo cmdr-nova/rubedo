@@ -7,9 +7,10 @@ import { createRequire } from 'node:module';
 import { serveSite } from './site.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(
-  process.env.PLAYWRIGHT_MODULE ?? 'playwright-core',
-);
+// BROWSER picks chromium (the default), firefox, or webkit. The last two come
+// from PLAYWRIGHT_BROWSERS_PATH.
+const engine = process.env.BROWSER ?? 'chromium';
+const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const wait = 60_000;
 
 // SITE_ORIGIN names a server that already serves web/dist, such as the
@@ -17,11 +18,15 @@ const wait = 60_000;
 const { server, origin } = process.env.SITE_ORIGIN
   ? { server: { close() {} }, origin: process.env.SITE_ORIGIN }
   : await serveSite();
-const browser = await chromium
-  .launch({
-    executablePath: process.env.CHROME || undefined,
-    args: ['--no-sandbox'],
-  })
+const browser = await browsers[engine]
+  .launch(
+    engine === 'chromium'
+      ? {
+          executablePath: process.env.CHROME || undefined,
+          args: ['--no-sandbox'],
+        }
+      : {},
+  )
   .catch((error) => {
     server.close();
     throw error;
@@ -76,6 +81,29 @@ try {
     styled: true,
   });
   assert.deepEqual(violations, [], 'the site policy blocked part of the page');
+  if (process.env.MEASURE_FRAMES) {
+    // How smoothly the app's own page draws while the artifact is open.
+    const drawn = await page.evaluate(
+      () =>
+        new Promise((done) => {
+          let frames = 0;
+          let worst = 0;
+          let last = performance.now();
+          const start = last;
+          const tick = (now) => {
+            frames++;
+            worst = Math.max(worst, now - last);
+            last = now;
+            if (now - start < 6000) requestAnimationFrame(tick);
+            else done({ fps: frames / ((now - start) / 1000), worst });
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+    console.log(
+      `app page: ${drawn.fps.toFixed(1)} frames a second, worst frame ${drawn.worst.toFixed(0)} ms`,
+    );
+  }
   if (process.env.ARTIFACT_SHOT)
     await page.screenshot({ path: process.env.ARTIFACT_SHOT });
   console.log(

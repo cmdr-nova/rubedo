@@ -102,7 +102,13 @@ class PairedArtifactTest(unittest.TestCase):
                     "CHROME": os.environ.get("CHROME", ""),
                     **{
                         name: os.environ[name]
-                        for name in ("SITE_ORIGIN", "ARTIFACT_SHOT")
+                        for name in (
+                            "SITE_ORIGIN",
+                            "ARTIFACT_SHOT",
+                            "BROWSER",
+                            "MEASURE_FRAMES",
+                            "PLAYWRIGHT_BROWSERS_PATH",
+                        )
                         if name in os.environ
                     },
                 },
