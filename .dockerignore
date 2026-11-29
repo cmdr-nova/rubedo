@@ -1,0 +1,9 @@
+# web/Containerfile is the only image built from this repository. It needs the
+# web client and the pairing crate, without their build output.
+*
+!native/iroh
+!web
+native/iroh/target
+native/iroh/web-dist
+web/node_modules
+web/dist
