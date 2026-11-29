@@ -3,10 +3,20 @@
   rustPlatform,
   lld,
   llvmPackages,
-  wasm-bindgen-cli,
+  pkgs,
   browser ? false,
 }: let
   root = ../../native/iroh;
+  # wasm-bindgen's command must be the exact version of the crate that the
+  # lockfile pins. The default in nixpkgs moves on its own, so pick the
+  # versioned package that matches.
+  bindgen =
+    (lib.findFirst (package: package.name == "wasm-bindgen") null
+      (builtins.fromTOML (builtins.readFile (root + "/Cargo.lock"))).package).version;
+  bindgenAttr = "wasm-bindgen-cli_${lib.replaceStrings ["."] ["_"] bindgen}";
+  wasm-bindgen-cli =
+    pkgs.${bindgenAttr}
+    or (throw "nixpkgs has no ${bindgenAttr} for the wasm-bindgen ${bindgen} in native/iroh/Cargo.lock");
 in
   rustPlatform.buildRustPackage ({
       pname =
