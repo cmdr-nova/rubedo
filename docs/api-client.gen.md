@@ -93,6 +93,7 @@ Recovery: `no-automatic-replay`.
 Documented HTTP problem codes:
 
 - `invalid_request`
+- `iroh_move_required`
 - `iroh_relay_refused`
 - `iroh_unavailable`
 - `precondition_failed`
@@ -127,6 +128,34 @@ Recovery: `no-automatic-replay`.
 `POST /server/iroh/invitations`
 
 Recovery: `no-automatic-replay`.
+
+## preparePairingRelayMove
+
+`POST /server/iroh/moves`
+
+Recovery: `no-automatic-replay`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `iroh_move_pending`
+- `iroh_relay_refused`
+- `iroh_relay_unreachable`
+- `iroh_unavailable`
+- `precondition_failed`
+- `precondition_required`
+
+## confirmPairingRelayMove
+
+`POST /server/iroh/moves/{move}`
+
+Recovery: `no-automatic-replay`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `iroh_move_not_found`
+- `iroh_move_unproven`
 
 ## shutdownServer
 

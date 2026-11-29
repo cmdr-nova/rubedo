@@ -567,9 +567,49 @@ export interface paths {
         head?: never;
         /**
          * Choose the web address and relay used for pairing
-         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
          */
         patch: operations["configurePairing"];
+        trace?: never;
+    };
+    "/server/iroh/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a paired app's relay move
+         * @description Only a paired app may call this. The companion connects to the new relay as well, while the relay in use keeps working, and the answer comes once it is online there: 202 with a one-time move token. Nothing is saved. The app then connects through the new relay with its saved key and confirms with confirmPairingRelayMove over that connection within expires_in seconds, or the move is dropped and the relay in use stays. A change that moves nothing answers 200 with the addresses. If-Match carries the ETag from the pairing listing. iroh_relay_unreachable means the companion could not reach the new relay, and iroh_move_pending that another paired app is moving the relay. The same app asking again replaces its own pending move.
+         */
+        post: operations["preparePairingRelayMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/server/iroh/moves/{move}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a relay move through the new relay
+         * @description Only the paired app that prepared the move may confirm it, and only through a connection on the new relay; through the old relay it gets iroh_move_unproven. The daemon then saves the new relay and drops the old one, and other paired apps need a new invitation. Save the new relay only after this answer. A confirmation repeated while the moved relay stands gets the same answer, so an app that lost the answer can ask again through the new relay. iroh_move_not_found means no such move waits, and the relay did not change. After any other problem, read the pairing listing over the new connection: its relay is the one in effect.
+         */
+        post: operations["confirmPairingRelayMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/server/iroh/delivered/{stream}": {
@@ -583,7 +623,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm that a retiring companion delivered its last answer
-         * @description A paired app's request to turn pairing off or move the relay retires the companion that carried it. The daemon then admits no new work under that companion's token. Its answer carries X-Albedo-Iroh-Acknowledge with the stream from the request's X-Albedo-Iroh-Stream header. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
+         * @description A paired app's request to turn pairing off retires the companion that carried it. The daemon then admits no new work under that companion's token, and writes retire with the stream from the request's X-Albedo-Iroh-Stream header to the companion's input. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
          */
         post: operations["confirmIrohDelivery"];
         delete?: never;
@@ -2758,6 +2798,17 @@ export interface components {
         IrohAddresses: {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
+        };
+        IrohMoveRequest: {
+            /** @description An HTTPS origin with no path, query, or fragment, or null for the default relay. */
+            relay: components["schemas"]["IrohRelay"] | null;
+        };
+        IrohMove: {
+            /** @description The one-time token that confirms this move. */
+            move: string;
+            relay: components["schemas"]["IrohRelay"];
+            /** @description Seconds left to confirm through the new relay. */
+            expires_in: number;
         };
         IrohAddressPatch: {
             web_url?: components["schemas"]["IrohWebUrl"] | null;
@@ -8518,10 +8569,90 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
             412: components["responses"]["Problem412"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    preparePairingRelayMove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON, up to 4096 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrohMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Nothing had to move. The addresses now in effect. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohAddresses"];
+                };
+            };
+            /** @description The move waits for confirmation through the new relay. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohMove"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
+            412: components["responses"]["Problem412"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    confirmPairingRelayMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from preparePairingRelayMove. */
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move is saved. The addresses now in effect. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohAddresses"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
         };
     };

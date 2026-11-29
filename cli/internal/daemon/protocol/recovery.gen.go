@@ -195,6 +195,10 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "createPairingInvitation":
 		return RecoveryPolicy("no-automatic-replay")
+	case "preparePairingRelayMove":
+		return RecoveryPolicy("no-automatic-replay")
+	case "confirmPairingRelayMove":
+		return RecoveryPolicy("no-automatic-replay")
 	case "registerIrohCompanion":
 		return RecoveryPolicy("no-automatic-replay")
 	case "redeemPairingInvitation":
@@ -401,7 +405,12 @@ const (
 	ProblemInputConflict        = "input_conflict"
 	ProblemInputUnknown         = "input_unknown"
 	ProblemInvalidRequest       = "invalid_request"
+	ProblemIrohMoveNotFound     = "iroh_move_not_found"
+	ProblemIrohMovePending      = "iroh_move_pending"
+	ProblemIrohMoveRequired     = "iroh_move_required"
+	ProblemIrohMoveUnproven     = "iroh_move_unproven"
 	ProblemIrohRelayRefused     = "iroh_relay_refused"
+	ProblemIrohRelayUnreachable = "iroh_relay_unreachable"
 	ProblemIrohUnavailable      = "iroh_unavailable"
 	ProblemPreconditionFailed   = "precondition_failed"
 	ProblemPreconditionRequired = "precondition_required"

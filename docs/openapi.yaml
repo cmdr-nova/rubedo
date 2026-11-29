@@ -1552,9 +1552,9 @@ paths:
       description: >-
         A field left out keeps its value, and null restores the default. A new
         relay restarts the companion and cancels the open invitation. Other apps
-        paired through the old relay need a new invitation. A paired app that
-        makes the change gets this answer through the old companion, and can
-        then reconnect through the relay in the answer with its saved key.
+        paired through the old relay need a new invitation. A paired app moves
+        the relay with preparePairingRelayMove instead, and a change from a
+        paired app that would move the relay is refused with iroh_move_required.
         If-Match carries the ETag from the pairing listing or the last address
         change, so a change made from older addresses is refused. A relay is
         checked by the pairing helper's own parser and saved as the helper
@@ -1588,6 +1588,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
         '412':
           $ref: '#/components/responses/Problem412'
         '413':
@@ -1602,19 +1604,147 @@ paths:
       x-albedo-recovery: no-automatic-replay
       x-albedo-problem-codes:
         - invalid_request
+        - iroh_move_required
         - iroh_relay_refused
         - iroh_unavailable
         - precondition_failed
         - precondition_required
+  /server/iroh/moves:
+    post:
+      operationId: preparePairingRelayMove
+      summary: Prepare a paired app's relay move
+      description: >-
+        Only a paired app may call this. The companion connects to the new relay
+        as well, while the relay in use keeps working, and the answer comes once
+        it is online there: 202 with a one-time move token. Nothing is saved.
+        The app then connects through the new relay with its saved key and
+        confirms with confirmPairingRelayMove over that connection within
+        expires_in seconds, or the move is dropped and the relay in use stays. A
+        change that moves nothing answers 200 with the addresses. If-Match
+        carries the ETag from the pairing listing. iroh_relay_unreachable means
+        the companion could not reach the new relay, and iroh_move_pending that
+        another paired app is moving the relay. The same app asking again
+        replaces its own pending move.
+      tags:
+        - server
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        description: UTF-8 JSON, up to 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IrohMoveRequest'
+      responses:
+        '200':
+          description: Nothing had to move. The addresses now in effect.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohAddresses'
+        '202':
+          description: The move waits for confirmation through the new relay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohMove'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+      x-albedo-problem-codes:
+        - invalid_request
+        - iroh_move_pending
+        - iroh_relay_refused
+        - iroh_relay_unreachable
+        - iroh_unavailable
+        - precondition_failed
+        - precondition_required
+  /server/iroh/moves/{move}:
+    post:
+      operationId: confirmPairingRelayMove
+      summary: Confirm a relay move through the new relay
+      description: >-
+        Only the paired app that prepared the move may confirm it, and only
+        through a connection on the new relay; through the old relay it gets
+        iroh_move_unproven. The daemon then saves the new relay and drops the
+        old one, and other paired apps need a new invitation. Save the new relay
+        only after this answer. A confirmation repeated while the moved relay
+        stands gets the same answer, so an app that lost the answer can ask
+        again through the new relay. iroh_move_not_found means no such move
+        waits, and the relay did not change. After any other problem, read the
+        pairing listing over the new connection: its relay is the one in effect.
+      tags:
+        - server
+      parameters:
+        - name: move
+          in: path
+          required: true
+          description: The token from preparePairingRelayMove.
+          schema:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+      responses:
+        '200':
+          description: The move is saved. The addresses now in effect.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohAddresses'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+      x-albedo-problem-codes:
+        - invalid_request
+        - iroh_move_not_found
+        - iroh_move_unproven
   /server/iroh/delivered/{stream}:
     post:
       operationId: confirmIrohDelivery
       summary: Confirm that a retiring companion delivered its last answer
       description: >-
-        A paired app's request to turn pairing off or move the relay retires the
-        companion that carried it. The daemon then admits no new work under that
-        companion's token. Its answer carries X-Albedo-Iroh-Acknowledge with the
-        stream from the request's X-Albedo-Iroh-Stream header. The companion
+        A paired app's request to turn pairing off retires the companion that
+        carried it. The daemon then admits no new work under that companion's
+        token, and writes retire with the stream from the request's
+        X-Albedo-Iroh-Stream header to the companion's input. The companion
         sends this once the app has received the answer, or once its wait for
         that ends, and the daemon then stops it. Only the retiring companion's
         token and that stream are accepted.
@@ -10057,6 +10187,34 @@ components:
           $ref: '#/components/schemas/IrohWebUrl'
         relay:
           $ref: '#/components/schemas/IrohRelay'
+    IrohMoveRequest:
+      type: object
+      additionalProperties: false
+      required: [relay]
+      properties:
+        relay:
+          description: >-
+            An HTTPS origin with no path, query, or fragment, or null for the
+            default relay.
+          oneOf:
+            - $ref: '#/components/schemas/IrohRelay'
+            - type: 'null'
+    IrohMove:
+      type: object
+      additionalProperties: false
+      required: [move, relay, expires_in]
+      properties:
+        move:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: The one-time token that confirms this move.
+        relay:
+          $ref: '#/components/schemas/IrohRelay'
+        expires_in:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Seconds left to confirm through the new relay.
     IrohAddressPatch:
       type: object
       additionalProperties: false
