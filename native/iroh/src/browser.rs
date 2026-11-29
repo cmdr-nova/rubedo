@@ -1,0 +1,502 @@
+use std::{future::Future, time::Duration};
+
+use iroh::{
+    Endpoint, EndpointAddr, PublicKey, RelayMode, Signature,
+    endpoint::{Connection, RecvStream, SendStream, presets},
+};
+use js_sys::{Error, Function, Promise, Uint8Array};
+use n0_future::time;
+use serde::Serialize;
+use tokio::sync::{Mutex, oneshot, watch};
+use wasm_bindgen::{JsCast, prelude::*};
+use wasm_bindgen_futures::JsFuture;
+
+use crate::{
+    ALPN, CHUNK_SIZE, Challenge, Grant, Hello, HttpRequest, MAX_BODY, MAX_SOCKET_MESSAGE, Purpose,
+    Request, Response, Result, SocketKind, SocketMessage,
+    pairing::{self, Host, Invitation, Refusal},
+    proof_message, read_json, read_socket_message, write_json, write_socket_message,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+type JsResult<T> = std::result::Result<T, JsValue>;
+
+#[derive(Serialize)]
+struct InvitationTarget<'a> {
+    endpoint_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
+}
+
+fn error(name: &str, message: &str) -> JsValue {
+    let error = Error::new(message);
+    error.set_name(name);
+    error.into()
+}
+
+fn transport_error(message: &str) -> JsValue {
+    error("IrohTransportError", message)
+}
+
+fn invalid_invitation() -> JsValue {
+    error("IrohInvitationInvalid", "Invalid pairing link.")
+}
+
+fn read_invitation(value: &str) -> JsResult<Invitation> {
+    pairing::read_invitation(value).map_err(|_| invalid_invitation())
+}
+
+#[wasm_bindgen]
+pub fn inspect_invitation(invitation: &str) -> JsResult<String> {
+    let invite = read_invitation(invitation)?;
+    let target = InvitationTarget {
+        endpoint_id: &invite.endpoint_id.to_string(),
+        name: invite.name.as_deref(),
+        expires_at: invite.expires_at,
+    };
+    serde_json::to_string(&target).map_err(|_| invalid_invitation())
+}
+
+#[wasm_bindgen]
+pub fn invitation_host(invitation: &str) -> JsResult<String> {
+    let host = read_invitation(invitation)?.host();
+    serde_json::to_string(&host).map_err(|_| invalid_invitation())
+}
+
+#[wasm_bindgen]
+pub async fn pair(
+    invitation: String,
+    expected_host: String,
+    signer: String,
+    sign: Function,
+    name: Option<String>,
+) -> JsResult<()> {
+    let invite = read_invitation(&invitation)?;
+    let host = invite.host();
+    if serde_json::to_string(&host).map_err(|_| invalid_invitation())? != expected_host {
+        return Err(invalid_invitation());
+    }
+    let hello = Hello {
+        signer: signer_key(&signer)?,
+        purpose: Purpose::Pair {
+            code: invite.code,
+            name,
+        },
+    };
+    let (endpoint, _) = establish(host, hello, sign).await?;
+    endpoint.close().await;
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub async fn connect(host: String, signer: String, sign: Function) -> JsResult<IrohClient> {
+    let host = pairing::read_host(&host).map_err(|_| invalid_pairing())?;
+    let hello = Hello {
+        signer: signer_key(&signer)?,
+        purpose: Purpose::Connect,
+    };
+    let (endpoint, connection) = establish(host, hello, sign).await?;
+    Ok(IrohClient {
+        endpoint,
+        connection,
+    })
+}
+
+fn connect_failed() -> JsValue {
+    transport_error("Could not connect to the Albedo companion.")
+}
+
+fn invalid_pairing() -> JsValue {
+    error("IrohCredentialInvalid", "Invalid saved pairing.")
+}
+
+fn signer_key(value: &str) -> JsResult<PublicKey> {
+    value.parse().map_err(|_| invalid_pairing())
+}
+
+async fn sign_proof(sign: Function, message: &[u8]) -> JsResult<Signature> {
+    let signed = sign
+        .call1(&JsValue::UNDEFINED, &Uint8Array::from(message))?
+        .dyn_into::<Promise>()?;
+    let bytes = JsFuture::from(signed).await?.dyn_into::<Uint8Array>()?;
+    let mut signature = [0; Signature::LENGTH];
+    if bytes.length() as usize != signature.len() {
+        return Err(invalid_pairing());
+    }
+    bytes.copy_to(&mut signature);
+    Ok(Signature::from_bytes(&signature))
+}
+
+async fn establish(host: Host, hello: Hello, sign: Function) -> JsResult<(Endpoint, Connection)> {
+    let relay = host.relay;
+    let redeeming = matches!(&hello.purpose, Purpose::Pair { .. });
+    // iroh generates a new transport key for this endpoint.
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::custom([relay.clone()]))
+        .bind()
+        .await
+        .map_err(|_| transport_error("Could not start the browser's iroh endpoint."))?;
+    let address = EndpointAddr::new(host.endpoint_id).with_relay_url(relay);
+    let handshake = async {
+        let network_error = |_| transport_error("Could not authenticate to the Albedo companion.");
+        let connection = endpoint
+            .connect(address, ALPN)
+            .await
+            .map_err(network_error)?;
+        let (mut send, mut recv) = connection
+            .open_bi()
+            .await
+            .map_err(|_| transport_error("Could not open the authentication stream."))?;
+        write_json(&mut send, &hello)
+            .await
+            .map_err(|_| transport_error("Could not send the authentication request."))?;
+        let challenge: Challenge = read_json(&mut recv)
+            .await
+            .map_err(|_| transport_error("Could not read the authentication challenge."))?;
+        let message = proof_message(&connection, host.endpoint_id, &challenge, &hello)
+            .map_err(|_| transport_error("Could not bind the browser proof."))?;
+        let proof = sign_proof(sign, &message)
+            .await
+            .map_err(|_| invalid_pairing())?;
+        write_json(&mut send, &proof)
+            .await
+            .map_err(|_| transport_error("Could not send the browser proof."))?;
+        send.finish()
+            .map_err(|_| transport_error("Could not finish the browser proof."))?;
+        let grant: Grant = read_json(&mut recv)
+            .await
+            .map_err(|_| transport_error("Could not read the browser grant."))?;
+        Ok::<_, JsValue>((connection, grant))
+    };
+    match time::timeout(CONNECT_TIMEOUT, handshake).await {
+        Ok(Ok((connection, Grant::Accepted))) => Ok((endpoint, connection)),
+        result => {
+            endpoint.close().await;
+            match result {
+                Ok(Ok((_, grant))) => match pairing::refusal(grant, redeeming) {
+                    Some(Refusal::InvitationDenied) => Err(error(
+                        "IrohInvitationDenied",
+                        "Pairing link expired or has already been used.",
+                    )),
+                    Some(Refusal::InvitationUsed) => Err(error(
+                        "IrohInvitationUsed",
+                        "Pairing link has already been used by another app.",
+                    )),
+                    Some(Refusal::GrantDenied) => Err(error(
+                        "IrohGrantDenied",
+                        "This browser is no longer paired.",
+                    )),
+                    None => Err(connect_failed()),
+                },
+                Ok(Err(reason)) => Err(reason),
+                Err(_) => Err(connect_failed()),
+            }
+        }
+    }
+}
+
+#[wasm_bindgen]
+pub struct IrohClient {
+    endpoint: Endpoint,
+    connection: Connection,
+}
+
+#[wasm_bindgen]
+impl IrohClient {
+    pub fn request(
+        &self,
+        method: String,
+        path: String,
+        headers: &str,
+        body: Uint8Array,
+    ) -> JsResult<IrohRequest> {
+        let body_bytes = body.length() as usize;
+        if body_bytes > MAX_BODY {
+            return Err(error(
+                "IrohRequestTooLarge",
+                "Request body exceeds the hosted transport limit.",
+            ));
+        }
+        let headers = serde_json::from_str(headers)
+            .map_err(|_| transport_error("Invalid request headers."))?;
+        let request = Request::Http(HttpRequest {
+            method,
+            path,
+            headers,
+            body_bytes,
+        });
+        let exchange = Exchange::start(self.connection.clone(), request, Some(body));
+        Ok(IrohRequest { exchange })
+    }
+
+    pub fn socket(&self, path: String) -> IrohSocket {
+        let exchange = Exchange::start(self.connection.clone(), Request::Socket { path }, None);
+        IrohSocket { exchange }
+    }
+
+    pub fn close(&self) {
+        self.connection.close(0u32.into(), b"");
+        let endpoint = self.endpoint.clone();
+        wasm_bindgen_futures::spawn_local(async move { endpoint.close().await });
+    }
+
+    pub async fn closed(&self) {
+        self.connection.closed().await;
+    }
+}
+
+impl Drop for IrohClient {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+struct Opened {
+    response: Response,
+    recv: RecvStream,
+    send: Option<SendStream>,
+}
+
+struct Exchange {
+    cancel: watch::Sender<bool>,
+    opening: Mutex<Option<oneshot::Receiver<JsResult<Opened>>>>,
+    inbound: Mutex<Option<RecvStream>>,
+    outbound: Mutex<Option<SendStream>>,
+}
+
+impl Exchange {
+    fn start(connection: Connection, request: Request, body: Option<Uint8Array>) -> Self {
+        let (cancel, _) = watch::channel(false);
+        let (sender, receiver) = oneshot::channel();
+        let signal = cancel.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let start = async {
+                let (mut send, mut recv) = connection.open_bi().await?;
+                write_json(&mut send, &request).await?;
+                let (response, send) = match body {
+                    Some(body) => {
+                        let response = read_json(&mut recv);
+                        tokio::pin!(response);
+                        // The upstream may reject a request before reading its body.
+                        // Keep the header read alive even when the upload stops first.
+                        let response = tokio::select! {
+                            result = &mut response => result?,
+                            _ = upload_body(&mut send, body) => response.await?,
+                        };
+                        (response, None)
+                    }
+                    None => (read_json(&mut recv).await?, Some(send)),
+                };
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Opened {
+                    response,
+                    recv,
+                    send,
+                })
+            };
+            let result = until_cancel(&signal, start).await.and_then(|value| {
+                value.map_err(|_| transport_error("The Albedo request could not open."))
+            });
+            let _ = sender.send(result);
+        });
+        Self {
+            cancel,
+            opening: Mutex::new(Some(receiver)),
+            inbound: Mutex::new(None),
+            outbound: Mutex::new(None),
+        }
+    }
+
+    async fn ready(&self) -> JsResult<Response> {
+        if *self.cancel.borrow() {
+            return Err(aborted());
+        }
+        let receiver = self
+            .opening
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| transport_error("The response has already been taken or closed."))?;
+        let opened = receiver
+            .await
+            .map_err(|_| transport_error("The connection closed before the response."))??;
+        let mut inbound = self.inbound.lock().await;
+        let mut outbound = self.outbound.lock().await;
+        if *self.cancel.borrow() {
+            return Err(aborted());
+        }
+        *inbound = Some(opened.recv);
+        *outbound = opened.send;
+        Ok(opened.response)
+    }
+
+    async fn receive<T>(
+        &self,
+        read: impl AsyncFnOnce(&mut RecvStream) -> Result<Option<T>>,
+    ) -> JsResult<Option<T>> {
+        let mut inbound = self.inbound.lock().await;
+        if *self.cancel.borrow() {
+            return Err(aborted());
+        }
+        let Some(recv) = inbound.as_mut() else {
+            return Ok(None);
+        };
+        let result = until_cancel(&self.cancel, read(recv))
+            .await
+            .and_then(|value| {
+                value.map_err(|_| transport_error("The Albedo response stream ended unexpectedly."))
+            });
+        if !matches!(result, Ok(Some(_))) {
+            inbound.take();
+        }
+        result
+    }
+
+    fn close(&self) {
+        self.cancel.send_replace(true);
+        // A pending read or write clears its handle when it observes cancellation.
+        if let Ok(mut inbound) = self.inbound.try_lock() {
+            inbound.take();
+        }
+        if let Ok(mut outbound) = self.outbound.try_lock() {
+            outbound.take();
+        }
+        if let Ok(mut opening) = self.opening.try_lock() {
+            opening.take();
+        }
+    }
+}
+
+async fn upload_body(send: &mut SendStream, body: Uint8Array) -> Result<()> {
+    for start in (0..body.length()).step_by(CHUNK_SIZE) {
+        let end = (start + CHUNK_SIZE as u32).min(body.length());
+        send.write_all(&body.subarray(start, end).to_vec()).await?;
+    }
+    send.finish()?;
+    Ok(())
+}
+
+fn aborted() -> JsValue {
+    error("AbortError", "The Albedo request was canceled.")
+}
+
+async fn until_cancel<T>(
+    cancel: &watch::Sender<bool>,
+    future: impl Future<Output = T>,
+) -> JsResult<T> {
+    let mut cancel = cancel.subscribe();
+    tokio::select! {
+        biased;
+        _ = cancel.wait_for(|cancelled| *cancelled) => Err(aborted()),
+        value = future => Ok(value),
+    }
+}
+
+#[wasm_bindgen]
+pub struct IrohRequest {
+    exchange: Exchange,
+}
+
+#[wasm_bindgen]
+impl IrohRequest {
+    pub async fn response(&self) -> JsResult<String> {
+        serde_json::to_string(&self.exchange.ready().await?)
+            .map_err(|_| transport_error("Invalid Albedo response headers."))
+    }
+
+    pub async fn read(&self) -> JsResult<Option<Uint8Array>> {
+        self.exchange
+            .receive(async |recv| {
+                let mut chunk = vec![0; CHUNK_SIZE];
+                Ok(recv
+                    .read(&mut chunk)
+                    .await?
+                    .map(|count| Uint8Array::from(&chunk[..count])))
+            })
+            .await
+    }
+
+    pub fn cancel(&self) {
+        self.exchange.close();
+    }
+}
+
+impl Drop for IrohRequest {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[wasm_bindgen]
+pub struct IrohSocket {
+    exchange: Exchange,
+}
+
+#[wasm_bindgen]
+impl IrohSocket {
+    pub async fn ready(&self) -> JsResult<()> {
+        let response = self.exchange.ready().await?;
+        if response.status != 101 {
+            self.close();
+            return Err(transport_error("The Albedo socket was refused."));
+        }
+        Ok(())
+    }
+
+    pub async fn send(&self, data: JsValue) -> JsResult<()> {
+        let (kind, data) = if let Some(text) = data.as_string() {
+            (SocketKind::Text, text.into_bytes())
+        } else if let Ok(bytes) = data.dyn_into::<Uint8Array>() {
+            if bytes.length() > MAX_SOCKET_MESSAGE as u32 {
+                return Err(transport_error("Albedo socket message is too large."));
+            }
+            (SocketKind::Binary, bytes.to_vec())
+        } else {
+            return Err(transport_error("Expected text or a Uint8Array."));
+        };
+        if data.len() > MAX_SOCKET_MESSAGE {
+            return Err(transport_error("Albedo socket message is too large."));
+        }
+
+        let mut outbound = self.exchange.outbound.lock().await;
+        let send = outbound
+            .as_mut()
+            .ok_or_else(|| transport_error("The Albedo socket is closed."))?;
+        let result = until_cancel(
+            &self.exchange.cancel,
+            write_socket_message(send, kind, &data),
+        )
+        .await
+        .and_then(|value| value.map_err(|_| transport_error("The Albedo socket write failed.")));
+        if result.is_err() {
+            outbound.take();
+        }
+        result
+    }
+
+    pub async fn read(&self) -> JsResult<JsValue> {
+        let message = self
+            .exchange
+            .receive(async |recv| {
+                Ok(read_socket_message(recv)
+                    .await?
+                    .map(|message| match message {
+                        SocketMessage::Text(text) => JsValue::from_str(&text),
+                        SocketMessage::Binary(bytes) => Uint8Array::from(bytes.as_slice()).into(),
+                    }))
+            })
+            .await?;
+        Ok(message.unwrap_or(JsValue::UNDEFINED))
+    }
+
+    pub fn close(&self) {
+        self.exchange.close();
+    }
+}
+
+impl Drop for IrohSocket {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

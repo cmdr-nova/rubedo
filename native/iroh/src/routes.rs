@@ -1,0 +1,199 @@
+use http::Uri;
+
+pub fn valid_path(uri: &Uri) -> bool {
+    if uri.authority().is_some() || uri.scheme().is_some() {
+        return false;
+    }
+    let Some(path) = uri.path().strip_prefix('/') else {
+        return false;
+    };
+    // Route separators and dot segments must have the same meaning at both hops.
+    path.split('/').all(|segment| {
+        !segment.is_empty() && segment != "." && segment != ".." && path_segment_allowed(segment)
+    })
+}
+
+fn path_segment_allowed(segment: &str) -> bool {
+    let mut bytes = segment.as_bytes().iter().copied();
+    while let Some(byte) = bytes.next() {
+        if byte.is_ascii_alphanumeric() || b"-_.~:@".contains(&byte) {
+            continue;
+        }
+        if byte != b'%' {
+            return false;
+        }
+        let Some((first, second)) = bytes.next().zip(bytes.next()) else {
+            return false;
+        };
+        let Some((upper, lower)) = (first as char)
+            .to_digit(16)
+            .zip((second as char).to_digit(16))
+        else {
+            return false;
+        };
+        let value = (upper * 16 + lower) as u8;
+        if !matches!(value, b' ' | b'+' | b':' | b'@' | 0x80..=0xff) {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_path;
+    use crate::testgen::{self, Rng};
+    use http::Uri;
+    use std::str::FromStr;
+
+    /// Decodes each `%XX` escape once; other bytes pass through.
+    fn percent_decode(segment: &str) -> Vec<u8> {
+        let bytes = segment.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let escape = bytes
+                .get(i + 1..i + 3)
+                .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+            match (bytes[i], escape) {
+                (b'%', Some(byte)) => {
+                    out.push(byte);
+                    i += 3;
+                }
+                (byte, _) => {
+                    out.push(byte);
+                    i += 1;
+                }
+            }
+        }
+        out
+    }
+
+    fn segment(rng: &mut Rng) -> String {
+        match rng.below(6) {
+            0 => rng
+                .pick(&[
+                    "..", ".", "", "%2e", "%2E", "%2e%2e", ".%2e", "%2F", "%2f", "%252e", "%252F",
+                    "%5C", "%3F", "%23", "%00", "%", "%2", "%zz", "%20", "%2B", "%3A", "%40",
+                    "%C3%A9", "%ff", "a%2Fb", "~", "-_.~:@", "é", "\u{2028}", "a b", "a?b", "a#b",
+                    "a\\b", "a;b", "...", ".a", "a.",
+                ])
+                .to_string(),
+            1 => "a".repeat(rng.between(1, 5000) as usize),
+            2 => rng.text(8),
+            3 => {
+                let len = rng.between(1, 12) as usize;
+                rng.string_from(b"abcXYZ019-_.~:@%2eEfF", len)
+            }
+            _ => {
+                let len = rng.between(1, 12) as usize;
+                rng.string_from(b"abcdefghijklmnopqrstuvwxyz0123456789", len)
+            }
+        }
+    }
+
+    #[test]
+    fn accepted_paths_have_no_separator_dot_or_empty_segment_after_decoding() {
+        let mut accepted = 0;
+        testgen::run(
+            "accepted_paths_have_no_separator_dot_or_empty_segment_after_decoding",
+            5000,
+            |rng| {
+                let segments: Vec<String> = (0..rng.between(1, 6)).map(|_| segment(rng)).collect();
+                let prefix = *rng.pick(&["/", "/", "/", "", "//", "http://h/"]);
+                let query = if rng.chance(1, 4) { "?a=%2F..&b" } else { "" };
+                let target = format!("{prefix}{}{query}", segments.join("/"));
+                let Ok(uri) = Uri::from_str(&target) else {
+                    return;
+                };
+                if !valid_path(&uri) {
+                    return;
+                }
+                accepted += 1;
+                let path = uri.path().strip_prefix('/').expect(&target);
+                for segment in path.split('/') {
+                    let decoded = percent_decode(segment);
+                    assert!(!decoded.is_empty(), "{target:?}");
+                    assert!(!decoded.contains(&b'/'), "{target:?}");
+                    assert!(decoded != b"." && decoded != b"..", "{target:?}");
+                    // A second decode cannot produce one either.
+                    assert!(!decoded.contains(&b'%'), "{target:?}");
+                }
+            },
+        );
+        assert!(accepted > 500, "{accepted}");
+    }
+
+    fn accepts(target: &str) -> bool {
+        // A target that does not parse never reaches the daemon either.
+        Uri::from_str(target).is_ok_and(|uri| valid_path(&uri))
+    }
+
+    #[test]
+    fn ordinary_api_paths_are_accepted() {
+        for target in [
+            "/server",
+            "/sessions/0193a7b2-4c1d-7e8f-9a0b-1c2d3e4f5a6b/turns",
+            "/files/src/main.rs",
+            "/files/.config/albedo~1",
+            "/sessions?limit=20&after=a%2Fb",
+            "/files/my%20notes/caf%C3%A9",
+            "/users/me@example.com:8080",
+            "/files/a%2bb%40c%3Ad",
+        ] {
+            assert!(accepts(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn path_tricks_are_rejected() {
+        for target in [
+            // Not origin-form.
+            "http://127.0.0.1:1/server",
+            "https://evil.example/server",
+            "127.0.0.1:1",
+            "*",
+            "server",
+            // Empty segments, including the root and a trailing slash.
+            "/",
+            "//server",
+            "/sessions//turns",
+            "/sessions/",
+            // Dot segments.
+            "/.",
+            "/..",
+            "/sessions/../server",
+            "/sessions/./turns",
+            // Escapes that a later hop could turn into a separator, a dot
+            // segment, or another escape.
+            "/sessions%2F..%2Fserver",
+            "/sessions%2f..%2fserver",
+            "/%2e%2e/server",
+            "/%2E/server",
+            "/files/%252F",
+            "/files/a%5Cb",
+            "/files/a%3Fb",
+            "/files/a%23b",
+            "/files/a%00b",
+            // Malformed escapes and raw characters outside the allowed set.
+            "/files/a%",
+            "/files/a%2",
+            "/files/a%zz",
+            "/files/a\\b",
+            "/files/a;b",
+            "/files/a,b",
+        ] {
+            assert!(!accepts(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn only_listed_bytes_may_be_escaped() {
+        for byte in 0..=u8::MAX {
+            let expected = matches!(byte, b' ' | b'+' | b':' | b'@' | 0x80..=0xff);
+            for escape in [format!("%{byte:02X}"), format!("%{byte:02x}")] {
+                assert_eq!(accepts(&format!("/files/a{escape}b")), expected, "{escape}");
+            }
+        }
+    }
+}

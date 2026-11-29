@@ -1,0 +1,1064 @@
+use std::{
+    collections::{HashMap, VecDeque},
+    env, fs,
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+use albedo_iroh::{
+    ALPN, DEFAULT_RELAY, Grant, Hello, Purpose, Request, Result, parse_relay, read_json,
+    verify_proof, write_json,
+};
+use iroh::{
+    Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey, Signature,
+    endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
+};
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    sync::{Semaphore, oneshot},
+    time::{self, Instant},
+};
+
+#[path = "upstream.rs"]
+mod upstream;
+use upstream::Daemon;
+
+const GRANT_TIMEOUT: Duration = Duration::from_secs(2);
+const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Time from accepting a connection to answering it: the QUIC handshake, the
+/// possession proof, the daemon's decision, and writing the grant.
+const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Extra time for the peer to read a refusal before the connection closes.
+/// Closing discards unsent stream data, so without it a peer that was refused
+/// near the deadline would see a reset instead of the grant.
+const ACKNOWLEDGEMENT_GRACE: Duration = Duration::from_secs(1);
+/// Pacing for the daemon callbacks that peers without a grant can trigger. A
+/// proof for a fresh key costs nothing, so without this a peer could drive the
+/// daemon's pairing actor as fast as it completes handshakes. The burst covers
+/// several browsers reconnecting at once.
+const CALLBACK_INTERVAL: Duration = Duration::from_millis(250);
+const CALLBACK_BURST: u32 = 8;
+const MEMBERSHIP_POLL: Duration = Duration::from_secs(1);
+/// A restarted companion starts while the previous one still holds the lock
+/// and closes its endpoint, so the lock gets a short wait before it counts as
+/// held by another running companion.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_RETRY: Duration = Duration::from_millis(50);
+/// Connections that have not yet proven a grant. This budget is separate from
+/// the authenticated one so neither kind of traffic can starve the other.
+const MAX_PENDING_CONNECTIONS: usize = 8;
+const MAX_CONNECTIONS: usize = 32;
+/// The web client keeps one connected tab per browser. The headroom covers
+/// reconnects that overlap a connection the companion has not yet dropped. A
+/// signer at this cap replaces its oldest connection rather than being refused,
+/// so connections that died silently cannot lock a browser out.
+const MAX_CONNECTIONS_PER_SIGNER: usize = 4;
+/// The application close code for a connection that closed normally.
+const CLOSE_NORMAL: u32 = 0;
+/// The application close code for a connection replaced by a newer one from
+/// the same signer. The browser treats it like any other transport close.
+const CLOSE_REPLACED: u32 = 1;
+const MAX_STREAMS_PER_CONNECTION: usize = 32;
+/// The QUIC default. The stream semaphore above enforces the real limit and
+/// resets excess streams, which the browser reports as a request failure.
+const ADMITTED_BIDI_STREAMS: u32 = 100;
+/// Consecutive membership polls that may fail before the connection closes.
+/// The daemon's pairing actor can be briefly busy writing its file.
+const MEMBERSHIP_TOLERATED_UNAVAILABLE: u32 = 3;
+/// The most of a refused redeem's problem body the companion reads.
+const MAX_PROBLEM_BODY: usize = 4 * 1024;
+/// The problem code of a redeem refused because another app used the invitation.
+const INVITATION_USED: &str = "iroh_invitation_used";
+
+struct Options {
+    state_dir: PathBuf,
+    relay: RelayUrl,
+}
+
+impl Options {
+    fn parse() -> Result<Self> {
+        let mut args = env::args_os().skip(1);
+        if args.next().as_deref() != Some("serve".as_ref()) {
+            return Err(
+                "usage: albedo-iroh serve --state-dir <path> [--relay <HTTPS origin>]".into(),
+            );
+        }
+        let mut state_dir = None;
+        let mut relay = DEFAULT_RELAY.to_owned();
+        while let Some(flag) = args.next() {
+            let value = args.next().ok_or("missing option value")?;
+            match flag.to_str() {
+                Some("--state-dir") => state_dir = Some(PathBuf::from(value)),
+                Some("--relay") => relay = value.into_string().map_err(|_| "invalid relay URL")?,
+                _ => return Err("unknown option for albedo-iroh serve".into()),
+            }
+        }
+        let state_dir = state_dir.ok_or("missing --state-dir")?;
+        if !state_dir.is_absolute() {
+            return Err("--state-dir must be an absolute path".into());
+        }
+        Ok(Self {
+            state_dir,
+            relay: parse_relay(&relay)?,
+        })
+    }
+}
+
+fn open_identity(state_dir: &Path) -> Result<(SecretKey, fs::File)> {
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700).recursive(true).create(state_dir)?;
+    let metadata = state_dir.symlink_metadata()?;
+    if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err("iroh state directory must be a private directory".into());
+    }
+
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(state_dir.join("serve.lock"))?;
+    lock_within(&lock, LOCK_WAIT).map_err(|error| format!("lock iroh state directory: {error}"))?;
+    let key_path = state_dir.join("secret.key");
+    match key_path.symlink_metadata() {
+        Ok(metadata) => {
+            if !metadata.is_file()
+                || metadata.permissions().mode() & 0o077 != 0
+                || metadata.len() != 32
+            {
+                return Err("invalid private iroh key file".into());
+            }
+            let bytes: [u8; 32] = fs::read(key_path)?
+                .try_into()
+                .map_err(|_| "invalid iroh key")?;
+            Ok((SecretKey::from_bytes(&bytes), lock))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let key = SecretKey::generate();
+            let pending_path = state_dir.join("secret.key.tmp");
+            match fs::remove_file(&pending_path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+            let mut pending = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&pending_path)?;
+            pending.write_all(&key.to_bytes())?;
+            pending.sync_all()?;
+            fs::rename(pending_path, key_path)?;
+            fs::File::open(state_dir)?.sync_all()?;
+            Ok((key, lock))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Takes the lock, retrying while another process holds it until `wait` ends.
+/// This blocks the thread, which is acceptable only before serving starts.
+fn lock_within(file: &fs::File, wait: Duration) -> std::result::Result<(), fs::TryLockError> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            result => return result,
+        }
+    }
+}
+
+pub async fn run() -> Result<()> {
+    let options = Options::parse()?;
+    let daemon = Arc::new(Daemon::from_env()?);
+    let (secret, _lock) = open_identity(&options.state_dir)?;
+    // A peer gets only the admission stream until it proves a grant, so an
+    // unauthenticated connection cannot make the transport buffer more.
+    let transport = QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(VarInt::from_u32(1))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        // The protocol never uses application datagrams.
+        .datagram_receive_buffer_size(None)
+        .build();
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .secret_key(secret)
+        .relay_mode(RelayMode::custom([options.relay.clone()]))
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(transport)
+        .bind()
+        .await?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let (stdin_done, stdin_closed) = tokio::sync::oneshot::channel();
+    // A detached thread lets SIGTERM shut down even with the parent's pipe open.
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        let _ = stdin_done.send(());
+    });
+    let stop = async {
+        tokio::select! {
+            _ = stdin_closed => (),
+            _ = terminate.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+    };
+    let result = tokio::select! {
+        result = serve(&endpoint, daemon, options.relay) => result,
+        _ = stop => Ok(()),
+    };
+    endpoint.close().await;
+    result
+}
+
+async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Result<()> {
+    time::timeout(PROTOCOL_TIMEOUT, endpoint.online())
+        .await
+        .map_err(|_| "iroh relay did not become ready")?;
+    daemon
+        .ready(endpoint.id().to_string(), relay.to_string())
+        .await?;
+    let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
+    let slots = Slots::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_SIGNER);
+    let pace = Arc::new(Pace::new(CALLBACK_INTERVAL, CALLBACK_BURST));
+    while let Some(incoming) = endpoint.accept().await {
+        let deadline = Instant::now() + ADMISSION_TIMEOUT;
+        let Ok(pending) = pending.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
+        let daemon = daemon.clone();
+        let slots = slots.clone();
+        let pace = pace.clone();
+        let daemon_id = endpoint.id();
+        tokio::spawn(async move {
+            let Ok(Ok(connection)) = time::timeout_at(deadline, incoming).await else {
+                return;
+            };
+            let gate = Gate {
+                slots: &slots,
+                pace: &pace,
+                deadline,
+            };
+            let admission = admit(&daemon, daemon_id, &connection, gate).await;
+            drop(pending);
+            let code = match admission {
+                Ok(Some((signer, mut slot))) => {
+                    match serve_peer(&daemon, &signer, &connection, &mut slot).await {
+                        Ok(Ended::Replaced) => CLOSE_REPLACED,
+                        _ => CLOSE_NORMAL,
+                    }
+                }
+                _ => CLOSE_NORMAL,
+            };
+            connection.close(code.into(), b"");
+        });
+    }
+    Ok(())
+}
+
+/// Why an admitted connection's serving loop ended.
+enum Ended {
+    /// The transport closed or the daemon stopped listing the signer.
+    Finished,
+    /// A newer connection from the same signer took this one's slot.
+    Replaced,
+}
+
+async fn serve_peer(
+    daemon: &Arc<Daemon>,
+    signer: &str,
+    connection: &Connection,
+    slot: &mut Slot,
+) -> Result<Ended> {
+    connection.set_max_concurrent_bi_streams(VarInt::from_u32(ADMITTED_BIDI_STREAMS));
+    let streams = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONNECTION));
+    let mut membership = Membership::default();
+    // One check is in flight at a time, and the next starts one interval after
+    // the previous answer, so a slow daemon is never polled back to back.
+    let next_check = || async move {
+        time::sleep(MEMBERSHIP_POLL).await;
+        daemon.check_membership(signer).await
+    };
+    let mut check = Box::pin(next_check());
+    loop {
+        tokio::select! {
+            // A replaced connection has already lost its slot, a busy signer
+            // must still receive its membership checks, and a closed transport
+            // must release its slot before new streams.
+            biased;
+            _ = &mut slot.evicted => return Ok(Ended::Replaced),
+            grant = &mut check => {
+                if !membership.keep(grant) {
+                    return Ok(Ended::Finished);
+                }
+                check.set(next_check());
+            }
+            _ = connection.closed() => return Ok(Ended::Finished),
+            request = connection.accept_bi() => {
+                let (mut send, mut recv) = request?;
+                let Ok(permit) = streams.clone().try_acquire_owned() else {
+                    let _ = send.reset(1u32.into());
+                    let _ = recv.stop(1u32.into());
+                    continue;
+                };
+                let daemon = daemon.clone();
+                let signer = signer.to_owned();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    if serve_stream(&daemon, &signer, &mut send, recv).await.is_err() {
+                        // A partial response needs to surface as a read error.
+                        let _ = send.reset(1u32.into());
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// What admission may spend: authenticated slots, daemon callbacks, and time.
+struct Gate<'a> {
+    slots: &'a Slots,
+    pace: &'a Pace,
+    deadline: Instant,
+}
+
+async fn admit(
+    daemon: &Daemon,
+    daemon_id: EndpointId,
+    connection: &Connection,
+    gate: Gate<'_>,
+) -> Result<Option<(String, Slot)>> {
+    let Gate {
+        slots,
+        pace,
+        deadline,
+    } = gate;
+    let (mut send, hello, challenge, proof) = time::timeout_at(deadline, async {
+        let (mut send, mut recv) = connection.accept_bi().await?;
+        let hello: Hello = read_json(&mut recv).await?;
+        let challenge = SecretKey::generate().to_bytes();
+        write_json(&mut send, &challenge).await?;
+        let proof: Signature = read_json(&mut recv).await?;
+        Result::Ok((send, hello, challenge, proof))
+    })
+    .await??;
+    let signer = hello.signer.to_string();
+    let grant = if verify_proof(connection, daemon_id, &challenge, &hello, &proof).is_err() {
+        Grant::Denied
+    } else if !pace.wait(deadline).await {
+        Grant::Unavailable
+    } else {
+        time::timeout_at(deadline, daemon.authenticate(&signer, &hello.purpose))
+            .await
+            .unwrap_or(Grant::Unavailable)
+    };
+    // Pairing clients close this connection after the acknowledgement. Only
+    // reconnects can carry application streams, so only an accepted reconnect
+    // takes a slot. Taking one may replace this signer's oldest connection,
+    // which is why it waits for both the proof and the daemon's acceptance.
+    let (grant, slot) = match (grant, &hello.purpose) {
+        (Grant::Accepted, Purpose::Connect) => match slots.reserve(&signer) {
+            Some(slot) => (Grant::Accepted, Some(slot)),
+            None => (Grant::Unavailable, None),
+        },
+        (grant, _) => (grant, None),
+    };
+    // The grant is a few bytes, so this write completes on its first poll even
+    // when the daemon used up the deadline.
+    time::timeout_at(deadline, async {
+        write_json(&mut send, &grant).await?;
+        send.finish()?;
+        Result::Ok(())
+    })
+    .await??;
+    match (grant, slot) {
+        (Grant::Accepted, Some(slot)) => Ok(Some((signer, slot))),
+        _ => {
+            let _ = time::timeout_at(deadline + ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
+            Ok(None)
+        }
+    }
+}
+
+/// Spaces calls across all callers: `burst` calls pass at once, then one per
+/// `interval`. It keeps the theoretical arrival time of the next call (GCRA).
+struct Pace {
+    interval: Duration,
+    tolerance: Duration,
+    next: Mutex<Instant>,
+}
+
+impl Pace {
+    fn new(interval: Duration, burst: u32) -> Self {
+        Self {
+            interval,
+            tolerance: interval * burst.saturating_sub(1),
+            next: Mutex::new(Instant::now()),
+        }
+    }
+
+    /// Waits for a turn and returns true, or returns false at once without
+    /// using a turn when none is free by `deadline`.
+    async fn wait(&self, deadline: Instant) -> bool {
+        let start = {
+            let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            let due = (*next).max(now);
+            let start = due
+                .checked_sub(self.tolerance)
+                .map_or(now, |start| start.max(now));
+            if start > deadline {
+                return false;
+            }
+            *next = due + self.interval;
+            start
+        };
+        time::sleep_until(start).await;
+        true
+    }
+}
+
+/// Decides after each membership poll whether a connection stays open.
+#[derive(Default)]
+struct Membership {
+    unavailable: u32,
+}
+
+impl Membership {
+    fn keep(&mut self, grant: Grant) -> bool {
+        match grant {
+            Grant::Accepted => {
+                self.unavailable = 0;
+                true
+            }
+            Grant::Denied | Grant::InvitationUsed => false,
+            Grant::Unavailable => {
+                self.unavailable += 1;
+                self.unavailable <= MEMBERSHIP_TOLERATED_UNAVAILABLE
+            }
+        }
+    }
+}
+
+/// Which authenticated connections each signer holds, in admission order,
+/// with the handle that closes each one. It only keeps the books; [`Slots`]
+/// delivers the close.
+struct Roster<H> {
+    max: usize,
+    per_signer: usize,
+    total: usize,
+    next_id: u64,
+    signers: HashMap<String, VecDeque<(u64, H)>>,
+}
+
+impl<H> Roster<H> {
+    fn new(max: usize, per_signer: usize) -> Self {
+        Self {
+            max,
+            per_signer,
+            total: 0,
+            next_id: 0,
+            signers: HashMap::new(),
+        }
+    }
+
+    /// Admits a connection for `signer` and returns its id with the handle of
+    /// the connection it replaced, if any, or `None` when it does not fit. A
+    /// signer at its own cap always fits by replacing its oldest connection;
+    /// otherwise the total must have room.
+    fn admit(&mut self, signer: &str, handle: H) -> Option<(u64, Option<H>)> {
+        let held = self.signers.get(signer).map_or(0, VecDeque::len);
+        let replaced = if held >= self.per_signer {
+            let (_, oldest) = self.signers.get_mut(signer)?.pop_front()?;
+            self.total -= 1;
+            Some(oldest)
+        } else if self.total >= self.max {
+            return None;
+        } else {
+            None
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.signers
+            .entry(signer.to_owned())
+            .or_default()
+            .push_back((id, handle));
+        self.total += 1;
+        Some((id, replaced))
+    }
+
+    /// Forgets connection `id` and returns its handle, or `None` when it was
+    /// already released or replaced.
+    fn release(&mut self, signer: &str, id: u64) -> Option<H> {
+        let held = self.signers.get_mut(signer)?;
+        let at = held.iter().position(|(entry, _)| *entry == id)?;
+        let (_, handle) = held.remove(at)?;
+        if held.is_empty() {
+            self.signers.remove(signer);
+        }
+        self.total -= 1;
+        Some(handle)
+    }
+}
+
+type Evict = oneshot::Sender<()>;
+
+/// The budget for authenticated connections, in total and per signer.
+#[derive(Clone)]
+struct Slots {
+    roster: Arc<Mutex<Roster<Evict>>>,
+}
+
+/// One authenticated connection's share of [`Slots`], released on drop.
+struct Slot {
+    roster: Arc<Mutex<Roster<Evict>>>,
+    signer: String,
+    id: u64,
+    /// Completes when a newer connection from the same signer replaced this
+    /// one. The slot is already released by then.
+    evicted: oneshot::Receiver<()>,
+}
+
+impl Slots {
+    fn new(total: usize, per_signer: usize) -> Self {
+        Self {
+            roster: Arc::new(Mutex::new(Roster::new(total, per_signer))),
+        }
+    }
+
+    /// Takes a slot for an authenticated connection that the daemon accepted,
+    /// replacing the signer's oldest connection when the signer is at its cap.
+    fn reserve(&self, signer: &str) -> Option<Slot> {
+        let (evict, evicted) = oneshot::channel();
+        let (id, replaced) = self
+            .roster
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit(signer, evict)?;
+        if let Some(replaced) = replaced {
+            // The replaced connection may be ending on its own; then nobody
+            // receives this, and its release finds nothing left to release.
+            let _ = replaced.send(());
+        }
+        Some(Slot {
+            roster: self.roster.clone(),
+            signer: signer.to_owned(),
+            id,
+            evicted,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.roster
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(&self.signer, self.id);
+    }
+}
+
+async fn serve_stream(
+    daemon: &Daemon,
+    signer: &str,
+    send: &mut SendStream,
+    mut recv: RecvStream,
+) -> Result<()> {
+    let stopped = send.stopped();
+    tokio::select! {
+        biased;
+        _ = stopped => Ok(()),
+        outcome = async {
+            let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
+            match request {
+                Request::Http(request) => daemon.http(signer, request, send, recv).await,
+                Request::Socket { path } => daemon.socket(signer, path, send, recv).await,
+            }?;
+            send.finish()?;
+            Ok(())
+        } => outcome,
+    }
+}
+
+#[derive(Serialize)]
+struct Ready {
+    endpoint_id: String,
+    relay: String,
+}
+
+#[derive(Serialize)]
+struct Redeem<'a> {
+    code: &'a str,
+    signer_id: &'a str,
+    name: &'a str,
+}
+
+impl Daemon {
+    async fn ready(&self, endpoint_id: String, relay: String) -> Result<()> {
+        let request = self
+            .control(reqwest::Method::POST, "/server/iroh/ready")
+            .json(&Ready { endpoint_id, relay });
+        let response = request.timeout(GRANT_TIMEOUT).send().await?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(format!("daemon refused iroh readiness: {}", response.status()).into());
+        }
+        Ok(())
+    }
+
+    async fn check_membership(&self, signer: &str) -> Grant {
+        let request = self.control(
+            reqwest::Method::GET,
+            &format!("/server/iroh/browsers/{signer}"),
+        );
+        self.grant(request, false).await
+    }
+
+    async fn authenticate(&self, signer: &str, purpose: &Purpose) -> Grant {
+        match purpose {
+            Purpose::Connect => {
+                let request = self.control(
+                    reqwest::Method::POST,
+                    &format!("/server/iroh/browsers/{signer}/connected"),
+                );
+                self.grant(request, false).await
+            }
+            Purpose::Pair { code, name } => {
+                let request = self
+                    .control(reqwest::Method::POST, "/server/iroh/redeem")
+                    .json(&Redeem {
+                        code,
+                        signer_id: signer,
+                        name: name.as_deref().unwrap_or("Browser"),
+                    });
+                self.grant(request, true).await
+            }
+        }
+    }
+
+    /// Sends a grant callback. With `read_problem`, a refusal's problem body
+    /// is read so a used invitation can be told apart from other refusals.
+    async fn grant(&self, request: reqwest::RequestBuilder, read_problem: bool) -> Grant {
+        let Ok(response) = request.timeout(GRANT_TIMEOUT).send().await else {
+            return Grant::Unavailable;
+        };
+        let status = response.status();
+        let problem = if read_problem && status == StatusCode::FORBIDDEN {
+            read_limited(response, MAX_PROBLEM_BODY).await
+        } else {
+            None
+        };
+        grant_outcome(status, problem.as_deref())
+    }
+}
+
+/// Reads a response body of at most `limit` bytes, or `None` when it is
+/// longer or fails to arrive.
+async fn read_limited(mut response: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > limit - body.len() {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
+}
+
+/// The grant for a daemon callback's status and, for a refused redeem, its
+/// problem body. A missing or unreadable body is an ordinary refusal.
+fn grant_outcome(status: StatusCode, problem: Option<&[u8]>) -> Grant {
+    #[derive(Deserialize)]
+    struct Problem {
+        code: String,
+    }
+    let code = problem.and_then(|body| serde_json::from_slice::<Problem>(body).ok());
+    match status {
+        StatusCode::NO_CONTENT => Grant::Accepted,
+        StatusCode::FORBIDDEN if code.is_some_and(|problem| problem.code == INVITATION_USED) => {
+            Grant::InvitationUsed
+        }
+        StatusCode::FORBIDDEN => Grant::Denied,
+        _ => Grant::Unavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Grant, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace, Roster, Slot,
+        Slots, grant_outcome, lock_within, read_limited,
+    };
+    use crate::testgen;
+    use reqwest::StatusCode;
+    use std::{
+        collections::{HashMap, VecDeque},
+        fs,
+        time::Duration,
+    };
+    use tokio::sync::oneshot::error::TryRecvError;
+    use tokio::time::{self, Instant};
+
+    fn problem(code: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "type": "about:blank",
+            "title": "Forbidden",
+            "status": 403,
+            "code": code,
+            "detail": "refused",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_used_invitation_problem_on_403_is_reported_as_used() {
+        let used = problem("iroh_invitation_used");
+        let mut bodies: Vec<Option<Vec<u8>>> = vec![
+            None,
+            Some(vec![]),
+            Some(problem("iroh_invitation_forbidden")),
+            Some(problem("iroh_invitation_used ")),
+            Some(problem("IROH_INVITATION_USED")),
+            Some(problem("iroh_invitation")),
+            Some(problem("iroh_invitation_used_elsewhere")),
+            Some(br#"{"code":7}"#.to_vec()),
+            Some(br#"{"code":["iroh_invitation_used"]}"#.to_vec()),
+            Some(br#"{"error":{"code":"iroh_invitation_used"}}"#.to_vec()),
+            Some(b"iroh_invitation_used".to_vec()),
+            Some(b"\xff\xfe".to_vec()),
+        ];
+        // Every strict prefix of the used problem is malformed JSON.
+        bodies.extend((0..used.len()).map(|cut| Some(used[..cut].to_vec())));
+        for status in 100..=599 {
+            let status = StatusCode::from_u16(status).unwrap();
+            let expected_refusal = match status {
+                StatusCode::NO_CONTENT => Grant::Accepted,
+                StatusCode::FORBIDDEN => Grant::Denied,
+                _ => Grant::Unavailable,
+            };
+            for body in &bodies {
+                assert_eq!(
+                    grant_outcome(status, body.as_deref()),
+                    expected_refusal,
+                    "{status} {body:?}"
+                );
+            }
+            let expected_used = match status {
+                StatusCode::FORBIDDEN => Grant::InvitationUsed,
+                _ => expected_refusal,
+            };
+            assert_eq!(
+                grant_outcome(status, Some(&used)),
+                expected_used,
+                "{status}"
+            );
+            // Extra fields and their order do not matter.
+            let reordered = br#"{"code":"iroh_invitation_used","extra":{"code":"x"}}"#;
+            assert_eq!(
+                grant_outcome(status, Some(reordered)),
+                expected_used,
+                "{status}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn problem_bodies_are_read_only_up_to_the_limit() {
+        let response = |body: Vec<u8>| reqwest::Response::from(http::Response::new(body));
+        let fits = vec![b' '; MAX_PROBLEM_BODY];
+        assert_eq!(
+            read_limited(response(fits.clone()), MAX_PROBLEM_BODY).await,
+            Some(fits)
+        );
+        let over = vec![b' '; MAX_PROBLEM_BODY + 1];
+        assert_eq!(read_limited(response(over), MAX_PROBLEM_BODY).await, None);
+        assert_eq!(
+            read_limited(response(vec![]), MAX_PROBLEM_BODY).await,
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn a_used_invitation_closes_a_connection_like_a_refusal() {
+        let mut membership = Membership::default();
+        assert!(!membership.keep(Grant::InvitationUsed));
+    }
+
+    #[test]
+    fn membership_closes_at_once_when_the_grant_is_refused() {
+        let mut membership = Membership::default();
+        assert!(membership.keep(Grant::Unavailable));
+        assert!(!membership.keep(Grant::Denied));
+    }
+
+    #[test]
+    fn membership_tolerates_only_consecutive_unavailable_polls() {
+        let mut membership = Membership::default();
+        for _ in 0..3 {
+            for _ in 0..MEMBERSHIP_TOLERATED_UNAVAILABLE {
+                assert!(membership.keep(Grant::Unavailable));
+            }
+            assert!(membership.keep(Grant::Accepted));
+        }
+        for _ in 0..MEMBERSHIP_TOLERATED_UNAVAILABLE {
+            assert!(membership.keep(Grant::Unavailable));
+        }
+        assert!(!membership.keep(Grant::Unavailable));
+    }
+
+    /// The handles `signer` holds, oldest first.
+    fn held<H: Copy>(roster: &Roster<H>, signer: &str) -> Vec<H> {
+        roster
+            .signers
+            .get(signer)
+            .map_or_else(Vec::new, |held| held.iter().map(|(_, h)| *h).collect())
+    }
+
+    #[test]
+    fn a_signer_under_its_cap_is_admitted_without_replacing() {
+        let mut roster = Roster::new(8, 3);
+        roster.admit("b", 100).unwrap();
+        for handle in 0..3 {
+            let (_, replaced) = roster.admit("a", handle).unwrap();
+            assert_eq!(replaced, None, "{handle}");
+        }
+        assert_eq!(held(&roster, "a"), [0, 1, 2]);
+        assert_eq!(roster.total, 4);
+    }
+
+    #[test]
+    fn a_signer_at_its_cap_replaces_exactly_its_own_oldest() {
+        let mut roster = Roster::new(8, 3);
+        // The other signer's connection is the oldest of all.
+        roster.admit("b", 100).unwrap();
+        for handle in 0..3 {
+            roster.admit("a", handle).unwrap();
+        }
+        for handle in 3..10 {
+            let (_, replaced) = roster.admit("a", handle).unwrap();
+            assert_eq!(replaced, Some(handle - 3));
+            assert_eq!(held(&roster, "a"), [handle - 2, handle - 1, handle]);
+            assert_eq!(held(&roster, "b"), [100]);
+            assert_eq!(roster.total, 4);
+        }
+    }
+
+    /// A roster whose total is full: signer "a" at its cap and "b" below it.
+    fn full_roster() -> Roster<u32> {
+        let mut roster = Roster::new(4, 3);
+        for handle in 0..3 {
+            roster.admit("a", handle).unwrap();
+        }
+        roster.admit("b", 100).unwrap();
+        roster
+    }
+
+    #[test]
+    fn a_full_total_refuses_other_signers_without_replacing_anyone() {
+        let mut roster = full_roster();
+        assert_eq!(roster.admit("c", 7), None);
+        assert_eq!(roster.admit("b", 8), None);
+        assert_eq!(held(&roster, "a"), [0, 1, 2]);
+        assert_eq!(held(&roster, "b"), [100]);
+        assert_eq!(roster.total, 4);
+    }
+
+    #[test]
+    fn a_signer_at_its_cap_gets_in_when_the_total_is_full() {
+        let mut roster = full_roster();
+        let (_, replaced) = roster.admit("a", 3).unwrap();
+        assert_eq!(replaced, Some(0));
+        assert_eq!(held(&roster, "a"), [1, 2, 3]);
+        assert_eq!(held(&roster, "b"), [100]);
+        assert_eq!(roster.total, 4);
+    }
+
+    #[test]
+    fn a_second_release_of_a_connection_changes_nothing() {
+        let mut roster = Roster::new(4, 2);
+        let (first, _) = roster.admit("a", 0).unwrap();
+        let (second, _) = roster.admit("a", 1).unwrap();
+        roster.admit("b", 100).unwrap();
+        // The first connection is replaced, then ends on its own.
+        assert_eq!(roster.admit("a", 2).unwrap().1, Some(0));
+        assert_eq!(roster.release("a", first), None);
+        assert_eq!(roster.release("b", second), None);
+        assert_eq!(roster.total, 3);
+        assert_eq!(roster.release("a", second), Some(1));
+        assert_eq!(roster.release("a", second), None);
+        assert_eq!(held(&roster, "a"), [2]);
+        assert_eq!(roster.total, 2);
+        // The released slots are free again.
+        roster.admit("c", 200).unwrap();
+        roster.admit("c", 201).unwrap();
+        assert_eq!(roster.admit("d", 300), None);
+    }
+
+    /// One slot the generated test holds, and whether it was replaced.
+    struct Held {
+        slot: Slot,
+        replaced: bool,
+    }
+
+    #[test]
+    fn generated_admissions_and_ends_keep_the_budget() {
+        const SIGNERS: [&str; 4] = ["a", "b", "c", "d"];
+        testgen::run(
+            "generated_admissions_and_ends_keep_the_budget",
+            400,
+            |rng| {
+                let max = rng.between(1, 6) as usize;
+                let per_signer = rng.between(1, 4) as usize;
+                let signers = &SIGNERS[..rng.between(1, 4) as usize];
+                let slots = Slots::new(max, per_signer);
+                let mut live: Vec<Held> = Vec::new();
+                // The model: each signer's connection ids in admission order.
+                let mut model: HashMap<String, VecDeque<u64>> = HashMap::new();
+                for _ in 0..rng.between(1, 80) {
+                    if live.is_empty() || rng.chance(3, 5) {
+                        let signer = *rng.pick(signers);
+                        let held = model.get(signer).map_or(0, VecDeque::len);
+                        let total: usize = model.values().map(VecDeque::len).sum();
+                        let victim = if held >= per_signer {
+                            Some(model.get_mut(signer).unwrap().pop_front().unwrap())
+                        } else if total >= max {
+                            assert!(slots.reserve(signer).is_none(), "{signer}");
+                            continue;
+                        } else {
+                            None
+                        };
+                        let slot = slots.reserve(signer).expect(signer);
+                        model
+                            .entry(signer.to_owned())
+                            .or_default()
+                            .push_back(slot.id);
+                        if let Some(victim) = victim {
+                            let held = live.iter_mut().find(|held| held.slot.id == victim).unwrap();
+                            assert!(!held.replaced);
+                            assert_eq!(held.slot.evicted.try_recv(), Ok(()), "{victim}");
+                            held.replaced = true;
+                        }
+                        live.push(Held {
+                            slot,
+                            replaced: false,
+                        });
+                    } else {
+                        // Ending a replaced connection is the race with eviction.
+                        let ended = live.swap_remove(rng.below(live.len()));
+                        if !ended.replaced {
+                            let held = model.get_mut(&ended.slot.signer).unwrap();
+                            held.retain(|id| *id != ended.slot.id);
+                            if held.is_empty() {
+                                model.remove(&ended.slot.signer);
+                            }
+                        }
+                    }
+                    let roster = slots.roster.lock().unwrap();
+                    let tracked: HashMap<String, VecDeque<u64>> = roster
+                        .signers
+                        .iter()
+                        .map(|(signer, held)| {
+                            (signer.clone(), held.iter().map(|(id, _)| *id).collect())
+                        })
+                        .collect();
+                    assert_eq!(tracked, model);
+                    assert!(tracked.values().all(|held| held.len() <= per_signer));
+                    let total: usize = tracked.values().map(VecDeque::len).sum();
+                    assert_eq!(roster.total, total);
+                    assert!(total <= max);
+                    drop(roster);
+                    let mut current: Vec<u64> = live
+                        .iter()
+                        .filter(|held| !held.replaced)
+                        .map(|held| held.slot.id)
+                        .collect();
+                    current.sort_unstable();
+                    let mut expected: Vec<u64> = model.values().flatten().copied().collect();
+                    expected.sort_unstable();
+                    assert_eq!(current, expected);
+                    for held in live.iter_mut().filter(|held| !held.replaced) {
+                        assert_eq!(held.slot.evicted.try_recv(), Err(TryRecvError::Empty));
+                    }
+                }
+            },
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pace_passes_a_burst_then_spaces_calls() {
+        let started = Instant::now();
+        let pace = Pace::new(Duration::from_secs(1), 3);
+        let far = started + Duration::from_secs(60);
+        for _ in 0..3 {
+            assert!(pace.wait(far).await);
+        }
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert!(pace.wait(far).await);
+        assert!(pace.wait(far).await);
+        assert_eq!(started.elapsed(), Duration::from_secs(2));
+        // An idle period refills the burst.
+        time::sleep(Duration::from_secs(10)).await;
+        let rested = Instant::now();
+        for _ in 0..3 {
+            assert!(pace.wait(far).await);
+        }
+        assert_eq!(rested.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pace_refuses_a_turn_past_the_deadline_without_using_it() {
+        let started = Instant::now();
+        let pace = Pace::new(Duration::from_secs(1), 1);
+        assert!(pace.wait(started).await);
+        assert!(!pace.wait(started + Duration::from_millis(500)).await);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        // The refused caller left the next turn at one second.
+        assert!(pace.wait(started + Duration::from_secs(1)).await);
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
+    }
+
+    fn lock_pair(name: &str) -> (fs::File, fs::File) {
+        let dir = std::env::temp_dir().join(format!("albedo-iroh-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("serve.lock");
+        let open = || {
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+                .unwrap()
+        };
+        (open(), open())
+    }
+
+    #[test]
+    fn lock_waits_for_a_closing_companion() {
+        let (old, new) = lock_pair("closing");
+        old.try_lock().unwrap();
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(old);
+        });
+        lock_within(&new, Duration::from_secs(5)).unwrap();
+        closing.join().unwrap();
+    }
+
+    #[test]
+    fn lock_held_by_a_running_companion_fails_after_the_wait() {
+        let (running, new) = lock_pair("running");
+        running.try_lock().unwrap();
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            lock_within(&new, Duration::from_millis(200)),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+    }
+}
