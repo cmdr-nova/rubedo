@@ -264,10 +264,14 @@ therefore call every route the gateway page can call. It can change settings,
 connect provider accounts, change extension settings, and manage pairing. Under
 `/server/iroh`, `paired_route` admits the pairing management operations and
 refuses the callbacks that belong to `albedo-iroh`. Unknown shapes under
-`/server/iroh` also get a refusal. Do not add a route allowlist for a paired
-browser. Do not hide a view in a paired browser to limit what it can do. A
-paired app can already run commands as the daemon's user, so such a limit
-protects nothing.
+`/server/iroh` also get a refusal. The HTTP layer passes the paired caller, its
+signing key and the helper's credential, on to the iroh actor with each
+management operation. The actor checks both again against its current state
+before it applies the operation. A revoke or a disable can reach the actor
+between the two checks, so do not pass a bare flag that says the caller was
+admitted. Do not add a route allowlist for a paired browser. Do not hide a view
+in a paired browser to limit what it can do. A paired app can already run
+commands as the daemon's user, so such a limit protects nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before
@@ -431,6 +435,9 @@ end-to-end scenarios for them.
   and that the helper reads every accepted relay in the daemon's spelling.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
+- [`iroh_actor_test`](../apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam)
+  drives the actor with a stand-in for `albedo-iroh`. It covers what the pure
+  decisions cannot see, such as a paired operation that arrives after a revoke.
 
 Copying Web Storage or JSON data cannot copy the private key. Code that runs on
 the origin can still ask Web Crypto to sign. Access to the browser profile and

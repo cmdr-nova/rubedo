@@ -1,7 +1,7 @@
 //// Pairing management for local callers, and the authenticated callbacks of
 //// the `albedo-iroh` companion.
 
-import albedo/lifecycle/iroh.{type Message}
+import albedo/lifecycle/iroh.{type Caller, type Message}
 import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing
 import albedo/refusal
@@ -87,21 +87,25 @@ pub fn preauthorize(
   }
 }
 
-/// Admits a request that the companion forwarded for a paired app. An
-/// admitted request is handled like one from the web gateway, so a paired app
-/// can call every route the gateway page can. Under `/server/iroh` it reaches
-/// the management operations and never the companion's own callbacks.
+/// Admits a request that the companion forwarded for a paired app, and
+/// returns the caller that pairing management checks again before it applies
+/// an operation. An admitted request is handled like one from the web
+/// gateway, so a paired app can call every route the gateway page can. Under
+/// `/server/iroh` it reaches the management operations and never the
+/// companion's own callbacks.
 pub fn forwarded(
   owner: Subject(Message),
   req: Request(body),
   path: List(String),
   signer: String,
-) -> Result(Nil, Response(ResponseData)) {
+) -> Result(Caller, Response(ResponseData)) {
   use <- bool.guard(
     !endpoint_id(signer) || !paired_route(req.method, path),
     Error(forbidden()),
   )
-  iroh.call(owner, iroh.Authorize(bearer(req), signer, _))
+  let credential = bearer(req)
+  iroh.call(owner, iroh.Authorize(credential, signer, _))
+  |> result.replace(iroh.Paired(signer:, credential:))
   |> result.map_error(ingress_failure)
 }
 
@@ -127,9 +131,12 @@ pub fn paired_route(method: Method, path: List(String)) -> Bool {
   }
 }
 
+/// Handles an admitted pairing request. `caller` is `iroh.Local` for the
+/// daemon's own clients and the caller `forwarded` returned for a paired app.
 pub fn handle(
   operation: Operation,
   owner: Subject(Message),
+  caller: Caller,
   req: Request(BitArray),
 ) -> Response(ResponseData) {
   let outcome = case operation {
@@ -159,7 +166,7 @@ pub fn handle(
           |> result.replace_error(http_api.invalid(web_address_problem))
       })
       use invite <- result.try(
-        iroh.invite(owner, name) |> result.map_error(refusal.failure),
+        iroh.invite(owner, caller, name) |> result.map_error(refusal.failure),
       )
       Ok(http_api.reply(
         201,
@@ -182,7 +189,7 @@ pub fn handle(
     }
     ListBrowsers -> {
       use _ <- result.try(http_api.empty_body(req))
-      use listing <- result.try(call(owner, iroh.ListBrowsers))
+      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
       Ok(
         http_api.reply(
           200,
@@ -234,7 +241,7 @@ pub fn handle(
         )),
       )
       use addresses <- result.try(
-        call(owner, iroh.Configure(observed, web_url, relay, _)),
+        call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
       Ok(
         http_api.reply(200, json.object(addresses_json(addresses)))
@@ -249,7 +256,7 @@ pub fn handle(
           decode.success(name)
         }),
       )
-      use found <- result.try(call(owner, iroh.Rename(id, name, _)))
+      use found <- result.try(call(owner, iroh.Rename(caller, id, name, _)))
       case found {
         True -> Ok(no_content())
         False ->
@@ -269,12 +276,12 @@ pub fn handle(
     RevokeBrowser(id) -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(validate_id(id))
-      use _ <- result.try(call(owner, iroh.Revoke(id, _)))
+      use _ <- result.try(call(owner, iroh.Revoke(caller, id, _)))
       Ok(no_content())
     }
     Disable -> {
       use _ <- result.try(http_api.empty_body(req))
-      use _ <- result.try(call(owner, iroh.Disable))
+      use _ <- result.try(call(owner, iroh.Disable(caller, _)))
       Ok(no_content())
     }
     CompanionReady -> {

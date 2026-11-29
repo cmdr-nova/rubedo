@@ -393,12 +393,12 @@ fn handle_request(
     ["server", "iroh", ..], _, [_, ..] | _, Ok(_), [_, ..] ->
       http_iroh.forbidden()
     ["server", "iroh", ..], Error(_), [] ->
-      route_iroh(boundary.iroh, req, path, daemon_bearer)
+      route_iroh(boundary.iroh, req, path, daemon_bearer, iroh.Local)
     _, Ok(peer), [] ->
       case http_iroh.forwarded(boundary.iroh, req, path, peer), path {
         Error(reply), _ -> reply
-        Ok(_), ["server", "iroh", ..] ->
-          route_iroh(boundary.iroh, req, path, True)
+        Ok(caller), ["server", "iroh", ..] ->
+          route_iroh(boundary.iroh, req, path, True, caller)
         Ok(_), _ ->
           route_trusted(config, registry, boundary.instance_id, req, path, True)
       }
@@ -450,6 +450,7 @@ fn route_iroh(
   req: request.Request(mist.Connection),
   path: List(String),
   daemon_bearer: Bool,
+  caller: iroh.Caller,
 ) -> response.Response(mist.ResponseData) {
   let operation = http_iroh.operation(req.method, path)
   case http_iroh.preauthorize(operation, owner, req, daemon_bearer) {
@@ -458,7 +459,7 @@ fn route_iroh(
         bearer_valid,
         extension.Admission(extension.DaemonToken, 4096),
         req,
-        http_iroh.handle(operation, owner, _),
+        http_iroh.handle(operation, owner, caller, _),
       )
     Error(reply) -> reply
   }
