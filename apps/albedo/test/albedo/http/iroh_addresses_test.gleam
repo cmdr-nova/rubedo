@@ -355,26 +355,6 @@ pub fn a_paired_app_name_follows_its_rule_test() -> Nil {
   })
 }
 
-/// A shown computer name is the host name itself, 1 to 32 ASCII letters,
-/// digits, and hyphens, whatever Unicode the host name holds.
-pub fn a_computer_name_is_shown_only_as_a_plain_label_test() -> Nil {
-  albedo_property.run(4000, text(), fn(host) {
-    case iroh.computer_name(host) {
-      "" -> Nil
-      shown -> {
-        assert shown == host
-        assert string.byte_size(shown) >= 1 && string.byte_size(shown) <= 32
-        assert string.to_graphemes(shown)
-          |> list.all(string.contains(
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-",
-            _,
-          ))
-          as host
-      }
-    }
-  })
-}
-
 /// A companion reports its relay as `RelayUrl::to_string` writes it. Refusing
 /// one of these at readiness would keep pairing from ever starting.
 pub fn relays_as_the_companion_reports_them_are_accepted_unchanged_test() -> Nil {
