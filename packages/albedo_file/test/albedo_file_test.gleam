@@ -72,6 +72,22 @@ pub fn a_directory_sync_names_the_failed_step_test() -> Nil {
     == Error(albedo_file.WriteError(atom.create("enoent")))
 }
 
+/// Linux's /proc opens as a directory but refuses a sync, so a failed sync
+/// after a successful open is not reported as a failed open. Other systems
+/// have no such directory to hand.
+pub fn a_directory_that_opens_but_cannot_sync_names_the_sync_test() -> Nil {
+  let #(_, name) = os_type()
+  case atom.to_string(name) {
+    "linux" -> {
+      assert albedo_file.sync_directory("/proc")
+        == Error(
+          albedo_file.SyncFailed(albedo_file.WriteError(atom.create("einval"))),
+        )
+    }
+    _ -> Nil
+  }
+}
+
 pub fn bounded_reads_count_bytes_test() -> Nil {
   use home <- scratch
   let path = home <> "/bytes"
@@ -140,6 +156,9 @@ fn make_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "os", "type")
+fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "file", "make_symlink")
 fn make_symlink(target: String, link: String) -> Dynamic
