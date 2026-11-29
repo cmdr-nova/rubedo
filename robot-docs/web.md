@@ -449,8 +449,9 @@ sees the decoded body, as it would from `fetch`. No browser decodes zstd through
 it.
 
 The decoder takes one block at a time, so one block of input never expands past
-128 KiB at once. It refuses a frame whose window is larger than 8 MiB, the same
-cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
+128 KiB at once. It discards a skippable frame as its bytes arrive, so a large
+one costs no memory. It refuses a frame whose window is larger than 8 MiB, the
+same cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
 declare at most 64 KiB. A corrupt, truncated, or refused body fails only that
 request, with an `IrohTransportError`. `ruzstd` holds back the newest window of
 a frame until the frame ends. A flushed event would therefore wait for later

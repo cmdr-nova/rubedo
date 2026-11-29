@@ -60,6 +60,8 @@ pub struct Invalid;
 enum Step {
     /// Between frames: the next bytes are a frame header.
     Frame,
+    /// Inside a skippable frame, with this many bytes left to discard.
+    Skip { remaining: u32 },
     /// Inside a frame whose descriptor sets `checksum`.
     Block { checksum: bool },
 }
@@ -101,6 +103,7 @@ impl Decoder {
     pub fn next(&mut self) -> Result<Option<Vec<u8>>, Invalid> {
         match self.step {
             Step::Frame => self.frame(),
+            Step::Skip { remaining } => Ok(self.skip(remaining)),
             Step::Block { checksum } => self.block(checksum),
         }
     }
@@ -119,16 +122,15 @@ impl Decoder {
         };
         let magic = u32::from_le_bytes(*magic);
         if magic & 0xFFFF_FFF0 == 0x184D_2A50 {
-            // A skippable frame: a length, then that many bytes to ignore.
-            let Some(length) = self.input.get(4..8) else {
+            // A skippable frame: a length, then that many bytes to ignore,
+            // discarded as they arrive.
+            let Some(&[a, b, c, d]) = self.input.get(4..8) else {
                 return Ok(None);
             };
-            let length = u32::from_le_bytes(length.try_into().map_err(|_| Invalid)?) as usize;
-            let end = 8usize.checked_add(length).ok_or(Invalid)?;
-            if self.input.len() < end {
-                return Ok(None);
-            }
-            self.input.drain(..end);
+            self.input.drain(..8);
+            self.step = Step::Skip {
+                remaining: u32::from_le_bytes([a, b, c, d]),
+            };
             return Ok(Some(Vec::new()));
         }
         if magic != FRAME_MAGIC {
@@ -157,6 +159,21 @@ impl Decoder {
             checksum: descriptor & 4 != 0,
         };
         Ok(Some(Vec::new()))
+    }
+
+    fn skip(&mut self, remaining: u32) -> Option<Vec<u8>> {
+        let count = self.input.len().min(remaining as usize);
+        if count == 0 && remaining > 0 {
+            return None;
+        }
+        self.input.drain(..count);
+        let remaining = remaining - count as u32;
+        self.step = if remaining == 0 {
+            Step::Frame
+        } else {
+            Step::Skip { remaining }
+        };
+        Some(Vec::new())
     }
 
     fn block(&mut self, checksum: bool) -> Result<Option<Vec<u8>>, Invalid> {
@@ -395,6 +412,27 @@ mod tests {
             assert_eq!(decode(rng, &frame, |_| 0, &content).unwrap(), content);
             let (frame, _) = flushed_frame(rng, &content, past);
             assert!(decode(rng, &frame, |_| 0, &content).is_err());
+        });
+    }
+
+    #[test]
+    fn a_skippable_frame_is_discarded_as_it_arrives() {
+        testgen::run("a_skippable_frame_is_discarded_as_it_arrives", 50, |rng| {
+            let length = rng.between(1 << 20, u64::from(u32::MAX)) as u32;
+            let mut decoder = Decoder::new();
+            decoder.push(&0x184D_2A5Fu32.to_le_bytes());
+            decoder.push(&length.to_le_bytes());
+            let mut sent = 0;
+            while sent < 1 << 20 {
+                let size = 1 + rng.below(40_000);
+                let piece = rng.bytes(size);
+                sent += piece.len();
+                decoder.push(&piece);
+                while decoder.next().unwrap().is_some() {}
+                assert!(decoder.input.is_empty(), "kept skipped bytes");
+            }
+            // The stream ended inside the skippable frame.
+            assert!(decoder.finish().is_err());
         });
     }
 
