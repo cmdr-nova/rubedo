@@ -109,7 +109,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	}
 	stopped := false
 	if alive && (stop || restartLive) {
-		if err := stopDetached(manifest.PID); err != nil {
+		if _, err := stopGateway(manifest); err != nil {
 			return err
 		}
 		alive = false

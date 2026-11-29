@@ -251,20 +251,6 @@ func gatewayProof(secret, challenge string, pid int) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// AnswerIdentity answers a challenge sent to IdentityPath for the gateway
-// with secret running as pid. Only a process that read the manifest can
-// answer, and the answer names its own process.
-func AnswerIdentity(w http.ResponseWriter, r *http.Request, secret string, pid int) {
-	challenge := r.Header.Get(identityHeader)
-	if secret == "" || challenge == "" || r.Method != http.MethodGet {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/plain")
-	_, _ = io.WriteString(w, gatewayProof(secret, challenge, pid))
-}
-
 // ProveGateway reports whether the listener at the manifest's URL is the
 // gateway that wrote it, running as the recorded process. A manifest without
 // a secret proves nothing.

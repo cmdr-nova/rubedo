@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -151,11 +152,15 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		case serve:
 			mode = webui.LaunchDetached
 		}
-		server.Secret = webui.NewGatewaySecret()
+		// A proven stop request ends the gateway as SIGTERM would, where the
+		// CLI cannot signal it through a PID-bound handle (stopGateway).
+		ctx, shutdown := context.WithCancel(cmd.Context())
+		defer shutdown()
+		server.Identity = &webui.Identity{Secret: webui.NewGatewaySecret(), PID: os.Getpid(), Stop: shutdown}
 		manifest := webui.Manifest{
 			Options: options, Names: names, Addresses: addresses, PID: os.Getpid(),
 			URL: webOrigin(host, options.Port).String(), NoAuth: noAuth, Build: webui.RunningBuild(),
-			Listen: bind, Secret: server.Secret, Mode: mode, WebDist: absolutePath(dist),
+			Listen: bind, Secret: server.Identity.Secret, Mode: mode, WebDist: absolutePath(dist),
 		}
 		manifestPath := webui.ManifestPath()
 		if existing, readErr := webui.ReadManifest(manifestPath); readErr != nil || !webui.ManifestAlive(existing) {
@@ -175,7 +180,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		}
 		httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 		go func() {
-			<-cmd.Context().Done()
+			<-ctx.Done()
 			httpServer.Close()
 		}()
 		if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {

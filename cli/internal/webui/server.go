@@ -49,8 +49,8 @@ type Server struct {
 	dist     string
 	key      string
 	noAuth   bool
-	// Secret answers IdentityPath (AnswerIdentity); empty answers nothing.
-	Secret string
+	// Identity answers IdentityPath; nil answers nothing.
+	Identity *Identity
 }
 
 func KeyPath() string { return filepath.Join(config.HomeDir(), "web-key") }
@@ -115,7 +115,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// it is answered before the name, network and sign-in checks that a
 	// local command reaching the recorded URL might not pass.
 	if r.URL.Path == IdentityPath {
-		AnswerIdentity(w, r, s.Secret, os.Getpid())
+		s.Identity.ServeHTTP(w, r)
 		return
 	}
 	// Every answer on the frame route is sandboxed, refusals included.

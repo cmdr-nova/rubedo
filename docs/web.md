@@ -55,13 +55,13 @@ These actions restart the gateway for you and keep its options and sign-in key.
   runs an older build. The same happens on `albedo web install` and when
   `albedo` restarts the daemon for a new build.
 
-Two kinds of gateway stay running because the CLI cannot prove they belong to
-it. The first is a gateway that was already running when you upgraded from a
-release without this check. The second is a gateway in the foreground. The CLI
-prints the restart commands for both. Restart either one yourself.
+Two kinds of gateway stay running. The first is a gateway that was already
+running when you upgraded from a release without this check. The CLI cannot
+prove it belongs to this installation, so `albedo web --stop` refuses to stop it
+too. The second is a gateway in the foreground. Stop either one from its
+terminal or service manager, then start it again.
 
 ```sh
-albedo web --stop
 albedo web
 ```
 

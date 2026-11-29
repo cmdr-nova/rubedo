@@ -115,8 +115,9 @@ func absolutePath(path string) string {
 
 // errReplaceByHand is a stale gateway that an automatic replacement must not
 // signal: it cannot prove it is this home's detached gateway, or it runs in a
-// terminal or under a service manager.
-var errReplaceByHand = errors.New("albedo web is running an older build; restart it with albedo web --stop, then albedo web")
+// terminal or under a service manager. Neither may albedo web --stop signal a
+// gateway that cannot prove it, so the user stops it where it runs.
+var errReplaceByHand = errors.New("albedo web is running an older build that this command cannot replace; stop it from its terminal or service manager, then run albedo web")
 
 // staleGateway reports whether a live gateway runs another build than the one
 // a restart would start. A gateway that one restart already failed to bring up
@@ -215,7 +216,7 @@ func replacementOptions(recorded webui.Manifest) webui.Options {
 // as one to restore, so the next albedo web starts it with its options, and
 // says that the gateway is down.
 func replaceDetached(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) (webui.Manifest, error) {
-	if err := stopDetached(recorded.PID); err != nil {
+	if _, err := stopGateway(recorded); err != nil {
 		return webui.Manifest{}, err
 	}
 	return startReplacement(ctx, recorded, launch)

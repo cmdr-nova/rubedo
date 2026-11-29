@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from harness import Albedo, exclusive_class
+from harness import ROOT, Albedo, exclusive_class
 
 # A tailscale CLI on PATH that keeps its serve config in $FAKE_TAILSCALE, so
 # --tailnet-https runs end to end without touching a real tailnet.
@@ -107,8 +107,10 @@ class WebTest(unittest.TestCase):
         restarted = self.web("--port", "0")
         self.assertEqual(restarted.split("key=")[1], link.split("key=")[1])
 
-    def test_stop_stops_a_server_too_busy_to_answer(self):
-        # Orphaned, so init reaps it and --stop sees it go.
+    def test_stop_signals_nothing_that_cannot_prove_it_is_the_gateway(self):
+        # A record without the gateway's secret (an older release, or a
+        # listener too busy to answer the proof) may name a reused PID, so
+        # --stop refuses it and leaves the process alone.
         pid = int(
             subprocess.check_output(["sh", "-c", "sleep 60 >/dev/null & echo $!"])
         )
@@ -124,9 +126,17 @@ class WebTest(unittest.TestCase):
                     {"pid": pid, "port": port, "url": f"http://127.0.0.1:{port}"}
                 )
             )
-            self.app.cli("web", "--stop")
-        with self.assertRaises(ProcessLookupError, msg="--stop left a busy server"):
-            os.kill(pid, 0)
+            result = subprocess.run(
+                [self.app.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo"))]
+                + ["web", "--stop"],
+                env=self.app.env,
+                capture_output=True,
+                timeout=45,
+            )
+        self.assertNotEqual(
+            result.returncode, 0, "--stop signalled an unproven process"
+        )
+        os.kill(pid, 0)
 
     def test_busy_port_explains_startup_failure_without_waiting(self):
         with socket.socket() as listener:

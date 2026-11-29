@@ -52,11 +52,22 @@ and key. See [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go). The CLI
 signals a process only after that process proves it owns `web.json`. It proves
 ownership by answering a challenge at `/.albedo/gateway` with the secret from
 `web.json`. A gateway that cannot prove ownership stays running, and the command
-prints how to restart it. That case covers a gateway from a release before this
-check, a gateway in the foreground, and another process on the recorded port. A
-replacement never reaches beyond loopback without sign-in unless the recorded
-gateway already did. If the replacement fails to start, the CLI writes the old
-options back for the next `albedo web`.
+tells the user to stop it from its terminal or service manager. That case covers
+a gateway from a release before this check, a gateway in the foreground, and
+another process on the recorded port. A replacement never reaches beyond
+loopback without sign-in unless the recorded gateway already did.
+
+[`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
+commands stop a recorded gateway: `--stop`, `--new-link`, an automatic
+replacement, a declared service's stop, and the handoff from a detached gateway
+to `--save`. On Linux it opens a pidfd for the recorded PID before it checks the
+proof, and sends `SIGTERM`, and `SIGKILL` after the grace period, through that
+pidfd. A process that takes the PID later gets no signal. Where no pidfd exists,
+it sends the proven gateway a stop request at `/.albedo/gateway`, signed with
+the secret and a one-time nonce from the gateway, and does not escalate. Do not
+signal a gateway by its bare PID, and do not replace this with a second proof
+just before a signal: the PID can still change in between. If the replacement
+fails to start, the CLI writes the old options back for the next `albedo web`.
 
 The CLI restarts a CLI login service through its service manager when that
 service starts this installation. It leaves a declared service to its owner.

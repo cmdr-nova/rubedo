@@ -27,6 +27,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -336,6 +338,247 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 			if got := launchedOptions(t, (*launches)[0].Args); !sameListener(got, options) {
 				t.Fatalf("restored with %+v, want %+v", got, options)
 			}
+		})
+	}
+}
+
+// processModel stands in for the kernel's process table. Each PID holds a
+// numbered incarnation; a handle binds to the incarnation that held the PID
+// when it was opened, and every signal is recorded against the incarnation it
+// reached. Hooks let a test hand the PID to a successor at the points where a
+// bare-PID signal would race.
+type processModel struct {
+	incarnation map[int]int
+	dead        map[[2]int]bool
+	signals     map[[2]int][]syscall.Signal
+	// exitsOn is the signals the first incarnation exits on.
+	exitsOn map[syscall.Signal]bool
+	// afterProof runs after the proof made while a handle is held. onWait
+	// runs as each wait (numbered from 0) begins, and afterWait once it has
+	// seen whether the process exited.
+	afterProof func()
+	onWait     func(call int)
+	afterWait  func(call int)
+	open       int
+	waits      int
+	mu         sync.Mutex
+}
+
+func modelProcesses(t *testing.T) *processModel {
+	t.Helper()
+	model := &processModel{incarnation: map[int]int{}, dead: map[[2]int]bool{}, signals: map[[2]int][]syscall.Signal{}, exitsOn: map[syscall.Signal]bool{}}
+	previousOpen, previousOwned := openProcess, gatewayOwned
+	openProcess = func(pid int) (processHandle, error) {
+		model.mu.Lock()
+		defer model.mu.Unlock()
+		model.open++
+		return &modelHandle{model: model, key: [2]int{pid, model.incarnation[pid]}}, nil
+	}
+	gatewayOwned = func(manifest webui.Manifest) bool {
+		owned := previousOwned(manifest)
+		model.mu.Lock()
+		held := model.open > 0
+		hook := model.afterProof
+		model.mu.Unlock()
+		if held && hook != nil {
+			hook()
+		}
+		return owned
+	}
+	t.Cleanup(func() { openProcess, gatewayOwned = previousOpen, previousOwned })
+	return model
+}
+
+// replace ends the process at pid and gives the PID to a successor.
+func (m *processModel) replace(pid int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dead[[2]int{pid, m.incarnation[pid]}] = true
+	m.incarnation[pid]++
+}
+
+// received is the signals incarnation got at pid.
+func (m *processModel) received(pid, incarnation int) []syscall.Signal {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.signals[[2]int{pid, incarnation}]
+}
+
+type modelHandle struct {
+	model *processModel
+	key   [2]int
+}
+
+func (h *modelHandle) Signal(signal syscall.Signal) error {
+	m := h.model
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dead[h.key] {
+		return errProcessGone
+	}
+	m.signals[h.key] = append(m.signals[h.key], signal)
+	if h.key[1] == 0 && m.exitsOn[signal] || signal == syscall.SIGKILL && h.key[1] > 0 {
+		m.dead[h.key] = true
+	}
+	return nil
+}
+
+func (h *modelHandle) Wait(time.Duration) bool {
+	m := h.model
+	m.mu.Lock()
+	call, before, after := m.waits, m.onWait, m.afterWait
+	m.waits++
+	m.mu.Unlock()
+	if before != nil {
+		before(call)
+	}
+	m.mu.Lock()
+	exited := m.dead[h.key]
+	m.mu.Unlock()
+	if after != nil {
+		after(call)
+	}
+	return exited
+}
+
+func (h *modelHandle) Close() error {
+	h.model.mu.Lock()
+	h.model.open--
+	h.model.mu.Unlock()
+	return nil
+}
+
+// A gateway is stopped through a hold on its process taken before its proof.
+// When another process takes the PID after the proof, during the grace
+// period, or before the kill, that process gets no signal, and the
+// replacement still starts because the gateway is known to have exited.
+func TestAReusedPIDGetsNoSignal(t *testing.T) {
+	for name, run := range upgradeEntries {
+		for _, test := range []struct {
+			name  string
+			setup func(*processModel, int)
+			// signals the gateway itself receives.
+			want []syscall.Signal
+			// forced is a gateway that outlived the grace period.
+			forced bool
+		}{
+			{name: "taken after the proof", setup: func(m *processModel, pid int) {
+				m.afterProof = func() { m.replace(pid) }
+			}},
+			{name: "taken during the grace period", setup: func(m *processModel, pid int) {
+				m.onWait = func(call int) {
+					if call == 0 {
+						m.replace(pid)
+					}
+				}
+			}, want: []syscall.Signal{syscall.SIGTERM}},
+			{name: "taken before the kill", setup: func(m *processModel, pid int) {
+				m.afterWait = func(call int) {
+					if call == 0 {
+						m.replace(pid)
+					}
+				}
+			}, want: []syscall.Signal{syscall.SIGTERM}, forced: true},
+		} {
+			t.Run(name+"/"+test.name, func(t *testing.T) {
+				upgradeHome(t)
+				old := startFakeGateway(t)
+				writeGateway(t, webui.ManifestPath(), old.record(webui.Options{Port: 4317}, "older-build", "127.0.0.1"))
+				model := modelProcesses(t)
+				test.setup(model, old.pid)
+				launches := fakeStarts(t, thisBuild, nil)
+				err := run(t)
+				if got := model.received(old.pid, 1); len(got) != 0 {
+					t.Fatalf("the process that took the PID got %v", got)
+				}
+				if got := model.received(old.pid, 0); !slices.Equal(got, test.want) {
+					t.Fatalf("the gateway got %v, want %v", got, test.want)
+				}
+				if test.forced {
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(*launches) != 1 {
+					t.Fatalf("started %d gateways, want 1", len(*launches))
+				}
+			})
+		}
+	}
+}
+
+// --stop and --new-link signal only a gateway that proves it owns web.json. A
+// listener on the recorded port that cannot prove it gets nothing, and keeps
+// its record and the key.
+func TestStopAndNewLinkSignalNothingWithoutAProof(t *testing.T) {
+	for _, args := range [][]string{{"--stop"}, {"--new-link", "--no-open"}} {
+		t.Run(args[0], func(t *testing.T) {
+			_, key := upgradeHome(t)
+			old := startFakeGateway(t)
+			record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			record.Secret = webui.NewGatewaySecret()
+			writeGateway(t, webui.ManifestPath(), record)
+			model := modelProcesses(t)
+			launches := fakeStarts(t, thisBuild, nil)
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			err := ExecuteComponent(t.Context(), WebRoot, args, Dependencies{}, streams)
+			if !errors.Is(err, errUnprovenGateway) {
+				t.Fatalf("returned %v, want the unproven gateway error", err)
+			}
+			if got := model.received(old.pid, 0); len(got) != 0 {
+				t.Fatalf("an unproven gateway got %v", got)
+			}
+			if !running(old.exited) || len(*launches) != 0 {
+				t.Fatalf("the recorded process stopped or a gateway started (%d starts)", len(*launches))
+			}
+			if kept, err := webui.ReadManifest(webui.ManifestPath()); err != nil || kept.PID != old.pid {
+				t.Fatalf("web.json after the refusal: %+v, %v", kept, err)
+			}
+			if saved, err := os.ReadFile(webui.KeyPath()); err != nil || string(saved) != string(key) {
+				t.Fatalf("sign-in key %q, %v after the refusal", saved, err)
+			}
+		})
+	}
+}
+
+// Without a PID-bound handle (outside Linux), --stop asks the proven gateway
+// to stop itself and waits for its process to exit. A listener that cannot
+// prove it is the gateway is asked nothing.
+func TestStopWithoutAProcessHandleAsksTheGateway(t *testing.T) {
+	for _, proven := range []bool{true, false} {
+		t.Run(strconv.FormatBool(proven), func(t *testing.T) {
+			upgradeHome(t)
+			previous := openProcess
+			openProcess = func(int) (processHandle, error) { return nil, errNoProcessHandle }
+			t.Cleanup(func() { openProcess = previous })
+			process := exec.Command("sleep", "60")
+			if err := process.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			go func() { _ = process.Wait(); close(exited) }()
+			t.Cleanup(func() { _ = process.Process.Kill(); <-exited })
+			identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: process.Process.Pid, Stop: func() { _ = process.Process.Kill() }}
+			listener := httptest.NewServer(identity)
+			t.Cleanup(listener.Close)
+			record := webui.Manifest{Options: webui.Options{Port: 4317}, PID: process.Process.Pid, URL: listener.URL, Build: thisBuild, Secret: identity.Secret, Mode: webui.LaunchDetached}
+			if !proven {
+				record.Secret = webui.NewGatewaySecret()
+			}
+			writeGateway(t, webui.ManifestPath(), record)
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			err := ExecuteComponent(t.Context(), WebRoot, []string{"--stop"}, Dependencies{}, streams)
+			if !proven {
+				if !errors.Is(err, errUnprovenGateway) || !running(exited) {
+					t.Fatalf("an unproven gateway: %v, running %v", err, running(exited))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitExited(t, exited)
 		})
 	}
 }

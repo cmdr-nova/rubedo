@@ -1121,16 +1121,16 @@ func TestAGatewayWithoutSignInRefusesProxiedRequests(t *testing.T) {
 // command might not pass, and only for the secret it was given.
 func TestTheGatewayProvesItOwnsItsManifest(t *testing.T) {
 	server, _ := newServer(t, nil)
-	server.Secret = NewGatewaySecret()
+	server.Identity = &Identity{Secret: NewGatewaySecret(), PID: os.Getpid()}
 	listener := httptest.NewServer(server)
 	t.Cleanup(listener.Close)
-	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: server.Secret}
+	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: server.Identity.Secret}
 	if !ProveGateway(manifest) {
 		t.Fatal("the gateway did not prove it owns its manifest")
 	}
 	for name, other := range map[string]Manifest{
 		"another secret":  {URL: listener.URL, PID: os.Getpid(), Secret: NewGatewaySecret()},
-		"another process": {URL: listener.URL, PID: os.Getpid() + 1, Secret: server.Secret},
+		"another process": {URL: listener.URL, PID: os.Getpid() + 1, Secret: server.Identity.Secret},
 		"no secret":       {URL: listener.URL, PID: os.Getpid()},
 	} {
 		if ProveGateway(other) {
