@@ -29,20 +29,27 @@ CAP = 96 * 1024 * 1024
 
 # A chain of rows grows until the cap stops the cell and is dropped; the few
 # rows `keep` holds pin every allocator arena, so the process stays above the
-# cap with nothing left to move to disk.
+# cap with nothing left to move to disk. The chain is a function's local, freed
+# with its frame: a `finally` that unbinds a global is not enough, because
+# CPython 3.13 and later can raise the interrupt at the loop's back-edge
+# outside the try and skip it. A chain left bound fails the namespace save, and
+# the session keeps a kernel whose variables it could not save. The pause every
+# 20,000 rows (about 2 MiB) keeps growth well below what one sample interval
+# allows, so the sampled cap stops the cell before the allocation limit does.
 BLOAT = """
-import os
+import os, time
 print("pid", os.getpid())
 keep = []
-chain = None
-try:
+def grow():
+    chain = None
     for i in range(3_000_000):
         row = "row %d" % i
         chain = (row, chain)
         if i % 500 == 0:
             keep.append(row)
-finally:
-    chain = None
+        if i % 20_000 == 0:
+            time.sleep(0.02)
+grow()
 """
 
 # A worker blocked in a C call (a lock nobody releases) holds memory past the
