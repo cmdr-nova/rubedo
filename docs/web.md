@@ -253,21 +253,21 @@ Follow these steps.
 
 1. On your computer, run `albedo pair --name 'work laptop'`. You can also open
    **settings → pairing** in the page that `albedo web` serves, type a name, and
-   choose **create invitation**. Both give you an invitation link. The CLI also
-   prints a QR code in a terminal. Make the window larger if the code does not
-   fit. When you send the output to a file or another program, the CLI prints
-   only the link.
-2. Open the link in the browser you want to pair. If you cannot open the link
-   there, open the website in that browser instead. Paste the link into the
-   **paste an invitation link** field and choose **continue**.
+   choose **create invitation**. Both give you an invitation link and a QR code
+   of it. Make the terminal window larger if the code does not fit. When you
+   send the output to a file or another program, the CLI prints only the link.
+2. Open the link in the browser you want to pair. On a phone, you can scan the
+   QR code with the camera instead. If you cannot open the link there, open the
+   website in that browser instead. Paste the link into the **paste an
+   invitation link** field and choose **continue**.
 3. Compare the computer ID in the browser with the computer ID from the CLI or
    from settings. Stop if the two differ.
 4. Choose **pair this browser**.
 5. Choose **open albedo** after the browser confirms the computer ID.
 
-Keep the invitation link private. Anyone with the link can pair. The link lasts
-five minutes and pairs one browser. A new invitation replaces the one still
-waiting.
+Keep the invitation link private. Anyone with the link or its QR code can pair.
+The link lasts five minutes and pairs one browser. A new invitation replaces the
+one still waiting.
 
 The name labels the browser in the list of paired apps. Pick a name you will
 recognize later. If you leave the name blank, the web client uses a browser and

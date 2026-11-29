@@ -3,6 +3,7 @@
   import { type PairedBrowser } from '../api';
   import { computerID } from '../invitation';
   import { paired } from '../mode';
+  import type { QrCode } from '../qr';
   import {
     pairingKey,
     settleSignerRelay,
@@ -68,6 +69,35 @@
     else relay = value;
   }
   let copied = $state(false);
+
+  // The encoder loads only once an invitation needs its code. A code shows
+  // only beside the link it was drawn from, so a replaced, used, or expired
+  // invitation takes its code with it.
+  let encoder: Promise<typeof import('../qr')> | undefined;
+  let drawn = $state<{ link: string; code: QrCode }>();
+  const qr = $derived(
+    drawn && drawn.link === settings.invitation?.link ? drawn.code : undefined,
+  );
+  $effect(() => {
+    const link = settings.invitation?.link;
+    if (!link) return;
+    let current = true;
+    encoder ??= import('../qr');
+    encoder.then(
+      ({ qrCode }) => {
+        const code = qrCode(link);
+        if (current && code) drawn = { link, code };
+      },
+      () => {
+        // The link still works without its code. The next invitation tries
+        // again.
+        encoder = undefined;
+      },
+    );
+    return () => {
+      current = false;
+    };
+  });
   let editing = $state('');
   let editedName = $state('');
   let confirming = $state<{ browser: PairedBrowser } | 'stop'>();
@@ -404,10 +434,24 @@
               rel="noopener noreferrer">open link</a
             >
           </div>
+          {#if qr}
+            <svg
+              class="qr"
+              viewBox="0 0 {qr.size} {qr.size}"
+              role="img"
+              aria-label="invitation QR code"
+              shape-rendering="crispEdges"
+            >
+              <!-- Dark on light in both themes: many scanners miss an inverted code. -->
+              <rect width={qr.size} height={qr.size} fill="#fff" />
+              <path d={qr.path} fill="#000" />
+            </svg>
+          {/if}
           <p class="sub">
-            open the link in the app you want to pair and check it shows
-            computer ID <code>{computerID(settings.invitation.endpoint)}</code>.
-            anyone with the link can pair, so keep it private.
+            {#if qr}scan the code or{/if} open the link in the app you want to pair
+            and check it shows computer ID
+            <code>{computerID(settings.invitation.endpoint)}</code>. anyone with
+            the link can pair, so keep it private.
           </p>
         </div>
       {/if}
@@ -605,6 +649,13 @@
     border: 1px solid var(--selected);
     border-radius: 8px;
     overflow-wrap: anywhere;
+  }
+  /* A phone reads the code from a laptop screen at this size, and it fits
+     a phone-width pane. Square corners keep the quiet zone whole. */
+  .qr {
+    display: block;
+    width: min(100%, 240px);
+    height: auto;
   }
   .tag {
     padding: 1px 7px;

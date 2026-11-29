@@ -289,6 +289,24 @@ endpoint key, and the daemon decides whether an invitation has expired. If a
 long relay address or web address makes the link too long for the QR encoder,
 the user opens the printed link instead.
 
+The pairing settings show a QR code of the invitation link under the link, so a
+phone can scan it from the screen. `qrCode` in [`qr.ts`](../web/src/lib/qr.ts)
+draws it as an SVG path with [uqr](https://github.com/unjs/uqr), in byte mode at
+error correction level M, with the four-module quiet zone the standard requires.
+Level M survives glare and moiré on a screen. The CLI uses level L, because a
+terminal has less room. The browser draws the code because the link carries the
+invitation's secret. Do not send the link to a service, an image address, or a
+log to draw it. The settings load `qr.ts` only when they show an invitation, so
+the encoder stays out of the first load. A failed load reloads the page once for
+a stale build, as [`startup.ts`](../web/src/lib/startup.ts) describes, and
+otherwise leaves the link without a code. A link longer than level M holds,
+2,331 bytes, also gets no code. A code shows only beside the link it was drawn
+from, so it goes when the invitation is used, expires, or is replaced. It is
+dark on a white tile in both themes, because many scanners miss an inverted
+code. Its corners stay square, so the quiet zone stays whole. Its text
+alternative names it without the link. Keep the copyable link beside it, because
+a QR code is no use on the same device.
+
 [`pairing.svelte.ts`](../web/src/lib/settings/pairing.svelte.ts) owns the
 requests and screen states of the pairing settings. In a paired browser, turning
 pairing off ends the connection the page talks through. The store sends nothing
@@ -868,6 +886,12 @@ the startup error on either kind of page, that **try again** recovers once the
 file is back, and that a missing popout file leaves the ordinary page alone. Run
 it from the repository root in the Nix development shell with
 `CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no network.
+
+[`qr.test.mjs`](../web/scripts/qr.test.mjs) checks what `qrCode` draws for
+generated pairing links against the standard: the smallest symbol size for the
+link at level M, the quiet zone, the finder and timing patterns, and valid
+format information. No QR decoder is among the web dependencies, so it does not
+decode the code.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in
