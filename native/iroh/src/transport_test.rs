@@ -93,8 +93,7 @@ async fn serve_http(
         if read.read_line(&mut line).await? == 0 {
             return Ok(());
         }
-        let mut parts = line.split_whitespace();
-        let method = parts.next().unwrap_or_default().to_owned();
+        let mut parts = line.split_whitespace().skip(1);
         let path = parts.next().unwrap_or_default().to_owned();
         let mut headers = HashMap::new();
         loop {
@@ -114,7 +113,6 @@ async fn serve_http(
             .unwrap_or(0);
         let mut body = vec![0; length];
         read.read_exact(&mut body).await?;
-        let _ = (method, body);
         let seen = Seen { path, headers };
         log.lock().unwrap().push(seen.clone());
         let (status, headers, body) = handler(seen).await;
