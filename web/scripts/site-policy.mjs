@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { FRAME_SANDBOX, FRAME_SHELL } from '../src/lib/artifact-frame.ts';
 
 /**
  * Adds the policy to the page built in `directory` and writes its _headers.
@@ -63,8 +64,7 @@ export async function writeSitePolicy(directory) {
   const policy = sources("'self'", "'self'", "'none'");
   // The same sandbox `albedo web` puts on its /frame/ route. It gives the
   // artifact's page an origin of its own, away from the app's key and data.
-  const sandbox =
-    'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+  const sandbox = `sandbox ${FRAME_SANDBOX}`;
   // Keep the content restrictions even when a static server ignores _headers.
   const charset = '<meta charset="utf-8" />';
   if (!html.includes(charset)) {
@@ -85,7 +85,7 @@ export async function writeSitePolicy(directory) {
   // Cloudflare Pages moves `/name.html` to `/name` and `/name/index.html` to
   // `/name/` first. The file's own address gets the rule too, for a host that
   // serves it as named.
-  const frameRules = ['/artifact-frame/', '/artifact-frame/index.html']
+  const frameRules = [FRAME_SHELL, `${FRAME_SHELL}index.html`]
     .map(
       (path) => `${path}
   ! Content-Security-Policy

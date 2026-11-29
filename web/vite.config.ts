@@ -12,6 +12,7 @@ import {
   type Rolldown,
 } from 'vite';
 import { writeSitePolicy } from './scripts/site-policy.mjs';
+import { FRAME_SANDBOX, FRAME_SHELL } from './src/lib/artifact-frame';
 
 // In development the page talks to the running daemon through Vite: the proxy
 // reads the daemon's port and token the way the CLI does, so the browser never
@@ -76,8 +77,7 @@ function refuseForeignOrigin(
 
 // Artifact pages are sandboxed by the same headers `albedo web` sets on its
 // /frame route (robot-docs/artifacts.md), so the client is tried as it ships.
-const SANDBOX =
-  'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+const SANDBOX = `sandbox ${FRAME_SANDBOX}`;
 const FRAME_HEADERS = {
   'content-security-policy': SANDBOX,
   'access-control-allow-origin': '*',
@@ -197,14 +197,14 @@ function artifactFrame(): Plugin {
     async generateBundle() {
       this.emitFile({
         type: 'asset',
-        fileName: 'artifact-frame/index.html',
+        fileName: `${FRAME_SHELL.slice(1)}index.html`,
         source: await page(),
       });
     },
     // `vite --mode site` serves it as the static site does.
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url?.split('?')[0] !== '/artifact-frame/') return next();
+        if (req.url?.split('?')[0] !== FRAME_SHELL) return next();
         try {
           const html = await page();
           res.setHeader('content-type', 'text/html; charset=utf-8');

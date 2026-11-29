@@ -2,7 +2,12 @@
   import { untrack } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { frameUrl } from '../api';
-  import { FRAME_SHELL, frameHost, frameRoot } from '../artifact-frame';
+  import {
+    FRAME_SANDBOX,
+    FRAME_SHELL,
+    frameHost,
+    frameRoot,
+  } from '../artifact-frame';
   import { paired } from '../mode';
   import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
   import { boards } from '../boards.svelte';
@@ -223,7 +228,7 @@
           src={paired ? undefined : page}
           {@attach paired ? loadShell : undefined}
           title={detail?.title}
-          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"
+          sandbox={FRAME_SANDBOX}
           allow="fullscreen; clipboard-write"
           referrerpolicy="no-referrer"
           class:resting

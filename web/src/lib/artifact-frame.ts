@@ -12,6 +12,14 @@ import { apiFetch } from './transport';
  */
 export const FRAME_SHELL = '/artifact-frame/';
 
+/**
+ * What an artifact's page may do in its frame. The app's frame, the static
+ * headers for `FRAME_SHELL`, and the dev server all use it, as `albedo web`
+ * does on /frame/.
+ */
+export const FRAME_SANDBOX =
+  'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+
 /** `/frame/{id}.{key}/`: every file of one artifact is below it. */
 export function frameRoot(artifact: { id: string; key: string }): string {
   return `/frame/${artifact.id}.${artifact.key}/`;
