@@ -1,109 +1,26 @@
 """Interactive pseudo-terminal lifecycle and WebSocket streaming."""
 
-import base64
-import hashlib
 import json
-import secrets
-import socket
-import struct
 import time
 import unittest
-import urllib.parse
 import urllib.request
 
+from _ws_support import WebSocketClient
 from harness import Albedo, exclusive
 from inspect_support import Inspection
 
 
-class TerminalWebSocket:
+class TerminalWebSocket(WebSocketClient):
     def __init__(self, app, terminal_id, timeout=20, **params):
-        address = urllib.parse.urlsplit(app.base)
-        self.socket = socket.create_connection(
-            (address.hostname, address.port), timeout
-        )
-        self.reader = self.socket.makefile("rb")
-        key = base64.b64encode(secrets.token_bytes(16)).decode()
-        query = urllib.parse.urlencode(params)
-        path = f"/terminals/{terminal_id}" + (f"?{query}" if query else "")
-        self.socket.sendall(
-            (
-                f"GET {path} HTTP/1.1\r\nHost: {address.netloc}\r\n"
-                "Connection: Upgrade\r\nUpgrade: websocket\r\n"
-                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-                f"Authorization: Bearer {app.connection['token']}\r\n\r\n"
-            ).encode()
-        )
-        try:
-            status = self.reader.readline()
-            if b" 101 " not in status:
-                raise AssertionError(f"WebSocket upgrade failed: {status!r}")
-            headers = {}
-            while (line := self.reader.readline()) not in (b"\r\n", b""):
-                name, value = line.decode().split(":", 1)
-                headers[name.lower()] = value.strip()
-            expected = base64.b64encode(
-                hashlib.sha1(
-                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-                ).digest()
-            ).decode()
-            if headers.get("sec-websocket-accept") != expected:
-                raise AssertionError(f"bad WebSocket accept: {headers}")
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        try:
-            self.reader.close()
-            self.socket.close()
-        except OSError:
-            pass
-
-    def frame(self, opcode, payload):
-        mask = secrets.token_bytes(4)
-        size = len(payload)
-        header = bytes([0x80 | opcode])
-        if size < 126:
-            header += bytes([0x80 | size])
-        elif size < 65536:
-            header += bytes([0x80 | 126]) + struct.pack("!H", size)
-        else:
-            header += bytes([0x80 | 127]) + struct.pack("!Q", size)
-        self.socket.sendall(
-            header
-            + mask
-            + bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
+        super().__init__(
+            app,
+            f"/terminals/{terminal_id}",
+            timeout=timeout,
+            params=params,
         )
 
-    def send_text(self, **message):
-        self.frame(1, json.dumps(message).encode("utf-8"))
-
-    def send_bytes(self, data):
-        self.frame(2, data)
-
-    def read_exact(self, size):
-        value = self.reader.read(size)
-        if len(value) != size:
-            raise AssertionError("WebSocket closed before a complete frame")
-        return value
-
-    def receive_frame(self, timeout=10):
-        self.socket.settimeout(timeout)
-        flags, length = self.read_exact(2)
-        opcode = flags & 15
-        if length & 128:
-            raise AssertionError("server sent a masked frame")
-        if length == 126:
-            length = struct.unpack("!H", self.read_exact(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", self.read_exact(8))[0]
-        payload = self.read_exact(length)
-        if opcode == 9:
-            self.frame(10, payload)
-            return self.receive_frame(timeout)
-        if opcode == 10:
-            return self.receive_frame(timeout)
-        return opcode, payload
+    def receive_frame(self, timeout=10, max_frame_bytes=None):
+        return super().receive_frame(timeout=timeout, max_frame_bytes=max_frame_bytes)
 
 
 class TerminalsTest(unittest.TestCase):

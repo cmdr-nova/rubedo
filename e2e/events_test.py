@@ -2,113 +2,30 @@
 
 from collections.abc import Mapping
 import base64
-import hashlib
 import http.client
 import json
 import os
 import secrets
-import socket
-import struct
 import time
 import unittest
 import urllib.error
 import urllib.parse
 
+from _ws_support import WebSocketClient
 from harness import Albedo, Provider, exclusive, operation_id, text
 
 
-class WebSocket:
+class WebSocket(WebSocketClient):
     """A masked stdlib client for the daemon's JSON event socket."""
 
     def __init__(self, app):
-        address = urllib.parse.urlsplit(app.base)
-        self.socket = socket.create_connection((address.hostname, address.port), 20)
-        self.reader = self.socket.makefile("rb")
-        key = base64.b64encode(secrets.token_bytes(16)).decode()
-        self.socket.sendall(
-            (
-                f"GET /events HTTP/1.1\r\nHost: {address.netloc}\r\n"
-                "Connection: Upgrade\r\nUpgrade: websocket\r\n"
-                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-                f"Authorization: Bearer {app.connection['token']}\r\n\r\n"
-            ).encode()
-        )
-        try:
-            status = self.reader.readline()
-            if b" 101 " not in status:
-                raise AssertionError(f"WebSocket upgrade failed: {status!r}")
-            headers = {}
-            while (line := self.reader.readline()) not in (b"\r\n", b""):
-                name, value = line.decode().split(":", 1)
-                headers[name.lower()] = value.strip()
-            expected = base64.b64encode(
-                hashlib.sha1(
-                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-                ).digest()
-            ).decode()
-            if headers.get("sec-websocket-accept") != expected:
-                raise AssertionError(f"bad WebSocket accept: {headers}")
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        self.reader.close()
-        self.socket.close()
-
-    def frame(self, opcode, payload):
-        mask = secrets.token_bytes(4)
-        size = len(payload)
-        header = bytes([0x80 | opcode])
-        if size < 126:
-            header += bytes([0x80 | size])
-        elif size < 65536:
-            header += bytes([0x80 | 126]) + struct.pack("!H", size)
-        else:
-            header += bytes([0x80 | 127]) + struct.pack("!Q", size)
-        self.socket.sendall(
-            header
-            + mask
-            + bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
-        )
+        super().__init__(app, "/events")
 
     def send(self, **message):
-        self.frame(1, json.dumps(message).encode())
-
-    def read_exact(self, size):
-        value = self.reader.read(size)
-        if len(value) != size:
-            raise AssertionError("WebSocket closed before a complete frame")
-        return value
+        self.send_json(**message)
 
     def receive(self):
-        message = bytearray()
-        while True:
-            flags, length = self.read_exact(2)
-            opcode = flags & 15
-            if length & 128:
-                raise AssertionError("server sent a masked frame")
-            if length == 126:
-                length = struct.unpack("!H", self.read_exact(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self.read_exact(8))[0]
-            if length > 1048576:
-                raise AssertionError("event frame exceeded 1 MiB")
-            payload = self.read_exact(length)
-            if opcode == 8:
-                raise AssertionError(f"WebSocket closed: {payload!r}")
-            if opcode == 9:
-                self.frame(10, payload)
-                continue
-            if opcode == 10:
-                continue
-            if opcode not in (0, 1):
-                raise AssertionError(f"unexpected opcode {opcode}")
-            message.extend(payload)
-            if len(message) > 1048576:
-                raise AssertionError("event message exceeded 1 MiB")
-            if flags & 128:
-                return json.loads(message)
+        return self.receive_json()
 
 
 def user_texts(batch):
