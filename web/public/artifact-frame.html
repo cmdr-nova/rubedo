@@ -7,14 +7,25 @@
   // no server to do that, so the app frames this file, sandboxed, and answers
   // its requests for the artifact's files over the paired connection
   // (robot-docs/artifacts.md).
-  (() => {
+  //
+  // The page's own addresses mean nothing here: this document's address is the
+  // site's, not the artifact's. So every way a page names one of its files is
+  // answered from the app instead: markup, attributes set later, stylesheets,
+  // module imports, fetch and XMLHttpRequest.
+  function shell() {
     'use strict';
     // The sandbox gives this document an origin of its own. Without it the
     // artifact would run as the app, so do nothing.
     if (window.origin !== 'null' || window.parent === window) return;
 
+    const SOURCE = `(${shell})()`;
     // A made-up origin to resolve the artifact's references against.
     const ORIGIN = 'https://artifact.invalid';
+    // Where the browser resolves this document's relative addresses.
+    const HOST = new URL('.', document.baseURI);
+    /** The attributes that name a file to load. */
+    const NAMES = ['src', 'href', 'poster', 'data', 'srcset'];
+    const SELECTOR = NAMES.map((name) => `[${name}]`).join(',');
     const calls = new Map();
     let port;
     let count = 0;
@@ -32,12 +43,27 @@
     }
 
     /** The artifact file a reference names, or null for any other address. */
-    function artifactPath(reference, from) {
-      if (typeof reference !== 'string' || reference.startsWith('#'))
-        return null;
+    function artifactPath(reference, from = folder) {
+      if (typeof reference !== 'string' || !reference) return null;
+      if (reference.startsWith('#')) return null;
       let url;
       try {
-        url = new URL(reference, ORIGIN + from);
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(reference)) {
+          url = new URL(reference, ORIGIN + from);
+        } else {
+          // An address the page built from this document's own, such as
+          // `new URL('./x', location.href)`.
+          const built = new URL(reference);
+          if (
+            built.origin !== HOST.origin ||
+            !built.pathname.startsWith(HOST.pathname)
+          )
+            return null;
+          const rest = built.pathname.slice(HOST.pathname.length);
+          url = built.pathname.startsWith(root)
+            ? new URL(built.pathname + built.search, ORIGIN)
+            : new URL(rest + built.search, ORIGIN + from);
+        }
       } catch {
         return null;
       }
@@ -45,52 +71,206 @@
       return url.pathname + url.search;
     }
 
-    async function blobUrl(path) {
-      const reply = await ask('GET', path);
-      if (reply.status !== 200) return null;
-      return URL.createObjectURL(new Blob([reply.body], { type: reply.type }));
-    }
+    const folderOf = (path) => path.replace(/[^/]*(\?.*)?$/, '');
+    const text = (reply) => new TextDecoder().decode(reply.body);
 
-    /** A stylesheet's text with the artifact files it names loaded. */
-    async function styles(text, from) {
-      const found = [...text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)];
-      const loaded = await Promise.all(
-        found.map(async (match) => {
-          const path = artifactPath(match[2], from);
-          return path ? blobUrl(path) : null;
-        }),
-      );
-      let at = 0;
-      return text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (whole) => {
-        const url = loaded[at++];
-        return url ? `url("${url}")` : whole;
+    // Each file is fetched once and kept as an address this document can load.
+    const loads = new Map();
+    function once(kind, path, make) {
+      const key = kind + ' ' + path;
+      if (!loads.has(key)) loads.set(key, make());
+      return loads.get(key);
+    }
+    const address = (body, type) =>
+      URL.createObjectURL(new Blob([body], { type }));
+
+    function fileUrl(path) {
+      return once('file', path, async () => {
+        const reply = await ask('GET', path);
+        return reply.status === 200 ? address(reply.body, reply.type) : null;
       });
     }
 
-    async function stylesheetUrl(path) {
-      const reply = await ask('GET', path);
-      if (reply.status !== 200) return null;
-      const text = await styles(
-        new TextDecoder().decode(reply.body),
-        path.replace(/[^/]*(\?.*)?$/, ''),
+    /** Stylesheet text with the artifact files it names loaded. */
+    async function styles(source, from) {
+      // An @import of a quoted address, or url() around a quoted or bare one.
+      const pattern =
+        /@import\s+(?:"([^"]+)"|'([^']+)')|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/g;
+      const found = [...source.matchAll(pattern)];
+      const loaded = await Promise.all(
+        found.map((match) => {
+          const imported = match[1] ?? match[2];
+          const path = artifactPath(
+            imported ?? match[3] ?? match[4] ?? match[5],
+            from,
+          );
+          if (!path) return null;
+          return imported ? stylesheetUrl(path) : fileUrl(path);
+        }),
       );
-      return URL.createObjectURL(new Blob([text], { type: 'text/css' }));
+      let at = 0;
+      return source.replace(pattern, (whole, double, single) => {
+        const url = loaded[at++];
+        if (!url) return whole;
+        return double || single ? `@import "${url}"` : `url("${url}")`;
+      });
     }
 
-    // The page's scripts ask for its files by relative address, and its
-    // bridge saves state below the frame route. Both go to the app.
-    const native = window.fetch.bind(window);
+    function stylesheetUrl(path) {
+      return once('style', path, async () => {
+        const reply = await ask('GET', path);
+        if (reply.status !== 200) return null;
+        return address(await styles(text(reply), folderOf(path)), 'text/css');
+      });
+    }
+
+    /** Module text with its relative imports loaded, each one a module too. */
+    async function modules(source, from, above) {
+      const pattern =
+        /(\bimport\s*\(\s*|\b(?:import|export)\b[^'"`;()]*?\bfrom\s*|\bimport\s*)(['"])(\.{0,2}\/[^'"]+)\2/g;
+      const found = [...source.matchAll(pattern)];
+      const loaded = await Promise.all(
+        found.map((match) => {
+          const path = artifactPath(match[3], from);
+          // A module that imports one above it cannot be given an address
+          // before that one has its own.
+          return path && !above.includes(path) ? moduleUrl(path, above) : null;
+        }),
+      );
+      let at = 0;
+      return source.replace(pattern, (whole, lead, quote) => {
+        const url = loaded[at++];
+        return url ? lead + quote + url + quote : whole;
+      });
+    }
+
+    function moduleUrl(path, above = []) {
+      return once('module', path, async () => {
+        const reply = await ask('GET', path);
+        if (reply.status !== 200) return null;
+        const source = await modules(text(reply), folderOf(path), [
+          ...above,
+          path,
+        ]);
+        return address(source, 'text/javascript');
+      });
+    }
+
+    async function candidates(value) {
+      const parts = await Promise.all(
+        value.split(',').map(async (candidate) => {
+          const [, lead, name, rest] =
+            /^(\s*)(\S+)(.*)$/s.exec(candidate) ?? [];
+          const path = artifactPath(name);
+          const url = path ? await fileUrl(path) : null;
+          return url ? lead + url + rest : candidate;
+        }),
+      );
+      return parts.join(',');
+    }
+
+    // The browser's own setters, kept before the page can reach them.
+    const setAttribute = Element.prototype.setAttribute;
+
+    /** A frame that shows another file of the artifact, as this document does. */
+    function nest(frame, path) {
+      frame.removeAttribute('src');
+      // Kept on the element, which a frame in parsed markup carries into the page.
+      setAttribute.call(frame, 'data-albedo-page', path);
+      setAttribute.call(
+        frame,
+        'srcdoc',
+        `<!doctype html><script>${SOURCE}<\/script>`,
+      );
+    }
+
+    /**
+     * Loads the artifact file an attribute names and points the attribute at
+     * it. False when the value names something else, which the browser loads
+     * itself.
+     */
+    function point(element, name, value) {
+      if (!NAMES.includes(name) || typeof value !== 'string') return false;
+      // A link goes somewhere when followed. It loads nothing now.
+      if (element.matches('a, area')) return false;
+      if (name === 'srcset') {
+        if (
+          !value
+            .split(',')
+            .some((part) => artifactPath(part.trim().split(/\s+/)[0]))
+        )
+          return false;
+        candidates(value).then((set) => setAttribute.call(element, name, set));
+        return true;
+      }
+      const path = artifactPath(value);
+      if (!path) return false;
+      if (element.matches('iframe, frame')) {
+        nest(element, path);
+        return true;
+      }
+      const load = element.matches('link[rel~="stylesheet" i]')
+        ? stylesheetUrl
+        : element.matches(
+              'script[type="module" i], link[rel~="modulepreload" i]',
+            )
+          ? moduleUrl
+          : fileUrl;
+      load(path).then((url) => {
+        if (url) setAttribute.call(element, name, url);
+      });
+      return true;
+    }
+
+    /** Points every reference in a piece of markup at its file. */
+    function pointAll(scope) {
+      const elements = [
+        ...(scope.matches?.(SELECTOR) ? [scope] : []),
+        ...scope.querySelectorAll(SELECTOR),
+      ];
+      for (const element of elements)
+        for (const name of NAMES)
+          if (element.hasAttribute(name))
+            point(element, name, element.getAttribute(name));
+    }
+
+    // A page also names files after it loads: `image.src = './x.png'`.
+    Element.prototype.setAttribute = function (name, value) {
+      if (point(this, String(name).toLowerCase(), String(value))) return;
+      return setAttribute.call(this, name, value);
+    };
+    for (const key of Object.getOwnPropertyNames(window)) {
+      if (!/^(HTML|SVG)\w*Element$/.test(key)) continue;
+      const prototype = window[key]?.prototype;
+      if (!prototype) continue;
+      for (const name of NAMES) {
+        const property = Object.getOwnPropertyDescriptor(prototype, name);
+        if (!property?.set) continue;
+        Object.defineProperty(prototype, name, {
+          ...property,
+          set(value) {
+            if (!point(this, name, String(value)))
+              property.set.call(this, value);
+          },
+        });
+      }
+    }
+
+    const nativeFetch = window.fetch.bind(window);
     window.fetch = async (input, init = {}) => {
-      const path =
-        typeof input === 'string' || input instanceof URL
-          ? artifactPath(String(input), folder)
-          : null;
-      if (!path) return native(input, init);
-      const method = String(init.method ?? 'GET').toUpperCase();
+      const request = input instanceof Request ? input : null;
+      const path = artifactPath(request ? request.url : String(input));
+      if (!path) return nativeFetch(input, init);
+      const method = String(
+        init.method ?? request?.method ?? 'GET',
+      ).toUpperCase();
+      const sent = init.body ?? (request && method !== 'GET' ? request : null);
       const body =
-        init.body == null
+        sent == null
           ? undefined
-          : await new Response(init.body).arrayBuffer();
+          : await (sent instanceof Request
+              ? sent.arrayBuffer()
+              : new Response(sent).arrayBuffer());
       const reply = await ask(method, path, body);
       const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
       return new Response(empty ? null : reply.body, {
@@ -99,32 +279,81 @@
       });
     };
 
-    /** A link to another page of the artifact asks the app to show it. */
+    const open = XMLHttpRequest.prototype.open;
+    const send = XMLHttpRequest.prototype.send;
+    const asked = new WeakMap();
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      const path = rest[0] === false ? null : artifactPath(String(url));
+      asked.set(this, path);
+      // Opened now, so the page can set a response type before it sends.
+      return open.call(this, method, path ? 'data:,' : url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      const path = asked.get(this);
+      if (!path) return send.call(this, body);
+      fileUrl(path).then((url) => {
+        open.call(this, 'GET', url ?? 'blob:null/missing', true);
+        send.call(this);
+      });
+    };
+
+    /** A link to another page of the artifact asks for that page instead. */
     function follow(event) {
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
         return;
-      const link = event.target?.closest?.('a[href]');
+      const link = event.target?.closest?.('a[href], area[href]');
       if (!link || (link.target && link.target !== '_self')) return;
-      const path = artifactPath(link.getAttribute('href'), folder);
+      const path = artifactPath(link.getAttribute('href'));
       if (!path) return;
       event.preventDefault();
       window.parent.postMessage({ type: 'albedo-artifact-open', path }, '*');
     }
 
+    /** Answers a frame this page holds, the way the app answers this document. */
+    function answer(event) {
+      const frame = [...document.querySelectorAll('[data-albedo-page]')].find(
+        (one) => one.contentWindow === event.source,
+      );
+      if (!frame) return;
+      const data = event.data;
+      if (data?.type === 'albedo-artifact-open') {
+        if (artifactPath(data.path)) nest(frame, data.path);
+      } else if (data?.type === 'albedo-artifact-ready') {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = async ({ data: request }) => {
+          const reply = await ask(request.method, request.path, request.body);
+          channel.port1.postMessage({ ...reply, id: request.id }, [reply.body]);
+        };
+        event.source.postMessage(
+          { type: 'albedo-artifact', page: frame.dataset.albedoPage },
+          '*',
+          [channel.port2],
+        );
+      }
+    }
+
     /**
      * An entry that is not a page. The browser shows it as it shows any file
-     * at an address of its own, so nothing here depends on what kind it is.
+     * it is handed, so nothing here depends on what kind it is. What a browser
+     * cannot show in place is offered as a download.
      */
-    function showFile(reply) {
-      const frame = document.createElement('iframe');
-      frame.src = URL.createObjectURL(
-        new Blob([reply.body], { type: reply.type }),
-      );
-      frame.style.cssText =
-        'position:fixed;inset:0;width:100%;height:100%;border:0';
-      document.body.style.margin = '0';
-      document.body.append(frame);
+    function showFile(page, reply) {
+      const url = address(reply.body, reply.type);
+      const file = document.createElement('object');
+      file.type = reply.type;
+      file.style.cssText = 'max-width:100%;max-height:100%';
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = decodeURIComponent(page.split('?')[0].split('/').pop());
+      link.textContent = 'download ' + link.download;
+      file.append(link);
+      file.addEventListener('load', () => (file.dataset.shown = ''));
+      file.data = url;
+      document.documentElement.style.height = '100%';
+      document.body.style.cssText =
+        'margin:0;height:100%;display:grid;place-items:center';
+      document.body.append(file);
     }
 
     async function show(page) {
@@ -133,37 +362,63 @@
         document.body.textContent = 'This page could not be loaded.';
         return;
       }
-      if (!/^text\/html\b/i.test(reply.type)) return showFile(reply);
-      const parsed = new DOMParser().parseFromString(
-        new TextDecoder().decode(reply.body),
-        'text/html',
-      );
+      if (!/^text\/html\b/i.test(reply.type)) return showFile(page, reply);
+      const parsed = new DOMParser().parseFromString(text(reply), 'text/html');
       const jobs = [];
-      const swap = (element, attribute, load) => {
-        const path = artifactPath(element.getAttribute(attribute), folder);
-        if (!path) return;
-        jobs.push(
-          load(path).then((url) => {
-            if (url) element.setAttribute(attribute, url);
-          }),
-        );
-      };
-      for (const element of parsed.querySelectorAll(
-        'script[src], img[src], source[src], video[src], audio[src], track[src]',
-      ))
-        swap(element, 'src', blobUrl);
-      for (const element of parsed.querySelectorAll('video[poster]'))
-        swap(element, 'poster', blobUrl);
-      for (const element of parsed.querySelectorAll('link[href]'))
-        swap(
-          element,
-          'href',
-          element.relList.contains('stylesheet') ? stylesheetUrl : blobUrl,
-        );
+      // Scripts and stylesheets are in place before the page is written, so
+      // they run and apply in the page's own order.
+      for (const element of parsed.querySelectorAll(SELECTOR)) {
+        if (element.matches('a, area')) continue;
+        for (const name of NAMES) {
+          if (!element.hasAttribute(name)) continue;
+          const value = element.getAttribute(name);
+          if (element.matches('iframe, frame')) {
+            const inner = artifactPath(value);
+            if (inner) nest(element, inner);
+            continue;
+          }
+          if (name === 'srcset') {
+            jobs.push(
+              candidates(value).then((set) =>
+                setAttribute.call(element, name, set),
+              ),
+            );
+            continue;
+          }
+          const path = artifactPath(value);
+          if (!path) continue;
+          const load = element.matches('link[rel~="stylesheet" i]')
+            ? stylesheetUrl
+            : element.matches(
+                  'script[type="module" i], link[rel~="modulepreload" i]',
+                )
+              ? moduleUrl
+              : fileUrl;
+          jobs.push(
+            load(path).then((url) => {
+              if (url) setAttribute.call(element, name, url);
+            }),
+          );
+        }
+      }
       for (const element of parsed.querySelectorAll('style'))
         jobs.push(
-          styles(element.textContent, folder).then((text) => {
-            element.textContent = text;
+          styles(element.textContent, folder).then((source) => {
+            element.textContent = source;
+          }),
+        );
+      for (const element of parsed.querySelectorAll('[style*="url(" i]'))
+        jobs.push(
+          styles(element.getAttribute('style'), folder).then((source) =>
+            setAttribute.call(element, 'style', source),
+          ),
+        );
+      for (const element of parsed.querySelectorAll(
+        'script[type="module" i]:not([src])',
+      ))
+        jobs.push(
+          modules(element.textContent, folder, []).then((source) => {
+            element.textContent = source;
           }),
         );
       await Promise.all(jobs);
@@ -171,9 +426,28 @@
         (parsed.doctype ? '<!doctype html>' : '') +
         parsed.documentElement.outerHTML;
       // Writing the page into this document runs its scripts in order, as a
-      // load would. The fetch above stays, since the window is the same.
+      // load would. Opening the document drops its listeners, so they are
+      // added after. What was set on the window above stays.
       document.open();
       document.addEventListener('click', follow);
+      window.addEventListener('message', answer);
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === 'attributes')
+            point(
+              record.target,
+              record.attributeName,
+              record.target.getAttribute(record.attributeName) ?? undefined,
+            );
+          for (const node of record.addedNodes)
+            if (node.nodeType === Node.ELEMENT_NODE) pointAll(node);
+        }
+      }).observe(document, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: NAMES,
+      });
       document.write(html);
       document.close();
     }
@@ -184,7 +458,7 @@
       if (data?.type !== 'albedo-artifact' || !event.ports[0]) return;
       const page = String(data.page);
       root = page.split('/').slice(0, 3).join('/') + '/';
-      folder = page.replace(/[^/]*(\?.*)?$/, '');
+      folder = folderOf(page);
       port = event.ports[0];
       port.onmessage = ({ data: reply }) => {
         const done = calls.get(reply.id);
@@ -194,5 +468,6 @@
       void show(page);
     });
     window.parent.postMessage({ type: 'albedo-artifact-ready' }, '*');
-  })();
+  }
+  shell();
 </script>

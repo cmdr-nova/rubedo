@@ -34,7 +34,17 @@ export function frameRequest(
   const saves = /\/\.albedo\/(state|errors)$/.test(pathname);
   if (method !== 'GET' && method !== 'HEAD' && !(method === 'POST' && saves))
     return null;
-  return `/api/extensions/artifacts${path}`;
+  // The connection to the daemon takes these characters of a file name only
+  // when they are escaped (native/iroh/src/routes.rs).
+  const escaped = pathname.replace(
+    /[!$&'()*,;=[\]]/g,
+    (character) =>
+      `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`,
+  );
+  // A folder means its index.html, as the daemon reads it. The connection
+  // takes no address that ends in a slash.
+  const file = escaped.endsWith('/') ? `${escaped}index.html` : escaped;
+  return `/api/extensions/artifacts${file}${path.slice(pathname.length)}`;
 }
 
 type Ask = { id: number; method: string; path: unknown; body?: ArrayBuffer };

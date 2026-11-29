@@ -23,7 +23,6 @@ const root = frameRoot({ id: 'art1', key: 'k3y' });
 test('a page reads its files and saves only its own state and errors', () => {
   for (const [method, path, allowed] of [
     ['GET', root + '2/index.html', true],
-    ['GET', root + 'latest/', true],
     ['HEAD', root + '2/img/a%20dot.png', true],
     ['GET', root + '2/.albedo/version?after=2', true],
     ['POST', root + '2/.albedo/state', true],
@@ -45,6 +44,16 @@ test('a page reads its files and saves only its own state and errors', () => {
     assert.equal(target !== null, allowed, `${method} ${path}`);
     if (target) assert.equal(target, '/api/extensions/artifacts' + path);
   }
+  assert.equal(
+    frameRequest(root, 'GET', root + '2/docs/'),
+    '/api/extensions/artifacts' + root + '2/docs/index.html',
+  );
+  assert.equal(
+    frameRequest(root, 'GET', root + '2/report (1), final;[v2].png?a=(b)'),
+    '/api/extensions/artifacts' +
+      root +
+      '2/report %281%29%2C final%3B%5Bv2%5D.png?a=(b)',
+  );
 });
 
 test('no accepted request leaves the artifact folder', async () => {

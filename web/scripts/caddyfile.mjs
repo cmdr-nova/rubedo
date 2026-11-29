@@ -27,6 +27,16 @@ for (const line of text.split('\n')) {
 if (!rules.some((rule) => rule.path === '/*' && rule.headers.length)) {
   throw new Error('dist/_headers has no site-wide headers');
 }
+// Caddy removes a header when the response is written, after every header is
+// set. A rule that drops a header and then sets it again would lose it, and
+// setting it replaces the site-wide value anyway.
+for (const rule of rules) {
+  rule.headers = rule.headers.filter(
+    (line) =>
+      !line.startsWith('-') ||
+      !rule.headers.some((other) => other.startsWith(`${line.slice(1)} "`)),
+  );
+}
 // The site-wide rule goes first, so a rule for one path can replace its headers.
 rules.sort((a, b) => (b.path === '/*') - (a.path === '/*'));
 

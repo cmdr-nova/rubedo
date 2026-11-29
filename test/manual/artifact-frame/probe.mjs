@@ -13,9 +13,10 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(
-  process.env.PLAYWRIGHT_MODULE ?? 'playwright-core',
-);
+// BROWSER picks chromium (the default), firefox, or webkit. The last two come
+// from PLAYWRIGHT_BROWSERS_PATH.
+const engine = process.env.BROWSER ?? 'chromium';
+const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const dist = join(import.meta.dirname, '../../../web/dist');
 const bridge = readFileSync(
   join(import.meta.dirname, '../../../apps/albedo/priv/artifacts/bridge.js'),
@@ -51,43 +52,90 @@ const root = '/frame/art1.k3y/';
 const base = root + '2/';
 const boot = JSON.stringify({ id: 'art1', version: 2, base, state: {} });
 // What the daemon would serve below the frame route.
-const files = {
-  [base + 'index.html']: [
-    'text/html',
-    `<!doctype html><html><head><script>window.__albedo=${boot};${bridge}</script>
-<link rel="stylesheet" href="./style.css"><script src="./app.js"></script></head>
-<body><img id="dot" src="img/dot.png"><a id="next" href="./two.html">two</a>
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==',
+  'base64',
+);
+// Each way a page can name one of its own files, with what it should find.
+const page = `<!doctype html><html><head><script>window.__albedo=${boot};${bridge}</script>
+<link rel="stylesheet" href="./style.css"><script src="./app.js"></script>
+<script type="module" src="./main.js"></script></head>
+<body><img id="dot" src="img/dot.png"><img id="set" srcset="img/dot.png 1x">
+<a id="next" href="./two.html">two</a><iframe id="inner" src="./two.html"></iframe>
+<div id="late"></div>
 <script>
-window.report = { inline: true, origin: window.origin };
+const report = (window.report = { inline: true, origin: window.origin });
 try { parent.document.title; report.parent = 'readable'; } catch { report.parent = 'blocked'; }
 try { indexedDB.open('x'); report.idb = 'open'; } catch { report.idb = 'blocked'; }
-fetch('./data.json').then((r) => r.json()).then((data) => {
-  report.data = data;
+const loaded = (image) => new Promise((done) => {
+  if (image.complete && image.naturalWidth) done(image.naturalWidth);
+  image.onload = () => done(image.naturalWidth);
+  image.onerror = () => done(0);
+});
+const tasks = {
+  data: fetch('./data.json').then((r) => r.json()),
+  built: fetch(new URL('./data.json', document.baseURI)).then((r) => r.json()),
+  request: fetch(new Request('./data.json')).then((r) => r.json()),
+  xhr: new Promise((done) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', './data.json');
+    xhr.responseType = 'json';
+    xhr.onload = () => done(xhr.response);
+    xhr.onerror = () => done('failed');
+    xhr.send();
+  }),
+  image: loaded(document.getElementById('dot')),
+  srcset: loaded(document.getElementById('set')),
+  detached: (() => { const image = new Image(); image.src = './img/dot.png'; return loaded(image); })(),
+  attribute: (() => { const image = new Image(); image.setAttribute('src', 'img/dot.png'); return loaded(image); })(),
+  markup: (() => {
+    document.getElementById('late').innerHTML = '<img src="img/dot.png">';
+    return loaded(document.querySelector('#late img'));
+  })(),
+  nested: new Promise((done) => addEventListener('message', (event) => {
+    if (event.data?.type === 'second-page') done(event.data.external);
+  })),
+  module: new Promise((done) => addEventListener('module-ran', (event) => done(event.detail))),
+};
+const late = new Promise((done) => setTimeout(() => done('timed out'), 8000));
+Promise.all(Object.entries(tasks).map(async ([name, task]) => {
+  report[name] = await Promise.race([task, late]).catch((error) => String(error));
+})).then(() => {
   report.external = window.external_ran === true;
   report.styled = getComputedStyle(document.body).backgroundImage.startsWith('url("blob:');
-  report.image = document.getElementById('dot').naturalWidth;
+  report.imported = getComputedStyle(document.documentElement).getPropertyValue('--imported').trim();
   localStorage.setItem('saved', 'yes');
-  setTimeout(() => parent.postMessage({ type: 'report', report }, '*'), 400);
+  parent.postMessage({ type: 'report', report }, '*');
 });
-</script></body></html>`,
-  ],
+</script></body></html>`;
+// What the daemon would serve below the frame route.
+const files = {
+  [base + 'index.html']: ['text/html', page],
   [base + 'two.html']: [
     'text/html',
-    `<!doctype html><script>parent.postMessage({ type: 'second-page' }, '*')</script>`,
+    `<!doctype html><script src="./app.js"></script>
+<script>parent.postMessage({ type: 'second-page', external: window.external_ran === true }, '*')</script>`,
   ],
   [base + 'app.js']: ['text/javascript', 'window.external_ran = true;'],
+  [base + 'main.js']: [
+    'text/javascript',
+    `import { value } from './lib/dep.js';
+const lazy = await import('./lib/lazy.js');
+dispatchEvent(new CustomEvent('module-ran', { detail: value + lazy.default }));`,
+  ],
+  [base + 'lib/dep.js']: [
+    'text/javascript',
+    `import { six } from '../other.js';\nexport const value = six + 1;`,
+  ],
+  [base + 'lib/lazy.js']: ['text/javascript', 'export default 35;'],
+  [base + 'other.js']: ['text/javascript', 'export const six = 6;'],
   [base + 'style.css']: [
     'text/css',
-    'body { background-image: url(img/dot.png); }',
+    '@import "more.css";\nbody { background-image: url(img/dot.png); }',
   ],
+  [base + 'more.css']: ['text/css', ':root { --imported: yes; }'],
   [base + 'data.json']: ['application/json', '{"answer":42}'],
-  [base + 'img/dot.png']: [
-    'image/png',
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==',
-      'base64',
-    ),
-  ],
+  [base + 'img/dot.png']: ['image/png', png],
 };
 
 // The app's side of the port: what ArtifactView and artifact-frame.ts do.
@@ -154,8 +202,12 @@ const host = createServer((req, res) => {
 
 await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${host.address().port}`;
-const browser = await chromium
-  .launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] })
+const browser = await browsers[engine]
+  .launch(
+    engine === 'chromium'
+      ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] }
+      : {},
+  )
   .catch((error) => {
     host.close();
     throw error;
@@ -171,7 +223,7 @@ try {
   await page.waitForFunction(
     () => window.seen.messages.some((message) => message?.type === 'report'),
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000 },
   );
   const seen = await page.evaluate(() => window.seen);
   const { report } = seen.messages.find(
@@ -189,21 +241,62 @@ try {
     'blocked',
     "the page cannot open the app's database",
   );
-  assert.equal(report.inline, true);
-  assert.equal(report.external, true, 'a relative script ran');
   assert.deepEqual(
-    report.data,
-    { answer: 42 },
-    'a relative fetch was answered',
+    {
+      inline: report.inline,
+      external: report.external,
+      styled: report.styled,
+      imported: report.imported,
+      data: report.data,
+      built: report.built,
+      request: report.request,
+      xhr: report.xhr,
+      image: report.image,
+      srcset: report.srcset,
+      detached: report.detached,
+      attribute: report.attribute,
+      markup: report.markup,
+      nested: report.nested,
+      module: report.module,
+    },
+    {
+      inline: true,
+      // A relative script, a stylesheet with its image, and its @import.
+      external: true,
+      styled: true,
+      imported: 'yes',
+      // fetch by relative address, by an address built from the document's,
+      // and by Request, and XMLHttpRequest.
+      data: { answer: 42 },
+      built: { answer: 42 },
+      request: { answer: 42 },
+      xhr: { answer: 42 },
+      // Images in the markup, in srcset, set by property and by attribute on
+      // an element outside the page, and in markup added later.
+      image: 1,
+      srcset: 1,
+      detached: 1,
+      attribute: 1,
+      markup: 1,
+      // A frame on another page of the artifact, which loads its own script.
+      nested: true,
+      // A module with a static import, an import above its folder, and a
+      // dynamic one: 6 + 1 + 35.
+      module: 42,
+    },
   );
-  assert.equal(report.styled, true, 'a stylesheet loaded with its image');
-  assert.equal(report.image, 1, 'a relative image loaded');
   assert.ok(
     seen.messages.some((message) => message?.method === 'ui/initialize'),
     'the bridge reached the app',
   );
-  await page.waitForFunction(() =>
-    window.seen.asks.some((ask) => ask.startsWith('POST ')),
+  await page.waitForFunction(
+    (wanted) => window.seen.asks.includes(wanted),
+    'POST ' + base + '.albedo/state',
+  );
+  assert.deepEqual(
+    seen.messages.filter((message) => message?.method === 'albedo/error'),
+    [],
+    'the page reported no failure',
   );
   assert.ok(
     posted.includes(base + '.albedo/state'),
@@ -231,15 +324,10 @@ try {
     base + 'img/dot.png',
   );
   await picture.goto(origin + '/');
-  const shown = picture
+  await picture
     .frameLocator('#frame')
-    .frameLocator('iframe')
-    .locator('img');
-  await shown.waitFor();
-  assert.equal(
-    await shown.evaluate((img) => img.decode().then(() => img.naturalWidth)),
-    1,
-  );
+    .locator('object[data-shown]')
+    .waitFor({ timeout: 15_000 });
   console.log('ok - an entry that is not a page is shown by the browser');
 
   // Opened outside a sandboxed frame, the document must do nothing.
