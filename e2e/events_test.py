@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, operation_id, text
+from harness import Albedo, Provider, exclusive, operation_id, text
 
 
 class WebSocket:
@@ -466,6 +466,9 @@ class EventsTest(unittest.TestCase):
                             (response.code, json.load(response)["code"]), expected
                         )
 
+    # The addresses belong to the daemon the class shares, and the test
+    # restarts it to read them back.
+    @exclusive
     def test_pairing_addresses_are_saved_validated_and_reset(self) -> None:
         with Albedo(self.provider) as app:
 
@@ -509,6 +512,12 @@ class EventsTest(unittest.TestCase):
                 change(chosen | {"relay": "https://relay.example.org"}), chosen
             )
             self.assertEqual(addresses(), chosen)
+            # The daemon saved them: a restart reads back the same addresses
+            # under the same validator.
+            saved = read()
+            app.restart()
+            self.assertEqual(read(), saved)
+            self.assertEqual(saved[0], chosen)
             for fields in [
                 {"web_url": "http://example.org"},
                 {"web_url": "https://user@example.org"},
