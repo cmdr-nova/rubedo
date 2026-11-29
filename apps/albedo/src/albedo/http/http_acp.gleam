@@ -25,7 +25,6 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
 import albedo_sdk/storage
 import albedo_sdk/store
-import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -518,12 +517,7 @@ pub fn renew(
     use ledger <- result.try(ledger(registry))
     use _ <- result.try(marked(ledger, id))
     case acp_attachments.renew(id, digest) {
-      Ok(Ok(_)) ->
-        Ok(
-          response.new(204)
-          |> response.set_body(mist.Bytes(bytes_tree.new()))
-          |> response.set_header("cache-control", "no-store"),
-        )
+      Ok(Ok(_)) -> Ok(sdk_http_api.no_content())
       Ok(Error(Nil)) -> Error(lost())
       Error(reason) ->
         Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
@@ -545,11 +539,7 @@ pub fn release(
       acp_attachments.release(id, digest)
       |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
     )
-    Ok(
-      response.new(204)
-      |> response.set_body(mist.Bytes(bytes_tree.new()))
-      |> response.set_header("cache-control", "no-store"),
-    )
+    Ok(sdk_http_api.no_content())
   }
   http_api.answer(outcome)
 }

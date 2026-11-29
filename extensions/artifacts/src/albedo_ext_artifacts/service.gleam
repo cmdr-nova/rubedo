@@ -124,7 +124,7 @@ fn dispatch(
         ledger.delete(daemon.storage, id) |> result.map_error(failure),
       )
       waiting.changed(id)
-      Ok(no_content())
+      Ok(api.no_content())
     }
     Post, ["frame", capability, version, ".albedo", "state"] -> {
       use #(artifact, _) <- result.try(framed(daemon, capability, version))
@@ -141,7 +141,7 @@ fn dispatch(
         ledger.set_state(daemon.storage, artifact.id, state)
         |> result.map_error(failure),
       )
-      Ok(no_content())
+      Ok(api.no_content())
     }
     Post, ["frame", capability, version, ".albedo", "errors"] -> {
       use #(artifact, found) <- result.try(framed(daemon, capability, version))
@@ -160,7 +160,7 @@ fn dispatch(
         )
         |> result.map_error(failure),
       )
-      Ok(no_content())
+      Ok(api.no_content())
     }
     Get, ["frame", capability, version, ".albedo", "version"] -> {
       use #(artifact, _) <- result.try(framed(daemon, capability, version))
@@ -340,12 +340,6 @@ fn newer(
       settled
     }
   }
-}
-
-fn no_content() -> response.Response(mist.ResponseData) {
-  response.new(204)
-  |> response.set_header("cache-control", "no-store")
-  |> response.set_body(mist.Bytes(bytes_tree.new()))
 }
 
 fn json_only(req: request.Request(BitArray)) -> Result(Nil, api.Failure) {

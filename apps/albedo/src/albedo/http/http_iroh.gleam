@@ -9,7 +9,6 @@ import albedo/storage/iroh_grants
 import albedo_sdk/http_api
 import gleam/bit_array
 import gleam/bool
-import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http.{type Method, Delete, Get, Patch, Post}
@@ -360,7 +359,7 @@ pub fn handle(
       )
       use found <- result.try(call(owner, iroh.Rename(caller, id, name, _)))
       case found {
-        True -> Ok(no_content())
+        True -> Ok(http_api.no_content())
         False ->
           Error(http_api.Failure(
             404,
@@ -373,23 +372,23 @@ pub fn handle(
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(validate_id(id))
       use _ <- result.try(call(owner, iroh.Connected(bearer(req), id, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     RevokeBrowser(id) -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(validate_id(id))
       use _ <- result.try(call(owner, iroh.Revoke(caller, id, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     Disable -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(call(owner, iroh.Disable(caller, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     Delivered(stream) -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(call(owner, iroh.Delivered(bearer(req), stream, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     CompanionReady -> {
       use endpoint <- result.try(http_api.body(
@@ -399,7 +398,7 @@ pub fn handle(
       ))
       use _ <- result.try(validate_id(endpoint.id))
       use _ <- result.try(call(owner, iroh.Ready(bearer(req), endpoint, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     Redeem -> {
       use #(code, signer, name) <- result.try(http_api.body(
@@ -411,13 +410,13 @@ pub fn handle(
       use _ <- result.try(
         call(owner, iroh.Redeem(bearer(req), code, signer, name, _)),
       )
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     CheckBrowser(id) -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(validate_id(id))
       use _ <- result.try(call(owner, iroh.Authorize(bearer(req), id, _)))
-      Ok(no_content())
+      Ok(http_api.no_content())
     }
     Unknown ->
       Error(http_api.Failure(404, "not_found", "pairing route not found"))
@@ -454,12 +453,6 @@ fn if_match(req: Request(body)) -> Result(String, http_api.Failure) {
     "precondition_required",
     "If-Match is required. Read the pairing addresses and send their ETag with the change.",
   ))
-}
-
-fn no_content() -> Response(ResponseData) {
-  response.new(204)
-  |> response.set_header("cache-control", "no-store")
-  |> response.set_body(mist.Bytes(bytes_tree.new()))
 }
 
 fn ingress_failure(reason: refusal.Refusal) -> Response(ResponseData) {

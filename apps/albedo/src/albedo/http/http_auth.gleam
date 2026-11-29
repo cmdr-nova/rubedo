@@ -23,7 +23,6 @@ import albedo_sdk/oauth_flows
 import albedo_sdk/store
 import albedo_web/etag
 import gleam/bit_array
-import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -530,11 +529,7 @@ pub fn login(
           oauth_flows.cancel_identified(config.oauth, config.home, id, logins)
           |> result.map_error(http_api.native_failure),
         )
-        Ok(
-          response.new(204)
-          |> response.set_body(mist.Bytes(bytes_tree.new()))
-          |> response.set_header("cache-control", "no-store"),
-        )
+        Ok(sdk_http_api.no_content())
       }
     }
   }
@@ -604,11 +599,7 @@ pub fn account(
         )
         |> result.map_error(http_api.native_failure),
       )
-      Ok(
-        response.new(204)
-        |> response.set_body(mist.Bytes(bytes_tree.new()))
-        |> response.set_header("cache-control", "no-store"),
-      )
+      Ok(sdk_http_api.no_content())
     }
     _ -> Error(sdk_http_api.invalid("method not allowed"))
   }

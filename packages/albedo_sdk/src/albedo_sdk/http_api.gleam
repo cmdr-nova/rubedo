@@ -123,6 +123,13 @@ pub fn raw(
   bounded(status, string.byte_size(encoded), bytes_tree.from_string(encoded))
 }
 
+/// A 204 reply with an empty body that no cache keeps.
+pub fn no_content() -> response.Response(mist.ResponseData) {
+  response.new(204)
+  |> response.set_header("cache-control", "no-store")
+  |> response.set_body(mist.Bytes(bytes_tree.new()))
+}
+
 fn bounded(
   status: Int,
   size: Int,
