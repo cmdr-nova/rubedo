@@ -36,10 +36,16 @@ export class PtyClient {
   #onExit: ((code: number) => void) | null = null;
   #disposed = false;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Whether the next attach replaces the shell. One attach uses it: a later
+   * automatic reconnect must reach the same shell, not start another.
+   */
+  #restartNext: boolean;
 
   constructor(id: string, options: TerminalOptions = {}) {
     this.id = id;
     this.#options = options;
+    this.#restartNext = options.restart ?? false;
   }
 
   /** `replay` marks the output an attach replays from before it. */
@@ -61,7 +67,8 @@ export class PtyClient {
       params.set('session_id', this.#options.sessionId);
     if (this.#options.cols) params.set('cols', String(this.#options.cols));
     if (this.#options.rows) params.set('rows', String(this.#options.rows));
-    if (this.#options.restart) params.set('restart', 'true');
+    if (this.#restartNext) params.set('restart', 'true');
+    this.#restartNext = false;
 
     const query = params.toString() ? `?${params.toString()}` : '';
     const url = `/terminals/${encodeURIComponent(this.id)}${query}`;
@@ -175,9 +182,21 @@ export class PtyClient {
         }),
       );
     } else {
-      this.#options.restart = true;
-      this.connect();
+      this.#reattach(true);
     }
+  }
+
+  /** Attaches to the same shell again after a failed or dropped connection. */
+  reconnect() {
+    this.#reattach(false);
+  }
+
+  #reattach(restart: boolean) {
+    if (this.#disposed) return;
+    this.disconnect();
+    this.error = null;
+    this.#restartNext = restart;
+    this.connect();
   }
 
   signal(sigName: 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGHUP' | 'SIGQUIT') {

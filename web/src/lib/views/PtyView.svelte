@@ -171,6 +171,11 @@
     fitTerminal();
   }
 
+  // The connection failed, not the shell: attach to the same one again.
+  function reconnect() {
+    client?.reconnect();
+  }
+
   export function clear() {
     term?.clear();
   }
@@ -316,7 +321,7 @@
   {#if error}
     <div class="error-banner">
       <span><span aria-hidden="true">(｡•︿•｡)</span> {error}</span>
-      <button class="retry-btn" onclick={restart}>retry</button>
+      <button class="retry-btn" onclick={reconnect}>retry</button>
     </div>
   {/if}
 

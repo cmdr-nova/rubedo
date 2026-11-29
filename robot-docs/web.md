@@ -991,6 +991,13 @@ stopped after 30 minutes, or 5 minutes once its shell exits. Keep terminal
 policy in the Gleam module and open the port through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
+An attach with `restart=true` stops the terminal's worker and starts a new
+shell. [`PtyClient`](../web/src/lib/terminals.svelte.ts) sends it for one attach
+only, after an explicit restart while disconnected. Its `reconnect` attaches to
+the same shell, and the error banner's retry uses it. Automatic reconnects after
+a dropped socket never replace the shell. Do not keep restart in options that
+later attaches reuse.
+
 [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
 renderer. Its cursor blinks from a 600 ms timer; the DOM renderer's CSS blink
 animation keeps a focused page drawing 60 frames a second. Chrome keeps 16 WebGL
