@@ -27,8 +27,8 @@ import (
 
 func TestEndpointGoneClassifiesClosedProbe(t *testing.T) {
 	for _, test := range []struct {
-		name string
 		err  error
+		name string
 		gone bool
 	}{
 		{name: "refused", err: syscall.ECONNREFUSED, gone: true},
@@ -132,6 +132,57 @@ func TestDiscoveryTellsStaleRecordFromLiveOwner(t *testing.T) {
 				t.Fatalf("recorded pid holds the home lock: %t, want %t", held, test.held)
 			}
 		})
+	}
+}
+
+// A crashed daemon's port can be bound again by any process, including
+// another daemon that refuses this record's token or reports its own pid. That
+// answer says nothing about the home once the recorded daemon has exited and
+// released the home lock; while something holds the lock it stays a failure.
+func TestDiscoveryTreatsAnotherAnswerAtADeadDaemonsPortAsStale(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exited := exec.Command(executable, "-test.run=^$")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dead := exited.Process.Pid
+	for _, test := range []struct {
+		answer  func(http.ResponseWriter)
+		name    string
+		refusal LocalErrorKind
+	}{
+		{name: "refused token", answer: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusUnauthorized)
+		}, refusal: AuthenticationFailed},
+		{name: "another pid", answer: func(w http.ResponseWriter) {
+			_, _ = fmt.Fprintf(w, `{"pid":%d,`+readyServer[1:], os.Getpid())
+		}, refusal: InvalidDiscovery},
+	} {
+		for _, held := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s held=%t", test.name, held), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { test.answer(w) }))
+				defer server.Close()
+				home := t.TempDir()
+				if held {
+					holdHomeLock(t, home)
+				}
+				snapshot := daemon.ConnectionSnapshot{Pid: dead, Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token", Version: daemon.ProtocolVersion, Build: "verified-build"}
+				writeDiscovery(t, home, snapshot)
+				found, err := Discover(t.Context(), home)
+				if !held {
+					if err != nil || found.Kind != Stale || found.Snapshot != snapshot {
+						t.Fatalf("dead daemon's record was not stale: %+v, %v", found, err)
+					}
+					return
+				}
+				if failure, ok := errors.AsType[*LocalError](err); !ok || failure.Kind != test.refusal || found.Kind == Stale {
+					t.Fatalf("held home lost its refusal: %+v, %v", found, err)
+				}
+			})
+		}
 	}
 }
 

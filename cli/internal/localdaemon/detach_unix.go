@@ -53,6 +53,13 @@ func ownsHome(home string, pid int) bool {
 	return lock.Type != syscall.F_UNLCK && (lock.Pid == 0 || int(lock.Pid) == pid)
 }
 
+// recordedDaemonGone reports whether the daemon a record names has exited: no
+// process has its pid and nothing holds the home's lock. A live daemon in
+// another pid namespace still holds the lock.
+func recordedDaemonGone(home string, pid int) bool {
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) && !HomeHeld(home)
+}
+
 func HomeHeld(home string) bool {
 	file, err := os.Open(filepath.Join(home, "daemon.lock"))
 	if errors.Is(err, os.ErrNotExist) {

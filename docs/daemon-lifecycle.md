@@ -18,10 +18,13 @@ defines the public operations.
 ## Connection flow
 
 1. `Discover` reads the local record and probes its authenticated `/server`
-   resource. It reports absence, a proven stale record, or a running daemon.
-   Invalid records, authentication failures, unreachable endpoints, and
-   unhealthy daemons return actionable errors. A failed health check does not
-   authorize another launch.
+   resource. It reports absence, a proven stale record, or a running daemon. A
+   record is proven stale when its endpoint refuses the connection, or when its
+   recorded process has exited and nothing holds the home's storage lock.
+   Another process can bind a crashed daemon's port, so what answers there then
+   says nothing about the home. Invalid records, authentication failures,
+   unreachable endpoints, and unhealthy daemons return actionable errors. A
+   failed health check does not authorize another launch.
 2. `Attach` validates the protocol and required capabilities, then returns an
    API connection. Build identity is update information. A different build with
    the required API remains usable.

@@ -28,3 +28,6 @@ func handOver(LocalOptions, *exec.Cmd, *os.File) (*net.UnixConn, <-chan error, b
 func startStandby(LocalOptions) {}
 
 func HomeHeld(string) bool { return true }
+
+// recordedDaemonGone cannot check the record's process here; assume it runs.
+func recordedDaemonGone(string, int) bool { return false }

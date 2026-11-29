@@ -80,7 +80,9 @@ func (e *LocalError) Unwrap() error { return e.Cause }
 // Discover distinguishes missing and proven stale records from unsafe failures.
 // A valid live endpoint is returned even when its API contract needs upgrading.
 // A refused token or mismatched PID includes the attempted record so callers
-// can recognize a dead daemon's record during startup.
+// can recognize a dead daemon's record during startup. When the recorded
+// daemon is gone, whatever else now answers its port proves nothing about the
+// home, so the record is stale.
 func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 	if err := ctx.Err(); err != nil {
 		return Discovery{}, err
@@ -119,7 +121,7 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		if ctx.Err() != nil {
 			return Discovery{}, ctx.Err()
 		}
-		if endpointGone(err) {
+		if endpointGone(err) || recordedDaemonGone(homeDir, snapshot.Pid) {
 			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
 		}
 		if api, ok := errors.AsType[*daemon.APIError](err); ok {
@@ -144,6 +146,9 @@ func Discover(ctx context.Context, homeDir string) (Discovery, error) {
 		return fail(InvalidDiscovery, errors.New("server identity does not match daemon.json"))
 	}
 	if server.Pid != 0 && server.Pid != snapshot.Pid {
+		if recordedDaemonGone(homeDir, snapshot.Pid) {
+			return Discovery{Kind: Stale, Snapshot: snapshot}, nil
+		}
 		return Discovery{Snapshot: snapshot}, &LocalError{Kind: InvalidDiscovery, HomeDir: homeDir,
 			Cause: fmt.Errorf("daemon.json names pid %d but the daemon answering its port is pid %d", snapshot.Pid, server.Pid)}
 	}
