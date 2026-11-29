@@ -5,6 +5,9 @@ fn main() {}
 mod companion;
 
 #[cfg(not(target_family = "wasm"))]
+mod nearest;
+
+#[cfg(not(target_family = "wasm"))]
 mod routes;
 
 #[cfg(test)]
@@ -20,6 +23,7 @@ async fn main() -> std::process::ExitCode {
     match args.next().as_deref() {
         Some(mode) if mode == "relay" => return check_relay(&args.collect::<Vec<_>>()),
         Some(mode) if mode == "web" => return check_web(&args.collect::<Vec<_>>()),
+        Some(mode) if mode == "nearest" => return nearest(&args.collect::<Vec<_>>()).await,
         _ => (),
     }
     match companion::run().await {
@@ -75,5 +79,39 @@ fn check_web(args: &[std::ffi::OsString]) -> std::process::ExitCode {
     match value.to_str().map(albedo_iroh::check_web_address) {
         Some(Ok(())) => std::process::ExitCode::SUCCESS,
         Some(Err(_)) | None => std::process::ExitCode::from(RELAY_REFUSED),
+    }
+}
+
+/// `albedo-iroh nearest <relay>...` prints the candidate relay this computer
+/// reaches fastest, in the spelling `albedo-iroh relay` writes, and exits
+/// zero. It exits with `RELAY_REFUSED` when a candidate is not a relay `serve`
+/// would use, and with status 1 when it cannot measure. The daemon asks this
+/// when it chooses a relay automatically.
+#[cfg(not(target_family = "wasm"))]
+async fn nearest(args: &[std::ffi::OsString]) -> std::process::ExitCode {
+    let Some(values) = args
+        .iter()
+        .map(|arg| arg.to_str())
+        .collect::<Option<Vec<_>>>()
+    else {
+        eprintln!("albedo-iroh: a relay is not UTF-8");
+        return std::process::ExitCode::from(RELAY_REFUSED);
+    };
+    let candidates = match nearest::candidates(&values) {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            eprintln!("usage: albedo-iroh nearest <HTTPS origin>...: {error}");
+            return std::process::ExitCode::from(RELAY_REFUSED);
+        }
+    };
+    match nearest::measure(candidates).await {
+        Ok(relay) => {
+            println!("{relay}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("albedo-iroh: {error}");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
