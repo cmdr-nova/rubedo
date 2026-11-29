@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,9 +97,15 @@ func prepareGateway(recorded *webui.Manifest, options webui.Options, projectRoot
 		candidates = append(candidates, recorded.WebDist)
 	}
 	candidates = append(candidates, filepath.Join(projectRoot, "web", "dist"))
+	args := serveArgs(options)
+	if recorded != nil {
+		if port := replacementPort(*recorded, options); port != 0 {
+			args = append(args, "--replace-port", strconv.Itoa(port))
+		}
+	}
 	for _, dist := range candidates {
 		if info, err := os.Stat(filepath.Join(dist, "index.html")); err == nil && !info.IsDir() {
-			return gatewayLaunch{Executable: executable, Args: serveArgs(options), WebDist: absolutePath(dist)}, nil
+			return gatewayLaunch{Executable: executable, Args: args, WebDist: absolutePath(dist)}, nil
 		}
 	}
 	return gatewayLaunch{}, fmt.Errorf("the web client is not built (%s has no index.html); set ALBEDO_WEB_DIST or run npm ci && npm run build in web/", strings.Join(candidates, ", "))
@@ -174,18 +179,17 @@ func detachedReplaceable(manifest webui.Manifest) error {
 	return nil
 }
 
-// pinBoundPort keeps the port a gateway bound when a bind URL asked for any
-// free port, so a replacement keeps the links that point at it. A fresh start
-// keeps port 0.
-func pinBoundPort(recorded webui.Manifest) webui.Options {
-	options := recorded.Options
+// replacementPort is the port a gateway started in place of recorded binds
+// when it restarts the same listener on any free port: the port the recorded
+// gateway took, so links that point at it keep working. It is 0 otherwise. The
+// bind URL keeps asking for port 0, so web.json still matches the selection in
+// web.toml, and a fresh start asks for any free port.
+func replacementPort(recorded webui.Manifest, options webui.Options) int {
 	bind := explicitBind(options)
-	if bind == nil || bind.Port() != "0" || recorded.Port == 0 {
-		return options
+	if bind == nil || bind.Port() != "0" || options.BindURL != recorded.BindURL {
+		return 0
 	}
-	bind.Host = net.JoinHostPort(bind.Hostname(), strconv.Itoa(recorded.Port))
-	options.BindURL = bind.String()
-	return options
+	return recorded.Port
 }
 
 // limitRecordedNoAuth drops a recorded no-sign-in choice when the recorded
@@ -203,10 +207,11 @@ func limitRecordedNoAuth(recorded webui.Manifest, options *webui.Options, select
 }
 
 // replacementOptions is what an automatic replacement of a recorded gateway
-// starts with: its options on the port it bound, without a no-sign-in choice
-// it only used on loopback when the replacement may listen beyond it.
+// starts with: its options, without a no-sign-in choice it only used on
+// loopback when the replacement may listen beyond it. prepareGateway keeps
+// the bound port (replacementPort).
 func replacementOptions(recorded webui.Manifest) webui.Options {
-	options := pinBoundPort(recorded)
+	options := recorded.Options
 	limitRecordedNoAuth(recorded, &options, webSelection{})
 	return options
 }

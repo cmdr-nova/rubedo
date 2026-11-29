@@ -48,15 +48,20 @@ in [`server.go`](../cli/internal/webui/server.go).
 from the same build. Each gateway records the SHA-256 of its own executable as
 `build` in `web.json`. For a gateway from another build, the CLI stops the
 detached process and starts it again with its recorded options, port, web files,
-and key. See [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go). The CLI
-signals a process only after that process proves it owns `web.json`. It proves
-ownership by answering a challenge at `/.albedo/gateway` with the secret from
-`web.json`. A gateway that cannot prove ownership stays running, and the command
-tells the user to stop it from its terminal or service manager. That case covers
-a gateway from a release before this check, a gateway in the foreground, and
-another process on the recorded port. A replacement never reaches beyond
-loopback without sign-in unless the recorded gateway already did. A sign-in link
-goes only to a listener that proves it is the recorded gateway.
+and key. See [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go). A bind URL
+with port 0 stays in `web.json` as the selection, and `port` records the port
+the gateway bound. A replacement of that listener receives the bound port
+through the hidden `--replace-port` flag, which only stands in for port 0, so
+the links keep working and `web.json` still matches `web.toml`. A fresh start
+asks for any free port. The CLI signals a process only after that process proves
+it owns `web.json`. It proves ownership by answering a challenge at
+`/.albedo/gateway` with the secret from `web.json`. A gateway that cannot prove
+ownership stays running, and the command tells the user to stop it from its
+terminal or service manager. That case covers a gateway from a release before
+this check, a gateway in the foreground, and another process on the recorded
+port. A replacement never reaches beyond loopback without sign-in unless the
+recorded gateway already did. A sign-in link goes only to a listener that proves
+it is the recorded gateway.
 [`printRunningWebLinks`](../cli/internal/cli/web_background.go) checks the proof
 before it reads `web-key` or opens a browser, for attach, a new start, and the
 service paths. A gateway in the foreground passes that check even though the CLI

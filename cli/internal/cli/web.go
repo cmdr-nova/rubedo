@@ -17,7 +17,7 @@ import (
 )
 
 func newWeb(deps Dependencies) *cobra.Command {
-	var port int
+	var port, replacePort int
 	var noOpen, save, local, foreground, serve, stop, newLink, tailnetHTTPS, service bool
 	var allow []string
 	var publicURL string
@@ -68,7 +68,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if dist == "" {
 			dist = filepath.Join(deps.ProjectRoot, "web", "dist")
 		}
-		if port < 0 || port > 65535 {
+		if port < 0 || port > 65535 || replacePort < 0 || replacePort > 65535 {
 			return fmt.Errorf("port must be between 0 and 65535")
 		}
 		options := webui.Options{Port: port, Allow: allow, Local: local, TailnetHTTPS: tailnetHTTPS}
@@ -112,7 +112,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if err != nil {
 			return err
 		}
-		listener, err := listenWeb(bind, options)
+		listener, err := listenWeb(bind, options, replacePort)
 		if err != nil {
 			return err
 		}
@@ -200,6 +200,8 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.Flags().BoolVar(&foreground, "foreground", false, "serve in this terminal until interrupted")
 	command.Flags().BoolVar(&serve, "serve", false, "background web server")
 	_ = command.Flags().MarkHidden("serve")
+	command.Flags().IntVar(&replacePort, "replace-port", 0, "port a replacement takes for a bind URL's port 0")
+	_ = command.Flags().MarkHidden("replace-port")
 	command.Flags().BoolVar(&stop, "stop", false, "stop the background web server")
 	command.Flags().BoolVar(&newLink, "new-link", false, "replace the sign-in link and sign browsers out")
 	command.Flags().StringVar(&publicURL, "public-url", "", "origin a proxy in front serves this through (https://host), for links and requests")

@@ -223,8 +223,14 @@ func configureWebAccess(cmd *cobra.Command, access *webui.Access, options webui.
 	return bind, addresses, names, tailnet, nil
 }
 
-func listenWeb(bind string, options webui.Options) (net.Listener, error) {
+// listenWeb opens the gateway's listener. replacePort is the port a
+// replacement takes in place of a bind URL's port 0 (replacementPort), and 0
+// for any other start.
+func listenWeb(bind string, options webui.Options, replacePort int) (net.Listener, error) {
 	port := listenPort(options)
+	if port == 0 && explicitBind(options) != nil {
+		port = replacePort
+	}
 	// On systems that allow a wildcard and loopback socket on the same port,
 	// the old loopback socket would shadow the new listener.
 	if bind == "0.0.0.0" && port != 0 {

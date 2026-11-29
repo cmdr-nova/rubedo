@@ -84,11 +84,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 		// Restart how the last server was published, even if it died without
 		// removing web.json: its tailscale handler still points at the port.
 		// What this command selected explicitly still wins.
-		recorded := manifest
-		if upgrade || restore {
-			recorded.Options = pinBoundPort(manifest)
-		}
-		options = relaunchOptions(cmd, recorded, options, selection)
+		options = relaunchOptions(cmd, manifest, options, selection)
 	}
 	// A keyless gateway does not hold the key, so a new link needs no restart.
 	restartLive := alive && !stop && (upgrade || rotate && !manifest.NoAuth)

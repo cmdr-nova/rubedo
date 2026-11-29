@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -157,6 +158,15 @@ func launchedOptions(t *testing.T, args []string) webui.Options {
 		noAuth, _ := flags.GetBool("no-auth")
 		options.NoAuthOverride = &noAuth
 	}
+	// The gateway records the port it bound: a bind URL's port wins over
+	// --port, and a replacement's port stands in for port 0 (0 here means
+	// whatever port was free).
+	if bind := explicitBind(options); bind != nil && bind.Port() != "" {
+		options.Port = listenPort(options)
+		if options.Port == 0 {
+			options.Port, _ = flags.GetInt("replace-port")
+		}
+	}
 	return options
 }
 
@@ -201,16 +211,26 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 	listeners := map[string]struct {
 		listen         string
 		recorded, want webui.Options
+		// webTOML is the bind URL saved in web.toml, if any.
+		webTOML string
 	}{
 		"networks": {
 			listen:   "0.0.0.0",
 			recorded: webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8"}, NoAuthOverride: &keyless},
 			want:     webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8"}, NoAuthOverride: &keyless},
 		},
+		// The replacement keeps the bound port, and web.json keeps the
+		// selection of any free port, so it still matches web.toml.
 		"any free port": {
 			listen:   "127.0.0.1",
 			recorded: webui.Options{Port: 41234, BindURL: "http://127.0.0.1:0"},
-			want:     webui.Options{Port: 41234, BindURL: "http://127.0.0.1:41234"},
+			want:     webui.Options{Port: 41234, BindURL: "http://127.0.0.1:0"},
+		},
+		"any free port from web.toml": {
+			listen:   "127.0.0.1",
+			recorded: webui.Options{Port: 41234, BindURL: "http://127.0.0.1:0"},
+			want:     webui.Options{Port: 41234, BindURL: "http://127.0.0.1:0"},
+			webTOML:  "http://127.0.0.1:0",
 		},
 	}
 	for name, run := range upgradeEntries {
@@ -236,6 +256,11 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 			} {
 				t.Run(name+"/"+listenerName+"/"+test.name, func(t *testing.T) {
 					executable, key := upgradeHome(t)
+					if listener.webTOML != "" {
+						if err := os.WriteFile(filepath.Join(config.HomeDir(), "web.toml"), []byte("[web]\nbind_url = \""+listener.webTOML+"\"\n"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
 					old := startFakeGateway(t)
 					writeGateway(t, webui.ManifestPath(), test.record(old, old.record(listener.recorded, "", listener.listen)))
 					launches := fakeStarts(t, thisBuild, nil)
@@ -266,6 +291,9 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 					replacement, err := webui.ReadManifest(webui.ManifestPath())
 					if err != nil || replacement.PID == old.pid || replacement.Build != thisBuild || !webui.ManifestAlive(replacement) {
 						t.Fatalf("web.json after the replacement: %+v, %v", replacement, err)
+					}
+					if replacement.Port != listener.want.Port || replacement.BindURL != listener.want.BindURL {
+						t.Fatalf("web.json records port %d and bind URL %q, want %d and %q", replacement.Port, replacement.BindURL, listener.want.Port, listener.want.BindURL)
 					}
 					if saved, err := os.ReadFile(webui.KeyPath()); err != nil || string(saved) != string(key) {
 						t.Fatalf("sign-in key %q, %v after the replacement", saved, err)
@@ -742,8 +770,8 @@ func mayReachBeyondLoopback(options webui.Options) bool {
 // An automatic replacement and a relaunch from web.json start from what the
 // recorded gateway reached. A no-sign-in gateway that only served loopback
 // must not come back reachable beyond loopback without sign-in; one that was
-// chosen for a wider listener keeps it. Only the sign-in choice and a bind
-// URL's free port change.
+// chosen for a wider listener keeps it. Only the sign-in choice changes; a
+// bind URL keeps asking for any free port (replacementPort keeps the bound one).
 func TestAReplacementDoesNotWidenNoSignIn(t *testing.T) {
 	t.Setenv("ALBEDO_HOME", t.TempDir())
 	property.Check(t, func(t *rapid.T) {
@@ -774,14 +802,34 @@ func TestAReplacementDoesNotWidenNoSignIn(t *testing.T) {
 			}
 			want := recorded.Options
 			want.NoAuthOverride, got.NoAuthOverride = nil, nil
-			if bind, err := url.Parse(want.BindURL); want.BindURL != "" && err == nil && bind.Port() == "0" {
-				want.BindURL = "http://" + bind.Hostname() + ":" + strconv.Itoa(recorded.Port)
-			}
 			if !sameListener(got, want) {
 				t.Fatalf("replacement %+v of %+v, want %+v", got, recorded, want)
 			}
 		}
 	})
+}
+
+// The gateway takes a replacement's port in place of a bind URL's port 0, and
+// any free port on a fresh start.
+func TestAReplacementListensOnTheRecordedPort(t *testing.T) {
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	options := webui.Options{BindURL: "http://127.0.0.1:0"}
+	for replace, want := range map[int]int{recorded: recorded, 0: 0} {
+		listener, err := listenWeb("127.0.0.1", options, replace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := listener.Addr().(*net.TCPAddr).Port
+		listener.Close()
+		if want != 0 && got != want || got == 0 {
+			t.Fatalf("listened on %d for replacement port %d", got, replace)
+		}
+	}
 }
 
 func TestGatewayImageNamesAlbedoWeb(t *testing.T) {
