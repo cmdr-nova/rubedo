@@ -1,0 +1,182 @@
+// Starts the web client the way a paired browser does, in headless Chrome with
+// real site storage and Web Locks. fake-iroh/ stands in for the pairing
+// bindings, so no daemon or relay runs: pairing always succeeds and the
+// workspace shows only what the browser saved. Run it from the repository root
+// in the Nix development shell:
+//
+//   CHROME=$(command -v chrome-headless-shell) node test/manual/paired-startup/probe.mjs
+//
+// It builds web/ into a temporary folder with ALBEDO_IROH_WEB set to fake-iroh/.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import test from 'node:test';
+
+const require = createRequire(import.meta.url);
+const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
+const web = join(import.meta.dirname, '../../../web');
+const wait = 20_000;
+
+const dist = mkdtempSync(join(tmpdir(), 'albedo-paired-startup-'));
+execFileSync(
+  'npx',
+  ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'],
+  {
+    cwd: web,
+    stdio: ['ignore', 'ignore', 'inherit'],
+    env: {
+      ...process.env,
+      ALBEDO_IROH_WEB: join(import.meta.dirname, 'fake-iroh'),
+    },
+  },
+);
+
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm',
+};
+const server = createServer((request, response) => {
+  const path = new URL(request.url, 'http://site').pathname;
+  const file = join(dist, normalize(path === '/' ? '/index.html' : path));
+  if (!file.startsWith(dist) || !existsSync(file)) {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, {
+    'content-type': types[extname(file)] ?? 'application/octet-stream',
+  });
+  response.end(readFileSync(file));
+}).listen(0, '127.0.0.1');
+await new Promise((resolve) => server.once('listening', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await browsers.chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  args: ['--no-sandbox'],
+});
+
+test.after(async () => {
+  await browser.close();
+  server.close();
+  rmSync(dist, { recursive: true, force: true });
+});
+
+const gate = (page) => page.locator('main.gate');
+const screen = (page) => gate(page).getAttribute('data-screen');
+
+async function pairAndOpen(page) {
+  await page.goto(`${origin}/#pair=home`);
+  await page
+    .getByRole('button', { name: 'pair this browser' })
+    .click({ timeout: wait });
+  await page
+    .getByRole('button', { name: 'open albedo' })
+    .click({ timeout: wait });
+  await gate(page).waitFor({ state: 'detached', timeout: wait });
+}
+
+function saved(page) {
+  return page.evaluate(() => {
+    const boards = JSON.parse(localStorage.getItem('albedo.boards.v1'));
+    const board = JSON.parse(
+      localStorage.getItem(`albedo.board.v3:${boards.entries[0].id}`),
+    );
+    return { boards, board };
+  });
+}
+
+test('a tab that waited for the connection keeps what the first tab saved', async () => {
+  const context = await browser.newContext({
+    viewport: { width: 1300, height: 850 },
+  });
+  const first = await context.newPage();
+  await pairAndOpen(first);
+
+  const second = await context.newPage();
+  // Every board key this tab writes, and whether its workspace was showing.
+  await second.addInitScript(() => {
+    const writes = (window.boardWrites = []);
+    for (const name of ['setItem', 'removeItem']) {
+      const original = Storage.prototype[name];
+      Storage.prototype[name] = function (key, ...rest) {
+        if (this === localStorage && key.startsWith('albedo.board'))
+          writes.push({ key, gate: !!document.querySelector('main.gate') });
+        return original.call(this, key, ...rest);
+      };
+    }
+  });
+  await second.goto(origin);
+  await second
+    .locator('main.gate[data-screen="waiting"]')
+    .waitFor({ timeout: wait });
+
+  // Rename the board and leave a note on it in the first tab.
+  await first.locator('[role="tab"]').first().dblclick();
+  await first.keyboard.press('ControlOrMeta+a');
+  await first.keyboard.type('renamed');
+  await first.keyboard.press('Enter');
+  await first.mouse.dblclick(700, 250);
+  await first.waitForFunction(() => {
+    const boards = JSON.parse(localStorage.getItem('albedo.boards.v1'));
+    const board = JSON.parse(
+      localStorage.getItem(`albedo.board.v3:${boards.entries[0].id}`),
+    );
+    return (
+      boards.entries[0].name === 'renamed' &&
+      Object.keys(board?.windows ?? {}).length === 1
+    );
+  });
+  const before = await saved(first);
+  const note = Object.keys(before.board.windows)[0];
+  assert.equal(await screen(second), 'waiting');
+  assert.deepEqual(await second.evaluate(() => window.boardWrites), []);
+
+  // The second tab takes over, zooms the same board, and adds a board.
+  await first.close();
+  await gate(second).waitFor({ state: 'detached', timeout: wait });
+  await second.getByRole('button', { name: 'Zoom in' }).click();
+  await second.waitForFunction(
+    (id) =>
+      JSON.parse(localStorage.getItem(`albedo.board.v3:${id}`)).root.viewport
+        .zoom > 1,
+    before.boards.entries[0].id,
+  );
+  await second.getByRole('button', { name: 'New board' }).click();
+  await second.waitForFunction(
+    () =>
+      JSON.parse(localStorage.getItem('albedo.boards.v1')).entries.length === 2,
+  );
+
+  const after = await saved(second);
+  assert.equal(after.boards.entries[0].id, before.boards.entries[0].id);
+  assert.equal(after.boards.entries[0].name, 'renamed');
+  assert.ok(after.board.windows[note], 'the first tab’s note survives');
+  assert.ok(after.board.root.viewport.zoom > 1);
+  await context.close();
+});
+
+test('blocked site storage shows its own screen and redeems nothing', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+  });
+  await page.goto(`${origin}/#pair=home`);
+  await page.locator('main.gate[data-screen="storage"]').waitFor({
+    timeout: wait,
+  });
+  assert.equal(await page.evaluate(() => location.hash), '');
+  // Nothing opened the invitation, let alone redeemed it.
+  assert.deepEqual(await page.evaluate(() => window.fakeIroh ?? null), null);
+  await context.close();
+});

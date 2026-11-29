@@ -239,7 +239,9 @@ The same browser profile can reopen the website later without a new invitation.
 The browser keeps a key it cannot export and proves it holds that key each time
 it connects. Clearing the website's data deletes the key, and the browser then
 needs a new invitation. Only one tab for a paired browser works at a time. A
-second tab waits until the first tab closes, and then it connects on its own.
+second tab waits until the first tab closes, and then it connects on its own. It
+opens your boards as the first tab last saved them. Pairing needs site storage.
+If the browser blocks it, allow site storage for the website and try again.
 
 ### Know what a paired app can do
 

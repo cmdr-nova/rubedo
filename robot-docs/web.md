@@ -188,10 +188,25 @@ data. A new pairing shows the authenticated computer ID and an **open albedo**
 button before it starts the client. The same browser profile can reopen the
 website without a new invitation. One tab per paired browser holds the
 connection at a time. A second tab waits for the first tab to close and then
-connects on its own. Browser popout windows stay off in a paired browser.
-Clearing site data removes the pairing. Pairing again with a new invitation
-replaces the saved key. The website's origin must be one you trust. It serves
-the code that can use the key, and it displays daemon data.
+connects on its own.
+
+The workspace must not load before the tab holds the connection. Its boards read
+browser storage when their module loads and save changes after 250 ms, so a tab
+that loaded them while it waited would later save an old board over the first
+tab's work. [`main.ts`](../web/src/main.ts) therefore imports `App`, `Popout`,
+and `popouts.svelte` only inside its startup branches, and
+[`PairedApp.svelte`](../web/src/PairedApp.svelte) imports `App` only when the
+gate shows the workspace. Do not import a module that reaches the boards from
+startup or from the pairing gate. A page restored from the back-forward cache
+gave up the connection when it was hidden, so a page that showed the workspace
+reloads instead of reconnecting. If the gate cannot read site storage, it shows
+its own screen before any other, an invitation's review included. It keeps the
+invitation in memory and opens it when the user tries again.
+
+Browser popout windows stay off in a paired browser. Clearing site data removes
+the pairing. Pairing again with a new invitation replaces the saved key. The
+website's origin must be one you trust. It serves the code that can use the key,
+and it displays daemon data.
 
 [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
 bindings for daemon requests and for event and terminal sockets. Each exchange
@@ -365,6 +380,14 @@ to the OS account counts as part of the trust boundary. A privileged browser
 extension does too, and so does the integrity of the website that serves the
 client. Pairing needs Web Locks, IndexedDB, and Web Crypto Ed25519 on a secure
 origin.
+
+The [paired startup probe](../test/manual/paired-startup/probe.mjs) builds the
+client with a fake pairing binding and drives headless Chrome with real site
+storage and Web Locks. It checks that a waiting tab writes no board keys and
+keeps the first tab's saved boards when it takes over. It checks the blocked
+storage screen. Run it from the repository root in the Nix development shell
+with `CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no
+network.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in

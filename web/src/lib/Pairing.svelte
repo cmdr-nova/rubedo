@@ -50,6 +50,9 @@
   let accepting = $state(false);
   let completion = $state<InvitationTarget>();
   let problem = $state('');
+  // Site storage holds this browser's pairing. Without it nothing here works,
+  // so its screen comes before any other, an invitation's included.
+  let storageBlocked = $state(false);
   let transport = $state.raw<IrohTransport>();
   let waiting = $state(false);
   let lifetime: AbortController | undefined;
@@ -61,6 +64,7 @@
   let replaces = $state<string>();
 
   let step = $derived.by<keyof typeof screens>(() => {
+    if (storageBlocked) return 'storage';
     if (accepting) return 'pairing';
     if (invitation !== null) return review.step;
     if (linkState === 'revoked' || linkState === 'invalid-pairing')
@@ -76,6 +80,7 @@
   const waving = ['(・ω・)ﾉ', '(・ω・)ﾉ ･', '(・ω・)ﾉ ･･', '(・ω・)ﾉ ･･･'];
   const screens = {
     setup: { lead: 'pair this browser', face: ['(・ω・)ﾉ'] },
+    storage: { lead: 'site storage blocked', face: ['(・_・;)'] },
     inspecting: {
       lead: 'opening invitation',
       face: ['(・ω・ )?', '( ・ω・)?'],
@@ -129,6 +134,11 @@
   }
 
   $effect(() => heading?.focus({ preventScroll: true }));
+
+  let workspaceShown = false;
+  $effect(() => {
+    if (step === 'workspace') workspaceShown = true;
+  });
 
   async function fingerprint(value: string) {
     const digest = await crypto.subtle.digest(
@@ -252,7 +262,10 @@
     return value === null ? undefined : JSON.parse(value);
   }
 
-  onMount(() => {
+  // Reads what this browser saved and opens the invitation or the saved
+  // pairing. An invitation stays in memory if storage is blocked, so trying
+  // again after allowing storage still opens it.
+  function start() {
     try {
       saved = localStorage.getItem(storageKey);
       prepared = readPending();
@@ -266,10 +279,14 @@
         if (prepared) void recover(prepared);
         else if (saved) connect(saved);
       }
+      storageBlocked = false;
     } catch {
-      problem =
-        'allow site storage in this browser, then reload. albedo keeps this browser’s pairing there.';
+      storageBlocked = true;
     }
+  }
+
+  onMount(() => {
+    start();
 
     function changed(event: StorageEvent) {
       if (event.key !== storageKey && event.key !== null) return;
@@ -281,6 +298,13 @@
     }
     function shown(event: PageTransitionEvent) {
       if (!event.persisted) return;
+      // The workspace gave up the connection when the page was hidden, and
+      // another tab may have changed its boards since. Load them afresh
+      // before this tab can save over them.
+      if (workspaceShown) {
+        location.reload();
+        return;
+      }
       if (localStorage.getItem(storageKey) !== saved) {
         // As in `changed`: keep an invitation this tab is showing.
         if (invitation === null && !accepting) {
@@ -695,6 +719,14 @@
             >
           </p>
         {/if}
+      {:else if step === 'storage'}
+        <p class="line" role="alert">
+          albedo keeps this browser’s pairing in site storage. allow site
+          storage for this site in your browser settings, then try again.
+        </p>
+        <div class="actions">
+          <button onclick={start}>try again</button>
+        </div>
       {:else if step === 'inspecting'}
         <p class="line" role="status">reading the invitation…</p>
       {:else if step === 'inspection-failed'}

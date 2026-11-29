@@ -1,8 +1,5 @@
 import { mount } from 'svelte';
-import App from './App.svelte';
-import Popout from './Popout.svelte';
 import { takeInvitation } from './lib/invitation';
-import { popup } from './lib/popouts.svelte';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
 import { paired } from './lib/mode';
@@ -73,12 +70,22 @@ window.addEventListener(
   true,
 );
 
+// The workspace loads only in each branch. Its boards read and save browser
+// storage as soon as they load, and a paired browser loads them only after the
+// pairing gate gives this tab the connection (PairedApp.svelte).
 const target = document.getElementById('app')!;
 if (paired) {
   const { default: PairedApp } = await import('./PairedApp.svelte');
   mount(PairedApp, { target, props: { invitation } });
-} else if (popup) mount(Popout, { target });
-else mount(App, { target });
+} else {
+  const [{ popup }, { default: App }, { default: Popout }] = await Promise.all([
+    import('./lib/popouts.svelte'),
+    import('./App.svelte'),
+    import('./Popout.svelte'),
+  ]);
+  if (popup) mount(Popout, { target });
+  else mount(App, { target });
+}
 // The page started, so a later missing file is a new deploy and may reload.
 try {
   sessionStorage.removeItem(reloaded);
