@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Run from the Nix development shell. Uses a real daemon and the public relay.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+: "${ALBEDO_CLI:?Path to the built albedo CLI}"
+: "${ALBEDO_DAEMON:?Path to the private snapshot launcher}"
+: "${ALBEDO_IROH_BIN:?Path to the built native iroh companion}"
+export ALBEDO_WEB_DIST="${ALBEDO_WEB_DIST:-$PWD/web/dist}"
+# The probe serves this build as a static site, without the gateway's marker.
+export HOSTED_DIST="${HOSTED_DIST:-$ALBEDO_WEB_DIST}"
+export CHROME="${CHROME:-$(command -v chrome-headless-shell)}"
+export ALBEDO_PAIRING_EVIDENCE="${ALBEDO_PAIRING_EVIDENCE:-$(mktemp -d)}"
+ALBEDO_HOME="$(mktemp -d)"
+export ALBEDO_HOME
+export ALBEDO_PARENT_PID=$$ ALBEDO_STANDBY=0 ALBEDO_NO_BROWSER=1
+gateway= probe=
+
+# Processes started with this run's ALBEDO_HOME: the daemon, its companion,
+# the gateway, the probe, and its browsers. Other daemons are left alone.
+own_processes() {
+  local pid
+  for pid in $(pgrep -u "$UID" || true); do
+    [[ $pid == "$$" ]] && continue
+    if { tr '\0' '\n' <"/proc/$pid/environ" ||
+      ps eww -o command= -p "$pid" | tr ' ' '\n'; } 2>/dev/null |
+      grep -qxF "ALBEDO_HOME=$ALBEDO_HOME"; then
+      printf '%s\n' "$pid"
+    fi
+  done
+}
+
+cleanup() {
+  local status=$? left pid
+  trap - EXIT INT TERM
+  for pid in $probe $gateway; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  "$ALBEDO_CLI" daemon --stop >/dev/null 2>&1 || true
+  for _ in $(seq 1 50); do
+    left=$(own_processes)
+    [[ -z $left ]] && break
+    sleep .1
+  done
+  if [[ -n $left ]]; then
+    printf 'Stopping leftover probe processes: %s\n' "$(echo $left)" >&2
+    kill $left 2>/dev/null || true
+    sleep 1
+    left=$(own_processes)
+    [[ -n $left ]] && kill -9 $left 2>/dev/null || true
+  fi
+  rm -rf -- "$ALBEDO_HOME"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+umask 077
+mkdir -p "$ALBEDO_PAIRING_EVIDENCE"
+"$ALBEDO_CLI" web --local --foreground --bind-url http://127.0.0.1:0 --no-auth=false --no-open >"$ALBEDO_HOME/gateway.log" 2>&1 &
+gateway=$!
+ADMIN=
+for _ in $(seq 1 150); do
+  ADMIN=$(sed -nE 's/.*(http:\/\/127\.0\.0\.1:[0-9]+\/\?key=[0-9a-f]+).*/\1/p' "$ALBEDO_HOME/gateway.log" | head -1)
+  [[ -n $ADMIN ]] && break
+  if ! kill -0 "$gateway" 2>/dev/null; then
+    cat "$ALBEDO_HOME/gateway.log" >&2
+    exit 1
+  fi
+  sleep .2
+done
+if [[ -z $ADMIN ]]; then
+  printf 'The gateway printed no sign-in link:\n' >&2
+  cat "$ALBEDO_HOME/gateway.log" >&2
+  exit 1
+fi
+export ADMIN
+started=$SECONDS
+# In the background, so a signal reaches the trap without waiting for it.
+node test/manual/iroh-pairing/probe.mjs &
+probe=$!
+wait "$probe"
+printf 'Probe passed in %ss. Browser screenshots in %s\n' \
+  "$((SECONDS - started))" "$ALBEDO_PAIRING_EVIDENCE"

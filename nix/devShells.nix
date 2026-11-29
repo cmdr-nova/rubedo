@@ -11,6 +11,8 @@ _: {
       # The native calendar fixture needs named zones even without system zone data.
       TZDIR = "${pkgs.tzdata}/share/zoneinfo";
       UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
+      # test/manual/iroh-pairing drives a browser with it.
+      PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}";
       env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         ALBEDO_PHOTON_TEST_PYTHON = "${pkgs.python3.withPackages (ps: [ps.hypothesis ps.pillow-heif])}/bin/python3";
       };
@@ -40,6 +42,10 @@ _: {
           ty
           cargo
           rustc
+          lld
+          llvmPackages.clang-unwrapped
+          llvmPackages.llvm
+          wasm-bindgen-cli
           nodejs
           ripgrep
           direnv
