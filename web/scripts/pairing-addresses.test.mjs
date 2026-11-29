@@ -11,7 +11,7 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 );
-const { addressChange, relayWouldChange } = await import(
+const { addressChange, nameFits, relayWouldChange } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
@@ -92,6 +92,29 @@ test('the relay warning fires exactly when saving would move the relay', () => {
           destination !== current,
         );
         assert.equal(relayWouldChange(current, undefined, reset), false);
+      },
+    ),
+    500,
+  );
+});
+
+// The daemon takes a paired app's name of at most 80 UTF-8 bytes once
+// trimmed. A limit on characters lets a name of accented letters, CJK, or
+// emoji through the form, and the daemon refuses it.
+test('a name fits exactly when the daemon would take its length', () => {
+  const piece = fc.constantFrom('a', 'é', '漢', '😀', ' ');
+  const pad = fc.constantFrom('', ' ', '\u00a0', '\t ');
+  check(
+    fc.property(
+      pad,
+      fc.array(piece, { maxLength: 90, size: 'max' }),
+      pad,
+      (before, parts, after) => {
+        const name = before + parts.join('') + after;
+        assert.equal(
+          nameFits(name),
+          Buffer.byteLength(name.trim(), 'utf8') <= 80,
+        );
       },
     ),
     500,

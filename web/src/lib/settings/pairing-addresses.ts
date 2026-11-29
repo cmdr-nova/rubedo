@@ -1,5 +1,6 @@
-// What the pairing form sends when the web address or relay was edited. Kept
-// apart from the component so the rules can be tested.
+// What the pairing form sends when the web address or relay was edited, and
+// which app names it takes. Kept apart from the component so the rules can be
+// tested.
 
 type Addresses = { web_url: string; relay: string };
 type Draft = { web_url?: string; relay?: string };
@@ -41,4 +42,12 @@ export function relayWouldChange(
   if (draft === undefined) return false;
   const typed = draft.trim();
   return spelled(typed || reset) !== spelled(current);
+}
+
+/** The most UTF-8 bytes the daemon takes in a paired app's name. */
+const nameBytes = 80;
+
+/** Whether `name`, trimmed as the daemon trims it, fits the daemon's limit. */
+export function nameFits(name: string): boolean {
+  return new TextEncoder().encode(name.trim()).length <= nameBytes;
 }

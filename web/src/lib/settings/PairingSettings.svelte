@@ -16,7 +16,7 @@
     type Proof,
   } from '../iroh-transport';
   import { onApiReconnect } from '../transport';
-  import { relayWouldChange } from './pairing-addresses';
+  import { nameFits, relayWouldChange } from './pairing-addresses';
   import { PairingStore, type PairedLink } from './pairing.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
@@ -288,8 +288,12 @@
             disabled={settings.busy}
             maxlength={80}
             placeholder="work laptop"
+            aria-invalid={!nameFits(inviteName)}
           /></label
         >
+        {#if !nameFits(inviteName)}
+          <p class="warn">name is too long</p>
+        {/if}
         <div class="addresses">
           <label
             ><span>web address</span><input
@@ -328,7 +332,9 @@
           </p>
         {/if}
         <div class="inline">
-          <button class="primary" disabled={settings.busy}
+          <button
+            class="primary"
+            disabled={settings.busy || !nameFits(inviteName)}
             >create invitation</button
           >
           <span class="sub"
@@ -435,14 +441,20 @@
                   bind:value={editedName}
                   maxlength={80}
                   required
+                  aria-invalid={!nameFits(editedName)}
                 />
-                <button disabled={settings.busy || !editedName.trim()}
-                  >save</button
+                <button
+                  disabled={settings.busy ||
+                    !editedName.trim() ||
+                    !nameFits(editedName)}>save</button
                 >
                 <button type="button" onclick={() => (editing = '')}
                   >cancel</button
                 >
               </form>
+              {#if !nameFits(editedName)}
+                <p class="warn">name is too long</p>
+              {/if}
             {/if}
           </li>
         {:else}
