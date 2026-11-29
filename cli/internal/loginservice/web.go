@@ -2,6 +2,7 @@ package loginservice
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -81,11 +82,7 @@ func (unit WebUnit) loadedForHome(ctx context.Context) error {
 			return err
 		}
 		fields, err := parseLaunchdFields(out, target)
-		if err != nil {
-			return invalid
-		}
-		env, err := blockAssignments(fields.blocks["environment"], " => ")
-		if err != nil || env["ALBEDO_HOME"] != unit.home || fields.scalars["path"] != unit.path {
+		if err != nil || !unit.launchdLoadsThis(fields) {
 			return invalid
 		}
 		return nil
@@ -94,28 +91,47 @@ func (unit WebUnit) loadedForHome(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if owned, err := unit.systemdLoadsThis(showProperties(out)); err != nil || !owned {
+		return cmp.Or(err, invalid)
+	}
+	return nil
+}
+
+// launchdLoadsThis reports whether a launchd job runs this service's file
+// for this home.
+func (s Service) launchdLoadsThis(fields launchdFields) bool {
+	env, err := blockAssignments(fields.blocks["environment"], " => ")
+	return err == nil && env["ALBEDO_HOME"] == s.home && fields.scalars["path"] == s.path
+}
+
+// systemdLoadsThis reports whether systemd has loaded this service's file for
+// this home, from the LoadState, FragmentPath, and Environment properties.
+// It returns an error only when the service's own file cannot be read.
+func (s Service) systemdLoadsThis(props map[string]string) (bool, error) {
+	if props["LoadState"] != "loaded" {
+		return false, nil
+	}
+	expected, err := os.Stat(s.path)
+	if err != nil {
+		return false, err
+	}
+	loaded, err := os.Stat(props["FragmentPath"])
+	if err != nil || !os.SameFile(expected, loaded) {
+		return false, nil
+	}
+	env, err := splitWords(props["Environment"])
+	return err == nil && slices.Contains(env, "ALBEDO_HOME="+s.home), nil
+}
+
+// showProperties reads `systemctl show` output into its properties.
+func showProperties(out string) map[string]string {
 	props := map[string]string{}
 	for line := range strings.SplitSeq(out, "\n") {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			props[key] = value
 		}
 	}
-	if props["LoadState"] != "loaded" {
-		return invalid
-	}
-	expected, err := os.Stat(unit.path)
-	if err != nil {
-		return err
-	}
-	loaded, err := os.Stat(props["FragmentPath"])
-	if err != nil || !os.SameFile(expected, loaded) {
-		return invalid
-	}
-	env, err := splitWords(props["Environment"])
-	if err != nil || !slices.Contains(env, "ALBEDO_HOME="+unit.home) {
-		return invalid
-	}
-	return nil
+	return props
 }
 
 // FindWeb also checks the stable Home Manager name for the default home.
@@ -182,12 +198,11 @@ func (s Service) DeclaredPID(ctx context.Context) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		env, err := blockAssignments(f.blocks["environment"], " => ")
 		args := f.blocks["arguments"]
 		direct := len(args) >= 3 && filepath.Base(args[0]) == "albedo-web" && args[1] == "--foreground" && args[2] == "--service"
 		// Home Manager waits for the Nix store before execing the declared binary.
 		wrapped := len(args) == 3 && args[0] == "/bin/sh" && args[1] == "-c" && strings.HasPrefix(args[2], "/bin/wait4path /nix/store && exec /nix/store/") && strings.Contains(args[2], "/bin/albedo-web --foreground --service ")
-		if err != nil || env["ALBEDO_HOME"] != s.home || f.scalars["path"] != s.path || (!direct && !wrapped) {
+		if !s.launchdLoadsThis(f) || (!direct && !wrapped) {
 			return 0, invalid
 		}
 		if f.scalars["pid"] == "" {
@@ -199,28 +214,16 @@ func (s Service) DeclaredPID(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	props := map[string]string{}
-	for line := range strings.SplitSeq(out, "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if ok {
-			props[key] = value
-		}
-	}
-	if props["LoadState"] != "loaded" || props["NeedDaemonReload"] != "no" {
+	props := showProperties(out)
+	if props["NeedDaemonReload"] != "no" {
 		return 0, invalid
 	}
-	expected, err := os.Stat(s.path)
-	if err != nil {
-		return 0, err
+	if owned, err := s.systemdLoadsThis(props); err != nil || !owned {
+		return 0, cmp.Or(err, invalid)
 	}
-	loaded, err := os.Stat(props["FragmentPath"])
-	if err != nil || !os.SameFile(expected, loaded) {
-		return 0, invalid
-	}
-	env, err := splitWords(props["Environment"])
 	command, _ := strings.CutPrefix(props["ExecStart"], "{ path=")
 	executable, args, ok := strings.Cut(command, " ; argv[]=")
-	if err != nil || !slices.Contains(env, "ALBEDO_HOME="+s.home) || !ok || strings.Count(command, "argv[]=") != 1 || filepath.Base(executable) != "albedo-web" || !strings.HasPrefix(args, executable+" --foreground --service ") {
+	if !ok || strings.Count(command, "argv[]=") != 1 || filepath.Base(executable) != "albedo-web" || !strings.HasPrefix(args, executable+" --foreground --service ") {
 		return 0, invalid
 	}
 	return strconv.Atoi(props["MainPID"])
