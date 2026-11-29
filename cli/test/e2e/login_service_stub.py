@@ -234,6 +234,25 @@ record = json.loads(state.read_text()) if state.exists() else {}
 command = args[0]
 if command == "show" and "--property=DropInPaths" in args:
     sys.exit(0)
+if command == "show" and "--property=LoadState,FragmentPath,Environment" in args:
+    # The loaded definition is the unit file: the stub reloads on every call.
+    unit = (
+        Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+        / "systemd/user"
+        / service_name
+    )
+    if not unit.exists():
+        print("LoadState=not-found")
+        sys.exit(0)
+    env = [
+        shlex.split(line.removeprefix("Environment="))[0].replace("%%", "%")
+        for line in unit.read_text().splitlines()
+        if line.startswith("Environment=")
+    ]
+    print("LoadState=loaded")
+    print("FragmentPath=" + str(unit))
+    print("Environment=" + " ".join(json.dumps(entry) for entry in env))
+    sys.exit(0)
 if command == "show" and "--property=ActiveState" in args:
     print("active" if record else "inactive")
     sys.exit(0)
@@ -242,7 +261,14 @@ if command == "show" and "--property=UnitFileState" in args:
     sys.exit(0)
 if command == "print":
     if record:
-        print(args[-1] + " = {\n\tstate = running\n}")
+        lines = [args[-1] + " = {", "\tstate = running"]
+        plist = Path(record.get("path", ""))
+        if plist.suffix == ".plist" and plist.exists():
+            env = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+            lines += ["\tpath = " + str(plist), "\tenvironment = {"]
+            lines += ["\t\t" + key + " => " + value for key, value in env.items()]
+            lines.append("\t}")
+        print("\n".join(lines + ["}"]))
     sys.exit(0 if record else 113)
 if command in {"stop", "bootout"}:
     if same(record):

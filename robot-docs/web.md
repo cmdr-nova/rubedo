@@ -633,7 +633,12 @@ before you install.
 On Linux, retrying an install that left the unit disabled enables the unit and
 starts it. An enabled unit that sits stopped stays stopped on a refresh. The CLI
 checks for systemd drop-ins before it controls an existing CLI registration. It
-refuses an override it does not support.
+refuses an override it does not support. It also checks that the definition the
+manager loaded under the registration's name is this home's file: on Linux the
+loaded `FragmentPath` is the unit file and its `Environment` sets this
+`ALBEDO_HOME`, and on macOS a loaded job's plist path and `ALBEDO_HOME` match.
+Another home's or another tool's definition under the same name is refused
+before the CLI asks the manager to stop, start, or refresh anything.
 [Web service discovery](../cli/internal/loginservice/web.go) owns these checks.
 
 `albedo web status` and `albedo web status --json` inspect the service

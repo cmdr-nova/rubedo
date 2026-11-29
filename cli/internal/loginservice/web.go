@@ -38,17 +38,78 @@ func (unit WebUnit) NeedsInstall(ctx context.Context) (bool, error) {
 	return strings.TrimSpace(state) != "enabled", err
 }
 
-// FindWebForControl checks for native overrides before changing a CLI registration.
+// FindWebForControl checks a CLI registration before a command changes it:
+// no native overrides, and the definition the manager has loaded under its
+// name belongs to this home (loadedForHome).
 func FindWebForControl(ctx context.Context, home string) (WebUnit, error) {
 	unit, err := FindWeb(home)
-	if err != nil || unit.Declared || !unit.Registered() || runtime.GOOS != "linux" {
+	if err != nil || unit.Declared || !unit.Registered() {
 		return unit, err
 	}
-	dropIns, err := unit.manager(ctx, "show", unit.Name(), "--property=DropInPaths", "--value")
-	if err == nil && !allowedDaemonDropIns(strings.TrimSpace(dropIns)) {
-		return unit, fmt.Errorf("%s has externally managed systemd overrides", unit.Name())
+	if runtime.GOOS == "linux" {
+		dropIns, err := unit.manager(ctx, "show", unit.Name(), "--property=DropInPaths", "--value")
+		if err != nil {
+			return unit, err
+		}
+		if !allowedDaemonDropIns(strings.TrimSpace(dropIns)) {
+			return unit, fmt.Errorf("%s has externally managed systemd overrides", unit.Name())
+		}
 	}
-	return unit, err
+	return unit, unit.loadedForHome(ctx)
+}
+
+// loadedForHome checks that the manager runs this registration's file for
+// this home under its name. The file on disk alone does not decide what a
+// stop or start reaches: the manager may have loaded another definition under
+// the same name. A launchd job that is not loaded is bootstrapped from the
+// file when it starts.
+func (unit WebUnit) loadedForHome(ctx context.Context) error {
+	invalid := fmt.Errorf("the loaded %s is not the web gateway for %s; remove the other definition or run albedo web install", unit.name, unit.home)
+	if runtime.GOOS == "darwin" {
+		target := unit.domain + "/" + unit.name
+		out, err := unit.manager(ctx, "print", target)
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 113 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		fields, err := parseLaunchdFields(out, target)
+		if err != nil {
+			return invalid
+		}
+		env, err := blockAssignments(fields.blocks["environment"], " => ")
+		if err != nil || env["ALBEDO_HOME"] != unit.home || fields.scalars["path"] != unit.path {
+			return invalid
+		}
+		return nil
+	}
+	out, err := unit.manager(ctx, "show", unit.name, "--property=LoadState,FragmentPath,Environment")
+	if err != nil {
+		return err
+	}
+	props := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			props[key] = value
+		}
+	}
+	if props["LoadState"] != "loaded" {
+		return invalid
+	}
+	expected, err := os.Stat(unit.path)
+	if err != nil {
+		return err
+	}
+	loaded, err := os.Stat(props["FragmentPath"])
+	if err != nil || !os.SameFile(expected, loaded) {
+		return invalid
+	}
+	env, err := splitWords(props["Environment"])
+	if err != nil || !slices.Contains(env, "ALBEDO_HOME="+unit.home) {
+		return invalid
+	}
+	return nil
 }
 
 // FindWeb also checks the stable Home Manager name for the default home.

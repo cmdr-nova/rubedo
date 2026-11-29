@@ -944,6 +944,10 @@ func serviceStub(t *testing.T) (calls, replacement, reloaded string) {
 echo "$*" >>"$CALLS"
 case "$*" in
 *UnitFileState*) echo enabled ;;
+*LoadState*)
+  echo LoadState=loaded
+  echo "FragmentPath=$XDG_CONFIG_HOME/systemd/user/$3"
+  echo "Environment=ALBEDO_HOME=${LOADED_HOME:-$ALBEDO_HOME}" ;;
 *NeedDaemonReload*)
   if [ -n "$STALE" ] && [ ! -f "$RELOADED" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi
   echo "ExecStart={ path=$PROGRAM ; argv[]=$PROGRAM web --foreground ; }" ;;
@@ -965,7 +969,42 @@ exit 0
 	t.Setenv("RELOADED", reloaded)
 	t.Setenv("PROGRAM", program)
 	t.Setenv("STALE", "")
+	t.Setenv("LOADED_HOME", "")
 	return calls, replacement, reloaded
+}
+
+// A CLI registration controls only the definition the service manager loaded
+// for this home. When the manager has loaded another home's gateway under the
+// same name, the commands that stop, restart or refresh the service refuse
+// before asking the manager to do anything.
+func TestAnotherHomesLoadedUnitIsNotControlled(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the systemctl stub stands in for systemd")
+	}
+	for _, args := range [][]string{{"--stop"}, {"--new-link", "--no-open"}, {"install"}, {"uninstall"}} {
+		t.Run(args[0], func(t *testing.T) {
+			upgradeHome(t)
+			calls, _, _ := serviceStub(t)
+			unit, err := loginservice.FindWeb(config.HomeDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = unit.Install(t.Context(), "--no-open", "--port", "4317"); err != nil {
+				t.Fatal(err)
+			}
+			serviceCalls(t, calls)
+			t.Setenv("LOADED_HOME", t.TempDir())
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			if err := ExecuteComponent(t.Context(), WebRoot, args, Dependencies{}, streams); err == nil {
+				t.Fatal("controlled another home's loaded unit")
+			}
+			for _, call := range serviceCalls(t, calls) {
+				if fields := strings.Fields(call); len(fields) > 1 && fields[1] != "show" {
+					t.Fatalf("asked the manager to %q", call)
+				}
+			}
+		})
+	}
 }
 
 func serviceCalls(t *testing.T, path string) []string {
