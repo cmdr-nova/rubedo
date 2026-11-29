@@ -138,17 +138,21 @@ change from the CLI or the page from `albedo web` still takes effect at once,
 and every paired app needs a new invitation.
 
 The daemon saves the pairing on/off state and the list of paired apps in
-`iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
-grants, the public keys you revoked, the saved addresses, and `automatic_relay`,
-the relay the daemon chose. That field is null before the daemon chooses. A file
-without the field reads as the US East relay. The daemon flushes the file and
-its folder to disk before it reports a change as done, so a revoke or a disable
-it reported survives a power loss. If the folder cannot be flushed, the change
-still takes effect at once, but the daemon reports an error. It reports later
-pairing changes as failed until a flush succeeds. After a restart the daemon
-flushes the folder once more before it reports any pairing change, because the
-file it read may be the one whose flush failed. Turning pairing off from the CLI
-always stops `albedo-iroh`, and still reports the error while flushing fails.
+`iroh-grants.json`. The file is private. It stores the on/off state, the grants,
+the public keys you revoked, the saved addresses, and `automatic_relay`, the
+relay the daemon chose. That field is null before the daemon chooses. The daemon
+writes version 2 and reads versions 1 and 2. A version 1 file without the field
+reads as the US East relay. A daemon built before the automatic choice reads
+only version 1 and refuses a version 2 file, so it keeps pairing off instead of
+starting `albedo-iroh` on another relay than your apps paired through. The
+daemon flushes the file and its folder to disk before it reports a change as
+done, so a revoke or a disable it reported survives a power loss. If the folder
+cannot be flushed, the change still takes effect at once, but the daemon reports
+an error. It reports later pairing changes as failed until a flush succeeds.
+After a restart the daemon flushes the folder once more before it reports any
+pairing change, because the file it read may be the one whose flush failed.
+Turning pairing off from the CLI always stops `albedo-iroh`, and still reports
+the error while flushing fails.
 
 For each request, the daemon checks the browser's public Ed25519 key against
 that list. [The pairing API](api-internal-companion.gen.md) defines those calls.

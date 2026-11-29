@@ -34,6 +34,13 @@ pub type Grants {
 /// this relay when none was saved, so their paired apps keep it.
 pub const earlier_automatic_relay = "https://use1-1.relay.n0.iroh.link/"
 
+/// The version `encode` writes. Version 1 files may lack `automatic_relay`,
+/// and the daemons before the automatic choice read only version 1, ignoring
+/// that field: they would start the helper on `earlier_automatic_relay` under
+/// apps paired through another relay. Writing version 2 makes them refuse the
+/// file instead, so pairing stays off until the newer daemon runs again.
+const version = 2
+
 /// What `load` read.
 pub type Loaded {
   /// `settled` is False when the grants came from a file. A save before the
@@ -88,15 +95,14 @@ pub fn encode(grants: Grants) -> String {
   json.object(
     list.flatten([
       [
-        #("version", json.int(1)),
+        #("version", json.int(version)),
         #("enabled", json.bool(grants.enabled)),
         #("browsers", json.array(dict.values(grants.browsers), browser_json)),
         #("revoked", json.array(grants.revoked, json.string)),
       ],
       chosen("web_url", grants.web_url),
       chosen("relay", grants.relay),
-      // Always written, as null before a choice, because a file without
-      // the field reads as `earlier_automatic_relay`.
+      // Always written, as null before a choice: version 2 requires it.
       [
         #("automatic_relay", json.nullable(grants.automatic_relay, json.string)),
       ],
@@ -105,10 +111,11 @@ pub fn encode(grants: Grants) -> String {
   |> json.to_string
 }
 
-/// Read the file's text. A version other than 1, or a missing or mistyped
-/// field, is refused. Unknown fields are ignored. A missing
-/// `automatic_relay` reads as `earlier_automatic_relay`, and null as no
-/// choice yet.
+/// Read the file's text: version 2, which `encode` writes, or version 1,
+/// which earlier daemons wrote. Any other version, or a missing or mistyped
+/// field, is refused. Unknown fields are ignored. `automatic_relay` is null
+/// before a choice. Version 2 requires it, and a version 1 file without it
+/// reads as `earlier_automatic_relay`.
 pub fn decode(content: String) -> Result(Grants, Nil) {
   json.parse(content, decoder()) |> result.replace_error(Nil)
 }
@@ -131,9 +138,10 @@ pub fn browser_json(browser: Browser) -> json.Json {
 
 fn decoder() -> decode.Decoder(Grants) {
   use version <- decode.field("version", decode.int)
-  use _ <- decode.then(case version {
-    1 -> decode.success(Nil)
-    _ -> decode.failure(Nil, "signer grant version 1")
+  use earlier <- decode.then(case version {
+    1 -> decode.success(True)
+    2 -> decode.success(False)
+    _ -> decode.failure(False, "signer grant version 1 or 2")
   })
   use enabled <- decode.field("enabled", decode.bool)
   use browsers <- decode.field("browsers", decode.list(browser_decoder()))
@@ -148,11 +156,21 @@ fn decoder() -> decode.Decoder(Grants) {
     None,
     decode.map(decode.string, Some),
   )
-  use automatic_relay <- decode.optional_field(
-    "automatic_relay",
-    Some(earlier_automatic_relay),
-    decode.optional(decode.string),
-  )
+  use automatic_relay <- decode.then(case earlier {
+    True ->
+      decode.optional_field(
+        "automatic_relay",
+        Some(earlier_automatic_relay),
+        decode.optional(decode.string),
+        decode.success,
+      )
+    False ->
+      decode.field(
+        "automatic_relay",
+        decode.optional(decode.string),
+        decode.success,
+      )
+  })
   decode.success(Grants(
     enabled,
     browsers

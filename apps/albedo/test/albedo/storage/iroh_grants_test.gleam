@@ -4,13 +4,18 @@
 //// and read by the pure `encode` and `decode`, so this checks them directly:
 //// every generated value reads back equal; a document of another version is
 //// refused; unknown fields, which a newer daemon may add, are ignored without
-//// disturbing known ones; a file from before the automatic relay choice,
-//// which has no `automatic_relay` field, keeps the relay those daemons used;
-//// and arbitrary or truncated text never crashes the reader.
+//// disturbing known ones; a version 1 file from before the automatic relay
+//// choice, which has no `automatic_relay` field, keeps the relay those
+//// daemons used; and arbitrary or truncated text never crashes the reader.
+////
+//// Daemons that read only version 1 ignore `automatic_relay`, so the file
+//// `encode` writes must not be version 1: such a daemon refuses it rather
+//// than start the helper on another relay than the apps paired through.
 
 import albedo/storage/iroh_grants.{type Browser, type Grants, Browser, Grants}
 import albedo_property
 import gleam/dict
+import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -77,8 +82,11 @@ fn grants() -> qcheck.Generator(Grants) {
 
 pub fn grants_read_back_as_written_test() -> Nil {
   albedo_property.run(800, grants(), fn(grants) {
-    assert iroh_grants.decode(iroh_grants.encode(grants)) == Ok(grants)
-      as string.inspect(grants)
+    let text = iroh_grants.encode(grants)
+    assert iroh_grants.decode(text) == Ok(grants) as string.inspect(grants)
+    let assert Ok(version) =
+      json.parse(text, decode.at(["version"], decode.int))
+    assert version != 1 as text
   })
 }
 
@@ -117,8 +125,9 @@ fn optional(key: String, value: Option(String)) -> List(#(String, Json)) {
   }
 }
 
-/// `grants` as a daemon would write them. With `earlier`, as a daemon from
-/// before the automatic relay choice wrote them, with no `automatic_relay`.
+/// `grants` as a daemon would write them. With `earlier`, with no
+/// `automatic_relay`, as daemons from before the automatic relay choice
+/// wrote them.
 fn document(
   version: Int,
   grants: Grants,
@@ -167,8 +176,8 @@ pub fn unknown_fields_are_ignored_and_other_versions_refused_test() -> Nil {
   let generator =
     qcheck.tuple5(
       grants(),
-      qcheck.from_weighted_generators(#(3, qcheck.return(1)), [
-        #(1, qcheck.bounded_int(-2, 3)),
+      qcheck.from_weighted_generators(#(3, qcheck.bounded_int(1, 2)), [
+        #(1, qcheck.bounded_int(-2, 4)),
       ]),
       extras(),
       extras(),
@@ -194,7 +203,8 @@ pub fn unknown_fields_are_ignored_and_other_versions_refused_test() -> Nil {
             automatic_relay: Some("https://use1-1.relay.n0.iroh.link/"),
           ),
         )
-      1, False -> Ok(grants)
+      1, False | 2, False -> Ok(grants)
+      // Version 2 always carries the choice, null before one is made.
       _, _ -> Error(Nil)
     }
     assert read == expected as string.inspect(input)
