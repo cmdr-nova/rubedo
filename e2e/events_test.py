@@ -225,22 +225,8 @@ class EventsTest(unittest.TestCase):
     def test_list_of_every_session_includes_child_sessions(self):
         with Albedo(self.provider) as app:
             parent = app.session()
-            connection = self.connect(app)
-            # The frame the web client's session list sends (web/src/lib/stream.ts).
-            connection.send(key="tab-1", type="sessions", scope="all")
-            first = self.until(connection, lambda reply: reply.get("key") == "tab-1")
-            self.assertEqual(
-                [event["type"] for event in first["batch"]["events"]],
-                ["ready", "reset"],
-            )
-            connection.send(key="unknown", type="sessions", scope="everything")
-            # The list follow may deliver more batches before the refusal.
-            refused = connection.receive()
-            while refused.get("key") == "tab-1" and "failure" not in refused:
-                refused = connection.receive()
-            self.assertEqual(refused["key"], "unknown")
-            self.assertEqual(refused["failure"]["code"], "invalid_request")
-
+            # The child exists before either list follows, so what announces
+            # its creation cannot tell the two scopes apart.
             child = operation_id()
             app.api(
                 f"/sessions/{child}",
@@ -255,20 +241,58 @@ class EventsTest(unittest.TestCase):
                 method="PUT",
                 headers={"If-None-Match": "*"},
             ).close()
+            app.idle(child)
 
-            def lists_child(reply):
-                if reply.get("key") != "tab-1":
-                    return False
+            connection = self.connect(app)
+            # The frames the web client's session list sends
+            # (web/src/lib/stream.ts). The roots list is the control.
+            for key, scope in (("all", "all"), ("roots", "roots")):
+                connection.send(key=key, type="sessions", scope=scope)
+                first = self.until(connection, lambda reply: reply.get("key") == key)
+                self.assertEqual(
+                    [event["type"] for event in first["batch"]["events"]],
+                    ["ready", "reset"],
+                )
+            connection.send(key="unknown", type="sessions", scope="everything")
+            # The list follows may deliver more batches before the refusal.
+            refused = connection.receive()
+            while refused.get("key") in ("all", "roots") and "failure" not in refused:
+                refused = connection.receive()
+            self.assertEqual(refused["key"], "unknown")
+            self.assertEqual(refused["failure"]["code"], "invalid_request")
+
+            # The child works after both lists follow, and only the list of
+            # every session shows it.
+            seen = {"all": set(), "roots": set()}
+            parent_sequence = {"roots": 0}
+
+            def record(reply):
+                if reply.get("key") not in seen:
+                    return
                 for event in reply["batch"]["events"]:
-                    if event["type"] == "activity":
-                        if event["data"]["session_id"] == child:
-                            return True
-                    elif event["type"] == "invalidate":
-                        if child in event["data"]["session_ids"]:
-                            return True
-                return False
+                    if event["type"] != "activity":
+                        continue
+                    session = event["data"]["session_id"]
+                    seen[reply["key"]].add(session)
+                    if session == parent and reply["key"] == "roots":
+                        parent_sequence["roots"] = max(
+                            parent_sequence["roots"],
+                            event["data"]["cursor"]["sequence"],
+                        )
 
-            self.until(connection, lists_child)
+            app.prompt(child, "again").close()
+            self.until(connection, lambda reply: record(reply) or child in seen["all"])
+            # Then the parent works. The roots list receives its events in the
+            # order they were published, so once it shows parent work that
+            # started after the child's, it has had its chance to show the
+            # child.
+            started = app.idle(parent)["cursor"]["sequence"]
+            app.prompt(parent, "after the child").close()
+            self.until(
+                connection,
+                lambda reply: record(reply) or parent_sequence["roots"] > started,
+            )
+            self.assertNotIn(child, seen["roots"])
 
     def test_resume_uses_the_same_cursor_without_reset_or_duplicate_messages(self):
         with Albedo(self.provider) as app:
