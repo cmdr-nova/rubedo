@@ -257,22 +257,11 @@ pub fn handle(
         pairing.Set(value) -> web_policy(value) |> result.map(pairing.Set)
         pairing.Keep | pairing.Reset -> Ok(web_url)
       })
-      use relay <- result.try(checked(
+      use #(observed, relay) <- result.try(relay_request(
+        owner,
+        caller,
+        req,
         relay,
-        pairing.relay_origin,
-        "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
-      ))
-      use observed <- result.try(if_match(req))
-      // A stale change is refused before the helper is asked about its
-      // relay. The actor compares the tag again when it applies the change.
-      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
-      use <- bool.guard(
-        observed != pairing.addresses_tag(listing.addresses),
-        Error(refusal.failure(refusal.IrohAddressesChanged)),
-      )
-      use relay <- result.try(helper_checked(
-        relay,
-        listing.addresses.default_relay,
       ))
       use web_url <- result.try(case web_url {
         pairing.Set(value) ->
@@ -292,22 +281,11 @@ pub fn handle(
           decode.success(relay)
         }),
       )
-      use relay <- result.try(checked(
+      use #(observed, relay) <- result.try(relay_request(
+        owner,
+        caller,
+        req,
         relay,
-        pairing.relay_origin,
-        "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
-      ))
-      use observed <- result.try(if_match(req))
-      // As for a direct change: a stale request is refused before the helper
-      // is asked about the relay, and a reset is checked against its target.
-      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
-      use <- bool.guard(
-        observed != pairing.addresses_tag(listing.addresses),
-        Error(refusal.failure(refusal.IrohAddressesChanged)),
-      )
-      use relay <- result.try(helper_checked(
-        relay,
-        listing.addresses.default_relay,
       ))
       use moving <- result.try(
         iroh.prepare_move(owner, caller, observed, relay)
@@ -497,18 +475,34 @@ fn change() -> decode.Decoder(pairing.Change) {
   })
 }
 
-fn checked(
-  change: pairing.Change,
-  check: fn(String) -> Result(String, Nil),
-  problem: String,
-) -> Result(pairing.Change, http_api.Failure) {
-  case change {
+/// The `If-Match` tag of a request that changes the relay, and the change
+/// as the helper writes it. A stale request is refused before the helper is
+/// asked about the relay, and a reset is checked against its target. The
+/// actor compares the tag again when it applies the change, because another
+/// change can land while the helper answers.
+fn relay_request(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(body),
+  relay: pairing.Change,
+) -> Result(#(String, pairing.Change), http_api.Failure) {
+  use relay <- result.try(case relay {
     pairing.Set(value) ->
-      check(value)
+      pairing.relay_origin(value)
       |> result.map(pairing.Set)
-      |> result.replace_error(http_api.invalid(problem))
-    pairing.Keep | pairing.Reset -> Ok(change)
-  }
+      |> result.replace_error(http_api.invalid(
+        "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
+      ))
+    pairing.Keep | pairing.Reset -> Ok(relay)
+  })
+  use observed <- result.try(if_match(req))
+  use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
+  use <- bool.guard(
+    observed != pairing.addresses_tag(listing.addresses),
+    Error(refusal.failure(refusal.IrohAddressesChanged)),
+  )
+  helper_checked(relay, listing.addresses.default_relay)
+  |> result.map(fn(relay) { #(observed, relay) })
 }
 
 const web_address_problem =
