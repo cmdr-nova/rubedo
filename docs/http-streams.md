@@ -195,6 +195,11 @@ transcripts or duplicate full argument payloads. Its first batch contains
 `ready` and `reset`, requiring an authoritative collection read. No cursor or
 replay promise applies to this stream.
 
+A `sessions` follow on the `/events` socket takes `scope` as `roots` or `all`
+and defaults to `roots`. It checks the scope with the same filter as the event
+stream, so `all` includes child sessions and any other scope is refused with
+`invalid_request`.
+
 ```json
 {
 	"events": [

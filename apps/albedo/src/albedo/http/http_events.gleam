@@ -241,10 +241,7 @@ fn open(
       }
     }
     event_command.CollectionTarget -> {
-      use _ <- result.try(case list.key_find(parameters, "scope") {
-        Ok("roots") -> Ok(Nil)
-        _ -> Error(sdk_http_api.invalid("event collection scope must be roots"))
-      })
+      // The collection's own filter checks the scope, as on the event stream.
       use follow <- result.try(collection.open(
         state.config,
         state.host,

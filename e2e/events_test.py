@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, text
+from harness import Albedo, Provider, operation_id, text
 
 
 class WebSocket:
@@ -221,6 +221,51 @@ class EventsTest(unittest.TestCase):
                 lambda reply: reply == {"type": "pong"},
                 reject=("left", "right"),
             )
+
+    def test_list_of_every_session_includes_child_sessions(self):
+        with Albedo(self.provider) as app:
+            parent = app.session()
+            connection = self.connect(app)
+            # The frame the web client's session list sends (web/src/lib/stream.ts).
+            connection.send(key="tab-1", type="sessions", scope="all")
+            first = self.until(connection, lambda reply: reply.get("key") == "tab-1")
+            self.assertEqual(
+                [event["type"] for event in first["batch"]["events"]],
+                ["ready", "reset"],
+            )
+            connection.send(key="unknown", type="sessions", scope="everything")
+            refused = connection.receive()
+            self.assertEqual(refused["key"], "unknown")
+            self.assertEqual(refused["failure"]["code"], "invalid_request")
+
+            child = operation_id()
+            app.api(
+                f"/sessions/{child}",
+                {
+                    "kind": "child",
+                    "parent_id": parent,
+                    "address": "listed-child",
+                    "name": "listed-child",
+                    "initial_input_id": operation_id(),
+                    "task": "say hello",
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ).close()
+
+            def lists_child(reply):
+                if reply.get("key") != "tab-1":
+                    return False
+                for event in reply["batch"]["events"]:
+                    if event["type"] == "activity":
+                        if event["data"]["session_id"] == child:
+                            return True
+                    elif event["type"] == "invalidate":
+                        if child in event["data"]["session_ids"]:
+                            return True
+                return False
+
+            self.until(connection, lists_child)
 
     def test_resume_uses_the_same_cursor_without_reset_or_duplicate_messages(self):
         with Albedo(self.provider) as app:
