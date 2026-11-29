@@ -1,9 +1,9 @@
 # Persisted settings
 
 The daemon owns persisted settings groups and exposes projections for clients.
-The iroh actor owns the [pairing addresses](web.md#hosted-client) and saves them
-with the paired apps, outside these groups. Session-specific choices also use
-SQL-backed configuration. See [commands](commands.md) for command access and
+The iroh actor owns the [pairing addresses](web.md#paired-browser). It saves
+them with the paired apps, outside these groups. Session-specific choices also
+use SQL-backed configuration. See [commands](commands.md) for command access and
 [sessions](sessions.md) for session state.
 
 The `ui` group persists `assistant_name` in `picker.json`. An empty or absent

@@ -6,13 +6,13 @@ restrict access.
 
 See [API workflows](http-api-workflows.md) for conditional edits and recovery.
 
-## authorizeHostedBrowser
+## checkPairedBrowser
 
 `GET /server/iroh/browsers/{signer_id}`
 
 Recovery: `safe-read`.
 
-## recordHostedBrowserConnection
+## recordPairedBrowserConnection
 
 `POST /server/iroh/browsers/{signer_id}/connected`
 
@@ -24,7 +24,7 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
-## redeemHostedBrowserInvitation
+## redeemPairingInvitation
 
 `POST /server/iroh/redeem`
 

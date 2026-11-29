@@ -14,17 +14,18 @@ or Docker and uses `ALBEDO_RELEASE_CACHE` for its cache when set.
 The build exports the locked [kernel project](../python/pyproject.toml) and
 installs its dependencies into the bundled CPython before sealing the shipment.
 It packages the [Photon transport](photon.md) with Node and the dependencies
-from its [npm lockfile](../tools/photon/package-lock.json). It builds the Rust
-[pairing companion](../docs/daemon-lifecycle.md#pairing-process) for musl and
-installs it alongside the daemon launcher. It builds the web client's pairing
-bindings with [build-web.sh](../native/iroh/build-web.sh) before the web build.
-That script uses the `wasm32-unknown-unknown` target of the same Rust toolchain,
-clang and `llvm-ar` from the container, and a `wasm-bindgen-cli` installed with
-`cargo install` at the `wasm-bindgen` version pinned in the crate's
-`Cargo.lock`. The web build runs with `ALBEDO_IROH_WEB` set, so
-[Vite](../web/vite.config.ts) fails instead of falling back to the stub that
-cannot pair, and the build checks that the pairing WebAssembly reached the
-shipped `web/assets`.
+from its [npm lockfile](../tools/photon/package-lock.json). It builds
+`albedo-iroh` for musl and installs that binary beside the daemon launcher. Read
+[Pairing process](../docs/daemon-lifecycle.md#pairing-process) for what the
+process does. Before the web build, the release build compiles the browser
+bindings with [`build-web.sh`](../native/iroh/build-web.sh). That script uses
+the `wasm32-unknown-unknown` target from the same Rust toolchain. It uses clang
+and `llvm-ar` from the container. It installs `wasm-bindgen-cli` with
+`cargo install` at the `wasm-bindgen` version in the crate's `Cargo.lock`. The
+web build then runs with `ALBEDO_IROH_WEB` set. [Vite](../web/vite.config.ts)
+fails in that mode when the bindings are missing. It cannot fall back to the
+stub that cannot pair. The build also checks that the pairing WebAssembly
+reached the shipped `web/assets`.
 
 The build produces an AppImage and deb, rpm, and Arch packages.
 [The package launcher](../release/packages/albedo) supplies daemon and web
@@ -49,10 +50,10 @@ Python tree and selects the interpreter built by [uv2nix](../python/package.nix)
 from the [kernel lockfile](../python/uv.lock). It installs renderer and usage
 helpers, adds the [Photon executable](../nix/packages/photon.nix) to the
 daemon's search path, and seals the shipment after fixup. The shipment includes
-the pairing companion under `libexec/albedo`. The
+`albedo-iroh` under `libexec/albedo`. The
 [Home Manager](../nix/home-manager/module.nix) web unit and agent run
-`albedo-web` by its store path, so a switch to another package changes them and
-the activation restarts the gateway.
+`albedo-web` by store path. A switch to another package therefore changes the
+unit, and the activation restarts the gateway.
 [The lint module](../tools/lint/package.nix) selects its own executable
 shipment. The public `default`, `albedo`, `albedo-server`, `daemon`, client, and
 web outputs retain their names. [default.nix](../default.nix) exposes the same
@@ -60,8 +61,8 @@ flake outputs through flake-compat.
 
 [The Nix workflow](../.tangled/workflows/nix.yml) evaluates every system and the
 compatibility entrypoint, runs package checks, and builds Albedo, lint, and
-representative production libraries, plus the hosted static web client. Shared
-package ownership and source selection are described in
+representative production libraries. It also builds the web client as a static
+site. Shared package ownership and source selection are described in
 [workspace Nix builds](workspace-packages.md#nix).
 
 ## Testing
@@ -69,13 +70,13 @@ package ownership and source selection are described in
 [release/smoke.sh](../release/smoke.sh) installs an artifact in a container,
 runs the CLI, starts a daemon, lists sessions, and checks that its packaged
 Python can serialize and restore a function with `dill`. It loads the packaged
-Photon helper and SDK without connecting to a server. It lists paired browsers
-and runs the bundled companion's usage path without activating hosted access. It
-checks that the shipped web client contains the pairing WebAssembly. When adding
-a native kernel dependency, exercise it from the installed artifact so missing
-shared libraries fail the smoke test. The script stops the daemon after the
-checks. The workflow names the container images used for each format. General
-test execution is covered in [testing](testing.md).
+Photon helper and SDK without connecting to a server. It lists paired browsers.
+It runs the bundled `albedo-iroh` on its usage path, and it does not turn
+pairing on. It checks that the shipped web client contains the pairing
+WebAssembly. When adding a native kernel dependency, exercise it from the
+installed artifact so missing shared libraries fail the smoke test. The script
+stops the daemon after the checks. The workflow names the container images used
+for each format. General test execution is covered in [testing](testing.md).
 
 ## Storage
 

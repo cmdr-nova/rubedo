@@ -24,9 +24,8 @@ links API contracts and operator guides.
 
 ## Build and install
 
-Follow the [install guide](docs/install.md) to install Albedo.
-
-To build or install the Go clients separately:
+Read the [install guide](docs/install.md) to install Albedo. To build the Go
+clients on their own, run these commands.
 
 ```sh
 # build native go cli
@@ -71,7 +70,7 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
-To build the daemon from the checkout:
+To build the daemon from a checkout, run both build steps.
 
 ```sh
 (cd apps/albedo && gleam build)
@@ -107,7 +106,8 @@ Session IDs can be shortened to any unique prefix. Run `albedo --help` or
 `albedo COMMAND --help` for command options.
 
 Run `albedo pair` to
-[connect a browser on another device](docs/web.md#pair-a-browser-on-another-device).
+[pair a browser on another device](docs/web.md#pair-a-browser-on-another-device)
+with this computer.
 
 To inspect disk usage without starting the daemon, run `albedo storage --json`
 or `albedo storage --sessions`. Offline database inspection and cleanup use the
@@ -156,12 +156,12 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
-`albedo web` finds or starts the daemon the same way the terminal client does,
-and keeps the daemon's token to itself. On this computer alone it opens
-directly. Shared on a network, it prints a link that signs the browser in, so
-don't share that link. On a Tailscale-connected host, it automatically shares
-with the tailnet when no explicit or saved networks are selected. Saved networks
-also apply on later launches. Use `albedo web --local` for local-only serving:
+`albedo web` finds or starts the daemon the same way the terminal client does.
+It keeps the daemon's token to itself. On this computer alone, the page opens
+without sign-in. On a network, the command prints a sign-in link. Do not share
+that link. On a Tailscale-connected host, it automatically shares with the
+tailnet when no explicit or saved networks are selected. Saved networks also
+apply on later launches. Use `albedo web --local` for local-only serving:
 
 ```sh
 albedo web --local                              # localhost only

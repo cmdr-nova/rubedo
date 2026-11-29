@@ -19,9 +19,9 @@ nix profile install git+https://tangled.org/okami.mom/albedo
 albedo
 ```
 
-The package installs `albedo` and four companion commands. `albedo-tui` opens
-the terminal client, `albedo-web` serves the browser client, `albedo-acp` speaks
-ACP over stdio, and `albedo-server` runs the daemon in the foreground.
+The package installs `albedo` and four more commands. `albedo-tui` opens the
+terminal client. `albedo-web` serves the web client. `albedo-acp` speaks ACP
+over stdio. `albedo-server` runs the daemon in the foreground.
 
 To declare Albedo in your configuration and run its daemon as a login service,
 see [Manage Albedo with home-manager](home-manager.md).
@@ -61,9 +61,9 @@ when an update changes the kernel lockfile. If you use the web client, also
 rebuild it and restart the gateway after an update. See
 [Updating the web client](web.md#updating).
 
-Repeat the Cargo build when you update Albedo. Run
-[`albedo pair`](web.md#pair-a-browser-on-another-device) to connect a browser on
-another device.
+Run the Cargo build again each time you update Albedo. After you install, run
+[`albedo pair`](web.md#pair-a-browser-on-another-device) to pair a browser on
+another device with this computer.
 
 ## First run
 

@@ -6,309 +6,351 @@ with the [terminal client](tui.md).
 
 ## Server and authentication
 
-[`albedo web`](../cli/internal/cli/web.go) runs the sibling `albedo-web`
-executable, which starts or connects to the web server. The executable accepts
-the same options when invoked directly.
-[`webui.Server`](../cli/internal/webui/server.go) serves the built client and
-uses a launch key to sign a browser in with an HTTP-only, same-site cookie when
-sign-in is required. `--new-link` rotates the key in that mode. The gateway does
-not read or create a key when it runs without sign-in. Both modes check the
-request host and the origin of API requests. Hosts and origins compare in the
-form a browser writes them ([origin.go](../cli/internal/webui/origin.go)): lower
-case, without the scheme's default port, and an IPv6 literal in the URL
-Standard's compressed form, so a `--public-url` naming `[0:0::1]` matches the
-`[::1]` a browser sends.
+[`albedo web`](../cli/internal/cli/web.go) runs the `albedo-web` executable
+beside it. That executable starts the gateway or connects to a gateway already
+running, and it accepts the same options when you run it directly.
+[`webui.Server`](../cli/internal/webui/server.go) serves the built client. When
+sign-in is on, the server signs a browser in with a launch key and sets an
+HTTP-only, same-site cookie. `--new-link` replaces that key. A gateway without
+sign-in reads no key and creates none. Both modes check the request host and the
+origin of API requests. Hosts and origins compare in the form a browser writes
+them. See [`origin.go`](../cli/internal/webui/origin.go). The form is lower
+case, it drops the scheme's default port, and it writes an IPv6 literal in the
+compressed form from the URL Standard. A `--public-url` that names `[0:0::1]`
+therefore matches the `[::1]` a browser sends.
 
 The browser calls `/api`. The server removes that prefix, strips browser
-credentials and origin headers, and adds the daemon bearer token before
-forwarding. The daemon token stays in the gateway. A page script can make API
-requests whenever its browser has access to the gateway, so the server's content
-security policy and the client's handling of untrusted transcript content are
-security boundaries. Static files are read from disk on each request, while
-`appPolicy` (including `'wasm-unsafe-eval'` in `script-src` for the WebAssembly
-Markdown renderer) lives in the running `albedo-web` binary.
+credentials and origin headers, and adds the daemon bearer token before it
+forwards the request. The daemon token stays in the gateway. A page script can
+make API requests whenever its browser can reach the gateway. The server's
+content security policy and the client's handling of untrusted transcript
+content are therefore security boundaries. Static files come from disk on each
+request. `appPolicy` lives in the running `albedo-web` binary, and its
+`script-src` includes `'wasm-unsafe-eval'` for the WebAssembly Markdown
+renderer.
 
-The [gateway command](../cli/internal/cli/web.go) resolves the listen address.
-`--no-auth` overrides the automatic sign-in policy. Under that policy,
-loopback-only gateways skip sign-in unless a public URL or Tailscale HTTPS
+The [gateway command](../cli/internal/cli/web.go) picks the listen address.
+`--no-auth` overrides the automatic sign-in rule. Under that rule, a
+loopback-only gateway skips sign-in unless a public URL or Tailscale HTTPS
 publishes the listener. `--public-url` adds an allowed host and origin for a
-proxy and sets the printed link. `--bind-url` sets the socket address. When an
-explicit wildcard bind reaches more interfaces,
-[Access](../cli/internal/webui/access.go) allows known local IP addresses and
-configured names as request hosts. Allowed networks still filter the source
-addresses that can connect. See
-[listen address and sign-in settings](../docs/web.md#choose-the-listen-address)
-for the operator settings. The
-[CLI config package](../cli/internal/config/web.go) resolves the flag,
-environment, and file values.
+proxy and sets the printed link. `--bind-url` sets the socket address. When a
+wildcard bind reaches more interfaces,
+[`Access`](../cli/internal/webui/access.go) allows known local IP addresses and
+configured names as request hosts. Allowed networks still filter which source
+addresses can connect. Read the operator settings in
+[Choose the listen address](../docs/web.md#choose-the-listen-address). The
+[CLI config package](../cli/internal/config/web.go) resolves flag, environment,
+and file values. A gateway without sign-in and without `--public-url` refuses a
+request that carries `Forwarded`, `X-Forwarded-*`, or `X-Real-IP`. See the check
+in [`server.go`](../cli/internal/webui/server.go).
 
 [`backgroundWeb`](../cli/internal/cli/web_background.go) reuses a live gateway
-of the same build instead of replacing it. Each gateway records the SHA-256 of
-its own executable as `build` in `web.json`. The CLI stops
-[a detached gateway from another build](../cli/internal/cli/web_upgrade.go) and
-starts it again with its recorded options, port, web files, and key. The CLI
-signals the process only after the process proves that it owns the manifest. To
-prove ownership, the process answers a challenge at `/.albedo/gateway` with the
-secret in `web.json`. The CLI leaves a gateway that cannot prove ownership
-running, and the command prints how to restart it. That case covers a gateway
-from a release before this check, a gateway running in the foreground, and
-another process on the recorded port. A replacement never reaches beyond
-loopback without sign-in unless the recorded gateway already did. If the
-replacement fails to start, the old options are written back for the next
-`albedo web`.
+from the same build. Each gateway records the SHA-256 of its own executable as
+`build` in `web.json`. For a gateway from another build, the CLI stops the
+detached process and starts it again with its recorded options, port, web files,
+and key. See [`web_upgrade.go`](../cli/internal/cli/web_upgrade.go). The CLI
+signals a process only after that process proves it owns `web.json`. It proves
+ownership by answering a challenge at `/.albedo/gateway` with the secret from
+`web.json`. A gateway that cannot prove ownership stays running, and the command
+prints how to restart it. That case covers a gateway from a release before this
+check, a gateway in the foreground, and another process on the recorded port. A
+replacement never reaches beyond loopback without sign-in unless the recorded
+gateway already did. If the replacement fails to start, the CLI writes the old
+options back for the next `albedo web`.
 
-The CLI restarts a CLI login service through its service manager when the
-service starts this installation. The CLI leaves a declared service to its
-owner. Home Manager restarts its unit when the package changes. The CLI also
-replaces a gateway from another build after it restarts the daemon for a build
-mismatch ([entrypoint](../cli/internal/entrypoint/lifecycle.go)). Package
-upgrades restart service gateways with
-[restart-web.sh](../release/packages/restart-web.sh). Without any of these, a
-gateway started before an upgrade keeps its old binary and serves the new page
-without the `albedo-gateway` tag. The page then shows the pairing screen until
-the user runs `albedo web --stop` and `albedo web`. See
-[updating](../docs/web.md#updating).
+The CLI restarts a CLI login service through its service manager when that
+service starts this installation. It leaves a declared service to its owner.
+Home Manager restarts its unit when the package changes. The CLI also replaces a
+gateway from another build after it restarts the daemon for a build mismatch.
+See [`entrypoint`](../cli/internal/entrypoint/lifecycle.go). Package upgrades
+restart service gateways with
+[`restart-web.sh`](../release/packages/restart-web.sh). Without one of these
+actions, a gateway started before an upgrade keeps its old binary. It serves the
+new page without the `albedo-gateway` mark, and the page shows the pairing
+screen until the user runs `albedo web --stop` and `albedo web`. Read
+[Updating](../docs/web.md#updating).
 
-## Hosted client
+## Paired browser
 
-There is one web build. `albedo web` serves it for the daemon on its machine,
-and a static host serves the same files for pairing. The page tells the two
-apart at startup in [`mode.ts`](../web/src/lib/mode.ts). The
-[gateway](../cli/internal/webui/server.go) adds an `albedo-gateway` meta tag to
-the page it serves. A page without the tag shows the pairing screen and uses the
+One web build serves both ways. `albedo web` serves the files for the daemon on
+its computer. A static site serves the same files for pairing. The page tells
+the two apart at startup in [`mode.ts`](../web/src/lib/mode.ts). The
+[gateway](../cli/internal/webui/server.go) adds a meta tag named
+`albedo-gateway` to the page it serves. `paired` in `mode.ts` is true when that
+tag is absent. A page with `paired` true shows the pairing screen and uses the
 iroh transport. The Vite dev server and `vite preview` add the same tag. Run
-`npm --prefix web run dev -- --mode hosted` to work on pairing without a daemon
-behind the page. Read `hosted` from `mode.ts` for a view that differs. Do not
-branch on a build flag, and do not add a second build or output.
+`npm --prefix web run dev -- --mode site` to work on pairing with no daemon
+behind the page. Read `paired` from `mode.ts` when a view must differ. Do not
+branch on a build flag. Do not add a second build or a second output.
 
-Run `nix build .#albedo-web` and serve the contents of `result/`. The web
-package builds independently of the CLI (`albedo-client`) and daemon
-(`albedo-daemon`). To build it with npm, run the
-[binding build script](../native/iroh/build-web.sh), then
+Run `nix build .#albedo-web` and serve the contents of `result/`. That package
+builds on its own, apart from the CLI package (`albedo-client`) and the daemon
+package (`albedo-daemon`). To build with npm, run the
+[binding build script](../native/iroh/build-web.sh) first. Then run
 `npm --prefix web run build`, which writes `web/dist`.
 [Vite](../web/vite.config.ts) reads the pairing bindings from
-`native/iroh/web-dist` or the directory in `ALBEDO_IROH_WEB`. Without bindings
-and without that variable, the build still serves `albedo web`, and a page
-opened from a static host cannot pair. The bindings load only when a page pairs.
+`native/iroh/web-dist` or from the directory in `ALBEDO_IROH_WEB`. Without
+bindings and without that variable, the build still serves `albedo web`. A page
+from a static site then cannot pair. The bindings load only when a page pairs.
 
-Serve the hosted output at the root of an HTTPS origin. Serve the WebAssembly
-file as `application/wasm`. If the host sets a content security policy, allow
-`https:` and `wss:` in `connect-src`, allow `'wasm-unsafe-eval'` in
-`script-src`, and allow `blob:` in `img-src` and `media-src` for transcript
-attachments.
+Serve the files at the root of an HTTPS origin. Serve the WebAssembly file as
+`application/wasm`. If the site sets a content security policy, allow `https:`
+and `wss:` in `connect-src`. Allow `'wasm-unsafe-eval'` in `script-src`. Allow
+`blob:` in `img-src` and `media-src` for transcript attachments.
 
-Run `albedo pair` on the daemon machine for an invitation link. The CLI draws a
-QR code when the destination terminal has room.
+Run `albedo pair` on the daemon's computer to create an invitation link. The CLI
+in [`web_pair.go`](../cli/internal/cli/web_pair.go) draws a QR code when the
+terminal has room for it.
 
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
-the pairing addresses and saves them with the grants in `iroh-grants.json`. The
-addresses are the relay and the web address that invitations open, which is
-`https://app.albedo.sh` by default. These addresses are not a
+the pairing addresses. It saves them with the grants in `iroh-grants.json`. The
+addresses are the relay and the web address that invitations open. The web
+address defaults to `https://app.albedo.sh`. These addresses do not belong to a
 [persisted settings](settings.md) group.
 
-`PATCH /server/iroh` changes the addresses for `albedo pair config` and the
+`PATCH /server/iroh` changes the addresses for `albedo pair config` and for the
 pairing settings form. The request needs `If-Match` with the ETag from the
-pairing listing. Every invitation reports the web address in `web_url`, and
-clients build the link from that field. Do not keep a second default or a
-client-side setting for either address. `albedo pair --url` overrides the web
-address for a single invitation. A relay change restarts the companion and drops
-the open invitation.
+pairing listing. Each invitation reports the web address in `web_url`, and
+clients build the link from that field. Do not keep a second default for either
+address, and do not add a client-side setting for one. `albedo pair --url`
+overrides the web address for one invitation. A relay change restarts
+`albedo-iroh` and drops the invitation still waiting.
 
-The companion's URL parser reads a host whose last label is a number in URL
-syntax, such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4 address.
-[`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) therefore
-accepts such a host only as four decimal octets without leading zeros.
+One address rule needs care. The URL parser in `albedo-iroh` reads a host whose
+last label looks numeric, such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4
+address. [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam)
+therefore accepts such a host only as four decimal octets without leading zeros.
 
-Follow the
-[pairing walkthrough](../docs/web.md#pair-a-browser-on-another-device).
+Read the user steps in
+[Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).
 [The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL
-fragment. Version 1 links can include a short local machine name and expiry for
-display. The [browser binding](../native/iroh/src/browser.rs) also accepts
-version 1 links without those fields. [Startup](../web/src/main.ts) removes the
-fragment before loading the pairing UI. An invitation opened in the same tab
-during an attempt waits for that attempt to finish before showing its own
-review.
+fragment. A version 1 link can carry a short computer name and an expiry for
+display. The [browser binding](../native/iroh/src/browser.rs) also accepts a
+version 1 link without those fields. [Startup](../web/src/main.ts) removes the
+fragment before it loads the pairing screen. An invitation opened in the same
+tab during an attempt waits for that attempt to finish before it shows its own
+review screen. [`invitation.ts`](../web/src/lib/invitation.ts) parses the link
+on the web side.
 
-[Pairing](../web/src/lib/Hosted.svelte) distinguishes the name supplied by the
-invitation from the endpoint authenticated by the
-[iroh binding](../native/iroh/src/browser.rs). The CLI and browser display the
-first 12 hex digits, in three groups of four, so the user can compare endpoints.
-The binding uses the full endpoint key, and the daemon decides whether an
-invitation has expired. If a custom relay or hosted URL makes the link too long
-for the QR encoder, open the printed link.
+[`Pairing.svelte`](../web/src/lib/Pairing.svelte) keeps two values apart. The
+invitation supplies a display name. The
+[iroh binding](../native/iroh/src/browser.rs) authenticates the endpoint. The
+CLI and the browser show the first 12 hex digits of the endpoint ID in three
+groups of four. The user compares those digits by eye. The binding uses the full
+endpoint key, and the daemon decides whether an invitation has expired. If a
+long relay address or web address makes the link too long for the QR encoder,
+the user opens the printed link instead.
 
-Pairing copy uses one vocabulary in the
-[pairing screen](../web/src/lib/Hosted.svelte),
-[pairing settings](../web/src/lib/settings/PairingSettings.svelte), and
-[`albedo pair`](../cli/internal/cli/web_pair.go). The daemon machine is "your
-computer" or the invitation's machine name, and its endpoint prefix is the
-"computer ID". Grants are "paired apps". Revoking one is "remove". Turning the
-opt-in off is "disable", and its state is "pairing is off"
-([`albedo pair disable`](../cli/internal/cli/web_pair.go)). Say what each action
-does to the browser and to the computer's list. Do not show daemon, endpoint,
-grant, or hosted-access terms in these flows.
+Pairing screens use one set of words. Keep it that way in
+[`Pairing.svelte`](../web/src/lib/Pairing.svelte), in
+[`PairingSettings.svelte`](../web/src/lib/settings/PairingSettings.svelte), and
+in [`web_pair.go`](../cli/internal/cli/web_pair.go). The daemon's computer is
+"your computer" or the name from the invitation. Its endpoint prefix is the
+"computer ID". A grant reads as a "paired app". Revoking one reads as "remove".
+Turning pairing off reads as "disable", and the off state reads as "pairing is
+off". Say what each action does to the browser and to the list on the computer.
+Keep the words daemon, endpoint, and grant out of these screens. Quote button
+labels as the files write them. The labels include **create invitation**, **pair
+this browser**, **open albedo**, and **forget this pairing**.
 
-The browser stores a non-extractable Web Crypto Ed25519 key in the hosted
-origin's IndexedDB. Web Storage holds the public signing key and pending
-metadata. A new pairing shows its authenticated computer ID and an **open
-albedo** action before starting the client. The same profile can reopen the page
-without another invitation. Each saved signing key has one active hosted tab. If
-another tab opens, it waits for the active tab to close and then connects
-automatically. Browser window popouts are available in the local client.
-Clearing site data removes the saved pairing. Pairing with a new invitation
-replaces the saved key. The hosted origin must be trusted to serve the client
-code that can use the key and displays daemon data.
+The browser stores a non-extractable Web Crypto Ed25519 key in IndexedDB on the
+website's origin. Web Storage holds the public key ID and the pending pairing
+data. A new pairing shows the authenticated computer ID and an **open albedo**
+button before it starts the client. The same browser profile can reopen the
+website without a new invitation. One tab per paired browser holds the
+connection at a time. A second tab waits for the first tab to close and then
+connects on its own. Browser popout windows stay off in a paired browser.
+Clearing site data removes the pairing. Pairing again with a new invitation
+replaces the saved key. The website's origin must be one you trust. It serves
+the code that can use the key, and it displays daemon data.
 
-[Hosted transport](../web/src/lib/iroh-transport.ts) uses the WebAssembly
-bindings to make daemon requests and open event and terminal sockets. Each
-exchange uses its own bidirectional QUIC stream. The binding reports connection
-closure to the transport, which reconnects without resending failed API
-operations. Existing session follows resume from their last handled cursor, and
-the session list refreshes when its follow returns. A definitive grant denial or
-a missing signing key stops retries. Use a new invitation to pair again.
+[`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
+bindings for daemon requests and for event and terminal sockets. Each exchange
+uses its own bidirectional QUIC stream. The binding reports a closed connection
+to the transport, and the transport reconnects. It does not resend a failed API
+operation. A session follow resumes from its last handled cursor, and the
+session list refreshes when its follow returns. A clear grant denial stops
+retries, and so does a missing signing key. The user pairs again with a new
+invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the shared
+request layer.
 
-The [wire module](../native/iroh/src/lib.rs) owns the length-prefixed JSON
-headers and the length-prefixed text or binary socket messages. HTTP body bytes
-stream directly after the headers. The
-[companion](../native/iroh/src/upstream.rs) allows ten seconds between chunks
-yielded by a request body and gives the daemon sixty seconds for response
-headers after the upload. It reports the two timeouts as distinct HTTP problems.
+The [wire module](../native/iroh/src/lib.rs) owns the message format. It defines
+length-prefixed JSON headers and length-prefixed text or binary socket messages.
+HTTP body bytes stream right after the headers.
+[`upstream.rs`](../native/iroh/src/upstream.rs) allows ten seconds between
+chunks from a request body. After the upload it gives the daemon sixty seconds
+to send response headers. It reports the two timeouts as two different HTTP
+problems.
 
-A page served by the gateway and a paired page use the same application views.
-The daemon's [hosted admission](../apps/albedo/src/albedo/http/http_iroh.gleam)
-checks the browser's grant and then handles the request like one from the
-gateway, so a paired page can call every route that the gateway's page can.
-Under `/server/iroh`, a paired page reaches the pairing management operations
-and never the companion's callbacks (`paired_route`). Do not add a route
-allowlist or hide a view on a paired page to limit what a paired app can do. A
-paired app can run commands as the daemon's user, so such a limit protects
-nothing. The event and terminal attachments use WebSockets. The companion
-[validates paths](../native/iroh/src/routes.rs) before forwarding so route
-separators and dot segments have the same meaning at both hops. Artifact
-previews and browser-tab artifact links require the local gateway's sandboxed
-frame routes. Hosted transcript attachments load through iroh and stay in the
-page as object URLs. Visible attachments that failed to load can retry on
-reconnect. Provider sign-in works from a paired page on another device. The
-daemon listens for an OAuth redirect on its own loopback address, which that
-browser cannot reach, so the user pastes the address that the provider's page
-ended on, or uses a device code. See [authentication](auth.md).
+A paired browser and the page from `albedo web` show the same views. The daemon
+checks the browser's grant in
+[`http_iroh.gleam`](../apps/albedo/src/albedo/http/http_iroh.gleam) and then
+handles the request as it handles one from the gateway. A paired browser can
+therefore call every route the gateway page can call. It can change settings,
+connect provider accounts, change extension settings, and manage pairing. Under
+`/server/iroh`, `paired_route` admits the pairing management operations and
+refuses the callbacks that belong to `albedo-iroh`. Unknown shapes under
+`/server/iroh` also get a refusal. Do not add a route allowlist for a paired
+browser. Do not hide a view in a paired browser to limit what it can do. A
+paired app can already run commands as the daemon's user, so such a limit
+protects nothing.
 
-### Deploy the hosted client
+Event and terminal attachments use WebSockets on both transports.
+[`routes.rs`](../native/iroh/src/routes.rs) checks each path before
+`albedo-iroh` forwards it. Route separators and dot segments then mean the same
+thing at both hops.
 
-The repository builds a container image of the site with
-[`web/Containerfile`](../web/Containerfile), from the repository root:
+Transcript attachments in a paired browser load through iroh and stay in the
+page as object URLs. An attachment on screen that failed to load can retry after
+a reconnect.
+
+Artifact previews work in a paired browser. The design lives in
+[Artifacts](artifacts.md#serving-and-isolation). In short, the app frames the
+static file `/artifact-frame.html` with a `sandbox` attribute, and the site
+sends a sandbox `Content-Security-Policy` for that path. The framed document
+gets an origin of its own. The app then answers that document's requests for the
+artifact's files over the paired connection through a message port. The **open
+in a browser tab** action does not appear in a paired browser. Only Chrome has
+had testing for this path.
+
+Provider sign-in works in a paired browser. A device-code sign-in needs no
+change. A sign-in that redirects to the daemon's loopback address cannot finish
+on another device, because that browser cannot reach the daemon's computer by
+loopback. [`SignIn.svelte`](../web/src/lib/settings/SignIn.svelte) and
+[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte) therefore show
+the paste box by default when `paired` is true. The user pastes the code, or the
+address the provider's page ended on. Read [authentication](auth.md) for the
+sign-in flows.
+
+### Deploy the static site
+
+The repository builds a container image of the site from
+[`web/Containerfile`](../web/Containerfile). Build it from the repository root.
 
 ```sh
 podman build -f web/Containerfile -t albedo-web .
 podman run --rm -p 8080:8080 albedo-web
 ```
 
-The image compiles the pairing bindings, builds the client with them, and serves
-it with Caddy on port 8080 as an unprivileged user. Put TLS in front of it.
-[`caddyfile.mjs`](../web/scripts/caddyfile.mjs) writes the server's
-configuration from the build's `_headers`, so the image always sends the policy
-that matches its page. Change the headers in `site-policy.mjs`, not in the
-generated configuration. The image holds no state and runs no daemon.
+The image builds the pairing bindings and then builds the client with them.
+Caddy serves the files on port 8080 as an unprivileged user. Put TLS in front of
+the container. [`caddyfile.mjs`](../web/scripts/caddyfile.mjs) writes the Caddy
+configuration from the build's `_headers` file. The image therefore sends the
+policy that matches its page. Change headers in
+[`site-policy.mjs`](../web/scripts/site-policy.mjs). Do not edit the generated
+Caddy configuration. The image holds no state and runs no daemon.
 
-Publish the contents of the `albedo-web` package (or the npm build in
-`web/dist`) on a dedicated HTTPS origin. The [build](../web/package.json) writes
-[`_headers`](../web/scripts/site-policy.mjs) for Cloudflare Pages and Netlify.
-On another static host, map those directives to response headers before
-publishing. Send the policy on the document and on any fallback that serves it.
-The built HTML carries a second copy of the content directives for a host that
-ignores `_headers`. That copy also has to allow what `albedo web` uses, so it
-permits same-origin frames and blob workers that the header policy forbids.
-`albedo web` sends its own stricter header as well. Only response headers can
-block framing of the document. If a host does not send them, another site can
-frame the pairing screen and trick a user into clicking through it. Every host
-must send `frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
+You can also publish the `albedo-web` package output, or the npm build in
+`web/dist`, on a dedicated HTTPS origin. The [build](../web/package.json) writes
+`_headers` in the form Cloudflare Pages and Netlify read. On another static
+host, turn those lines into response headers before you publish. Send the policy
+on the document and on any fallback that serves the document. The built HTML
+carries a second copy of the content directives for a host that ignores
+`_headers`. That copy must also allow what `albedo web` needs, so it permits
+same-origin frames and blob workers that the header policy forbids. `albedo web`
+sends its own stricter header as well. Only a response header can stop another
+site from framing the document. Without one, another site can frame the pairing
+screen and trick a user into clicking through it. Each host must send
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` on the document.
+
+One path needs its own rule. `/artifact-frame.html` must drop the site-wide
+policy and send the sandbox policy instead, with `frame-ancestors 'self'`. In
+`dist/_headers` the `! Header` lines do that drop. Cloudflare Pages reads that
+form, and the Caddy image above honors it through `caddyfile.mjs`. A host that
+ignores the rule still serves pairing and the workspace. Only artifact previews
+stay blocked.
+
 Serve JavaScript, WebAssembly, and CSS with their declared MIME types.
-Revalidate the document and cache the content-hashed assets as immutable. Keep
-matching assets available when switching the document to a new release.
+Revalidate the document. Cache the content-hashed assets as immutable. Keep the
+matching assets available when you switch the document to a new release.
 
-Only deploy the build's files to that origin. Keep uploads, user HTML, preview
-apps, reverse proxies, and analytics or tag-manager scripts on other origins.
-The script policy trusts files on the application's origin and the exact inline
-bootstrap in the built document. It allows WASM compilation and blocks general
-JavaScript evaluation. `connect-src` allows any HTTPS or WSS host, because each
-daemon [chooses its relay](../docs/daemon-lifecycle.md#pairing-process) and the
-invitation names it, so one site serves every relay. A script that ran on this
-origin could therefore send page data to any host, and the script policy is the
-only control that prevents it. Do not loosen `script-src`. Test pairing with the
-deployed headers.
+Deploy only the build's files to that origin. Keep uploads, user HTML, preview
+apps, and reverse proxies on other origins. Keep analytics and tag-manager
+scripts off the origin as well. The script policy trusts files on the app's
+origin and the exact inline bootstrap in the built document. It allows
+WebAssembly compilation and blocks general JavaScript evaluation. `connect-src`
+allows any HTTPS or WSS host. Each daemon chooses its relay, and the invitation
+names that relay, so one site serves every relay. A script running on this
+origin could therefore send page data to any host. The script policy is the only
+control that stops it. Do not loosen `script-src`. Test pairing against the
+headers you deploy.
 
-[Transcript Markdown](../web/src/lib/markdown.ts) renders raw tags as text,
-filters links, and converts remote images to links. A paired page fetches daemon
-attachments through iroh and shows them as image or media object URLs.
-[Artifact previews](../web/src/lib/views/ArtifactPreview.svelte) require the
-local gateway's sandboxed frame route. The static host's policy in `_headers`
-blocks frames. The policy embedded in the page allows same-origin frames and
-blob workers for the gateway. Keep the hosted static server free of API and
-frame routes. The site operator controls the JavaScript that can read the
-origin's signing key and daemon data. The response headers do not protect
-against a compromised build or origin.
+[`markdown.ts`](../web/src/lib/markdown.ts) renders raw tags as text. It filters
+links and turns remote images into links. A paired browser fetches daemon
+attachments through iroh and shows them as image or media object URLs. Keep API
+routes off the static site. Keep frame routes off it too, apart from the static
+`/artifact-frame.html` file. The site operator controls the JavaScript that can
+use the origin's signing key and read daemon data. Response headers do not
+protect against a compromised build or a compromised origin.
 
 ### Browser authentication
 
-The [browser key store](../web/src/lib/hosted-signers.ts) saves the private
-signing key as a non-extractable `CryptoKey` using IndexedDB structured cloning.
-Pairing writes the key and pending marker before contacting the daemon. If the
-daemon commits the grant and the browser loses the reply, the browser can prove
-possession with the pending key and finish saving the pairing.
+[`pairing-key.ts`](../web/src/lib/pairing-key.ts) stores the private signing key
+as a non-extractable `CryptoKey`. IndexedDB structured cloning carries the key.
+Pairing writes the key and a pending marker before it contacts the daemon. If
+the daemon saves the grant and the browser loses the reply, the browser can
+prove it holds the pending key and finish saving the pairing.
 
 The [browser binding](../native/iroh/src/browser.rs) uses a fresh iroh transport
-key for each connection. The companion sends a random challenge on the first
-stream. Both ends derive the proof transcript from the v1 domain label, the
-authenticated daemon endpoint ID, the challenge, TLS exporter bytes, and the
-typed request. The request includes the public signing key and distinguishes
-pairing, including the invitation code, from reconnect. The companion verifies
-the proof before it redeems an invitation or admits application streams. It
-looks up and revokes grants by the signing public key.
+key for each connection. `albedo-iroh` sends a random challenge on the first
+stream. Both ends build the proof text from the v1 domain label, the
+authenticated daemon endpoint ID, the challenge, the TLS exporter bytes, and the
+typed request. The request carries the public signing key. It also tells pairing
+apart from reconnect, and pairing carries the invitation code. `albedo-iroh`
+checks the proof before it redeems an invitation or admits an application
+stream. It looks up grants by public signing key, and revocation uses that key
+too.
 
-The daemon's pairing decisions are pure functions in
-[`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam): redeeming,
-revoking, renaming, disabling pairing, recording a connection, changing the
-addresses, and authorizing a forwarded request. They take the grants, the open
-invitation, and the clock readings as values. The iroh actor reads the clocks,
-calls them, saves what they return, and restarts the companion when asked. An
-invitation admits one signer. Redeeming it again with the same signer succeeds
-and changes nothing. Another signer that presents the live code gets 403
-`iroh_invitation_used`. Every other refusal, including a wrong code, is 403
-`iroh_invitation_forbidden`, and the code is checked first.
+The daemon makes its pairing decisions in pure functions in
+[`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam). The
+decisions cover redeeming, revoking, renaming, turning pairing off, recording a
+connection, changing the addresses, and admitting a forwarded request. Each
+function takes the grants, the invitation still waiting, and the clock readings
+as values. The iroh actor reads the clocks, calls the functions, saves what they
+return, and restarts `albedo-iroh` when a result asks for it. One invitation
+admits one signer. The same signer can redeem it again with no change. A
+different signer with the live code gets 403 `iroh_invitation_used`. Every other
+refusal gets 403 `iroh_invitation_forbidden`, and the daemon checks the code
+first.
+[`iroh_grants.gleam`](../apps/albedo/src/albedo/storage/iroh_grants.gleam) owns
+the file format for the saved grants.
 
-Test these decisions with property and model tests in `gleam test`, not
-end-to-end scenarios:
+Test these decisions with property and model tests in `gleam test`. Do not add
+end-to-end scenarios for them.
 
 - [`pairing_model_test`](../apps/albedo/test/albedo/lifecycle/pairing_model_test.gleam)
-  replays generated pairing histories against a model, with wall-clock jumps.
+  replays generated pairing histories against a model. It includes wall-clock
+  jumps.
 - [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing_configure_test.gleam)
-  covers address changes, tags, and companion restarts.
+  covers address changes, ETags, and restarts of `albedo-iroh`.
 - [`iroh_routes_test`](../apps/albedo/test/albedo/http/iroh_routes_test.gleam)
-  checks that a paired app reaches pairing management and never the companion's
-  callbacks. Change it together with `paired_route`.
+  checks that a paired app reaches pairing management and never reaches the
+  callbacks for `albedo-iroh`. Change this test together with `paired_route`.
 - [`iroh_addresses_test`](../apps/albedo/test/albedo/http/iroh_addresses_test.gleam)
-  fuzzes relay, web address, host, and name validation.
+  fuzzes relay, web address, host, and name checks.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
 
-Copying Web Storage or JSON metadata cannot copy the private key. Code running
-on the origin can still ask Web Crypto to sign. Browser and OS profile access,
-privileged extensions, and the integrity of the hosted site are part of the
-trust boundary. Hosted pairing requires Web Locks, IndexedDB, and Web Crypto
-Ed25519 on a secure origin.
+Copying Web Storage or JSON data cannot copy the private key. Code that runs on
+the origin can still ask Web Crypto to sign. Access to the browser profile and
+to the OS account counts as part of the trust boundary. A privileged browser
+extension does too, and so does the integrity of the website that serves the
+client. Pairing needs Web Locks, IndexedDB, and Web Crypto Ed25519 on a secure
+origin.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
-performs a real pairing. It starts a private snapshot daemon and a signed-in
-`albedo web` gateway, and serves `web/dist` as a static site with the headers in
-`web/dist/_headers`. [`probe.mjs`](../test/manual/iroh-pairing/probe.mjs) then
-drives the gateway's pairing settings and the static site in headless Chrome
-over the real relay. It checks the paste box, recovery after an interrupted
-promotion, a second browser refused a used invitation, copied Web Storage and
-invalid proofs refused, and a non-extractable key. It also checks rename,
-`albedo pair disable` and re-enabling, reconnection after browser and daemon
-restarts, pairing again while paired, and removal. A removed browser must forget
-its key and fail to pair again with its old invitation. Run it from the
-repository root in the Nix development shell:
+pairs a real browser. It starts a private snapshot daemon and a signed-in
+`albedo web` gateway. It serves `web/dist` as a static site with the headers
+from `web/dist/_headers`. [`probe.mjs`](../test/manual/iroh-pairing/probe.mjs)
+then drives the gateway's pairing settings and the static site in headless
+Chrome over the real relay. The probe checks the paste box and recovery after an
+interrupted promotion. It checks that a second browser gets a refusal for a used
+invitation. It checks that copied Web Storage fails and that a bad proof fails.
+It checks the non-extractable key. It also checks rename, disable and re-enable,
+reconnect after a browser restart and after a daemon restart, pairing again
+while paired, and removal. After removal the browser must forget its key, and
+its old invitation must fail. Run the probe from the repository root in the Nix
+development shell.
 
 ```sh
 ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
@@ -316,37 +358,43 @@ ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
   test/manual/iroh-pairing/run.sh
 ```
 
-`ALBEDO_DAEMON` is a launcher from `test/snapshot-daemon.sh`. Build `web/dist`
-first. The development shell supplies `playwright-core` through
-`PLAYWRIGHT_MODULE` and the `chrome-headless-shell` it drives. Set
-`ALBEDO_BUILD` to the same label for the CLI and daemon to avoid build-mismatch
-notices. The script stops the daemon, gateway, and companion on exit and keeps
-screenshots in `ALBEDO_PAIRING_EVIDENCE`.
+`ALBEDO_DAEMON` names a launcher from `test/snapshot-daemon.sh`. Build
+`web/dist` first. The development shell supplies `playwright-core` through
+`PLAYWRIGHT_MODULE` and supplies the `chrome-headless-shell` the probe drives.
+Set `ALBEDO_BUILD` to the same label for the CLI and the daemon to avoid
+build-mismatch notices. The script stops the daemon, the gateway, and
+`albedo-iroh` on exit. It keeps screenshots in `ALBEDO_PAIRING_EVIDENCE`.
 
 ## Gateway lifecycle
 
-`albedo web install` installs a login service on Linux or macOS and waits for
-the gateway to listen. The default is loopback on port 4317. The install command
-accepts `--bind-url`, `--port`, repeatable `--allow`, and the `--no-auth`
-override. Refreshing an active service restarts it when its bind URL, port,
-network selection, or auth override changes, or when the running gateway comes
-from another build. Refreshing a stopped service writes the next launch
-definition. A refresh from another shell keeps the saved `ALBEDO_WEB_DIST`,
-`ALBEDO_DAEMON`, and `ALBEDO_ROOT` overrides when that shell supplies no
-replacement. On macOS, stopping and starting the CLI service reloads the plist.
-Stop a detached gateway before installing.
+`albedo web install` installs a login service on Linux or on macOS. It then
+waits for the gateway to listen. The default service uses loopback on port 4317.
+The install command accepts `--bind-url`, `--port`, repeatable `--allow`, and
+the `--no-auth` override. See
+[`web_options.go`](../cli/internal/cli/web_options.go) and
+[`web_background.go`](../cli/internal/cli/web_background.go).
 
-On Linux, retrying an install that left the unit disabled enables and starts it.
-An enabled, stopped unit stays stopped on refresh. The CLI checks for systemd
-drop-ins before controlling an existing CLI registration and refuses unsupported
-overrides. [Web service discovery](../cli/internal/loginservice/web.go) owns
-these checks.
+Refreshing an active service restarts it in four cases. The restart happens when
+the bind URL changes, when the port changes, when the network selection or auth
+override changes, and when the running gateway comes from another build.
+Refreshing a stopped service writes the definition for its next launch. A
+refresh from another shell keeps the saved `ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`,
+and `ALBEDO_ROOT` values when that shell gives no replacement. On macOS,
+stopping and starting the CLI service reloads the plist. Stop a detached gateway
+before you install.
 
-`albedo web status` and `status --json` inspect the service registration,
-manager state, and live listener without starting a daemon. `albedo web --stop`
-stops the gateway. `albedo web uninstall` removes the CLI registration. The
-older `--allow … --save` and `--save` commands still save and forget the
-daemon's network preferences. Home Manager owns its own service definition. See
+On Linux, retrying an install that left the unit disabled enables the unit and
+starts it. An enabled unit that sits stopped stays stopped on a refresh. The CLI
+checks for systemd drop-ins before it controls an existing CLI registration. It
+refuses an override it does not support.
+[Web service discovery](../cli/internal/loginservice/web.go) owns these checks.
+
+`albedo web status` and `albedo web status --json` inspect the service
+registration, the manager state, and the live listener. They start no daemon.
+`albedo web --stop` stops the gateway. `albedo web uninstall` removes the CLI
+registration. The older `--allow … --save` form still saves network choices, and
+`--save` on its own forgets them. Home Manager owns its service definition. Read
+the
 [Home Manager web service](../docs/home-manager.md#run-the-web-gateway-at-login).
 
 ## Session navigation
@@ -409,10 +457,14 @@ acknowledgement. Terminal failure batches leave that cursor intact. With SSE
 fallback, hiding the tab cancels foreground follows waiting for a connection
 slot as well as open connections.
 
-The client also renders artifacts, which have a separate `/frame/` path in
-[`Server.ServeHTTP`](../cli/internal/webui/server.go). The frame handler applies
-sandbox headers and forwards artifact requests separately from authenticated
-`/api` requests. See [artifacts](artifacts.md) for their execution boundary.
+The client also renders artifacts. The page from `albedo web` loads them from a
+separate `/frame/` path in
+[`Server.ServeHTTP`](../cli/internal/webui/server.go). That handler sends
+sandbox headers and forwards artifact requests apart from authenticated `/api`
+requests. A paired browser frames `/artifact-frame.html` instead and answers its
+requests over the paired connection. Read
+[Artifacts](artifacts.md#serving-and-isolation) for both paths and for the
+limits of the paired path.
 
 [`DisplayView.svelte`](../web/src/lib/views/DisplayView.svelte),
 [`DisplayNode.svelte`](../web/src/lib/nodes/DisplayNode.svelte), and
@@ -825,8 +877,8 @@ and Chrome clamps a scroller carried out of the page that way to its top before
 instead of putting them back into slots that are about to go. A parked host also
 carries its own `visibility: hidden`, cleared after it moves back into a slot.
 Without that, Chrome can keep the parking's inherited `visibility: hidden` on a
-host that `moveBefore` returns to its slot, and the window stays invisible.
-Hosted windows read their owning board via `windowBoard()` in
+host that `moveBefore` returns to its slot, and the window stays invisible. A
+window in a slot reads its owning board via `windowBoard()` in
 [`boards.svelte.ts`](../web/src/lib/boards.svelte.ts) (`BOARD_CONTEXT` set in
 [`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
 `boards.board`, so parked windows stay isolated from the active board.

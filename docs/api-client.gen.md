@@ -90,31 +90,31 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
-## disableHostedWeb
+## disablePairing
 
 `DELETE /server/iroh`
 
 Recovery: `no-automatic-replay`.
 
-## listHostedBrowsers
+## listPairedBrowsers
 
 `GET /server/iroh/browsers`
 
 Recovery: `safe-read`.
 
-## renameHostedBrowser
+## renamePairedBrowser
 
 `PATCH /server/iroh/browsers/{signer_id}`
 
 Recovery: `no-automatic-replay`.
 
-## revokeHostedBrowser
+## revokePairedBrowser
 
 `DELETE /server/iroh/browsers/{signer_id}`
 
 Recovery: `no-automatic-replay`.
 
-## inviteHostedBrowser
+## createPairingInvitation
 
 `POST /server/iroh/invitations`
 

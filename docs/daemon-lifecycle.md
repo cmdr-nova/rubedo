@@ -63,55 +63,66 @@ The current client does not call older API routes.
 
 ## Pairing process
 
-The daemon starts `albedo-iroh` when you first create a
-[pairing invitation](web.md#pair-a-browser-on-another-device), and at daemon
-startup while pairing is on. The packaged and checkout launchers select their
-bundled executable. Set `ALBEDO_IROH_BIN` to override that path. A daemon with
-neither a bundled path nor an override searches its own `PATH`.
+Pairing needs a second process next to the daemon. That process is
+`albedo-iroh`. It registers with a relay, accepts connections from paired
+browsers, and forwards each request to the daemon on loopback. Read
+[Pair a browser on another device](web.md#pair-a-browser-on-another-device) for
+the user steps.
 
-The companion registers with the relay saved by
-`albedo pair config --relay <origin>` or the **relay** field in **settings →
-pairing**. Saving a different relay restarts the companion at once while pairing
-is on. With none saved, the daemon uses `ALBEDO_IROH_RELAY` from its
-environment, which it reads when the companion starts. Home Manager sets that
-variable from `services.albedo.irohRelay`. With neither, the daemon uses the
-built-in relay. New invitations carry the selected relay. Browsers that saved
-the old relay need a fresh invitation. The web client connects to whichever
-relay the invitation names.
+The daemon starts `albedo-iroh` when you create the first invitation. It also
+starts the process at daemon startup while pairing stays on. A daemon that never
+pairs starts no such process and contacts no relay. Packaged launchers and the
+checkout launcher select the bundled `albedo-iroh`. Set `ALBEDO_IROH_BIN` to use
+another path. A daemon with no bundled path and no override searches its `PATH`.
 
-The companion keeps its endpoint key in `iroh/` under the daemon home. Its
-bearer token lasts for the life of the companion process and grants access to
-the pairing callbacks and browser routes on daemon loopback.
+The relay comes from the value you saved with
+`albedo pair config --relay <origin>` or with the **relay** field in **settings
+→ pairing**. Saving a different relay restarts `albedo-iroh` at once while
+pairing is on. With no saved relay, the daemon reads `ALBEDO_IROH_RELAY` from
+its environment when the process starts. Home Manager sets that variable from
+`services.albedo.irohRelay`. With neither value, the daemon uses the built-in
+relay. Each new invitation names the selected relay, and the browser connects to
+the relay its invitation names. A browser that saved the old relay needs a fresh
+invitation after a change.
 
-The [hosted lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam)
-restarts the companion with a fresh bearer and backs off after failed starts.
-The daemon's local listener stays available while the actor retries, with the
-wait between starts capped at 60 seconds. A lost companion clears the
-outstanding invitation. The actor bounds each wait for an invitation. A newer
-request replaces a pending wait, and disabling pairing cancels it. The daemon
-preserves the opt-in flag and browser grants in `iroh-grants.json`. It closes
-the companion's input pipe on disable or daemon exit, which tells the companion
-to shut down.
+`albedo-iroh` keeps its endpoint key in `iroh/` under the daemon home. The
+daemon gives the process a bearer token for its loopback calls. That token lasts
+for the life of the process. It opens the pairing callbacks and the routes the
+process forwards for paired browsers.
 
-[The companion API](api-internal-companion.gen.md) uses the browser's proven
-Ed25519 public signing key. Gleam checks membership on each new request. The
-companion also checks about once per second for each active connection. It
-closes the connection when a check says the grant is gone, or after four checks
-in a row that the daemon could not answer. Revocation leaves previously admitted
-work running. A revoked key stays revoked. The browser creates a new key when
-you pair again.
+The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) runs
+the process. The actor restarts it after a failure and gives each start a fresh
+bearer token. The wait between starts grows and caps at 60 seconds. The daemon's
+local listener stays up while the actor retries. Losing the process clears the
+invitation still waiting. Each wait for an invitation has a time limit. A newer
+request replaces a wait still pending, and turning pairing off cancels the wait.
+The daemon closes the process's input pipe when you turn pairing off and when
+the daemon exits. The process reads that closure as its shutdown signal.
 
-The actor updates the last-connected date on an accepted pairing or reconnect.
-The companion's membership polls and API traffic leave this date alone. A live
-list reads the updated value immediately. Connection-only writes batch across
-browsers on a one-minute timer. Grant changes also save the latest dates, and a
-daemon exit before a flush can lose recent connection dates. The private version
-1 file stores the opt-in, grants, and revoked public signing keys.
+The daemon saves the pairing on/off state and the list of paired apps in
+`iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
+grants, and the public keys you revoked.
 
-Restoring an older copy of `iroh-grants.json` can restore a revoked grant and
-turn paired connections back on. If you restore a daemon home with its old
-endpoint key, review the grants and opt-in before making the companion
-reachable.
+For each request, the daemon checks the browser's public Ed25519 key against
+that list. [The pairing API](api-internal-companion.gen.md) defines those calls.
+`albedo-iroh` also asks the daemon about once a second whether each connected
+key is still paired. It closes a connection when the daemon says the grant is
+gone. It tolerates three checks in a row that the daemon could not answer and
+closes the connection on the fourth. Revoking a key does not stop work already
+running. A revoked key stays revoked. The browser makes a new key when you pair
+it again.
+
+The actor records the last connection date when a pairing succeeds or a browser
+reconnects. The one-second checks and normal requests leave that date alone. A
+list you read while the daemon runs shows the new date at once. The daemon
+writes connection dates to disk in batches on a one-minute timer. A grant change
+writes the latest dates too. A daemon exit before the next batch can lose recent
+connection dates.
+
+Restoring an older copy of `iroh-grants.json` can bring back a revoked grant. It
+can also turn pairing back on. If you restore a daemon home with its old
+endpoint key, review the grants and the on/off state before you let the process
+become reachable again.
 
 ## Daemon log
 

@@ -79,15 +79,15 @@ connects to the local daemon and can start it on demand. Set
 }
 ```
 
-By default, `services.albedo.web.allowedNetworks` is `null`. Like `albedo web`,
-the gateway uses saved networks first. With none saved and no explicit bind URL,
-it serves the tailnet when available, or loopback alone otherwise. Set
-`allowedNetworks = [];` for loopback only, or set a list such as
-`[ "192.168.1.0/24" ]` to select networks.
+`services.albedo.web.allowedNetworks` defaults to `null`. Like `albedo web`, the
+gateway uses saved networks first. With no saved networks and no bind URL, it
+serves the tailnet when one is available. Otherwise it serves loopback alone.
+Set `allowedNetworks = [];` for loopback only. Set a list such as
+`[ "192.168.1.0/24" ]` to choose networks yourself.
 
-Set `services.albedo.web.bindURL` to choose the address explicitly. For example,
-the following listens on all IPv4 interfaces and admits clients on the given
-network and loopback.
+Set `services.albedo.web.bindURL` to choose the listen address. The example
+below listens on all IPv4 interfaces. It admits clients on the given network and
+on loopback.
 
 ```nix
 services.albedo.web = {
@@ -97,25 +97,26 @@ services.albedo.web = {
 };
 ```
 
-If the URL omits its port, the gateway uses `services.albedo.web.port`. For an
-explicit loopback listener, use `"http://127.0.0.1"`. With a non-loopback bind
-URL and no explicit or saved network filters, peers can connect wherever the
-listener is reachable. An empty `allowedNetworks` list requires a loopback
-listener.
+If the URL has no port, the gateway uses `services.albedo.web.port`. Use
+`"http://127.0.0.1"` for a loopback listener. With a non-loopback bind URL and
+no network list, any device that can reach the listener can connect. An empty
+`allowedNetworks` list requires a loopback listener.
 
-With `services.albedo.web.noAuth = null;` (the default), loopback-only gateways
-open without sign-in. Non-loopback listeners, public URLs, and Tailscale Serve
-require sign-in. Set `noAuth = false;` to require sign-in even on loopback, or
-`noAuth = true;` to disable it. When sign-in is disabled, every peer that can
-reach the gateway and passes its network filters can control the daemon without
-signing in. For this service, Home Manager supplies `bindURL` and `noAuth`
-independently of the CLI configuration and environment.
+`services.albedo.web.noAuth` defaults to `null`. A loopback gateway then opens
+without sign-in. A non-loopback listener requires sign-in, and so do a public
+URL and Tailscale Serve. Set `noAuth = false;` to require sign-in on loopback
+too. Set `noAuth = true;` to turn sign-in off. With sign-in off, every device
+that can reach the gateway and pass its network checks can control the daemon.
+Home Manager sets `bindURL` and `noAuth` for this service on its own. The CLI
+configuration and the environment do not change them.
 
 The package defaults to `services.albedo.package`. The gateway uses the same
-home and writes to `web.log`. Use `albedo web status --json` to inspect it and
-`albedo web` to open its link. See
-[web access](web.md#use-it-from-your-other-devices) for standalone gateway
-options.
+home and writes to `web.log`. Run `albedo web status --json` to inspect the
+gateway. Run `albedo web` to open its link. Read
+[Use it from your other devices](web.md#use-it-from-your-other-devices) for the
+gateway options outside Home Manager. Set `services.albedo.irohRelay` to choose
+the relay that paired browsers connect through. Leave it unset to use the
+built-in relay.
 
 Before enabling the declaration, stop a detached gateway with
 `albedo web --stop` or remove a CLI-installed web service with

@@ -52,6 +52,53 @@ as declared in the
 [extension instructions](../extensions/artifacts/src/albedo_ext_artifacts/extension.gleam).
 Treat page content as executable code, not as trusted daemon code.
 
+The page that `albedo web` serves loads an artifact from the gateway's `/frame/`
+route. [`Server.ServeHTTP`](../cli/internal/webui/server.go) sends a sandbox
+`Content-Security-Policy` header on that route. The sandbox gives the artifact's
+document an origin of its own.
+
+A paired browser has no gateway and no `/frame/` route to load. A static site
+cannot add one. The app therefore frames the static file
+[`/artifact-frame.html`](../web/public/artifact-frame.html) with the `sandbox`
+attribute. See
+[`ArtifactView.svelte`](../web/src/lib/views/ArtifactView.svelte). The site also
+sends a sandbox `Content-Security-Policy` for that path. Read the header rule in
+[Deploy the static site](web.md#deploy-the-static-site). Either sandbox alone
+gives the document an origin of its own, away from the app's key and data. The
+framed document checks that its origin is `null` and does nothing when the check
+fails.
+
+The app answers that document's requests itself.
+[`serveFrame`](../web/src/lib/artifact-frame.ts) takes each request over a
+message port, fetches the file through the paired connection, and posts the
+bytes back. The framed document then writes the artifact's page into itself. It
+swaps the file references it can see in the parsed page for blob URLs. It also
+replaces `fetch` so the page's own requests for its files, and the bridge's
+saves, go back through the port.
+
+`frameRequest` in [`artifact-frame.ts`](../web/src/lib/artifact-frame.ts)
+decides what the page may reach. The page stays untrusted. The function admits a
+`GET` or a `HEAD` for a file under the artifact's own `/frame/{id}.{key}/` root.
+It admits a `POST` only to that artifact's `.albedo/state` and `.albedo/errors`
+paths. It refuses a path with a dot segment, a backslash, an empty middle
+segment, or an escaped dot, slash, or backslash. Everything else gets a refusal,
+and an admitted request maps to `/api/extensions/artifacts` plus the frame path.
+[`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs) pins this
+rule with examples and with a property test. Do not widen `frameRequest` without
+a test that shows the wider rule still keeps the page inside its own artifact.
+
+Four kinds of reference do not load on this path. A reference the page builds
+while it runs does not load. An example is `img.src = './x.png'`. A relative
+`import` inside a module script does not load. `XMLHttpRequest` does not load,
+because the framed document replaces only `fetch`. A `srcset` reference does not
+load, because the document swaps only the attributes it lists. The **open in a
+browser tab** action does not appear in a paired browser. See
+[`ArtifactTab.svelte`](../web/src/lib/ArtifactTab.svelte). A site that ignores
+the `/artifact-frame.html` header rule serves pairing and the workspace, and
+only artifact previews stay blocked. The paired preview path has had testing
+only in Chrome. The manual check is
+[`test/manual/artifact-frame/probe.mjs`](../test/manual/artifact-frame/probe.mjs).
+
 ## Waiting for versions
 
 [`waiting`](../extensions/artifacts/src/albedo_ext_artifacts/waiting.gleam) owns

@@ -1342,8 +1342,8 @@ paths:
       x-albedo-recovery: no-automatic-replay
   /server/iroh/invitations:
     post:
-      operationId: inviteHostedBrowser
-      summary: Enable hosted access and issue a five-minute invitation
+      operationId: createPairingInvitation
+      summary: Turn pairing on and issue a five-minute invitation
       tags:
         - server
       requestBody:
@@ -1376,8 +1376,8 @@ paths:
       x-albedo-recovery: no-automatic-replay
   /server/iroh/browsers:
     get:
-      operationId: listHostedBrowsers
-      summary: List paired hosted browsers
+      operationId: listPairedBrowsers
+      summary: List paired browsers
       tags:
         - server
       responses:
@@ -1407,7 +1407,7 @@ paths:
       x-albedo-recovery: safe-read
   /server/iroh/browsers/{signer_id}:
     get:
-      operationId: authorizeHostedBrowser
+      operationId: checkPairedBrowser
       summary: Check a browser grant using the companion bearer
       tags:
         - server
@@ -1433,8 +1433,8 @@ paths:
       x-albedo-audience: internal-companion
       x-albedo-recovery: safe-read
     patch:
-      operationId: renameHostedBrowser
-      summary: Rename a hosted browser grant
+      operationId: renamePairedBrowser
+      summary: Rename a paired browser
       tags:
         - server
       parameters:
@@ -1465,8 +1465,8 @@ paths:
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
     delete:
-      operationId: revokeHostedBrowser
-      summary: Revoke a hosted browser grant
+      operationId: revokePairedBrowser
+      summary: Remove a paired browser
       tags:
         - server
       parameters:
@@ -1490,7 +1490,7 @@ paths:
       x-albedo-recovery: no-automatic-replay
   /server/iroh/browsers/{signer_id}/connected:
     post:
-      operationId: recordHostedBrowserConnection
+      operationId: recordPairedBrowserConnection
       summary: Check a browser grant and record a completed iroh authentication
       tags:
         - server
@@ -1517,8 +1517,8 @@ paths:
       x-albedo-recovery: no-automatic-replay
   /server/iroh:
     delete:
-      operationId: disableHostedWeb
-      summary: Disable hosted access and preserve paired browser grants
+      operationId: disablePairing
+      summary: Turn pairing off and keep the paired browsers
       tags:
         - server
       responses:
@@ -1619,7 +1619,7 @@ paths:
       x-albedo-recovery: no-automatic-replay
   /server/iroh/redeem:
     post:
-      operationId: redeemHostedBrowserInvitation
+      operationId: redeemPairingInvitation
       summary:
         Redeem the current invitation for the verified browser signing key
       description:
@@ -9981,8 +9981,7 @@ components:
         enabled:
           type: boolean
           description:
-            Whether hosted access is enabled. The companion may still be
-            starting.
+            Whether pairing is on. The companion may still be starting.
         browsers:
           type: array
           items:
