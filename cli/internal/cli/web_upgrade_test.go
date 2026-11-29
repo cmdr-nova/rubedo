@@ -318,6 +318,63 @@ func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
 				t.Fatalf("the old gateway was stopped for a replacement that could not start (%d starts)", len(*launches))
 			}
 		})
+		// A gateway that outlives the grace period and is killed has exited, so
+		// its replacement starts, and a replacement that then fails is
+		// restored with the old options. One whose exit is not established
+		// may still serve, so nothing starts and its record stays.
+		for _, test := range []struct {
+			name      string
+			exitsOn   []syscall.Signal
+			startFail bool
+		}{
+			{name: "killed", exitsOn: []syscall.Signal{syscall.SIGKILL}},
+			{name: "killed and the start fails", exitsOn: []syscall.Signal{syscall.SIGKILL}, startFail: true},
+			{name: "exit not established"},
+		} {
+			t.Run(name+"/"+test.name, func(t *testing.T) {
+				upgradeHome(t)
+				old := startFakeGateway(t)
+				writeGateway(t, webui.ManifestPath(), old.record(options, "older-build", "0.0.0.0"))
+				model := modelProcesses(t)
+				for _, signal := range test.exitsOn {
+					model.exitsOn[signal] = true
+				}
+				var fail error
+				if test.startFail {
+					fail = errors.New("the replacement exited")
+				}
+				launches := fakeStarts(t, thisBuild, fail)
+				err := run(t)
+				if len(test.exitsOn) == 0 {
+					if err == nil || len(*launches) != 0 {
+						t.Fatalf("replaced a gateway that may still serve: %v, %d starts", err, len(*launches))
+					}
+					if kept, readErr := webui.ReadManifest(webui.ManifestPath()); readErr != nil || kept.PID != old.pid || kept.Restore {
+						t.Fatalf("web.json after an uncertain stop: %+v, %v", kept, readErr)
+					}
+					return
+				}
+				if len(*launches) != 1 {
+					t.Fatalf("started %d gateways after a forced stop, want 1", len(*launches))
+				}
+				if !test.startFail {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("a failed replacement reported success")
+				}
+				restarts := fakeStarts(t, thisBuild, nil)
+				if err := upgradeEntries["albedo web"](t); err != nil {
+					t.Fatal(err)
+				}
+				if len(*restarts) != 1 || !sameListener(launchedOptions(t, (*restarts)[0].Args), options) {
+					t.Fatalf("restored with %+v, want one start with %+v", *restarts, options)
+				}
+			})
+		}
 		t.Run(name+"/start fails", func(t *testing.T) {
 			upgradeHome(t)
 			old := startFakeGateway(t)
@@ -459,8 +516,6 @@ func TestAReusedPIDGetsNoSignal(t *testing.T) {
 			setup func(*processModel, int)
 			// signals the gateway itself receives.
 			want []syscall.Signal
-			// forced is a gateway that outlived the grace period.
-			forced bool
 		}{
 			{name: "taken after the proof", setup: func(m *processModel, pid int) {
 				m.afterProof = func() { m.replace(pid) }
@@ -478,7 +533,7 @@ func TestAReusedPIDGetsNoSignal(t *testing.T) {
 						m.replace(pid)
 					}
 				}
-			}, want: []syscall.Signal{syscall.SIGTERM}, forced: true},
+			}, want: []syscall.Signal{syscall.SIGTERM}},
 		} {
 			t.Run(name+"/"+test.name, func(t *testing.T) {
 				upgradeHome(t)
@@ -493,9 +548,6 @@ func TestAReusedPIDGetsNoSignal(t *testing.T) {
 				}
 				if got := model.received(old.pid, 0); !slices.Equal(got, test.want) {
 					t.Fatalf("the gateway got %v, want %v", got, test.want)
-				}
-				if test.forced {
-					return
 				}
 				if err != nil {
 					t.Fatal(err)

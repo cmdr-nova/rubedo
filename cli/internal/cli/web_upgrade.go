@@ -211,12 +211,13 @@ func replacementOptions(recorded webui.Manifest) webui.Options {
 	return options
 }
 
-// replaceDetached stops the recorded gateway and starts launch in its place.
-// When the replacement does not come up, it writes the recorded gateway back
-// as one to restore, so the next albedo web starts it with its options, and
-// says that the gateway is down.
+// replaceDetached stops the recorded gateway and starts launch in its place
+// once the old gateway is known to have exited, killed or not. A gateway that
+// may still serve keeps its record. When the replacement does not come up, it
+// writes the recorded gateway back as one to restore, so the next albedo web
+// starts it with its options, and says that the gateway is down.
 func replaceDetached(ctx context.Context, recorded webui.Manifest, launch gatewayLaunch) (webui.Manifest, error) {
-	if _, err := stopGateway(recorded); err != nil {
+	if result, err := stopGateway(recorded); !result.exited() {
 		return webui.Manifest{}, err
 	}
 	return startReplacement(ctx, recorded, launch)

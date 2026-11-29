@@ -64,7 +64,11 @@ to `--save`. On Linux it opens a pidfd for the recorded PID before it checks the
 proof, and sends `SIGTERM`, and `SIGKILL` after the grace period, through that
 pidfd. A process that takes the PID later gets no signal. Where no pidfd exists,
 it sends the proven gateway a stop request at `/.albedo/gateway`, signed with
-the secret and a one-time nonce from the gateway, and does not escalate. Do not
+the secret and a one-time nonce from the gateway, and does not escalate. It
+reports one of three outcomes: the gateway exited, it was killed and its exit
+was confirmed, or its exit was not established. A replacement starts after
+either confirmed exit. When the exit is not established, the old gateway may
+still serve, so the CLI keeps its `web.json` and returns the error. Do not
 signal a gateway by its bare PID, and do not replace this with a second proof
 just before a signal: the PID can still change in between. If the replacement
 fails to start, the CLI writes the old options back for the next `albedo web`.
