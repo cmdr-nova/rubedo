@@ -90,6 +90,41 @@ pub fn write_private(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
   replace(path, bytes, sync: True, mode: Some(0o600))
 }
 
+/// Why a durable replacement failed.
+pub type DurableError {
+  /// The file still holds its old bytes.
+  NotReplaced(WriteError)
+  /// The new bytes replaced the file, but syncing its directory failed. A
+  /// reader sees the new bytes, yet a crash could still bring back the old
+  /// ones. `sync_parent` finishes the job once it succeeds.
+  NotDurable(WriteError)
+}
+
+/// Replace `path` as `write_private` does, then sync its directory, so the
+/// replacement survives a crash or power loss once this returns `Ok`.
+pub fn write_private_durable(
+  path: String,
+  bytes: BitArray,
+) -> Result(Nil, DurableError) {
+  use _ <- result.try(
+    write_private(path, bytes) |> result.map_error(NotReplaced),
+  )
+  sync_parent(path) |> result.map_error(NotDurable)
+}
+
+/// Sync the directory that holds `path`, so a rename into it survives a
+/// crash.
+pub fn sync_parent(path: String) -> Result(Nil, WriteError) {
+  case open_file(dirname(path), [Read, Raw, Directory]) {
+    Error(reason) -> Error(write_error(reason))
+    Ok(device) -> {
+      let synced = posix(sync_file(device))
+      let _ = close_file(device)
+      synced
+    }
+  }
+}
+
 /// Replace `path` through an exclusive temporary file beside it, so a reader
 /// sees the old bytes or the new ones and never a part. The directory is
 /// created when needed. `mode` is set before any byte is written, and `sync`
@@ -223,6 +258,7 @@ type Mode {
   Binary
   Raw
   Exclusive
+  Directory
 }
 
 @external(erlang, "file", "read_file")
@@ -233,6 +269,9 @@ fn format_error(reason: Atom) -> Charlist
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(characters: Charlist) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
 
 @external(erlang, "filename", "absname")
 fn absname(path: String) -> String

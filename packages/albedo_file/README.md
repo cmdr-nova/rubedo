@@ -6,7 +6,9 @@ operations within the VM.
 - [`albedo_file`](src/albedo_file.gleam) exports `read`, `read_optional`,
   `read_prefix`, and `read_range` for whole or bounded byte reads.
 - `replace` writes through a temporary file. `write_private` writes with mode
-  `0600`, and `with_lock` serializes callers by path.
+  `0600`, and `with_lock` serializes callers by path. `write_private_durable`
+  also syncs the directory, and reports a failed directory sync apart from a
+  failure that left the old file in place.
 - [`albedo_file/info`](src/albedo_file/info.gleam) exposes path metadata and
   directory listings. [`albedo_file/revision`](src/albedo_file/revision.gleam)
   reads size and modification time for cache checks.

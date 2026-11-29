@@ -101,7 +101,11 @@ the daemon exits. The process reads that closure as its shutdown signal.
 
 The daemon saves the pairing on/off state and the list of paired apps in
 `iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
-grants, and the public keys you revoked.
+grants, and the public keys you revoked. The daemon flushes the file and its
+folder to disk before it reports a change as done, so a revoke or a disable it
+reported survives a power loss. If the folder cannot be flushed, the change
+still takes effect at once, but the daemon reports an error. It reports later
+pairing changes as failed until a flush succeeds.
 
 For each request, the daemon checks the browser's public Ed25519 key against
 that list. [The pairing API](api-internal-companion.gen.md) defines those calls.

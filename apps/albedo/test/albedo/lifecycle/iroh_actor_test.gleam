@@ -5,17 +5,22 @@
 //// and an invitation request can wait for the helper to become ready. These
 //// cases drive the real actor with a stand-in helper: `cat`, which runs until
 //// its input closes, under credentials the test reads back.
+////
+//// A revoke or a disable must also survive a crash once it is acknowledged.
+//// A stand-in grants file lets a test fail the directory sync after the new
+//// file is in place.
 
 import albedo/lifecycle/iroh.{type Caller, type Message, Local, Paired}
 import albedo/lifecycle/pairing
 import albedo/refusal.{type Refusal}
-import albedo/storage/iroh_grants.{Grants}
+import albedo/storage/iroh_grants.{type Grants, Grants}
 import albedo_bytes/ids
 import albedo_clock
 import albedo_ports
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option, None}
+import gleam/otp/actor
 import gleam/result
 
 const phone = "aaaaaaaa00000000000000000000000000000000000000000000000000000000"
@@ -28,11 +33,59 @@ const endpoint_id =
 const relay = "https://relay.example/"
 
 type Harness {
-  Harness(owner: Subject(Message), started: Subject(String))
+  Harness(
+    owner: Subject(Message),
+    started: Subject(String),
+    disk: Subject(Disk),
+  )
+}
+
+/// The stand-in grants file: what a reader sees, and whether a directory
+/// sync fails.
+type Disk {
+  Save(Grants, Subject(Result(Nil, iroh_grants.SaveError)))
+  Sync(Subject(Result(Nil, Nil)))
+  FailSync(Bool)
+  Visible(Subject(Grants))
+}
+
+type File {
+  File(visible: Grants, fail_sync: Bool)
+}
+
+fn disk() -> Subject(Disk) {
+  let assert Ok(started) =
+    actor.new(File(Grants(False, dict.new(), [], None, None), False))
+    |> actor.on_message(fn(file: File, message) {
+      case message {
+        Save(grants, reply) -> {
+          process.send(reply, case file.fail_sync {
+            True -> Error(iroh_grants.NotDurable)
+            False -> Ok(Nil)
+          })
+          actor.continue(File(..file, visible: grants))
+        }
+        Sync(reply) -> {
+          process.send(reply, case file.fail_sync {
+            True -> Error(Nil)
+            False -> Ok(Nil)
+          })
+          actor.continue(file)
+        }
+        FailSync(fail) -> actor.continue(File(..file, fail_sync: fail))
+        Visible(reply) -> {
+          process.send(reply, file.visible)
+          actor.continue(file)
+        }
+      }
+    })
+    |> actor.start
+  started.data
 }
 
 fn harness() -> Harness {
   let started = process.new_subject()
+  let disk = disk()
   let effects =
     iroh.Effects(
       find: fn() { albedo_ports.find_executable("cat") },
@@ -49,11 +102,12 @@ fn harness() -> Harness {
         #(port, credential)
       },
       load: fn() { Ok(Grants(False, dict.new(), [], None, None)) },
-      save: fn(_) { Ok(Nil) },
+      save: fn(grants) { process.call(disk, 1000, Save(grants, _)) },
+      sync: fn() { process.call(disk, 1000, Sync) },
     )
   let name = process.new_name("iroh_actor_test")
   let assert Ok(_) = iroh.start(effects, name)
-  Harness(process.named_subject(name), started)
+  Harness(process.named_subject(name), started, disk)
 }
 
 /// The credential of the helper the actor started next.
@@ -179,4 +233,42 @@ pub fn a_revoke_while_an_invitation_waits_for_the_helper_refuses_it_test() -> Ni
   let assert Ok(Nil) = iroh.call(harness.owner, iroh.Revoke(Local, phone, _))
   ready(harness, credential)
   assert code(answer(reply)) == option.Some("iroh_browser_forbidden")
+}
+
+pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
+  let harness = harness()
+  let #(credential, _) = paired(harness, phone)
+  process.send(harness.disk, FailSync(True))
+  assert code(iroh.call(harness.owner, iroh.Revoke(Local, phone, _)))
+    == option.Some("request_unavailable")
+  // The new file is in place, and the revoke is in force now.
+  let visible = process.call(harness.disk, 1000, Visible)
+  assert !dict.has_key(visible.browsers, phone)
+  assert visible.revoked == [phone]
+  assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
+    == Error(refusal.IrohBrowserForbidden)
+  // Nothing is acknowledged while the sync keeps failing, not even a retry
+  // that finds the app already removed.
+  assert code(iroh.call(harness.owner, iroh.Revoke(Local, phone, _)))
+    == option.Some("request_unavailable")
+  assert code(iroh.call(harness.owner, iroh.Rename(Local, laptop, "x", _)))
+    == option.Some("request_unavailable")
+  process.send(harness.disk, FailSync(False))
+  assert iroh.call(harness.owner, iroh.Revoke(Local, phone, _)) == Ok(Nil)
+  assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
+    == Error(refusal.IrohBrowserForbidden)
+}
+
+pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
+  let harness = harness()
+  let #(credential, _) = paired(harness, phone)
+  process.send(harness.disk, FailSync(True))
+  assert code(iroh.call(harness.owner, iroh.Disable(Local, _)))
+    == option.Some("request_unavailable")
+  assert !process.call(harness.disk, 1000, Visible).enabled
+  assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
+    == Error(refusal.IrohAuthenticationRequired)
+  process.send(harness.disk, FailSync(False))
+  assert iroh.call(harness.owner, iroh.Disable(Local, _)) == Ok(Nil)
+  assert !enabled(harness)
 }

@@ -121,7 +121,9 @@ pub type Effects {
     /// credential it was given.
     spawn: fn(String, String) -> Result(#(Port, String), Nil),
     load: fn() -> Result(Grants, Nil),
-    save: fn(Grants) -> Result(Nil, Nil),
+    save: fn(Grants) -> Result(Nil, iroh_grants.SaveError),
+    /// Makes the last save durable after it returned `NotDurable`.
+    sync: fn() -> Result(Nil, Nil),
   )
 }
 
@@ -137,6 +139,11 @@ type State {
     retry: Option(Reference),
     retry_ms: Int,
     flush_scheduled: Bool,
+    /// The grants file holds `grants`, but the save that wrote it could not
+    /// sync its directory, so a crash could bring back the file before it.
+    /// The change is in force here, and nothing is acknowledged until a sync
+    /// succeeds.
+    unsynced: Bool,
   )
 }
 
@@ -147,6 +154,7 @@ pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
       spawn: fn(binary, relay) { spawn(binary, home, port, relay) },
       load: fn() { iroh_grants.load(home) },
       save: fn(grants) { iroh_grants.save(home, grants) },
+      sync: fn() { iroh_grants.sync(home) },
     )
   let daemon = process.self()
   let _ =
@@ -196,6 +204,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         retry: None,
         retry_ms: initial_retry_ms,
         flush_scheduled: False,
+        unsynced: False,
       )
     process.send(subject, Boot)
     Ok(actor.initialised(state) |> actor.selecting(selector(state)))
@@ -236,8 +245,8 @@ fn request(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let state = case message {
     Invite(caller, deadline, name, reply) ->
-      case admitted(state, caller) {
-        Ok(Nil) -> request_invitation(state, caller, deadline, name, reply)
+      case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
+        Ok(state) -> request_invitation(state, caller, deadline, name, reply)
         Error(reason) -> {
           process.send(reply, Error(reason))
           state
@@ -304,8 +313,11 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         }
       }
     Redeem(token, code, id, name, reply) -> {
-      let #(state, outcome) = redeem(state, token, code, id, name)
-      process.send(reply, outcome)
+      let #(state, outcome) = case settled(state) {
+        Ok(state) -> redeem(state, token, code, id, name)
+        Error(reason) -> #(state, Error(reason))
+      }
+      process.send(reply, acknowledged(state, outcome))
       state
     }
     Authorize(token, id, reply) -> {
@@ -352,11 +364,13 @@ fn managed(
   reply: Subject(Result(value, Refusal)),
   apply: fn(State) -> #(State, Result(value, Refusal)),
 ) -> State {
-  let #(state, outcome) = case admitted(state, caller) {
-    Ok(Nil) -> apply(state)
+  let #(state, outcome) = case
+    admitted(state, caller) |> result.try(fn(_) { settled(state) })
+  {
+    Ok(state) -> apply(state)
     Error(reason) -> #(state, Error(reason))
   }
-  process.send(reply, outcome)
+  process.send(reply, acknowledged(state, outcome))
   state
 }
 
@@ -484,13 +498,46 @@ fn grants(state: State) -> Result(Grants, Refusal) {
   ))
 }
 
+/// Saves `next` and puts it in force. A save whose file is in place but not
+/// yet durable is in force too, because a restart would read that file: it
+/// answers `Ok` and marks the state unsynced, and `acknowledged` turns that
+/// into a refusal for the caller.
 fn save(state: State, next: Grants) -> #(State, Result(Nil, Refusal)) {
   case state.effects.save(next) {
-    Ok(_) -> #(State(..state, grants: Ok(next)), Ok(Nil))
-    Error(_) -> #(
-      state,
-      Error(refusal.Unavailable("Albedo could not save the pairing change.")),
+    Ok(_) -> #(State(..state, grants: Ok(next), unsynced: False), Ok(Nil))
+    Error(iroh_grants.NotDurable) -> #(
+      State(..state, grants: Ok(next), unsynced: True),
+      Ok(Nil),
     )
+    Error(iroh_grants.NotSaved) -> #(state, Error(not_saved()))
+  }
+}
+
+fn not_saved() -> Refusal {
+  refusal.Unavailable("Albedo could not save the pairing change.")
+}
+
+/// Retries the directory sync of an earlier save before an operation, so no
+/// later answer acknowledges a change a crash could still undo.
+fn settled(state: State) -> Result(State, Refusal) {
+  case state.unsynced {
+    False -> Ok(state)
+    True ->
+      case state.effects.sync() {
+        Ok(Nil) -> Ok(State(..state, unsynced: False))
+        Error(Nil) -> Error(not_saved())
+      }
+  }
+}
+
+/// `outcome`, unless the change behind it is not yet durable.
+fn acknowledged(
+  state: State,
+  outcome: Result(value, Refusal),
+) -> Result(value, Refusal) {
+  case state.unsynced, outcome {
+    True, Ok(_) -> Error(not_saved())
+    _, _ -> outcome
   }
 }
 
@@ -656,7 +703,7 @@ fn request_invitation(
     }
     False -> {
       let #(state, outcome) = enable(state)
-      case outcome {
+      case acknowledged(state, outcome) {
         Error(reason) -> {
           process.send(reply, Error(reason))
           state
@@ -859,7 +906,8 @@ fn flush_connections(state: State) -> State {
     Error(_) -> state
     Ok(grants) ->
       case save(state, grants) {
-        #(next, Ok(_)) -> next
+        #(next, Ok(_)) if !next.unsynced -> next
+        #(next, Ok(_)) -> schedule_flush(next)
         #(_, Error(_)) -> schedule_flush(state)
       }
   }

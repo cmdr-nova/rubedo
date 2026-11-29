@@ -34,6 +34,9 @@ pub fn replacement_roundtrips_with_private_mode_test() -> Nil {
   assert albedo_file.write_private(path, <<"replacement":utf8>>) == Ok(Nil)
   assert albedo_file.read(path) == Ok(bit_array.from_string("replacement"))
   assert mode(path) == 0o600
+  assert albedo_file.write_private_durable(path, <<"durable":utf8>>) == Ok(Nil)
+  assert albedo_file.read(path) == Ok(bit_array.from_string("durable"))
+  assert mode(path) == 0o600
   assert list_dir(home) == Ok(["cache"])
 }
 
@@ -45,6 +48,10 @@ pub fn failed_replacement_preserves_the_destination_test() -> Nil {
   let assert True = write_file(marker, <<"preserved">>) == ok()
   let assert Error(albedo_file.WriteError(reason)) =
     albedo_file.write_private(destination, <<"replacement">>)
+  assert albedo_file.read(marker) == Ok(<<"preserved">>)
+  // A durable replacement that fails before its rename says nothing changed.
+  let assert Error(albedo_file.NotReplaced(_)) =
+    albedo_file.write_private_durable(destination, <<"replacement">>)
   assert albedo_file.read(marker) == Ok(<<"preserved">>)
   assert list_dir(home) == Ok(["cache"])
   // A message quotes the reason in the OS's words, as OTP gives them.

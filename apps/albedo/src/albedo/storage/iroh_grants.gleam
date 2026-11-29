@@ -37,11 +37,33 @@ pub fn load(home: String) -> Result(Grants, Nil) {
   }
 }
 
-pub fn save(home: String, grants: Grants) -> Result(Nil, Nil) {
+/// Why `save` failed.
+pub type SaveError {
+  /// The file still holds the grants saved before.
+  NotSaved
+  /// The file holds the new grants, but a crash could still bring back the
+  /// old ones until `sync` succeeds.
+  NotDurable
+}
+
+/// Replaces the file with `grants` so the change survives a crash once this
+/// returns `Ok`. A revoke or a disable that came back after a power loss
+/// would let a removed app connect again.
+pub fn save(home: String, grants: Grants) -> Result(Nil, SaveError) {
   encode(grants)
   |> bit_array.from_string
-  |> albedo_file.write_private(path(home), _)
-  |> result.replace_error(Nil)
+  |> albedo_file.write_private_durable(path(home), _)
+  |> result.map_error(fn(error) {
+    case error {
+      albedo_file.NotReplaced(_) -> NotSaved
+      albedo_file.NotDurable(_) -> NotDurable
+    }
+  })
+}
+
+/// Makes a save that returned `NotDurable` durable.
+pub fn sync(home: String) -> Result(Nil, Nil) {
+  albedo_file.sync_parent(path(home)) |> result.replace_error(Nil)
 }
 
 /// The file's text for `grants`. `decode` reads it back.
