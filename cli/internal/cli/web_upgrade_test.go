@@ -1173,6 +1173,12 @@ func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
 				if test.restarted != (stop >= 0 && start > stop) {
 					t.Fatalf("restarted %v, want %v; calls:\n%s", stop >= 0 && start > stop, test.restarted, strings.Join(log, "\n"))
 				}
+				// A gateway left running is never stopped, even without a start
+				// after it. The stub leaves the fake gateway up on stop, so the
+				// attach that follows would not notice.
+				if !test.restarted && stop >= 0 {
+					t.Fatalf("stopped a service it should leave running; calls:\n%s", strings.Join(log, "\n"))
+				}
 				if test.staleDefinition && name == "albedo web" {
 					if reload := slices.Index(log, "--user daemon-reload"); reload < 0 || reload > stop {
 						t.Fatalf("restarted without reloading the changed definition; calls:\n%s", strings.Join(log, "\n"))
