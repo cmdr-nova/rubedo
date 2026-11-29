@@ -265,15 +265,7 @@ func (unit WebUnit) StartsThisInstallation() bool {
 		return false
 	}
 	current, err := Executable()
-	if err != nil {
-		return false
-	}
-	current, err = filepath.EvalSymlinks(current)
-	if err != nil {
-		return false
-	}
-	registered, err := filepath.EvalSymlinks(unit.program)
-	return err == nil && registered == current
+	return err == nil && sameProgram(current, unit.program)
 }
 
 // LoadedStartsThisInstallation reports whether a restart through the service
