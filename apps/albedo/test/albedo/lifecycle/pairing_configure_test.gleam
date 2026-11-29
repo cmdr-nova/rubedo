@@ -166,18 +166,7 @@ pub fn address_changes_follow_the_tag_and_name_their_fields_test() -> Nil {
         c.web_url,
         c.relay,
       )
-    let invitation =
-      pairing.pending(
-        pairing.Invitation(
-          "code",
-          1,
-          pairing.Endpoint("e", "https://r.example/"),
-          "w",
-          "",
-        ),
-        None,
-        0,
-      )
+    let invitation = pairing.pending("code", None, 0)
     let state =
       pairing.State(grants, case c.open {
         True -> Some(invitation)

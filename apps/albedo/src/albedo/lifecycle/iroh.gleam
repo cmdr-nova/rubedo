@@ -1260,7 +1260,7 @@ fn issue(
       web_url,
       computer_name(forwarding.hostname()),
     )
-  let pending = pairing.pending(invite, name, albedo_clock.monotonic_ms())
+  let pending = pairing.pending(invite.code, name, albedo_clock.monotonic_ms())
   process.send(reply, Ok(invite))
   State(..state, invite: Some(pending))
 }

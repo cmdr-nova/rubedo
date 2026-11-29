@@ -282,21 +282,9 @@ fn system_step(world: World, op: Op) -> #(pairing.State, Outcome) {
   case op {
     Issue(name) -> {
       let grants = option.unwrap(pairing.enable(grants), grants)
-      let invitation =
-        pairing.Invitation(
-          code_for(world.issued + 1),
-          world.wall + pairing.invitation_seconds,
-          pairing.Endpoint("e", "https://relay.example/"),
-          pairing.default_web_url,
-          "",
-        )
-      #(
-        pairing.State(
-          grants,
-          Some(pairing.pending(invitation, name, world.monotonic)),
-        ),
-        Done,
-      )
+      let pending =
+        pairing.pending(code_for(world.issued + 1), name, world.monotonic)
+      #(pairing.State(grants, Some(pending)), Done)
     }
     Redeem(code, signer, offered) ->
       case
@@ -473,17 +461,9 @@ const x = "aaaaaaaa00000000000000000000000000000000000000000000000000000000"
 const y = "bbbbbbbb11111111111111111111111111111111111111111111111111111111"
 
 fn issued() -> pairing.State {
-  let invitation =
-    pairing.Invitation(
-      "live",
-      100,
-      pairing.Endpoint("e", "https://relay.example/"),
-      pairing.default_web_url,
-      "",
-    )
   pairing.State(
     Grants(True, dict.new(), [], None, None),
-    Some(pairing.pending(invitation, None, 0)),
+    Some(pairing.pending("live", None, 0)),
   )
 }
 

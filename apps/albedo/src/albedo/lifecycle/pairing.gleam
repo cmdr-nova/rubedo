@@ -48,13 +48,13 @@ pub type Invitation {
   )
 }
 
-/// The open invitation. `deadline` is a monotonic time in milliseconds and is
-/// the only expiry that is enforced. `redeemed_by` is the one signer the
+/// The open invitation, which a redeem names by `code`. `deadline` is a
+/// monotonic time in milliseconds and is the only expiry that is enforced. `redeemed_by` is the one signer the
 /// invitation admitted. `name` labels the app it pairs when the user chose
 /// one.
 pub type Pending {
   Pending(
-    invitation: Invitation,
+    code: String,
     deadline: Int,
     redeemed_by: Option(String),
     name: Option(String),
@@ -99,14 +99,10 @@ pub fn wire_expiry(now_s: Int) -> Int {
   }
 }
 
-/// An invitation issued at monotonic time `now_ms`, redeemable until
-/// `invitation_seconds` later.
-pub fn pending(
-  invitation: Invitation,
-  name: Option(String),
-  now_ms: Int,
-) -> Pending {
-  Pending(invitation, now_ms + invitation_seconds * 1000, None, name)
+/// The invitation with `code` issued at monotonic time `now_ms`, redeemable
+/// until `invitation_seconds` later.
+pub fn pending(code: String, name: Option(String), now_ms: Int) -> Pending {
+  Pending(code, now_ms + invitation_seconds * 1000, None, name)
 }
 
 pub type Redemption {
@@ -136,7 +132,7 @@ pub fn redeem(
   ))
   let live =
     now_ms < pending.deadline
-    && digest.secure_equal(<<code:utf8>>, <<pending.invitation.code:utf8>>)
+    && digest.secure_equal(<<code:utf8>>, <<pending.code:utf8>>)
     && !list.contains(grants.revoked, signer)
   use <- bool.guard(!live, Error(refusal.IrohInvitationForbidden))
   case pending.redeemed_by {
