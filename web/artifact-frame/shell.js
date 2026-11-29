@@ -462,6 +462,23 @@ function shell() {
     }
   }
 
+  /**
+   * Sends a request the page made for one of its files through the app, the
+   * same for fetch and XMLHttpRequest. `sent` is any body either one takes.
+   */
+  async function forward(method, path, sent) {
+    const body =
+      sent == null || method === 'GET' || method === 'HEAD'
+        ? undefined
+        : await (sent instanceof Request
+            ? sent.arrayBuffer()
+            : new Response(sent).arrayBuffer());
+    const reply = await ask(method, path, body);
+    // A reply to these has no body, whatever the bytes say.
+    const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
+    return { ...reply, body: empty ? new ArrayBuffer(0) : reply.body };
+  }
+
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const request = input instanceof Request ? input : null;
@@ -471,13 +488,7 @@ function shell() {
       init.method ?? request?.method ?? 'GET',
     ).toUpperCase();
     const sent = init.body ?? (request && method !== 'GET' ? request : null);
-    const body =
-      sent == null
-        ? undefined
-        : await (sent instanceof Request
-            ? sent.arrayBuffer()
-            : new Response(sent).arrayBuffer());
-    const reply = await ask(method, path, body);
+    const reply = await forward(method, path, sent);
     const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
     return new Response(empty ? null : reply.body, {
       status: reply.status,
@@ -485,23 +496,82 @@ function shell() {
     });
   };
 
-  const open = XMLHttpRequest.prototype.open;
-  const send = XMLHttpRequest.prototype.send;
-  const asked = new WeakMap();
-  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+  // An XMLHttpRequest for one of the page's files goes through `forward`
+  // too. The reply's bytes are then loaded from a blob by the browser's own
+  // request, so the page's response type, events, and progress behave as
+  // usual. The reply's status and headers stand in for the blob's.
+  const XHR = XMLHttpRequest.prototype;
+  const open = XHR.open;
+  const send = XHR.send;
+  const abort = XHR.abort;
+  const readyState = Object.getOwnPropertyDescriptor(XHR, 'readyState').get;
+  /** The page's own method and file for a request it opened. */
+  const opened = new WeakMap();
+  /** Requests sent and not yet answered, which `abort` or `open` cancels. */
+  const waiting = new WeakMap();
+  /** The reply each request is showing. */
+  const replied = new WeakMap();
+  XHR.open = function (method, url, ...rest) {
+    waiting.get(this)?.cancel();
+    replied.delete(this);
+    // A synchronous request cannot wait for the app, so it is left alone.
     const path = rest[0] === false ? null : artifactPath(String(url));
-    asked.set(this, path);
+    opened.set(
+      this,
+      path ? { method: String(method).toUpperCase(), path } : null,
+    );
     // Opened now, so the page can set a response type before it sends.
     return open.call(this, method, path ? 'data:,' : url, ...rest);
   };
-  XMLHttpRequest.prototype.send = function (body) {
-    const path = asked.get(this);
-    if (!path) return send.call(this, body);
-    fileUrl(path).then((url) => {
-      open.call(this, 'GET', url ?? 'blob:null/missing', true);
+  XHR.send = function (body) {
+    const request = opened.get(this);
+    if (!request) return send.call(this, body);
+    let cancelled = false;
+    const turn = { cancel: () => (cancelled = true) };
+    waiting.set(this, turn);
+    forward(request.method, request.path, body).then((reply) => {
+      if (cancelled) return;
+      waiting.delete(this);
+      const url = address(reply.body, reply.type);
+      open.call(this, 'GET', url, true);
+      replied.set(this, reply);
+      this.addEventListener('loadend', () => URL.revokeObjectURL(url), {
+        once: true,
+      });
       send.call(this);
     });
   };
+  XHR.abort = function () {
+    const turn = waiting.get(this);
+    if (!turn) return abort.call(this);
+    // The browser never sent it, so it would report nothing.
+    turn.cancel();
+    waiting.delete(this);
+    abort.call(this);
+    for (const type of ['abort', 'loadend'])
+      this.dispatchEvent(new ProgressEvent(type));
+  };
+  /** Replaces a reading of the request with the reply's, once it shows. */
+  function stand(name, read) {
+    const native = Object.getOwnPropertyDescriptor(XHR, name);
+    const own = native.get ? 'get' : 'value';
+    Object.defineProperty(XHR, name, {
+      ...native,
+      [own]: function (...args) {
+        const reply = replied.get(this);
+        const shown = reply && readyState.call(this) >= 2;
+        const original = native.get ?? native.value;
+        return shown ? read(reply, ...args) : original.apply(this, args);
+      },
+    });
+  }
+  stand('status', (reply) => reply.status);
+  stand('statusText', () => '');
+  stand('responseURL', () => '');
+  stand('getResponseHeader', (reply, name) =>
+    String(name).toLowerCase() === 'content-type' ? reply.type : null,
+  );
+  stand('getAllResponseHeaders', (reply) => `content-type: ${reply.type}\r\n`);
 
   /** A link to another page of the artifact asks for that page instead. */
   function follow(event) {

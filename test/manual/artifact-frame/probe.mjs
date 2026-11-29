@@ -10,7 +10,7 @@
 //   node test/manual/artifact-frame/probe.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { serveSite, settle } from './site.mjs';
 
@@ -69,6 +69,23 @@ const tasks = {
     xhr.onerror = () => done('failed');
     xhr.send();
   }),
+  // An XMLHttpRequest that writes keeps its method and body, and its caller
+  // sees the reply's status and bytes.
+  ...Object.fromEntries(
+    [['saved', '.albedo/state'], ['refused', './data.json']].map(([name, url]) => [
+      name,
+      new Promise((done) => {
+        const xhr = new XMLHttpRequest();
+        const events = [];
+        xhr.open('POST', url);
+        for (const type of ['load', 'error', 'loadend'])
+          xhr.addEventListener(type, () => events.push(type));
+        xhr.onloadend = () =>
+          setTimeout(() => done({ status: xhr.status, response: xhr.response, events }));
+        xhr.send('{"xhr":"marker"}');
+      }),
+    ]),
+  ),
   image: loaded(document.getElementById('dot')),
   srcset: loaded(document.getElementById('set')),
   comma: loaded(document.getElementById('comma')),
@@ -197,46 +214,65 @@ addEventListener('load', () => {
 };
 
 // The app's side of the port: what ArtifactView and artifact-frame.ts do.
+// The app's side of the port: ArtifactView's part, with the app's own
+// serveFrame (web/src/lib/artifact-frame.ts) answering the document. Its
+// requests to the daemon go to the table of files below.
 const app = `<!doctype html><meta charset="utf-8"><title>app</title>
-<iframe id="frame" src="${shell}"
-  sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"></iframe>
-<script src="/app-under-test.js"></script>`;
+<script type="module" src="/app-under-test.js"></script>`;
 const appScript = `
+import { frameRoot, serveFrame } from '/artifact-frame.js';
 localStorage.setItem('secret', 'APP-SECRET');
 window.seen = { asks: [], messages: [] };
-const frame = document.getElementById('frame');
-addEventListener('message', async (event) => {
+const root = frameRoot({ id: 'art1', key: 'k3y' });
+// Made here, after the listener, so no message comes before it.
+const frame = document.createElement('iframe');
+frame.id = 'frame';
+frame.sandbox = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+addEventListener('message', (event) => {
   if (event.source !== frame.contentWindow) return;
   seen.messages.push(event.data);
   if (event.data?.type !== 'albedo-artifact-ready') return;
   const channel = new MessageChannel();
-  channel.port1.onmessage = async ({ data }) => {
-    seen.asks.push(data.method + ' ' + data.path);
-    const response = await fetch('/daemon' + data.path, {
-      method: data.method,
-      body: data.method === 'POST' ? data.body : undefined,
-    });
-    const body = await response.arrayBuffer();
-    channel.port1.postMessage(
-      { id: data.id, status: response.status, type: response.headers.get('content-type') ?? 'text/plain', body },
-      [body],
-    );
-  };
+  serveFrame(channel.port1, root);
   frame.contentWindow.postMessage(
     { type: 'albedo-artifact', page: window.page ?? ${JSON.stringify(base + 'index.html')} },
     '*',
     [channel.port2],
   );
-});`;
+});
+frame.src = ${JSON.stringify(shell)};
+document.body.append(frame);`;
+const frameModule = stripTypeScriptTypes(
+  readFileSync(
+    join(import.meta.dirname, '../../../web/src/lib/artifact-frame.ts'),
+    'utf8',
+  ),
+).replace(
+  "import { apiFetch } from './transport';",
+  `const apiFetch = (target, init = {}) => {
+    const path = target.slice('/api/extensions/artifacts'.length);
+    window.seen.asks.push((init.method ?? 'GET') + ' ' + path);
+    return fetch('/daemon' + path, init);
+  };`,
+);
 
 const posted = [];
 /** Answers the app's page and the daemon's files; the site serves the rest. */
 function stand(req, res, pathname) {
   if (pathname.startsWith('/daemon/')) {
-    const path = pathname.slice('/daemon'.length);
+    // The daemon decodes each segment of a file's address once.
+    const path = pathname
+      .slice('/daemon'.length)
+      .split('/')
+      .map(decodeURIComponent)
+      .join('/');
     if (req.method === 'POST') {
-      posted.push(path);
-      res.writeHead(204).end();
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        posted.push({ path, body: Buffer.concat(chunks).toString() });
+        res.writeHead(204).end();
+      });
       return true;
     }
     const file = files[path];
@@ -247,6 +283,10 @@ function stand(req, res, pathname) {
   // The app's own page keeps the static site's policy.
   if (pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' }).end(app);
+    return true;
+  }
+  if (pathname === '/artifact-frame.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' }).end(frameModule);
     return true;
   }
   if (pathname === '/app-under-test.js') {
@@ -338,6 +378,8 @@ try {
       built: report.built,
       request: report.request,
       xhr: report.xhr,
+      saved: report.saved,
+      refused: report.refused,
       image: report.image,
       srcset: report.srcset,
       comma: report.comma,
@@ -364,6 +406,9 @@ try {
       built: { answer: 42 },
       request: { answer: 42 },
       xhr: { answer: 42 },
+      saved: { status: 204, response: '', events: ['load', 'loadend'] },
+      // The app refuses a write to anything but the page's state and errors.
+      refused: { status: 403, response: '', events: ['load', 'loadend'] },
       // Images in the markup, in srcset, set by property and by attribute on
       // an element outside the page, and in markup added later.
       image: 1,
@@ -406,8 +451,15 @@ try {
     'the page reported no failure',
   );
   assert.ok(
-    posted.includes(base + '.albedo/state'),
+    posted.some(({ path }) => path === base + '.albedo/state'),
     'the bridge saved state through the app',
+  );
+  assert.ok(
+    posted.some(
+      ({ path, body }) =>
+        path === base + '.albedo/state' && body === '{"xhr":"marker"}',
+    ),
+    'the XMLHttpRequest posted its body to the state',
   );
   console.log('ok - an artifact page runs sandboxed with its files and bridge');
 

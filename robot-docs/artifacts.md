@@ -104,7 +104,11 @@ the reference at it:
   any module runs sends that address to the module's blob URL, so modules may
   import each other in a cycle. The page's own import map is merged into that
   one, and its entries that name the artifact's files point at their blob URLs.
-- Requests: `fetch` and `XMLHttpRequest`. The bridge's saves use `fetch`.
+- Requests: `fetch` and `XMLHttpRequest`. The bridge's saves use `fetch`. Both
+  send the page's method and body through the same path. An asynchronous
+  `XMLHttpRequest` then loads the reply's bytes from a blob, so its response
+  type, events, and progress behave as usual. Its caller sees the reply's status
+  and content type. The reply carries no other headers.
 - Frames: a frame on another file of the artifact loads this same document
   inside it.
 - Links: a click on a link to another page of the artifact asks the app to show
