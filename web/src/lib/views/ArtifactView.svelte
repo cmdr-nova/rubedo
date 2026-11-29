@@ -2,6 +2,13 @@
   import { untrack } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { frameUrl } from '../api';
+  import {
+    FRAME_SHELL,
+    frameRequest,
+    frameRoot,
+    serveFrame,
+  } from '../artifact-frame';
+  import { paired } from '../mode';
   import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
   import { boards } from '../boards.svelte';
   import { prefs } from '../prefs.svelte';
@@ -56,6 +63,34 @@
       'index.html',
   );
   const url = $derived(detail && shown ? frameUrl(detail, shown, entry) : null);
+  // A paired browser has no /frame/ route to load. It frames a static
+  // document instead and hands it the artifact's files as it asks for them.
+  /** Another page of the artifact the reader followed a link to. */
+  let followed = $state<string | null>(null);
+  const page = $derived(followed ?? url);
+  const root = $derived(detail ? frameRoot(detail) : null);
+  let served: MessagePort | undefined;
+
+  function serve(data: unknown) {
+    const message = data as { type?: unknown; path?: unknown } | null;
+    if (!root || !page || !frame?.contentWindow) return;
+    if (message?.type === 'albedo-artifact-ready') {
+      served?.close();
+      const channel = new MessageChannel();
+      served = channel.port1;
+      serveFrame(channel.port1, root);
+      // The sandboxed document has no origin to name.
+      frame.contentWindow.postMessage({ type: 'albedo-artifact', page }, '*', [
+        channel.port2,
+      ]);
+      started();
+    } else if (
+      message?.type === 'albedo-artifact-open' &&
+      frameRequest(root, 'GET', message.path)
+    ) {
+      followed = message.path as string;
+    }
+  }
   // The page's messages go to the session that made it, while it lives.
   const session = $derived(
     detail ? (detail.session_deleted ? null : detail.session_id) : sessionId,
@@ -88,9 +123,16 @@
   });
 
   $effect(() => {
-    const receive = (event: MessageEvent) => host.receive(event);
+    const receive = (event: MessageEvent) => {
+      if (paired && frame && event.source === frame.contentWindow)
+        serve(event.data);
+      host.receive(event);
+    };
     window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
+    return () => {
+      window.removeEventListener('message', receive);
+      served?.close();
+    };
   });
 
   // The page follows the client's colours: when the theme or palette changes,
@@ -108,6 +150,7 @@
   // A new version, or a reload, is a new page to wait for.
   $effect(() => {
     url;
+    followed = null;
     if (reloads) artifacts.read(artifactId);
     loaded = false;
     asked = false;
@@ -173,12 +216,12 @@
 </script>
 
 <div class="artifact" class:inline>
-  {#if url}
+  {#if page}
     <div class="page" bind:clientWidth={across} bind:clientHeight={down}>
-      {#key `${url}#${reloads}`}
+      {#key `${page}#${reloads}`}
         <iframe
           bind:this={frame}
-          src={url}
+          src={paired ? FRAME_SHELL : page}
           title={detail?.title}
           sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"
           allow="fullscreen; clipboard-write"
@@ -190,7 +233,7 @@
           style:height={inline ? (height ? `${height}px` : null) : `${down}px`}
           style:zoom={inline ? null : drawn}
           style:transform={inline ? null : `scale(${1 / drawn})`}
-          onload={started}
+          onload={paired ? undefined : started}
         ></iframe>
       {/key}
     </div>

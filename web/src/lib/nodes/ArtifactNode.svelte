@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { hosted } from '../mode';
+  import { paired } from '../mode';
   import { frameUrl, latestFrameUrl } from '../api';
   import { artifacts } from '../artifacts.svelte';
   import type { ArtifactWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { ago } from '../format';
   import MenuButton from '../MenuButton.svelte';
-  import ArtifactPreview from '../views/ArtifactPreview.svelte';
+  import ArtifactView from '../views/ArtifactView.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   // A page the agent made, beside the chat it came from. It follows the
@@ -21,7 +21,7 @@
   );
   // A tab follows as the window does: the latest address reloads itself.
   const tab = $derived(
-    detail && shown && !hosted
+    detail && shown && !paired
       ? data.version === null
         ? latestFrameUrl(detail)
         : frameUrl(detail, shown, entry)
@@ -124,7 +124,7 @@
     {/if}
   {/snippet}
 
-  <ArtifactPreview
+  <ArtifactView
     windowId={id}
     artifactId={data.artifact}
     sessionId={data.sessionId}

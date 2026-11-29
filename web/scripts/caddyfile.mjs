@@ -8,7 +8,8 @@ const text = await readFile(
   new URL('../dist/_headers', import.meta.url),
   'utf8',
 );
-// _headers is a path pattern on its own line, then indented `Name: value` lines.
+// _headers is a path pattern on its own line, then indented lines. A line is
+// `Name: value`, or `! Name` to drop a header that a wider pattern set.
 const rules = [];
 for (const line of text.split('\n')) {
   if (!line.trim()) continue;
@@ -16,24 +17,26 @@ for (const line of text.split('\n')) {
     rules.push({ path: line.trim(), headers: [] });
     continue;
   }
-  const [, name, value] = /^\s+([^:]+): (.*)$/.exec(line) ?? [];
-  if (!name || !rules.length || /["`{}\n]/.test(value)) {
+  const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
+  const [, name, value] = /^\s+([^:!]+): (.*)$/.exec(line) ?? [];
+  if (!rules.length || (!dropped && !name) || /["`{}\n]/.test(value ?? '')) {
     throw new Error(`Cannot write this header for Caddy: ${line}`);
   }
-  rules.at(-1).headers.push([name, value]);
+  rules.at(-1).headers.push(dropped ? `-${dropped}` : `${name} "${value}"`);
 }
 if (!rules.some((rule) => rule.path === '/*' && rule.headers.length)) {
   throw new Error('dist/_headers has no site-wide headers');
 }
+// The site-wide rule goes first, so a rule for one path can replace its headers.
+rules.sort((a, b) => (b.path === '/*') - (a.path === '/*'));
 
 const block = (rule, index) => {
-  const lines = rule.headers.map(([name, value]) => `${name} "${value}"`);
   if (rule.path === '/*') {
-    return `\theader {\n${lines.map((line) => `\t\t${line}`).join('\n')}\n\t}`;
+    return `\t\theader {\n${rule.headers.map((line) => `\t\t\t${line}`).join('\n')}\n\t\t}`;
   }
   return [
-    `\t@rule${index} path ${rule.path}`,
-    ...lines.map((line) => `\theader @rule${index} ${line}`),
+    `\t\t@rule${index} path ${rule.path}`,
+    ...rule.headers.map((line) => `\t\theader @rule${index} ${line}`),
   ].join('\n');
 };
 
@@ -48,6 +51,10 @@ console.log(`{
 	# Build output that is configuration, not part of the site.
 	@internal path /_headers
 	respond @internal 404
+	# A route keeps this order. Caddy would otherwise apply the site-wide
+	# headers last.
+	route {
 ${rules.map(block).join('\n')}
+	}
 	file_server
 }`);

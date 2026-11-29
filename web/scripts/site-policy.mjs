@@ -51,8 +51,13 @@ const sources = (frames, workers, fallback) =>
 // and blob workers from its origin. It still applies on a static host that
 // ignores _headers.
 const pagePolicy = sources("'self'", "'self' blob:", "'self'");
-// A static host frames nothing and is never framed.
-const policy = sources("'none'", "'self'", "'none'");
+// A static host is never framed by another site. It frames only its own
+// artifact document, which the rule for that path below sandboxes.
+const policy = sources("'self'", "'self'", "'none'");
+// The same sandbox `albedo web` puts on its /frame/ route. It gives the
+// artifact's page an origin of its own, away from the app's key and data.
+const sandbox =
+  'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
 // Keep the content restrictions even when a static server ignores _headers.
 const charset = '<meta charset="utf-8" />';
 if (!html.includes(charset)) {
@@ -78,6 +83,11 @@ await writeFile(
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: same-origin
+/artifact-frame.html
+  ! Content-Security-Policy
+  ! X-Frame-Options
+  Content-Security-Policy: ${sandbox}; frame-ancestors 'self'
+  Cache-Control: no-cache
 /
   Cache-Control: no-cache
 /index.html

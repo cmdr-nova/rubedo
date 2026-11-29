@@ -1,0 +1,66 @@
+// An artifact's page in a browser that reached its daemon by pairing. `albedo
+// web` serves these pages itself, from /frame/. A static site cannot, so the
+// app frames /artifact-frame.html, sandboxed, and answers that document's
+// requests for the artifact's files here (robot-docs/artifacts.md).
+import { apiFetch } from './transport';
+
+/** The static document that shows an artifact's page. */
+export const FRAME_SHELL = '/artifact-frame.html';
+
+/** `/frame/{id}.{key}/`: every file of one artifact is below it. */
+export function frameRoot(artifact: { id: string; key: string }): string {
+  return `/frame/${artifact.id}.${artifact.key}/`;
+}
+
+/**
+ * The daemon address for a request an artifact's page makes, or null when the
+ * page may not make it. The page is untrusted: it reads its own files and
+ * saves its own state and errors, as `albedo web` allows, and reaches nothing
+ * else on the daemon.
+ */
+export function frameRequest(
+  root: string,
+  method: string,
+  path: unknown,
+): string | null {
+  if (typeof path !== 'string' || !path.startsWith(root)) return null;
+  const pathname = path.split('?')[0];
+  // No segment may step out of the artifact's folder, written plainly or escaped.
+  if (/%(2e|2f|5c)/i.test(pathname) || pathname.includes('\\')) return null;
+  const segments = pathname.slice(root.length).split('/');
+  if (segments.some((segment) => segment === '.' || segment === '..'))
+    return null;
+  if (segments.slice(0, -1).includes('')) return null;
+  const saves = /\/\.albedo\/(state|errors)$/.test(pathname);
+  if (method !== 'GET' && method !== 'HEAD' && !(method === 'POST' && saves))
+    return null;
+  return `/api/extensions/artifacts${path}`;
+}
+
+type Ask = { id: number; method: string; path: unknown; body?: ArrayBuffer };
+
+/** Answers the page's requests on `port` until it is closed. */
+export function serveFrame(port: MessagePort, root: string) {
+  port.onmessage = async (event: MessageEvent<Ask>) => {
+    const { id, path, body } = event.data;
+    const method = String(event.data.method);
+    const target = frameRequest(root, method, path);
+    let status = 403;
+    let type = 'text/plain';
+    let bytes = new ArrayBuffer(0);
+    if (target) {
+      try {
+        const response = await apiFetch(target, {
+          method,
+          body: method === 'POST' ? body : undefined,
+        });
+        status = response.status;
+        type = response.headers.get('content-type') ?? type;
+        bytes = await response.arrayBuffer();
+      } catch {
+        status = 502;
+      }
+    }
+    port.postMessage({ id, status, type, body: bytes }, [bytes]);
+  };
+}

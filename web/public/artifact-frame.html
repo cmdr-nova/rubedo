@@ -1,0 +1,182 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>artifact</title>
+<script>
+  // Shows an artifact's page in a browser that reached its daemon by pairing.
+  // `albedo web` serves artifact pages itself, from /frame/. A static site has
+  // no server to do that, so the app frames this file, sandboxed, and answers
+  // its requests for the artifact's files over the paired connection
+  // (robot-docs/artifacts.md).
+  (() => {
+    'use strict';
+    // The sandbox gives this document an origin of its own. Without it the
+    // artifact would run as the app, so do nothing.
+    if (window.origin !== 'null' || window.parent === window) return;
+
+    // A made-up origin to resolve the artifact's references against.
+    const ORIGIN = 'https://artifact.invalid';
+    const calls = new Map();
+    let port;
+    let count = 0;
+    /** `/frame/{id}.{key}/`: every file of this artifact is below it. */
+    let root = '';
+    /** The folder of the page shown, which its relative references start from. */
+    let folder = '';
+
+    function ask(method, path, body) {
+      return new Promise((resolve) => {
+        const id = ++count;
+        calls.set(id, resolve);
+        port.postMessage({ id, method, path, body });
+      });
+    }
+
+    /** The artifact file a reference names, or null for any other address. */
+    function artifactPath(reference, from) {
+      if (typeof reference !== 'string' || reference.startsWith('#'))
+        return null;
+      let url;
+      try {
+        url = new URL(reference, ORIGIN + from);
+      } catch {
+        return null;
+      }
+      if (url.origin !== ORIGIN || !url.pathname.startsWith(root)) return null;
+      return url.pathname + url.search;
+    }
+
+    async function blobUrl(path) {
+      const reply = await ask('GET', path);
+      if (reply.status !== 200) return null;
+      return URL.createObjectURL(new Blob([reply.body], { type: reply.type }));
+    }
+
+    /** A stylesheet's text with the artifact files it names loaded. */
+    async function styles(text, from) {
+      const found = [...text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)];
+      const loaded = await Promise.all(
+        found.map(async (match) => {
+          const path = artifactPath(match[2], from);
+          return path ? blobUrl(path) : null;
+        }),
+      );
+      let at = 0;
+      return text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (whole) => {
+        const url = loaded[at++];
+        return url ? `url("${url}")` : whole;
+      });
+    }
+
+    async function stylesheetUrl(path) {
+      const reply = await ask('GET', path);
+      if (reply.status !== 200) return null;
+      const text = await styles(
+        new TextDecoder().decode(reply.body),
+        path.replace(/[^/]*(\?.*)?$/, ''),
+      );
+      return URL.createObjectURL(new Blob([text], { type: 'text/css' }));
+    }
+
+    // The page's scripts ask for its files by relative address, and its
+    // bridge saves state below the frame route. Both go to the app.
+    const native = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const path =
+        typeof input === 'string' || input instanceof URL
+          ? artifactPath(String(input), folder)
+          : null;
+      if (!path) return native(input, init);
+      const method = String(init.method ?? 'GET').toUpperCase();
+      const body =
+        init.body == null
+          ? undefined
+          : await new Response(init.body).arrayBuffer();
+      const reply = await ask(method, path, body);
+      const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
+      return new Response(empty ? null : reply.body, {
+        status: reply.status,
+        headers: { 'content-type': reply.type },
+      });
+    };
+
+    /** A link to another page of the artifact asks the app to show it. */
+    function follow(event) {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+        return;
+      const link = event.target?.closest?.('a[href]');
+      if (!link || (link.target && link.target !== '_self')) return;
+      const path = artifactPath(link.getAttribute('href'), folder);
+      if (!path) return;
+      event.preventDefault();
+      window.parent.postMessage({ type: 'albedo-artifact-open', path }, '*');
+    }
+
+    async function show(page) {
+      const reply = await ask('GET', page);
+      if (reply.status !== 200) {
+        document.body.textContent = 'This page could not be loaded.';
+        return;
+      }
+      const parsed = new DOMParser().parseFromString(
+        new TextDecoder().decode(reply.body),
+        'text/html',
+      );
+      const jobs = [];
+      const swap = (element, attribute, load) => {
+        const path = artifactPath(element.getAttribute(attribute), folder);
+        if (!path) return;
+        jobs.push(
+          load(path).then((url) => {
+            if (url) element.setAttribute(attribute, url);
+          }),
+        );
+      };
+      for (const element of parsed.querySelectorAll(
+        'script[src], img[src], source[src], video[src], audio[src], track[src]',
+      ))
+        swap(element, 'src', blobUrl);
+      for (const element of parsed.querySelectorAll('video[poster]'))
+        swap(element, 'poster', blobUrl);
+      for (const element of parsed.querySelectorAll('link[href]'))
+        swap(
+          element,
+          'href',
+          element.relList.contains('stylesheet') ? stylesheetUrl : blobUrl,
+        );
+      for (const element of parsed.querySelectorAll('style'))
+        jobs.push(
+          styles(element.textContent, folder).then((text) => {
+            element.textContent = text;
+          }),
+        );
+      await Promise.all(jobs);
+      const html =
+        (parsed.doctype ? '<!doctype html>' : '') +
+        parsed.documentElement.outerHTML;
+      // Writing the page into this document runs its scripts in order, as a
+      // load would. The fetch above stays, since the window is the same.
+      document.open();
+      document.addEventListener('click', follow);
+      document.write(html);
+      document.close();
+    }
+
+    window.addEventListener('message', (event) => {
+      if (port || event.source !== window.parent) return;
+      const data = event.data;
+      if (data?.type !== 'albedo-artifact' || !event.ports[0]) return;
+      const page = String(data.page);
+      root = page.split('/').slice(0, 3).join('/') + '/';
+      folder = page.replace(/[^/]*(\?.*)?$/, '');
+      port = event.ports[0];
+      port.onmessage = ({ data: reply }) => {
+        const done = calls.get(reply.id);
+        calls.delete(reply.id);
+        done?.(reply);
+      };
+      void show(page);
+    });
+    window.parent.postMessage({ type: 'albedo-artifact-ready' }, '*');
+  })();
+</script>

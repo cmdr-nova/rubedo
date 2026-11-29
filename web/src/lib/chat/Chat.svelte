@@ -152,7 +152,7 @@
   import { CdQuestion } from './cd.svelte';
   import { lazy } from '../lazy';
   // Panels a chat opens on request, loaded the first time.
-  const artifactView = lazy(() => import('../views/ArtifactPreview.svelte'));
+  const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
   const displayView = lazy(() => import('../views/DisplayView.svelte'));
   const diffClient = lazy(() => import('../views/DiffClient.svelte'));
   const terminalView = lazy(() => import('../views/TerminalView.svelte'));
@@ -1975,7 +1975,7 @@
             >
           </header>
           {#key artifact.id}
-            {#await artifactView() then ArtifactPreview}<ArtifactPreview
+            {#await artifactView() then ArtifactView}<ArtifactView
                 artifactId={artifact.id}
                 {sessionId}
                 latest={artifact.version}

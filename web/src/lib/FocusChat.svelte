@@ -11,7 +11,7 @@
   import { prefs } from './prefs.svelte';
   import { sessions } from './sessions.svelte';
   import { deleteTerminal } from './terminals.svelte';
-  import ArtifactPreview from './views/ArtifactPreview.svelte';
+  import ArtifactView from './views/ArtifactView.svelte';
   import DisplayView from './views/DisplayView.svelte';
   import PtyView from './views/PtyView.svelte';
   import DiffClient from './views/DiffClient.svelte';
@@ -322,7 +322,7 @@
         </div>
         <div class="view">
           {#if panel.kind === 'artifact'}
-            {#key panel.id}<ArtifactPreview
+            {#key panel.id}<ArtifactView
                 artifactId={panel.id}
                 {sessionId}
                 latest={panel.version}
