@@ -74,8 +74,9 @@ to use a copy of the web client at another address, or pass --url for one invita
 			stderr := cmd.ErrOrStderr()
 			fmt.Fprintf(stderr, "\npairing invitation for %s\n", name)
 			// Grouped in fours, as the web client shows it, to compare by eye.
+			// hexID above guarantees 64 characters.
 			id := invite.EndpointID
-			fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[min(4, len(id)):], id[min(8, len(id)):])
+			fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[4:], id[8:])
 			// 0 is no expiry: the daemon's clock gave a time the invitation
 			// cannot hold.
 			if invite.ExpiresAt > 0 {
