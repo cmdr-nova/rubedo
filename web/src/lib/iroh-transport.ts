@@ -129,9 +129,9 @@ export class IrohTransport implements ApiTransport {
   async fetch(path: string, init: RequestInit): Promise<Response> {
     // Request normalizes headers and preserves the content type of a Blob.
     const input = new Request(new URL('/api', location.origin), init);
-    const body = input.body
-      ? new Uint8Array(await input.arrayBuffer())
-      : new Uint8Array();
+    // Read the bytes without looking at `Request.body` first. Firefox does
+    // not have that property, so a check on it would drop every body there.
+    const body = new Uint8Array(await input.arrayBuffer());
     input.signal.throwIfAborted();
     const client = this.#available();
     const request = client.request(
