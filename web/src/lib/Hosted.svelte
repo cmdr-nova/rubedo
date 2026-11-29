@@ -656,6 +656,7 @@
           <ul class="allows">
             <li>read your sessions and files on {computer(target)}</li>
             <li>start work that runs commands there as you</li>
+            <li>change settings, accounts, and paired apps</li>
             <li>
               stay paired until you remove it in <strong
                 >settings → pairing</strong

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { hosted } from '../mode';
   import SettingsPanel from './SettingsPanel.svelte';
   import SettingsPane from './SettingsPane.svelte';
   import { copyText } from '../api';
@@ -542,36 +541,33 @@
         />
       </label>
     </SettingsPanel>
-    {#if !hosted}
-      <SettingsPanel>
-        <label class="field-heading" for={assistantNameId}>assistant name</label
-        >
-        <input
-          id={assistantNameId}
-          class="text-field"
-          value={draftName ?? chatName.name}
-          disabled={!chatName.etag || chatName.saving}
-          oninput={(event) => {
-            if (draftName === null) editETag = chatName.etag;
-            draftName = event.currentTarget.value;
-          }}
-          onchange={saveName}
-          onkeydown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-          placeholder="albedo"
-          maxlength="80"
-        />
-        <small class="note">shared by all clients on this daemon</small>
-        {#if chatName.error}<p role="alert">
-            {chatName.error}
-            <button
-              onclick={draftName === null ? () => chatName.refresh() : saveName}
-              >retry</button
-            >
-          </p>{/if}
-      </SettingsPanel>
-    {/if}
+    <SettingsPanel>
+      <label class="field-heading" for={assistantNameId}>assistant name</label>
+      <input
+        id={assistantNameId}
+        class="text-field"
+        value={draftName ?? chatName.name}
+        disabled={!chatName.etag || chatName.saving}
+        oninput={(event) => {
+          if (draftName === null) editETag = chatName.etag;
+          draftName = event.currentTarget.value;
+        }}
+        onchange={saveName}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+        placeholder="albedo"
+        maxlength="80"
+      />
+      <small class="note">shared by all clients on this daemon</small>
+      {#if chatName.error}<p role="alert">
+          {chatName.error}
+          <button
+            onclick={draftName === null ? () => chatName.refresh() : saveName}
+            >retry</button
+          >
+        </p>{/if}
+    </SettingsPanel>
   {/if}
   {#if section === 'layout'}
     <SettingsPanel summary="canvas and boards" open>

@@ -126,7 +126,6 @@
   // The MCP store stays fresh even with Settings closed, so the gear button
   // can show the servers that need a sign-in; a reload mid-sign-in resumes.
   $effect(() => {
-    if (hosted) return;
     const stop = mcp.watch();
     mcp.resume();
     return stop;

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { hosted } from '../mode';
   import {
     choiceQuestion,
     displayName,
@@ -278,9 +277,6 @@
       }}>refresh</button
     >
   </div>
-  {#if hosted}<p class="empty">
-      Change defaults for all sessions in the local Albedo web client.
-    </p>{/if}
   {#if below}<div class="below">{@render below()}</div>{/if}
   <div class="feedback" aria-live="polite">
     {#if error}<p class="error">
@@ -377,7 +373,7 @@
                       name="memory-global-{sessionId ?? 'all'}"
                       aria-label="{displayName(item)} for all sessions"
                       checked={globalOn(item)}
-                      disabled={busy || hosted}
+                      disabled={busy}
                       onclick={(event) => {
                         event.preventDefault();
                         ask(item, 'global', true);
@@ -389,7 +385,7 @@
                       role="switch"
                       aria-checked={globalOn(item)}
                       aria-label="{displayName(item)} for all sessions"
-                      disabled={busy || hosted}
+                      disabled={busy}
                       onclick={() => ask(item, 'global', !globalOn(item))}
                       ><span></span></button
                     >{/if}

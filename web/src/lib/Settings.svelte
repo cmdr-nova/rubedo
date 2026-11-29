@@ -108,16 +108,12 @@
           label: 'providers',
           description: 'Subscriptions, API keys, and account rotation.',
         },
-        ...(!hosted
-          ? [
-              {
-                id: 'pairing',
-                label: 'pairing',
-                description:
-                  'Invite apps to connect to this computer or remove a pairing.',
-              },
-            ]
-          : []),
+        {
+          id: 'pairing',
+          label: 'pairing',
+          description:
+            'Invite apps to connect to this computer or remove a pairing.',
+        },
       ],
     },
     {
@@ -162,9 +158,7 @@
   ];
   const extensionTools = [
     { id: 'extensions', label: 'manage extensions', description: '' },
-    ...(!hosted
-      ? [{ id: 'configuration', label: 'all settings', description: '' }]
-      : []),
+    { id: 'configuration', label: 'all settings', description: '' },
   ];
   let query = $state('');
   const matches = $derived(
@@ -174,7 +168,7 @@
         .includes(query.trim().toLowerCase()),
     ),
   );
-  const firstSection = hosted ? 'appearance' : 'accounts';
+  const firstSection = 'accounts';
   let selected = $state(firstSection);
   let visited = $state<string[]>([firstSection]);
   let content = $state<HTMLElement>();
@@ -194,7 +188,7 @@
   let confirmation = $state<HTMLElement>();
   const extension = $derived(contributed.find((pane) => pane.id === selected));
   const showFields = $derived(
-    !hosted && (selected === 'configuration' || !!extension?.hasFields),
+    selected === 'configuration' || !!extension?.hasFields,
   );
   // Keep one editor across panes so its drafts and ETag travel together.
   let editorOpened = $state(false);
@@ -368,12 +362,10 @@
       {/if}
       <SettingsHeading
         title={current.label}
-        scope={selected === 'appearance' && !hosted
-          ? 'browser + daemon'
-          : group.scope}
+        scope={selected === 'appearance' ? 'browser + daemon' : group.scope}
         description={extension ? undefined : current.description}
       />
-      {#if extension?.owner && choices && !hosted}<ExtensionSwitch
+      {#if extension?.owner && choices}<ExtensionSwitch
           owner={extension.owner}
           {choices}
           onchange={refreshPanes}
@@ -475,28 +467,16 @@
       {/if}
       {#if visited.includes('accounts')}
         <section hidden={selected !== 'accounts'} aria-label="providers">
-          {#if hosted}
-            <SettingsEmpty
-              title="provider setup is local"
-              description="Open the local Albedo web client to connect providers or manage accounts."
-            />
-          {:else}
-            <AccountsSettings active={selected === 'accounts'} />
-          {/if}
+          <AccountsSettings active={selected === 'accounts'} />
         </section>
       {/if}
       {#each contributed as pane (pane.id)}
         {#if visited.includes(pane.id)}
           <section hidden={selected !== pane.id} aria-label={pane.label}>
-            {#if hosted}
-              <SettingsEmpty
-                title="extension setup is local"
-                description="Open the local Albedo web client to configure this extension."
-              />
-            {:else if pane.hasAccount && pane.owner && auth}
+            {#if pane.hasAccount && pane.owner && auth}
               <ToolSignIns owner={pane.owner} {auth} onrefresh={refreshPanes} />
             {/if}
-            {#if !hosted && pane.screen}<pane.screen
+            {#if pane.screen}<pane.screen
                 active={selected === pane.id}
                 onopen={choose}
               />{/if}
