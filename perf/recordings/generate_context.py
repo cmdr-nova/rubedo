@@ -5,10 +5,6 @@ import json
 from pathlib import Path
 
 CONTEXT_STEPS = 300
-# Seconds the replay holds the model's reply in each of the two waiting turns.
-# The scenario times a turn around each one, and the difference prices a second
-# of waiting (perf/run.py).
-HOLD_SECONDS = (0, 4)
 
 
 def response(index, code=None):
@@ -41,8 +37,6 @@ def response(index, code=None):
 
 def recording():
     responses = [response(0, "print('ready')"), response(1)]
-    for seconds in HOLD_SECONDS:
-        responses.append({**response(None), "hold_seconds": seconds})
     for step in range(CONTEXT_STEPS):
         # 6144 printed characters plus a newline, below the result preview cap.
         code = f"print('{step:03d} ' + 'context ' * 767 + 'end!')"

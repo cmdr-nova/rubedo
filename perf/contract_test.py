@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from compare import compare, print_summary
-from perf.run import context_metrics
+from perf.run import context_metrics, derived
 import hypothesis_profiles  # noqa: F401
 from hypothesis import given, strategies as st
 from measurement import exited_kernels
@@ -30,7 +30,7 @@ class PerformanceContract(unittest.TestCase):
     @given(
         request_mb=st.integers(min_value=1, max_value=10),
         steps=st.integers(min_value=1, max_value=1000),
-        cost=st.integers(min_value=0, max_value=100_000),
+        cost=st.integers(min_value=1, max_value=100_000),
     )
     def test_context_cost_uses_final_body_bytes_not_total_wire_bytes(
         self, request_mb, steps, cost
@@ -41,7 +41,7 @@ class PerformanceContract(unittest.TestCase):
                 "count": count,
                 "beam": {"total": value + 200, "heap_slack": 200, "binary": 0},
                 "processes": [{"kind": "daemon", "uss": value}],
-                "reductions": value * 5,
+                "work": {"reductions": value * 5, "at_us": 0, "harness": 0},
             }
 
         run = {
@@ -72,48 +72,89 @@ class PerformanceContract(unittest.TestCase):
         )
         self.assertEqual(measured["wall_ms_per_step"], 7)
 
-    @given(
-        work=st.integers(min_value=0, max_value=10**9),
-        rate=st.integers(min_value=0, max_value=10**7),
-        fixed=st.integers(min_value=0, max_value=10**7),
-        seconds=st.integers(min_value=1, max_value=1000),
-        steps=st.integers(min_value=1, max_value=1000),
-    )
-    def test_context_work_leaves_out_what_waiting_costs(
-        self, work, rate, fixed, seconds, steps
-    ):
-        """A loop that does `work` and lasts `seconds` on a host where a second
-        of waiting costs `rate` reports `work`, however long it lasted."""
+    @staticmethod
+    def context_run(before, after, steps=300):
+        """A context run whose checkpoints read `before` and `after` as
+        (reductions, harness reductions, microseconds)."""
 
-        def point(label, count, reductions, at):
+        def point(label, count, work):
+            reductions, harness, at_us = work
             return {
                 "label": label,
                 "count": count,
                 "beam": {"total": 0, "heap_slack": 0, "binary": 0},
                 "processes": [],
-                "reductions": reductions,
-                "at": at,
+                "work": {"reductions": reductions, "harness": harness, "at_us": at_us},
             }
 
-        # Two waiting turns with the same fixed cost, one 0 s and one 4 s long.
-        held = fixed + fixed + rate * 4
-        run = {
-            "checkpoints": [
-                point("hold", 0, 0, 0),
-                point("hold", 1, fixed, 1),
-                point("hold", 2, held, 6),
-                point("ready", 0, held, 6),
-                point("context", steps, held + work + rate * seconds, 6 + seconds),
-            ],
+        return {
+            "checkpoints": [point("ready", 0, before), point("context", steps, after)],
             "turns": [{"turn": 2, "peak_beam_blocks": 0, "wall_ms": 1}],
             "requests": [{"request_bytes": 1_000_000}],
         }
+
+    @given(
+        start=st.integers(min_value=0, max_value=10**12),
+        daemon=st.integers(min_value=1, max_value=10**9),
+        sampler=st.integers(min_value=0, max_value=10**8),
+        sampled=st.integers(min_value=0, max_value=10**8),
+        micros=st.integers(min_value=1, max_value=10**9),
+    )
+    def test_context_work_leaves_out_only_the_harness_sampler(
+        self, start, daemon, sampler, sampled, micros
+    ):
+        """However long the loop ran and however busy the sampler was, the
+        gated work is the daemon's reductions, and the total keeps both."""
+        run = self.context_run(
+            (start, sampler, 0), (start + daemon + sampled, sampler + sampled, micros)
+        )
         measured = context_metrics(run)
-        self.assertEqual(measured["waiting_reductions_per_second"], rate)
-        self.assertAlmostEqual(measured["reductions_per_step_per_mb"], work / steps)
+        self.assertEqual(measured["reductions_per_step_per_mb"], daemon / 300)
         self.assertEqual(
-            measured["total_reductions_per_step_per_mb"],
-            (work + rate * seconds) / steps,
+            measured["total_reductions_per_step_per_mb"], (daemon + sampled) / 300
+        )
+        self.assertEqual(measured["work_seconds"], micros / 1e6)
+
+    @given(
+        total=st.integers(min_value=-(10**6), max_value=10**6),
+        sampled=st.integers(min_value=0, max_value=10**6),
+    )
+    def test_context_work_that_is_not_positive_fails_the_run(self, total, sampled):
+        """A broken count must not reach the gate as a cheap loop: one at or
+        below zero fails instead of reading as an improvement."""
+        run = self.context_run((10**7, 0, 0), (10**7 + total, sampled, 1))
+        if total - sampled > 0:
+            self.assertGreater(context_metrics(run)["reductions_per_step_per_mb"], 0)
+        else:
+            with self.assertRaises(AssertionError):
+                context_metrics(run)
+
+    def test_context_gate_names_its_measurement_and_keeps_the_total(self):
+        """Records before this measurement gated every reduction under the same
+        name; a different tag keeps them from becoming its baseline."""
+        run = self.context_run((0, 0, 0), (9_000, 1_000, 1))
+        gated = derived({"context": [run]})
+        self.assertNotEqual(
+            gated["context_reductions_per_step_per_mb"].get("measurement", "legacy"),
+            "legacy",
+        )
+        self.assertEqual(
+            gated["context_total_reductions_per_step_per_mb"]["value"], 9_000 / 300
+        )
+        old = {"value": 1.0, "noise": 0.0, "verdict": "pass", "commit": "old"}
+        result = {
+            "commit": "new",
+            "gated": gated,
+            "pending": [],
+            "errors": {},
+        }
+        compare(result, {"commit": "old", "gated": {name: old for name in gated}})
+        self.assertIn(
+            "baseline_skipped", result["gated"]["context_reductions_per_step_per_mb"]
+        )
+        self.assertNotIn(
+            "baseline_skipped",
+            result["gated"]["context_total_reductions_per_step_per_mb"],
         )
 
     def test_pool_memory_requires_both_held_kernels_and_the_sharing_cohort(self):

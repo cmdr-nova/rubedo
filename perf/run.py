@@ -191,51 +191,46 @@ def checkpoint_at(run, label, count):
     )
 
 
-def waiting_reductions_per_second(run):
-    """The BEAM's work for one second in which a turn only waits.
+# The tag of context_reductions_per_step_per_mb: the daemon's reductions over the
+# loop with the harness's sampler left out, repetitions one at a time. Records
+# made before it gated every reduction in the VM under the same name.
+CONTEXT_WORK_MEASUREMENT = "daemon-work-v2"
 
-    The daemon's timers and this harness's sampler run by the clock, so a turn
-    that takes longer on a busy host costs more reductions without doing more.
-    The scenario times two turns that sleep for different lengths; the extra
-    reductions of the longer one, over its extra seconds, are that rate. A run
-    recorded without the two turns has no rate, and none is taken out."""
-    holds = sorted(
-        (p for p in run["checkpoints"] if p["label"] == "hold"),
-        key=lambda p: p["count"],
-    )
-    if len(holds) != 3:
-        return 0.0
-    (short_work, short_seconds), (long_work, long_seconds) = (
-        (after["reductions"] - before["reductions"], after["at"] - before["at"])
-        for before, after in zip(holds, holds[1:])
-    )
-    if long_seconds <= short_seconds:
-        return 0.0
-    return max(0.0, (long_work - short_work) / (long_seconds - short_seconds))
+
+def loop_work(ready, final):
+    """Reductions the daemon did between two checkpoints, and the whole VM's.
+
+    Both checkpoints read the counter and the clock in one probe call. The
+    sampler's own reductions are the harness's, so they leave the daemon's
+    count. A count that is not positive is a broken measurement, not a cheap
+    loop, and fails the run rather than reading as an improvement."""
+    before, after = ready["work"], final["work"]
+    total = after["reductions"] - before["reductions"]
+    daemon = total - (after["harness"] - before["harness"])
+    if daemon <= 0 or total <= 0:
+        raise AssertionError(
+            f"context loop counted {daemon} daemon and {total} total reductions"
+        )
+    return daemon, total, (after["at_us"] - before["at_us"]) / 1e6
 
 
 def context_metrics(run):
-    """Loop cost per decimal MB of final JSON request body: memory, the BEAM's
-    work per cell, and milliseconds per cell. The work is reductions, less what
-    the same seconds of waiting would have cost, so host load does not move it."""
+    """Loop cost per decimal MB of final JSON request body: memory, the daemon's
+    work per cell in reductions, and milliseconds per cell."""
     ready = checkpoint_at(run, "ready", 0)
     final = next(p for p in run["checkpoints"] if p["label"] == "context")
     turn = next(t for t in run["turns"] if t["turn"] == 2)
     request_bytes = run["requests"][-1]["request_bytes"]
     mb = request_bytes / 1_000_000
-    reductions = final["reductions"] - ready["reductions"]
-    waiting = waiting_reductions_per_second(run)
-    seconds = final["at"] - ready["at"] if "at" in final and "at" in ready else 0.0
+    daemon, total, seconds = loop_work(ready, final)
     result = {
         "steps": final["count"],
         "final_request_bytes": request_bytes,
         "peak_beam_blocks_per_mb": turn["peak_beam_blocks"] / mb,
         "retained_beam_per_mb": (beam_kept(final) - beam_kept(ready)) / mb,
-        "reductions_per_step_per_mb": (reductions - waiting * seconds)
-        / final["count"]
-        / mb,
-        "total_reductions_per_step_per_mb": reductions / final["count"] / mb,
-        "waiting_reductions_per_second": waiting,
+        "reductions_per_step_per_mb": daemon / final["count"] / mb,
+        "total_reductions_per_step_per_mb": total / final["count"] / mb,
+        "work_seconds": seconds,
         "wall_ms_per_step": turn["wall_ms"] / final["count"],
     }
     before = uss_by_kind(ready["processes"])
@@ -382,8 +377,12 @@ def derived(runs):
             "peak_beam_blocks_per_mb",
             "retained_beam_per_mb",
             "reductions_per_step_per_mb",
+            "total_reductions_per_step_per_mb",
         ):
             add("context_" + field, [row[field] for row in rows])
+        metrics["context_reductions_per_step_per_mb"]["measurement"] = (
+            CONTEXT_WORK_MEASUREMENT
+        )
     if "coding" in runs:
         add(
             "kernel_start_daemon_uss",
@@ -610,7 +609,10 @@ def main():
             # daemons competing for the CI VM can make its model wait long
             # enough to release and replace that kernel between checkpoints;
             # one alone still can. A release the daemon logged reruns it.
-            scenario_jobs = 1 if name == "kernel" else jobs
+            # The context loop's work includes the daemon's timers, which run
+            # by the clock, so its repetitions run alone as well: five at once
+            # made each loop last four times as long.
+            scenario_jobs = 1 if name in ("kernel", "context") else jobs
             print(
                 f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
                 flush=True,

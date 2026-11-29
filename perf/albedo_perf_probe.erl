@@ -1,22 +1,31 @@
 %% Loaded only by the external performance harness through the inspect node.
 -module(albedo_perf_probe).
--export([start/0, snapshot/0, peak/0, stop/0, kernels/0, load_code/0]).
+-export([start/0, snapshot/0, peak/0, stop/0, kernels/0, load_code/0, quiet/0]).
 -export([trace_start/0, trace_stop/0]).
 
 start() ->
-    Pid = spawn(fun() -> sampler(empty()) end),
+    Pid = spawn(fun() -> sampler(empty(), true) end),
     true = register(albedo_perf_sampler, Pid),
     json:encode(#{started => true}).
+
+%% Stop listing the largest processes at each new peak. That listing asks every
+%% process for its size, work the daemon then does on the sampler's clock, so a
+%% scenario that counts the daemon's work turns it off.
+quiet() ->
+    albedo_perf_sampler ! quiet,
+    json:encode(#{quiet => true}).
 
 empty() -> #{total => 0, categories => #{}, at_peak => #{}, top => []}.
 
 %% Each category's own maximum, and erlang:memory() and the largest
 %% processes at the sample where the total peaked.
-sampler(Peak = #{total := Total, categories := Categories}) ->
+sampler(Peak = #{total := Total, categories := Categories}, Top) ->
     receive
         {peak, From, Ref} ->
             From ! {Ref, Peak},
-            sampler(empty());
+            sampler(empty(), Top);
+        quiet ->
+            sampler(Peak, false);
         stop ->
             ok
     after 50 ->
@@ -24,14 +33,21 @@ sampler(Peak = #{total := Total, categories := Categories}) ->
         Maxima = maps:merge_with(fun(_, A, B) -> max(A, B) end, Categories, Memory),
         case maps:get(total, Memory) > Total of
             true ->
-                sampler(Peak#{
-                    total := maps:get(total, Memory),
-                    categories := Maxima,
-                    at_peak := Memory,
-                    top := top(8)
-                });
+                sampler(
+                    Peak#{
+                        total := maps:get(total, Memory),
+                        categories := Maxima,
+                        at_peak := Memory,
+                        top :=
+                            case Top of
+                                true -> top(8);
+                                false -> []
+                            end
+                    },
+                    Top
+                );
             false ->
-                sampler(Peak#{categories := Maxima})
+                sampler(Peak#{categories := Maxima}, Top)
         end
     end.
 
@@ -159,18 +175,33 @@ snapshot() ->
         {albedo_session, Id} <- [proc_lib:get_label(P)]
     ],
     Owned = maps:from_list([{Id, owned(P)} || {Id, P} <- Sessions]),
+    Work = work(),
     Beam = maps:from_list(erlang:memory()),
-    %% Work done since the VM started. Unlike wall time it does not move with
-    %% how busy the host is, so a difference between two checkpoints counts
-    %% what the workload between them cost.
-    {Reductions, _} = erlang:statistics(exact_reductions),
     json:encode(#{
         beam => Beam#{heap_slack => heap_slack(), owned_binary => owned_binary()},
         sessions => Owned,
         kernels => held(),
         top => top(12),
-        reductions => Reductions
+        work => Work
     }).
+
+%% The BEAM's work since it started, in reductions, read together with the
+%% monotonic clock so the two describe the same moment. `harness` is the part
+%% this probe's own sampler did, which the daemon's work leaves out.
+work() ->
+    {Reductions, _} = erlang:statistics(exact_reductions),
+    At = erlang:monotonic_time(microsecond),
+    Harness =
+        case whereis(albedo_perf_sampler) of
+            undefined ->
+                0;
+            Sampler ->
+                case process_info(Sampler, reductions) of
+                    {reductions, R} -> R;
+                    undefined -> 0
+                end
+        end,
+    #{reductions => Reductions, at_us => At, harness => Harness}.
 
 %% Bytes of the off-heap binaries some process references, each counted once.
 %% erlang:memory(binary) also counts binaries no process holds (kept by ETS

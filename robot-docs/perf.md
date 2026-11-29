@@ -9,8 +9,10 @@ not production performance.
 
 A full replay requires Linux `/proc` and derives gates. The default is five
 repetitions per scenario. Repetitions are concurrent unless `--jobs` limits
-them, except the kernel cell-growth scenario, which runs one repetition at a
-time to avoid contention causing a model wait to release its measured kernel.
+them, except two scenarios that run one repetition at a time. In the kernel
+cell-growth scenario, contention can make a model wait long enough to release
+the measured kernel. The `context` scenario counts the daemon's work, which
+includes timers that cost more the longer the loop lasts.
 
 ```sh
 nix develop -c python3 perf/run.py --mode replay --runs 5 --out /tmp/perf/results.json
@@ -64,21 +66,18 @@ together before comparing runs.
 
 ## Large-context loop
 
-The `context` scenario warms one session's kernel, times two turns that only
-wait, then runs 300 Python cells in one turn. Each cell prints 6144 characters.
-The final request is about 2 MB, spread across many medium tool results. The
-session window is set to one million tokens so compaction does not shorten the
-loop. Replay fails if the loop uses a different number of requests or the final
-body is outside 1.8 to 2.5 MB. [`scenarios.py`](../perf/scenarios.py) owns those
-checks.
+The `context` scenario warms one session's kernel, then runs 300 Python cells in
+one turn. Each cell prints 6144 characters. The final request is about 2 MB,
+spread across many medium tool results. The session window is set to one million
+tokens so compaction does not shorten the loop. Replay fails if the loop uses a
+different number of requests or the final body is outside 1.8 to 2.5 MB.
+[`scenarios.py`](../perf/scenarios.py) owns those checks.
 
 [`recordings/generate_context.py`](../perf/recordings/generate_context.py)
 generates the synthetic SSE recording without an upstream. Regenerate it with
-`python3 perf/recordings/generate_context.py`. A synthetic response can carry
-`hold_seconds`, and [`transport.py`](../perf/transport.py) waits that long
-before it answers. Synthetic recordings have no original request digests. Their
-response count and workload size are checked instead. The other recordings
-retain their digest checks.
+`python3 perf/recordings/generate_context.py`. Synthetic recordings have no
+original request digests. Their response count and workload size are checked
+instead. The other recordings retain their digest checks.
 
 [`run.py`](../perf/run.py) reports the loop's costs in
 `scenarios.context.context`:
@@ -90,24 +89,31 @@ retain their digest checks.
   `beam_kept`, including its heap-slack and unowned-binary exclusions.
 - Each memory cost is divided by the final decompressed JSON request body's
   decimal megabytes, not cumulative traffic or compressed wire bytes.
-- `reductions_per_step_per_mb` divides the loop's work by the number of cells
-  and by the same megabytes. The [probe](../perf/albedo_perf_probe.erl) reads
-  `exact_reductions` in each snapshot, and the work is the reductions between
-  those two checkpoints, less what the same seconds of waiting cost. The
-  daemon's timers and the harness's sampler work by the clock, so a slow host
-  raises the total without the loop doing more. Before the loop, the scenario
-  runs two turns whose replies the replay holds for 0 and 4 seconds. The extra
-  reductions of the longer turn, over its extra seconds, are
-  `waiting_reductions_per_second`. With that taken out, five quiet repetitions
-  agree within 0.1%, and a host with every core busy moves the median by 0.3%.
-  Work that grows with history, such as parsing every stored result again for
-  each request, raises it.
-- `total_reductions_per_step_per_mb` is the same ratio with nothing taken out.
-  Compare it with records made before the waiting turns existed.
+- `reductions_per_step_per_mb` divides the daemon's work over the loop by the
+  number of cells and by the same megabytes. The work is reductions between the
+  two checkpoints, less those of the harness's sampler process. The
+  [probe](../perf/albedo_perf_probe.erl) reads the VM's `exact_reductions`, the
+  sampler's reductions, and the monotonic clock together in each snapshot. A
+  count that is not positive fails the run.
+- `total_reductions_per_step_per_mb` keeps the sampler's work in. Records made
+  before the `daemon-work-v2` measurement stored this total under the gated
+  name.
+- `work_seconds` is the time between the two counter readings.
 - `wall_ms_per_step` divides prompt-to-idle wall time by the number of cells. It
   excludes checkpoint settling, inspection, and client history reads, but
   includes local replay transport and tool execution. It is not provider
   latency.
+
+Work that runs by the clock costs more reductions on a slow host, so the
+scenario keeps the harness's own clock out of the daemon during the loop. The
+harness waits for the replay to send the loop's last reply before it asks the
+daemon whether the session is idle. The usual 50 ms idle poll cost the daemon
+about 0.9 million reductions a second. The sampler stops listing the largest
+processes, which asks every process for its size. Repetitions run one at a time:
+five at once made each loop last four times as long. The daemon's own timers
+stay in the count, so a timer that does more work still raises it.
+[`budgets.toml`](../perf/budgets.toml) keeps the quiet, loaded, and
+planted-regression measurements beside the gate.
 
 The reductions ratio has a blocking ceiling. The allocator-peak and
 retained-BEAM ratios have advisory ceilings until Linux CI records calibrate
