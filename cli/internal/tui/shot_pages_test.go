@@ -28,7 +28,7 @@ func pagesDoc() *PageDocument {
 		Actions: []PageAction{
 			{ID: "add", Key: "ctrl+o", Label: "add", Fields: text},
 			{ID: "edit", Key: "ctrl+e", Label: "edit", Row: true, Fields: text},
-			{ID: "delete", Key: "ctrl+d", Label: "delete", Row: true, Confirm: true, Confirmation: "Delete this item?"},
+			{ID: "delete", Key: "ctrl+d", Label: "delete", Row: true, Confirm: true, Confirmation: "Remove this work item?"},
 			{ID: "toggle", Key: "ctrl+t", Label: "done", Row: true, Fields: []daemon.FormField{{Name: "done", Label: "done", Type: "boolean"}}},
 			{ID: "secret", Key: "ctrl+g", Label: "new secret", Row: true, Fields: []daemon.FormField{{Name: "secret", Label: "replacement", Type: "secret", Required: true}}},
 		},
@@ -116,7 +116,7 @@ func init() {
 					},
 				},
 				Actions: []PageAction{
-					{ID: "stop", Key: "ctrl+x", Label: "stop", Row: true, Confirm: true, Confirmation: "stop this background job?"},
+					{ID: "stop", Key: "ctrl+x", Label: "stop", Row: true, Confirm: true, Confirmation: "Stop this background job?"},
 				},
 			}
 			m := NewPageViewModel(nil, "s", "/jobs")

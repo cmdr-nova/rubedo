@@ -31,7 +31,7 @@ func (m DiscordPageModel) PageWithFooter(render chrome.FooterRenderer) terminalu
 		lv, right = m.inner, m.tabs()
 		lv.Empty = m.innerEmpty(bot)
 	} else {
-		lv.Empty = "No bots match."
+		lv.Empty = "no bots match"
 	}
 	frame := lv.frame(title, right, m.footer(render, max(1, m.Width)))
 	switch {
@@ -109,12 +109,12 @@ func (m DiscordPageModel) guide(width int) []string {
 	}
 	rows := slices.Concat(
 		guideText(width, chrome.DefaultStyles.Bold, "Give a session its own Discord bot"),
-		guideText(width, chrome.DefaultStyles.Faint, "It reads the channels you pick and DMs from people you allow, and replies as the session."),
+		guideText(width, chrome.DefaultStyles.Faint, "It reads the channels you pick and DMs from people you allow. It replies as the session."),
 		[]string{""},
 	)
 	rows = append(rows, guideStep(width, "1", "Create the bot in Discord", "discord.com/developers/applications → New Application → Bot → Reset Token, and turn on Message Content Intent on the same page.")...)
-	rows = append(rows, guideStep(width, "2", "Add it here with ctrl+o", "Paste the token and your Discord user ID (Settings → Advanced → Developer Mode, then right-click yourself → Copy User ID). You can always DM it.")...)
-	rows = append(rows, guideStep(width, "3", "Invite it with ctrl+l", "Copy the invite link, open it, pick a server; then press enter on the bot to choose the channels it reads.")...)
+	rows = append(rows, guideStep(width, "2", "Add it here with ctrl+o", "Paste the token and your Discord user ID. In Discord, turn on Developer Mode under Settings → Advanced. Right-click yourself and choose Copy User ID. You can always DM the bot.")...)
+	rows = append(rows, guideStep(width, "3", "Invite it with ctrl+l", "Copy the invite link, open it and pick a server. Then press enter on the bot to choose the channels it reads.")...)
 	return rows
 }
 
@@ -386,7 +386,7 @@ func channelDetails(g daemon.DiscordGuild, category string, c daemon.DiscordChan
 	lines = append(lines, factRows("reads", mentions, width)...)
 	lines = append(lines, factRows("id", c.ID, width)...)
 	lines = append(lines, "")
-	return append(lines, paneNote("space cycles off → end of turn → after tool call. ctrl+t reads @mentions only. Threads follow their channel; other bots' messages count like anyone's.", width)...)
+	return append(lines, paneNote("Press space to cycle through off, end of turn, and after tool call. Press ctrl+t to toggle mentions-only. Threads use their channel's settings. Messages from other bots follow the same rules.", width)...)
 }
 
 // dmEntries are you, the people you allowed, and the people asking.
@@ -407,7 +407,7 @@ func (m DiscordPageModel) dmEntries() []listEntry {
 	}
 	for _, r := range m.DMs.Requests {
 		rows = append(rows, listEntry{
-			key: "request:" + r.UserID, section: "wants to DM you", name: "@" + r.Username, desc: "“" + r.Preview + "”",
+			key: "request:" + r.UserID, section: "wants to DM you", name: "@" + r.Username, desc: `"` + r.Preview + `"`,
 			tag:    chrome.DefaultStyles.Warning.Render(plural(r.Count, "message") + " · " + ago(now, r.LastAt)),
 			search: []string{r.UserID},
 			detail: func(width int) []string { return m.personDetails("request", r.UserID, width) },

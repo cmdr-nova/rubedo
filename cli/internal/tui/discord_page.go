@@ -507,7 +507,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 	case "ctrl+d", "ctrl+x":
 		if selected {
 			m.Error = ""
-			m.confirm.Ask("delete", bot.ID, "delete", "The bot goes offline and forgets its channels and DM list; the Discord application stays. Delete "+bot.Name+"?")
+			m.confirm.Ask("delete", bot.ID, "delete", "The bot goes offline and forgets its channels and DM list. The Discord application stays. Delete "+bot.Name+"?")
 		}
 	case "ctrl+t":
 		if selected {
@@ -549,7 +549,7 @@ func (m DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, te
 
 func (m DiscordPageModel) copyInvite(bot daemon.DiscordBot) (DiscordPageModel, tea.Cmd) {
 	if bot.Invite == "" {
-		m.Error, m.Notice = "No invite link yet: it appears once the bot has connected with a valid token.", ""
+		m.Error, m.Notice = "No invite link yet. It appears after the bot connects with a valid token.", ""
 		return m, nil
 	}
 	m.Error, m.Notice = "", "Invite link copied. Open it in a browser and pick a server."

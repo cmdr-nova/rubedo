@@ -379,7 +379,7 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 		Fields: []daemon.ExtensionSetting{{
 			Key:         "assistant_name",
 			Label:       "assistant name",
-			Description: "Sender label shared by all chats. Press Ctrl+X to restore albedo.",
+			Description: "Sender label shared by all chats. Press ctrl+x to restore albedo.",
 			Kind:        daemon.SettingText,
 			Saved:       name,
 		}},
@@ -688,12 +688,12 @@ func (m ConfigPageModel) Page() terminalui.Page {
 func (m ConfigPageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	width := max(1, m.Width)
 	lv := m.listView
-	lv.Empty = "No settings."
+	lv.Empty = "no settings"
 	switch {
 	case m.Loading:
 		lv.Empty = "loading settings…"
 	case m.Error != "" && len(m.Sections) == 0:
-		lv.Empty = "Could not load settings."
+		lv.Empty = "could not load settings"
 	}
 	title := "/config"
 	if m.destination != "" {

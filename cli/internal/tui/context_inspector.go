@@ -118,7 +118,7 @@ func NewContextInspectorModel(conn *daemon.Connection, sessionID string) Context
 		Conn:       conn,
 		SessionID:  sessionID,
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search sections"),
+		listView:   newListView("find a section"),
 	}
 }
 

@@ -150,7 +150,7 @@ func NewModelPickerModel(conn *daemon.Connection, profiles config.Profiles, mode
 		})
 	}
 
-	search := newFilter("Search models or type a model ID")
+	search := newFilter("find a model or type a model ID")
 
 	readCtx, cancelReads := context.WithCancel(context.Background())
 	m := ModelPickerModel{
@@ -518,7 +518,7 @@ func (m ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 		saved := *m.saving
 		m.saving = nil
 		if msg.Err != nil {
-			m.Error = chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
+			m.Error = chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed. Check them before trying again.")
 			return m, nil
 		}
 		m.applyCaps(saved)

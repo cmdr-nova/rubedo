@@ -35,7 +35,7 @@ type loginPick struct {
 // highlighted. An item's own section wins over the title, so one list can
 // group several kinds of row.
 func newLoginPick(title string, items []loginItem, initial string, width, height int) loginPick {
-	p := loginPick{items: items, listView: newListView("Search")}
+	p := loginPick{items: items, listView: newListView("find an option")}
 	p.setSize(width, height)
 	rows := make([]listEntry, len(items))
 	for i, item := range items {

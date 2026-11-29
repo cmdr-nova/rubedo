@@ -168,7 +168,7 @@ func (f *discordForm) help() string {
 	case discordFieldName:
 		return "what you call this bot here; Discord shows the name set in the developer portal"
 	case discordFieldSession:
-		return "the session that reads its channels and DMs and replies through it; one bot per session"
+		return "This session reads channels and DMs and replies through the bot. Each session can have one bot."
 	case discordFieldToken:
 		if f.Editing != nil {
 			return "blank keeps the stored token; a new one restarts the bot"

@@ -36,7 +36,7 @@ func (m *ChatModel) startShellCommand(input string, cmds *[]tea.Cmd) {
 	}
 	if m.Host != "" {
 		m.TextArea.SetValue(input)
-		m.AddError("! shell commands are unavailable for remote workspaces; no local command was run.")
+		m.AddError("! shell commands are unavailable for remote workspaces. No local command was run.")
 		return
 	}
 	for _, entry := range m.History.Entries() {

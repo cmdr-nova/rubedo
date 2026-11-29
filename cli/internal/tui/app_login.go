@@ -21,7 +21,7 @@ func (m *Workspace) handleLoginOutcome(msg tea.Msg) (bool, tea.Cmd) {
 			return false, nil
 		}
 		if result.Err != nil {
-			message := chrome.OperationError(result.Err, "Provider update failed: ", "Provider update may have been accepted; check your accounts before trying again.")
+			message := chrome.OperationError(result.Err, "Provider update failed: ", "The provider update may have gone through. Check your accounts before trying again.")
 			m.AddError(message)
 			if m.State == AppStateLogin {
 				m.Login.Error = message
@@ -35,7 +35,7 @@ func (m *Workspace) handleLoginOutcome(msg tea.Msg) (bool, tea.Cmd) {
 			return false, nil
 		}
 		if result.Err != nil {
-			message := chrome.OperationError(result.Err, "Account update failed: ", "Account update may have been accepted; check your accounts before trying again.")
+			message := chrome.OperationError(result.Err, "Account update failed: ", "The account update may have gone through. Check your accounts before trying again.")
 			m.AddError(message)
 			if m.State == AppStateLogin {
 				m.Login.Error = message

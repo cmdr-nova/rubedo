@@ -137,11 +137,11 @@ func terminalSection() daemon.ExtensionSettingsSection {
 		Name:        prefsFile,
 		Label:       "display",
 		Category:    configTerminal,
-		Description: "For this terminal client only.",
+		Description: "Applies to this terminal client only.",
 		Fields: []daemon.ExtensionSetting{{
 			Key:         prefsDisplayKey,
 			Label:       "names",
-			Description: "Model and reasoning levels by id, or by name, in lowercase or as written.",
+			Description: "Model and reasoning levels by ID or name, in lowercase or as written.",
 			Kind:        daemon.SettingChoices,
 			Rows:        []protocol.DeclaredSettingRow{{Name: prefsModelNames, Unset: nameStyleExamples[namesIDs]}},
 			Options:     nameStyleExamples[1:],
@@ -149,7 +149,7 @@ func terminalSection() daemon.ExtensionSettingsSection {
 		}, {
 			Key:         prefsSessionKey,
 			Label:       "session filter",
-			Description: "Tokens the session list starts from, such as -is:worktree. Leave empty to disable the default filter. Press Ctrl+X to restore -is:worktree.",
+			Description: "Default search terms for the session list, such as -is:worktree. Clear the field to start without a filter. Press ctrl+x to restore -is:worktree.",
 			Kind:        daemon.SettingText,
 			AllowEmpty:  true,
 			Default:     daemon.SettingValue{Text: new(defaultSessionFilter)},

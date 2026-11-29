@@ -51,7 +51,7 @@ func (m *Workspace) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.ClearNotices()
 		}
 		if msg.Err != nil {
-			message := chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed; check them before trying again.")
+			message := chrome.OperationError(msg.Err, "Model settings error: ", "Model settings may have changed. Check them before trying again.")
 			if refusedConfiguration(msg.Err) {
 				message += " Re-read the settings; try again."
 			}
@@ -89,7 +89,7 @@ func (m *Workspace) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if msg.Err != nil {
-			m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run; check its result before running it again."))
+			m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run. Check its result before running it again."))
 			return m.refusedConfigurationCmd(msg.Err), true
 		}
 		if msg.Page != nil && m.State == AppStateChat && m.ActiveSession != nil {

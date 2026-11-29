@@ -423,7 +423,7 @@ func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 		}
 	case "ctrl+d", "ctrl+x":
 		if selected {
-			m.askHook(daemon.WebhookDelete, hook, "delete", "Its URL will stop working; accepted deliveries stay in the inbox. Delete "+hook.Name+"?")
+			m.askHook(daemon.WebhookDelete, hook, "delete", "Its URL will stop working. Accepted deliveries stay in the inbox. Delete "+hook.Name+"?")
 		}
 	case "ctrl+g":
 		if selected {
@@ -457,9 +457,9 @@ func (m WebhooksPageModel) toggleHook(hook webhookEntry) (WebhooksPageModel, tea
 }
 
 func (m WebhooksPageModel) toggleAgent() (WebhooksPageModel, tea.Cmd) {
-	action, note := daemon.WebhookAgentEnable, "This session’s agent can now manage its own webhooks."
+	action, note := daemon.WebhookAgentEnable, "This session's agent can now manage its own webhooks."
 	if m.AgentManagement {
-		action, note = daemon.WebhookAgentDisable, "This session’s agent can no longer manage its webhooks."
+		action, note = daemon.WebhookAgentDisable, "This session's agent can no longer manage its webhooks."
 	}
 	return m.begin(note, daemon.WebhookRequest{Action: action})
 }

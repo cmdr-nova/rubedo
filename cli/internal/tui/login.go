@@ -211,7 +211,7 @@ func (m LoginModel) Update(msg tea.Msg) (LoginModel, tea.Cmd) {
 		m.LoginID = msg.ID
 		m.LoginETag = msg.ETag
 		if msg.Err != nil {
-			m.Error = chrome.OperationError(msg.Err, "", "Sign-in may have started; check your accounts before starting another.")
+			m.Error = chrome.OperationError(msg.Err, "", "Sign-in may have started. Check your accounts before starting another.")
 			if m.inline {
 				m.buildChoosePicker()
 			}

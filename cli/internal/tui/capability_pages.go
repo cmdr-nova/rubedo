@@ -169,14 +169,14 @@ func (m CapabilityPageModel) enableExtensionCmd(gen int) tea.Cmd {
 		warning, warns := reloaded.Message(), true
 		switch {
 		case reloadErr != nil:
-			warning = "Extension enabled; reload failed: " + reloadErr.Error()
+			warning = "Extension enabled. Reload failed: " + reloadErr.Error()
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](reloadErr); uncertain {
-				warning = "Extension enabled; reload not confirmed: " + reloadErr.Error()
+				warning = "Extension enabled. Reload unconfirmed: " + reloadErr.Error()
 			}
 		case reloaded.Session == nil:
-			warning = "Extension enabled; reload not confirmed."
+			warning = "Extension enabled. Reload unconfirmed."
 		case reloaded.Session.State != "applied":
-			warning = "Extension enabled; session reload " + reloaded.Session.State + ". " + reloaded.Message()
+			warning = "Extension enabled. Session reload " + reloaded.Session.State + ". " + reloaded.Message()
 		default:
 			warns = false
 		}
@@ -781,12 +781,12 @@ func (m CapabilityPageModel) PageWithFooter(render chrome.FooterRenderer) termin
 	width := max(1, m.Width)
 	lv := m.listView
 	noun := capabilityNouns[m.Kind]
-	lv.Empty = "No " + noun + "s found."
+	lv.Empty = "no " + noun + "s found"
 	switch {
 	case m.Loading:
 		lv.Empty = "loading " + noun + "s…"
 	case m.Error != "" && len(m.Items) == 0:
-		lv.Empty = "Could not load " + noun + "s."
+		lv.Empty = "could not load " + noun + "s"
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/"+m.Kind), daggerLegend(slices.ContainsFunc(m.Items, m.hasSessionChoice)), m.footer(render, width))
 	if m.Form != nil {

@@ -142,7 +142,7 @@ func (m *Workspace) moved(msg FolderMovedMsg) tea.Cmd {
 		if m.State == AppStateFolderPicker {
 			m.FolderPicker.Refused(msg.Err)
 		} else {
-			m.AddError(chrome.OperationError(msg.Err, "Could not move this session: ", "Session may have moved; check its folder before trying again."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not move this session: ", "The session may have moved. Check its folder before trying again."))
 		}
 		return m.refusedConfigurationCmd(msg.Err)
 	}

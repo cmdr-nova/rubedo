@@ -508,7 +508,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			if msg.Handle != nil {
 				delete(m.pendingOperations, msg.Handle.ID())
 			}
-			m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The request may have been accepted; refresh before trying again."))
+			m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The request may have gone through. Refresh before trying again."))
 		} else {
 			if msg.Handle != nil {
 				delete(m.pendingOperations, msg.Handle.ID())
@@ -522,7 +522,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case chrome.SessionRenamedMsg:
 		switch {
 		case msg.Err != nil:
-			m.say(chrome.OperationError(msg.Err, "Could not rename the session. Try again: ", "Session may have been renamed; refresh before trying again."))
+			m.say(chrome.OperationError(msg.Err, "Could not rename the session. Try again: ", "The session name may have changed. Refresh before trying again."))
 		case msg.Name == "":
 			m.say("name cleared")
 		default:

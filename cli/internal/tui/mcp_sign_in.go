@@ -96,7 +96,7 @@ func (m CapabilityPageModel) signInPolled(msg mcpSignInPolledMsg) (CapabilityPag
 		}
 		return m, m.pollSignIn(msg.ID)
 	case "complete":
-		m.Notice, m.noticeWarns = fmt.Sprintf("Signed in to %s. Its tools join the session on its next turn.", m.SignIn.Server), false
+		m.Notice, m.noticeWarns = fmt.Sprintf("Signed in to %s. The session can use its tools on its next turn.", m.SignIn.Server), false
 		m.setSignIn(nil)
 		m.Loading, m.Generation = true, nextPageGeneration()
 		return m, tea.Batch(m.loadCmd(m.Generation), func() tea.Msg { return CapabilityPageChangedMsg{} })

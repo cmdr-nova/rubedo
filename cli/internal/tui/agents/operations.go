@@ -162,7 +162,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		switch n := m.nodes[m.selected]; {
 		case n == nil || n.id == agentsYou:
 		case n.id == m.SessionID:
-			m.say("this is the session you opened the view from; delete it from the session browser")
+			m.say("this is the session you opened the view from. Delete it from the session browser.")
 		default:
 			m.askDelete(n.id)
 		}

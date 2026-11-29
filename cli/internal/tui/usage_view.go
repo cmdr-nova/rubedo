@@ -532,9 +532,9 @@ func (m UsageModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page
 	case m.Loading:
 		lv.Empty = "loading usage…"
 	case m.Error != "":
-		lv.Empty = "Could not read usage from the daemon."
+		lv.Empty = "could not read usage from the daemon"
 	default:
-		lv.Empty = "Nothing used yet."
+		lv.Empty = "nothing used yet"
 	}
 	title := chrome.Brand("albedo") + " " + chrome.DefaultStyles.Muted.Render("/usage")
 	f := lv.frame(title, chrome.DefaultStyles.Faint.Render(m.period()), m.footer(render, max(1, m.Width)))

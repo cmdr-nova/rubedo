@@ -52,7 +52,7 @@ func (m WebhooksPageModel) guide(width int) []string {
 	}
 	rows := slices.Concat(
 		guideText(width, chrome.DefaultStyles.Bold, "Wake a session with a signed request"),
-		guideText(width, chrome.DefaultStyles.Faint, "Each hook has its own URL and secret; a delivery it accepts wakes the session it belongs to."),
+		guideText(width, chrome.DefaultStyles.Faint, "Each hook has its own URL and secret. An accepted delivery wakes its session."),
 		[]string{""},
 	)
 	rows = append(rows, guideStep(width, "1", "Add a hook with ctrl+o", "Name it and pick the session it wakes. A generated secret is shown once, right after you add it.")...)

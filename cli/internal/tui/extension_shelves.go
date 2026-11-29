@@ -77,7 +77,7 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 			rows = append(rows, listEntry{key: "shelf:" + shelf.key, group: shelf.key, name: shelf.name, heading: true,
 				draw: func(width int, _ []int) string {
 					if open || filtered {
-						return shelfColumns(name, shelf.note, "everywhere", "here", width, true)
+						return shelfColumns(name, shelf.note, "global", "this session", width, true)
 					}
 					return shelfColumns(name, shelf.note, global, here, width, true)
 				},
@@ -103,7 +103,7 @@ func (m *ExtensionPickerModel) rebuildShelves() {
 				if group == "providers" || group == "builtins" {
 					return ""
 				}
-				return "  " + shelfColumns(shelf.name, shelf.note, "everywhere", "here", max(1, width-3), true)
+				return "  " + shelfColumns(shelf.name, shelf.note, "global", "this session", max(1, width-3), true)
 			}
 		}
 		return ""
@@ -150,15 +150,15 @@ func memoryDot(on bool) string {
 }
 
 // shelfColumns keeps both scope columns when the summary no longer fits.
-const globalW, hereW = 10, 6
+const globalW, hereW = 6, 12
 
 func shelfAction(x, width int) chrome.Hint {
 	global := max(1, width-globalW-hereW-3) + 2
 	switch {
 	case x >= global && x < global+globalW:
-		return chrome.Hint{Key: "enter", Does: "everywhere"}
+		return chrome.Hint{Key: "enter", Does: "global"}
 	case x >= global+globalW+1 && x < width:
-		return chrome.Hint{Key: "shift+enter", Does: "here"}
+		return chrome.Hint{Key: "shift+enter", Does: "this session"}
 	}
 	return chrome.Hint{}
 }

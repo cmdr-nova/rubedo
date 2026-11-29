@@ -537,7 +537,7 @@ func (r TranscriptRenderer) RenderToolTrace(trace *daemon.ToolTrace, flags Displ
 		}
 	}
 	if trace.Truncated {
-		rows = append(rows, chrome.DefaultStyles.Faint.Render("Some activity was not captured · /v shows what is available"))
+		rows = append(rows, chrome.DefaultStyles.Faint.Render("some activity was not captured · /v shows what is available"))
 	}
 	return strings.Join(rows, "\n")
 }

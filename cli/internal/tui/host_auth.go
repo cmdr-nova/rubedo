@@ -60,7 +60,7 @@ func (m *ChatModel) offerSignIn(msg chatHostAuthMsg) {
 	}
 	host := msg.Status.Host
 	auth := &hostSignIn{host: host, controlPath: msg.Status.ControlPath, here: m.client.LocalDaemon()}
-	auth.notice = "Run `ssh " + host + "` on the machine albedo runs on; the waiting message goes after."
+	auth.notice = "Run `ssh " + host + "` on the machine running the Albedo daemon. The waiting turn starts when the daemon next connects successfully."
 	if auth.here {
 		auth.notice = "Press ctrl+l to sign in to " + cmp.Or(m.Host, host) + " here; the waiting message goes after."
 	}

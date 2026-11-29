@@ -99,7 +99,7 @@ func NewTreePickerModel(conn *daemon.Connection, sessionID string) TreePickerMod
 		SessionID:  sessionID,
 		Cursors:    []int{0},
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search checkpoints"),
+		listView:   newListView("find a checkpoint"),
 	}
 }
 
@@ -365,10 +365,10 @@ func (m TreePickerModel) Page() terminalui.Page {
 func (m TreePickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
 	command, subtitle, summary := "/tree", "rewind history", "everything from this message on moves to an archived session"
-	lv.Empty = "No history checkpoints available to rewind to."
+	lv.Empty = "no checkpoints to rewind to"
 	if m.ForkOnly {
 		command, subtitle, summary = "/fork", "branch history", "this creates a new session with a fresh Python namespace"
-		lv.Empty = "No history checkpoints available to branch from."
+		lv.Empty = "no checkpoints to branch from"
 	}
 	switch {
 	case m.Loading:

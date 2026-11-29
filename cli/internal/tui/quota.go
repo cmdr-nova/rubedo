@@ -54,7 +54,7 @@ func NewQuotaModel(conn *daemon.Connection) QuotaModel {
 		Conn:       conn,
 		trails:     map[string]quotaTrail{},
 		pageStatus: newPageStatus(true),
-		listView:   newListView("Search accounts and limits"),
+		listView:   newListView("find an account or limit"),
 	}
 }
 

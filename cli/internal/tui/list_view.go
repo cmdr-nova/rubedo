@@ -404,7 +404,7 @@ func paneTitle(name, description string, width int) []string {
 }
 
 // factLabelW is the label column of a detail pane's facts.
-const factLabelW = 11
+const factLabelW = 13
 
 // factRows is one labelled fact of a detail pane; a long value wraps under
 // itself.

@@ -131,7 +131,7 @@ func (m ChatModel) statusLine() string {
 		return m.moveStatus
 	}
 	if m.TurnFailed || m.Notices.HasError() {
-		return "Reply failed"
+		return "reply failed"
 	}
 	if m.Stopping {
 		return "stopping…"
@@ -409,7 +409,7 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	}
 	page.Status = statusStyle.Render(status)
 	if len(m.effortOptions) > 0 {
-		page.Input = []string{"", chrome.DefaultStyles.Bold.Render(ansi.Truncate("Reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, ""))}
+		page.Input = []string{"", chrome.DefaultStyles.Bold.Render(ansi.Truncate("reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, ""))}
 	} else {
 		page.Accessories = append(page.Accessories, m.chipStrip(width)...)
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)

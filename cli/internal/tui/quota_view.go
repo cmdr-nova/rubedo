@@ -424,7 +424,7 @@ func (m QuotaModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page
 	case m.Loading:
 		lv.Empty = "loading quota…"
 	case m.Error != "":
-		lv.Empty = "Could not read quota from the daemon."
+		lv.Empty = "could not read quota from the daemon"
 	default:
 		lv.Empty = "No quota readings yet. Check back in a few minutes."
 	}

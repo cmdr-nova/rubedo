@@ -632,9 +632,9 @@ func (m LoginModel) accountPane(a daemon.Account, width int) []string {
 	back, all := g.allLimited()
 	switch {
 	case a.Source == "env":
-		lines = append(lines, paneNote("From the daemon's environment; change or remove it there.", width)...)
+		lines = append(lines, paneNote("This account comes from the daemon's environment. Change or remove it there.", width)...)
 	case a.NeedsSignIn:
-		lines = append(lines, paneNote(service+" ended this sign-in. enter signs in again and keeps its place; rotation skips it until then.", width)...)
+		lines = append(lines, paneNote(service+" ended this sign-in. Press enter to sign in again and keep this account's place in the rotation. Rotation skips the account until then.", width)...)
 	case grouped && all:
 		lines = append(lines, paneNote(fmt.Sprintf("Every %s account is limited. Sessions on %s wait until %s.", service, service, clock(back)), width)...)
 		if other := m.readyServiceBesides(a.Provider); other != "" {
@@ -684,7 +684,7 @@ func (m LoginModel) keysPane() func(int) []string {
 
 func (m LoginModel) advancedPane(width int) []string {
 	lines := paneTitle("Setups", "advanced", width)
-	return append(lines, paneNote("enter opens the named setups behind your accounts: which model each starts on, endpoints, protocols, keys, and accounts pinned to one setup.", width)...)
+	return append(lines, paneNote("Press enter to view your named setups. View starting models, endpoints, protocols, keys, and accounts pinned to a setup.", width)...)
 }
 
 // pendingPane is the sign-in in flight: the link to finish it on another
@@ -858,7 +858,7 @@ func (m *LoginModel) accountsKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	}
 	if account.Source == "env" {
 		m.Error = ""
-		m.Status = "environment accounts are read from the daemon's environment; change them there"
+		m.Status = "These accounts come from the daemon's environment. Change them there."
 		return true, nil
 	}
 	switch key {
@@ -900,7 +900,7 @@ func (m *LoginModel) saveRotation(g serviceGroup, order []string, mode string) t
 	targets := daemon.RotationTargets(g.Extension, before)
 	if len(targets) == 0 {
 		m.Error = ""
-		m.Status = "nothing runs " + g.Label + " yet, so there is no order to keep; sign in again or add a setup under advanced"
+		m.Status = "No account can run " + g.Label + " yet. Sign in again or add a setup under advanced."
 		return nil
 	}
 	providers := maps.Clone(before.Providers)

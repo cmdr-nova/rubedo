@@ -390,11 +390,11 @@ func (m ExtensionPickerModel) extensionDetails(ext ExtensionItem, asked string, 
 		}
 		lines = append(lines, "")
 	}
-	session := "follows everywhere"
+	session := "follows global"
 	if ext.Overridden {
 		session = onOff(ext.Enabled) + " (its own choice)"
 	}
-	facts := [][]string{factRows("everywhere", onOff(ext.GlobalEnabled), width), factRows("here", session, width)}
+	facts := [][]string{factRows("global", onOff(ext.GlobalEnabled), width), factRows("this session", session, width)}
 	if asked == scopeSession || asked == scopeInherit {
 		slices.Reverse(facts)
 	}
@@ -414,15 +414,15 @@ func (m ExtensionPickerModel) extensionDetails(ext ExtensionItem, asked string, 
 	case "":
 		return lines
 	case scopeGlobal:
-		return append(append(lines, ""), paneNote("A global change applies as sessions reload.", width)...)
+		return append(append(lines, ""), paneNote("Global changes apply as sessions reload.", width)...)
 	}
-	return append(append(lines, ""), paneNote("A session change reloads this session and may lose Python variables that cannot be saved.", width)...)
+	return append(append(lines, ""), paneNote("This change reloads the session. You may lose Python variables that Albedo cannot save.", width)...)
 }
 
 // scopeRows are the global and session facts, the session's first when a
 // question asks about it.
 func scopeRows(global, session, asked string, width int) []string {
-	rows := [][]string{factRows("global", global, width), factRows("session", session, width)}
+	rows := [][]string{factRows("global", global, width), factRows("this session", session, width)}
 	if asked == scopeSession || asked == scopeInherit {
 		slices.Reverse(rows)
 	}
@@ -460,7 +460,7 @@ func (m ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) st
 		return render(width, []chrome.Hint{{Key: "ctrl+r", Does: "retry"}, {Key: "esc", Does: "back"}}, chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
 	ext, _ := m.current()
-	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "everywhere"}, {Key: "shift+enter", Does: "here"}}
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "global"}, {Key: "shift+enter", Does: "this session"}}
 	if row, ok := m.highlighted(); ok && row.heading {
 		hints = []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}, {Key: "enter", Does: "open/close"}}
 	}
@@ -490,7 +490,7 @@ func (m ExtensionPickerModel) footer(render chrome.FooterRenderer, width int) st
 				on++
 			}
 		}
-		status, urgent = chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%s · %d on here", counted(len(m.Extensions), "extension"), on)), false
+		status, urgent = chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%s · %d enabled in this session", counted(len(m.Extensions), "extension"), on)), false
 	}
 	return render(width, hints, status, urgent)
 }
@@ -501,12 +501,12 @@ func (m ExtensionPickerModel) Page() terminalui.Page {
 
 func (m ExtensionPickerModel) PageWithFooter(render chrome.FooterRenderer) terminalui.Page {
 	lv := m.listView
-	lv.Empty = "No extensions are available for this session."
+	lv.Empty = "no extensions for this session"
 	switch {
 	case m.Loading:
 		lv.Empty = "loading extensions…"
 	case m.Error != "" && len(m.Extensions) == 0:
-		lv.Empty = "Could not load extensions."
+		lv.Empty = "could not load extensions"
 	}
 	own := 0
 	for _, ext := range m.Extensions {
@@ -516,7 +516,7 @@ func (m ExtensionPickerModel) PageWithFooter(render chrome.FooterRenderer) termi
 	}
 	right := ""
 	if own > 0 {
-		right = chrome.DefaultStyles.Muted.Render(fmt.Sprintf("%d own choices here", own))
+		right = chrome.DefaultStyles.Muted.Render(counted(own, "session override"))
 	}
 	frame := lv.frame(chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/extensions"), right, m.footer(render, max(1, m.Width)))
 	if ext, ok := m.current(); ok && m.confirm.Asking() {

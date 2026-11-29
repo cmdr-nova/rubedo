@@ -32,7 +32,7 @@ func init() {
 		}
 		return keys
 	}
-	saved, refused := capsAnswer{}, capsAnswer{errors.New("settings changed")}
+	saved, refused := capsAnswer{}, capsAnswer{errors.New("These settings changed since you loaded them. Reload this settings group before applying your edits again.")}
 	tab := key(tea.KeyTab, 0)
 	tuishots.Register("model",
 		tuishots.State{Name: "list", View: pickerShot()},
@@ -107,7 +107,7 @@ func init() {
 		tuishots.State{Name: "lowercase-chat", View: withNames(namesLowercase, namedChatShot)},
 		tuishots.State{Name: "switching", View: pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) { m.Saving = true }))},
 		tuishots.State{Name: "switch-failed", View: pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) {
-			m.Error = chrome.OperationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
+			m.Error = chrome.OperationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed. Check them before trying again.")
 		}))},
 	)
 }

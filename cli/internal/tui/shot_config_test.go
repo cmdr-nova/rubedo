@@ -142,7 +142,7 @@ func init() {
 			for _, key := range []tea.Msg{down, enter, enter} {
 				m, _ = m.Update(key)
 			}
-			m, _ = m.Update(configSavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 412, Code: "precondition_failed", Message: "settings changed"}})
+			m, _ = m.Update(configSavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 412, Code: "precondition_failed", Message: "These settings changed since you loaded them. Reload this settings group before applying your edits again."}})
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: gallerySections, ETag: `"settings-b"`}})
 			return m.View()
 		}},

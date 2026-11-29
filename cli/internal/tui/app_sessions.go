@@ -39,7 +39,7 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 
 	case sessionDeletedMsg:
 		if msg.Err != nil {
-			m.AddError(chrome.OperationError(msg.Err, "Could not delete the session: ", "Session may have been deleted; refresh the session list before trying again."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not delete the session: ", "The session may already be deleted. Refresh the session list before trying again."))
 			return nil, true
 		}
 		m.ClearNotices()
@@ -72,7 +72,7 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.Agents, cmd = m.Agents.Update(msg)
 		}
 		if msg.Err != nil {
-			m.SessionPicker.notice = chrome.OperationError(msg.Err, "Could not rename the session: ", "Session may have been renamed; refresh the session list before trying again.")
+			m.SessionPicker.notice = chrome.OperationError(msg.Err, "Could not rename the session: ", "The session name may have changed. Refresh the session list before trying again.")
 			return tea.Batch(cmd, m.refusedConfigurationCmd(msg.Err)), true
 		}
 		if current, ok := m.session(msg.Configuration.Value.ID); ok {
@@ -126,7 +126,7 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if msg.Err != nil && msg.Handle != nil {
 			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-				m.AddError("Not sure whether that session was created — checking.")
+				m.AddError("Not sure whether that session was created. Checking…")
 				return creationRecoveryCmd(m.Tick, msg.Handle, msg.Gen), true
 			}
 			if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && (api.Code == "operation_unknown" || api.StatusCode >= 500) {
@@ -150,11 +150,11 @@ func (m *Workspace) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if msg.Err != nil && m.State == AppStateFolderPicker {
-			m.FolderPicker.Refused(errors.New(chrome.OperationError(msg.Err, "", "Session may have been created; check the session list before creating another.")))
+			m.FolderPicker.Refused(errors.New(chrome.OperationError(msg.Err, "", "The session may already exist. Check the session list before creating another.")))
 			return nil, true
 		}
 		if msg.Err != nil {
-			m.AddError(chrome.OperationError(msg.Err, "Could not create a session: ", "Session may have been created; check the session list before creating another."))
+			m.AddError(chrome.OperationError(msg.Err, "Could not create a session: ", "The session may already exist. Check the session list before creating another."))
 			return nil, true
 		}
 		return m.setChatSession(msg.Session, true), true
