@@ -146,7 +146,10 @@ the reference at it:
 - Markup: any element's `src`, `href`, `poster`, `data`, or `srcset`. It reads
   the attributes, not a list of element types.
 - Later changes: the same attributes set by property or by `setAttribute`, on
-  elements in the page or outside it, and markup added later.
+  elements in the page or outside it, and markup added later. Each assignment or
+  `removeAttribute` the page makes starts a new turn for that attribute, so a
+  file still loading for an earlier value never overwrites a later one, even a
+  value the browser loads itself.
 - Stylesheets: `url()` and `@import`, in files, `style` elements, and `style`
   attributes.
 - Modules: static imports, and dynamic imports of a string, that name a file by

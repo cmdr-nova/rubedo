@@ -576,6 +576,14 @@ function shell() {
 
   /** The newest assignment the page made to each element's attributes. */
   const assigned = new SafeWeakMap();
+  /** Records a new assignment to an attribute, which earlier ones yield to. */
+  function claim(element, name) {
+    const names = weakGet(assigned, element) ?? new SafeMap();
+    weakSet(assigned, element, names);
+    const turn = {};
+    mapSet(names, name, turn);
+    return turn;
+  }
 
   /**
    * Loads the artifact file an attribute names and points the attribute at
@@ -590,7 +598,12 @@ function shell() {
    * back regardless would be seen as another change, without end.
    */
   function point(element, name, value, explicit) {
-    if (!NAMES.includes(name) || typeof value !== 'string') return false;
+    if (!NAMES.includes(name)) return false;
+    // The page's own assignment starts a new turn, so a slower rewrite of
+    // an earlier value never overwrites it, even a value the browser loads
+    // itself.
+    const turn = explicit ? claim(element, name) : null;
+    if (typeof value !== 'string') return false;
     // A link goes somewhere when followed. It loads nothing now.
     if (matches(element, 'a, area')) return false;
     let result;
@@ -611,10 +624,6 @@ function shell() {
       }
       result = loader(element)(path);
     }
-    const names = weakGet(assigned, element) ?? new SafeMap();
-    weakSet(assigned, element, names);
-    const turn = {};
-    if (explicit) mapSet(names, name, turn);
     result.then((written) => {
       // A file that is missing or refused fails to load, as it would from a
       // server, so the page hears of it.
@@ -622,7 +631,8 @@ function shell() {
       if (written == null) return;
       if (explicit) {
         // A later assignment to the same attribute wins.
-        if (mapGet(names, name) === turn) setAttribute(element, name, written);
+        if (mapGet(weakGet(assigned, element), name) === turn)
+          setAttribute(element, name, written);
         return;
       }
       const now = getAttribute(element, name);
@@ -674,6 +684,11 @@ function shell() {
   Element.prototype.setAttribute = function (name, value) {
     if (point(this, String(name).toLowerCase(), String(value), true)) return;
     return setAttribute(this, name, value);
+  };
+  Element.prototype.removeAttribute = function (name) {
+    const lower = String(name).toLowerCase();
+    if (NAMES.includes(lower)) claim(this, lower);
+    return removeAttribute(this, name);
   };
   for (const key of Object.getOwnPropertyNames(window)) {
     if (!/^(HTML|SVG)\w*Element$/.test(key)) continue;

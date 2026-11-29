@@ -384,6 +384,26 @@ fetch('./slow.bin?nested', { signal: control.signal }).then(
 setTimeout(() => control.abort(), 200);
 </script>`,
   ],
+  // An image pointed at a file the daemon is slow to send, then at an
+  // address the browser loads itself, or at nothing.
+  [base + 'late/dot.png']: ['image/png', png],
+  [base + 'turns.html']: [
+    'text/html',
+    `<!doctype html><img id="replaced"><img id="removed"><script>
+const replaced = document.getElementById('replaced');
+const removed = document.getElementById('removed');
+const inline = 'data:image/png;base64,${png.toString('base64')}';
+replaced.src = 'late/dot.png';
+replaced.src = inline;
+removed.src = 'late/dot.png';
+removed.removeAttribute('src');
+// The slow file arrives after 1.5 seconds.
+setTimeout(() => parent.postMessage({ type: 'turns', report: {
+  replaced: replaced.getAttribute('src') === inline,
+  removed: removed.hasAttribute('src'),
+} }, '*'), 3000);
+</script>`,
+  ],
   [base + 'reload.html']: [
     'text/html',
     `<!doctype html><script>
@@ -468,6 +488,13 @@ function stand(req, res, pathname) {
       return true;
     }
     const file = files[path];
+    if (path.includes('/late/')) {
+      setTimeout(
+        () => res.writeHead(200, { 'content-type': file[0] }).end(file[1]),
+        1500,
+      );
+      return true;
+    }
     if (path.endsWith('/slow.bin')) {
       setTimeout(() => res.writeHead(200).end(file[1]), 10_000);
       return true;
@@ -849,6 +876,28 @@ try {
   assert.equal(await reload.evaluate(() => window.seen.setups), 1);
   await reload.close();
   console.log('ok - a document that replaces the one served ends its requests');
+
+  // The page's newest assignment to an attribute wins over a slower
+  // rewrite of an earlier one.
+  const turns = await browser.newPage();
+  await turns.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'turns.html',
+  );
+  await turns.goto(origin + '/');
+  await turns.waitForFunction(
+    () => window.seen.messages.some((m) => m?.type === 'turns'),
+    null,
+    { timeout: 10_000 },
+  );
+  assert.deepEqual(
+    (await turns.evaluate(() => window.seen.messages)).find(
+      (m) => m?.type === 'turns',
+    ).report,
+    { replaced: true, removed: false },
+  );
+  await turns.close();
+  console.log('ok - the newest assignment to an attribute wins');
 
   // A request the page gives up on stops in the app too, and frees its
   // place there: by abort, by timeout, and from a frame inside the page.
