@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"albedo/cli/internal/config"
@@ -275,52 +276,164 @@ func releaseTailnet(cmd *cobra.Command, port int) {
 	}
 }
 
-// printWebLinks prints the link that signs this machine in, the links other
-// devices reach the server by, and a QR code of the first of those.
-func printWebLinks(cmd *cobra.Command, deps Dependencies, key string, manifest webui.Manifest, noOpen bool) error {
-	out := cmd.OutOrStdout()
-	direct := func(host string) string {
-		return webui.LaunchLink(&url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(manifest.Port))}, key)
-	}
+// webDestination is one address a gateway is reached at.
+type webDestination struct {
+	origin *url.URL
+	// kind is where it is printed: "main", "tailnet" or "network".
+	kind string
+	// reachable is an address another device can use, worth a QR code.
+	reachable bool
+}
+
+// webDestinations lists where the gateway in manifest is reached: its main
+// origin (the public one, else the listener), its tailnet name, and its
+// network addresses. It also returns the listener itself.
+func webDestinations(manifest webui.Manifest) (*url.URL, []webDestination, error) {
 	listener, err := url.Parse(manifest.URL)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	link := webui.LaunchLink(listener, key)
-	var reachable []string
+	direct := func(host string) *url.URL {
+		return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(manifest.Port))}
+	}
 	public := manifest.PublicOrigin()
+	destinations := []webDestination{{origin: listener, kind: "main"}}
 	if public != nil {
-		link = webui.LaunchLink(public, key)
-		reachable = append(reachable, link)
+		destinations[0] = webDestination{origin: public, kind: "main", reachable: true}
 	}
-	if _, err := fmt.Fprintf(out, "Albedo web is serving at %s\n", link); err != nil {
-		return err
-	}
-	// A public origin on the tailnet's own name is this machine over https; its
-	// direct http links would only lose the secure origin (notifications,
-	// clipboard).
+	// A public origin on the tailnet's own name is this machine over https;
+	// its direct http links would only lose the secure origin
+	// (notifications, clipboard).
 	tailnetPublic := public != nil && slices.Contains(manifest.Names, public.Hostname())
 	if len(manifest.Names) > 0 && !tailnetPublic {
-		onTailnet := direct(manifest.Names[0])
-		fmt.Fprintf(out, "  on your tailnet: %s\n", onTailnet)
-		reachable = append(reachable, onTailnet)
+		destinations = append(destinations, webDestination{origin: direct(manifest.Names[0]), kind: "tailnet", reachable: true})
 	}
 	for _, address := range manifest.Addresses {
 		if tailnetPublic && webui.TailscaleNetwork.Contains(net.ParseIP(address)) {
 			continue
 		}
-		shared := direct(address)
-		fmt.Fprintf(out, "  on the network: %s\n", shared)
-		reachable = append(reachable, shared)
+		destinations = append(destinations, webDestination{origin: direct(address), kind: "network", reachable: true})
 	}
-	// Only a link another device can reach is worth scanning.
-	if len(reachable) > 0 {
-		if code := terminalQR(out, reachable[0]); code != "" {
+	return listener, destinations, nil
+}
+
+// proveDestination reports whether origin reaches the gateway in manifest.
+// Tests replace it.
+var proveDestination = webui.ProveAt
+
+// proveDestinations checks every origin at once, each within the identity
+// client's short timeout, so the command waits for the slowest check only.
+func proveDestinations(manifest webui.Manifest, origins []*url.URL) map[string]bool {
+	proven := make([]bool, len(origins))
+	var wait sync.WaitGroup
+	for i, origin := range origins {
+		wait.Go(func() { proven[i] = proveDestination(manifest, origin) })
+	}
+	wait.Wait()
+	out := map[string]bool{}
+	for i, origin := range origins {
+		out[origin.String()] = proven[i]
+	}
+	return out
+}
+
+// webLine is one printed link.
+type webLine struct {
+	kind, link string
+}
+
+// webLinks is what printWebLinks prints, opens and draws.
+type webLinks struct {
+	lines []webLine
+	// direct is the signed link to the listener, printed when another
+	// link had to go without the key; empty otherwise.
+	direct string
+	// open is the link the browser opens.
+	open string
+	// qr is the link drawn as a QR code, empty for none.
+	qr string
+}
+
+// planWebLinks decides each link. A link carries the key only when its own
+// address proved it reaches this gateway, so a proxy pointing at another
+// backend never receives it. Unproven addresses are still printed, without
+// the key, with the signed direct link beside them. The browser opens the
+// main link when it is proven and the direct link otherwise; the QR code
+// shows the first proven link another device can reach, or nothing. Without a
+// key, nothing needs proof.
+func planWebLinks(key string, listener *url.URL, destinations []webDestination, proven func(*url.URL) bool) (webLinks, error) {
+	signed := func(origin *url.URL) bool { return key == "" || proven(origin) }
+	if !signed(listener) {
+		return webLinks{}, errUnprovenListener
+	}
+	var plan webLinks
+	unproven := false
+	for _, destination := range destinations {
+		link := webui.LaunchLink(destination.origin, "")
+		if signed(destination.origin) {
+			link = webui.LaunchLink(destination.origin, key)
+			if destination.reachable && plan.qr == "" {
+				plan.qr = link
+			}
+		} else {
+			unproven = true
+		}
+		plan.lines = append(plan.lines, webLine{kind: destination.kind, link: link})
+	}
+	direct := webui.LaunchLink(listener, key)
+	if unproven {
+		plan.direct = direct
+	}
+	plan.open = plan.lines[0].link
+	if !signed(destinations[0].origin) {
+		plan.open = direct
+	}
+	return plan, nil
+}
+
+// printWebLinks prints the link that signs this machine in, the links other
+// devices reach the server by, and a QR code of the first of those that
+// proved it reaches this gateway.
+func printWebLinks(cmd *cobra.Command, deps Dependencies, key string, manifest webui.Manifest, noOpen bool) error {
+	out := cmd.OutOrStdout()
+	listener, destinations, err := webDestinations(manifest)
+	if err != nil {
+		return err
+	}
+	proven := map[string]bool{}
+	if key != "" {
+		origins := []*url.URL{listener}
+		for _, destination := range destinations {
+			origins = append(origins, destination.origin)
+		}
+		proven = proveDestinations(manifest, origins)
+	}
+	plan, err := planWebLinks(key, listener, destinations, func(origin *url.URL) bool { return proven[origin.String()] })
+	if err != nil {
+		return err
+	}
+	for _, line := range plan.lines {
+		switch line.kind {
+		case "main":
+			if _, err := fmt.Fprintf(out, "Albedo web is serving at %s\n", line.link); err != nil {
+				return err
+			}
+		case "tailnet":
+			fmt.Fprintf(out, "  on your tailnet: %s\n", line.link)
+		default:
+			fmt.Fprintf(out, "  on the network: %s\n", line.link)
+		}
+	}
+	if plan.direct != "" {
+		fmt.Fprintf(out, "Links without a key could not be checked as this gateway. Sign in from the direct link: %s\n", plan.direct)
+	}
+	if plan.qr != "" {
+		if code := terminalQR(out, plan.qr); code != "" {
 			fmt.Fprintf(out, "\n%s", code)
 		}
 	}
 	if !noOpen && deps.Terminal != nil && deps.Terminal.OpenBrowser != nil {
-		deps.Terminal.OpenBrowser(link)
+		deps.Terminal.OpenBrowser(plan.open)
 	}
 	return nil
 }

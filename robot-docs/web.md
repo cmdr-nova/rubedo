@@ -69,7 +69,15 @@ A sign-in link goes only to a listener that proves it is the recorded gateway.
 [`printRunningWebLinks`](../cli/internal/cli/web_background.go) checks the proof
 before it reads `web-key` or opens a browser, for attach, a new start, and the
 service paths. A gateway in the foreground passes that check even though the CLI
-does not replace it.
+does not replace it. The key then goes only to an address that proved itself
+through that address: `printWebLinks` sends the challenge through the public
+origin, the tailnet name, and each network address at once, each within the
+identity client's two-second timeout. `planWebLinks` prints an address that
+fails without the key and adds the signed direct link. The browser opens the
+main link when it is proven and the direct link otherwise. The QR code shows the
+first proven link another device can reach, or nothing. A foreground gateway
+prints its links only once it serves, so its own addresses can answer. Do not
+put the key in a link to an address that has not answered the challenge.
 
 [`stopGateway`](../cli/internal/cli/detached.go) is the only way the web
 commands stop a recorded gateway: `--stop`, `--new-link`, an automatic

@@ -163,7 +163,10 @@ class WebTest(unittest.TestCase):
     def test_tailnet_https_publishes_and_stop_removes_it(self):
         root = self.tailnet()
         out = self.app.cli("web", "--tailnet-https", "--no-open", "--port", "0")
-        self.assertRegex(out, r"serving at https://albedo\.example\.ts\.net/\?key=")
+        # The fake tailnet name reaches no gateway, so it cannot prove itself
+        # and its link carries no key; the direct link does.
+        self.assertRegex(out, r"serving at https://albedo\.example\.ts\.net/\n")
+        self.assertRegex(out, r"http://127\.0\.0\.1:\d+/\?key=")
         self.assertNotIn("http://albedo.example.ts.net", out)
         proxy = json.loads((root / "state.json").read_text())["serve"]["Web"][
             "albedo.example.ts.net:443"

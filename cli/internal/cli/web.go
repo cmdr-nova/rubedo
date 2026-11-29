@@ -173,12 +173,18 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 				}
 			}()
 		}
+		served := make(chan error, 1)
+		go func() { served <- serveGateway(ctx, listener, server) }()
+		// The links are printed once the gateway serves, since a link
+		// carries the key only to an address that proves it reaches it.
 		if !serve && !service {
 			if err := printWebLinks(cmd, deps, server.Key(), manifest, noOpen); err != nil {
+				shutdown()
+				<-served
 				return err
 			}
 		}
-		return serveGateway(ctx, listener, server)
+		return <-served
 	}}
 	addWebGatewayFlags(command.Flags())
 	command.Flags().IntVar(&port, "port", 4317, "port to serve on; 0 picks a free one")

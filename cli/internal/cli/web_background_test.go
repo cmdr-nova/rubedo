@@ -15,6 +15,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,9 +26,12 @@ import (
 	"testing"
 
 	"albedo/cli/internal/config"
+	"albedo/cli/internal/property"
+	"albedo/cli/internal/terminal"
 	"albedo/cli/internal/webui"
 
 	"github.com/spf13/cobra"
+	"pgregory.net/rapid"
 )
 
 func TestServeArgsCarryTheOptions(t *testing.T) {
@@ -79,20 +84,54 @@ func TestServeArgsCarryTheOptions(t *testing.T) {
 	}
 }
 
+// A second albedo web attaches to the recorded gateway and prints its public
+// origin. The origin gets the key only when a challenge sent through it comes
+// back from this gateway: a proxy pointing at another backend gets the link
+// without the key, and the signed direct link is printed beside it.
 func TestBackgroundWebAttachesToTheRecordedOrigin(t *testing.T) {
-	const public = "https://albedo.example.ts.net"
-	recordedWeb(t, webui.Options{Port: 4317, Public: public})
-	var out bytes.Buffer
-	streams := Streams{In: strings.NewReader(""), Out: &out, Err: io.Discard}
-	if err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "4317"}, Dependencies{}, streams); err != nil {
-		t.Fatal(err)
-	}
-	key, err := os.ReadFile(webui.KeyPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := public + "/?key=" + string(key); !strings.Contains(out.String(), want) {
-		t.Errorf("printed %q, want %q", out.String(), want)
+	for _, test := range []struct {
+		name   string
+		proxy  func(backend string) http.Handler
+		signed bool
+	}{
+		{name: "proxy to this gateway", signed: true, proxy: func(backend string) http.Handler {
+			target, _ := url.Parse(backend)
+			return httputil.NewSingleHostReverseProxy(target)
+		}},
+		{name: "proxy to another backend", proxy: func(string) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "not a proof") })
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := recordedWeb(t, webui.Options{Port: 4317})
+			proxy := httptest.NewServer(test.proxy(backend))
+			t.Cleanup(proxy.Close)
+			manifest, err := webui.ReadManifest(webui.ManifestPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.Public = proxy.URL
+			writeGateway(t, webui.ManifestPath(), manifest)
+			var out bytes.Buffer
+			var opened []string
+			deps := Dependencies{Terminal: &terminal.Service{OpenBrowser: func(link string) { opened = append(opened, link) }}}
+			streams := Streams{In: strings.NewReader(""), Out: &out, Err: io.Discard}
+			if err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "4317"}, deps, streams); err != nil {
+				t.Fatal(err)
+			}
+			key, err := os.ReadFile(webui.KeyPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			signedPublic, bare := proxy.URL+"/?key="+string(key), proxy.URL+"/\n"
+			direct := backend + "/?key=" + string(key)
+			switch printed := out.String(); {
+			case test.signed && (!strings.Contains(printed, signedPublic) || !slices.Equal(opened, []string{signedPublic})):
+				t.Errorf("printed %q and opened %q, want the signed public link", printed, opened)
+			case !test.signed && (strings.Contains(printed, signedPublic) || !strings.Contains(printed, bare) || !strings.Contains(printed, direct) || !slices.Equal(opened, []string{direct})):
+				t.Errorf("printed %q and opened %q, want the public link without the key and the signed direct link", printed, opened)
+			}
+		})
 	}
 }
 
@@ -303,7 +342,7 @@ func TestNewLinkRevokesTheKeyBehindAKeylessGateway(t *testing.T) {
 
 // recordedWeb writes a live-looking web.json and key, so the real web command
 // takes the attach path instead of spawning a child.
-func recordedWeb(t *testing.T, options webui.Options) {
+func recordedWeb(t *testing.T, options webui.Options) string {
 	t.Helper()
 	t.Setenv("ALBEDO_HOME", t.TempDir())
 	secret := webui.NewGatewaySecret()
@@ -320,6 +359,7 @@ func recordedWeb(t *testing.T, options webui.Options) {
 	if err := os.WriteFile(webui.KeyPath(), []byte(strings.Repeat("ab", 24)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return backend.URL
 }
 
 // TestPrintWebLinks pins the links a published server prints: a tailnet https
@@ -346,8 +386,12 @@ func TestPrintWebLinks(t *testing.T) {
 			command := &cobra.Command{}
 			var out bytes.Buffer
 			command.SetOut(&out)
+			previous := proveDestination
+			proveDestination = func(webui.Manifest, *url.URL) bool { return true }
+			t.Cleanup(func() { proveDestination = previous })
 			manifest := webui.Manifest{
 				Options:   webui.Options{Port: 4317, Public: test.public},
+				URL:       "http://127.0.0.1:4317",
 				Names:     []string{"albedo.example.ts.net", "albedo"},
 				Addresses: []string{"100.104.2.22", "10.0.0.5"},
 			}
@@ -366,4 +410,74 @@ func TestPrintWebLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every link that carries the key goes to an address that proved it reaches
+// this gateway: the printed links, the link the browser opens, and the QR
+// code. Every address is still printed, and when one goes without the key the
+// signed direct link is printed beside it.
+func TestOnlyAProvenAddressGetsTheKey(t *testing.T) {
+	property.Check(t, func(t *rapid.T) {
+		manifest := webui.Manifest{URL: "http://127.0.0.1:4317", Options: webui.Options{Port: 4317}}
+		manifest.Public = rapid.SampledFrom([]string{"", "https://public.example", "https://albedo.example.ts.net"}).Draw(t, "public")
+		manifest.Names = rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"albedo.example.ts.net", "albedo"}), 0, 2, rapid.ID).Draw(t, "names")
+		manifest.Addresses = rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"100.104.2.22", "10.0.0.5", "192.168.1.9"}), 0, 3, rapid.ID).Draw(t, "addresses")
+		key := rapid.SampledFrom([]string{"", "secretkey"}).Draw(t, "key")
+		listener, destinations, err := webDestinations(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proven := map[string]bool{}
+		for _, origin := range append([]*url.URL{listener}, originsOf(destinations)...) {
+			proven[origin.String()] = rapid.Bool().Draw(t, "proven "+origin.String())
+		}
+		plan, err := planWebLinks(key, listener, destinations, func(origin *url.URL) bool { return proven[origin.String()] })
+		if key != "" && !proven[listener.String()] {
+			if !errors.Is(err, errUnprovenListener) {
+				t.Fatalf("an unproven listener returned %v", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.lines) != len(destinations) {
+			t.Fatalf("printed %d links for %d addresses", len(plan.lines), len(destinations))
+		}
+		links := []string{plan.direct, plan.open, plan.qr}
+		unproven := false
+		for i, line := range plan.lines {
+			links = append(links, line.link)
+			if !proven[destinations[i].origin.String()] {
+				unproven = true
+			}
+		}
+		for _, link := range links {
+			parsed, err := url.Parse(link)
+			if link == "" || err != nil || key == "" || parsed.Query().Get("key") == "" {
+				continue
+			}
+			origin := &url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
+			if !proven[origin.String()] {
+				t.Fatalf("%s carries the key to an unproven address", link)
+			}
+		}
+		if key != "" && unproven != (plan.direct != "") {
+			t.Fatalf("unproven addresses %v, direct link %q", unproven, plan.direct)
+		}
+		if plan.open == "" {
+			t.Fatal("no link to open")
+		}
+		if key != "" && plan.qr != "" && !strings.Contains(plan.qr, "key=") {
+			t.Fatalf("the QR code shows %q without the key", plan.qr)
+		}
+	})
+}
+
+func originsOf(destinations []webDestination) []*url.URL {
+	var origins []*url.URL
+	for _, destination := range destinations {
+		origins = append(origins, destination.origin)
+	}
+	return origins
 }

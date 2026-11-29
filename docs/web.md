@@ -156,6 +156,13 @@ Pass `--public-url` with the address your proxy serves. The printed link and the
 QR code then use that address, and browser sign-in turns on. Set it for any
 proxy.
 
+The gateway puts its sign-in key in a link only after it checks that the link's
+address reaches this gateway. It checks the public address, the tailnet name,
+and each network address. A link whose check fails is printed without the key,
+with the direct link to sign in from. A proxy that points at another server
+never receives the key. The QR code shows a checked link, and the browser opens
+one.
+
 ```sh
 albedo web --public-url https://albedo.example
 ```

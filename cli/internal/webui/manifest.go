@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -255,11 +254,22 @@ func gatewayProof(secret, challenge string, pid int) string {
 // gateway that wrote it, running as the recorded process. A manifest without
 // a secret proves nothing.
 func ProveGateway(manifest Manifest) bool {
-	if manifest.Secret == "" || manifest.URL == "" || manifest.PID <= 0 {
+	origin, err := url.Parse(manifest.URL)
+	return err == nil && ProveAt(manifest, origin)
+}
+
+// ProveAt reports whether origin reaches the gateway that wrote manifest: a
+// challenge sent through that address, such as a proxy's public origin or a
+// network address, comes back answered for the recorded process. A wrong
+// backend, a timeout, or a redirect proves nothing.
+func ProveAt(manifest Manifest, origin *url.URL) bool {
+	if manifest.Secret == "" || manifest.PID <= 0 || origin == nil || origin.Host == "" {
 		return false
 	}
+	target := *origin
+	target.Path, target.RawPath, target.RawQuery, target.Fragment = IdentityPath, "", "", ""
 	challenge := rand.Text()
-	request, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(manifest.URL, "/")+IdentityPath, nil)
+	request, err := http.NewRequest(http.MethodGet, target.String(), nil)
 	if err != nil {
 		return false
 	}
