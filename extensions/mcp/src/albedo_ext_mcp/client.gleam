@@ -1,8 +1,10 @@
 //// One MCP server connection: a process that owns its transport, numbers
 //// albedo's requests, matches their responses, and answers what the server
-//// asks. Over stdio the process owns the server's port; over streamable HTTP
-//// each message goes out as its own POST from a linked worker (`mcp/http`),
-//// which reads the JSON or SSE response and hands the messages back.
+//// asks. Over stdio the process owns the server's port, and over a unix
+//// socket the socket it connected to, both speaking newline-delimited
+//// frames; over streamable HTTP each message goes out as its own POST from a
+//// linked worker (`mcp/http`), which reads the JSON or SSE response and
+//// hands the messages back.
 ////
 //// Opening follows the 2026-07-28 revision's backward-compatibility rules
 //// (basic/versioning, basic/transports/stdio and streamable-http): a
@@ -16,6 +18,7 @@ import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_ports/unix_socket
 import albedo_process/actor_call
 import albedo_sdk/network
 import albedo_sdk/network_context
@@ -67,6 +70,10 @@ const max_listen_wait_ms = 60_000
 pub type Transport {
   /// A server run as `executable arguments` with exactly `environment`.
   Stdio(executable: String, arguments: List(String), environment: Environment)
+  /// A server this process reaches at the unix socket `path` and owns: the
+  /// same newline-delimited frames as a stdio server's port, with no program
+  /// behind it.
+  Socket(path: String)
   /// A streamable HTTP endpoint, the headers every request carries, and
   /// its OAuth sign-in when it may have one.
   Http(url: String, headers: List(#(String, String)), auth: Option(Auth))
@@ -118,10 +125,23 @@ pub opaque type Client {
   Client(subject: Subject(Message), pid: Pid, opened: Dynamic, modern: Bool)
 }
 
-type PortMessage {
+/// What one byte channel reported: the stdio server's port, or the socket a
+/// socket server answers on.
+type Channel {
+  /// A frame's bytes, without the newline, and whether a newline ended it
+  /// rather than the channel's buffer.
   Line(bytes: BitArray, complete: Bool)
+  /// The stdio server's program exited with `status`.
   Exited(status: Int)
+  /// The socket's peer closed it, or the connection failed.
+  Closed
   Other
+}
+
+/// The bytes of a frame still arriving over a byte channel, and how many so
+/// far, which the line cap is checked against.
+type Frames {
+  Frames(bytes: BytesTree, size: Int)
 }
 
 /// The protocol a server was found to speak.
@@ -148,7 +168,7 @@ type Message {
   Transfer(owner: Pid, reply: Subject(Result(Nil, Nil)))
   OwnerDown
   Close
-  FromPort(PortMessage)
+  FromChannel(Channel)
   /// The session id an HTTP response assigned.
   Session(id: String)
   Received(messages: List(Incoming))
@@ -172,7 +192,10 @@ type Pending {
 }
 
 type Link {
-  Pipe(port: Port, partial: BytesTree, size: Int)
+  /// A stdio server's port, which the client owns.
+  Pipe(port: Port)
+  /// A server's connected unix socket, which the client owns.
+  Wire(socket: unix_socket.Socket)
   Web(
     url: String,
     headers: List(#(String, String)),
@@ -215,6 +238,8 @@ type State {
   State(
     subject: Subject(Message),
     link: Link,
+    /// The frame the channel is still delivering.
+    frames: Frames,
     startup_ms: Int,
     next_id: Int,
     pending: Dict(Int, Pending),
@@ -263,7 +288,7 @@ fn start_with_owners(
   owners: List(Pid),
 ) -> Result(Client, StartError) {
   use route <- result.try(case transport {
-    Stdio(..) -> Ok(route.Direct)
+    Stdio(..) | Socket(..) -> Ok(route.Direct)
     Http(..) -> network.resolve(network.Mcp) |> result.map_error(Unreachable)
   })
   let started = process.new_subject()
@@ -510,8 +535,8 @@ fn run(
       let subject = process.new_subject()
       let link = case transport {
         Stdio(executable, arguments, environment) ->
-          open(executable, arguments, environment)
-          |> result.map(fn(port) { Pipe(port, bytes_tree.new(), 0) })
+          open(executable, arguments, environment) |> result.map(Pipe)
+        Socket(path) -> connect(path, startup_ms) |> result.map(Wire)
         Http(url, headers, auth) ->
           Ok(Web(url, headers, auth, None, dict.new()))
       }
@@ -522,6 +547,7 @@ fn run(
             State(
               subject:,
               link:,
+              frames: Frames(bytes_tree.new(), 0),
               startup_ms:,
               next_id: 0,
               pending: dict.new(),
@@ -555,7 +581,7 @@ fn run(
 fn probe(state: State) -> Result(State, String) {
   let assert [newest, ..] = modern_versions
   let wait = case state.link {
-    Pipe(..) -> int.min(probe_ms, state.startup_ms)
+    Pipe(_) | Wire(_) -> int.min(probe_ms, state.startup_ms)
     Web(..) -> state.startup_ms
   }
   let id = state.next_id
@@ -586,10 +612,14 @@ fn loop(state: State) -> Nil {
       },
     )
   let selector = case state.link {
-    Pipe(port, ..) ->
+    Pipe(port) ->
       selector
-      |> albedo_ports.select(port, fn(event) { FromPort(classify(event)) })
-      |> process.select_other(fn(_) { FromPort(Other) })
+      |> albedo_ports.select(port, fn(event) { FromChannel(classify(event)) })
+      |> process.select_other(fn(_) { FromChannel(Other) })
+    Wire(socket) ->
+      unix_socket.select(selector, socket, fn(event) {
+        FromChannel(classify_socket(event))
+      })
     Web(..) -> selector
   }
   case process.selector_receive_forever(selector) {
@@ -682,10 +712,11 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
     OwnerDown -> Error("the MCP client owner exited")
     Close -> Error("the MCP connection closed")
-    FromPort(Line(bytes, complete)) -> line(state, bytes, complete)
-    FromPort(Exited(status)) ->
+    FromChannel(Line(bytes, complete)) -> line(state, bytes, complete)
+    FromChannel(Exited(status)) ->
       Error("the MCP server exited with status " <> int.to_string(status))
-    FromPort(Other) -> Ok(state)
+    FromChannel(Closed) -> Error("the MCP server closed the connection")
+    FromChannel(Other) -> Ok(state)
     Session(id) ->
       case state.link, state.era, state.opening {
         // Only `initialize` may assign a session, and a 2026-07-28 server
@@ -835,11 +866,8 @@ fn send(
   timeout: Int,
 ) -> Result(State, String) {
   case state.link {
-    Pipe(port, ..) ->
-      case send_line(port, frame) {
-        Ok(Nil) -> Ok(state)
-        Error(Nil) -> Error("the MCP server stopped reading")
-      }
+    Pipe(port) -> sent(albedo_ports.send(port, frame_line(frame)), state)
+    Wire(socket) -> sent(unix_socket.send(socket, frame_line(frame)), state)
     Web(url, base, auth, session, workers) as web -> {
       let owner = state.subject
       let headers = post_headers(base, session, state.era, headers)
@@ -1012,16 +1040,19 @@ fn abandon(state: State, id: Int) -> State {
         }
         Error(Nil) -> state
       }
-    Pipe(..) -> state
+    Pipe(_) -> state
+    Wire(_) -> state
   }
 }
 
+/// Adds one channel message's bytes to the frame arriving, and decodes the
+/// frame once its newline ends it.
 fn line(
   state: State,
   bytes: BitArray,
   complete: Bool,
 ) -> Result(State, String) {
-  let assert Pipe(port, partial, size) = state.link
+  let Frames(partial, size) = state.frames
   let size = size + bit_array.byte_size(bytes)
   use <- guard(
     size > http.max_message_bytes,
@@ -1029,9 +1060,9 @@ fn line(
   )
   let partial = bytes_tree.append(partial, bytes)
   case complete {
-    False -> Ok(State(..state, link: Pipe(port, partial, size)))
+    False -> Ok(State(..state, frames: Frames(partial, size)))
     True -> {
-      let state = State(..state, link: Pipe(port, bytes_tree.new(), 0))
+      let state = State(..state, frames: Frames(bytes_tree.new(), 0))
       case bit_array.to_string(bytes_tree.to_bit_array(partial)) {
         Ok("") -> Ok(state)
         Ok(text) ->
@@ -1293,7 +1324,7 @@ fn initialized(
             })
           notify(state, "notifications/initialized", json.object([]))
         }
-        Pipe(..) -> {
+        Pipe(_) | Wire(_) -> {
           use state <- result.try(ready(state, Legacy(version), opened))
           notify(state, "notifications/initialized", json.object([]))
         }
@@ -1323,7 +1354,8 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   let state =
     State(..state, opening: None, era: Some(era), capabilities: capabilities)
   case era, state.link {
-    Legacy(_), Pipe(..) -> Ok(state)
+    Legacy(_), Pipe(_) -> Ok(state)
+    Legacy(_), Wire(_) -> Ok(state)
     Modern(_), _ ->
       case changes(capabilities) {
         True -> subscribe(state)
@@ -1359,7 +1391,7 @@ fn events_changes(capabilities: Dynamic) -> Bool {
 fn subscribe(state: State) -> Result(State, String) {
   case state.link {
     Web(..) -> Ok(listen(state, 0))
-    Pipe(..) -> {
+    Pipe(_) | Wire(_) -> {
       let id = state.next_id
       let state = State(..state, next_id: id + 1)
       let #(frame, _) = subscription(state, id)
@@ -1547,14 +1579,15 @@ fn shut(state: State, failure: StartError) -> Nil {
         process.unlink(worker)
         process.kill(worker)
       })
-    Pipe(..) -> Nil
+    Pipe(_) | Wire(_) -> Nil
   }
   list.each(state.anonymous_workers, fn(worker) {
     process.unlink(worker)
     process.kill(worker)
   })
   case state.link, state.era {
-    Pipe(port, ..), _ -> close_port(port)
+    Pipe(port), _ -> close_port(port)
+    Wire(socket), _ -> unix_socket.close(socket)
     Web(url, headers, auth, Some(session), _), era -> {
       let _ =
         buffered.send(
@@ -1596,7 +1629,9 @@ fn post_headers(
   ]
 }
 
-/// Lines longer than this arrive in pieces the client joins.
+/// Lines longer than this arrive in pieces the client joins. A socket
+/// delivers the same pieces: the part of a longer line that ends at its
+/// buffer.
 const line_bytes = 1_048_576
 
 /// Opens the server's port: newline-delimited frames in, lines out. The
@@ -1617,9 +1652,39 @@ fn open(
   ])
 }
 
-fn send_line(port: Port, frame: StringTree) -> Result(Nil, Nil) {
-  let line = bytes_tree.from_string_tree(string_tree.append(frame, "\n"))
-  albedo_ports.send(port, line) |> result.replace_error(Nil)
+/// Connects to the server's socket, reading it as the port above is read:
+/// only the framing's carrier differs, not its rules. The calling process
+/// owns the socket.
+fn connect(
+  path: String,
+  startup_ms: Int,
+) -> Result(unix_socket.Socket, String) {
+  unix_socket.connect(
+    path,
+    [
+      unix_socket.Local,
+      unix_socket.Binary,
+      unix_socket.Lines,
+      // A socket line is at most its buffer, as a port's is `line_bytes`.
+      unix_socket.Buffer(line_bytes),
+      unix_socket.Active(True),
+    ],
+    Some(startup_ms),
+  )
+}
+
+/// The frame and the newline that ends it, as both local channels send it.
+fn frame_line(frame: StringTree) -> BytesTree {
+  bytes_tree.from_string_tree(string_tree.append(frame, "\n"))
+}
+
+/// The connection after a channel took the frame, or ended because its peer
+/// is no longer reading.
+fn sent(written: Result(Nil, String), state: State) -> Result(State, String) {
+  case written {
+    Ok(Nil) -> Ok(state)
+    Error(_) -> Error("the MCP server stopped reading")
+  }
 }
 
 /// Closing the port closes the server's stdin, which ends it.
@@ -1627,10 +1692,36 @@ fn close_port(port: Port) -> Nil {
   albedo_ports.close(port)
 }
 
-fn classify(event: albedo_ports.Event) -> PortMessage {
+fn classify(event: albedo_ports.Event) -> Channel {
   case event {
     albedo_ports.LineData(bytes, complete) -> Line(bytes, complete)
     albedo_ports.Exited(status) -> Exited(status)
     _ -> Other
+  }
+}
+
+fn classify_socket(event: unix_socket.Event) -> Channel {
+  case event {
+    unix_socket.Received(bytes) -> socket_line(bytes)
+    unix_socket.Hangup -> Closed
+    unix_socket.Elsewhere -> Other
+  }
+}
+
+/// A socket line carries its newline, where a port's line arrives without
+/// one, so the frame is read with the newline taken off.
+fn socket_line(bytes: BitArray) -> Channel {
+  let size = bit_array.byte_size(bytes)
+  case size {
+    0 -> Line(bytes, False)
+    _ ->
+      case bit_array.slice(bytes, size - 1, 1) {
+        Ok(<<0x0A>>) ->
+          Line(
+            bit_array.slice(bytes, 0, size - 1) |> result.unwrap(bytes),
+            True,
+          )
+        _ -> Line(bytes, False)
+      }
   }
 }

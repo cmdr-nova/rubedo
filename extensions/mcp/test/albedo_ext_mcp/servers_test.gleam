@@ -8,6 +8,10 @@ import albedo_property
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/result
+import gleam/string
 import gleeunit/should
 import qcheck
 
@@ -163,4 +167,67 @@ pub fn oauth_validation_and_transport_auth_test() -> Nil {
   let assert Error(_) =
     servers.validate_settings("local", Some(bad_stdio), empty)
   Nil
+}
+
+/// A socket server names a path instead of a program or a URL.
+pub fn mcp_socket_server_is_valid_and_builds_a_socket_transport_test() -> Nil {
+  let server = config("{\"type\":\"socket\",\"socket\":\"/tmp/albedo.sock\"}")
+  let secrets = dynamic.properties([])
+  servers.validate_settings("local", Some(server), secrets)
+  |> should.equal(Ok(Nil))
+  servers.transport("local", server, secrets)
+  |> should.equal(Ok(client.Socket("/tmp/albedo.sock")))
+}
+
+/// One entry names one transport, and a socket path is an absolute path
+/// within `sun_path`.
+pub fn mcp_socket_validation_refuses_a_second_transport_and_bad_paths_test() -> Nil {
+  let secrets = dynamic.properties([])
+  let refused = fn(text: String) {
+    servers.validate_settings("mixed", Some(config(text)), secrets)
+    |> result.is_error
+    |> should.be_true
+  }
+  refused("{\"type\":\"stdio\",\"command\":\"npx\",\"socket\":\"/tmp/a.sock\"}")
+  refused(
+    "{\"type\":\"socket\",\"socket\":\"/tmp/a.sock\",\"command\":\"npx\"}",
+  )
+  refused(
+    "{\"type\":\"http\",\"url\":\"https://mcp.example.com/mcp\",\"socket\":\"/tmp/a.sock\"}",
+  )
+  refused(
+    "{\"type\":\"socket\",\"socket\":\"/tmp/a.sock\",\"url\":\"https://mcp.example.com/mcp\"}",
+  )
+  refused("{\"type\":\"socket\",\"socket\":\"tmp/a.sock\"}")
+  refused("{\"type\":\"socket\",\"socket\":\"\"}")
+  refused("{\"type\":\"socket\"}")
+
+  servers.socket_allowed("/" <> string.repeat("a", 102)) |> should.be_true
+  servers.socket_allowed("/" <> string.repeat("a", 103)) |> should.be_false
+  servers.socket_allowed("/tmp/albedo\u{0}.sock") |> should.be_false
+}
+
+/// A saved catalogue is not trusted for a different socket.
+pub fn mcp_fingerprint_changes_with_the_socket_path_test() -> Nil {
+  let secrets = dynamic.properties([])
+  let first =
+    servers.fingerprint(
+      config("{\"type\":\"socket\",\"socket\":\"/tmp/a.sock\"}"),
+      secrets,
+    )
+  servers.fingerprint(
+    config("{\"type\":\"socket\",\"socket\":\"/tmp/a.sock\"}"),
+    secrets,
+  )
+  |> should.equal(first)
+  servers.fingerprint(
+    config("{\"type\":\"socket\",\"socket\":\"/tmp/b.sock\"}"),
+    secrets,
+  )
+  |> should.not_equal(first)
+}
+
+fn config(text: String) -> Dynamic {
+  let assert Ok(config) = json.parse(text, decode.dynamic)
+  config
 }

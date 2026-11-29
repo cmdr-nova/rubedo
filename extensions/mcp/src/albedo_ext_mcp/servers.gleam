@@ -1,7 +1,8 @@
-//// One configured MCP server's settings: name and URL rules, saved-settings
-//// validation, the fingerprint that keys its saved catalogue, and the client
-//// transport its configuration and secrets describe. Environment references
-//// resolve when a transport is built, never during validation.
+//// One configured MCP server's settings: name, URL, and socket-path rules,
+//// saved-settings validation, the fingerprint that keys its saved catalogue,
+//// and the client transport its configuration and secrets describe.
+//// Environment references resolve when a transport is built, never during
+//// validation.
 
 import albedo_bytes/digest
 import albedo_bytes/term
@@ -42,6 +43,11 @@ const safe_environment = [
 ]
 
 const invalid_settings = "invalid MCP name, transport references, or credentials"
+
+/// Bytes a unix socket path may take, with its NUL. A server's socket meets
+/// the bound the kernel's own sockets meet, the smaller `sun_path` of the
+/// systems albedo runs on.
+const sun_path = 104
 
 /// Server names are 1 to 64 bytes of letters, digits, `_` and `-`, starting
 /// with a letter or digit.
@@ -84,6 +90,14 @@ pub fn timeouts(config: Dynamic) -> Result(#(Int, Int), Nil) {
 /// information nor a fragment.
 pub fn url_allowed(url: String) -> Bool {
   oauth.url_allowed(url)
+}
+
+/// Whether `path` names a unix socket another program answers on: absolute,
+/// shorter than `sun_path` bytes with its NUL, and without a NUL of its own.
+pub fn socket_allowed(path: String) -> Bool {
+  string.starts_with(path, "/")
+  && string.byte_size(path) < sun_path
+  && !string.contains(path, "\u{0}")
 }
 
 /// Names one server's configuration and credentials, so a saved catalogue
@@ -158,12 +172,20 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
   use _ <- result.try(case text(get("type", term.json_null())) {
     Ok("http") -> {
       use url <- result.try(text(get("url", term.json_null())))
-      check(url_allowed(url), fn() { Ok(Nil) })
+      check(url_allowed(url), fn() {
+        unreferenced(fields, ["command", "socket"])
+      })
     }
     Ok("stdio") -> {
       use <- check(oauth)
       use command <- result.try(text(get("command", term.json_null())))
-      check(command != "", fn() { Ok(Nil) })
+      check(command != "", fn() { unreferenced(fields, ["url", "socket"]) })
+    }
+    Ok("socket") -> {
+      use path <- result.try(text(get("socket", term.json_null())))
+      check(socket_allowed(path), fn() {
+        unreferenced(fields, ["command", "url"])
+      })
     }
     _ -> Error(Nil)
   })
@@ -226,6 +248,21 @@ fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
   }
 }
 
+/// A server entry names exactly one transport, so the references of another
+/// one are refused.
+fn unreferenced(
+  fields: Dict(String, Dynamic),
+  others: List(String),
+) -> Result(Nil, Nil) {
+  let named = fn(key) {
+    case dict.get(fields, key) {
+      Ok(value) -> value != term.json_null()
+      Error(Nil) -> False
+    }
+  }
+  check(!list.any(others, named), fn() { Ok(Nil) })
+}
+
 fn valid_target(field: String, target: String) -> Bool {
   case field {
     "headers" -> albedo_http.is_field_name(target)
@@ -236,7 +273,7 @@ fn valid_target(field: String, target: String) -> Bool {
 /// The client's transport. An HTTP server without an authorization header
 /// of its own may sign in with OAuth, unless its `oauth` is false. A stdio
 /// server runs through the launcher with only the safe daemon variables and
-/// its own.
+/// its own. A socket server names no program: the client connects to its path.
 pub fn transport(
   name: String,
   config: Dynamic,
@@ -287,6 +324,11 @@ pub fn transport(
         [launcher, cwd, command, ..arguments],
         stdio_environment(given, safe_environment),
       ))
+    }
+    Ok("socket") -> {
+      use path <- result.try(text(get("socket", term.json_null())))
+      use <- check(socket_allowed(path))
+      Ok(client.Socket(path))
     }
     _ -> Error(Nil)
   }

@@ -45,6 +45,8 @@ type Transport {
     cwd: Option(String),
     environment: Dict(String, EnvValue),
   )
+  /// A server at the unix socket `path`, with no program behind it.
+  Socket(path: String)
   Http(
     url: String,
     headers: Dict(String, EnvValue),
@@ -121,6 +123,7 @@ fn server_decoder() -> decode.Decoder(Server) {
   use call <- decode.optional_field("callTimeoutMs", 60_000, decode.int)
   case kind {
     "stdio" -> stdio_decoder()
+    "socket" -> socket_decoder()
     "http" -> http_decoder()
     _ -> decode.failure(Stdio("", [], None, dict.new()), "MCP transport type")
   }
@@ -144,6 +147,11 @@ fn stdio_decoder() -> decode.Decoder(Transport) {
     decode.dict(decode.string, env_value_decoder()),
   )
   decode.success(Stdio(command, arguments, cwd, environment))
+}
+
+fn socket_decoder() -> decode.Decoder(Transport) {
+  use path <- decode.field("socket", decode.string)
+  decode.success(Socket(path))
 }
 
 fn http_decoder() -> decode.Decoder(Transport) {
@@ -504,6 +512,12 @@ fn encode_server(server: Server) -> Json {
         #("args", json.array(arguments, json.string)),
         #("cwd", json.nullable(cwd, json.string)),
         #("env", encode_env_values(environment)),
+        ..common
+      ])
+    Socket(path) ->
+      json.object([
+        #("type", json.string("socket")),
+        #("socket", json.string(path)),
         ..common
       ])
     Http(url, headers, bearer, oauth) ->
