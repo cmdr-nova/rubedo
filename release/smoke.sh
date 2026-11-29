@@ -45,6 +45,9 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     test -n "$pid" && kill -0 "$pid"
     echo "daemon $pid outlived the CLI: $(tr "\0" " " </proc/$pid/cmdline | cut -c1-90)"
     albedo sessions
+    # Listing pairings must not start the companion or create its state.
+    albedo pair list >/dev/null
+    test ! -d "$ALBEDO_HOME/iroh"
     kernel_python="$(tr "\0" "\n" </proc/$pid/environ | sed -n "s/^ALBEDO_KERNEL_PYTHON=//p")"
     test -n "$kernel_python"
     "$kernel_python" -I -c "import dill; assert dill.loads(dill.dumps(lambda value: value + 1))(41) == 42"
@@ -52,6 +55,20 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     release_root="$(dirname "$(dirname "$(dirname "$kernel_python")")")"
     PHOTON_TOKEN=smoke PHOTON_ADDRESS=localhost:443 "$release_root/bin/albedo-photon" </dev/null
     test "$("$release_root/bin/albedo-photon" status --home "$ALBEDO_HOME")" = null
+    # The shipped web client carries its pairing bindings, not the stub.
+    compgen -G "$release_root/web/assets/albedo_iroh_bg-*.wasm" >/dev/null || {
+        echo "no pairing WebAssembly in $release_root/web"
+        exit 1
+    }
+    iroh="$(tr "\0" "\n" </proc/$pid/environ | sed -n "s/^ALBEDO_IROH_BIN=//p")"
+    test "$iroh" = "$release_root/bin/albedo-iroh"
+    status=0
+    "$iroh" </dev/null >/tmp/iroh.log 2>&1 || status=$?
+    # Without arguments the companion refuses to run and exits with status 1.
+    test "$status" -eq 1 || {
+        cat /tmp/iroh.log
+        exit 1
+    }
     albedo daemon --stop
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then echo "daemon $pid still running"; exit 1; fi

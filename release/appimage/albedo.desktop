@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=albedo
+Name=Albedo
 Comment=Coding agent daemon with a terminal client
 Exec=albedo
 Icon=albedo

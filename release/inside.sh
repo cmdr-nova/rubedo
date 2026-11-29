@@ -9,6 +9,9 @@ REBAR3_URL=https://github.com/erlang/rebar3/releases/download/3.27.1/rebar3
 GO_URL=https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
 NODE_URL=https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
 PYTHON_URL='https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
+RUSTUP_URL=https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+RUST_VERSION=1.96.0
+IROH_TARGET=x86_64-unknown-linux-musl
 RG_URL=https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
 NFPM_URL=https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_Linux_x86_64.tar.gz
 # The AppImage runtime: a static ELF the squashfs is appended to. Assembling the
@@ -24,7 +27,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential autoconf libncurses-dev libssl-dev perl curl ca-certificates \
-  xz-utils zstd file git squashfs-tools zlib1g-dev >/dev/null
+  xz-utils zstd file git squashfs-tools zlib1g-dev musl-tools clang llvm pkg-config >/dev/null
 
 mkdir -p /cache/dl
 fetch() {
@@ -71,6 +74,15 @@ tar -xzf "$(fetch "$NFPM_URL")" -C /tools/bin nfpm
 export PATH="/tools/bin:/tools/go/bin:/tools/node/bin:$PATH"
 export HOME=/tmp/home GOPATH=/cache/gopath GOCACHE=/cache/gocache npm_config_cache=/cache/npm
 mkdir -p "$HOME"
+# Compile the companion for musl so the relocated tree needs no Rust runtime.
+export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup
+export PATH="$CARGO_HOME/bin:$PATH"
+if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+  install -m 755 "$(fetch "$RUSTUP_URL")" /tmp/rustup-init
+  /tmp/rustup-init -y --no-modify-path --default-toolchain none
+fi
+# wasm32 builds the web client's pairing bindings.
+rustup toolchain install "$RUST_VERSION" --profile minimal --target "$IROH_TARGET" --target wasm32-unknown-unknown
 
 mkdir -p /work/src && tar -xf /work/src.tar -C /work/src
 cd /work/src
@@ -139,13 +151,34 @@ uv pip install --python "$tree/python/bin/python3" --target "$tree/lib/photon" \
 LD_LIBRARY_PATH="$tree/lib/photon" "$tree/python/bin/python3" -Es "$tree/lib/photon/normalize-heic.py" \
   e2e/fixtures/photon/rotated.heic /tmp/photon-rotated.jpg
 
+cargo +"$RUST_VERSION" build --release --locked --manifest-path native/iroh/Cargo.toml \
+  --target "$IROH_TARGET" --target-dir /cache/iroh-target --bin albedo-iroh
+install -m 755 "/cache/iroh-target/$IROH_TARGET/release/albedo-iroh" "$tree/bin/albedo-iroh"
+
 CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
+
+# The web client's pairing bindings. wasm-bindgen's CLI must be the version
+# Cargo.lock pins for the crate, so it is read from there. Naming the output in
+# ALBEDO_IROH_WEB makes the web build fail without the bindings instead of
+# shipping a client that cannot pair from a static host.
+WASM_BINDGEN_VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' native/iroh/Cargo.lock)"
+test -n "$WASM_BINDGEN_VERSION"
+if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $WASM_BINDGEN_VERSION" ]; then
+  cargo +"$RUST_VERSION" install --locked --force --version "$WASM_BINDGEN_VERSION" wasm-bindgen-cli
+fi
+rm -rf /tmp/iroh-web
+RUSTUP_TOOLCHAIN="$RUST_VERSION" CARGO_TARGET_DIR=/cache/iroh-target bash native/iroh/build-web.sh /tmp/iroh-web
+export ALBEDO_IROH_WEB=/tmp/iroh-web
 (cd web && npm ci --no-audit --no-fund >/tmp/npm.log 2>&1 && npm run build >>/tmp/npm.log 2>&1) ||
   {
     tail -n 40 /tmp/npm.log
     exit 1
   }
 cp -R web/dist "$tree/web"
+compgen -G "$tree/web/assets/albedo_iroh_bg-*.wasm" >/dev/null || {
+  echo "the web client was built without its pairing bindings"
+  exit 1
+}
 tar -xzf "$(fetch "$RG_URL")" -C /tmp && cp /tmp/ripgrep-*/rg "$tree/bin/rg"
 
 # Installed and mounted trees are read-only: compile Python once, hash-checked
@@ -188,6 +221,7 @@ chmod 755 "$target.part" && mv "$target.part" "$target"
 maintainer="${PACKAGE_MAINTAINER:-nekomimi.pet <meowskulls@nekomimi.pet>}"
 sed -e "s|@VERSION@|$ALBEDO_VERSION|" -e "s|@MAINTAINER@|$maintainer|" \
   -e "s|@TREE@|$tree|" -e "s|@LAUNCHER@|/work/release/packages/albedo|" \
+  -e "s|@RESTART_WEB@|/work/release/packages/restart-web.sh|" \
   /work/release/packages/nfpm.yaml >/tmp/nfpm.yaml
 for packager in deb rpm archlinux; do
   nfpm package --config /tmp/nfpm.yaml --packager "$packager" --target "$out/" >/dev/null

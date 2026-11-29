@@ -37,6 +37,11 @@ contents:
     dst: /usr/bin/albedo-tui
     file_info:
       mode: 0755
+# Restart running web gateways on install and upgrade (restart-web.sh). nfpm's
+# postinstall is deb postinst and rpm %post, which run on upgrades too, and
+# Arch post_install; Arch runs post_upgrade on upgrades.
+scripts:
+  postinstall: @RESTART_WEB@
 overrides:
   deb:
     recommends: [git, procps, openssh-client]
@@ -48,3 +53,6 @@ deb:
   compression: zstd
 rpm:
   compression: zstd
+archlinux:
+  scripts:
+    postupgrade: @RESTART_WEB@
