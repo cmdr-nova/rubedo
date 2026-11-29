@@ -30,7 +30,7 @@ func newPhoton(deps Dependencies) *cobra.Command {
 	var phone, session, importFile string
 	setup := &cobra.Command{Use: "setup", Short: "connect a Photon iMessage line", Args: cobra.NoArgs}
 	setup.Flags().StringVar(&phone, "phone", "", "your iMessage phone number in E.164 form")
-	setup.Flags().StringVar(&session, "session", "", "existing session ID or prefix (default: continue the pairing or create a session here)")
+	setup.Flags().StringVar(&session, "session", "", "existing session ID or prefix. Without it, setup uses the saved session or starts a session in the current folder.")
 	setup.Flags().StringVar(&importFile, "env-file", "", "reuse an existing line with Photon project credentials from a .env file")
 	setup.RunE = func(cmd *cobra.Command, _ []string) error {
 		return setupPhoton(cmd, deps, phone, session, importFile)
@@ -96,7 +96,7 @@ func setupPhoton(cmd *cobra.Command, deps Dependencies, phone, session, importFi
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "iMessage line: %s\nSession: %s\n", pair.AssignedNumber, id)
 	if !pair.OptedIn {
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "To opt in, send one text to %s from %s. Run albedo photon status and wait for Ready before your first question.\n", pair.AssignedNumber, phone)
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "To opt in, send one text to %s from %s. Run albedo photon status and wait for the ready state before your first question.\n", pair.AssignedNumber, phone)
 		return err
 	}
 	if err = waitForPhoton(cmd.Context(), prepared.Connection, pair); err != nil {
@@ -147,18 +147,18 @@ func printPhotonStatus(cmd *cobra.Command, deps Dependencies) error {
 		return err
 	}
 	if conn == nil {
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), "Daemon offline.")
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "Daemon: not running")
 		return err
 	}
 	live, err := daemon.GetPhotonStatus(cmd.Context(), conn)
 	if err != nil {
 		return err
 	}
-	state := "Connecting"
+	state := "State: connecting"
 	if !pair.OptedIn {
-		state = "Awaiting opt-in"
+		state = "State: waiting for opt-in text"
 	} else if live.Ready && live.Session != nil && *live.Session == pair.Session {
-		state = "Ready"
+		state = "State: ready"
 	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), state)
 	return err

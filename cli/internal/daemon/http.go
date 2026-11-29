@@ -55,7 +55,11 @@ func (c *Connection) operationEndpoint(op operation) (ConnectionSnapshot, error)
 			return ConnectionSnapshot{}, &ProtocolError{Code: "not_attached", Operation: op.Name, Cause: errors.New("attach to the daemon before invoking optional APIs")}
 		}
 		if state.capabilities[op.Capability] < 1 {
-			return ConnectionSnapshot{}, &UpgradeRequiredError{Feature: "for " + op.Capability}
+			feature := "for this command"
+			if op.Capability == "provider_auth" {
+				feature = "for provider sign-in"
+			}
+			return ConnectionSnapshot{}, &UpgradeRequiredError{Feature: feature}
 		}
 	}
 	return state.endpoint, nil

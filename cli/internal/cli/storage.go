@@ -52,8 +52,10 @@ func newPrune(deps Dependencies) *cobra.Command {
 
 --all removes unused Python state files and migration backups older than 30 days,
 then shrinks the database. It keeps all sessions and recent backups.
-Session deletion requires the daemon; delete child sessions first.
-Stop Albedo before cleaning local files or shrinking SQLite. Vacuum may require
+
+Use --session with a running daemon and a full session ID. Delete child sessions
+before their parent. Run --old-kernels, --backups, --vacuum, or --all in a
+separate command with the daemon stopped. Vacuum may require
 temporary disk space equal to the database size. Session sizes exclude shared images.`, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		plan, err := deps.Storage.PlanCleanup(cmd.Context(), options)
 		if err != nil {

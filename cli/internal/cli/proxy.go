@@ -28,16 +28,17 @@ func newProxy(deps Dependencies) *cobra.Command {
 	var quiet, newKey, tailnetHTTPS, foreground, serve, stopServer, save, service bool
 	command := &cobra.Command{Use: "proxy", Short: "serve your model providers through an OpenAI-compatible endpoint", Args: cobra.NoArgs, Long: `Serve the enabled proxy extension in the background; --stop stops it.
 Use --foreground to serve in this terminal until Ctrl-C.
-The daemon is found or started as for the terminal client. The API key printed
-here grants access only to proxy models and chat completions, not the daemon.
+The daemon is found or started as for the terminal client. Keep the printed API key private.
+Anyone with the key can list models and request chat completions through the proxy.
 
 It serves this machine only unless --allow opens a network (same syntax as
 albedo web). --allow 100.64.0.0/10 shares your tailnet; --tailnet-https also
 publishes it through tailscale serve. --public-url names an existing reverse
-proxy's origin. Keep the printed key private.
+proxy's origin.
 
---save remembers the networks and installs a login service.
---save alone forgets them and removes the service.`, RunE: func(cmd *cobra.Command, _ []string) error {
+Use --save with --allow to save networks and install or update the login service.
+Use --save without --allow to clear saved networks and remove the CLI-installed
+login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
 		if port < 0 || port > 65535 {
 			return errors.New("port must be between 0 and 65535")
 		}
@@ -69,7 +70,7 @@ proxy's origin. Keep the printed key private.
 			return err
 		}
 		if !prepared.Enabled {
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.")
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 			return err
 		}
 		settings, err := daemon.GetSettings(cmd.Context(), prepared.Connection)
@@ -199,7 +200,7 @@ proxy's origin. Keep the printed key private.
 	command.MarkFlagsMutuallyExclusive("foreground", "serve", "stop")
 	command.Flags().IntVar(&port, "port", 4318, "port to serve on; 0 picks a free one")
 	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
-	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks and run at login (alone, forget them)")
+	command.Flags().BoolVar(&save, "save", false, "with --allow, save networks and install or update the login service. Without --allow, clear saved networks and remove the CLI-installed service.")
 	command.Flags().StringVar(&publicURL, "public-url", "", "origin a proxy in front serves this through (https://host), for links and requests")
 	command.Flags().BoolVar(&tailnetHTTPS, "tailnet-https", false, "serve https on your tailnet through tailscale serve, printing its https link")
 	command.MarkFlagsMutuallyExclusive("public-url", "tailnet-https")

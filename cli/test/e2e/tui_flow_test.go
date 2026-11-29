@@ -175,7 +175,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 			t.Fatalf("the selector is missing tier %q:\n%s", tier, opened)
 		}
 	}
-	if !strings.Contains(opened, "Reasoning ·") || !strings.Contains(opened, "● high") {
+	if !strings.Contains(opened, "reasoning ·") || !strings.Contains(opened, "● high") {
 		t.Fatalf("the daemon's current tier is not selected:\n%s", opened)
 	}
 	if strings.Contains(opened, "› ") {
@@ -191,7 +191,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 		}
 	}
 	d.Key(tea.KeyEscape)
-	if view := d.View(); strings.Contains(view, "Reasoning ·") || !strings.Contains(view, "› ") {
+	if view := d.View(); strings.Contains(view, "reasoning ·") || !strings.Contains(view, "› ") {
 		t.Fatalf("Escape did not restore the composer:\n%s", view)
 	}
 	d.Update(tea.WindowSizeMsg{Width: 80, Height: 22})
@@ -208,7 +208,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	}
 	d.Dispatch(committed)
 	settled := d.View()
-	if strings.Contains(settled, "Reasoning ·") {
+	if strings.Contains(settled, "reasoning ·") {
 		t.Fatalf("the selector stayed open after committing:\n%s", settled)
 	}
 	if !strings.Contains(settled, "Effort saved.") || !strings.Contains(settled, "› ") {

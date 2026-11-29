@@ -250,7 +250,7 @@ func (s *Service) ConnectACP(ctx context.Context, token string) (*ACPConnection,
 		return nil, err
 	}
 	if info.Capabilities["acp_attachment"] < 3 {
-		return nil, &daemon.APIError{Code: "daemon_incompatible", Message: "Run `albedo daemon --restart` in a terminal to enable ACP."}
+		return nil, &daemon.APIError{Code: "daemon_incompatible", Message: "The running daemon does not support this version of ACP. Update Albedo, then run albedo daemon --stop when your sessions are idle. Reconnect your editor to Albedo."}
 	}
 	return &ACPConnection{connection: conn, token: token}, nil
 }

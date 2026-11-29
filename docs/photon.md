@@ -63,7 +63,7 @@ phone. Check the line before sending your first question:
 albedo photon status
 ```
 
-**Ready** means the daemon has connected and established its initial replay
+`State: ready` means the daemon has connected and established its initial replay
 checkpoint. Older messages are skipped on the first pairing. After a restart,
 the daemon catches up from its checkpoint using events still retained by Photon.
 

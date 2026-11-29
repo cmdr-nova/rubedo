@@ -275,7 +275,7 @@ func RuntimeExecutable(projectRoot string) (string, error) {
 			return "", err
 		}
 		if _, err := exec.LookPath("gleam"); err != nil {
-			return "", fmt.Errorf("source daemon requires gleam: %w", err)
+			return "", fmt.Errorf("the source daemon requires Gleam. Run nix develop from the checkout and try again. Details: %w", err)
 		}
 		executable = filepath.Join(root, "apps", "albedo", "priv", "bin", "albedo-daemon")
 	}

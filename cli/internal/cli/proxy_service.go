@@ -22,7 +22,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		if err := service.Stop(ctx); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "stopped albedo proxy. it will return at the next login; forget it with: albedo proxy --save")
+		fmt.Fprintln(out, "Stopped Albedo proxy. Its login service can start it again. To remove the service and clear saved networks, run albedo proxy --save without --allow.")
 		return nil
 	}
 	manifest, readErr := readProxyManifest()
@@ -41,7 +41,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 	}
 	forgetting := save && len(options.Allow) == 0
 	if !prepared.Enabled && !forgetting {
-		fmt.Fprintln(out, "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.")
+		fmt.Fprintln(out, "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 		return nil
 	}
 	if save {
@@ -62,7 +62,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 			}
 		}
 		if forgetting {
-			fmt.Fprintln(out, "forgot the proxy networks and removed its login service.")
+			fmt.Fprintln(out, "Cleared the saved proxy networks.")
 			return nil
 		}
 	}
@@ -96,9 +96,9 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 		case <-ticker.C:
 		}
 	}
-	fmt.Fprintln(out, "albedo proxy is running through its login service.")
+	fmt.Fprintln(out, "Albedo proxy is running through its login service.")
 	fmt.Fprint(out, loginservice.LingerNote(ctx))
-	fmt.Fprint(out, "stop it with: albedo proxy --stop\n\n")
+	fmt.Fprint(out, "To stop it, run albedo proxy --stop.\n\n")
 	manifest.Providers, manifest.Unavailable = prepared.Providers, prepared.Unavailable
 	printProxySummary(out, key, manifest)
 	return nil

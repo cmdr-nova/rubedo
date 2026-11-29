@@ -130,9 +130,7 @@ func Attach(ctx context.Context, snapshot ConnectionSnapshot, rediscover Redisco
 type APIMismatchError struct{ Daemon, Client string }
 
 func (e *APIMismatchError) Error() string {
-	return fmt.Sprintf("the running daemon serves a different API than this albedo CLI was built for (daemon %.12s, CLI %.12s). "+
-		"If the CLI is the older one, rebuild it from the daemon's checkout (go -C cli install ./cmd/albedo...); "+
-		"if the daemon is, restart it (albedo daemon --stop, then run albedo again)", e.Daemon, e.Client)
+	return fmt.Sprintf("This CLI and the running daemon use different APIs (daemon %.12s, CLI %.12s). Use the CLI and daemon from the same release or source checkout. If the running daemon is older, stop it with albedo daemon --stop when work finishes, then start Albedo from the matching build.", e.Daemon, e.Client)
 }
 
 // CheckAPI refuses an attached daemon that reports another contract digest.

@@ -26,11 +26,11 @@ func storageSize(bytes int64) string {
 
 func storagePrint(w io.Writer, p daemon.StorageReport, sessions bool) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "Database: %s · %s of unused space can be reclaimed with --vacuum\n", storageSize(p.Database), storageSize(p.DB.FreePages*p.DB.PageSize))
+	fmt.Fprintf(&text, "Database: %s (%s reclaimable with albedo storage prune --vacuum while the daemon is stopped)\n", storageSize(p.Database), storageSize(p.DB.FreePages*p.DB.PageSize))
 	fmt.Fprintf(&text, "Shared images: %s (each image is stored once)\n", storageSize(p.DB.Images))
 	fmt.Fprintf(&text, "Backups: %s · %d recent migration backups (%s) are kept for 30 days, including with --all\n",
 		storageSize(p.Backups), p.RecentBackupCount, storageSize(p.RecentBackups))
-	fmt.Fprintf(&text, "Database working files: %s · Python state: %s · shell output: %s · other files: %s · sessions: %d\n",
+	fmt.Fprintf(&text, "Database working files: %s\nPython state: %s\nShell output: %s\nOther files: %s\nSessions: %d\n",
 		storageSize(p.WAL), storageSize(p.Kernels), storageSize(p.ShellOutput), storageSize(p.Other), len(p.DB.Sessions))
 	var kernels, backups int64
 	for _, f := range p.OldKernels {

@@ -262,7 +262,7 @@ func LingerNote(ctx context.Context) string {
 	}
 	output, err := exec.CommandContext(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value").Output()
 	if err != nil || strings.TrimSpace(string(output)) != "yes" {
-		return "to keep it running after logout and start it at boot, run: loginctl enable-linger\n"
+		return "To start the user service at boot and keep it available after you log out, run loginctl enable-linger.\n"
 	}
 	return ""
 }

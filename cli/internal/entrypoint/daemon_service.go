@@ -224,7 +224,7 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		return "", errors.New("systemd user manager is unavailable")
 	}
 	if (view.Discovery.Kind == localdaemon.Absent || view.Discovery.Kind == localdaemon.Stale) && localdaemon.HomeHeld(connector.options.HomeDir) {
-		return "", errors.New("storage is held by another daemon or maintenance command; nothing installed")
+		return "", errors.New("another daemon or a maintenance command is using this Albedo data directory. The installer made no changes")
 	}
 	observation := view.Observation
 	installationClass := view.Class

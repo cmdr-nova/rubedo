@@ -81,13 +81,13 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 			if manifest.TailnetHTTPS {
 				releaseTailnet(cmd, manifest.Port)
 			}
-			_, err := fmt.Fprintln(out, "albedo proxy is not running.")
+			_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
 			return err
 		}
 		if err := stopDetached(manifest.PID); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(out, "stopped albedo proxy on %s/v1.\n", manifest.URL)
+		_, err := fmt.Fprintf(out, "Stopped Albedo proxy on %s/v1.\n", manifest.URL)
 		return err
 	}
 	if alive {
@@ -104,7 +104,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		return err
 	}
 	if !prepared.Enabled {
-		_, err := fmt.Fprintln(out, "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.")
+		_, err := fmt.Fprintln(out, "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 		return err
 	}
 	key, err := proxyserver.LoadKey(rotate)
@@ -130,11 +130,11 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 		}); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "albedo proxy is running in the background on %s/v1.\n", manifest.URL)
+		fmt.Fprintf(out, "Albedo proxy is running in the background on %s/v1.\n", manifest.URL)
 	} else {
-		fmt.Fprintf(out, "albedo proxy was already running since %s on %s/v1.\n", proxyStarted(manifest.Started), manifest.URL)
+		fmt.Fprintf(out, "Albedo proxy has been running since %s on %s/v1.\n", proxyStarted(manifest.Started), manifest.URL)
 	}
-	fmt.Fprint(out, "stop it with: albedo proxy --stop\n\n")
+	fmt.Fprint(out, "To stop it, run albedo proxy --stop.\n\n")
 	manifest.Providers, manifest.Unavailable = prepared.Providers, prepared.Unavailable
 	printProxySummary(out, key, manifest)
 	return nil
@@ -152,14 +152,14 @@ func proxyStarted(started time.Time) string {
 }
 
 func printProxySummary(out io.Writer, key string, manifest proxyManifest) {
-	fmt.Fprintf(out, "base url: %s/v1\n", manifest.URL)
+	fmt.Fprintf(out, "Base URL: %s/v1\n", manifest.URL)
 	for _, address := range append(manifest.Names, manifest.Addresses...) {
 		fmt.Fprintf(out, "          http://%s/v1\n", net.JoinHostPort(address, strconv.Itoa(manifest.Port)))
 	}
 	if manifest.Public != "" {
 		fmt.Fprintf(out, "          %s/v1\n", manifest.Public)
 	}
-	fmt.Fprintf(out, "api key:  %s\n\nproviders:\n", key)
+	fmt.Fprintf(out, "API key:  %s\n\nProviders:\n", key)
 	for _, provider := range manifest.Providers {
 		name := provider.Name
 		if name == "openai" {
@@ -169,7 +169,14 @@ func printProxySummary(out io.Writer, key string, manifest proxyManifest) {
 		if len(provider.Models) == 1 {
 			unit = "model"
 		}
-		fmt.Fprintf(out, "  %s: %d %s — %s\n", name, len(provider.Models), unit, strings.Join(provider.Models[:min(3, len(provider.Models))], ", "))
+		fmt.Fprintf(out, "  %s: %d %s\n", name, len(provider.Models), unit)
+		if len(provider.Models) > 0 {
+			label := ""
+			if len(provider.Models) > 3 {
+				label = "Examples: "
+			}
+			fmt.Fprintf(out, "    %s%s\n", label, strings.Join(provider.Models[:min(3, len(provider.Models))], ", "))
+		}
 	}
 	if len(manifest.Providers) == 0 {
 		fmt.Fprintln(out, "  none configured; run albedo login to add one")

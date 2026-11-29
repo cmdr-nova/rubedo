@@ -77,7 +77,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	session := newSession(t, t.TempDir())
 	proxyExtension(t, session, false)
 	off := cli(t, "proxy")
-	if off != "the proxy extension is off. turn it on in /extensions, then run albedo proxy again.\n" {
+	if off != "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.\n" {
 		t.Fatalf("off: %q", off)
 	}
 	if _, err := os.Stat(filepath.Join(suite.home, "proxy-key")); !os.IsNotExist(err) {
@@ -99,7 +99,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	if info, err := os.Stat(keyPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("key permissions: %v %v", info, err)
 	}
-	for _, text := range []string{"running in the background", "stop it with: albedo proxy --stop", record.URL + "/v1", key, "openai-compatible", "/fixture-model"} {
+	for _, text := range []string{"running in the background", "albedo proxy --stop", record.URL + "/v1", key, "openai-compatible", "/fixture-model"} {
 		if !strings.Contains(started, text) {
 			t.Fatalf("summary missing %q: %s", text, started)
 		}
@@ -111,7 +111,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 		t.Fatal("running proxy accepted changed listen options")
 	}
 	repeated := cli(t, "proxy")
-	if !strings.Contains(repeated, "was already running since") || proxyRecord(t).PID != record.PID {
+	if !strings.Contains(repeated, "has been running since") || proxyRecord(t).PID != record.PID {
 		t.Fatalf("repeat replaced server: %s", repeated)
 	}
 	for _, candidate := range []string{"", "wrong", conn(t).Snapshot().Token} {
@@ -187,10 +187,10 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 		t.Fatalf("request log missing or leaked key: %v", err)
 	}
 	stopped := cli(t, "proxy", "--stop")
-	if !strings.Contains(stopped, "stopped albedo proxy on "+record.URL+"/v1") {
+	if !strings.Contains(stopped, "Stopped Albedo proxy on "+record.URL+"/v1") {
 		t.Fatalf("stop: %s", stopped)
 	}
-	if got := cli(t, "proxy", "--stop"); got != "albedo proxy is not running.\n" {
+	if got := cli(t, "proxy", "--stop"); got != "Albedo proxy is not running.\n" {
 		t.Fatalf("second stop: %s", got)
 	}
 	// A normal restart preserves the client key.
