@@ -40,6 +40,38 @@ function reloadOnce(stage: Stage): boolean {
   return true;
 }
 
+// A companion that refuses this page's protocol version runs another build,
+// and one reload picks up the build the site serves now. This guard is its
+// own: the stage guard clears when the gate loads, which would let a page
+// that still does not match reload on every connect. It holds until a
+// connection is admitted, so a page whose computer runs an older build keeps
+// retrying instead, and connects once that computer is updated.
+const protocolGuardKey = 'albedo.protocol-reloaded';
+
+/** Reloads once for a companion of another build. False when declined. */
+export function reloadForProtocol(): boolean {
+  if (reloading) return true;
+  try {
+    if (sessionStorage.getItem(protocolGuardKey) !== null) return false;
+    sessionStorage.setItem(protocolGuardKey, '1');
+  } catch {
+    // Without storage the guard cannot hold, and reloading could loop.
+    return false;
+  }
+  reloading = true;
+  reload();
+  return true;
+}
+
+/** Records that a companion admitted this page's protocol. */
+export function protocolMatched() {
+  try {
+    sessionStorage.removeItem(protocolGuardKey);
+  } catch {
+    // Without storage the guard already declines to reload.
+  }
+}
+
 /** Reloads the page, keeping the invitation still open. */
 function reload() {
   // Startup took the invitation out of the address bar. Put it back, or the

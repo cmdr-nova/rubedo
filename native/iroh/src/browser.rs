@@ -12,10 +12,11 @@ use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::{
-    ALPN, CHUNK_SIZE, Challenge, Grant, Hello, HttpRequest, MAX_BODY, MAX_SOCKET_MESSAGE, Purpose,
-    Request, Response, Result, SocketKind, SocketMessage,
+    ALPN, CHUNK_SIZE, Grant, Hello, HttpRequest, MAX_BODY, MAX_SOCKET_MESSAGE, Purpose, Request,
+    Response, Result, SignIn, SocketKind, SocketMessage,
     pairing::{self, Host, Invitation, Refusal},
-    proof_message, read_json, read_socket_message, write_json, write_socket_message,
+    proof_message, protocol_refused, read_json, read_socket_message, write_json,
+    write_socket_message,
 };
 
 mod coding;
@@ -142,27 +143,30 @@ async fn establish(host: Host, hello: Hello, sign: Function) -> JsResult<(Endpoi
         .map_err(|_| transport_error("Could not start the browser's iroh endpoint."))?;
     let address = EndpointAddr::new(host.endpoint_id).with_relay_url(relay);
     let handshake = async {
-        let network_error = |_| transport_error("Could not authenticate to the Albedo companion.");
-        let connection = endpoint
-            .connect(address, ALPN)
-            .await
-            .map_err(network_error)?;
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|_| transport_error("Could not open the authentication stream."))?;
-        write_json(&mut send, &hello)
-            .await
-            .map_err(|_| transport_error("Could not send the authentication request."))?;
-        let challenge: Challenge = read_json(&mut recv)
-            .await
-            .map_err(|_| transport_error("Could not read the authentication challenge."))?;
-        let message = proof_message(&connection, host.endpoint_id, &challenge, &hello)
+        let connection = endpoint.connect(address, ALPN).await.map_err(|failure| {
+            if protocol_refused(&failure) {
+                // The page reloads once to pick up the build that matches.
+                error(
+                    "IrohProtocolMismatch",
+                    "The Albedo companion runs a different version.",
+                )
+            } else {
+                transport_error("Could not authenticate to the Albedo companion.")
+            }
+        })?;
+        // The proof is bound to this connection, so it goes out with the
+        // request in one message, and the grant comes back one round trip
+        // later.
+        let message = proof_message(&connection, host.endpoint_id, &hello)
             .map_err(|_| transport_error("Could not bind the browser proof."))?;
         let proof = sign_proof(sign, &message)
             .await
             .map_err(|_| invalid_pairing())?;
-        write_json(&mut send, &proof)
+        let (mut send, mut recv) = connection
+            .open_bi()
+            .await
+            .map_err(|_| transport_error("Could not open the authentication stream."))?;
+        write_json(&mut send, &SignIn { hello, proof })
             .await
             .map_err(|_| transport_error("Could not send the browser proof."))?;
         send.finish()

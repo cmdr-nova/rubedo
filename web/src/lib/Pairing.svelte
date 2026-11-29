@@ -25,9 +25,11 @@
     invalidCredential,
     IrohTransport,
     loadIroh,
+    protocolMismatch,
     type LinkState,
   } from './iroh-transport';
   import { FRAME_MS } from './moods';
+  import { reloadForProtocol } from './startup';
   import { installApiTransport, notifyApiConnected } from './transport';
 
   let { client }: { client: Snippet } = $props();
@@ -476,7 +478,11 @@
       return signer;
     } catch (error) {
       // The daemon can commit the grant before the redemption response is lost.
-      if (error instanceof Error && error.name === 'IrohInvitationInvalid')
+      // Neither a bad link nor a computer of another build can have done so.
+      if (
+        (error instanceof Error && error.name === 'IrohInvitationInvalid') ||
+        protocolMismatch(error)
+      )
         throw error;
       try {
         const peer = await connectSigner(signer);
@@ -513,6 +519,8 @@
         await finishPairing(signer, pairedTarget);
       });
     } catch (error) {
+      // The reload keeps the invitation and the key prepared for it.
+      if (protocolMismatch(error) && reloadForProtocol()) return;
       const name = error instanceof Error ? error.name : '';
       // These end the invitation: a reload must not open it again.
       if (

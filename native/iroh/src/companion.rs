@@ -14,11 +14,11 @@ use std::{
 };
 
 use albedo_iroh::{
-    ALPN, Grant, Hello, Purpose, Request, Result, parse_relay, read_json, verify_proof, write_json,
+    ALPN, Grant, Purpose, Request, Result, SignIn, parse_relay, read_json, verify_proof, write_json,
 };
 use futures_util::FutureExt;
 use iroh::{
-    Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey, Signature,
+    Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey,
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
 };
 use reqwest::StatusCode;
@@ -782,17 +782,17 @@ async fn admit(
         pace,
         deadline,
     } = gate;
-    let (mut send, hello, challenge, proof) = time::timeout_at(deadline, async {
-        let (mut send, mut recv) = connection.accept_bi().await?;
-        let hello: Hello = read_json(&mut recv).await?;
-        let challenge = SecretKey::generate().to_bytes();
-        write_json(&mut send, &challenge).await?;
-        let proof: Signature = read_json(&mut recv).await?;
-        Result::Ok((send, hello, challenge, proof))
+    // The proof is bound to this connection's TLS session, so the browser
+    // sends it with its request, without waiting for a challenge.
+    let (mut send, sign_in) = time::timeout_at(deadline, async {
+        let (send, mut recv) = connection.accept_bi().await?;
+        let sign_in: SignIn = read_json(&mut recv).await?;
+        Result::Ok((send, sign_in))
     })
     .await??;
+    let verified = verify_proof(connection, daemon_id, &sign_in);
+    let hello = sign_in.hello;
     let signer = hello.signer.to_string();
-    let verified = verify_proof(connection, daemon_id, &challenge, &hello, &proof);
     let grant = decide(verified, || async {
         if !pace.wait(deadline).await {
             return Grant::Unavailable;

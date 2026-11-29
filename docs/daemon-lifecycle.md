@@ -111,6 +111,12 @@ for the life of the process. It opens the pairing callbacks and the routes the
 process forwards for paired browsers. The daemon refuses a call with any other
 token at once, even while it is busy saving a pairing change.
 
+A paired browser and `albedo-iroh` must come from builds that speak the same
+protocol version. After you upgrade Albedo, an open paired tab from the old
+build fails to connect, reloads once, and connects with the new build. If the
+website serves a newer build than the one running on your computer, the page
+keeps retrying until you upgrade Albedo there.
+
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) runs
 the process. The actor restarts it after a failure and gives each start a fresh
 bearer token. The wait between starts grows and caps at 60 seconds. The daemon's

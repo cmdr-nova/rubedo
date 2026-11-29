@@ -12,8 +12,8 @@ use std::{
 };
 
 use albedo_iroh::{
-    ALPN, Challenge, Grant, Hello, HttpRequest, Purpose, Request, Response, Result, proof_message,
-    read_json, write_json,
+    ALPN, Grant, Hello, HttpRequest, Purpose, Request, Response, Result, SignIn, proof_message,
+    protocol_refused, read_json, write_json,
 };
 use iroh::{
     Endpoint, RelayMode, SecretKey,
@@ -498,14 +498,26 @@ async fn a_retiring_companion_confirms_after_its_wait_when_the_browser_stalls() 
     assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
 }
 
+/// How a browser in `admission` makes its proof.
+#[derive(Clone, Copy)]
+enum Proof {
+    /// Signed by the signer, on the connection it is sent on.
+    Genuine,
+    /// Signed by another key, so it does not prove possession of the signer.
+    Forged,
+    /// Signed by the signer on an earlier connection to the same companion,
+    /// then sent on a new one: a recorded sign-in played back.
+    Replayed,
+}
+
 /// Runs one admission of a browser holding `signer` against a companion of
-/// `daemon`. With `forge`, the proof is signed by another key, so it does
-/// not prove possession of `signer`. Returns the grant the browser read.
+/// `daemon`, with a proof made as `proof` says. Returns the grant the browser
+/// read.
 async fn admission(
     daemon: &FakeDaemon,
     signer: &SecretKey,
     purpose: Purpose,
-    forge: bool,
+    proof: Proof,
 ) -> Grant {
     let server = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
@@ -522,7 +534,15 @@ async fn admission(
     let daemon_id = server.id();
     let address = server.addr();
     let companion = Daemon::new(daemon.port, TOKEN).unwrap();
+    let replayed = matches!(proof, Proof::Replayed);
     let serving = tokio::spawn(async move {
+        // The earlier connection stays open, so its session is still live
+        // when its proof is played back.
+        let earlier = if replayed {
+            Some(server.accept().await.unwrap().await.unwrap())
+        } else {
+            None
+        };
         let connection = server.accept().await.unwrap().await.unwrap();
         let slots = Slots::new(4, 4);
         let pace = Pace::new(Duration::from_millis(1), 8);
@@ -533,35 +553,46 @@ async fn admission(
         };
         let _ = admit(&companion, daemon_id, &connection, gate).await;
         connection.closed().await;
+        drop(earlier);
         server.close().await;
     });
+    let earlier = if replayed {
+        Some(client.connect(address.clone(), ALPN).await.unwrap())
+    } else {
+        None
+    };
     let connection = client.connect(address, ALPN).await.unwrap();
-    let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let hello = Hello {
         signer: signer.public(),
         purpose,
     };
-    write_json(&mut send, &hello).await.unwrap();
-    let challenge: Challenge = read_json(&mut recv).await.unwrap();
-    let message = proof_message(&connection, daemon_id, &challenge, &hello).unwrap();
-    let key = if forge {
-        SecretKey::generate()
-    } else {
-        signer.clone()
+    let message =
+        proof_message(earlier.as_ref().unwrap_or(&connection), daemon_id, &hello).unwrap();
+    let key = match proof {
+        Proof::Forged => SecretKey::generate(),
+        Proof::Genuine | Proof::Replayed => signer.clone(),
     };
-    write_json(&mut send, &key.sign(&message)).await.unwrap();
+    let sign_in = SignIn {
+        hello,
+        proof: key.sign(&message),
+    };
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    write_json(&mut send, &sign_in).await.unwrap();
     send.finish().unwrap();
     let grant = read_json(&mut recv).await.unwrap();
     connection.close(0u32.into(), b"");
+    if let Some(earlier) = earlier {
+        earlier.close(0u32.into(), b"");
+    }
     client.close().await;
     let _ = time::timeout(Duration::from_secs(5), serving).await;
     grant
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_forged_proof_is_denied_before_the_daemon_hears_of_it() {
+async fn a_forged_or_replayed_proof_is_denied_before_the_daemon_hears_of_it() {
     // The stand-in daemon accepts every grant callback, so only the proof
-    // check stands between a forged proof and an accepted grant.
+    // check stands between a bad proof and an accepted grant.
     let daemon = FakeDaemon::start(handler(|_| async { (204, vec![], vec![]) })).await;
     let callbacks = || {
         daemon
@@ -577,22 +608,24 @@ async fn a_forged_proof_is_denied_before_the_daemon_hears_of_it() {
         code: "code".into(),
         name: None,
     };
-    assert_eq!(
-        admission(&daemon, &signer, Purpose::Connect, true).await,
-        Grant::Denied
-    );
-    assert_eq!(
-        admission(&daemon, &signer, pair(), true).await,
-        Grant::Denied
-    );
+    for proof in [Proof::Forged, Proof::Replayed] {
+        assert_eq!(
+            admission(&daemon, &signer, Purpose::Connect, proof).await,
+            Grant::Denied
+        );
+        assert_eq!(
+            admission(&daemon, &signer, pair(), proof).await,
+            Grant::Denied
+        );
+    }
     assert_eq!(callbacks(), 0);
     // The same exchange with a genuine proof reaches the daemon.
     assert_eq!(
-        admission(&daemon, &signer, Purpose::Connect, false).await,
+        admission(&daemon, &signer, Purpose::Connect, Proof::Genuine).await,
         Grant::Accepted
     );
     assert_eq!(
-        admission(&daemon, &signer, pair(), false).await,
+        admission(&daemon, &signer, pair(), Proof::Genuine).await,
         Grant::Accepted
     );
     assert_eq!(callbacks(), 2);
@@ -863,4 +896,47 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
     };
     assert_eq!(asked("/settings"), Some(Some("zstd".into())));
     assert_eq!(asked("/events"), Some(None));
+}
+
+/// Whether a client offering `alpn` sees `protocol_refused` from a companion
+/// endpoint that takes up its connection, or, with `refuse`, turns it away
+/// like an arrival that finds the admission line full.
+async fn refused_protocol(alpn: &'static [u8], refuse: bool) -> bool {
+    let server = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(transport())
+        .bind()
+        .await
+        .unwrap();
+    let client = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let serving = tokio::spawn({
+        let server = server.clone();
+        async move {
+            let incoming = server.accept().await.unwrap();
+            if refuse {
+                incoming.refuse();
+            } else {
+                let _ = incoming.await;
+            }
+        }
+    });
+    let error = client.connect(server.addr(), alpn).await.unwrap_err();
+    serving.await.unwrap();
+    client.close().await;
+    server.close().await;
+    protocol_refused(&error)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_another_protocol_version_counts_as_refused_protocol() {
+    // The page reloads for a newer build when the companion refuses its
+    // protocol, so a full admission line, which refuses the connection too,
+    // must not look the same.
+    assert!(refused_protocol(b"albedo/web/1", false).await);
+    assert!(!refused_protocol(ALPN, true).await);
 }

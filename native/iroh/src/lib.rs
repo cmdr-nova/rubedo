@@ -1,6 +1,9 @@
 //! The versioned wire contract shared by the companion and browser.
 
-use iroh::{EndpointId, PublicKey, RelayUrl, Signature, endpoint::Connection};
+use iroh::{
+    EndpointId, PublicKey, RelayUrl, Signature,
+    endpoint::{ConnectError, ConnectingError, Connection, ConnectionError, TransportErrorCode},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -10,7 +13,13 @@ pub mod pairing;
 #[cfg(test)]
 mod testgen;
 
-pub const ALPN: &[u8] = b"albedo/web/1";
+/// The protocol version, offered as the QUIC ALPN. The companion accepts only
+/// its own version, so a page and a companion from different builds fail the
+/// TLS handshake, which [`protocol_refused`] recognizes, instead of misreading
+/// each other's admission messages. A misread could otherwise end in a
+/// refusal that makes the page forget its pairing. Give any change to the
+/// admission stream or the streams after it a new version.
+pub const ALPN: &[u8] = b"albedo/web/2";
 pub const MAX_HEADERS: usize = 32 * 1024;
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
 pub const MAX_SOCKET_MESSAGE: usize = 1024 * 1024;
@@ -36,7 +45,18 @@ pub enum Purpose {
     },
 }
 
-pub type Challenge = [u8; 32];
+/// The one message a browser sends on the admission stream: who it is, what
+/// it asks for, and its signature over both, bound to this connection.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct SignIn {
+    pub hello: Hello,
+    pub proof: Signature,
+}
+
+/// The domain label that starts every proof, and the label of the keying
+/// material exported for it. It names the protocol version, so a proof made
+/// for another version never verifies.
+const PROOF_LABEL: &[u8] = b"albedo web v2 browser proof";
 
 /// The bytes a browser signs to prove its key on `connection`.
 ///
@@ -46,68 +66,67 @@ pub type Challenge = [u8; 32];
 pub fn proof_message(
     connection: &Connection,
     daemon: EndpointId,
-    challenge: &Challenge,
     hello: &Hello,
 ) -> Result<Vec<u8>> {
-    proof_transcript(daemon, challenge, &proof_binding(connection)?, hello)
+    proof_transcript(daemon, &proof_binding(connection)?, hello)
 }
 
 /// Keying material exported from the TLS session, so a proof cannot be
-/// replayed on another connection.
+/// replayed on another connection. Both ends derive it from the TLS 1.3
+/// exporter secret, which covers both ends' random values and key shares.
+/// It needs a finished handshake, so a proof can never ride in early data.
 fn proof_binding(connection: &Connection) -> Result<[u8; 32]> {
     let mut binding = [0u8; 32];
     connection
-        .export_keying_material(&mut binding, b"albedo web v1 browser proof", b"")
+        .export_keying_material(&mut binding, PROOF_LABEL, b"")
         .map_err(|_| "could not bind browser proof to the TLS connection")?;
     Ok(binding)
 }
 
-fn proof_transcript(
-    daemon: EndpointId,
-    challenge: &Challenge,
-    binding: &[u8; 32],
-    hello: &Hello,
-) -> Result<Vec<u8>> {
-    let mut message = b"albedo web v1 browser proof\0".to_vec();
+fn proof_transcript(daemon: EndpointId, binding: &[u8; 32], hello: &Hello) -> Result<Vec<u8>> {
+    let mut message = PROOF_LABEL.to_vec();
+    message.push(0);
     message.extend_from_slice(daemon.as_bytes());
-    message.extend_from_slice(challenge);
     message.extend_from_slice(binding);
     serde_json::to_writer(&mut message, hello)?;
     Ok(message)
 }
 
-/// Checks a browser's signature over its proof on `connection`.
+/// Checks a browser's sign-in on `connection`.
 ///
 /// # Errors
 ///
 /// Fails when the signature does not match or the proof cannot be built.
-pub fn verify_proof(
-    connection: &Connection,
-    daemon: EndpointId,
-    challenge: &Challenge,
-    hello: &Hello,
-    signature: &Signature,
-) -> Result<()> {
-    verify_transcript(
-        daemon,
-        challenge,
-        &proof_binding(connection)?,
-        hello,
-        signature,
-    )
+pub fn verify_proof(connection: &Connection, daemon: EndpointId, sign_in: &SignIn) -> Result<()> {
+    verify_transcript(daemon, &proof_binding(connection)?, sign_in)
 }
 
-/// Checks that `hello.signer` signed the transcript of these inputs.
-fn verify_transcript(
-    daemon: EndpointId,
-    challenge: &Challenge,
-    binding: &[u8; 32],
-    hello: &Hello,
-    signature: &Signature,
-) -> Result<()> {
-    let message = proof_transcript(daemon, challenge, binding, hello)?;
-    hello.signer.verify(&message, signature)?;
+/// Checks that `sign_in.hello.signer` signed the transcript of these inputs.
+fn verify_transcript(daemon: EndpointId, binding: &[u8; 32], sign_in: &SignIn) -> Result<()> {
+    let message = proof_transcript(daemon, binding, &sign_in.hello)?;
+    sign_in.hello.signer.verify(&message, &sign_in.proof)?;
     Ok(())
+}
+
+/// The TLS alert a server sends when it supports none of the offered ALPNs.
+const NO_APPLICATION_PROTOCOL: u8 = 120;
+
+/// Whether `error` is the companion refusing this build's [`ALPN`], which
+/// means the page and the companion come from different builds.
+pub fn protocol_refused(error: &ConnectError) -> bool {
+    let closed = match error {
+        ConnectError::Connecting {
+            source: ConnectingError::ConnectionError { source, .. },
+            ..
+        }
+        | ConnectError::Connection { source, .. } => source,
+        _ => return false,
+    };
+    matches!(
+        closed,
+        ConnectionError::ConnectionClosed(close)
+            if close.error_code == TransportErrorCode::crypto(NO_APPLICATION_PROTOCOL)
+    )
 }
 
 /// The companion's answer on the admission stream.
@@ -324,25 +343,21 @@ mod tests {
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct ProofInputs {
         daemon: EndpointId,
-        challenge: Challenge,
         binding: [u8; 32],
         hello: Hello,
     }
 
     impl ProofInputs {
         fn transcript(&self) -> Vec<u8> {
-            proof_transcript(self.daemon, &self.challenge, &self.binding, &self.hello).unwrap()
+            proof_transcript(self.daemon, &self.binding, &self.hello).unwrap()
         }
 
-        fn verify(&self, signature: &Signature) -> bool {
-            verify_transcript(
-                self.daemon,
-                &self.challenge,
-                &self.binding,
-                &self.hello,
-                signature,
-            )
-            .is_ok()
+        fn verify(&self, proof: &Signature) -> bool {
+            let sign_in = SignIn {
+                hello: self.hello.clone(),
+                proof: *proof,
+            };
+            verify_transcript(self.daemon, &self.binding, &sign_in).is_ok()
         }
     }
 
@@ -364,7 +379,6 @@ mod tests {
         let signer = key(rng);
         let inputs = ProofInputs {
             daemon: key(rng).public(),
-            challenge: rng.array(),
             binding: rng.array(),
             hello: Hello {
                 signer: signer.public(),
@@ -387,11 +401,13 @@ mod tests {
         let other_daemon = key(rng).public();
         change("daemon", &mut |i| i.daemon = other_daemon);
         let (at, bit) = (rng.below(32), 1 << rng.below(8));
-        change("challenge byte", &mut |i| i.challenge[at] ^= bit);
-        let (at, bit) = (rng.below(32), 1 << rng.below(8));
         change("binding byte", &mut |i| i.binding[at] ^= bit);
-        change("challenge and binding swapped", &mut |i| {
-            std::mem::swap(&mut i.challenge, &mut i.binding);
+        change("daemon and binding swapped", &mut |i| {
+            let daemon = *i.daemon.as_bytes();
+            if let Ok(binding) = PublicKey::from_bytes(&i.binding) {
+                i.daemon = binding;
+                i.binding = daemon;
+            }
         });
         let other_signer = key(rng).public();
         change("signer", &mut |i| i.hello.signer = other_signer);
@@ -443,6 +459,29 @@ mod tests {
         );
     }
 
+    /// The proof text of protocol version 1, which signed a challenge from the
+    /// companion between the daemon's endpoint ID and the binding.
+    fn version_1_transcript(inputs: &ProofInputs, challenge: &[u8; 32]) -> Vec<u8> {
+        let mut message = b"albedo web v1 browser proof\0".to_vec();
+        message.extend_from_slice(inputs.daemon.as_bytes());
+        message.extend_from_slice(challenge);
+        message.extend_from_slice(&inputs.binding);
+        serde_json::to_writer(&mut message, &inputs.hello).unwrap();
+        message
+    }
+
+    #[test]
+    fn a_version_1_proof_never_verifies() {
+        testgen::run("a_version_1_proof_never_verifies", 40, |rng| {
+            let (signer, inputs) = proof_inputs(rng);
+            // Also the challenge a version 2 binding would line up with.
+            for challenge in [rng.array(), inputs.binding] {
+                let old = signer.sign(&version_1_transcript(&inputs, &challenge));
+                assert!(!inputs.verify(&old), "{inputs:?}");
+            }
+        });
+    }
+
     /// Pairs of hellos whose text fields hold the same characters with the
     /// boundary between them moved, or with one field's syntax inside another.
     fn boundary_hellos(rng: &mut Rng, signer: PublicKey) -> Vec<Hello> {
@@ -490,7 +529,6 @@ mod tests {
             }
             // Bytes moved between the fixed-width fields.
             let mut shifted = base.clone();
-            shifted.challenge.rotate_left(1);
             shifted.binding.rotate_right(1);
             all.push(shifted);
             for (i, a) in all.iter().enumerate() {

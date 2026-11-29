@@ -11,6 +11,7 @@ import {
   settleSignerRelay,
   type StagedMove,
 } from './pairing-key';
+import { protocolMatched, reloadForProtocol } from './startup';
 import {
   notifyApiConnected,
   type ApiSocket,
@@ -44,7 +45,9 @@ export async function connectSigner(id: string, relay?: string) {
   const module = await loadIroh();
   const signer = await readSigner(id);
   const host = relay === undefined ? signer.host : hostOn(signer.host, relay);
-  return module.connect(host, id, signer.sign);
+  const client = await module.connect(host, id, signer.sign);
+  protocolMatched();
+  return client;
 }
 
 /**
@@ -187,6 +190,11 @@ export function invalidCredential(error: unknown): boolean {
   return error instanceof Error && error.name === 'IrohCredentialInvalid';
 }
 
+/** Whether the computer runs a build that speaks another protocol. */
+export function protocolMismatch(error: unknown): boolean {
+  return error instanceof Error && error.name === 'IrohProtocolMismatch';
+}
+
 export class IrohTransport implements ApiTransport {
   #client?: IrohClient;
   #pending?: Promise<void>;
@@ -292,6 +300,8 @@ export class IrohTransport implements ApiTransport {
         if (!this.#closed) {
           if (grantDenied(error)) this.#report('revoked');
           else if (invalidCredential(error)) this.#report('invalid-pairing');
+          // The page is going away to load the matching build.
+          else if (protocolMismatch(error) && reloadForProtocol()) return;
           else this.#reconnect();
         }
       })
@@ -311,7 +321,12 @@ export class IrohTransport implements ApiTransport {
     try {
       return await connectSigner(this.signer);
     } catch (error) {
-      if (!moving || grantDenied(error) || invalidCredential(error))
+      if (
+        !moving ||
+        grantDenied(error) ||
+        invalidCredential(error) ||
+        protocolMismatch(error)
+      )
         throw error;
       const client = await connectSigner(this.signer, moving.relay).catch(
         () => {

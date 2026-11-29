@@ -66,7 +66,11 @@ test('a paired exchange can fail or be canceled without closing the peer', async
       /import [^;]* from '.\/transport';/,
       'const notifyApiConnected = () => {};',
     )
-    .replace(/import [^;]* from '.\/api';/, '');
+    .replace(/import [^;]* from '.\/api';/, '')
+    .replace(
+      /import [^;]* from '.\/startup';/,
+      'const reloadForProtocol = () => false; const protocolMatched = () => {};',
+    );
   const make = new Function(
     'binding',
     source.replaceAll('export ', '') + '\nreturn IrohTransport;',
@@ -145,7 +149,11 @@ test('a request body is sent where Request has no body property', async (t) => {
       /import [^;]* from '.\/transport';/,
       'const notifyApiConnected = () => {};',
     )
-    .replace(/import [^;]* from '.\/api';/, '');
+    .replace(/import [^;]* from '.\/api';/, '')
+    .replace(
+      /import [^;]* from '.\/startup';/,
+      'const reloadForProtocol = () => false; const protocolMatched = () => {};',
+    );
   const IrohTransport = new Function(
     'binding',
     source.replaceAll('export ', '') + '\nreturn IrohTransport;',
@@ -198,6 +206,10 @@ test('a staged move settles over its own connection', async () => {
     export const settleSignerRelay = async (id, move, moved) =>
       globalThis.settled.push(moved);
   `);
+  const startupURL = moduleURL(`
+    export const reloadForProtocol = () => false;
+    export const protocolMatched = () => {};
+  `);
   const apiURL = moduleURL(
     (await strip('api.ts')).replace("'./transport'", `'${transportURL}'`),
   );
@@ -206,7 +218,8 @@ test('a staged move settles over its own connection', async () => {
       (await strip('iroh-transport.ts'))
         .replace("'./api'", `'${apiURL}'`)
         .replace("'./pairing-key'", `'${keyURL}'`)
-        .replace("'./transport'", `'${transportURL}'`),
+        .replace("'./transport'", `'${transportURL}'`)
+        .replace("'./startup'", `'${startupURL}'`),
     )
   );
   const move = { relay: 'https://new.example/', move: 'm/1' };
@@ -319,4 +332,67 @@ test('a staged move settles over its own connection', async () => {
     ),
     200,
   );
+});
+
+// A computer of another build refuses the page's protocol. The page reloads
+// to load the matching build, and while it goes it must not also retry. When
+// the reload is declined, it retries like after any failed connect.
+test('a refused protocol reloads the page or retries', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.window = new EventTarget();
+  globalThis.location = new URL('https://site.test');
+  const mismatch = Object.assign(new Error('other version'), {
+    name: 'IrohProtocolMismatch',
+  });
+  const connect = t.mock.fn(async () => {
+    throw mismatch;
+  });
+  const source = stripTypeScriptTypes(
+    await readFile(
+      new URL('../src/lib/iroh-transport.ts', import.meta.url),
+      'utf8',
+    ),
+    { mode: 'transform' },
+  )
+    .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
+    .replace(
+      /import [^;]* from '.\/pairing-key';/,
+      'const readSigner = async () => ({host: "host", sign: () => {}});' +
+        ' const hostOn = (host) => host; const settleSignerRelay = async () => {};',
+    )
+    .replace(
+      /import [^;]* from '.\/transport';/,
+      'const notifyApiConnected = () => {};',
+    )
+    .replace(/import [^;]* from '.\/api';/, '')
+    .replace(
+      /import [^;]* from '.\/startup';/,
+      'const reloadForProtocol = () => binding.reload();' +
+        ' const protocolMatched = () => {};',
+    );
+  for (const reloads of [true, false]) {
+    connect.mock.resetCalls();
+    const reload = t.mock.fn(() => reloads);
+    const IrohTransport = new Function(
+      'binding',
+      source.replaceAll('export ', '') + '\nreturn IrohTransport;',
+    )({ default: async () => {}, connect, reload });
+    const states = [];
+    const transport = new IrohTransport('credential', (state) =>
+      states.push(state),
+    );
+    transport.retry();
+    await setImmediate();
+    t.mock.timers.tick(500);
+    await setImmediate();
+    transport.close();
+    // A declined reload is asked again on each failed attempt.
+    const attempts = reloads ? 1 : 2;
+    assert.equal(connect.mock.callCount(), attempts, `reloads: ${reloads}`);
+    assert.equal(reload.mock.callCount(), attempts);
+    assert.deepEqual(
+      states,
+      reloads ? [] : ['offline', 'connecting', 'offline'],
+    );
+  }
 });

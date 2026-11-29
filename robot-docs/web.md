@@ -739,14 +739,34 @@ the daemon saves the grant and the browser loses the reply, the browser can
 prove it holds the pending key and finish saving the pairing.
 
 The [browser binding](../native/iroh/src/browser.rs) uses a fresh iroh transport
-key for each connection. `albedo-iroh` sends a random challenge on the first
-stream. Both ends build the proof text from the v1 domain label, the
-authenticated daemon endpoint ID, the challenge, the TLS exporter bytes, and the
-typed request. The request carries the public signing key. It also tells pairing
-apart from reconnect, and pairing carries the invitation code. `albedo-iroh`
-checks the proof before it redeems an invitation or admits an application
-stream. It looks up grants by public signing key, and revocation uses that key
-too.
+key for each connection, so no TLS session is ever resumed and no proof can ride
+in early data. Once the QUIC handshake finishes, the browser sends one message
+on the first stream: the typed request and its signature. `albedo-iroh` answers
+with the grant, so signing in takes one round trip after the handshake. Both
+ends build the proof text from the v2 domain label, the authenticated daemon
+endpoint ID, 32 bytes of TLS exporter keying material, and the typed request.
+The exporter value depends on both ends' random values and key shares, so a
+proof recorded on one connection fails on any other, also after `albedo-iroh`
+restarts. The request carries the public signing key. It also tells pairing
+apart from reconnect, and pairing carries the invitation code and name.
+`albedo-iroh` checks the proof before it redeems an invitation or admits an
+application stream. It looks up grants by public signing key, and revocation
+uses that key too. The contract and its tests live in
+[`lib.rs`](../native/iroh/src/lib.rs). Do not drop the TLS binding from the
+proof text: with no challenge from `albedo-iroh`, it is the only thing that
+makes a proof fresh.
+
+The protocol version is the QUIC ALPN, `albedo/web/2`. `albedo-iroh` accepts
+only its own version, so a page and a helper from different builds fail the TLS
+handshake. They never exchange admission messages, so a misread can never end in
+a refusal that makes the page forget its key. The binding reports that failure
+as `IrohProtocolMismatch`. [`reloadForProtocol`](../web/src/lib/startup.ts) then
+reloads the page once to load the build the site serves now, keeping an open
+invitation. Its session guard holds until a connection is admitted, so a page
+whose computer runs an older build retries on the usual backoff instead of
+reloading again. Give any change to the admission stream or the streams after it
+a new ALPN. A page built before the version existed cannot recognize the failure
+and retries until it is reloaded.
 
 The daemon makes its pairing decisions in pure functions in
 [`pairing.gleam`](../apps/albedo/src/albedo/lifecycle/pairing.gleam). The

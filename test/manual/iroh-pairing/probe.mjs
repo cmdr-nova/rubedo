@@ -523,7 +523,7 @@ async function probe(origin) {
         const otherId = Array.from(publicKey, (byte) =>
           byte.toString(16).padStart(2, '0'),
         ).join('');
-        const prefix = 'albedo web v1 browser proof\0'.length;
+        const prefix = 'albedo web v2 browser proof\0'.length;
         return {
           accepted,
           exportError,
@@ -539,8 +539,8 @@ async function probe(origin) {
             return sign(bytes);
           }),
           wrongPurpose: await refused(id, async (bytes) => {
-            // The daemon ID, challenge, and TLS binding precede the hello.
-            const length = prefix + 96;
+            // The daemon ID and the TLS binding precede the hello.
+            const length = prefix + 64;
             const hello = JSON.parse(
               new TextDecoder().decode(bytes.subarray(length)),
             );
