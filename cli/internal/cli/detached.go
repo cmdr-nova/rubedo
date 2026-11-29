@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/webui"
 )
 
@@ -123,8 +125,76 @@ const (
 func (r stopResult) exited() bool { return r == stopExited || r == stopForced }
 
 // errUnprovenGateway is a recorded process that did not prove it is this
-// home's gateway, so this command signals nothing.
-var errUnprovenGateway = errors.New("albedo web cannot prove that the process in web.json is its gateway, so it was not stopped; stop it from its terminal or service manager")
+// home's gateway, so this command signals nothing. It is returned inside a
+// handStopError that says how to end the gateway instead.
+var errUnprovenGateway = errors.New("albedo web cannot prove that the process in web.json is its gateway, so it was not stopped")
+
+// handStopCase is why a recorded gateway must be ended by hand.
+type handStopCase int
+
+const (
+	// handStopTerminal is a gateway running in a terminal.
+	handStopTerminal handStopCase = iota
+	// handStopService is a gateway a service manager runs.
+	handStopService
+	// handStopOlder is a gateway from a release before the ownership
+	// check, which records no secret.
+	handStopOlder
+	// handStopUnknown is a record whose process did not prove it is the
+	// gateway: it may be another program that took the PID or port.
+	handStopUnknown
+)
+
+// handStopGuide is where docs/web.md gives the procedure.
+const handStopGuide = `"Stop a gateway by hand" in docs/web.md`
+
+// handStopError is a refusal to act on a recorded gateway, with how the user
+// ends it instead.
+type handStopError struct {
+	err  error
+	kind handStopCase
+	// unit names the service, when known.
+	unit string
+	pid  int
+}
+
+func (e *handStopError) Unwrap() error { return e.err }
+
+func (e *handStopError) Error() string {
+	var how string
+	switch e.kind {
+	case handStopTerminal:
+		how = fmt.Sprintf("it runs in a terminal (pid %d); press Ctrl-C there", e.pid)
+	case handStopService:
+		manager := "its service manager"
+		if e.unit != "" {
+			manager = e.unit
+		}
+		how = fmt.Sprintf("it runs under %s (pid %d); stop it there", manager, e.pid)
+	case handStopOlder:
+		how = fmt.Sprintf("it is a gateway from a release before the ownership check (pid %d); if it runs in a terminal, press Ctrl-C there, otherwise end it as %s describes", e.pid, handStopGuide)
+	default:
+		how = fmt.Sprintf("pid %d may be another program now; check it as %s describes", e.pid, handStopGuide)
+	}
+	return e.err.Error() + "; " + how + ", then run albedo web"
+}
+
+// handStop wraps err with the way to end the gateway in manifest by hand.
+func handStop(err error, manifest webui.Manifest) error {
+	refusal := &handStopError{err: err, pid: manifest.PID, kind: handStopUnknown}
+	switch {
+	case manifest.Secret == "" || manifest.Mode == "":
+		refusal.kind = handStopOlder
+	case manifest.Mode == webui.LaunchForeground:
+		refusal.kind = handStopTerminal
+	case manifest.Mode == webui.LaunchService:
+		refusal.kind = handStopService
+		if unit, findErr := loginservice.FindWeb(config.HomeDir()); findErr == nil && unit.Registered() {
+			refusal.unit = unit.Name()
+		}
+	}
+	return refusal
+}
 
 // recordedServer is a server this command found by its record rather than
 // started: the web gateway (web.json) or the proxy (proxy.json). It may be
@@ -134,12 +204,16 @@ type recordedServer struct {
 	name string
 	// owned reports whether the recorded process proves it is this server.
 	owned func(webui.Manifest) bool
-	// unproven is the refusal when it does not.
-	unproven error
+	// refuse is the refusal when it does not.
+	refuse func(webui.Manifest) error
 }
 
 // webGateway is the gateway recorded in web.json.
-var webGateway = recordedServer{name: "albedo web", owned: func(m webui.Manifest) bool { return gatewayOwned(m) }, unproven: errUnprovenGateway}
+var webGateway = recordedServer{
+	name:   "albedo web",
+	owned:  func(m webui.Manifest) bool { return gatewayOwned(m) },
+	refuse: func(m webui.Manifest) error { return handStop(errUnprovenGateway, m) },
+}
 
 // stopGateway is the one way the web commands stop a recorded gateway
 // (recordedServer.stop).
@@ -164,7 +238,7 @@ func (s recordedServer) stop(manifest webui.Manifest) (stopResult, error) {
 	}
 	defer handle.Close()
 	if !s.owned(manifest) {
-		return stopRefused, s.unproven
+		return stopRefused, s.refuse(manifest)
 	}
 	switch err := handle.Signal(syscall.SIGTERM); {
 	case errors.Is(err, errProcessGone):
@@ -200,7 +274,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error)
 	}
 	switch err := webui.RequestStop(manifest); {
 	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
-		return stopRefused, s.unproven
+		return stopRefused, s.refuse(manifest)
 	case errors.Is(err, webui.ErrStopUnanswered):
 		// The request may have reached the server, which may be stopping:
 		// its exit decides.
@@ -213,7 +287,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error)
 	if watch.Wait(webGrace) {
 		return stopExited, nil
 	}
-	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; stop it from its terminal or service manager", s.name, manifest.PID)
+	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; end it as %s describes", s.name, manifest.PID, handStopGuide)
 }
 
 // exitWatch reports when one process exits.

@@ -54,18 +54,44 @@ These actions restart the gateway for you and keep its options and sign-in key.
   runs an older build or serves older web files. The same happens on
   `albedo web install` and when `albedo` restarts the daemon for a new build.
 
-Two kinds of gateway stay running. The first is a gateway that was already
-running when you upgraded from a release without this check. The CLI cannot
-prove it belongs to this installation, so `albedo web --stop` refuses to stop it
-too. The second is a gateway in the foreground. Stop either one from its
-terminal or service manager, then start it again.
-
-```sh
-albedo web
-```
+Some gateways stay running: one in a terminal, one that another service manager
+runs, and one started before you upgraded from a release without the ownership
+check. The CLI cannot stop them, and `albedo web --stop` says which case
+applies. Follow [Stop a gateway by hand](#stop-a-gateway-by-hand).
 
 Stopping a gateway that requires sign-in keeps its key. Browsers that signed in
 stay signed in.
+
+### Stop a gateway by hand
+
+1. Find the gateway's process. `web.json` in the Albedo home (`~/.albedo` unless
+   you set `ALBEDO_HOME`) records it as `pid`.
+
+   ```sh
+   grep -o '"pid":[0-9]*' ~/.albedo/web.json
+   ```
+
+2. Check that the process is the gateway. `ps` shows `albedo-web`, or
+   `albedo web` for an older release. If it shows another program, the gateway
+   has already exited. Delete `web.json` and go to the last step.
+
+   ```sh
+   ps -o pid=,command= -p <pid>
+   ```
+
+3. End it where it runs. In a terminal, press Ctrl-C there. Under a service
+   manager, stop its service, for example `systemctl --user stop <unit>`. A
+   detached gateway from an older release has neither, so end the process.
+
+   ```sh
+   kill <pid>
+   ```
+
+4. Start the gateway again.
+
+   ```sh
+   albedo web
+   ```
 
 From a checkout, rebuild all the Go commands together. Then rebuild the web
 client and restart the gateway.
@@ -78,6 +104,9 @@ albedo web --stop
 albedo web
 ```
 
+If `albedo web --stop` refuses, follow
+[Stop a gateway by hand](#stop-a-gateway-by-hand).
+
 Installing only `./cmd/albedo` leaves `albedo-web` on its older build. If the
 browser reports that `Content-Security-Policy` blocked WebAssembly, the running
 `albedo-web` is older than the page it serves. Rebuild it and restart the
@@ -88,7 +117,8 @@ gateway.
 `albedo web install` installs the gateway as a systemd user service on Linux or
 a LaunchAgent on macOS. It serves loopback by default. To serve a home network,
 use `albedo web install --allow 192.168.1.0/24`. If a detached gateway is
-already running, stop it with `albedo web --stop` before installing.
+already running, stop it with `albedo web --stop` before installing. If that
+refuses, follow [Stop a gateway by hand](#stop-a-gateway-by-hand).
 
 Use `albedo web status` or `albedo web status --json` to check the listener and
 service. `albedo web --stop` stops the gateway until you start it again or log

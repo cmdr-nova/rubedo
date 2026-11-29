@@ -76,7 +76,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 			upgrade = true
 		}
 	} else if alive && !stop && stuckGateway(manifest, dist) {
-		fmt.Fprintln(cmd.ErrOrStderr(), errReplaceByHand)
+		fmt.Fprintln(cmd.ErrOrStderr(), replaceByHand(manifest))
 	}
 	// A failed replacement left the gateway it stopped to be started again.
 	restore := !alive && manifestErr == nil && manifest.Restore
@@ -179,7 +179,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 // record that claims sign-in needs no check here, since its stop proves it.
 func provenKeyless(manifest webui.Manifest) error {
 	if manifest.NoAuth && !gatewayOwned(manifest) {
-		return errUnprovenGateway
+		return handStop(errUnprovenGateway, manifest)
 	}
 	return nil
 }
@@ -239,7 +239,7 @@ var errDifferentOptions = errors.New("albedo web is already serving with differe
 
 // errUnprovenListener is a recorded listener that did not prove it is the
 // gateway, so it gets no sign-in link: the key would sign a stranger in.
-var errUnprovenListener = errors.New("albedo web cannot prove that the listener in web.json is its gateway, so it printed no sign-in link; stop the gateway from its terminal or service manager, then run albedo web")
+var errUnprovenListener = errors.New("albedo web cannot prove that the listener in web.json is its gateway, so it printed no sign-in link")
 
 // printRunningWebLinks prints the links of the gateway recorded in manifest.
 // A keyed link goes only to a listener that proves it is that gateway, which
@@ -250,7 +250,7 @@ func printRunningWebLinks(cmd *cobra.Command, deps Dependencies, manifest webui.
 		return printWebLinks(cmd, deps, "", manifest, noOpen)
 	}
 	if !webui.ProveGateway(manifest) {
-		return errUnprovenListener
+		return handStop(errUnprovenListener, manifest)
 	}
 	key, err := os.ReadFile(webui.KeyPath())
 	if err != nil {

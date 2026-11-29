@@ -122,7 +122,10 @@ func webInstall(deps Dependencies) *cobra.Command {
 		}
 		manifest, err = webui.ReadManifest(webui.ManifestPath())
 		if !unit.Registered() && err == nil && webui.ManifestAlive(manifest) {
-			return errors.New("stop the running gateway with albedo web --stop before installing its service")
+			if manifest.Mode != webui.LaunchDetached || !gatewayOwned(manifest) {
+				return handStop(errRunningGateway, manifest)
+			}
+			return fmt.Errorf("%w; run albedo web --stop first", errRunningGateway)
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -162,6 +165,10 @@ func serviceWebDist(unit loginservice.WebUnit, projectRoot string) string {
 	}
 	return absolutePath(filepath.Join(projectRoot, "web", "dist"))
 }
+
+// errRunningGateway is a gateway outside the service that would hold the
+// service's listener.
+var errRunningGateway = errors.New("a gateway is already running, so its service cannot be installed")
 
 // gatewayDiffers reports whether a gateway with the running options listens or
 // signs in differently from the requested ones. A request with neither --local

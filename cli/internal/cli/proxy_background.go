@@ -37,7 +37,7 @@ var recordedProxy = recordedServer{name: "albedo proxy", owned: func(m webui.Man
 	return webui.ProveGateway(m) && processRunsImage(m.PID, func(target string) bool {
 		return strings.Contains(filepath.Base(target), "albedo")
 	})
-}, unproven: errUnprovenProxy}
+}, refuse: func(webui.Manifest) error { return errUnprovenProxy }}
 
 func proxyManifestPath() string { return filepath.Join(config.HomeDir(), "proxy.json") }
 

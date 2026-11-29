@@ -61,11 +61,16 @@ working and `web.json` still matches `web.toml`. A fresh start asks for any free
 port. The CLI signals a process only after that process proves it owns
 `web.json`. It proves ownership by answering a challenge at `/.albedo/gateway`
 with the secret from `web.json`. A gateway that cannot prove ownership stays
-running, and the command tells the user to stop it from its terminal or service
-manager. That case covers a gateway from a release before this check, a gateway
-in the foreground, and another process on the recorded port. A replacement never
-reaches beyond loopback without sign-in unless the recorded gateway already did.
-A sign-in link goes only to a listener that proves it is the recorded gateway.
+running. That case covers a gateway from a release before this check, a gateway
+in the foreground, a gateway under a service manager, and another process on the
+recorded port. The refusal is a `handStopError` in
+[`detached.go`](../cli/internal/cli/detached.go) that names the case from the
+record, and the unit for a service gateway when the CLI finds one. Every case
+points to the one procedure in
+[Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand). Link to that
+section rather than repeating it. A replacement never reaches beyond loopback
+without sign-in unless the recorded gateway already did. A sign-in link goes
+only to a listener that proves it is the recorded gateway.
 [`printRunningWebLinks`](../cli/internal/cli/web_background.go) checks the proof
 before it reads `web-key` or opens a browser, for attach, a new start, and the
 service paths. A gateway in the foreground passes that check even though the CLI
@@ -128,7 +133,7 @@ new page without the `albedo-gateway` mark, and the page shows the pairing
 screen until the user stops that gateway and runs `albedo web`. A gateway from a
 release before the ownership check cannot prove itself, so `albedo web --stop`
 refuses it and the user ends its process by hand. Read
-[Updating](../docs/web.md#updating).
+[Stop a gateway by hand](../docs/web.md#stop-a-gateway-by-hand).
 
 ## Paired browser
 

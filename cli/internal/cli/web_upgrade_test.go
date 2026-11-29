@@ -644,6 +644,39 @@ func TestStopAndNewLinkSignalNothingWithoutAProof(t *testing.T) {
 	}
 }
 
+// A refusal says which case the recorded gateway is in, so the user knows
+// where to stop it: a terminal, a service manager, a release from before the
+// ownership check, or a process that may not be the gateway at all.
+func TestARefusalSaysHowToStopTheGateway(t *testing.T) {
+	for _, test := range []struct {
+		name, mode string
+		noSecret   bool
+		want       handStopCase
+	}{
+		{name: "in a terminal", mode: webui.LaunchForeground, want: handStopTerminal},
+		{name: "under a service manager", mode: webui.LaunchService, want: handStopService},
+		{name: "from before the check", mode: "", noSecret: true, want: handStopOlder},
+		{name: "detached", mode: webui.LaunchDetached, want: handStopUnknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upgradeHome(t)
+			old := startFakeGateway(t)
+			record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+			record.Mode, record.Secret = test.mode, webui.NewGatewaySecret()
+			if test.noSecret {
+				record.Secret = ""
+			}
+			writeGateway(t, webui.ManifestPath(), record)
+			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+			err := ExecuteComponent(t.Context(), WebRoot, []string{"--stop"}, Dependencies{}, streams)
+			var refusal *handStopError
+			if !errors.As(err, &refusal) || refusal.kind != test.want || refusal.pid != old.pid {
+				t.Fatalf("returned %#v, want case %d for pid %d", err, test.want, old.pid)
+			}
+		})
+	}
+}
+
 // Without a PID-bound handle (outside Linux), --stop asks the proven gateway
 // to stop itself and waits for its process to exit. A listener that cannot
 // prove it is the gateway is asked nothing.

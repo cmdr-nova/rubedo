@@ -148,7 +148,7 @@ func absolutePath(path string) string {
 // signal: it cannot prove it is this home's detached gateway, or it runs in a
 // terminal or under a service manager. Neither may albedo web --stop signal a
 // gateway that cannot prove it, so the user stops it where it runs.
-var errReplaceByHand = errors.New("albedo web is running an older build that this command cannot replace; stop it from its terminal or service manager, then run albedo web")
+var errReplaceByHand = errors.New("albedo web is running an older build that this command cannot replace")
 
 // upgradeTarget names what a restart brings a gateway up to: this build and,
 // for a gateway this command starts, the web files directory dist. An empty
@@ -223,9 +223,19 @@ func gatewayImage(target string) bool {
 // unrelated program that took the recorded PID and port.
 func detachedReplaceable(manifest webui.Manifest) error {
 	if manifest.Mode != webui.LaunchDetached || !gatewayOwned(manifest) {
-		return errReplaceByHand
+		return handStop(errReplaceByHand, manifest)
 	}
 	return nil
+}
+
+// replaceByHand is how the user replaces a stale gateway that a restart
+// already failed to bring up: --stop for a detached gateway that proves
+// itself, and the hand procedure otherwise.
+func replaceByHand(manifest webui.Manifest) error {
+	if err := detachedReplaceable(manifest); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w; run albedo web --stop, then albedo web", errReplaceByHand)
 }
 
 // replacementPort is the port a gateway started in place of recorded binds

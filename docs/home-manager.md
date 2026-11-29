@@ -120,10 +120,11 @@ built-in relay.
 
 Before enabling the declaration, stop a detached gateway with
 `albedo web --stop` or remove a CLI-installed web service with
-`albedo web uninstall`. An existing listener prevents the declared gateway from
-starting. If you already activated with a detached gateway running, disable the
-web declaration and activate, stop the old gateway, then enable the declaration
-and activate again.
+`albedo web uninstall`. If `albedo web --stop` refuses, follow
+[Stop a gateway by hand](web.md#stop-a-gateway-by-hand). An existing listener
+prevents the declared gateway from starting. If you already activated with a
+detached gateway running, disable the web declaration and activate, stop the old
+gateway, then enable the declaration and activate again.
 
 ## Install skills
 
