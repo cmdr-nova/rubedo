@@ -186,10 +186,7 @@ pub fn refusal(grant: Grant, pairing: bool) -> Option<Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        DEFAULT_RELAY,
-        testgen::{self, Rng},
-    };
+    use crate::testgen::{self, Rng};
     use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
     use iroh::SecretKey;
     use serde_json::{Value, json};
@@ -700,11 +697,6 @@ mod tests {
                 }
             },
         );
-    }
-
-    #[test]
-    fn the_default_relay_is_a_valid_relay() {
-        assert!(parse_relay(DEFAULT_RELAY).is_ok());
     }
 
     #[test]

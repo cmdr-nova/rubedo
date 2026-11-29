@@ -14,8 +14,7 @@ use std::{
 };
 
 use albedo_iroh::{
-    ALPN, DEFAULT_RELAY, Grant, Hello, Purpose, Request, Result, parse_relay, read_json,
-    verify_proof, write_json,
+    ALPN, Grant, Hello, Purpose, Request, Result, parse_relay, read_json, verify_proof, write_json,
 };
 use futures_util::FutureExt;
 use iroh::{
@@ -139,20 +138,24 @@ impl Options {
         let mut args = env::args_os().skip(1);
         if args.next().as_deref() != Some("serve".as_ref()) {
             return Err(
-                "usage: albedo-iroh serve --state-dir <path> [--relay <HTTPS origin>]".into(),
+                "usage: albedo-iroh serve --state-dir <path> --relay <HTTPS origin>".into(),
             );
         }
         let mut state_dir = None;
-        let mut relay = DEFAULT_RELAY.to_owned();
+        let mut relay = None;
         while let Some(flag) = args.next() {
             let value = args.next().ok_or("missing option value")?;
             match flag.to_str() {
                 Some("--state-dir") => state_dir = Some(PathBuf::from(value)),
-                Some("--relay") => relay = value.into_string().map_err(|_| "invalid relay URL")?,
+                Some("--relay") => relay = Some(value),
                 _ => return Err("unknown option for albedo-iroh serve".into()),
             }
         }
         let state_dir = state_dir.ok_or("missing --state-dir")?;
+        let relay = relay
+            .ok_or("missing --relay")?
+            .into_string()
+            .map_err(|_| "invalid relay URL")?;
         if !state_dir.is_absolute() {
             return Err("--state-dir must be an absolute path".into());
         }

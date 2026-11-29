@@ -11,7 +11,6 @@ pub mod pairing;
 mod testgen;
 
 pub const ALPN: &[u8] = b"albedo/web/1";
-pub const DEFAULT_RELAY: &str = "https://use1-1.relay.n0.iroh.link/";
 pub const MAX_HEADERS: usize = 32 * 1024;
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
 pub const MAX_SOCKET_MESSAGE: usize = 1024 * 1024;
