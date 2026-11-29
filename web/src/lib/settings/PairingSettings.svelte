@@ -16,7 +16,12 @@
     type Proof,
   } from '../iroh-transport';
   import { onApiReconnect } from '../transport';
-  import { nameFits, relayChange, shownRelay } from './pairing-addresses';
+  import {
+    nameFits,
+    relayChange,
+    shownRelay,
+    trimName,
+  } from './pairing-addresses';
   import { PairingStore, type PairedLink } from './pairing.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
@@ -472,7 +477,7 @@
                 />
                 <button
                   disabled={settings.busy ||
-                    !editedName.trim() ||
+                    !trimName(editedName) ||
                     !nameFits(editedName)}>save</button
                 >
                 <button type="button" onclick={() => (editing = '')}

@@ -328,6 +328,16 @@ older read cannot erase a new invitation.
 [`pairing-settings.test.mjs`](../web/scripts/pairing-settings.test.mjs) checks
 the requests and the screen state of each case.
 
+A paired app's name may hold at most 80 UTF-8 bytes once trimmed. `trimName` in
+[`pairing-addresses.ts`](../web/src/lib/settings/pairing-addresses.ts) trims as
+the daemon's Erlang `string:trim` does, which differs from `String.trim`: it
+keeps a no-break space and removes the bidirectional marks. The form measures
+and sends that trimmed name, so it never blocks a name the daemon takes or
+passes one it refuses.
+[`pairing-browser-names.json`](../test/fixtures/pairing-browser-names.json)
+holds the boundary cases, and the web test and the daemon's name test both read
+it. Change the two rules together.
+
 Pairing screens use one set of words. Keep it that way in
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte), in
 [`PairingSettings.svelte`](../web/src/lib/settings/PairingSettings.svelte), and

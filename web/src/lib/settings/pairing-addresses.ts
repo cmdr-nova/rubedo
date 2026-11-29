@@ -71,7 +71,39 @@ export function relayChange(
 /** The most UTF-8 bytes the daemon takes in a paired app's name. */
 const nameBytes = 80;
 
+/**
+ * What the daemon trims from each end of a name. Erlang's `string:trim`
+ * removes whole grapheme clusters that are Pattern_White_Space or CR LF. It
+ * keeps a no-break space, which `String.trim` removes, and removes the
+ * bidirectional marks, which `String.trim` keeps.
+ */
+const trimmed = new Set([
+  '\t',
+  '\n',
+  '\v',
+  '\f',
+  '\r',
+  ' ',
+  '\u0085',
+  '\u200e',
+  '\u200f',
+  '\u2028',
+  '\u2029',
+  '\r\n',
+]);
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/** `name` trimmed as the daemon trims it. */
+export function trimName(name: string): string {
+  const parts = Array.from(graphemes.segment(name), (part) => part.segment);
+  let start = 0;
+  let end = parts.length;
+  while (start < end && trimmed.has(parts[start])) start++;
+  while (end > start && trimmed.has(parts[end - 1])) end--;
+  return parts.slice(start, end).join('');
+}
+
 /** Whether `name`, trimmed as the daemon trims it, fits the daemon's limit. */
 export function nameFits(name: string): boolean {
-  return new TextEncoder().encode(name.trim()).length <= nameBytes;
+  return new TextEncoder().encode(trimName(name)).length <= nameBytes;
 }

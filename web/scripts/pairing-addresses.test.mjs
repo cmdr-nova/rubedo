@@ -11,9 +11,10 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 );
-const { addressChange, nameFits, relayChange, shownRelay } = await import(
-  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-);
+const { addressChange, nameFits, relayChange, shownRelay, trimName } =
+  await import(
+    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+  );
 
 const builtin = 'https://use1-1.relay.n0.iroh.link/';
 const base = { web_url: 'https://app.albedo.sh', relay: builtin };
@@ -129,23 +130,57 @@ test('the relay warning fires exactly when saving would move the relay', () => {
 
 // The daemon takes a paired app's name of at most 80 UTF-8 bytes once
 // trimmed. A limit on characters lets a name of accented letters, CJK, or
-// emoji through the form, and the daemon refuses it.
+// emoji through the form, and the daemon refuses it. The daemon trims with
+// Erlang's rule, not `String.trim`: around a name, padding of what it trims
+// never counts, and a no-break space it keeps always does.
 test('a name fits exactly when the daemon would take its length', () => {
-  const piece = fc.constantFrom('a', 'é', '漢', '😀', ' ');
-  const pad = fc.constantFrom('', ' ', '\u00a0', '\t ');
+  const letter = fc.constantFrom('a', 'é', '漢', '😀', '\u00a0');
+  const piece = fc.oneof(letter, fc.constant(' '));
+  const pad = fc
+    .array(
+      fc.constantFrom(
+        ' ',
+        '\t',
+        '\r\n',
+        '\u0085',
+        '\u200e',
+        '\u200f',
+        '\u2028',
+      ),
+      { maxLength: 4 },
+    )
+    .map((parts) => parts.join(''));
   check(
     fc.property(
       pad,
+      letter,
       fc.array(piece, { maxLength: 90, size: 'max' }),
+      letter,
       pad,
-      (before, parts, after) => {
-        const name = before + parts.join('') + after;
-        assert.equal(
-          nameFits(name),
-          Buffer.byteLength(name.trim(), 'utf8') <= 80,
-        );
+      (before, first, parts, last, after) => {
+        const core = first + parts.join('') + last;
+        const name = before + core + after;
+        assert.equal(trimName(name), core);
+        assert.equal(nameFits(name), Buffer.byteLength(core, 'utf8') <= 80);
       },
     ),
     500,
   );
+});
+
+// The daemon's own test reads the same cases, so the two rules cannot drift.
+test('a name fits as the daemon trims and measures it', async () => {
+  const fixture = JSON.parse(
+    await readFile(
+      new URL(
+        '../../test/fixtures/pairing-browser-names.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  for (const { about, name, trimmed, fits } of fixture.cases) {
+    assert.equal(trimName(name), trimmed, about);
+    assert.equal(nameFits(name), fits, about);
+  }
 });

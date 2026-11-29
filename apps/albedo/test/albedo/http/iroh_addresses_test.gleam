@@ -355,6 +355,35 @@ pub fn a_paired_app_name_follows_its_rule_test() -> Nil {
   })
 }
 
+/// The settings form trims and measures a name before it lets one through,
+/// and test/fixtures/pairing-browser-names.json holds the cases it is tested
+/// on. The daemon must keep and refuse the same names, or the form blocks a
+/// name the daemon takes or passes one it refuses.
+pub fn a_paired_app_name_is_trimmed_as_the_settings_form_expects_test() -> Nil {
+  let assert Ok(text) =
+    read_file("../../test/fixtures/pairing-browser-names.json")
+  let case_ = {
+    use about <- decode.field("about", decode.string)
+    use name <- decode.field("name", decode.string)
+    use trimmed <- decode.field("trimmed", decode.string)
+    use fits <- decode.field("fits", decode.bool)
+    decode.success(#(about, name, trimmed, fits))
+  }
+  let assert Ok(cases) =
+    json.parse(text, decode.at(["cases"], decode.list(case_)))
+  list.each(cases, fn(case_) {
+    let #(about, name, trimmed, fits) = case_
+    let expected = case fits {
+      True -> Ok(trimmed)
+      False -> Error(Nil)
+    }
+    assert http_iroh.browser_name(name) == expected as about
+  })
+}
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(String, decode.Dynamic)
+
 /// A companion reports its relay as `RelayUrl::to_string` writes it. Refusing
 /// one of these at readiness would keep pairing from ever starting.
 pub fn relays_as_the_companion_reports_them_are_accepted_unchanged_test() -> Nil {

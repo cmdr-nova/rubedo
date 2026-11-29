@@ -17,7 +17,7 @@ import {
   type PairingMove,
 } from '../api';
 import { encodeInvitation, InvitationError } from '../invitation';
-import { addressChange, shownRelay } from './pairing-addresses';
+import { addressChange, shownRelay, trimName } from './pairing-addresses';
 
 type Listing = Awaited<ReturnType<typeof pairingSettings>>;
 
@@ -257,7 +257,7 @@ export class PairingStore {
       }
       callbacks.onSaved();
       if (this.#closed) return false;
-      const value = await createPairingInvitation(name.trim());
+      const value = await createPairingInvitation(trimName(name));
       // The daemon replaced the last invitation, so its link is dead even if
       // this one cannot be shown.
       this.invitation = undefined;
