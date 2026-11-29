@@ -11,19 +11,15 @@ const { pastedInvitation } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
-test('reads the invitation from a pasted link or fragment', () => {
-  for (const [text, expected] of [
-    ['https://app.albedo.sh#pair=abc-_1', 'abc-_1'],
-    ['  https://example.org/albedo/?x=1#pair=abc\n', 'abc'],
-    ['#pair=abc', 'abc'],
-    ['pair=abc', 'abc'],
-    ['https://app.albedo.sh/?pair=abc', null],
-    ['https://app.albedo.sh', null],
-    ['https://app.albedo.sh#pair=', null],
-    ['abc', null],
-    ['', null],
+test('text without an invitation reads as nothing', () => {
+  for (const text of [
+    'https://app.albedo.sh/?pair=abc',
+    'https://app.albedo.sh',
+    'https://app.albedo.sh#pair=',
+    'abc',
+    '',
   ]) {
-    assert.equal(pastedInvitation(text), expected, text);
+    assert.equal(pastedInvitation(text), null, text);
   }
 });
 
@@ -43,6 +39,7 @@ test('any link carrying a pair fragment yields exactly its code', () => {
         const link = `${space}${page}#pair=${invitation}${space}`;
         assert.equal(pastedInvitation(link), invitation);
         assert.equal(pastedInvitation(`#pair=${invitation}`), invitation);
+        assert.equal(pastedInvitation(`pair=${invitation}`), invitation);
         // The page's own query never counts as an invitation.
         assert.equal(pastedInvitation(`${page}?pair=${invitation}`), null);
       },
