@@ -209,22 +209,21 @@ addEventListener('load', () => {
     'text/html',
     `<!doctype html><iframe id="inner" src="./two.html"></iframe>
 <script>
-const second = new Promise((done) => {
-  const channel = new MessageChannel();
-  let answered = false;
-  channel.port1.onmessage = () => (answered = true);
-  parent.postMessage({ type: 'albedo-artifact-ready', token: location.hash.slice(1) }, '*', [channel.port2]);
-  channel.port1.postMessage({ id: 1, method: 'GET', path: '${base}data.json' });
-  setTimeout(() => done(answered), 1500);
-});
 addEventListener('message', (event) => {
   if (event.data?.type !== 'second-page') return;
   // The same server under another name: another site.
   const away = new URL('/foreign', document.baseURI);
   away.hostname = 'localhost';
   document.getElementById('inner').contentWindow.location.href = away.href;
+  // Then, once its frame is done with the app, the page asks to be set up
+  // again, which also ends its own service.
+  const channel = new MessageChannel();
+  let answered = false;
+  channel.port1.onmessage = () => (answered = true);
+  parent.postMessage({ type: 'albedo-artifact-ready', token: location.hash.slice(1) }, '*', [channel.port2]);
+  channel.port1.postMessage({ id: 1, method: 'GET', path: '${base}data.json' });
+  setTimeout(() => parent.postMessage({ type: 'guard', second: answered }, '*'), 1500);
 });
-second.then((answered) => parent.postMessage({ type: 'guard', second: answered }, '*'));
 </script>`,
   ],
   // A page that patches the built-ins the shell would call, hostile to any
@@ -315,6 +314,16 @@ const load = (src) => new Promise((done) => {
     '@import url(a.css);\n#paint { height: 9px; }',
   ],
   [base + 'data.json']: ['application/json', '{"answer":42}'],
+  // A file the daemon is slow to send, and a page that reloads while it
+  // waits for it.
+  [base + 'slow.bin']: ['application/octet-stream', 'slow'],
+  [base + 'reload.html']: [
+    'text/html',
+    `<!doctype html><script>
+fetch('./slow.bin');
+setTimeout(() => location.reload(), 500);
+</script>`,
+  ],
   [base + 'img/dot.png']: ['image/png', png],
   [base + 'img/dot,small.png']: ['image/png', png],
 };
@@ -326,32 +335,30 @@ const load = (src) => new Promise((done) => {
 const app = `<!doctype html><meta charset="utf-8"><title>app</title>
 <script type="module" src="/app-under-test.js"></script>`;
 const appScript = `
-import { frameRoot, serveFrame } from '/artifact-frame.js';
+import { frameHost, frameRoot, serveFrame } from '/artifact-frame.js';
 localStorage.setItem('secret', 'APP-SECRET');
-window.seen = { asks: [], messages: [], setups: 0 };
+window.seen = { asks: [], aborted: [], messages: [], setups: 0 };
 const root = frameRoot({ id: 'art1', key: 'k3y' });
 let frame;
-let expected = null;
+let host;
 addEventListener('message', (event) => {
   if (!frame || event.source !== frame.contentWindow) return;
   seen.messages.push(event.data);
-  if (event.data?.type !== 'albedo-artifact-ready') return;
-  // As ArtifactView: only the document loaded with this mount's token, once.
-  const port = event.ports[0];
-  if (!expected || event.data.token !== expected || !port) return;
-  expected = null;
-  seen.setups++;
-  serveFrame(port, root);
-  port.postMessage({ type: 'albedo-artifact', page: window.page ?? ${JSON.stringify(base + 'index.html')} });
+  host.receive(event);
 });
-// A new frame with a fresh token, as a new page or a reload makes.
+// A new frame with a fresh token, as a new page or a reload makes, answered
+// as ArtifactView answers it.
 window.mount = () => {
+  host?.stop();
   frame?.remove();
   frame = document.createElement('iframe');
   frame.id = 'frame';
   frame.sandbox = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
-  expected = crypto.getRandomValues(new Uint32Array(4)).join('');
-  frame.src = ${JSON.stringify(shell)} + '#' + expected;
+  const token = crypto.getRandomValues(new Uint32Array(4)).join('');
+  host = frameHost(root, window.page ?? ${JSON.stringify(base + 'index.html')}, token, {
+    serve: (port, root) => (seen.setups++, serveFrame(port, root)),
+  });
+  frame.src = ${JSON.stringify(shell)} + '#' + token;
   document.body.append(frame);
 };
 mount();`;
@@ -365,6 +372,7 @@ const frameModule = stripTypeScriptTypes(
   `const apiFetch = (target, init = {}) => {
     const path = target.slice('/api/extensions/artifacts'.length);
     window.seen.asks.push((init.method ?? 'GET') + ' ' + path);
+    init.signal?.addEventListener('abort', () => window.seen.aborted.push(path));
     return fetch('/daemon' + path, init);
   };`,
 );
@@ -393,6 +401,10 @@ function stand(req, res, pathname) {
       return true;
     }
     const file = files[path];
+    if (path.endsWith('/slow.bin')) {
+      setTimeout(() => res.writeHead(200).end(file[1]), 10_000);
+      return true;
+    }
     if (!file) res.writeHead(404).end();
     else res.writeHead(200, { 'content-type': file[0] }).end(file[1]);
     return true;
@@ -753,6 +765,23 @@ try {
   console.log(
     'ok - a page that patches built-ins gets no port, and only its frame is set up',
   );
+
+  // A document that replaces the one served, here by a reload, ends what
+  // the one before it asked for, and is not served itself.
+  const reload = await browser.newPage();
+  await reload.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'reload.html',
+  );
+  await reload.goto(origin + '/');
+  await reload.waitForFunction(
+    (slow) => window.seen.aborted.includes(slow),
+    base + 'slow.bin',
+    { timeout: 8_000 },
+  );
+  assert.equal(await reload.evaluate(() => window.seen.setups), 1);
+  await reload.close();
+  console.log('ok - a document that replaces the one served ends its requests');
 
   // Past its cache's limits the document refuses a file cleanly, and a file
   // it already holds still loads.

@@ -239,3 +239,66 @@ export function serveFrame(
     port.close();
   };
 }
+
+/** What `frameHost` does when the document in its frame asks. */
+type Host = {
+  /** Called when a document is set up and its page starts to load. */
+  onstart?: () => void;
+  /** Called with another page of the artifact that the reader followed. */
+  onopen?: (path: string) => void;
+  /** Answers a document's requests; `serveFrame` by default. */
+  serve?: (port: MessagePort, root: string) => () => void;
+};
+
+/**
+ * Serves the documents that come to be in one frame of `FRAME_SHELL`, which
+ * the app loaded with `token` after `#` in its address. Hand `receive` each
+ * message from that frame's window. A frame keeps its window when it
+ * navigates, so the token, not the window, names the document the app
+ * loaded: only the first document to show it, with a port, is served.
+ *
+ * A document announces itself once, as it starts. So any later ready
+ * message means the document served is gone, replaced by a reload or a
+ * navigation, and its requests stop then, as they do when the frame is
+ * removed. `stop` ends the frame's last service.
+ */
+export function frameHost(
+  root: string,
+  page: string,
+  token: string,
+  { onstart, onopen, serve = serveFrame }: Host = {},
+) {
+  let unused: string | null = token;
+  let serving: (() => void) | undefined;
+  const stop = () => {
+    serving?.();
+    serving = undefined;
+  };
+  return {
+    receive(event: MessageEvent) {
+      const message = event.data as {
+        type?: unknown;
+        path?: unknown;
+        token?: unknown;
+      } | null;
+      if (message?.type === 'albedo-artifact-ready') {
+        stop();
+        const port = event.ports[0];
+        if (!unused || message.token !== unused || !port) return;
+        unused = null;
+        serving = serve(port, root);
+        port.postMessage({ type: 'albedo-artifact', page });
+        onstart?.();
+      } else if (
+        message?.type === 'albedo-artifact-open' &&
+        frameRequest(root, 'GET', message.path)
+      ) {
+        onopen?.(message.path as string);
+      }
+    },
+    stop() {
+      unused = null;
+      stop();
+    },
+  };
+}

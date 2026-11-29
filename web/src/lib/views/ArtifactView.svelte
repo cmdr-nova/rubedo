@@ -2,12 +2,7 @@
   import { untrack } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { frameUrl } from '../api';
-  import {
-    FRAME_SHELL,
-    frameRequest,
-    frameRoot,
-    serveFrame,
-  } from '../artifact-frame';
+  import { FRAME_SHELL, frameHost, frameRoot } from '../artifact-frame';
   import { paired } from '../mode';
   import { artifacts, PageHost, pageHosts } from '../artifacts.svelte';
   import { boards } from '../boards.svelte';
@@ -70,55 +65,30 @@
   const page = $derived(followed ?? url);
   const root = $derived(detail ? frameRoot(detail) : null);
   /**
-   * The frame now mounted: the one-use token its document must show to be
-   * served, and how to stop serving it. The frame keeps its window when it
-   * navigates, so only the document this view loaded there, which carries
-   * the token in its address, is answered.
+   * What answers the frame now mounted. It serves only the document this
+   * view loaded there, which carries a one-use token in its address, and
+   * stops when another document takes its place (artifact-frame.ts).
    */
-  type Mount = { token: string | null; stop?: () => void };
-  let mounted: Mount | null = null;
+  let mounted: ReturnType<typeof frameHost> | null = null;
 
   /** Loads the static document into a frame made for a new page or reload. */
   function loadShell(node: HTMLIFrameElement) {
+    if (!root || !page) return;
     const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const mount: Mount = {
-      token: Array.from(bytes, (byte) =>
-        byte.toString(16).padStart(2, '0'),
-      ).join(''),
-    };
-    mounted = mount;
-    node.src = `${FRAME_SHELL}#${mount.token}`;
+    const token = Array.from(bytes, (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    const host = frameHost(root, page, token, {
+      onstart: started,
+      onopen: (path) => (followed = path),
+    });
+    mounted = host;
+    node.src = `${FRAME_SHELL}#${token}`;
     // The frame is gone: its reads stop.
     return () => {
-      mount.token = null;
-      mount.stop?.();
-      if (mounted === mount) mounted = null;
+      host.stop();
+      if (mounted === host) mounted = null;
     };
-  }
-
-  function serve(event: MessageEvent) {
-    const message = event.data as {
-      type?: unknown;
-      path?: unknown;
-      token?: unknown;
-    } | null;
-    if (!root || !page) return;
-    if (message?.type === 'albedo-artifact-ready') {
-      // The document made the channel and sent one end with its token.
-      const port = event.ports[0];
-      const mount = mounted;
-      if (!mount?.token || message.token !== mount.token || !port) return;
-      mount.token = null;
-      mount.stop?.();
-      mount.stop = serveFrame(port, root);
-      port.postMessage({ type: 'albedo-artifact', page });
-      started();
-    } else if (
-      message?.type === 'albedo-artifact-open' &&
-      frameRequest(root, 'GET', message.path)
-    ) {
-      followed = message.path as string;
-    }
   }
   // The page's messages go to the session that made it, while it lives.
   const session = $derived(
@@ -153,13 +123,14 @@
 
   $effect(() => {
     const receive = (event: MessageEvent) => {
-      if (paired && frame && event.source === frame.contentWindow) serve(event);
+      if (paired && frame && event.source === frame.contentWindow)
+        mounted?.receive(event);
       host.receive(event);
     };
     window.addEventListener('message', receive);
     return () => {
       window.removeEventListener('message', receive);
-      mounted?.stop?.();
+      mounted?.stop();
     };
   });
 

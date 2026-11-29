@@ -14,7 +14,7 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 ).replace("import { apiFetch } from './transport';", '');
-const { frameRequest, frameRoot, serveFrame } = await import(
+const { frameHost, frameRequest, frameRoot, serveFrame } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
@@ -371,5 +371,61 @@ test('replies past the byte budget wait while the oldest reads on', async () => 
       [2, 30],
       [3, 30],
     ],
+  );
+});
+
+test('frameHost serves the document it loaded once, until another arrives', async () => {
+  const message = fc.record({
+    type: fc.constantFrom('albedo-artifact-ready', 'albedo-artifact-open'),
+    token: fc.constantFrom('right', 'wrong', undefined),
+    port: fc.boolean(),
+  });
+  await check(
+    fc.property(
+      fc.array(message, { maxLength: 12 }),
+      fc.boolean(),
+      (messages, stop) => {
+        /** Each service started, and whether it has been stopped. */
+        const served = [];
+        const opened = [];
+        const host = frameHost(root, root + '1/index.html', 'right', {
+          serve: () => {
+            const one = { stopped: false };
+            served.push(one);
+            return () => (one.stopped = true);
+          },
+          onopen: (path) => opened.push(path),
+        });
+        // The model: one use of the token, and every ready ends the service.
+        let used = false;
+        let opens = 0;
+        for (const one of messages) {
+          const port = one.port ? { postMessage() {} } : null;
+          host.receive({
+            data: {
+              type: one.type,
+              token: one.token,
+              path: root + '1/two.html',
+            },
+            ports: port ? [port] : [],
+          });
+          if (one.type === 'albedo-artifact-open') opens++;
+          else {
+            for (const before of served.slice(0, -1))
+              assert.ok(before.stopped, 'an earlier service runs on');
+            const fresh = !used && one.token === 'right' && one.port;
+            if (fresh) used = true;
+            assert.equal(served.length, used ? 1 : 0);
+            if (served.length)
+              assert.equal(served[0].stopped, !fresh, 'a ready keeps the old');
+          }
+        }
+        assert.equal(opened.length, opens);
+        if (stop) {
+          host.stop();
+          assert.ok(served.every((one) => one.stopped));
+        }
+      },
+    ),
   );
 });

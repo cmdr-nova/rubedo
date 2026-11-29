@@ -100,8 +100,12 @@ hold 8 MiB. A request past either queue limit gets a 503. Once the replies being
 read hold 64 MiB, the size of a whole version, each waits before reading more,
 except the oldest, so one reply always finishes. `serveFrame` returns a function
 that aborts the running requests, drops the waiting ones, and closes the port.
-`ArtifactView` calls it when the document is replaced, when its frame is
-removed, and when the view goes away.
+[`frameHost`](../web/src/lib/artifact-frame.ts) calls it when another document
+in the frame sends a ready message, since a document sends one only as it
+starts. A reload or a navigation to another copy of the document does that.
+`ArtifactView` stops the host when its frame is removed and when the view goes
+away. A document from elsewhere sends no ready message, so the requests already
+running finish, but nothing new reaches the app.
 
 The document keeps each file it loaded as a blob URL for as long as it lives,
 since the page may still use any address it was given. It keeps up to 4,096
