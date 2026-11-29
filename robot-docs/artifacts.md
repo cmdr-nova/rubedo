@@ -52,6 +52,13 @@ as declared in the
 [extension instructions](../extensions/artifacts/src/albedo_ext_artifacts/extension.gleam).
 Treat page content as executable code, not as trusted daemon code.
 
+A page's `albedo.send(text)` posts to the chat as the person. Beside the chat,
+[`PageHost`](../web/src/lib/artifacts.svelte.ts) sends up to five a minute from
+one page and holds the rest until the person sends or discards them. In a tab of
+its own, the page posts to the gateway's `.albedo/message` route, and
+[`message.go`](../cli/internal/webui/message.go) refuses past the same five. A
+page can claim that a click is behind any message, so neither trusts that claim.
+
 The page that `albedo web` serves loads an artifact from the gateway's `/frame/`
 route. [`Server.ServeHTTP`](../cli/internal/webui/server.go) sends a sandbox
 `Content-Security-Policy` header on that route. The sandbox gives the artifact's

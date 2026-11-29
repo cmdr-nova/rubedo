@@ -154,8 +154,12 @@ function themeVariables(): Record<string, string> {
   return variables;
 }
 
-/** How many messages a page may send a minute without a click or key press behind each. */
-const UNPROMPTED_PER_MINUTE = 5;
+/**
+ * How many messages a page may send to the chat a minute before the rest are
+ * held. A page can claim that a click is behind any message, so the claim
+ * changes nothing.
+ */
+const MESSAGES_PER_MINUTE = 5;
 
 type Request = {
   jsonrpc: '2.0';
@@ -205,10 +209,9 @@ export const pageHosts = new Map<string, PageHost>();
 
 /**
  * The window's side of one page's bridge: JSON-RPC over postMessage, the
- * subset of MCP Apps a page here may use. A message sent right after the
- * person clicked or typed in the page goes to the chat at once; ones the page
- * sends by itself are held past a few a minute (the loop guard), until the
- * person sends or discards them.
+ * subset of MCP Apps a page here may use. A page's messages go to the chat
+ * at once up to a few a minute; past that they are held (the loop guard),
+ * until the person sends or discards them.
  */
 export class PageHost {
   /** Messages the loop guard is holding. */
@@ -225,7 +228,7 @@ export class PageHost {
   passages = new Map<string, PageRect[] | null>();
   #watched: string[] = [];
   #passages: (PagePassage & { key: string; selector: string })[] = [];
-  #unprompted: number[] = [];
+  #sent: number[] = [];
 
   constructor(
     private readonly frame: () => HTMLIFrameElement | undefined,
@@ -470,19 +473,17 @@ export class PageHost {
     if (!text.trim()) return this.#fail(id, -32602, 'a message needs text');
     if (!this.page().session)
       return this.#fail(id, -32002, 'the chat this artifact came from is gone');
-    if (!params?.gesture) {
-      const now = Date.now();
-      this.#unprompted = this.#unprompted.filter((at) => now - at < 60_000);
-      if (this.#unprompted.length >= UNPROMPTED_PER_MINUTE) {
-        this.held = [...this.held, text];
-        return this.#fail(
-          id,
-          -32001,
-          'held: this page sent several messages by itself, so albedo asks the person first',
-        );
-      }
-      this.#unprompted.push(now);
+    const now = Date.now();
+    this.#sent = this.#sent.filter((at) => now - at < 60_000);
+    if (this.#sent.length >= MESSAGES_PER_MINUTE) {
+      this.held = [...this.held, text];
+      return this.#fail(
+        id,
+        -32001,
+        'held: this page sent several messages this minute, so albedo asks the person first',
+      );
     }
+    this.#sent.push(now);
     try {
       await this.say(text);
       this.#answer(id, {});

@@ -107,7 +107,10 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "session_deleted", "the chat this artifact came from is gone")
 		return
 	}
-	if reason := s.messages.admit(id, body.Gesture, time.Now()); reason != "" {
+	// The page can claim a click behind every message, so the claim counts
+	// for nothing and every message meets the unprompted limit, as it does
+	// beside the chat (web/src/lib/artifacts.svelte.ts).
+	if reason := s.messages.admit(id, false, time.Now()); reason != "" {
 		writeError(w, http.StatusTooManyRequests, "held", reason)
 		return
 	}

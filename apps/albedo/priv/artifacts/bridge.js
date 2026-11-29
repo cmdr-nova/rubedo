@@ -848,24 +848,13 @@
     );
   }
 
-  var fresh = false;
-  ['pointerdown', 'keydown'].forEach(function (type) {
-    window.addEventListener(
-      type,
-      function (event) {
-        if (event.isTrusted) fresh = true;
-      },
-      true,
-    );
-  });
-
   // A message from a page in a tab of its own, through albedo web's frame
   // route, which answers 204 or {error: {detail}}.
-  function message(text, gesture) {
+  function message(text) {
     return fetch(base + '.albedo/message', {
       method: 'POST',
       // A text/plain body keeps it a simple request, with no preflight.
-      body: JSON.stringify({ text: text, gesture: gesture }),
+      body: JSON.stringify({ text: text }),
       credentials: 'omit',
     }).then(function (response) {
       if (response.ok) return;
@@ -942,24 +931,21 @@
     onTheme: function (listener) {
       if (typeof listener === 'function') listeners.push(listener);
     },
-    /** Posts `text` to the chat as the person; resolves to {sent, reason}. */
+    /**
+     * Posts `text` to the chat as the person; resolves to {sent, reason}.
+     * Albedo sends up to five a minute from one page. Beside the chat it
+     * holds the rest until the person sends or discards them; in a tab of
+     * its own it refuses them. Nothing a page says lifts that limit.
+     */
     send: function (text) {
-      // One click or key press vouches for one message: a timer started by
-      // a click stays inside the browser's activation window, but is not
-      // the person asking again.
-      var gesture =
-        fresh &&
-        !!(navigator.userActivation ? navigator.userActivation.isActive : true);
-      fresh = false;
       text = String(text);
       // In a tab of its own there is no window: albedo web posts it instead.
       var posted = embedded
         ? request('ui/message', {
             role: 'user',
             content: [{ type: 'text', text: text }],
-            gesture: gesture,
           })
-        : message(text, gesture);
+        : message(text);
       return posted.then(
         function () {
           return { sent: true };

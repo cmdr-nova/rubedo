@@ -1,0 +1,84 @@
+// An artifact's page posts to the chat as the person, so the window holds
+// what it sends past a few a minute. The page says whether a click is behind
+// a message, and it can say so every time, so that claim must not open the
+// guard. Compile the real PageHost and stub its HTTP calls.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+import test from 'node:test';
+import { compileModule } from 'svelte/compiler';
+
+const moduleURL = (code) =>
+  `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+const apiURL = moduleURL(`
+  export class ApiError extends Error {}
+  export const sent = [];
+  export async function sendMessage(session, id, text) { sent.push({ session, text }); }
+  export async function getArtifact() { throw new Error('not used'); }
+  export function uuidv7() { return 'id'; }
+`);
+const tieURL = moduleURL('export const selection = { current: null };');
+const api = await import(apiURL);
+const source = await readFile(
+  new URL('../src/lib/artifacts.svelte.ts', import.meta.url),
+  'utf8',
+);
+let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
+  filename: 'artifacts.svelte.js',
+  generate: 'client',
+}).js.code;
+code = code.replace(/from (['"])(.*?)\1/g, (_, _quote, path) => {
+  const stub = { './api': apiURL, './tie.svelte': tieURL }[path];
+  return `from ${JSON.stringify(stub ?? import.meta.resolve(path))}`;
+});
+const { PageHost } = await import(moduleURL(code));
+
+test('every message a page sends counts against the guard', async () => {
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    const answers = [];
+    const page = { postMessage: (message) => answers.push(message) };
+    const host = new PageHost(
+      () => ({ contentWindow: page }),
+      () => ({ title: 'board', version: 1, session: 's1', theme: 'dark' }),
+    );
+    const say = (id) =>
+      host.receive({
+        source: page,
+        data: {
+          jsonrpc: '2.0',
+          id,
+          method: 'ui/message',
+          params: {
+            gesture: true,
+            content: [{ type: 'text', text: `m${id}` }],
+          },
+        },
+      });
+    for (let id = 1; id <= 6; id++) {
+      say(id);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(api.sent.length, 5);
+    assert.deepEqual(
+      answers
+        .filter((answer) => answer.error)
+        .map((answer) => [answer.id, answer.error.code]),
+      [[6, -32001]],
+    );
+    assert.equal(host.held.length, 1);
+    await host.release();
+    assert.equal(api.sent.length, 6);
+    assert.match(api.sent[5].text, /m6$/);
+    assert.equal(host.held.length, 0);
+    // A minute on, the page may send again.
+    now += 60_000;
+    say(7);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(api.sent.length, 7);
+  } finally {
+    Date.now = realNow;
+  }
+});
