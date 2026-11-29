@@ -287,7 +287,10 @@ func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, err
 		if err != nil {
 			return false, err
 		}
-		stale, loaded := loadedState(out)
+		stale, loaded, err := loadedState(out)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", unit.Name(), err)
+		}
 		if !stale {
 			// A unit the manager has not loaded is read from the file when it
 			// starts.
@@ -311,18 +314,32 @@ func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, err
 
 // loadedState reads systemctl show output for NeedDaemonReload and LoadState:
 // whether the file changed since the manager loaded it, and whether the
-// manager holds a loaded definition at all.
-func loadedState(out string) (stale, loaded bool) {
+// manager holds a loaded definition at all. Only "not-found" (no definition)
+// and "stub" (not loaded yet) say the manager holds none, so starting reads
+// the file. Any other state, such as "masked", "merged", "bad-setting", or
+// "error", and a missing or unknown one, is an error: the loaded program
+// cannot be checked, so a restart is refused.
+func loadedState(out string) (stale, loaded bool, err error) {
+	state, reported := "", false
 	for line := range strings.SplitSeq(out, "\n") {
 		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch key {
 		case "NeedDaemonReload":
 			stale = value == "yes"
 		case "LoadState":
-			loaded = value == "loaded"
+			state, reported = value, true
 		}
 	}
-	return stale, loaded
+	switch {
+	case state == "loaded":
+		return stale, true, nil
+	case state == "not-found" || state == "stub":
+		return stale, false, nil
+	case !reported:
+		return false, false, errors.New("systemd did not report LoadState")
+	default:
+		return false, false, fmt.Errorf("systemd reported LoadState=%q", state)
+	}
 }
 
 // loadedProgram returns the program of the one command in the unit's loaded

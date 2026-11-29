@@ -49,11 +49,13 @@ the `/usr/bin` launchers and `/usr/lib/albedo/bin/albedo` and `albedo-web` from
 service starts this installation in
 [`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go). The CLI
 reads the loaded `ExecStart` through `busctl` in the same way. When `busctl`
-cannot answer for a loaded unit, the CLI does not restart the unit. A Home
-Manager unit runs its own Nix store path, and Home Manager restarts it on a
-switch. The hook leaves that unit, a unit from another installation, and a unit
-whose program it cannot read alone. It ignores every failure, so a package
-transaction never fails because of it.
+cannot answer for a loaded unit, the CLI does not restart the unit. It skips the
+`busctl` read only when `systemctl show` reports `LoadState` as `not-found` or
+`stub`, since a start then reads the file. Any other state, or none, refuses the
+restart. A Home Manager unit runs its own Nix store path, and Home Manager
+restarts it on a switch. The hook leaves that unit, a unit from another
+installation, and a unit whose program it cannot read alone. It ignores every
+failure, so a package transaction never fails because of it.
 [`restart_web_test.py`](../test/harness/restart_web_test.py) runs it against a
 fake `systemctl`. A detached gateway and the AppImage have no hook. The next
 `albedo web` replaces a gateway from another build. See
