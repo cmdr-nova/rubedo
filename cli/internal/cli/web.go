@@ -178,15 +178,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 				return err
 			}
 		}
-		httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
-		go func() {
-			<-ctx.Done()
-			httpServer.Close()
-		}()
-		if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
+		return serveGateway(ctx, listener, server)
 	}}
 	addWebGatewayFlags(command.Flags())
 	command.Flags().IntVar(&port, "port", 4317, "port to serve on; 0 picks a free one")
@@ -214,4 +206,18 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
 	command.AddCommand(webInstall(), webUninstall(), webStatus())
 	return command
+}
+
+// serveGateway serves handler on listener until ctx ends, then closes every
+// connection, streams included.
+func serveGateway(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		httpServer.Close()
+	}()
+	if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

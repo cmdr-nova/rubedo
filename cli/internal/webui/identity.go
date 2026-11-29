@@ -79,7 +79,11 @@ func (id *Identity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		// The gateway closes every connection as it stops, so the answer
+		// must reach the connection before the stop begins.
+		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusAccepted)
+		_ = http.NewResponseController(w).Flush()
 		id.mu.Lock()
 		first := !id.stopped
 		id.stopped = true
@@ -144,6 +148,11 @@ var ErrUnproven = errors.New("the listener did not prove it is the recorded gate
 // from a release before stop requests.
 var ErrStopUnsupported = errors.New("the gateway does not accept stop requests")
 
+// ErrStopUnanswered is a stop request that may have reached the gateway but
+// got no answer. The gateway may be stopping, so the caller checks whether its
+// process exits.
+var ErrStopUnanswered = errors.New("the gateway did not answer the stop request")
+
 // RequestStop asks the gateway recorded in manifest to shut down. It first
 // checks the gateway's proof, so a listener that took the recorded port is
 // asked nothing. The gateway accepts the request and then stops; the caller
@@ -180,7 +189,10 @@ func RequestStop(manifest Manifest) error {
 	request.Header.Set(stopHeader, stopProof(manifest.Secret, nonce, manifest.PID))
 	response, err = identityClient.Do(request)
 	if err != nil {
-		return err
+		// The gateway may have accepted the request and closed the
+		// connection before its answer arrived. The client cannot tell that
+		// from a request that never reached it.
+		return fmt.Errorf("%w: %w", ErrStopUnanswered, err)
 	}
 	response.Body.Close()
 	if response.StatusCode != http.StatusAccepted {
