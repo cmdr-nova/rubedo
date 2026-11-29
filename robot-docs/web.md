@@ -216,8 +216,8 @@ Address rules need care in two places:
   of them. A web address is accepted only when the WHATWG URL parser accepts it
   and every `xn--` label is valid IDNA. The daemon asks
   `albedo-iroh web <value>`, whose `url` crate applies both, after
-  `pairing.web_address` accepts the value (`iroh_relay.web_address`). This
-  covers a saved address and one sent for a single invitation. A refusal answers
+  `pairing.web_address` accepts the value (`iroh_relay.check_web`). This covers
+  a saved address and one sent for a single invitation. A refusal answers
   `invalid_request`, and a missing helper answers `iroh_unavailable`. Do not
   judge `xn--` labels with Go's parser or in Gleam; neither applies IDNA.
 - Clients compare relays as strings, so each relay has one spelling.

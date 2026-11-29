@@ -25,6 +25,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleam/uri
 import mist
@@ -451,7 +452,11 @@ pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil 
       |> process.select_map(owner, Asked)
       |> process.select_map(answered, Answered)
       |> process.selector_receive_forever
-    case iroh_relay.web_address(string.trim(value)), outcome {
+    let checked = case pairing.web_address(string.trim(value)) {
+      Error(Nil) -> Error(iroh_relay.Refused)
+      Ok(accepted) -> iroh_relay.check_web(accepted) |> result.replace(accepted)
+    }
+    case checked, outcome {
       Error(iroh_relay.Refused), Answered(reply) -> {
         assert reply.status == 400 as value
         assert string.contains(body_json(reply), "\"invalid_request\"") as value

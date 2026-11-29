@@ -28,7 +28,10 @@ pub fn ops() -> List(peer.Op) {
       contract:,
       op: "web_address_checked",
       run: answer(_, fn(value) {
-        iroh_relay.web_address(value) |> result.replace_error(Nil)
+        use accepted <- result.try(pairing.web_address(value))
+        iroh_relay.check_web(accepted)
+        |> result.replace(accepted)
+        |> result.replace_error(Nil)
       }),
     ),
     peer.Op(contract:, op: "relay_origin", run: answer(_, pairing.relay_origin)),

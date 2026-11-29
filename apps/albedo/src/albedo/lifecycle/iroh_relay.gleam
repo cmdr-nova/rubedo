@@ -74,20 +74,16 @@ pub fn check_with(
   }
 }
 
-/// `web_url` when it passes `pairing.web_address` and the helper's parser
-/// accepts it. A refusal of either is `Refused`.
-pub fn web_address(web_url: String) -> Result(String, Problem) {
-  case pairing.web_address(web_url) {
-    Error(Nil) -> Error(Refused)
-    Ok(accepted) ->
-      case executable() {
-        Error(Nil) -> Error(Unavailable)
-        Ok(binary) ->
-          case probe(binary, ["web", accepted], check_ms) {
-            Ok(#(0, _)) -> Ok(accepted)
-            Ok(#(status, _)) if status == refused_status -> Error(Refused)
-            _ -> Error(Unavailable)
-          }
+/// Whether the helper's parser accepts `accepted`, a web address that
+/// `pairing.web_address` already returned.
+pub fn check_web(accepted: String) -> Result(Nil, Problem) {
+  case executable() {
+    Error(Nil) -> Error(Unavailable)
+    Ok(binary) ->
+      case probe(binary, ["web", accepted], check_ms) {
+        Ok(#(0, _)) -> Ok(Nil)
+        Ok(#(status, _)) if status == refused_status -> Error(Refused)
+        _ -> Error(Unavailable)
       }
   }
 }

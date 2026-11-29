@@ -196,7 +196,9 @@ pub fn handle(
       use web_url <- result.try(case web_url {
         None -> Ok(None)
         Some(value) ->
-          helper_web_address(string.trim(value)) |> result.map(Some)
+          web_policy(string.trim(value))
+          |> result.try(helper_web_address)
+          |> result.map(Some)
       })
       use invite <- result.try(
         iroh.invite(owner, caller, name) |> result.map_error(refusal.failure),
@@ -252,10 +254,7 @@ pub fn handle(
         }),
       )
       use web_url <- result.try(case web_url {
-        pairing.Set(value) ->
-          pairing.web_address(value)
-          |> result.replace(web_url)
-          |> result.replace_error(http_api.invalid(web_address_problem))
+        pairing.Set(value) -> web_policy(value) |> result.map(pairing.Set)
         pairing.Keep | pairing.Reset -> Ok(web_url)
       })
       use relay <- result.try(checked(
@@ -536,19 +535,23 @@ fn helper_checked(
   }
 }
 
-/// A web address the daemon's policy and the helper's parser both accept.
-/// The policy is checked first, so its refusal keeps its own detail.
-fn helper_web_address(value: String) -> Result(String, http_api.Failure) {
-  case iroh_relay.web_address(value) {
-    Ok(accepted) -> Ok(accepted)
+/// `value` in the spelling the daemon's web address policy accepts. The
+/// policy is checked before the helper's parser, so its refusal keeps its own
+/// detail.
+fn web_policy(value: String) -> Result(String, http_api.Failure) {
+  pairing.web_address(value)
+  |> result.replace_error(http_api.invalid(web_address_problem))
+}
+
+/// `accepted`, a web address `web_policy` returned, once the helper's parser
+/// accepts it too.
+fn helper_web_address(accepted: String) -> Result(String, http_api.Failure) {
+  case iroh_relay.check_web(accepted) {
+    Ok(Nil) -> Ok(accepted)
     Error(iroh_relay.Refused) ->
-      case pairing.web_address(value) {
-        Error(Nil) -> Error(http_api.invalid(web_address_problem))
-        Ok(_) ->
-          Error(http_api.invalid(
-            "A browser cannot open this web address. Check the host name.",
-          ))
-      }
+      Error(http_api.invalid(
+        "A browser cannot open this web address. Check the host name.",
+      ))
     Error(iroh_relay.Unavailable) ->
       Error(http_api.Failure(
         503,
