@@ -8,7 +8,6 @@ import albedo_http/buffered
 import albedo_oauth/device
 import albedo_sdk/accounts
 import albedo_sdk/http
-import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -16,7 +15,6 @@ import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Selector}
 import gleam/http/request
 import gleam/http/response
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, Some}
@@ -235,31 +233,30 @@ pub fn form_encode(fields: List(#(String, String))) -> String {
   |> string.join("&")
 }
 
-fn quote(text: String) -> String {
-  quote_bytes(bit_array.from_string(text), "")
-}
-
-fn quote_bytes(bytes: BitArray, done: String) -> String {
-  case bytes {
-    <<byte, rest:bits>> -> quote_bytes(rest, done <> quote_byte(byte))
-    _ -> done
+/// Fields as `application/x-www-form-urlencoded`, as OTP's
+/// `uri_string:compose_query` writes them (`+` for spaces, `*-._` unescaped).
+pub fn form_query(fields: List(#(String, String))) -> String {
+  case fields {
+    // `uri_string:compose_query([])` returns an empty list rather than a binary.
+    [] -> ""
+    _ -> compose_query(fields)
   }
 }
 
-fn quote_byte(byte: Int) -> String {
-  case
-    { byte >= 0x41 && byte <= 0x5A }
-    || { byte >= 0x61 && byte <= 0x7A }
-    || { byte >= 0x30 && byte <= 0x39 }
-    || byte == 0x2D
-    || byte == 0x2E
-    || byte == 0x5F
-    || byte == 0x7E
-  {
-    True -> bit_array.to_string(<<byte>>) |> result.unwrap("")
-    False -> "%" <> string.pad_start(int.to_base16(byte), 2, "0")
-  }
+/// One form-encoded component (`+` for spaces, `*-._` unescaped), as OAuth
+/// HTTP Basic client credentials require (RFC 6749 section 2.3.1).
+pub fn form_component(value: String) -> String {
+  compose_query_flag([#(value, True)])
 }
+
+@external(erlang, "uri_string", "quote")
+fn quote(text: String) -> String
+
+@external(erlang, "uri_string", "compose_query")
+fn compose_query(fields: List(#(String, String))) -> String
+
+@external(erlang, "uri_string", "compose_query")
+fn compose_query_flag(fields: List(#(String, Bool))) -> String
 
 /// A JSON object with its fields in name order; of repeated names the last
 /// is kept.

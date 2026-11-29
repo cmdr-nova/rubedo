@@ -811,7 +811,7 @@ pub fn authorize(plan: Plan, grant: oauth.Grant) -> Result(String, String) {
       True -> "&"
       False -> "?"
     }
-    Ok(endpoint <> separator <> form_query(query))
+    Ok(endpoint <> separator <> oauth.form_query(query))
   })
 }
 
@@ -1125,7 +1125,7 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
       let basic =
         bit_array.base64_encode(
           bit_array.from_string(
-            form_component(id) <> ":" <> form_component(secret),
+            oauth.form_component(id) <> ":" <> oauth.form_component(secret),
           ),
           True,
         )
@@ -1140,7 +1140,7 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
   let body =
     buffered.Body(
       "application/x-www-form-urlencoded",
-      bit_array.from_string(form_query(form)),
+      bit_array.from_string(oauth.form_query(form)),
     )
   case fetch_json("post", endpoint, headers, Some(body)) {
     Ok(#(200, Some(answer))) ->
@@ -1183,44 +1183,6 @@ fn token_type(tokens: Object) -> Result(String, Nil) {
       |> result.map(string.lowercase)
       |> result.replace_error(Nil)
   }
-}
-
-/// Fields as application/x-www-form-urlencoded, as OTP's
-/// `uri_string:compose_query` writes them.
-fn form_query(fields: List(#(String, String))) -> String {
-  fields
-  |> list.map(fn(field) {
-    form_component(field.0) <> "=" <> form_component(field.1)
-  })
-  |> string.join("&")
-}
-
-/// One form component: letters, digits, and `*-._` kept, a space as `+`, and
-/// every other byte percent-encoded in upper case. A client id or secret in
-/// HTTP Basic is encoded this way for OAuth (RFC 6749 section 2.3.1).
-fn form_component(value: String) -> String {
-  form_bytes(bit_array.from_string(value), [])
-}
-
-fn form_bytes(bytes: BitArray, done: List(String)) -> String {
-  case bytes {
-    <<byte, rest:bytes>> -> {
-      let encoded = case byte {
-        0x20 -> "+"
-        0x2A | 0x2D | 0x2E | 0x5F -> ascii(byte)
-        _ if byte >= 0x30 && byte <= 0x39 -> ascii(byte)
-        _ if byte >= 0x41 && byte <= 0x5A -> ascii(byte)
-        _ if byte >= 0x61 && byte <= 0x7A -> ascii(byte)
-        _ -> "%" <> string.pad_start(int.to_base16(byte), 2, "0")
-      }
-      form_bytes(rest, [encoded, ..done])
-    }
-    _ -> done |> list.reverse |> string.concat
-  }
-}
-
-fn ascii(byte: Int) -> String {
-  bit_array.to_string(<<byte>>) |> result.unwrap("")
 }
 
 fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {

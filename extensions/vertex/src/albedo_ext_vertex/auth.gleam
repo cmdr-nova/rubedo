@@ -8,6 +8,7 @@ import albedo_file
 import albedo_http/buffered
 import albedo_jwt
 import albedo_sdk/http
+import albedo_sdk/oauth
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -16,7 +17,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import gleam/uri
 
 pub type Credentials {
   ServiceAccount(client_email: String, private_key: String, token_uri: String)
@@ -128,7 +128,7 @@ pub fn access_token(creds: Credentials) -> Result(String, String) {
         True ->
           post_for_token_as(
             token_uri,
-            form([
+            oauth.form_encode([
               #("grant_type", "refresh_token"),
               #("refresh_token", refresh_token),
             ]),
@@ -137,7 +137,7 @@ pub fn access_token(creds: Credentials) -> Result(String, String) {
         False ->
           post_for_token_as(
             token_uri,
-            form([
+            oauth.form_encode([
               #("grant_type", "refresh_token"),
               #("client_id", client_id),
               #("client_secret", client_secret),
@@ -169,7 +169,7 @@ fn service_account_token(
   )
   post_for_token_as(
     token_uri,
-    form([
+    oauth.form_encode([
       #("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
       #("assertion", assertion),
     ]),
@@ -183,14 +183,6 @@ fn basic_header(client_id: String, client_secret: String) -> String {
     bit_array.from_string(client_id <> ":" <> client_secret),
     True,
   )
-}
-
-fn form(pairs: List(#(String, String))) -> String {
-  pairs
-  |> list.map(fn(pair) {
-    uri.percent_encode(pair.0) <> "=" <> uri.percent_encode(pair.1)
-  })
-  |> string.join("&")
 }
 
 fn post_for_token_as(
