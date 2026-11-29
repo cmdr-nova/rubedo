@@ -25,9 +25,14 @@ const stopHeader = "X-Albedo-Gateway-Stop"
 // nonceLifetime is how long a handed-out nonce can stop the gateway.
 const nonceLifetime = time.Minute
 
-// maxNonces bounds the nonces a gateway remembers. A new one past the bound
-// drops the oldest.
-const maxNonces = 16
+// maxRedeemed bounds the redeemed nonces a gateway remembers to refuse their
+// replay. Only a caller with the secret redeems one, and the first stops the
+// gateway, so the bound is never reached in use; past it, a stop request is
+// refused rather than a remembered nonce forgotten.
+const maxRedeemed = 64
+
+// now is the gateway's clock. Tests replace it.
+var now = time.Now
 
 // Identity answers IdentityPath for one gateway process: the proof that it
 // owns web.json, and a stop request from a caller that holds the same secret.
@@ -36,10 +41,13 @@ const maxNonces = 16
 type Identity struct {
 	// Stop shuts the gateway down as SIGTERM would. Nil refuses stop
 	// requests.
-	Stop   func()
-	nonces map[string]time.Time
-	Secret string
-	PID    int
+	Stop func()
+	// redeemed holds each nonce used for a stop request until it expires.
+	// A nonce carries its own issue time and proof, so handing one out
+	// stores nothing and cannot evict another caller's.
+	redeemed map[string]time.Time
+	Secret   string
+	PID      int
 
 	mu      sync.Mutex
 	stopped bool
@@ -96,40 +104,54 @@ func (id *Identity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// issue hands out a nonce: its issue time and random text, authenticated with
+// the secret for this process.
 func (id *Identity) issue() string {
-	nonce := rand.Text()
-	now := time.Now()
-	id.mu.Lock()
-	defer id.mu.Unlock()
-	if id.nonces == nil {
-		id.nonces = map[string]time.Time{}
-	}
-	for value, issued := range id.nonces {
-		if now.Sub(issued) > nonceLifetime {
-			delete(id.nonces, value)
-		}
-	}
-	if len(id.nonces) >= maxNonces {
-		oldest, at := "", now
-		for value, issued := range id.nonces {
-			if !issued.After(at) {
-				oldest, at = value, issued
-			}
-		}
-		delete(id.nonces, oldest)
-	}
-	id.nonces[nonce] = now
-	return nonce
+	body := strconv.FormatInt(now().Unix(), 10) + "." + rand.Text()
+	return body + "." + id.nonceMAC(body)
 }
 
-// redeem uses up nonce, and reports whether it was handed out and is still
-// fresh.
+func (id *Identity) nonceMAC(body string) string {
+	mac := hmac.New(sha256.New, []byte(id.Secret))
+	mac.Write([]byte("nonce\x00" + body + "\x00" + strconv.Itoa(id.PID)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// redeem uses up nonce, and reports whether this gateway issued it, it is
+// still fresh, and it was not used before.
 func (id *Identity) redeem(nonce string) bool {
+	body, mac, ok := cutLast(nonce, ".")
+	if !ok || !hmac.Equal([]byte(mac), []byte(id.nonceMAC(body))) {
+		return false
+	}
+	stamp, _, _ := strings.Cut(body, ".")
+	seconds, err := strconv.ParseInt(stamp, 10, 64)
+	issued, current := time.Unix(seconds, 0), now()
+	if err != nil || issued.After(current) || current.Sub(issued) > nonceLifetime {
+		return false
+	}
 	id.mu.Lock()
 	defer id.mu.Unlock()
-	issued, ok := id.nonces[nonce]
-	delete(id.nonces, nonce)
-	return ok && time.Since(issued) <= nonceLifetime
+	for value, at := range id.redeemed {
+		if current.Sub(at) > nonceLifetime {
+			delete(id.redeemed, value)
+		}
+	}
+	if _, used := id.redeemed[nonce]; used || len(id.redeemed) >= maxRedeemed {
+		return false
+	}
+	if id.redeemed == nil {
+		id.redeemed = map[string]time.Time{}
+	}
+	id.redeemed[nonce] = issued
+	return true
+}
+
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
 }
 
 // stopProof binds a stop request to the secret, the nonce the gateway handed

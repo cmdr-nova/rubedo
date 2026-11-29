@@ -78,12 +78,15 @@ to `--save`. On Linux it opens a pidfd for the recorded PID before it checks the
 proof, and sends `SIGTERM`, and `SIGKILL` after the grace period, through that
 pidfd. A process that takes the PID later gets no signal. Where no pidfd exists,
 it sends the proven gateway a stop request at `/.albedo/gateway`, signed with
-the secret and a one-time nonce from the gateway, and does not escalate. The
-gateway flushes its acknowledgement before it closes its connections. A request
-that gets no answer may still have stopped the gateway, so the CLI then waits
-for the process to exit as it does after an acknowledgement. It watches for that
-exit from before it sends the request: through kqueue's `EVFILT_PROC` and
-`NOTE_EXIT` on macOS and the BSDs in
+the secret and a one-time nonce from the gateway, and does not escalate. A nonce
+carries its issue time and an HMAC under the secret, so handing one out stores
+nothing, and any client may ask for nonces without displacing the CLI's. The
+gateway remembers a nonce only once it is redeemed, until it expires a minute
+after issue. The gateway flushes its acknowledgement before it closes its
+connections. A request that gets no answer may still have stopped the gateway,
+so the CLI then waits for the process to exit as it does after an
+acknowledgement. It watches for that exit from before it sends the request:
+through kqueue's `EVFILT_PROC` and `NOTE_EXIT` on macOS and the BSDs in
 [`detached_kqueue.go`](../cli/internal/cli/detached_kqueue.go), and through a
 pidfd on Linux. The watch follows the process, so a zombie counts as exited and
 a process that takes the PID does not. Elsewhere the CLI waits for the PID to

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,5 +84,60 @@ func TestOnlyTheManifestsHolderStopsTheGateway(t *testing.T) {
 	t.Cleanup(quiet.Close)
 	if err := RequestStop(Manifest{URL: quiet.URL, PID: os.Getpid(), Secret: identity.Secret}); !errors.Is(err, ErrStopUnsupported) {
 		t.Fatalf("a gateway without stop requests returned %v", err)
+	}
+}
+
+// The identity route answers before any host or network check, so anyone who
+// reaches the gateway can ask for nonces. Those requests must not push out
+// the nonce the CLI is about to redeem, and a nonce stops the gateway only
+// while it is fresh and only once.
+func TestNoncesFromOtherClientsDoNotBlockAStop(t *testing.T) {
+	stopped := make(chan struct{}, 4)
+	identity := &Identity{Secret: NewGatewaySecret(), PID: os.Getpid(), Stop: func() { stopped <- struct{}{} }}
+	listener := httptest.NewServer(identity)
+	t.Cleanup(listener.Close)
+	issue := func() string {
+		request, _ := http.NewRequest(http.MethodGet, listener.URL+IdentityPath, nil)
+		request.Header.Set(identityHeader, "c")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.Header.Get(nonceHeader)
+	}
+	redeem := func(nonce string) int {
+		request, _ := http.NewRequest(http.MethodPost, listener.URL+IdentityPath, nil)
+		request.Header.Set(nonceHeader, nonce)
+		request.Header.Set(stopHeader, stopProof(identity.Secret, nonce, os.Getpid()))
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	mine := issue()
+	for range 1000 {
+		issue()
+	}
+	if status := redeem(mine); status != http.StatusAccepted {
+		t.Fatalf("the CLI's nonce answered %d after other clients asked for nonces", status)
+	}
+
+	// A nonce whose time or random text was changed fails its own proof.
+	other := issue()
+	stamp, rest, _ := strings.Cut(other, ".")
+	if status := redeem(stamp + "0." + rest); status != http.StatusForbidden {
+		t.Fatalf("an edited nonce answered %d", status)
+	}
+
+	// A nonce past its lifetime is refused.
+	previous := now
+	t.Cleanup(func() { now = previous })
+	stale := issue()
+	now = func() time.Time { return previous().Add(nonceLifetime + time.Minute) }
+	if status := redeem(stale); status != http.StatusForbidden {
+		t.Fatalf("a stale nonce answered %d", status)
 	}
 }
