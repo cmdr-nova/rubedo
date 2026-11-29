@@ -380,8 +380,10 @@ with a new invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the
 shared request layer.
 
 Before a peer proves a grant, `albedo-iroh` admits at most eight connections at
-once, each within five seconds. Up to eight more arrivals wait in arrival order
-for up to six seconds, and each gets its own five seconds once admitted. A
+once, each within five seconds of getting its slot. Up to eight more arrivals
+wait in arrival order for up to six seconds, and each gets its own five seconds
+once admitted. A refused peer gets one more second to read its refusal, but its
+slot is free again before that second starts, so the line's arithmetic holds. A
 further arrival is refused at once. Slow strangers therefore cannot refuse a
 paired browser's reconnect, though sustained contention can still delay it by a
 few retries of the browser's backoff.

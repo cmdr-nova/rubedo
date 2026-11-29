@@ -45,7 +45,9 @@ const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(15);
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// Extra time for the peer to read a refusal before the connection closes.
 /// Closing discards unsent stream data, so without it a peer that was refused
-/// near the deadline would see a reset instead of the grant.
+/// near the deadline would see a reset instead of the grant. The admission
+/// slot is free again before this wait starts, so it does not count against
+/// the line.
 const ACKNOWLEDGEMENT_GRACE: Duration = Duration::from_secs(1);
 /// Pacing for the daemon callbacks that peers without a grant can trigger. A
 /// proof for a fresh key costs nothing, so without this a peer could drive the
@@ -68,8 +70,10 @@ const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// the authenticated one so neither kind of traffic can starve the other.
 const MAX_PENDING_CONNECTIONS: usize = 8;
 /// Arrivals that wait, in order, for one of those slots. A slot frees within
-/// `ADMISSION_TIMEOUT`, so with no more waiters than slots, each waiter gets
-/// one within that time, and `ADMISSION_QUEUE_WAIT` leaves it a second more.
+/// `ADMISSION_TIMEOUT` of being granted: the deadline starts when the slot
+/// does, and a refusal's delivery runs after the slot is released. So with no
+/// more waiters than slots, each waiter gets one within that time, and
+/// `ADMISSION_QUEUE_WAIT` leaves it a second more.
 /// Waiting and then being admitted takes at most 11 seconds, inside the
 /// browser's 20-second connect attempt, so a paired browser that finds slow
 /// strangers ahead still connects on that attempt. An arrival that finds the
@@ -290,15 +294,17 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
             }
             arrival => arrival,
         };
+        // A slot granted here starts its time now, not when the task runs.
+        let granted = Instant::now();
         let daemon = daemon.clone();
         let slots = slots.clone();
         let pace = pace.clone();
         let daemon_id = endpoint.id();
         tokio::spawn(async move {
-            let pending = match arrival {
-                Arrival::Admitted(permit) => permit,
+            let (pending, granted) = match arrival {
+                Arrival::Admitted(permit) => (permit, granted),
                 Arrival::Waiting(waiting) => match waiting.admitted().await {
-                    Some(permit) => permit,
+                    Some(permit) => (permit, Instant::now()),
                     None => {
                         incoming.refuse();
                         return;
@@ -307,8 +313,8 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
                 Arrival::Refused => return,
             };
             // The time to admit starts when the slot does, also for an
-            // arrival that waited for it.
-            let deadline = Instant::now() + ADMISSION_TIMEOUT;
+            // arrival that waited for it. Every return below drops `pending`.
+            let deadline = granted + ADMISSION_TIMEOUT;
             let Ok(Ok(connection)) = time::timeout_at(deadline, incoming).await else {
                 return;
             };
@@ -320,13 +326,17 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
             let admission = admit(&daemon, daemon_id, &connection, gate).await;
             drop(pending);
             let code = match admission {
-                Ok(Some((signer, mut slot))) => {
+                Ok(Admission::Accepted(signer, mut slot)) => {
                     match serve_peer(&daemon, &signer, &connection, &mut slot).await {
                         Ok(Ended::Replaced) => CLOSE_REPLACED,
                         _ => CLOSE_NORMAL,
                     }
                 }
-                _ => CLOSE_NORMAL,
+                Ok(Admission::Refused(send)) => {
+                    let _ = time::timeout(ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
+                    CLOSE_NORMAL
+                }
+                Err(_) => CLOSE_NORMAL,
             };
             connection.close(code.into(), b"");
         });
@@ -486,12 +496,21 @@ struct Gate<'a> {
     deadline: Instant,
 }
 
+/// How an admission ended when the peer completed its side.
+enum Admission {
+    /// The peer may open application streams under `Slot`.
+    Accepted(String, Slot),
+    /// The peer was sent a refusal on this stream, which it should get the
+    /// chance to read before the connection closes.
+    Refused(SendStream),
+}
+
 async fn admit(
     daemon: &Daemon,
     daemon_id: EndpointId,
     connection: &Connection,
     gate: Gate<'_>,
-) -> Result<Option<(String, Slot)>> {
+) -> Result<Admission> {
     let Gate {
         slots,
         pace,
@@ -537,11 +556,8 @@ async fn admit(
     })
     .await??;
     match (grant, slot) {
-        (Grant::Accepted, Some(slot)) => Ok(Some((signer, slot))),
-        _ => {
-            let _ = time::timeout_at(deadline + ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
-            Ok(None)
-        }
+        (Grant::Accepted, Some(slot)) => Ok(Admission::Accepted(signer, slot)),
+        _ => Ok(Admission::Refused(send)),
     }
 }
 
