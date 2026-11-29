@@ -111,12 +111,12 @@ class WebTest(unittest.TestCase):
         # A record without the gateway's secret (an older release, or a
         # listener too busy to answer the proof) may name a reused PID, so
         # --stop refuses it and leaves the process alone.
-        pid = int(
-            subprocess.check_output(["sh", "-c", "sleep 60 >/dev/null & echo $!"])
-        )
-        self.addCleanup(
-            lambda: subprocess.run(["kill", "-9", str(pid)], capture_output=True)
-        )
+        # The process stays this test's child, so the cleanup signals it
+        # through its handle and reaps it, and an exit shows in poll().
+        process = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        pid = process.pid
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -136,7 +136,7 @@ class WebTest(unittest.TestCase):
         self.assertNotEqual(
             result.returncode, 0, "--stop signalled an unproven process"
         )
-        os.kill(pid, 0)
+        self.assertIsNone(process.poll(), "--stop ended an unproven process")
 
     def test_busy_port_explains_startup_failure_without_waiting(self):
         with socket.socket() as listener:
