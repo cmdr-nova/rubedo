@@ -421,21 +421,27 @@ clears them when the helper stops and when the actor restarts. `http_iroh`
 checks the callbacks and forwarded requests against them. The actor still checks
 every call itself, so keep its check.
 
-Turning pairing off or moving the relay from a paired browser stops the helper
-that carries that browser's own connection. The helper forwards each request
-with `x-albedo-iroh-stream`, which names its stream. The actor retires the
-helper instead of closing it: its credential stops authenticating at once, and
-the answer carries `x-albedo-iroh-acknowledge` with that stream. In
-[`companion.rs`](../native/iroh/src/companion.rs), `serve_stream` finishes the
-stream and waits up to two seconds for the browser's transport to acknowledge
-every byte. It then calls `POST /server/iroh/delivered/{stream}`. The actor
-accepts only the retiring credential and that stream. It closes the helper on
-that call, when the helper exits, or after five seconds, and then starts the
-helper for a new relay. Do not move the reply ahead of the close instead: the
-close discards bytes still in flight. Local callers keep the immediate close. Do
-not add a route allowlist for a paired browser. Do not hide a view in a paired
-browser to limit what it can do. A paired app can already run commands as the
-daemon's user, so such a limit protects nothing.
+Turning pairing off from a paired browser stops the helper that carries that
+browser's own connection. The helper forwards each request with
+`x-albedo-iroh-stream`, which names its stream. The actor retires the helper
+instead of closing it. Its credential stops authenticating at once, and before
+the actor answers it writes `retire <stream>` to the helper's standard input.
+The signal does not ride on the answer, so it holds whether the operation
+answers success or a problem. In
+[`companion.rs`](../native/iroh/src/companion.rs) the helper then refuses new
+connections and streams, closes every other connection, and cancels every other
+stream on the requesting connection, open terminals and event sockets included.
+It stops the membership checks too, because the retired credential would fail
+them and close the connection early. It gives the named answer two seconds from
+the signal, headers and body together, for the browser's transport to
+acknowledge every byte. It then calls `POST /server/iroh/delivered/{stream}`.
+The actor accepts only the retiring credential and that stream. It closes the
+helper on that call, when the helper exits, after five seconds, when the app
+that asked is removed, or on a local disable. Do not move the reply ahead of the
+close instead: the close discards bytes still in flight. Local callers keep the
+immediate close. Do not add a route allowlist for a paired browser. Do not hide
+a view in a paired browser to limit what it can do. A paired app can already run
+commands as the daemon's user, so such a limit protects nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before

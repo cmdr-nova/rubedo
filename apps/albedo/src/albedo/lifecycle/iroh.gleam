@@ -95,13 +95,6 @@ pub type Caller {
   Paired(signer: String, credential: String, stream: String)
 }
 
-/// What a successful address change answers.
-pub type Configured {
-  /// `acknowledge` asks the companion that carried the request to confirm it
-  /// delivered this answer; see `Disable`.
-  Configured(addresses: Addresses, acknowledge: Bool)
-}
-
 pub type Message {
   Invite(
     caller: Caller,
@@ -109,12 +102,12 @@ pub type Message {
     name: Option(String),
     reply: Subject(Result(Invitation, Refusal)),
   )
-  /// Answers whether the companion that carried the request must confirm it
-  /// delivered the answer. A paired caller's own connection runs through the
-  /// companion this stops, so that companion retires instead of closing at
-  /// once: it admits no new work, and it closes after it sends `Delivered`
-  /// for the caller's stream, after it exits, or after `delivery_ms`.
-  Disable(Caller, Subject(Result(Bool, Refusal)))
+  /// A paired caller's own connection runs through the companion this
+  /// stops, so that companion retires instead of closing at once: the actor
+  /// tells it which stream carries the answer, it cancels every other stream
+  /// and admits no new work, and the actor closes it after it sends
+  /// `Delivered` for that stream, after it exits, or after `delivery_ms`.
+  Disable(Caller, Subject(Result(Nil, Refusal)))
   ListBrowsers(Caller, Subject(Result(Listing, Refusal)))
   /// `observed` is the `addresses_tag` the caller edited from. A change made
   /// from older addresses is refused.
@@ -123,7 +116,7 @@ pub type Message {
     observed: String,
     web_url: Change,
     relay: Change,
-    reply: Subject(Result(Configured, Refusal)),
+    reply: Subject(Result(Addresses, Refusal)),
   )
   Rename(Caller, String, String, Subject(Result(Bool, Refusal)))
   Connected(String, String, Subject(Result(Nil, Refusal)))
@@ -156,10 +149,11 @@ type Afterwards {
 }
 
 /// A companion taken out of service while it delivers the answer to the
-/// paired request that stopped it.
+/// paired request that stopped it, which `signer` sent on `stream`.
 type Retiring {
   Retiring(
     companion: Companion,
+    signer: String,
     stream: String,
     id: Reference,
     timer: Timer,
@@ -236,6 +230,8 @@ pub type Effects {
     save: fn(Grants) -> Result(Nil, iroh_grants.SaveError),
     /// Makes the last save durable after it returned `NotDurable`.
     sync: fn() -> Result(Nil, Nil),
+    /// Writes one command line to a running companion's input.
+    command: fn(Port, String) -> Nil,
     /// How long a retiring companion may take to deliver its last answer.
     delivery_ms: Int,
     ingress: Ingress,
@@ -277,6 +273,9 @@ pub fn supervise(
       load: fn() { iroh_grants.load(home) },
       save: fn(grants) { iroh_grants.save(home, grants) },
       sync: fn() { iroh_grants.sync(home) },
+      command: fn(port, line) {
+        albedo_ports.command(port, <<line:utf8, "\n">>)
+      },
       delivery_ms:,
       ingress:,
     )
@@ -605,16 +604,19 @@ fn delivered(state: State, token: String, stream: String) -> Bool {
 
 /// Takes the running companion out of service and then does `afterwards`.
 /// A local caller's companion closes at once. A paired caller's answer
-/// travels through that companion, so it retires instead and the result
-/// asks the caller to have its delivery acknowledged.
+/// travels through that companion, so it retires instead: the actor sends
+/// it `retire <stream>`, which names the one answer it still delivers, and
+/// it cancels everything else. The signal does not ride on the answer, so it
+/// holds whether the operation answers success or a problem.
 fn stop_companion(
   state: State,
   caller: Caller,
   afterwards: Afterwards,
-) -> #(State, Bool) {
+) -> State {
   let state = drop_retiring(state)
   case state.companion, caller {
-    Some(companion), Paired(stream:, ..) -> {
+    Some(companion), Paired(signer:, stream:, ..) -> {
+      state.effects.command(companion.port, "retire " <> stream)
       let id = reference.new()
       let timer =
         process.send_after(
@@ -622,14 +624,14 @@ fn stop_companion(
           state.effects.delivery_ms,
           RetireExpired(id),
         )
-      let retiring = Retiring(companion, stream, id, timer, afterwards)
-      #(State(..state, companion: None, retiring: Some(retiring)), True)
+      let retiring = Retiring(companion, signer, stream, id, timer, afterwards)
+      State(..state, companion: None, retiring: Some(retiring))
     }
     Some(companion), Local -> {
       albedo_ports.close(companion.port)
-      #(next_companion(State(..state, companion: None), afterwards), False)
+      next_companion(State(..state, companion: None), afterwards)
     }
-    None, _ -> #(next_companion(state, afterwards), False)
+    None, _ -> next_companion(state, afterwards)
   }
 }
 
@@ -850,7 +852,7 @@ fn configure(
   observed: String,
   web_url: Change,
   relay: Change,
-) -> #(State, Result(Configured, Refusal)) {
+) -> #(State, Result(Addresses, Refusal)) {
   let decided = {
     use grants <- result.try(grants(state))
     pairing.configure(
@@ -865,14 +867,14 @@ fn configure(
     Error(reason) -> #(state, Error(reason))
     Ok(pairing.Reconfiguration(save: False, addresses:, ..)) -> #(
       state,
-      Ok(Configured(addresses, False)),
+      Ok(addresses),
     )
     Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)) ->
       case save(state, next.grants) {
         #(_, Error(reason)) -> #(state, Error(reason))
         #(state, Ok(Nil)) ->
           case restart {
-            False -> #(state, Ok(Configured(addresses, False)))
+            False -> #(state, Ok(addresses))
             True -> {
               let state =
                 cancel_waiting(
@@ -888,8 +890,7 @@ fn configure(
                   retry: None,
                   retry_ms: initial_retry_ms,
                 )
-              let #(state, acknowledge) = stop_companion(state, caller, Replace)
-              #(state, Ok(Configured(addresses, acknowledge)))
+              #(stop_companion(state, caller, Replace), Ok(addresses))
             }
           }
       }
@@ -919,7 +920,13 @@ fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
   }
 }
 
-fn disable(state: State, caller: Caller) -> #(State, Result(Bool, Refusal)) {
+fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
+  // The computer's own disable closes a helper that is still delivering a
+  // paired app's last answer too.
+  let state = case caller {
+    Local -> drop_retiring(state)
+    Paired(..) -> state
+  }
   let decided =
     grants(state)
     |> result.map(fn(grants) {
@@ -927,16 +934,16 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Bool, Refusal)) {
     })
   case decided {
     Error(reason) -> #(state, Error(reason))
-    Ok(None) -> #(state, Ok(False))
+    Ok(None) -> #(state, Ok(Nil))
     Ok(Some(next)) -> {
       let #(state, outcome) = save(state, next.grants)
       case outcome, caller {
         // The file still says pairing is on, but the computer asked for the
         // helper to stop, and it stops until the next start or invitation.
-        Error(reason), Local -> {
-          let #(state, _) = stop_companion(state, Local, Stop)
-          #(cancel_waiting(drop_retiring(state), reason), Error(reason))
-        }
+        Error(reason), Local -> #(
+          cancel_waiting(stop_companion(state, Local, Stop), reason),
+          Error(reason),
+        )
         Error(reason), Paired(..) -> #(state, Error(reason))
         Ok(Nil), _ -> {
           let state =
@@ -946,15 +953,14 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Bool, Refusal)) {
                 "Pairing was paused before the invitation was ready.",
               ),
             )
-          let #(state, acknowledge) = stop_companion(state, caller, Stop)
           #(
             State(
-              ..state,
+              ..stop_companion(state, caller, Stop),
               invite: next.invitation,
               retry: None,
               retry_ms: initial_retry_ms,
             ),
-            Ok(acknowledge),
+            Ok(Nil),
           )
         }
       }
@@ -1212,7 +1218,20 @@ fn revoke(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
   case result.map(grants(state), pairing.revoke(_, id)) {
     Error(reason) -> #(state, Error(reason))
     Ok(None) -> #(state, Ok(Nil))
-    Ok(Some(next)) -> save(state, next)
+    Ok(Some(next)) ->
+      case save(state, next) {
+        #(state, Ok(Nil)) -> #(revoked(state, id), Ok(Nil))
+        failed -> failed
+      }
+  }
+}
+
+/// Stops what still serves `id` once its revoke is in force: a helper that
+/// is delivering its last answer to it.
+fn revoked(state: State, id: String) -> State {
+  case state.retiring {
+    Some(retiring) if retiring.signer == id -> finish_retiring(state)
+    _ -> state
   }
 }
 

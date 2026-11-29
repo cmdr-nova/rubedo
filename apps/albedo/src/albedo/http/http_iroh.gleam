@@ -27,11 +27,6 @@ pub const signer_header = "x-albedo-iroh-signer"
 /// Names the companion's stream that carries a forwarded request.
 pub const stream_header = "x-albedo-iroh-stream"
 
-/// Set on an answer to a paired request that retired the companion carrying
-/// it, to the request's stream. The companion confirms delivery of that
-/// answer with `POST /server/iroh/delivered/{stream}` and then is closed.
-pub const acknowledge_header = "x-albedo-iroh-acknowledge"
-
 fn bearer(req: Request(body)) -> String {
   case request.get_header(req, "authorization") {
     Ok("Bearer " <> token) -> token
@@ -281,13 +276,12 @@ pub fn handle(
           helper_web_address(value) |> result.map(pairing.Set)
         pairing.Keep | pairing.Reset -> Ok(web_url)
       })
-      use iroh.Configured(addresses:, acknowledge:) <- result.try(
+      use addresses <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
       Ok(
         http_api.reply(200, json.object(addresses_json(addresses)))
-        |> response.set_header("etag", pairing.addresses_tag(addresses))
-        |> acknowledged(caller, acknowledge),
+        |> response.set_header("etag", pairing.addresses_tag(addresses)),
       )
     }
     RenameBrowser(id) -> {
@@ -323,8 +317,8 @@ pub fn handle(
     }
     Disable -> {
       use _ <- result.try(http_api.empty_body(req))
-      use acknowledge <- result.try(call(owner, iroh.Disable(caller, _)))
-      Ok(no_content() |> acknowledged(caller, acknowledge))
+      use _ <- result.try(call(owner, iroh.Disable(caller, _)))
+      Ok(no_content())
     }
     Delivered(stream) -> {
       use _ <- result.try(http_api.empty_body(req))
@@ -373,20 +367,6 @@ fn call(
   message: fn(Subject(Result(value, refusal.Refusal))) -> Message,
 ) -> Result(value, http_api.Failure) {
   iroh.call(owner, message) |> result.map_error(refusal.failure)
-}
-
-/// Asks the companion to confirm delivery of `reply` when the operation
-/// retired it.
-fn acknowledged(
-  reply: Response(ResponseData),
-  caller: Caller,
-  acknowledge: Bool,
-) -> Response(ResponseData) {
-  case caller, acknowledge {
-    iroh.Paired(stream:, ..), True ->
-      response.set_header(reply, acknowledge_header, stream)
-    _, _ -> reply
-  }
 }
 
 fn no_content() -> Response(ResponseData) {
