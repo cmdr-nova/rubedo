@@ -14,7 +14,7 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 ).replace("import { apiFetch } from './transport';", '');
-const { frameRequest, frameRoot } = await import(
+const { frameRequest, frameRoot, serveFrame } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
@@ -166,5 +166,209 @@ test('a file selector names exactly the file the page named', async () => {
       },
     ),
     2000,
+  );
+});
+
+// serveFrame against a model. The page's requests arrive on a port, and a
+// fetch stands in for the daemon, handing over each reply a chunk at a time
+// when the test says. Small limits make every bound reachable.
+const LIMITS = { active: 3, queued: 3, queuedBytes: 10, buffered: 8 };
+const CHUNK = 3;
+
+function harness() {
+  const port = {
+    posted: [],
+    closed: false,
+    onmessage: null,
+    postMessage(message) {
+      if (this.closed) throw new Error('posted on a closed port');
+      this.posted.push(message);
+    },
+    close() {
+      this.closed = true;
+    },
+  };
+  /** Each fetch, in the order it started. */
+  const calls = [];
+  const fetch = async (target, init) => {
+    const size = Number(/size=(\d+)/.exec(target)?.[1] ?? 0);
+    const call = { target, init, size, sent: 0, gates: [], done: false };
+    calls.push(call);
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          return new Promise((open, fail) => {
+            if (call.sent >= call.size) {
+              controller.close();
+              return open();
+            }
+            init.signal.addEventListener('abort', () =>
+              fail(init.signal.reason),
+            );
+            call.gates.push(() => {
+              const length = Math.min(CHUNK, call.size - call.sent);
+              call.sent += length;
+              controller.enqueue(new Uint8Array(length).fill(7));
+              open();
+            });
+          });
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(body, { headers: { 'content-type': 'image/png' } });
+  };
+  const stop = serveFrame(port, root, { limits: LIMITS, fetch });
+  return { port, calls, stop };
+}
+
+const settle = async () => {
+  for (let turn = 0; turn < 8; turn++)
+    await new Promise((resolve) => setImmediate(resolve));
+};
+
+test('serveFrame bounds what a preview runs, waits for, and holds', async () => {
+  const operation = fc.oneof(
+    fc.record({
+      kind: fc.constant('ask'),
+      size: fc.integer({ min: 0, max: 30 }),
+      post: fc.integer({ min: 0, max: 6 }),
+    }),
+    fc.record({ kind: fc.constant('chunk'), pick: fc.nat(5) }),
+  );
+  await check(
+    fc.asyncProperty(
+      fc.array(operation, { minLength: 10, maxLength: 60 }),
+      fc.boolean(),
+      async (operations, dispose) => {
+        const { port, calls, stop } = harness();
+        /** Requests the model expects to be served, in the order they came. */
+        const accepted = [];
+        let next = 0;
+        for (const operation of operations) {
+          if (operation.kind === 'ask') {
+            const id = ++next;
+            const post = operation.post > 0;
+            const path = post
+              ? root + '1/.albedo/state'
+              : `${root}1/file.png?size=${operation.size}`;
+            const waiting = accepted.slice(calls.length);
+            const waitingBytes = waiting.reduce(
+              (sum, one) => sum + one.post,
+              0,
+            );
+            const full =
+              waiting.length >= LIMITS.queued ||
+              waitingBytes + (post ? operation.post : 0) > LIMITS.queuedBytes;
+            const before = port.posted.length;
+            port.onmessage({
+              data: {
+                id,
+                method: post ? 'POST' : 'GET',
+                path,
+                body: post ? new ArrayBuffer(operation.post) : undefined,
+              },
+            });
+            if (full) {
+              // Refused at once, with nothing started.
+              assert.deepEqual(
+                port.posted.slice(before).map((one) => [one.id, one.status]),
+                [[id, 503]],
+              );
+            } else {
+              accepted.push({
+                id,
+                size: post ? 0 : operation.size,
+                post: post ? operation.post : 0,
+              });
+            }
+          } else {
+            const open = calls.filter((call) => call.gates.length);
+            open[operation.pick % Math.max(open.length, 1)]?.gates.shift()();
+          }
+          await settle();
+          const replied = new Set(port.posted.map((one) => one.id));
+          const running = calls.filter(
+            (call, index) => !replied.has(accepted[index].id),
+          );
+          assert.ok(running.length <= LIMITS.active, 'runs at most `active`');
+          const held = running.reduce((sum, call) => sum + call.sent, 0);
+          const largest = Math.max(0, ...running.map((call) => call.size));
+          assert.ok(
+            held <= LIMITS.buffered + largest + LIMITS.active * CHUNK,
+            `holds ${held} bytes`,
+          );
+        }
+        if (dispose) {
+          const before = port.posted.length;
+          const unfinished = calls.filter(
+            (call, index) =>
+              !port.posted.some((one) => one.id === accepted[index].id),
+          );
+          stop();
+          await settle();
+          assert.ok(port.closed);
+          assert.equal(port.posted.length, before, 'nothing answers after');
+          for (const call of unfinished)
+            assert.ok(call.init.signal.aborted, 'a running read is aborted');
+          return;
+        }
+        // Delivering every chunk serves every accepted request once, whole.
+        for (let turn = 0; turn < 200; turn++) {
+          const open = calls.find((call) => call.gates.length);
+          if (!open) break;
+          open.gates.shift()();
+          await settle();
+        }
+        assert.deepEqual(
+          port.posted
+            .filter((one) => one.status !== 503)
+            .map((one) => [one.id, one.status, one.body.byteLength])
+            .sort((a, b) => a[0] - b[0]),
+          accepted.map((one) => [one.id, 200, one.size]),
+        );
+        // With everything served, a new request runs at once.
+        port.onmessage({
+          data: { id: 999, method: 'GET', path: `${root}1/file.png?size=0` },
+        });
+        await settle();
+        assert.equal(port.posted.at(-1).id, 999);
+        assert.equal(port.posted.at(-1).status, 200);
+      },
+    ),
+    200,
+  );
+});
+
+test('replies past the byte budget wait while the oldest reads on', async () => {
+  const { port, calls } = harness();
+  for (const id of [1, 2, 3])
+    port.onmessage({
+      data: { id, method: 'GET', path: `${root}1/file.png?size=30` },
+    });
+  await settle();
+  // Each reads until the replies hold the budget between them.
+  for (let turn = 0; turn < 3; turn++) {
+    for (const call of calls) call.gates.shift()?.();
+    await settle();
+  }
+  const held = calls.reduce((sum, call) => sum + call.sent, 0);
+  assert.ok(held >= LIMITS.buffered && held < 30, `${held}`);
+  // Only the oldest still asks for more.
+  assert.deepEqual(
+    calls.map((call) => call.gates.length > 0),
+    [true, false, false],
+  );
+  while (calls.some((call) => call.gates.length)) {
+    for (const call of calls) call.gates.shift()?.();
+    await settle();
+  }
+  assert.deepEqual(
+    port.posted.map((one) => [one.id, one.body.byteLength]),
+    [
+      [1, 30],
+      [2, 30],
+      [3, 30],
+    ],
   );
 });

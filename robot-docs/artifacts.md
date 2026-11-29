@@ -84,6 +84,26 @@ message port, fetches the file through the paired connection, and posts the
 bytes back. The framed document then writes the artifact's page into itself, so
 the page's scripts run in order as they do on a load.
 
+`serveFrame` bounds what one preview holds, with the limits in `FRAME_LIMITS`.
+It runs 6 requests at once, because the paired connection carries 32 streams
+that the event stream, terminals, and other previews share. Up to 4,096 more
+wait their turn, more than the 2,000 files a version can hold, so a page that
+asks for all of its files waits rather than fails. Request bodies that wait may
+hold 8 MiB. A request past either queue limit gets a 503. Once the replies being
+read hold 64 MiB, the size of a whole version, each waits before reading more,
+except the oldest, so one reply always finishes. `serveFrame` returns a function
+that aborts the running requests, drops the waiting ones, and closes the port.
+`ArtifactView` calls it when the document is replaced, when its frame is
+removed, and when the view goes away.
+
+The document keeps each file it loaded as a blob URL for as long as it lives,
+since the page may still use any address it was given. It keeps up to 4,096
+entries and 128 MiB, twice a version's limits, since a file can be kept both as
+itself and rewritten as a stylesheet or module. Past either limit it refuses the
+file. An element the page pointed at a missing or refused file gets an address
+that fails to load, so the page sees the error. The document revokes its blob
+URLs on `pagehide`.
+
 A frame keeps its window when it navigates, so the window that asks to be set up
 may hold another document by then. Each setup is therefore bound to one
 document. `ArtifactView` makes a fresh token for each frame it mounts and puts

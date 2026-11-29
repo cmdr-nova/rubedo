@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
-import { serveSite, settle } from './site.mjs';
+import { dist, serveSite, settle } from './site.mjs';
 
 const require = createRequire(import.meta.url);
 // BROWSER picks chromium (the default), firefox, or webkit. The last two come
@@ -227,6 +227,24 @@ addEventListener('message', (event) => {
 second.then((answered) => parent.postMessage({ type: 'guard', second: answered }, '*'));
 </script>`,
   ],
+  // Three images and the first again, under a cache that keeps two files.
+  [base + 'limits.html']: [
+    'text/html',
+    `<!doctype html><script>
+const load = (src) => new Promise((done) => {
+  const image = new Image();
+  image.onload = () => done(image.naturalWidth);
+  image.onerror = () => done(0);
+  image.src = src;
+});
+(async () => {
+  const report = {};
+  for (const [name, src] of [['first', 'img/dot.png'], ['second', 'sub/pic.png'], ['third', 'img/dot,small.png'], ['again', 'img/dot.png']])
+    report[name] = await load(src);
+  parent.postMessage({ type: 'limits', report }, '*');
+})();
+</script>`,
+  ],
   [base + 'a.css']: ['text/css', '@import "b.css";\n#paint { width: 7px; }'],
   [base + 'b.css']: [
     'text/css',
@@ -288,6 +306,8 @@ const frameModule = stripTypeScriptTypes(
 );
 
 const posted = [];
+/** Limits to put in the document's cache instead of its own, when set. */
+let cacheLimits = null;
 /** What each foreign document in a frame inside the page got. */
 const foreign = [];
 /** Answers the app's page and the daemon's files; the site serves the rest. */
@@ -347,6 +367,15 @@ setTimeout(() => fetch('/foreign-report', { method: 'POST', body: JSON.stringify
       foreign.push(JSON.parse(Buffer.concat(chunks).toString()));
       res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
     });
+    return true;
+  }
+  if (cacheLimits && pathname === shell) {
+    const page = readFileSync(join(dist, 'artifact-frame/index.html'), 'utf8');
+    const own = /const CACHE = \{[^}]*\};/;
+    assert.match(page, own);
+    res
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(page.replace(own, `const CACHE = ${JSON.stringify(cacheLimits)};`));
     return true;
   }
   if (pathname === '/artifact-frame.js') {
@@ -613,6 +642,39 @@ try {
   await guards(2);
   assert.equal(await guard.evaluate(() => window.seen.setups), 2);
   console.log('ok - only the document a frame was given is set up, once');
+
+  // Past its cache's limits the document refuses a file cleanly, and a file
+  // it already holds still loads.
+  for (const limits of [
+    { entries: 2, bytes: 1 << 20 },
+    { entries: 100, bytes: png.length * 2 },
+  ]) {
+    cacheLimits = limits;
+    const small = await browser.newPage();
+    await small.addInitScript(
+      (entry) => (window.page = entry),
+      base + 'limits.html',
+    );
+    await small.goto(origin + '/');
+    await small.waitForFunction(
+      () => window.seen.messages.some((m) => m?.type === 'limits'),
+      null,
+      { timeout: 15_000 },
+    );
+    const { report: kept } = (
+      await small.evaluate(() => window.seen.messages)
+    ).find((m) => m?.type === 'limits');
+    assert.deepEqual(
+      kept,
+      { first: 1, second: 1, third: 0, again: 1 },
+      JSON.stringify(limits),
+    );
+    await small.close();
+  }
+  cacheLimits = null;
+  console.log(
+    'ok - past its limits the document refuses a file and keeps the rest',
+  );
 
   // Opened outside a sandboxed frame, the document must do nothing.
   const alone = await browser.newPage();

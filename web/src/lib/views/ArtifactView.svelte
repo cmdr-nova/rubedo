@@ -69,21 +69,31 @@
   let followed = $state<string | null>(null);
   const page = $derived(followed ?? url);
   const root = $derived(detail ? frameRoot(detail) : null);
-  let served: MessagePort | undefined;
   /**
-   * The one-use token the document now in the frame must show to be served.
-   * The frame keeps its window when it navigates, so only the document this
-   * view loaded there, which carries the token in its address, is answered.
+   * The frame now mounted: the one-use token its document must show to be
+   * served, and how to stop serving it. The frame keeps its window when it
+   * navigates, so only the document this view loaded there, which carries
+   * the token in its address, is answered.
    */
-  let expected: string | null = null;
+  type Mount = { token: string | null; stop?: () => void };
+  let mounted: Mount | null = null;
 
   /** Loads the static document into a frame made for a new page or reload. */
   function loadShell(node: HTMLIFrameElement) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
-    expected = Array.from(bytes, (byte) =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('');
-    node.src = `${FRAME_SHELL}#${expected}`;
+    const mount: Mount = {
+      token: Array.from(bytes, (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join(''),
+    };
+    mounted = mount;
+    node.src = `${FRAME_SHELL}#${mount.token}`;
+    // The frame is gone: its reads stop.
+    return () => {
+      mount.token = null;
+      mount.stop?.();
+      if (mounted === mount) mounted = null;
+    };
   }
 
   function serve(event: MessageEvent) {
@@ -96,11 +106,11 @@
     if (message?.type === 'albedo-artifact-ready') {
       // The document made the channel and sent one end with its token.
       const port = event.ports[0];
-      if (!expected || message.token !== expected || !port) return;
-      expected = null;
-      served?.close();
-      served = port;
-      serveFrame(port, root);
+      const mount = mounted;
+      if (!mount?.token || message.token !== mount.token || !port) return;
+      mount.token = null;
+      mount.stop?.();
+      mount.stop = serveFrame(port, root);
       port.postMessage({ type: 'albedo-artifact', page });
       started();
     } else if (
@@ -149,7 +159,7 @@
     window.addEventListener('message', receive);
     return () => {
       window.removeEventListener('message', receive);
-      served?.close();
+      mounted?.stop?.();
     };
   });
 

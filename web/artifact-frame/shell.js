@@ -93,14 +93,32 @@ function shell() {
   const text = (reply) => new TextDecoder().decode(reply.body);
 
   // Each file is fetched once and kept as an address this document can load.
+  // The page may still use any address it was given, so none is let go
+  // while the document lives, and past these limits a file is refused
+  // instead. A version holds up to 2,000 files and 64 MiB, and a file can be
+  // kept both as itself and rewritten as a stylesheet or module, so a page
+  // that loads all of its files fits.
+  const CACHE = { entries: 4096, bytes: 128 * 1024 * 1024 };
   const loads = new Map();
+  let kept = 0;
+  const addresses = [];
   function once(kind, path, make) {
     const key = kind + ' ' + path;
-    if (!loads.has(key)) loads.set(key, make());
+    if (!loads.has(key)) {
+      if (loads.size >= CACHE.entries) return Promise.resolve(null);
+      loads.set(key, make());
+    }
     return loads.get(key);
   }
-  const address = (body, type) =>
-    URL.createObjectURL(new Blob([body], { type }));
+  /** A blob address for bytes this document keeps, or null past the limit. */
+  function address(body, type) {
+    const size = typeof body === 'string' ? body.length * 3 : body.byteLength;
+    if (kept + size > CACHE.bytes) return null;
+    kept += size;
+    const url = URL.createObjectURL(new Blob([body], { type }));
+    addresses.push(url);
+    return url;
+  }
 
   function fileUrl(path) {
     return once('file', path, async () => {
@@ -443,6 +461,9 @@ function shell() {
     const turn = {};
     if (explicit) names.set(name, turn);
     result.then((written) => {
+      // A file that is missing or refused fails to load, as it would from a
+      // server, so the page hears of it.
+      if (written == null && explicit) written = 'about:invalid';
       if (written == null) return;
       if (explicit) {
         // A later assignment to the same attribute wins.
@@ -560,7 +581,10 @@ function shell() {
     forward(request.method, request.path, body).then((reply) => {
       if (cancelled) return;
       waiting.delete(this);
-      const url = address(reply.body, reply.type);
+      // Let go once read, so it is not kept.
+      const url = URL.createObjectURL(
+        new Blob([reply.body], { type: reply.type }),
+      );
       open.call(this, 'GET', url, true);
       replied.set(this, reply);
       this.addEventListener('loadend', () => URL.revokeObjectURL(url), {
@@ -644,6 +668,10 @@ function shell() {
    */
   function showFile(page, reply) {
     const url = address(reply.body, reply.type);
+    if (!url) {
+      document.body.textContent = 'This page could not be loaded.';
+      return;
+    }
     const file = document.createElement('object');
     file.type = reply.type;
     file.style.cssText = 'max-width:100%;max-height:100%';
@@ -737,6 +765,9 @@ function shell() {
     document.open();
     document.addEventListener('click', follow);
     window.addEventListener('message', answer);
+    window.addEventListener('pagehide', () => {
+      for (const url of addresses.splice(0)) URL.revokeObjectURL(url);
+    });
     new MutationObserver((records) => {
       for (const record of records) {
         if (record.type === 'attributes')

@@ -76,28 +76,166 @@ export function frameRequest(
 
 type Ask = { id: number; method: string; path: unknown; body?: ArrayBuffer };
 
-/** Answers the page's requests on `port` until it is closed. */
-export function serveFrame(port: MessagePort, root: string) {
-  port.onmessage = async (event: MessageEvent<Ask>) => {
+/**
+ * How much one preview may hold at once. The connection to the daemon carries
+ * 32 streams, which the event stream and terminals share, and several
+ * previews can be open on a board, so each runs a few requests at a time.
+ * A version holds up to 2,000 files of up to 16 MiB and 64 MiB in all
+ * (extensions/artifacts/src/albedo_ext_artifacts/ledger.gleam), so a page
+ * that asks for every file at once waits in the queue rather than failing,
+ * and a whole version may be in flight. Queued request bodies are page state
+ * (up to 1 MiB) and errors.
+ */
+export const FRAME_LIMITS = {
+  /** Requests running at once. */
+  active: 6,
+  /** Requests waiting to run. Past this a request is refused with 503. */
+  queued: 4096,
+  /** Bytes of request bodies waiting to run. Past this, refused with 503. */
+  queuedBytes: 8 * 1024 * 1024,
+  /** Bytes of replies read and not yet handed on. Past this, reads wait. */
+  buffered: 64 * 1024 * 1024,
+};
+
+type Limits = typeof FRAME_LIMITS;
+type Fetch = (path: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * Answers the page's requests on `port` until the returned function is
+ * called, which aborts the requests still running, drops those waiting, and
+ * closes the port. Requests past `active` wait their turn. Once the replies
+ * being read hold `buffered` bytes, each waits before reading more, except
+ * the oldest running one, so one reply always makes progress; the bytes held
+ * stay under `buffered` plus that reply and one chunk of each other.
+ */
+export function serveFrame(
+  port: MessagePort,
+  root: string,
+  {
+    limits = FRAME_LIMITS,
+    fetch = apiFetch,
+  }: { limits?: Limits; fetch?: Fetch } = {},
+): () => void {
+  type Job = { id: number; method: string; target: string; body?: ArrayBuffer };
+  const waiting: Job[] = [];
+  let waitingBytes = 0;
+  /** Running requests in the order they started, oldest first. */
+  const running = new Map<Job, AbortController>();
+  let buffered = 0;
+  let wakers: (() => void)[] = [];
+  let closed = false;
+
+  const reply = (
+    id: number,
+    status: number,
+    type: string,
+    bytes: ArrayBuffer,
+  ) => {
+    if (!closed) port.postMessage({ id, status, type, body: bytes }, [bytes]);
+  };
+  const wake = () => {
+    const woken = wakers;
+    wakers = [];
+    for (const one of woken) one();
+  };
+
+  /** Reads a reply's body within the preview's byte budget. */
+  async function read(job: Job, response: Response, signal: AbortSignal) {
+    const chunks: Uint8Array[] = [];
+    let held = 0;
+    const reader = response.body?.getReader();
+    try {
+      while (reader) {
+        // Over the budget, wait before reading more, so the transfer pauses.
+        while (
+          buffered >= limits.buffered &&
+          running.keys().next().value !== job
+        ) {
+          await new Promise<void>((resume) => wakers.push(resume));
+          signal.throwIfAborted();
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        signal.throwIfAborted();
+        buffered += value.byteLength;
+        held += value.byteLength;
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(held);
+      let at = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, at);
+        at += chunk.byteLength;
+      }
+      return bytes.buffer;
+    } catch (error) {
+      // Stops the transfer, which a request that was aborted may not have.
+      reader?.cancel().catch(() => {});
+      throw error;
+    } finally {
+      buffered -= held;
+      wake();
+    }
+  }
+
+  async function run(job: Job) {
+    const control = new AbortController();
+    running.set(job, control);
+    let status = 502;
+    let type = 'text/plain';
+    let bytes = new ArrayBuffer(0);
+    try {
+      const response = await fetch(job.target, {
+        method: job.method,
+        body: job.method === 'POST' ? job.body : undefined,
+        signal: control.signal,
+      });
+      status = response.status;
+      type = response.headers.get('content-type') ?? type;
+      bytes = await read(job, response, control.signal);
+    } catch {
+      status = 502;
+      bytes = new ArrayBuffer(0);
+    } finally {
+      running.delete(job);
+      wake();
+    }
+    reply(job.id, status, type, bytes);
+    pump();
+  }
+
+  function pump() {
+    while (!closed && running.size < limits.active && waiting.length) {
+      const job = waiting.shift()!;
+      waitingBytes -= job.body?.byteLength ?? 0;
+      void run(job);
+    }
+  }
+
+  port.onmessage = (event: MessageEvent<Ask>) => {
     const { id, path, body } = event.data;
     const method = String(event.data.method);
     const target = frameRequest(root, method, path);
-    let status = 403;
-    let type = 'text/plain';
-    let bytes = new ArrayBuffer(0);
-    if (target) {
-      try {
-        const response = await apiFetch(target, {
-          method,
-          body: method === 'POST' ? body : undefined,
-        });
-        status = response.status;
-        type = response.headers.get('content-type') ?? type;
-        bytes = await response.arrayBuffer();
-      } catch {
-        status = 502;
-      }
-    }
-    port.postMessage({ id, status, type, body: bytes }, [bytes]);
+    if (!target) return reply(id, 403, 'text/plain', new ArrayBuffer(0));
+    const size = method === 'POST' ? (body?.byteLength ?? 0) : 0;
+    if (
+      waiting.length >= limits.queued ||
+      waitingBytes + size > limits.queuedBytes
+    )
+      return reply(id, 503, 'text/plain', new ArrayBuffer(0));
+    waiting.push({ id, method, target, body: size ? body : undefined });
+    waitingBytes += size;
+    pump();
+  };
+
+  return () => {
+    if (closed) return;
+    closed = true;
+    waiting.length = 0;
+    waitingBytes = 0;
+    for (const control of running.values()) control.abort();
+    wake();
+    port.onmessage = null;
+    port.close();
   };
 }
