@@ -177,7 +177,9 @@ is the memory a client's decoder must hold, and an event stream keeps one
 decoder for the client's whole life. When `GET /server` lists the
 `zstd_requests` capability, a request body may use `Content-Encoding: zstd`. It
 must be one frame that declares its decoded size, which must fit the route's
-limit. Anything else is `400`. The CLI compresses bodies of 16 KiB or more.
+limit. Anything else is `400`. The CLI compresses bodies of 16 KiB or more. A
+paired browser's bindings ask for zstd responses other than event streams and
+decode them; see [Paired browser](../robot-docs/web.md#paired-browser).
 
 Lists return `{ "items": [], "next": null }`. `next` is an opaque continuation
 token tied to the query and representation, including `limit`. Follow-up

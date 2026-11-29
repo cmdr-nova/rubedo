@@ -418,6 +418,32 @@ chunks from a request body. After the upload it gives the daemon sixty seconds
 to send response headers. It reports the two timeouts as two different HTTP
 problems.
 
+Paired responses cross the relay compressed. `IrohClient::request` in the
+[bindings](../native/iroh/src/browser.rs) adds `accept-encoding: zstd` unless
+the request names its own `accept-encoding` or accepts `text/event-stream`.
+`albedo-iroh` forwards `accept-encoding` to the daemon and `content-encoding`
+back. Neither header is changed on the way. The daemon then compresses JSON and
+text replies as described in
+[encoding rules](../docs/http-api-design.md#encoding-limits-and-pagination).
+When a reply says `content-encoding: zstd`, the bindings decode it in
+[`coding.rs`](../native/iroh/src/browser/coding.rs). They report the reply
+without `content-encoding` and without `content-length`. Page code therefore
+sees the decoded body, as it would from `fetch`. No browser decodes zstd through
+`DecompressionStream`, so the decoder ships in the bindings. It is the pure-Rust
+`ruzstd` crate, and only the WebAssembly build and the helper's tests compile
+it.
+
+The decoder takes one block at a time, so one block of input never expands past
+128 KiB at once. It refuses a frame whose window is larger than 8 MiB, the same
+cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
+declare at most 64 KiB. A corrupt, truncated, or refused body fails only that
+request, with an `IrohTransportError`. `ruzstd` holds back the newest window of
+a frame until the frame ends. A flushed event would therefore wait for later
+output, so an event stream is asked for as identity. Paired pages follow
+sessions over the event socket and never fall back to an event stream today. Do
+not ask for zstd on a stream that must deliver each chunk as it arrives. Request
+bodies and socket messages are not compressed.
+
 A paired browser and the page from `albedo web` show the same views. The daemon
 checks the browser's grant in
 [`http_iroh.gleam`](../apps/albedo/src/albedo/http/http_iroh.gleam) and then

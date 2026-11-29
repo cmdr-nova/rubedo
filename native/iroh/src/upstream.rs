@@ -344,6 +344,7 @@ fn request_header_allowed(name: &HeaderName) -> bool {
     matches!(
         name.as_str(),
         "accept"
+            | "accept-encoding"
             | "content-type"
             | "if-match"
             | "if-none-match"
@@ -357,6 +358,7 @@ fn response_header_allowed(name: &HeaderName) -> bool {
     matches!(
         name.as_str(),
         "content-type"
+            | "content-encoding"
             | "content-length"
             | "content-disposition"
             | "content-range"
@@ -403,6 +405,7 @@ mod tests {
             "te",
             "expect",
             "accept",
+            "accept-encoding",
             "content-type",
             "if-match",
             "if-none-match",

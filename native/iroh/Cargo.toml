@@ -32,11 +32,14 @@ tokio = { version = "1", features = [
 tokio-websockets = { version = "0.13", features = ["client"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The browser's zstd decoder, which the helper's tests also run.
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"
 n0-future = "0.3"
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "0.4"
 

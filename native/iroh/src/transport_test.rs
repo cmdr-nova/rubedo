@@ -26,6 +26,9 @@ use tokio::{
     time,
 };
 
+#[path = "browser/coding.rs"]
+mod coding;
+
 use super::{
     Daemon, Gate, MAX_LONG_STREAMS_PER_CONNECTION, MAX_STREAMS_PER_CONNECTION, Pace, Shared, Slots,
     admit, serve_peer, transport,
@@ -725,4 +728,101 @@ async fn a_retiring_answer_without_headers_still_confirms_by_the_deadline() {
     assert!(waited >= super::DELIVERY_WAIT, "{waited:?}");
     assert!(waited < super::DELIVERY_WAIT * 3, "{waited:?}");
     opened.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
+    // Several blocks, so the body reaches the browser in many reads.
+    let json: Vec<u8> = (0..40_000)
+        .flat_map(|n| format!("{{\"key\":\"setting-{n}\",\"value\":{}}},", n * 7).into_bytes())
+        .collect();
+    let coded = ruzstd::encoding::compress_to_vec(
+        json.as_slice(),
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    let answer = coded.clone();
+    let daemon = FakeDaemon::start(handler(move |seen: Seen| {
+        let answer = answer.clone();
+        async move {
+            let zstd = seen.headers.get("accept-encoding").map(String::as_str) == Some("zstd");
+            let mut headers = vec![("content-type".into(), "application/json".into())];
+            if zstd {
+                headers.push(("content-encoding".into(), "zstd".into()));
+            }
+            (
+                200,
+                headers,
+                if zstd { answer } else { b"identity".to_vec() },
+            )
+        }
+    }))
+    .await;
+    let peer = admitted_connection(&daemon).await;
+
+    let request = |path: &str, accept: &str| {
+        let mut headers = vec![("accept".to_owned(), accept.to_owned())];
+        coding::ask(&mut headers);
+        Request::Http(HttpRequest {
+            method: "GET".into(),
+            path: path.into(),
+            headers,
+            body_bytes: 0,
+        })
+    };
+    let (mut send, mut recv) = peer.connection.open_bi().await.unwrap();
+    write_json(&mut send, &request("/settings", "application/json"))
+        .await
+        .unwrap();
+    send.finish().unwrap();
+    let mut response: Response = read_json(&mut recv).await.unwrap();
+    assert_eq!(response.status, 200);
+    let length = ("content-length".to_owned(), coded.len().to_string());
+    assert!(response.headers.contains(&length), "{:?}", response.headers);
+    assert!(coding::coded(&mut response.headers));
+    assert!(!response.headers.contains(&length));
+
+    let mut decoder = coding::Decoder::new();
+    let (mut body, mut wire, mut reads) = (Vec::new(), 0, 0);
+    let mut chunk = vec![0; 4096];
+    while let Some(count) = recv.read(&mut chunk).await.unwrap() {
+        wire += count;
+        reads += 1;
+        decoder.push(&chunk[..count]);
+        while let Some(bytes) = decoder.next().unwrap() {
+            body.extend_from_slice(&bytes);
+        }
+    }
+    decoder.finish().unwrap();
+    assert_eq!(wire, coded.len());
+    assert!(reads > 1);
+    assert!(
+        body == json,
+        "decoded {} of {} bytes",
+        body.len(),
+        json.len()
+    );
+
+    // An event stream is asked for as identity, so each event the daemon
+    // flushes reaches the page as it arrives.
+    let (mut send, mut recv) = peer.connection.open_bi().await.unwrap();
+    write_json(&mut send, &request("/events", "text/event-stream"))
+        .await
+        .unwrap();
+    send.finish().unwrap();
+    let response: Response = read_json(&mut recv).await.unwrap();
+    assert!(
+        !response
+            .headers
+            .iter()
+            .any(|(name, _)| name == "content-encoding")
+    );
+    assert_eq!(recv.read_to_end(64).await.unwrap(), b"identity");
+    let seen = daemon.seen.lock().unwrap().clone();
+    let asked = |path: &str| {
+        seen.iter()
+            .find(|seen| seen.path == path)
+            .map(|seen| seen.headers.get("accept-encoding").cloned())
+    };
+    assert_eq!(asked("/settings"), Some(Some("zstd".into())));
+    assert_eq!(asked("/events"), Some(None));
 }

@@ -18,6 +18,8 @@ use crate::{
     proof_message, read_json, read_socket_message, write_json, write_socket_message,
 };
 
+mod coding;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 type JsResult<T> = std::result::Result<T, JsValue>;
 
@@ -219,8 +221,9 @@ impl IrohClient {
                 "Request body exceeds the transport limit.",
             ));
         }
-        let headers = serde_json::from_str(headers)
+        let mut headers = serde_json::from_str(headers)
             .map_err(|_| transport_error("Invalid request headers."))?;
+        coding::ask(&mut headers);
         let request = Request::Http(HttpRequest {
             method,
             path,
@@ -228,7 +231,10 @@ impl IrohClient {
             body_bytes,
         });
         let exchange = Exchange::start(self.connection.clone(), request, Some(body));
-        Ok(IrohRequest { exchange })
+        Ok(IrohRequest {
+            exchange,
+            decoder: Mutex::new(None),
+        })
     }
 
     pub fn socket(&self, path: String) -> IrohSocket {
@@ -396,29 +402,73 @@ async fn until_cancel<T>(
 #[wasm_bindgen]
 pub struct IrohRequest {
     exchange: Exchange,
+    /// Set when the response is zstd: `read` yields the decoded body.
+    decoder: Mutex<Option<coding::Decoder>>,
 }
 
 #[wasm_bindgen]
 impl IrohRequest {
     pub async fn response(&self) -> JsResult<String> {
-        serde_json::to_string(&self.exchange.ready().await?)
+        let mut response = self.exchange.ready().await?;
+        if coding::coded(&mut response.headers) {
+            *self.decoder.lock().await = Some(coding::Decoder::new());
+        }
+        serde_json::to_string(&response)
             .map_err(|_| transport_error("Invalid Albedo response headers."))
     }
 
     pub async fn read(&self) -> JsResult<Option<Uint8Array>> {
-        self.exchange
-            .receive(async |recv| {
-                let mut chunk = vec![0; CHUNK_SIZE];
-                Ok(recv
-                    .read(&mut chunk)
-                    .await?
-                    .map(|count| Uint8Array::from(&chunk[..count])))
-            })
-            .await
+        let mut decoder = self.decoder.lock().await;
+        let Some(decoder) = decoder.as_mut() else {
+            return Ok(self
+                .received()
+                .await?
+                .map(|bytes| Uint8Array::from(&bytes[..])));
+        };
+        loop {
+            match decoder.next() {
+                Ok(Some(bytes)) if !bytes.is_empty() => {
+                    return Ok(Some(Uint8Array::from(&bytes[..])));
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(coding::Invalid) => return Err(self.undecodable()),
+            }
+            match self.received().await? {
+                Some(bytes) => decoder.push(&bytes),
+                None => {
+                    return match decoder.finish() {
+                        Ok(()) => Ok(None),
+                        Err(coding::Invalid) => Err(self.undecodable()),
+                    };
+                }
+            }
+        }
     }
 
     pub fn cancel(&self) {
         self.exchange.close();
+    }
+}
+
+impl IrohRequest {
+    /// The next bytes of the body as they crossed the connection.
+    async fn received(&self) -> JsResult<Option<Vec<u8>>> {
+        self.exchange
+            .receive(async |recv| {
+                let mut chunk = vec![0; CHUNK_SIZE];
+                Ok(recv.read(&mut chunk).await?.map(|count| {
+                    chunk.truncate(count);
+                    chunk
+                }))
+            })
+            .await
+    }
+
+    /// Stops a response whose zstd body cannot be decoded.
+    fn undecodable(&self) -> JsValue {
+        self.exchange.close();
+        transport_error("The Albedo response could not be decoded.")
     }
 }
 
