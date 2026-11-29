@@ -294,44 +294,52 @@ func TestPairPrintsTheDaemonsInvitation(t *testing.T) {
 // redirected, the reader takes the link from the file. Either way stdout is
 // the one link line.
 func TestPairDrawsTheQRCodeOnlyWhenBothStreamsAreTerminals(t *testing.T) {
-	var stdoutTerminal bool
+	var stdoutTerminal, stderrTerminal bool
+	var width, height int
 	var stdout, stderr bytes.Buffer
 	original := windowSize
 	t.Cleanup(func() { windowSize = original })
 	windowSize = func(output io.Writer) (int, int, bool) {
 		switch output {
 		case &stderr:
-			return 400, 200, true
+			return width, height, stderrTerminal
 		case &stdout:
-			return 400, 200, stdoutTerminal
+			return width, height, stdoutTerminal
 		}
 		return 0, 0, false
 	}
 	var links []string
-	for _, terminal := range []bool{false, true} {
-		stdoutTerminal = terminal
-		stdout.Reset()
-		stderr.Reset()
-		var sent []string
-		deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
-		if err := Execute(t.Context(), []string{"pair"}, deps, Streams{Out: &stdout, Err: &stderr}); err != nil {
-			t.Fatal(err)
-		}
-		if lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n"); len(lines) != 1 {
-			t.Fatalf("stdout terminal %v: stdout has %d lines", terminal, len(lines))
-		}
-		page, _ := readInvitationLink(t, strings.TrimSpace(stdout.String()))
-		links = append(links, page)
-		code, err := qr.Encode(strings.TrimSpace(stdout.String()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if drawn := strings.Contains(stderr.String(), code.Render()); drawn != terminal {
-			t.Errorf("stdout terminal %v: QR code drawn %v", terminal, drawn)
+	for _, window := range [][2]int{{400, 200}, {20, 8}} {
+		for _, streams := range [][2]bool{{false, false}, {false, true}, {true, false}, {true, true}} {
+			width, height = window[0], window[1]
+			stdoutTerminal, stderrTerminal = streams[0], streams[1]
+			stdout.Reset()
+			stderr.Reset()
+			var sent []string
+			deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+			if err := Execute(t.Context(), []string{"pair"}, deps, Streams{Out: &stdout, Err: &stderr}); err != nil {
+				t.Fatal(err)
+			}
+			if lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n"); len(lines) != 1 {
+				t.Fatalf("window %v, terminals %v: stdout has %d lines", window, streams, len(lines))
+			}
+			page, _ := readInvitationLink(t, strings.TrimSpace(stdout.String()))
+			links = append(links, page)
+			code, err := qr.Encode(strings.TrimSpace(stdout.String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A window too small for the code still gets it.
+			want := stdoutTerminal && stderrTerminal
+			if drawn := strings.Contains(stderr.String(), code.Render()); drawn != want {
+				t.Errorf("window %v, terminals %v: QR code drawn %v", window, streams, drawn)
+			}
 		}
 	}
-	if links[0] != links[1] {
-		t.Errorf("the link differs: %q and %q", links[0], links[1])
+	for _, link := range links[1:] {
+		if link != links[0] {
+			t.Errorf("the link differs: %q and %q", links[0], link)
+		}
 	}
 }
 

@@ -29,6 +29,12 @@ func TestEffortSourceSwitchStagesAndAppliesOnlyOnEnter(t *testing.T) {
 	if cmd != nil || m.Effort != "inherit" {
 		t.Fatal("escape must discard the source preview")
 	}
+	// Escape closes the selector: the next key reaches the composer.
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	if len(m.effortOptions) != 0 || m.TextArea.Value() != "a" {
+		t.Fatalf("escape left the selector open: options %q, composer %q", m.effortOptions, m.TextArea.Value())
+	}
+	m.TextArea.Reset()
 	m.openEffortSelector([]string{"low", "medium", "high"})
 	m, _ = m.Update(toggle)
 	m, cmd = m.Update(keyEnter)

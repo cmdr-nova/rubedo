@@ -171,7 +171,9 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	d.Dispatch(tui.ChatExecuteCommandMsg{Name: "/effort"})
 
 	// Even a narrow selector stays inside the terminal, and Escape leaves the
-	// daemon unchanged.
+	// daemon unchanged. That Escape also closes the selector is checked in
+	// cli/internal/tui/effort_selector_test.go, since reopening it here would
+	// hide a selector that stayed open.
 	d.Update(tea.WindowSizeMsg{Width: 28, Height: 14})
 	for line := range strings.SplitSeq(d.View(), "\n") {
 		if width := ansi.StringWidth(line); width > 28 {
