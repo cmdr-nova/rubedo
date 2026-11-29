@@ -109,7 +109,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 				return err
 			}
 		} else if manifest, readErr := webui.ReadManifest(webui.ManifestPath()); !installed && readErr == nil && webui.ManifestAlive(manifest) {
-			if result, stopErr := stopGateway(manifest); !result.exited() {
+			if exited, stopErr := stopGateway(manifest); !exited {
 				return stopErr
 			}
 		}
@@ -184,7 +184,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 			if !alive || pid != manifest.PID {
 				return fmt.Errorf("%s has no matching ready gateway", unit.Name())
 			}
-			if result, stopErr := stopGateway(manifest); !result.exited() {
+			if exited, stopErr := stopGateway(manifest); !exited {
 				return stopErr
 			}
 		}

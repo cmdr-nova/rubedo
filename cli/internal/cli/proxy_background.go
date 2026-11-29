@@ -96,7 +96,7 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 			_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
 			return err
 		}
-		if result, err := recordedProxy.stop(manifest.Manifest); !result.exited() {
+		if exited, err := recordedProxy.stop(manifest.Manifest); !exited {
 			return err
 		} else if err != nil {
 			fmt.Fprintln(cmd.ErrOrStderr(), err)

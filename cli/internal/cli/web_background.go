@@ -118,8 +118,8 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if alive && (stop || restartLive) {
 		// A gateway killed after the grace period has exited too, so its
 		// replacement starts. One that may still serve keeps web.json.
-		result, err := stopGateway(manifest)
-		if !result.exited() {
+		exited, err := stopGateway(manifest)
+		if !exited {
 			return err
 		}
 		if err != nil {

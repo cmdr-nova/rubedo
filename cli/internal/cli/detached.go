@@ -104,26 +104,6 @@ var openProcess = openPidfd
 // killGrace is how long a killed gateway may take to exit.
 const killGrace = 5 * time.Second
 
-// stopResult is what stopping a gateway established.
-type stopResult int
-
-const (
-	// stopRefused signalled nothing: the process did not prove it is the
-	// gateway, or the stop could not begin.
-	stopRefused stopResult = iota
-	// stopExited is a gateway that exited on request, or had already exited.
-	stopExited
-	// stopForced is a gateway killed after the grace period whose exit was
-	// confirmed.
-	stopForced
-	// stopUncertain is a gateway that was asked to stop but whose exit was not
-	// established. It may still serve.
-	stopUncertain
-)
-
-// exited reports whether the gateway is known to have exited.
-func (r stopResult) exited() bool { return r == stopExited || r == stopForced }
-
 // errUnprovenGateway is a recorded process that did not prove it is this
 // home's gateway, so this command signals nothing. It is returned inside a
 // handStopError that says how to end the gateway instead.
@@ -217,7 +197,7 @@ var webGateway = recordedServer{
 
 // stopGateway is the one way the web commands stop a recorded gateway
 // (recordedServer.stop).
-func stopGateway(manifest webui.Manifest) (stopResult, error) {
+func stopGateway(manifest webui.Manifest) (exited bool, err error) {
 	return webGateway.stop(manifest)
 }
 
@@ -225,65 +205,68 @@ func stopGateway(manifest webui.Manifest) (stopResult, error) {
 // before it checks the server's proof and signals only through that hold, so
 // a process that takes the PID after the proof, during the grace period, or
 // before the kill gets no signal. Where no such hold exists (outside Linux),
-// it asks the proven server to stop itself and does not escalate.
-func (s recordedServer) stop(manifest webui.Manifest) (stopResult, error) {
+// it asks the proven server to stop itself and does not escalate. It reports
+// whether the server is known to have exited. A server killed after the grace
+// period has exited, with an error that says so. One that was asked to stop
+// but whose exit was not established may still serve.
+func (s recordedServer) stop(manifest webui.Manifest) (exited bool, err error) {
 	handle, err := openProcess(manifest.PID)
 	switch {
 	case errors.Is(err, errProcessGone):
-		return stopExited, nil
+		return true, nil
 	case errors.Is(err, errNoProcessHandle):
 		return s.requestStop(manifest)
 	case err != nil:
-		return stopRefused, err
+		return false, err
 	}
 	defer handle.Close()
 	if !s.owned(manifest) {
-		return stopRefused, s.refuse(manifest)
+		return false, s.refuse(manifest)
 	}
 	switch err := handle.Signal(syscall.SIGTERM); {
 	case errors.Is(err, errProcessGone):
-		return stopExited, nil
+		return true, nil
 	case err != nil:
-		return stopRefused, err
+		return false, err
 	}
 	if handle.Wait(webGrace) {
-		return stopExited, nil
+		return true, nil
 	}
 	if err := handle.Signal(syscall.SIGKILL); err != nil && !errors.Is(err, errProcessGone) {
-		return stopUncertain, fmt.Errorf("%s (pid %d) did not stop, and it could not be killed: %w", s.name, manifest.PID, err)
+		return false, fmt.Errorf("%s (pid %d) did not stop, and it could not be killed: %w", s.name, manifest.PID, err)
 	}
 	if handle.Wait(killGrace) {
-		return stopForced, fmt.Errorf("%s (pid %d) did not stop in time, so it was killed", s.name, manifest.PID)
+		return true, fmt.Errorf("%s (pid %d) did not stop in time, so it was killed", s.name, manifest.PID)
 	}
-	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was killed", s.name, manifest.PID)
+	return false, fmt.Errorf("%s (pid %d) did not exit after it was killed", s.name, manifest.PID)
 }
 
 // requestStop asks a proven server to stop itself and waits for its process
 // to exit. It watches for the exit before it sends the request, so an exit
 // right after the request is not missed. A server that has not exited by the
-// deadline is reported as uncertain rather than killed.
-func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error) {
+// deadline is reported as not exited rather than killed.
+func (s recordedServer) requestStop(manifest webui.Manifest) (exited bool, err error) {
 	wait := pidPoll(manifest.PID).Wait
 	switch watch, err := watchExit(manifest.PID); {
 	case errors.Is(err, errProcessGone):
-		return stopExited, nil
+		return true, nil
 	case err == nil:
 		defer watch.Close()
 		wait = watch.Wait
 	}
 	switch err := webui.RequestStop(manifest); {
 	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
-		return stopRefused, s.refuse(manifest)
+		return false, s.refuse(manifest)
 	case errors.Is(err, webui.ErrStopUnanswered):
 		// The request may have reached the server, which may be stopping:
 		// its exit decides.
 	case err != nil:
-		return stopRefused, err
+		return false, err
 	}
 	if wait(webGrace) {
-		return stopExited, nil
+		return true, nil
 	}
-	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; end it as %s describes", s.name, manifest.PID, handStopGuide)
+	return false, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; end it as %s describes", s.name, manifest.PID, handStopGuide)
 }
 
 // exitWatch reports when one process exits.
