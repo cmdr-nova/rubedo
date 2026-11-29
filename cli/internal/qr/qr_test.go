@@ -8,7 +8,7 @@ import (
 func TestEncodeSizes(t *testing.T) {
 	for _, tc := range []struct {
 		length, size int
-	}{{1, 21}, {17, 21}, {18, 25}, {106, 37}, {271, 57}} {
+	}{{1, 21}, {17, 21}, {18, 25}, {106, 37}, {271, 57}, {272, 61}, {520, 77}} {
 		code, err := Encode(strings.Repeat("a", tc.length))
 		if err != nil {
 			t.Fatal(err)
@@ -17,8 +17,8 @@ func TestEncodeSizes(t *testing.T) {
 			t.Errorf("%d bytes: size %d, want %d", tc.length, len(code), tc.size)
 		}
 	}
-	if _, err := Encode(strings.Repeat("a", 272)); err == nil {
-		t.Error("272 bytes fit, want an error")
+	if _, err := Encode(strings.Repeat("a", 521)); err == nil {
+		t.Error("521 bytes fit, want an error")
 	}
 }
 

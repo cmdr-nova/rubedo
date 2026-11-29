@@ -1,0 +1,82 @@
+package daemon
+
+import (
+	"context"
+	"io"
+	"net/http"
+
+	"albedo/cli/internal/daemon/protocol"
+)
+
+func InviteBrowser(ctx context.Context, conn *Connection, name *string) (protocol.IrohInvitation, error) {
+	var invitation protocol.IrohInvitation
+	err := executeMutation(ctx, conn, operation{
+		Name: "invite a browser",
+		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewInviteHostedBrowserRequestWithBody(base, "application/json", body)
+		},
+		Body: protocol.IrohInviteRequest{Name: name},
+	}, []int{http.StatusCreated}, func(data []byte, _ int) error {
+		return decodeRequired(data, &invitation)
+	})
+	return invitation, err
+}
+
+// ListPairedBrowsers also returns the validator for the pairing addresses,
+// which ConfigurePairing sends back.
+func ListPairedBrowsers(ctx context.Context, conn *Connection) (protocol.IrohBrowsers, string, error) {
+	var list protocol.IrohBrowsers
+	var etag string
+	err := executeRead(ctx, conn, operation{
+		Name: "list paired apps", Policy: readRecovery, Validator: &etag,
+		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+			return protocol.NewListHostedBrowsersRequest(base)
+		},
+	}, func(data []byte) error { return decodeRequired(data, &list) })
+	return list, etag, err
+}
+
+func RenameBrowser(ctx context.Context, conn *Connection, id, name string) error {
+	return executeMutation(ctx, conn, operation{
+		Name: "rename a pairing",
+		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewRenameHostedBrowserRequestWithBody(base, id, "application/merge-patch+json", body)
+		},
+		Body: protocol.IrohRenameRequest{Name: name},
+	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
+}
+
+func RevokeBrowser(ctx context.Context, conn *Connection, id string) error {
+	return executeMutation(ctx, conn, operation{
+		Name: "remove a paired browser",
+		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+			return protocol.NewRevokeHostedBrowserRequest(base, id)
+		},
+	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
+}
+
+func DisableHostedWeb(ctx context.Context, conn *Connection) error {
+	return executeMutation(ctx, conn, operation{
+		Name: "disable pairing",
+		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+			return protocol.NewDisableHostedWebRequest(base)
+		},
+	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
+}
+
+// ConfigurePairing saves the pairing addresses named in change. A nil value
+// restores that address's default. The daemon refuses the change when the
+// addresses no longer match etag, the validator from ListPairedBrowsers.
+func ConfigurePairing(ctx context.Context, conn *Connection, etag string, change map[string]*string) (protocol.IrohAddresses, error) {
+	var addresses protocol.IrohAddresses
+	err := executeMutation(ctx, conn, operation{
+		Name: "change the pairing addresses",
+		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewConfigurePairingRequestWithBody(base, &protocol.ConfigurePairingParams{IfMatch: etag}, "application/merge-patch+json", body)
+		},
+		Body: change,
+	}, []int{http.StatusOK}, func(data []byte, _ int) error {
+		return decodeRequired(data, &addresses)
+	})
+	return addresses, err
+}

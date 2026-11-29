@@ -1,0 +1,224 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"albedo/cli/internal/app"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
+)
+
+// pairingDaemon answers the pairing routes from a fake daemon whose current
+// relay is relay before a change and changed after one; an empty changed
+// answers a change as stale (412). It records each request after the version
+// probe.
+func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependencies {
+	t.Helper()
+	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server" {
+			_, _ = w.Write([]byte(testwire.Server))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		*sent = append(*sent, strings.TrimSpace(r.Method+" "+r.URL.EscapedPath()+" "+string(body)))
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/iroh/browsers":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("ETag", `"observed"`)
+			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"web_url":"https://app.albedo.sh","relay":"` + relay + `"}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/server/iroh":
+			// A change is made from the addresses the command just read.
+			if got := r.Header.Get("If-Match"); got != `"observed"` {
+				t.Errorf("If-Match is %q, want the listing's ETag", got)
+			}
+			if changed == "" {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"type":"about:blank","title":"Precondition Failed","status":412,"detail":"stale","code":"precondition_failed"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("ETag", `"changed"`)
+			_, _ = w.Write([]byte(`{"web_url":"https://app.albedo.sh","relay":"` + changed + `"}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/server/iroh/browsers/"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	conn, err := daemon.Attach(t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
+	return Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return conn, nil }}}
+}
+
+func TestPairConfigSendsOnlyNamedAddressesAndResetsDefault(t *testing.T) {
+	var sent []string
+	deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+	var output bytes.Buffer
+	args := []string{"pair", "config", "--url", "default", "--relay", "https://relay.example.org"}
+	if err := Execute(t.Context(), args, deps, Streams{Out: &output, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `PATCH /server/iroh {"relay":"https://relay.example.org","web_url":null}`; len(sent) == 0 || sent[len(sent)-1] != want {
+		t.Fatalf("sent %q, want last %s", sent, want)
+	}
+	// The command reports both addresses the daemon now uses.
+	for _, address := range []string{"https://app.albedo.sh", "https://relay.example.org/"} {
+		if !strings.Contains(output.String(), address) {
+			t.Errorf("output %q does not show %s", output.String(), address)
+		}
+	}
+}
+
+// The relay warning tells the user to re-pair every app, so it must follow an
+// actual change of relay, not every --relay.
+func TestPairConfigWarnsOnlyWhenTheRelayChanges(t *testing.T) {
+	for _, test := range []struct {
+		name, before, after string
+		warn                bool
+	}{
+		{name: "same relay", before: "https://relay.example.org/", after: "https://relay.example.org/"},
+		{name: "new relay", before: "https://relay.example.org/", after: "https://other.example.org/", warn: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var sent []string
+			deps := pairingDaemon(t, test.before, test.after, &sent)
+			var stderr bytes.Buffer
+			args := []string{"pair", "config", "--relay", test.after}
+			if err := Execute(t.Context(), args, deps, Streams{Out: io.Discard, Err: &stderr}); err != nil {
+				t.Fatal(err)
+			}
+			if warned := stderr.Len() > 0; warned != test.warn {
+				t.Fatalf("warned %v, want %v (sent %q)", warned, test.warn, sent)
+			}
+		})
+	}
+}
+
+// A pairing id becomes a path segment: ".." would make DELETE
+// /server/iroh/browsers/.. into DELETE /server/iroh, which disables
+// pairing. Nothing but a full id may reach the daemon.
+func TestPairCommandsSendOnlyFullPairingIDs(t *testing.T) {
+	valid := strings.Repeat("0123456789abcdef", 4)
+	for _, id := range []string{"..", ".", "", "../browsers", "%2e%2e", strings.ToUpper(valid), valid[1:], valid + "0", valid[:63] + "/"} {
+		for _, args := range [][]string{{"pair", "revoke", id}, {"pair", "rename", id, "phone"}} {
+			var sent []string
+			deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+			if err := Execute(t.Context(), args, deps, Streams{Out: io.Discard, Err: io.Discard}); err == nil {
+				t.Errorf("%q was accepted", args)
+			}
+			if len(sent) != 0 {
+				t.Errorf("%q sent %q", args, sent)
+			}
+		}
+	}
+	var sent []string
+	deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+	if err := Execute(t.Context(), []string{"pair", "revoke", valid}, deps, Streams{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "DELETE /server/iroh/browsers/" + valid; len(sent) != 1 || sent[0] != want {
+		t.Fatalf("sent %q, want %s", sent, want)
+	}
+}
+
+// A change names only the fields given, so --url alone must not reset the
+// relay, which would disconnect every paired app.
+func TestPairConfigWithOnlyAURLLeavesTheRelay(t *testing.T) {
+	var sent []string
+	deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+	args := []string{"pair", "config", "--url", "https://albedo.example.org"}
+	if err := Execute(t.Context(), args, deps, Streams{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) == 0 {
+		t.Fatal("no change was sent")
+	}
+	_, body, found := strings.Cut(sent[len(sent)-1], "PATCH /server/iroh ")
+	var change map[string]any
+	if !found || json.Unmarshal([]byte(body), &change) != nil {
+		t.Fatalf("last request %q is not a change", sent[len(sent)-1])
+	}
+	if _, ok := change["relay"]; ok || change["web_url"] != "https://albedo.example.org" {
+		t.Fatalf("sent change %v, want only web_url", change)
+	}
+}
+
+// A change refused as stale was not made, so the command must fail rather
+// than print addresses the daemon is not using.
+func TestPairConfigFailsOnAStaleChange(t *testing.T) {
+	var sent []string
+	deps := pairingDaemon(t, "https://relay.example.org/", "", &sent)
+	var stdout bytes.Buffer
+	args := []string{"pair", "config", "--relay", "https://other.example.org"}
+	if err := Execute(t.Context(), args, deps, Streams{Out: &stdout, Err: io.Discard}); err == nil {
+		t.Fatalf("a stale change succeeded (sent %q)", sent)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("printed %q after a stale change", stdout.String())
+	}
+}
+
+// An invitation is spent when the daemon creates it, so a web address no
+// browser can open must be refused before the daemon is asked.
+func TestPairRefusesAWebAddressPortOutOfRange(t *testing.T) {
+	for _, address := range []string{"https://albedo.example.org:0", "https://albedo.example.org:65536", "http://127.0.0.1:99999"} {
+		var sent []string
+		deps := pairingDaemon(t, "https://relay.example.org/", "https://relay.example.org/", &sent)
+		if err := Execute(t.Context(), []string{"pair", "--url", address}, deps, Streams{Out: io.Discard, Err: io.Discard}); err == nil {
+			t.Errorf("%s was accepted", address)
+		}
+		if len(sent) != 0 {
+			t.Errorf("%s sent %q", address, sent)
+		}
+	}
+	if _, err := hostedPage("https://albedo.example.org:65535"); err != nil {
+		t.Fatalf("the highest port was refused: %v", err)
+	}
+}
+
+// The computer ID is what the user compares with the app before pairing, so a
+// malformed one from the daemon must not be printed as an invitation.
+func TestPairRefusesAMalformedComputerID(t *testing.T) {
+	for _, id := range []string{"", strings.Repeat("A", 64), strings.Repeat("a", 63), strings.Repeat("a", 64) + "\n"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/server" {
+				_, _ = w.Write([]byte(testwire.Server))
+				return
+			}
+			invitation, _ := json.Marshal(map[string]any{
+				"code": strings.Repeat("A", 43), "endpoint_id": id, "relay": "https://relay.example.org/",
+				"web_url": "https://app.albedo.sh", "expires_at": 2000000000,
+			})
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(invitation)
+		}))
+		t.Cleanup(server.Close)
+		conn, err := daemon.Attach(t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(conn.HTTPClient().CloseIdleConnections)
+		deps := Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return conn, nil }}}
+		var stdout bytes.Buffer
+		if err := Execute(t.Context(), []string{"pair"}, deps, Streams{Out: &stdout, Err: io.Discard}); err == nil {
+			t.Errorf("endpoint id %q was accepted", id)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("endpoint id %q printed %q", id, stdout.String())
+		}
+	}
+}

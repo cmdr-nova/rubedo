@@ -1,6 +1,6 @@
 // Package qr encodes short text as a QR code and draws it with terminal
 // half blocks. It writes byte mode at error correction level L, versions 1 to
-// 10 (up to 271 bytes), which is enough for a launch link.
+// 15 (up to 520 bytes), to accommodate browser pairing links.
 package qr
 
 import (
@@ -30,6 +30,11 @@ var versions = [...]version{
 	8:  {24, 2, 97, 0, []int{6, 24, 42}, 194},
 	9:  {30, 2, 116, 0, []int{6, 26, 46}, 232},
 	10: {18, 2, 68, 2, []int{6, 28, 50}, 274},
+	11: {20, 4, 81, 0, []int{6, 30, 54}, 324},
+	12: {24, 2, 92, 2, []int{6, 32, 58}, 370},
+	13: {26, 4, 107, 0, []int{6, 34, 62}, 428},
+	14: {30, 3, 115, 1, []int{6, 26, 46, 66}, 461},
+	15: {22, 5, 87, 1, []int{6, 26, 48, 70}, 523},
 }
 
 // Code is a square grid of modules; true is dark.
@@ -384,11 +389,18 @@ func abs(n int) int {
 	return n
 }
 
+const border = 2
+
+// RenderSize reports the columns and lines occupied by Render.
+func (c Code) RenderSize() (columns, lines int) {
+	columns = len(c) + 2*border
+	return columns, (columns + 1) / 2
+}
+
 // Render draws the code black on white, two module rows to a line, with a
 // two-module white border. The colours are set explicitly so it scans on a
 // dark theme too.
 func (c Code) Render() string {
-	const border = 2
 	dark := func(x, y int) bool {
 		return x >= 0 && y >= 0 && y < len(c) && x < len(c) && c[y][x]
 	}

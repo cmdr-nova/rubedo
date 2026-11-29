@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 )
@@ -32,7 +34,7 @@ type launchError struct {
 
 func (e *launchError) Error() string {
 	if e.code == 127 {
-		return fmt.Sprintf("missing component %s (expected %s)", filepath.Base(e.path), e.path)
+		return fmt.Sprintf("This Albedo installation is missing %s. Expected it at %s. Reinstall Albedo, or rebuild all five Go executables into the same directory if you built it from source.", filepath.Base(e.path), e.path)
 	}
 	return fmt.Sprintf("cannot launch %s: %v", e.path, e.cause)
 }
@@ -63,14 +65,18 @@ func Path(role string) (string, error) {
 	}
 	return path, nil
 }
-func Exec(role string, args []string) error {
+func Exec(role, displayName string, args []string) error {
 	path, err := Path(role)
 	if err != nil {
 		return err
 	}
 	// Keep the public invocation path for service definitions across upgrades.
 	token := ResumeToken()
-	env := os.Environ()
+	const displayNameKey = "ALBEDO_CLI_DISPLAY_NAME="
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, displayNameKey)
+	})
+	env = append(env, displayNameKey+displayName)
 	if role == "tui" && token != "" {
 		env = append(env, "OSC7577_TOKEN="+token)
 	}
