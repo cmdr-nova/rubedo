@@ -1,4 +1,5 @@
-import { apiFetch, openApiSocket, type ApiSocket } from './transport';
+import { apiClient } from './api';
+import { openApiSocket, type ApiSocket } from './transport';
 
 // Interactive pseudo-terminal client connecting to the daemon's PTY service.
 
@@ -221,9 +222,11 @@ export class PtyClient {
 }
 
 export async function deleteTerminal(id: string): Promise<void> {
-  await apiFetch(`/api/terminals/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  })
-    .then((response) => response.body?.cancel())
+  await apiClient
+    .DELETE('/terminals/{terminal_id}', {
+      params: { path: { terminal_id: id } },
+      parseAs: 'stream',
+    })
+    .then(({ data }) => data?.cancel())
     .catch(() => {});
 }

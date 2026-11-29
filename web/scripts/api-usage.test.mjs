@@ -18,7 +18,17 @@ const typeless = async (path) =>
     { mode: 'transform' },
   );
 const api = await import(
-  `data:text/javascript;base64,${Buffer.from((await typeless('../src/lib/api.ts')).replace("'./transport'", JSON.stringify(import.meta.resolve('../src/lib/transport.ts')))).toString('base64')}`
+  `data:text/javascript;base64,${Buffer.from(
+    (await typeless('../src/lib/api.ts'))
+      .replace(
+        "'openapi-fetch'",
+        JSON.stringify(import.meta.resolve('openapi-fetch')),
+      )
+      .replace(
+        "'./transport'",
+        JSON.stringify(import.meta.resolve('../src/lib/transport.ts')),
+      ),
+  ).toString('base64')}`
 );
 
 /** Answers every read with `body` and keeps the addresses asked for. */

@@ -29,6 +29,7 @@ async function load(name) {
 
 globalThis.WebSocket = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
 const { installApiTransport } = await load('transport.ts');
+await load('api.ts');
 const { PtyClient } = await load('terminals.svelte.ts');
 
 // Every socket the client opens, with the frames it sent.

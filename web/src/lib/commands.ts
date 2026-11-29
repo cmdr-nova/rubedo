@@ -1,6 +1,12 @@
-import { apiFetch } from './transport';
 import type { components } from './api.gen';
-import { ApiError, compactSession, sendCommand } from './api';
+import {
+  apiClient,
+  ApiError,
+  compactSession,
+  sendCommand,
+  sendRaw,
+  unwrap,
+} from './api';
 import { rank } from './format';
 
 // Slash commands as the session's catalogue offers them (GET
@@ -81,23 +87,22 @@ export async function catalogue(
   signal?: AbortSignal,
 ): Promise<Command[]> {
   const commands: Command[] = [];
-  let query = 'kind=commands&limit=200';
+  let next: string | null = null;
   let revision: string | null | undefined;
   for (;;) {
-    const response = await apiFetch(
-      `/api/sessions/${sessionId}/catalog?${query}`,
-      { signal, headers: { accept: 'application/json' } },
+    const page: components['schemas']['Catalog'] = unwrap(
+      await apiClient.GET('/sessions/{session_id}/catalog', {
+        params: {
+          path: { session_id: sessionId },
+          query: {
+            kind: 'commands',
+            limit: 200,
+            ...(next ? { next } : {}),
+          },
+        },
+        signal,
+      }),
     );
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      const problem = body?.error ?? body ?? {};
-      throw new ApiError(
-        response.status,
-        problem.code ?? 'http_error',
-        problem.detail ?? problem.title ?? response.statusText,
-      );
-    }
-    const page: components['schemas']['Catalog'] = await response.json();
     const loaded = page.loaded;
     if (revision === undefined) {
       revision = loaded.revision;
@@ -111,7 +116,7 @@ export async function catalogue(
     if (revision === null) commands.push(...(page.native_commands ?? []));
     commands.push(...loaded.commands);
     if (!loaded.next) break;
-    query = `kind=commands&limit=200&next=${encodeURIComponent(loaded.next)}`;
+    next = loaded.next;
   }
   return commands
     .filter((command) => command.caller_permissions.includes('human'))
@@ -256,21 +261,23 @@ export async function invoke(
     }
     return { command: command.slash_name, ok: true, result };
   }
-  const session = await apiFetch(`/api/sessions/${sessionId}`, {
-    headers: { accept: 'application/json' },
-  }).then((response) => response.json());
+  const session = unwrap(
+    await apiClient.GET('/sessions/{session_id}', {
+      params: { path: { session_id: sessionId } },
+    }),
+  );
   let path = operation.path_template;
   for (const [name, binding] of Object.entries(operation.path))
     path = path.replace(
       `{${name}}`,
       encodeURIComponent(String(resolve(binding, session, fields))),
     );
-  const query = new URLSearchParams();
+  const query: Record<string, string> = {};
   for (const [name, binding] of Object.entries(operation.query)) {
     const value = resolve(binding, session, fields);
-    if (value !== undefined) query.set(name, String(value));
+    if (value !== undefined) query[name] = String(value);
   }
-  const headers: Record<string, string> = { accept: 'application/json' };
+  const headers: Record<string, string> = {};
   for (const [name, binding] of Object.entries(operation.headers)) {
     const value = resolve(binding, session, fields);
     if (value !== undefined) headers[name] = String(value);
@@ -286,28 +293,11 @@ export async function invoke(
       target = (target[token] ??= {}) as Record<string, unknown>;
     target[tokens.at(-1)!] = value;
   }
-  // A conditional PATCH edits a resource in place, as a merge patch.
-  if (operation.method !== 'GET') {
-    body ??= {};
-    headers['content-type'] =
-      operation.method === 'PATCH'
-        ? 'application/merge-patch+json'
-        : 'application/json';
-  }
-  const response = await apiFetch(
-    `/api${path}${query.size ? `?${query}` : ''}`,
-    {
-      method: operation.method,
-      headers,
-      body: body && JSON.stringify(body),
-    },
-  );
-  const result = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new ApiError(
-      response.status,
-      result?.code ?? 'http_error',
-      result?.detail ?? response.statusText,
-    );
+  if (operation.method !== 'GET') body ??= {};
+  const result = await sendRaw(operation.method, path, {
+    query,
+    headers,
+    body,
+  });
   return { command: command.slash_name, ok: true, result };
 }

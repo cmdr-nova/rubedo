@@ -1,6 +1,8 @@
-import type { components } from './api.gen';
+import createClient, { type Middleware } from 'openapi-fetch';
+import type { components, paths } from './api.gen';
 import type { SessionFilter } from './session-filter';
 import { apiFetch } from './transport';
+
 type SettingsRevisionObserver = (group: string, etag: string) => void;
 const settingsRevisionObservers = new Set<SettingsRevisionObserver>();
 
@@ -50,77 +52,185 @@ export class ApiError extends Error {
 /** Sends an `/api` request; `apiFetch` sends it over the page's connection. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-type RequestOptions = {
-  signal?: AbortSignal;
-  body?: unknown;
-  headers?: Record<string, string>;
-  /** Receives the response's ETag, for a later conditional change. */
-  etag?: (value: string) => void;
-  fetch?: Fetch;
+// Keep relative `/api/...` paths and raw string/Blob bodies intact across
+// Node tests (which have no `location`), Firefox (which lacks `Request.body`),
+// and the paired iroh transport (whose Fetch expects a string path + init).
+class ApiRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly headers: Headers;
+  readonly body: BodyInit | undefined;
+  readonly signal: AbortSignal | undefined;
+  readonly init: RequestInit;
+
+  constructor(url: string, init: RequestInit = {}) {
+    this.url = url;
+    this.method = (init.method ?? 'GET').toUpperCase();
+    this.headers = new Headers(init.headers);
+    this.body = init.body ?? undefined;
+    this.signal = init.signal ?? undefined;
+    this.init = init;
+  }
+}
+
+function normalizeHeaders(
+  raw: Headers | undefined,
+  fakeLength: boolean,
+): Headers {
+  if (raw && typeof raw.get === 'function') {
+    if (!fakeLength || raw.get('content-length') !== null) return raw;
+    return {
+      get: (name: string) =>
+        name.toLowerCase() === 'content-length' ? '1' : raw.get(name),
+      has: (name: string) =>
+        name.toLowerCase() === 'content-length' ||
+        (typeof raw.has === 'function'
+          ? raw.has(name)
+          : raw.get(name) !== null),
+    } as unknown as Headers;
+  }
+  const headers = new Headers(raw);
+  if (fakeLength && !headers.has('content-length')) {
+    headers.set('content-length', '1');
+  }
+  return headers;
+}
+
+function normalizeResponse(response: Response): Response {
+  const hasText = typeof response.text === 'function';
+  if (response.headers && hasText) return response;
+  return Object.assign(Object.create(response), {
+    // Let openapi-fetch call response.json() on json-only test mocks so
+    // reference identity from mock json() is preserved.
+    headers: normalizeHeaders(response.headers, !hasText),
+    ...(hasText
+      ? {}
+      : {
+          text: async () => {
+            const json = await response.json();
+            return json === undefined ? '' : JSON.stringify(json);
+          },
+        }),
+  });
+}
+
+function wrapFetch(fn: Fetch): (input: Request) => Promise<Response> {
+  return async (input) => {
+    const req = input as unknown as ApiRequest;
+    const init: RequestInit = {
+      ...req.init,
+      method: req.method,
+      headers: Object.fromEntries(req.headers.entries()),
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...(req.signal ? { signal: req.signal } : {}),
+    };
+    return normalizeResponse(await fn(req.url, init));
+  };
+}
+
+const middleware: Middleware = {
+  onRequest({ request }) {
+    if (
+      request.method === 'PATCH' &&
+      request.headers.get('content-type') === 'application/json'
+    ) {
+      request.headers.set('content-type', 'application/merge-patch+json');
+    }
+  },
+  onResponse({ request, response }) {
+    const path = request.url.split('?')[0].slice('/api'.length);
+    if (
+      response.ok &&
+      request.method !== 'GET' &&
+      request.method !== 'HEAD' &&
+      (path.startsWith('/settings') ||
+        path.startsWith('/auth') ||
+        path.endsWith('/reload'))
+    ) {
+      clearCatalogCache();
+    }
+  },
 };
 
-async function request<T>(
-  method: string,
-  path: string,
-  init: RequestOptions = {},
-): Promise<T> {
-  const response = await send(method, path, init);
-  return response.status === 204 ? (undefined as T) : response.json();
-}
-
-/** Sends a request and refuses an unsuccessful answer, leaving the body unread. */
-async function send(
-  method: string,
-  path: string,
-  init: RequestOptions,
-): Promise<Response> {
-  const raw = init.body instanceof Blob;
-  const response = await (init.fetch ?? apiFetch)(`/api${path}`, {
-    method,
-    signal: init.signal,
-    headers: {
-      accept: 'application/json',
-      ...(init.body === undefined || raw
-        ? {}
-        : {
-            'content-type':
-              method === 'PATCH'
-                ? 'application/merge-patch+json'
-                : 'application/json',
-          }),
-      ...init.headers,
-    },
-    body:
-      init.body === undefined || raw
-        ? (init.body as Blob | undefined)
-        : JSON.stringify(init.body),
-  });
-  if (!response.ok) throw await failure(response);
-  init.etag?.(response.headers.get('etag') ?? '');
-  if (
-    method !== 'GET' &&
-    method !== 'HEAD' &&
-    (path.startsWith('/settings') ||
-      path.startsWith('/auth') ||
-      path.endsWith('/reload'))
-  )
-    clearCatalogCache();
-  return response;
-}
+export const apiClient = createClient<paths, 'application/json'>({
+  baseUrl: '/api',
+  headers: { accept: 'application/json' },
+  Request: ApiRequest as unknown as typeof Request,
+  fetch: wrapFetch(apiFetch),
+  bodySerializer: (body: unknown) =>
+    body instanceof Blob ? (body as unknown as string) : JSON.stringify(body),
+});
+apiClient.use(middleware);
 
 // The daemon answers problems as RFC 9457 bodies; `albedo web` uses {error}.
-async function failure(response: Response): Promise<ApiError> {
-  const body = await response.json().catch(() => null);
-  const problem = body?.error ?? body ?? {};
+export function apiProblem(response: Response, body?: unknown): ApiError {
+  const record =
+    body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const problem = (
+    record.error && typeof record.error === 'object' ? record.error : record
+  ) as Record<string, unknown>;
   return new ApiError(
     response.status,
-    problem.code ?? 'http_error',
-    problem.detail ?? problem.title ?? problem.message ?? response.statusText,
+    typeof problem.code === 'string' ? problem.code : 'http_error',
+    typeof problem.detail === 'string'
+      ? problem.detail
+      : typeof problem.title === 'string'
+        ? problem.title
+        : typeof problem.message === 'string'
+          ? problem.message
+          : response.statusText,
   );
 }
 
+export function unwrap<T>(result: {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}): T {
+  if (result.error !== undefined || !result.response.ok)
+    throw apiProblem(result.response, result.error);
+  return result.data as T;
+}
+
+async function requestRaw<T>(
+  method: string,
+  path: string,
+  init: {
+    query?: Record<string, unknown>;
+    headers?: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
+): Promise<{ data: T; response: Response }> {
+  const result = await apiClient.request(
+    method.toLowerCase() as 'get',
+    path as '/server',
+    {
+      ...(init.query ? { params: { query: init.query } } : {}),
+      ...(init.headers ? { headers: init.headers } : {}),
+      ...(init.body !== undefined ? { body: init.body as never } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
+    },
+  );
+  return { data: unwrap(result) as T, response: result.response };
+}
+
+/** Sends an arbitrary `/api` operation path (such as a declared slash-command binding). */
+export async function sendRaw(
+  method: string,
+  path: string,
+  init: {
+    query?: Record<string, unknown>;
+    headers?: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
+): Promise<unknown> {
+  const { data } = await requestRaw(method, path, init);
+  return data ?? null;
+}
+
 export type PairedBrowser = components['schemas']['IrohBrowser'];
-type PairedBrowsers = components['schemas']['IrohBrowsers'];
 type PairingInvitation = components['schemas']['IrohInvitation'];
 
 /**
@@ -128,37 +238,48 @@ type PairingInvitation = components['schemas']['IrohInvitation'];
  * `fetch` sends it over another connection than the page's.
  */
 export async function pairingSettings(signal?: AbortSignal, fetch?: Fetch) {
-  let etag = '';
-  const listing = await request<PairedBrowsers>(
-    'GET',
-    '/server/iroh/browsers',
-    {
-      signal,
-      fetch,
-      headers: { 'X-Albedo-Pairing': '1' },
-      etag: (value) => (etag = value),
-    },
-  );
-  return { ...listing, etag };
-}
-
-export function createPairingInvitation(name: string) {
-  return request<PairingInvitation>('POST', '/server/iroh/invitations', {
-    body: name ? { name } : {},
+  const result = await apiClient.GET('/server/iroh/browsers', {
     headers: { 'X-Albedo-Pairing': '1' },
+    signal,
+    ...(fetch ? { fetch: wrapFetch(fetch) } : {}),
   });
+  return {
+    ...unwrap(result),
+    etag: result.response.headers.get('etag') ?? '',
+  };
 }
 
-export function changePairedBrowser(id: string, name?: string) {
-  return request<void>(
-    name === undefined ? 'DELETE' : 'PATCH',
-    `/server/iroh/browsers/${encodeURIComponent(id)}`,
-    {
-      body: name === undefined ? undefined : { name },
-      headers: {
-        'X-Albedo-Pairing': '1',
-      },
-    },
+export async function createPairingInvitation(
+  name: string,
+): Promise<PairingInvitation> {
+  return unwrap(
+    await apiClient.POST('/server/iroh/invitations', {
+      headers: { 'X-Albedo-Pairing': '1' },
+      body: name ? { name } : {},
+    }),
+  );
+}
+
+export async function changePairedBrowser(
+  id: string,
+  name?: string,
+): Promise<void> {
+  const headers = { 'X-Albedo-Pairing': '1' };
+  if (name === undefined) {
+    unwrap(
+      await apiClient.DELETE('/server/iroh/browsers/{signer_id}', {
+        params: { path: { signer_id: id } },
+        headers,
+      }),
+    );
+    return;
+  }
+  unwrap(
+    await apiClient.PATCH('/server/iroh/browsers/{signer_id}', {
+      params: { path: { signer_id: id } },
+      headers,
+      body: { name },
+    }),
   );
 }
 
@@ -170,18 +291,18 @@ export function changePairedBrowser(id: string, name?: string) {
 export async function changePairingAddresses(
   etag: string,
   change: components['schemas']['IrohAddressPatch'],
+  fetch?: Fetch,
 ) {
-  let next = '';
-  const addresses = await request<components['schemas']['IrohAddresses']>(
-    'PATCH',
-    '/server/iroh',
-    {
-      body: change,
-      headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
-      etag: (value) => (next = value),
-    },
-  );
-  return { ...addresses, etag: next };
+  const result = await apiClient.PATCH('/server/iroh', {
+    params: { header: { 'If-Match': etag } },
+    headers: { 'X-Albedo-Pairing': '1' },
+    body: change,
+    ...(fetch ? { fetch: wrapFetch(fetch) } : {}),
+  });
+  return {
+    ...unwrap(result),
+    etag: result.response.headers.get('etag') ?? '',
+  };
 }
 
 export type PairingMove = components['schemas']['IrohMove'];
@@ -190,14 +311,16 @@ export type PairingMove = components['schemas']['IrohMove'];
  * Asks to move the relay from a paired browser. The answer is a pending move
  * to confirm through the new relay, or the addresses when nothing moved.
  */
-export function preparePairingMove(etag: string, relay: string | null) {
-  return request<PairingMove | components['schemas']['IrohAddresses']>(
-    'POST',
-    '/server/iroh/moves',
-    {
+export async function preparePairingMove(
+  etag: string,
+  relay: string | null,
+): Promise<PairingMove | components['schemas']['IrohAddresses']> {
+  return unwrap(
+    await apiClient.POST('/server/iroh/moves', {
+      params: { header: { 'If-Match': etag } },
+      headers: { 'X-Albedo-Pairing': '1' },
       body: { relay },
-      headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
-    },
+    }),
   );
 }
 
@@ -212,27 +335,28 @@ export async function confirmPairingMove(
   fetch: Fetch,
   signal?: AbortSignal,
 ): Promise<number> {
-  const response = await send(
-    'POST',
-    `/server/iroh/moves/${encodeURIComponent(move)}`,
-    { signal, fetch, headers: { 'X-Albedo-Pairing': '1' } },
-  );
-  response.body?.cancel().catch(() => {});
-  return response.status;
-}
-
-export function disablePairing() {
-  return request<void>('DELETE', '/server/iroh', {
+  const result = await apiClient.POST('/server/iroh/moves/{move}', {
+    params: { path: { move } },
     headers: { 'X-Albedo-Pairing': '1' },
+    fetch: wrapFetch(fetch),
+    parseAs: 'stream',
+    signal,
   });
+  const body = unwrap(result);
+  body?.cancel().catch(() => {});
+  return result.response.status;
 }
 
-function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return request<T>('GET', path, { signal });
+export async function disablePairing(): Promise<void> {
+  unwrap(
+    await apiClient.DELETE('/server/iroh', {
+      headers: { 'X-Albedo-Pairing': '1' },
+    }),
+  );
 }
 
 // Older sessions may lack either time; activity falls back to creation.
-export function listSessions(
+export async function listSessions(
   signal?: AbortSignal,
   options: {
     filter?: SessionFilter;
@@ -240,20 +364,26 @@ export function listSessions(
     next?: string | null;
   } = {},
 ): Promise<Page<Session>> {
-  const query = new URLSearchParams({
-    scope: 'roots',
-    limit: String(options.limit ?? 200),
-  });
-  for (const [name, value] of Object.entries(options.filter ?? {}))
-    if (value !== undefined) query.set(name, String(value));
-  if (options.next) query.set('next', options.next);
-  return get<Page<Session>>(`/sessions?${query}`, signal).then((page) => ({
+  const page = unwrap(
+    await apiClient.GET('/sessions', {
+      params: {
+        query: {
+          scope: 'roots',
+          limit: options.limit ?? 200,
+          ...options.filter,
+          ...(options.next ? { next: options.next } : {}),
+        },
+      },
+      signal,
+    }),
+  ) as Page<Session>;
+  return {
     next: page.next,
     items: page.items.map((session) => ({
       ...session,
       activity_at: session.activity_at ?? session.created_at,
     })),
-  }));
+  };
 }
 
 export type ContentPart = HistoryEntry['content'][number];
@@ -264,15 +394,24 @@ export type MailMetadata = components['schemas']['MailMetadata'];
 export type HistoryPage = components['schemas']['HistoryPage'];
 
 /** A page of a session's transcript, oldest first: the newest page, or the one before or after a position. */
-export function readHistory(
+export async function readHistory(
   sessionId: string,
   at: { before?: number; after?: number; limit?: number } = {},
   signal?: AbortSignal,
 ): Promise<HistoryPage> {
-  const query = new URLSearchParams({ limit: String(at.limit ?? 100) });
-  if (at.before !== undefined) query.set('before', String(at.before));
-  if (at.after !== undefined) query.set('after', String(at.after));
-  return get(`/sessions/${sessionId}/history?${query}`, signal);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/history', {
+      params: {
+        path: { session_id: sessionId },
+        query: {
+          limit: at.limit ?? 100,
+          ...(at.before !== undefined ? { before: at.before } : {}),
+          ...(at.after !== undefined ? { after: at.after } : {}),
+        },
+      },
+      signal,
+    }),
+  ) as HistoryPage;
 }
 
 export type RequestRecord = components['schemas']['ProviderRequestRecord'];
@@ -281,47 +420,69 @@ export type RequestRecord = components['schemas']['ProviderRequestRecord'];
  * A page of a session's provider requests, oldest first: every model call
  * with its timing and tokens. `after` is a request's sequence.
  */
-export function readRequests(
+export async function readRequests(
   sessionId: string,
   after = 0,
   limit = 200,
   signal?: AbortSignal,
   since?: number,
 ): Promise<{ items: RequestRecord[]; next: string | null }> {
-  const query = new URLSearchParams({
-    after: String(after),
-    limit: String(limit),
-  });
-  if (since !== undefined) query.set('since_ms', String(since));
-  return get(`/sessions/${sessionId}/requests?${query}`, signal);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/requests', {
+      params: {
+        path: { session_id: sessionId },
+        query: {
+          after,
+          limit,
+          ...(since !== undefined ? { since_ms: since } : {}),
+        },
+      },
+      signal,
+    }),
+  );
 }
 
 /** One session as the daemon has it now, without its history. */
-export function getSession(
+export async function getSession(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<components['schemas']['Session']> {
-  return get(`/sessions/${sessionId}?tail=0`, signal);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}', {
+      params: { path: { session_id: sessionId }, query: { tail: 0 } },
+      signal,
+    }),
+  );
 }
 
 export type ContextWindow = components['schemas']['ContextWindow'];
 
 /** The window the session compacts against, which the context meter measures its share by. */
-export function getContextWindow(
+export async function getContextWindow(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<ContextWindow> {
-  return get(`/sessions/${sessionId}/context-window`, signal);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/context-window', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  );
 }
 
 export type ContextSummary = components['schemas']['ContextSummary'];
 
 /** The prepared request's section summary and compaction threshold, without preparing a request. */
-export function getContextSummary(
+export async function getContextSummary(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<ContextSummary> {
-  return get(`/sessions/${sessionId}/context`, signal);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/context', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  );
 }
 
 /** Compacts the session's model context now (optionally switching to `strategy` first). */
@@ -333,11 +494,15 @@ interface PendingCompaction {
 }
 const pendingCompactions = new Map<string, PendingCompaction>();
 
-export function readCompaction(
+export async function readCompaction(
   sessionId: string,
   actionId: string,
 ): Promise<CompactionReceipt> {
-  return get(`/sessions/${sessionId}/compactions/${actionId}`);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/compactions/{action_id}', {
+      params: { path: { session_id: sessionId, action_id: actionId } },
+    }),
+  );
 }
 
 export async function compactSession(
@@ -377,12 +542,14 @@ async function observeCompaction(
   resumed: boolean,
 ): Promise<CompactionResult> {
   const strategy = action.strategy;
-  const url = `/sessions/${sessionId}/compactions/${action.id}`;
   async function submit(): Promise<CompactionReceipt> {
     try {
-      return await request<CompactionReceipt>('PUT', url, {
-        body: strategy ? { strategy } : {},
-      });
+      return unwrap(
+        await apiClient.PUT('/sessions/{session_id}/compactions/{action_id}', {
+          params: { path: { session_id: sessionId, action_id: action.id } },
+          body: strategy ? { strategy } : {},
+        }),
+      );
     } catch (error) {
       if (error instanceof ApiError && error.status < 500) {
         if (error.code !== 'identity_expired')
@@ -442,16 +609,15 @@ async function observeCompaction(
 }
 
 /** Reloads a session's active extension composition so saved selection changes take effect. */
-export function reloadSession(
+export async function reloadSession(
   sessionId: string,
   target: 'session' | 'models' | 'both' = 'session',
 ): Promise<components['schemas']['ReloadResult']> {
-  return request<components['schemas']['ReloadResult']>(
-    'POST',
-    `/sessions/${sessionId}/reload`,
-    {
+  return unwrap(
+    await apiClient.POST('/sessions/{session_id}/reload', {
+      params: { path: { session_id: sessionId } },
       body: { target },
-    },
+    }),
   );
 }
 
@@ -466,9 +632,8 @@ export type WebSearchChange =
 export async function listWebSearchProviders(
   signal?: AbortSignal,
 ): Promise<WebSearchProvider[]> {
-  const page = await get<components['schemas']['WebSearchProviderPage']>(
-    '/extensions/web-search/providers',
-    signal,
+  const page = unwrap(
+    await apiClient.GET('/extensions/web-search/providers', { signal }),
   );
   return page.items.map((item) => item.value);
 }
@@ -479,11 +644,12 @@ export async function changeWebSearchProvider(
   name: string,
   change: WebSearchChange,
 ): Promise<WebSearchProvider> {
-  const result = await request<
-    components['schemas']['WebSearchProviderChange']
-  >('POST', `/extensions/web-search/providers/${encodeURIComponent(name)}`, {
-    body: { change },
-  });
+  const result = unwrap(
+    await apiClient.POST('/extensions/web-search/providers/{name}', {
+      params: { path: { name } },
+      body: { change },
+    }),
+  );
   return result.resource.value;
 }
 
@@ -491,9 +657,11 @@ export async function changeWebSearchProvider(
 export async function listGlobalExtensions(
   signal?: AbortSignal,
 ): Promise<GlobalExtension[]> {
-  const server = await get<components['schemas']['Server']>(
-    '/server?include=extensions',
-    signal,
+  const server = unwrap(
+    await apiClient.GET('/server', {
+      params: { query: { include: 'extensions' } },
+      signal,
+    }),
   );
   if (!Array.isArray(server.extension_inventory))
     throw new Error('The daemon sent a malformed global extension inventory.');
@@ -535,9 +703,18 @@ async function sessionCatalog(
   const candidates: CatalogCandidate[] = [];
   let next: string | null = null;
   do {
-    const page: components['schemas']['Catalog'] = await get(
-      `/sessions/${sessionId}/catalog?kind=extensions&limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`,
-      signal,
+    const page: components['schemas']['Catalog'] = unwrap(
+      await apiClient.GET('/sessions/{session_id}/catalog', {
+        params: {
+          path: { session_id: sessionId },
+          query: {
+            kind: 'extensions',
+            limit: 200,
+            ...(next ? { next } : {}),
+          },
+        },
+        signal,
+      }),
     );
     if (page.discovery_failure) throw new Error(page.discovery_failure.detail);
     candidates.push(...(page.discovery?.candidates ?? []));
@@ -547,15 +724,18 @@ async function sessionCatalog(
 }
 
 async function readETag(
-  url: string,
-  init: RequestInit,
+  call: Promise<{
+    data?: ReadableStream<Uint8Array> | null;
+    error?: unknown;
+    response: Response;
+  }>,
 ): Promise<string | null> {
-  const response = await apiFetch(url, init);
-  if (!response.ok) throw await failure(response);
+  const result = await call;
+  const body = unwrap(result);
   // These callers only need the validator. Release the response stream even
   // when a transport waits for the reader before pulling any body bytes.
-  void response.body?.cancel().catch(() => {});
-  return response.headers.get('etag');
+  void body?.cancel().catch(() => {});
+  return result.response.headers.get('etag');
 }
 
 /** The installed extensions and the validators for the two choice columns.
@@ -566,8 +746,16 @@ export async function extensionChoices(
 ): Promise<ExtensionChoices> {
   if (sessionId === undefined) return globalExtensionChoices(signal);
   const [configuration, settings] = await Promise.all([
-    readETag(`/api/sessions/${sessionId}/configuration`, { signal }),
-    readETag('/api/settings/extensions', { signal }),
+    readETag(
+      apiClient.GET('/sessions/{session_id}/configuration', {
+        params: { path: { session_id: sessionId } },
+        parseAs: 'stream',
+        signal,
+      }),
+    ),
+    readETag(
+      apiClient.GET('/settings/extensions', { parseAs: 'stream', signal }),
+    ),
   ]);
   const candidates = await sessionCatalog(sessionId, signal);
   return {
@@ -588,7 +776,9 @@ export async function extensionChoices(
 async function globalExtensionChoices(
   signal?: AbortSignal,
 ): Promise<ExtensionChoices> {
-  const settings = await readETag('/api/settings/extensions', { signal });
+  const settings = await readETag(
+    apiClient.GET('/settings/extensions', { parseAs: 'stream', signal }),
+  );
   const inventory = await listGlobalExtensions(signal);
   const [session] = (await listSessions(signal)).items;
   const described = new Map<string, CatalogCandidate['extension']>();
@@ -628,47 +818,57 @@ async function globalExtensionChoices(
 
 /** Saves against the choices on screen; stale choices are never retried. A
  * session is needed only for the session scope. */
-export function selectExtensions(
+export async function selectExtensions(
   sessionId: string | undefined,
   scope: 'global' | 'session',
   choices: Record<string, boolean | null>,
   etag: string,
 ): Promise<unknown> {
-  return request(
-    'PATCH',
-    scope === 'global'
-      ? '/settings/extensions'
-      : `/sessions/${sessionId}/configuration`,
-    {
-      body:
-        scope === 'global'
-          ? { defaults: choices }
-          : { selection: { extensions: choices } },
-      headers: { 'if-match': etag },
-    },
+  if (scope === 'global') {
+    return unwrap(
+      await apiClient.PATCH('/settings/extensions', {
+        params: { header: { 'If-Match': etag } },
+        body: { defaults: choices },
+      }),
+    );
+  }
+  return unwrap(
+    await apiClient.PATCH('/sessions/{session_id}/configuration', {
+      params: {
+        path: { session_id: sessionId! },
+        header: { 'If-Match': etag },
+      },
+      body: { selection: { extensions: choices } },
+    }),
   );
 }
 
 /** The sessions a session started: its child agents, with their own status. */
-export function listChildren(
+export async function listChildren(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<Session[]> {
-  return get<Page<Session>>(
-    `/sessions?parent_id=${encodeURIComponent(sessionId)}&limit=200`,
-    signal,
-  ).then((page) => page.items);
+  const page = unwrap(
+    await apiClient.GET('/sessions', {
+      params: { query: { parent_id: sessionId, limit: 200 } },
+      signal,
+    }),
+  );
+  return page.items;
 }
 
 /** A whole family: the root session and every agent under it, however deep, with their own status. */
-export function listFamily(
+export async function listFamily(
   rootId: string,
   signal?: AbortSignal,
 ): Promise<Session[]> {
-  return get<Page<Session>>(
-    `/sessions?family_id=${encodeURIComponent(rootId)}&limit=200`,
-    signal,
-  ).then((page) => page.items);
+  const page = unwrap(
+    await apiClient.GET('/sessions', {
+      params: { query: { family_id: rootId, limit: 200 } },
+      signal,
+    }),
+  );
+  return page.items;
 }
 
 type ContentPage = components['schemas']['EntryContentPage'];
@@ -684,7 +884,7 @@ export async function readEntryContent(
   let next: string | null = null;
   do {
     const query: string = next ? `?next=${encodeURIComponent(next)}` : '';
-    const page: ContentPage = await get(`${url}${query}`);
+    const page = (await sendRaw('GET', `${url}${query}`)) as ContentPage;
     for (const part of page.parts)
       fields[part.field] = (fields[part.field] ?? '') + part.text;
     next = page.next;
@@ -704,11 +904,17 @@ export async function readContentBatch(
   const fields = new Map<string, Record<string, string>>();
   let next: string | null = null;
   do {
-    const query = new URLSearchParams({ entries: ids.join(',') });
-    if (next) query.set('next', next);
-    const page: components['schemas']['EntryContentBatch'] = await get(
-      `/sessions/${sessionId}/history/content?${query}`,
-      signal,
+    const page: components['schemas']['EntryContentBatch'] = unwrap(
+      await apiClient.GET('/sessions/{session_id}/history/content', {
+        params: {
+          path: { session_id: sessionId },
+          query: {
+            entries: ids.join(','),
+            ...(next ? { next } : {}),
+          },
+        },
+        signal,
+      }),
     );
     for (const part of page.parts) {
       const entry = fields.get(part.entry_id) ?? {};
@@ -760,18 +966,19 @@ export function uuidv7(): string {
  * fresh, so a stop never reaches a later run.
  */
 export async function interruptSession(sessionId: string): Promise<string[]> {
-  const session = await get<components['schemas']['Session']>(
-    `/sessions/${sessionId}`,
+  const session = unwrap(
+    await apiClient.GET('/sessions/{session_id}', {
+      params: { path: { session_id: sessionId } },
+    }),
   );
-  const stopped = await request<components['schemas']['Interruption']>(
-    'POST',
-    `/sessions/${sessionId}/interrupt`,
-    {
+  const stopped = unwrap(
+    await apiClient.POST('/sessions/{session_id}/interrupt', {
+      params: { path: { session_id: sessionId } },
       body: {
         run_id: session.status.run_id,
         through_input_order: session.input_order,
       },
-    },
+    }),
   );
   return stopped.cancelled_input_ids;
 }
@@ -785,11 +992,12 @@ export async function submitShellCommand(
   id: string,
   command: string,
 ): Promise<ShellCommand> {
-  return request<{ shell_command: ShellCommand }>(
-    'PUT',
-    `/sessions/${sessionId}/shell-commands/${id}`,
-    { body: { command } },
-  ).then((value) => value.shell_command);
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/shell-commands/{command_id}', {
+      params: { path: { session_id: sessionId, command_id: id } },
+      body: { command },
+    }),
+  ).shell_command;
 }
 
 export async function getShellCommand(
@@ -797,20 +1005,26 @@ export async function getShellCommand(
   id: string,
   signal?: AbortSignal,
 ): Promise<ShellCommand> {
-  return get<{ shell_command: ShellCommand }>(
-    `/sessions/${sessionId}/shell-commands/${id}`,
-    signal,
-  ).then((value) => value.shell_command);
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/shell-commands/{command_id}', {
+      params: { path: { session_id: sessionId, command_id: id } },
+      signal,
+    }),
+  ).shell_command;
 }
 
 export async function stopShellCommand(
   sessionId: string,
   id: string,
 ): Promise<ShellCommand> {
-  return request<{ shell_command: ShellCommand }>(
-    'POST',
-    `/sessions/${sessionId}/shell-commands/${id}/stop`,
-  ).then((value) => value.shell_command);
+  return unwrap(
+    await apiClient.POST(
+      '/sessions/{session_id}/shell-commands/{command_id}/stop',
+      {
+        params: { path: { session_id: sessionId, command_id: id } },
+      },
+    ),
+  ).shell_command;
 }
 
 export async function readShellOutput(
@@ -820,51 +1034,66 @@ export async function readShellOutput(
   signal?: AbortSignal,
   limit = 65536,
 ): Promise<{ text: string; next_offset: number | null }> {
-  return get<components['schemas']['ShellCommandOutput']>(
-    `/sessions/${sessionId}/shell-commands/${id}/output?offset=${offset}&limit=${limit}`,
-    signal,
+  return unwrap(
+    await apiClient.GET(
+      '/sessions/{session_id}/shell-commands/{command_id}/output',
+      {
+        params: {
+          path: { session_id: sessionId, command_id: id },
+          query: { offset, limit },
+        },
+        signal,
+      },
+    ),
   );
 }
 
 /** One side question exchange: a question asked beside the session's turn, with its answer when it lands. */
 export type SideQuestion = components['schemas']['SideQuestion'];
 
-function sideQuestionCall(
-  method: string,
-  sessionId: string,
-  questionId: string,
-  body: unknown,
-  suffix = '',
-): Promise<SideQuestion> {
-  return request<{ side_question: SideQuestion }>(
-    method,
-    `/sessions/${sessionId}/side-questions/${questionId}${suffix}`,
-    { body },
-  ).then((value) => value.side_question);
-}
-
 /** Asks a side question with a retry-stable id; the same id and question answer the current exchange and start nothing. */
-export function askSideQuestion(
+export async function askSideQuestion(
   sessionId: string,
   questionId: string,
   question: string,
 ): Promise<SideQuestion> {
-  return sideQuestionCall('PUT', sessionId, questionId, { question });
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/side-questions/{question_id}', {
+      params: { path: { session_id: sessionId, question_id: questionId } },
+      body: { question },
+    }),
+  ).side_question;
 }
 
-export function patchSideQuestion(
+export async function patchSideQuestion(
   sessionId: string,
   questionId: string,
   dismissed: boolean,
 ): Promise<SideQuestion> {
-  return sideQuestionCall('PATCH', sessionId, questionId, { dismissed });
+  return unwrap(
+    await apiClient.PATCH(
+      '/sessions/{session_id}/side-questions/{question_id}',
+      {
+        params: { path: { session_id: sessionId, question_id: questionId } },
+        body: { dismissed },
+      },
+    ),
+  ).side_question;
 }
 
-export function cancelSideQuestion(
+export async function cancelSideQuestion(
   sessionId: string,
   questionId: string,
 ): Promise<SideQuestion> {
-  return sideQuestionCall('POST', sessionId, questionId, {}, '/cancel');
+  return unwrap(
+    await apiClient.POST(
+      '/sessions/{session_id}/side-questions/{question_id}/cancel',
+      {
+        params: { path: { session_id: sessionId, question_id: questionId } },
+        body: {},
+      },
+    ),
+  ).side_question;
 }
 
 /**
@@ -878,18 +1107,19 @@ export async function continueSideQuestion(
   newSessionId: string,
 ): Promise<components['schemas']['Session']> {
   try {
-    return await request<components['schemas']['Session']>(
-      'PUT',
-      `/sessions/${newSessionId}`,
-      {
+    return unwrap(
+      await apiClient.PUT('/sessions/{session_id}', {
+        params: {
+          path: { session_id: newSessionId },
+          header: { 'If-None-Match': '*' },
+        },
         body: {
           kind: 'side_question',
           source_session_id: sourceSessionId,
           side_question_id: questionId,
           name: null,
         },
-        headers: { 'if-none-match': '*' },
-      },
+      }),
     );
   } catch (error) {
     const existing = await getSession(newSessionId).catch(() => null);
@@ -909,22 +1139,23 @@ let sideQuestionsSupport: Promise<boolean> | undefined;
 
 /** Whether the daemon offers side questions (`side_questions` capability); read once per page. */
 export function sideQuestionsSupported(): Promise<boolean> {
-  return (sideQuestionsSupport ??= get<components['schemas']['Server']>(
-    '/server',
-  ).then(
-    (server) => (server.capabilities.side_questions ?? 0) >= 2,
-    () => {
-      sideQuestionsSupport = undefined;
-      return false;
-    },
-  ));
+  return (sideQuestionsSupport ??= apiClient
+    .GET('/server')
+    .then(unwrap)
+    .then(
+      (server) => (server.capabilities.side_questions ?? 0) >= 2,
+      () => {
+        sideQuestionsSupport = undefined;
+        return false;
+      },
+    ));
 }
 
 /** The API digest the daemon reports, or null when it predates the field. */
 export async function readApiDigest(
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const server = await get<components['schemas']['Server']>('/server', signal);
+  const server = unwrap(await apiClient.GET('/server', { signal }));
   return server.api_digest ?? null;
 }
 
@@ -934,36 +1165,51 @@ export type Job = components['schemas']['JobRecord'];
 export type JobPage = components['schemas']['JobOutputPage'];
 
 /** The session's jobs, newest first, finished ones too while the kernel keeps their output. */
-export function listJobs(
+export async function listJobs(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<Job[]> {
-  return get<components['schemas']['JobRecordCollection']>(
-    `/extensions/run/sessions/${sessionId}/jobs/recent`,
-    signal,
-  ).then((page) => page.items);
+  return unwrap(
+    await apiClient.GET('/extensions/run/sessions/{session_id}/jobs/recent', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  ).items;
 }
 
 /** A page of a job's output: from `offset`, or the last page when there is none. */
-export function readJobOutput(
+export async function readJobOutput(
   sessionId: string,
   jobId: string,
   offset?: number,
   signal?: AbortSignal,
 ): Promise<JobPage> {
-  const query = new URLSearchParams({ limit: '65536' });
-  if (offset !== undefined) query.set('offset', String(offset));
-  return get(
-    `/extensions/run/sessions/${sessionId}/jobs/${encodeURIComponent(jobId)}/output?${query}`,
-    signal,
+  return unwrap(
+    await apiClient.GET(
+      '/extensions/run/sessions/{session_id}/jobs/{job_id}/output',
+      {
+        params: {
+          path: { session_id: sessionId, job_id: jobId },
+          query: {
+            limit: 65536,
+            ...(offset !== undefined ? { offset } : {}),
+          },
+        },
+        signal,
+      },
+    ),
   );
 }
 
 /** Stops the job's process group; the kernel answers once it is gone. */
 export async function stopJob(sessionId: string, jobId: string): Promise<void> {
-  await request(
-    'POST',
-    `/extensions/run/sessions/${sessionId}/jobs/${encodeURIComponent(jobId)}/stop`,
+  unwrap(
+    await apiClient.POST(
+      '/extensions/run/sessions/{session_id}/jobs/{job_id}/stop',
+      {
+        params: { path: { session_id: sessionId, job_id: jobId } },
+      },
+    ),
   );
 }
 
@@ -972,21 +1218,30 @@ export type RecentWorkspace = components['schemas']['RecentWorkspace'];
 
 export type Directory = components['schemas']['WorkspaceDirectory'];
 
-export function recentWorkspaces(
+export async function recentWorkspaces(
   worktree: boolean | undefined,
   signal: AbortSignal,
 ): Promise<RecentWorkspace[]> {
-  const query = new URLSearchParams({ limit: '200' });
-  if (worktree !== undefined) query.set('worktree', String(worktree));
-  return get<Page<RecentWorkspace>>(`/workspaces?${query}`, signal).then(
-    (page) => page.items,
-  );
+  const page = unwrap(
+    await apiClient.GET('/workspaces', {
+      params: {
+        query: {
+          limit: 200,
+          ...(worktree !== undefined ? { worktree } : {}),
+        },
+      },
+      signal,
+    }),
+  ) as Page<RecentWorkspace>;
+  return page.items;
 }
 
-export function browse(location: string): Promise<Directory> {
-  return get<Directory>(
-    `/workspaces?location=${encodeURIComponent(location)}&limit=200`,
-  );
+export async function browse(location: string): Promise<Directory> {
+  return unwrap(
+    await apiClient.GET('/workspaces', {
+      params: { query: { location, limit: 200 } },
+    }),
+  ) as Directory;
 }
 
 /** A folder's directories and files, for the diff client's tree: its pages read in turn, at most `cap` entries. */
@@ -995,14 +1250,20 @@ export async function browseFiles(
   cap = 2000,
   signal?: AbortSignal,
 ): Promise<Directory> {
-  const base = `/workspaces?location=${encodeURIComponent(location)}&include=files&limit=200`;
-  const first = await get<Directory>(base, signal);
+  const first = unwrap(
+    await apiClient.GET('/workspaces', {
+      params: { query: { location, include: 'files', limit: 200 } },
+      signal,
+    }),
+  ) as Directory;
   const items = [...first.items];
   for (let next = first.next; next && items.length < cap;) {
-    const page = await get<Directory>(
-      `${base}&next=${encodeURIComponent(next)}`,
-      signal,
-    );
+    const page = unwrap(
+      await apiClient.GET('/workspaces', {
+        params: { query: { location, include: 'files', limit: 200, next } },
+        signal,
+      }),
+    ) as Directory;
     items.push(...page.items);
     next = page.next;
   }
@@ -1012,14 +1273,16 @@ export async function browseFiles(
 /** One text file on the machine of the session's workspace. */
 export type FileText = components['schemas']['SessionFile'];
 
-export function readFile(
+export async function readFile(
   sessionId: string,
   path: string,
   signal?: AbortSignal,
 ): Promise<FileText> {
-  return get<FileText>(
-    `/sessions/${sessionId}/files?path=${encodeURIComponent(path)}`,
-    signal,
+  return unwrap(
+    await apiClient.GET('/sessions/{session_id}/files', {
+      params: { path: { session_id: sessionId }, query: { path } },
+      signal,
+    }),
   );
 }
 
@@ -1040,29 +1303,32 @@ export async function readChanges(
   etag?: string,
   signal?: AbortSignal,
 ): Promise<{ etag: string; changes: CheckoutChanges } | null> {
-  const response = await apiFetch(
-    `/api/sessions/${sessionId}/changes?base=${base}`,
+  const { data, error, response } = await apiClient.GET(
+    '/sessions/{session_id}/changes',
     {
-      signal,
-      headers: {
-        accept: 'application/json',
-        ...(etag ? { 'if-none-match': etag } : {}),
+      params: {
+        path: { session_id: sessionId },
+        query: { base },
+        ...(etag ? { header: { 'If-None-Match': etag } } : {}),
       },
+      signal,
     },
   );
   if (response.status === 304) return null;
-  if (!response.ok) throw await failure(response);
+  if (error !== undefined || !response.ok) throw apiProblem(response, error);
   return {
     etag: response.headers.get('etag') ?? '',
-    changes: await response.json(),
+    changes: data!,
   };
 }
 
 /** The ssh hosts the daemon knows of: ones sessions worked on and its ssh config's, with their cached probe state. */
-export function knownHosts(): Promise<components['schemas']['Host'][]> {
-  return get<components['schemas']['HostPage']>('/hosts?limit=200').then(
-    (page) => page.items,
-  );
+export async function knownHosts(): Promise<components['schemas']['Host'][]> {
+  return unwrap(
+    await apiClient.GET('/hosts', {
+      params: { query: { limit: 200 } },
+    }),
+  ).items;
 }
 
 /** A provider profile: an account and endpoint, with the model and effort a new session starts on. */
@@ -1108,9 +1374,9 @@ export function profiles(): Promise<ProfilesResult> {
   if (cachedProfiles && Date.now() - cachedProfiles.at < CATALOG_TTL_MS)
     return Promise.resolve(cachedProfiles.value);
   if (inflightProfiles) return inflightProfiles;
-  inflightProfiles = get<components['schemas']['ProviderSettings']>(
-    '/settings/providers',
-  )
+  inflightProfiles = apiClient
+    .GET('/settings/providers')
+    .then(unwrap)
     .then((providers) => {
       const list = Object.entries(providers.profiles).map(([id, profile]) => ({
         ...profile,
@@ -1147,10 +1413,18 @@ export function models(
     const items: Model[] = [];
     let next: string | null = null;
     do {
-      const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
-      const page: Page<Model> = await get(
-        `/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}${initial ? '&initial=true' : ''}${query}`,
-      );
+      const page = unwrap(
+        await apiClient.GET('/models', {
+          params: {
+            query: {
+              provider_profile: profile,
+              ...(sessionId ? { session: sessionId } : {}),
+              ...(initial ? { initial: 'true' as const } : {}),
+              ...(next ? { next } : {}),
+            },
+          },
+        }),
+      ) as Page<Model>;
       items.push(...page.items);
       next = page.next;
     } while (next);
@@ -1171,8 +1445,17 @@ export async function providerModels(
   const items: Model[] = [];
   let next: string | null = null;
   do {
-    const query = `provider=${encodeURIComponent(extension)}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
-    const page: Page<Model> = await get(`/models?${query}`);
+    const page = unwrap(
+      await apiClient.GET('/models', {
+        params: {
+          query: {
+            provider: extension,
+            ...(endpoint ? { endpoint } : {}),
+            ...(next ? { next } : {}),
+          },
+        },
+      }),
+    ) as Page<Model>;
     items.push(...page.items);
     next = page.next;
   } while (next);
@@ -1194,10 +1477,15 @@ export async function createSession(
 ): Promise<Session> {
   // If-None-Match makes the PUT a create: it never replaces a session.
   try {
-    return await request<Session>('PUT', `/sessions/${sessionId}`, {
-      body: { kind: 'new', workspace, ...choice },
-      headers: { 'if-none-match': '*' },
-    });
+    return unwrap(
+      await apiClient.PUT('/sessions/{session_id}', {
+        params: {
+          path: { session_id: sessionId },
+          header: { 'If-None-Match': '*' },
+        },
+        body: { kind: 'new', workspace, ...choice },
+      }),
+    );
   } catch (error) {
     // A lost response may follow a committed creation. Never allocate another
     // identity or reuse an existing one without proving the submitted intent.
@@ -1233,11 +1521,16 @@ export async function configureSession(
 ) {
   if (!etag)
     throw new Error('Read the session before changing its configuration.');
-  const url = `/sessions/${sessionId}/configuration`;
   try {
-    const result = await request<
-      components['schemas']['SessionConfigurationChange']
-    >('PATCH', url, { body: change, headers: { 'if-match': etag } });
+    const result = unwrap(
+      await apiClient.PATCH('/sessions/{session_id}/configuration', {
+        params: {
+          path: { session_id: sessionId },
+          header: { 'If-Match': etag },
+        },
+        body: change as components['schemas']['SessionPatch'],
+      }),
+    );
     return result.resource;
   } catch (error) {
     if (error instanceof ApiError && error.status === 412)
@@ -1256,10 +1549,15 @@ export async function moveWorkspace(
   workspace: string,
 ): Promise<void> {
   const session = await getSession(sessionId);
-  await request('POST', `/sessions/${sessionId}/workspace`, {
-    body: { workspace, family_revision: session.family_revision },
-    headers: { 'if-match': session.configuration_resource.etag },
-  });
+  unwrap(
+    await apiClient.POST('/sessions/{session_id}/workspace', {
+      params: {
+        path: { session_id: sessionId },
+        header: { 'If-Match': session.configuration_resource!.etag },
+      },
+      body: { workspace, family_revision: session.family_revision },
+    }),
+  );
 }
 
 export type TransferPreflight = components['schemas']['TransferPreflight'];
@@ -1269,19 +1567,21 @@ export type SessionMoved = components['schemas']['SessionMoved'];
 export type MoveBinding = components['schemas']['MoveBinding'];
 
 /** Whether the session could move to the daemon on target's host now; the daemon answers within about ten seconds. */
-export function preflightMove(
+export async function preflightMove(
   sessionId: string,
   target: string,
   signal?: AbortSignal,
 ): Promise<TransferPreflight> {
-  return get(
-    `/transfers/preflight?${new URLSearchParams({ session_id: sessionId, target })}`,
-    signal,
+  return unwrap(
+    await apiClient.GET('/transfers/preflight', {
+      params: { query: { session_id: sessionId, target } },
+      signal,
+    }),
   );
 }
 
 /** Starts moving the session to target's daemon, or answers the move already under `transferId`; `profiles` names the target profile for each session preflight offered alternatives for. */
-export function startMove(
+export async function startMove(
   sessionId: string,
   transferId: string,
   target: string,
@@ -1290,19 +1590,33 @@ export function startMove(
   const body = Object.keys(profiles).length
     ? { transfer_id: transferId, target, profiles }
     : { transfer_id: transferId, target };
-  return request('POST', `/sessions/${sessionId}/move`, { body });
+  return unwrap(
+    await apiClient.POST('/sessions/{session_id}/move', {
+      params: { path: { session_id: sessionId } },
+      body,
+    }),
+  );
 }
 
-export function readMove(
+export async function readMove(
   transferId: string,
   signal?: AbortSignal,
 ): Promise<Move> {
-  return get(`/transfers/${transferId}`, signal);
+  return unwrap(
+    await apiClient.GET('/transfers/{transfer_id}', {
+      params: { path: { transfer_id: transferId } },
+      signal,
+    }),
+  );
 }
 
 /** Disarms every binding the move's checklist lists and finishes the move; a partial failure answers the move still in checklist, each binding with its status. */
-export function finishMove(transferId: string): Promise<Move> {
-  return request('POST', `/transfers/${transferId}/finish`);
+export async function finishMove(transferId: string): Promise<Move> {
+  return unwrap(
+    await apiClient.POST('/transfers/{transfer_id}/finish', {
+      params: { path: { transfer_id: transferId } },
+    }),
+  );
 }
 
 /** An MCP server and its OAuth sign-in, as the mcp settings group reports them; tokens never reach the page. */
@@ -1318,19 +1632,26 @@ export type Account = components['schemas']['Account'];
 export type LoginProvider = components['schemas']['LoginProvider'];
 export type LoginTerms = components['schemas']['LoginTerms'];
 
-export function readAuth(signal?: AbortSignal): Promise<Auth> {
-  return get('/auth', signal);
+export async function readAuth(signal?: AbortSignal): Promise<Auth> {
+  return unwrap(await apiClient.GET('/auth', { signal }));
 }
 
 /** Starts a provider sign-in at a fresh id; browser and manual flows send no values. */
-export function startLogin(
+export async function startLogin(
   provider: string,
   flow: 'browser' | 'manual' | 'device' | 'form',
   values: Record<string, unknown> = {},
 ): Promise<Login> {
-  return request('PUT', `/auth/logins/${uuidv7()}`, {
-    body: { provider, flow, values },
-  });
+  return unwrap(
+    await apiClient.PUT('/auth/logins/{login_id}', {
+      params: { path: { login_id: uuidv7() } },
+      body: {
+        provider,
+        flow,
+        values: values as components['schemas']['LoginRequest']['values'],
+      },
+    }),
+  );
 }
 
 /** Hands the daemon a pasted callback URL or code for a manual sign-in. */
@@ -1338,34 +1659,60 @@ export async function answerLogin(
   id: string,
   response: string,
 ): Promise<Login> {
-  const etag = await readETag(`/api/auth/logins/${id}`, {
-    headers: { accept: 'application/json' },
-  });
-  return request('PATCH', `/auth/logins/${id}`, {
-    body: { response },
-    headers: { 'if-match': etag ?? '*' },
-  });
+  const etag = await readETag(
+    apiClient.GET('/auth/logins/{login_id}', {
+      params: { path: { login_id: id } },
+      parseAs: 'stream',
+    }),
+  );
+  return unwrap(
+    await apiClient.PATCH('/auth/logins/{login_id}', {
+      params: {
+        path: { login_id: id },
+        header: { 'If-Match': etag ?? '*' },
+      },
+      body: { response },
+    }),
+  );
 }
 
-export function saveKeyAccount(
+export async function saveKeyAccount(
   provider: string,
   endpoint: string,
   apiKey: string,
   label: string,
 ): Promise<Account> {
-  return request('PUT', `/auth/keys/${uuidv7()}`, {
-    body: { provider, endpoint, api_key: apiKey, ...(label ? { label } : {}) },
-  });
+  return unwrap(
+    await apiClient.PUT('/auth/keys/{account_id}', {
+      params: { path: { account_id: uuidv7() } },
+      body: {
+        provider,
+        endpoint,
+        api_key: apiKey,
+        ...(label ? { label } : {}),
+      },
+    }),
+  );
 }
 
-export function renameAccount(id: string, label: string): Promise<Account> {
-  return request('PATCH', `/auth/accounts/${encodeURIComponent(id)}`, {
-    body: { label },
-  });
+export async function renameAccount(
+  id: string,
+  label: string,
+): Promise<Account> {
+  return unwrap(
+    await apiClient.PATCH('/auth/accounts/{account_id}', {
+      params: { path: { account_id: id } },
+      body: { label },
+    }),
+  );
 }
 
-export function removeAccount(id: string): Promise<void> {
-  return request('DELETE', `/auth/accounts/${encodeURIComponent(id)}`);
+export async function removeAccount(id: string): Promise<void> {
+  unwrap(
+    await apiClient.DELETE('/auth/accounts/{account_id}', {
+      params: { path: { account_id: id } },
+    }),
+  );
 }
 
 // Webhooks (the TUI's /webhooks), served while the webhooks extension is on;
@@ -1381,9 +1728,11 @@ export async function listHooks(signal?: AbortSignal): Promise<Hook[]> {
   const hooks: Hook[] = [];
   let next: string | null = null;
   do {
-    const page: components['schemas']['HookPage'] = await get(
-      `/extensions/webhooks/hooks?limit=200${next ? `&next=${encodeURIComponent(next)}` : ''}`,
-      signal,
+    const page: components['schemas']['HookPage'] = unwrap(
+      await apiClient.GET('/extensions/webhooks/hooks', {
+        params: { query: { limit: 200, ...(next ? { next } : {}) } },
+        signal,
+      }),
     );
     hooks.push(...page.items);
     next = page.next ?? null;
@@ -1391,42 +1740,54 @@ export async function listHooks(signal?: AbortSignal): Promise<Hook[]> {
   return hooks;
 }
 
-export function createHook(hook: HookCreate): Promise<HookChange> {
-  return request('POST', '/extensions/webhooks/hooks', { body: hook });
+export async function createHook(hook: HookCreate): Promise<HookChange> {
+  return unwrap(
+    await apiClient.POST('/extensions/webhooks/hooks', { body: hook }),
+  );
 }
 
-export function editHook(
+export async function editHook(
   id: string,
   etag: string,
   patch: HookPatch,
 ): Promise<HookChange> {
-  return request(
-    'PATCH',
-    `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`,
-    {
+  return unwrap(
+    await apiClient.PATCH('/extensions/webhooks/hooks/{hook_id}', {
+      params: {
+        path: { hook_id: id },
+        query: { view: 'configuration' },
+        header: { 'If-Match': etag },
+      },
       body: patch,
-      headers: { 'if-match': etag },
-    },
+    }),
   );
 }
 
-export function rotateHookSecret(
+export async function rotateHookSecret(
   id: string,
   etag: string,
   secret?: string,
 ): Promise<HookChange> {
-  return request(
-    'POST',
-    `/extensions/webhooks/hooks/${encodeURIComponent(id)}/secret`,
-    { body: secret ? { secret } : {}, headers: { 'if-match': etag } },
+  return unwrap(
+    await apiClient.POST('/extensions/webhooks/hooks/{hook_id}/secret', {
+      params: {
+        path: { hook_id: id },
+        header: { 'If-Match': etag },
+      },
+      body: secret ? { secret } : {},
+    }),
   );
 }
 
-export function deleteHook(id: string, etag: string): Promise<unknown> {
-  return request(
-    'DELETE',
-    `/extensions/webhooks/hooks/${encodeURIComponent(id)}?view=configuration`,
-    { headers: { 'if-match': etag } },
+export async function deleteHook(id: string, etag: string): Promise<unknown> {
+  return unwrap(
+    await apiClient.DELETE('/extensions/webhooks/hooks/{hook_id}', {
+      params: {
+        path: { hook_id: id },
+        query: { view: 'configuration' },
+        header: { 'If-Match': etag },
+      },
+    }),
   );
 }
 
@@ -1434,11 +1795,12 @@ export async function hookDeliveries(
   id: string,
   signal?: AbortSignal,
 ): Promise<Delivery[]> {
-  const page: components['schemas']['DeliveryPage'] = await get(
-    `/extensions/webhooks/hooks/${encodeURIComponent(id)}/deliveries?limit=20`,
-    signal,
-  );
-  return page.items;
+  return unwrap(
+    await apiClient.GET('/extensions/webhooks/hooks/{hook_id}/deliveries', {
+      params: { path: { hook_id: id }, query: { limit: 20 } },
+      signal,
+    }),
+  ).items;
 }
 
 /** Whether a session's agent may manage hooks itself, with the validator a change needs. */
@@ -1446,15 +1808,17 @@ export async function hookPermission(
   session: string,
   signal?: AbortSignal,
 ): Promise<{ agent_manage: boolean; etag: string }> {
-  const response = await apiFetch(
-    `/api/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
-    { signal, headers: { accept: 'application/json' } },
+  const result = await apiClient.GET(
+    '/extensions/webhooks/permissions/{session_id}',
+    {
+      params: { path: { session_id: session } },
+      signal,
+    },
   );
-  if (!response.ok) throw await failure(response);
-  const value: components['schemas']['HookPermission'] = await response.json();
+  const value = unwrap(result);
   return {
     agent_manage: value.agent_manage,
-    etag: response.headers.get('etag') ?? '',
+    etag: result.response.headers.get('etag') ?? '',
   };
 }
 
@@ -1463,13 +1827,14 @@ export async function setHookPermission(
   etag: string,
   agentManage: boolean,
 ): Promise<void> {
-  await request(
-    'PATCH',
-    `/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
-    {
+  unwrap(
+    await apiClient.PATCH('/extensions/webhooks/permissions/{session_id}', {
+      params: {
+        path: { session_id: session },
+        header: { 'If-Match': etag },
+      },
       body: { agent_manage: agentManage },
-      headers: { 'if-match': etag },
-    },
+    }),
   );
 }
 
@@ -1485,38 +1850,38 @@ export type DiscordDMs = components['schemas']['DiscordDMs'];
 export async function listDiscordBots(
   signal?: AbortSignal,
 ): Promise<DiscordBot[]> {
-  return (
-    await get<components['schemas']['DiscordBotPage']>(
-      '/extensions/discord/bots',
-      signal,
-    )
-  ).items;
+  return unwrap(await apiClient.GET('/extensions/discord/bots', { signal }))
+    .items;
 }
 
-export function createDiscordBot(
+export async function createDiscordBot(
   bot: components['schemas']['DiscordBotCreate'],
 ): Promise<DiscordBot> {
-  return request('POST', '/extensions/discord/bots', { body: bot });
-}
-
-export function editDiscordBot(
-  id: string,
-  patch: components['schemas']['DiscordBotPatch'],
-): Promise<DiscordBot> {
-  return request(
-    'PATCH',
-    `/extensions/discord/bots/${encodeURIComponent(id)}`,
-    { body: patch },
+  return unwrap(
+    await apiClient.POST('/extensions/discord/bots', { body: bot }),
   );
 }
 
-export function deleteDiscordBot(
+export async function editDiscordBot(
+  id: string,
+  patch: components['schemas']['DiscordBotPatch'],
+): Promise<DiscordBot> {
+  return unwrap(
+    await apiClient.PATCH('/extensions/discord/bots/{bot_id}', {
+      params: { path: { bot_id: id } },
+      body: patch,
+    }),
+  );
+}
+
+export async function deleteDiscordBot(
   id: string,
   revision: number,
 ): Promise<unknown> {
-  return request(
-    'DELETE',
-    `/extensions/discord/bots/${encodeURIComponent(id)}?revision=${revision}`,
+  return unwrap(
+    await apiClient.DELETE('/extensions/discord/bots/{bot_id}', {
+      params: { path: { bot_id: id }, query: { revision } },
+    }),
   );
 }
 
@@ -1524,78 +1889,106 @@ export async function discordGuilds(
   id: string,
   signal?: AbortSignal,
 ): Promise<DiscordGuild[]> {
-  return (
-    await get<components['schemas']['DiscordGuildList']>(
-      `/extensions/discord/bots/${encodeURIComponent(id)}/guilds`,
+  return unwrap(
+    await apiClient.GET('/extensions/discord/bots/{bot_id}/guilds', {
+      params: { path: { bot_id: id } },
       signal,
-    )
+    }),
   ).guilds;
 }
 
-export function setDiscordChannel(
+export async function setDiscordChannel(
   id: string,
   guild: DiscordGuild,
   channel: DiscordChannel,
   delivery: DiscordDelivery,
   mentionsOnly: boolean,
 ): Promise<unknown> {
-  return request(
-    'PUT',
-    `/extensions/discord/bots/${encodeURIComponent(id)}/channels/${encodeURIComponent(channel.id)}`,
-    {
-      body: {
-        delivery,
-        mentions_only: mentionsOnly,
-        guild_id: guild.id,
-        guild_name: guild.name,
-        channel_name: channel.name,
+  return unwrap(
+    await apiClient.PUT(
+      '/extensions/discord/bots/{bot_id}/channels/{channel_id}',
+      {
+        params: { path: { bot_id: id, channel_id: channel.id } },
+        body: {
+          delivery,
+          mentions_only: mentionsOnly,
+          guild_id: guild.id,
+          guild_name: guild.name,
+          channel_name: channel.name,
+        },
       },
-    },
+    ),
   );
 }
 
-export function discordDMs(
+export async function discordDMs(
   id: string,
   signal?: AbortSignal,
 ): Promise<DiscordDMs> {
-  return get(`/extensions/discord/bots/${encodeURIComponent(id)}/dms`, signal);
+  return unwrap(
+    await apiClient.GET('/extensions/discord/bots/{bot_id}/dms', {
+      params: { path: { bot_id: id } },
+      signal,
+    }),
+  );
 }
 
-export function allowDiscordUser(
+export async function allowDiscordUser(
   id: string,
   user: string,
   name: string | null,
 ): Promise<unknown> {
-  return request(
-    'PUT',
-    `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`,
-    { body: { name } },
+  return unwrap(
+    await apiClient.PUT('/extensions/discord/bots/{bot_id}/dms/{user_id}', {
+      params: { path: { bot_id: id, user_id: user } },
+      body: { name },
+    }),
   );
 }
 
-export function removeDiscordUser(id: string, user: string): Promise<unknown> {
-  return request(
-    'DELETE',
-    `/extensions/discord/bots/${encodeURIComponent(id)}/dms/${encodeURIComponent(user)}`,
-  );
-}
-
-export function dismissDiscordRequest(
+export async function removeDiscordUser(
   id: string,
   user: string,
 ): Promise<unknown> {
-  return request(
-    'DELETE',
-    `/extensions/discord/bots/${encodeURIComponent(id)}/requests/${encodeURIComponent(user)}`,
+  return unwrap(
+    await apiClient.DELETE('/extensions/discord/bots/{bot_id}/dms/{user_id}', {
+      params: { path: { bot_id: id, user_id: user } },
+    }),
   );
 }
 
-export function readLogin(id: string, signal?: AbortSignal): Promise<Login> {
-  return get(`/auth/logins/${id}`, signal);
+export async function dismissDiscordRequest(
+  id: string,
+  user: string,
+): Promise<unknown> {
+  return unwrap(
+    await apiClient.DELETE(
+      '/extensions/discord/bots/{bot_id}/requests/{user_id}',
+      {
+        params: { path: { bot_id: id, user_id: user } },
+      },
+    ),
+  );
 }
 
-export function cancelLogin(id: string): Promise<void> {
-  return request('DELETE', `/auth/logins/${id}`);
+export async function readLogin(
+  id: string,
+  signal?: AbortSignal,
+): Promise<Login> {
+  return unwrap(
+    await apiClient.GET('/auth/logins/{login_id}', {
+      params: { path: { login_id: id } },
+      signal,
+    }),
+  );
+}
+
+export async function cancelLogin(id: string): Promise<void> {
+  unwrap(
+    await apiClient.DELETE('/auth/logins/{login_id}', {
+      params: { path: { login_id: id } },
+    }),
+  );
 }
 
 export type ImageUpload = components['schemas']['ImageUpload'];
@@ -1604,28 +1997,38 @@ export type Upload = components['schemas']['Upload'];
 export type FileUpload = components['schemas']['FileUpload'];
 
 /** a repeat with the same bytes answers the same upload. */
-export function uploadMedia(
+export async function uploadMedia(
   sessionId: string,
   uploadId: string,
   bytes: Blob,
   mimeType: ImageUpload['mime_type'],
 ): Promise<Upload> {
-  return request('PUT', `/sessions/${sessionId}/uploads/${uploadId}`, {
-    body: bytes,
-    headers: { 'content-type': mimeType },
-  });
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/uploads/{upload_id}', {
+      params: { path: { session_id: sessionId, upload_id: uploadId } },
+      headers: { 'content-type': mimeType },
+      body: bytes as unknown as string,
+    }),
+  );
 }
 
 /** Sends a slash command or skill as an input, with its arguments as a form. */
-export function sendCommand(
+export async function sendCommand(
   sessionId: string,
   inputId: string,
   commandId: string,
   fields: Record<string, unknown>,
 ): Promise<unknown> {
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
-    body: { kind: 'command', command_id: commandId, arguments: fields },
-  });
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/inputs/{input_id}', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+      body: {
+        kind: 'command',
+        command_id: commandId,
+        arguments: fields as components['schemas']['DynamicJSON'],
+      },
+    }),
+  );
 }
 
 function messageBody(
@@ -1634,23 +2037,26 @@ function messageBody(
   files: FileUpload[] = [],
 ) {
   return {
-    kind: 'message',
+    kind: 'message' as const,
     text,
     ...(images.length ? { images } : {}),
     ...(files.length ? { files } : {}),
   };
 }
 
-export function sendMessage(
+export async function sendMessage(
   sessionId: string,
   inputId: string,
   text: string,
   images: MessageImage[] = [],
   files: FileUpload[] = [],
 ): Promise<unknown> {
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
-    body: messageBody(text, images, files),
-  });
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/inputs/{input_id}', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+      body: messageBody(text, images, files),
+    }),
+  );
 }
 
 export type InputHold = components['schemas']['InputHold'];
@@ -1661,60 +2067,75 @@ export type InputEdit = components['schemas']['InputEdit'];
  * read it while it is edited. Asking again renews the lease, which runs out
  * after `lease_ms` unless renewed. 409 `input_not_waiting`: already read.
  */
-export function holdInput(
+export async function holdInput(
   sessionId: string,
   inputId: string,
 ): Promise<InputHold> {
-  return request('POST', `/sessions/${sessionId}/inputs/${inputId}/hold`, {
-    body: {},
-  });
+  return unwrap(
+    await apiClient.POST('/sessions/{session_id}/inputs/{input_id}/hold', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+      body: {},
+    }),
+  );
 }
 
 /** Lets a held message be read as it was. Idempotent. */
-export function releaseInput(
+export async function releaseInput(
   sessionId: string,
   inputId: string,
 ): Promise<void> {
-  return request('DELETE', `/sessions/${sessionId}/inputs/${inputId}/hold`);
+  unwrap(
+    await apiClient.DELETE('/sessions/{session_id}/inputs/{input_id}/hold', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+    }),
+  );
 }
 
 /**
  * Replaces a waiting message in place: same id and queue position, hold
  * released. 409 `input_not_waiting` once it was read or cancelled.
  */
-export function editInput(
+export async function editInput(
   sessionId: string,
   inputId: string,
   text: string,
   images: MessageImage[] = [],
   files: FileUpload[] = [],
 ): Promise<InputEdit> {
-  return request('POST', `/sessions/${sessionId}/inputs/${inputId}/edit`, {
-    body: messageBody(text, images, files),
-  });
+  return unwrap(
+    await apiClient.POST('/sessions/{session_id}/inputs/{input_id}/edit', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+      body: messageBody(text, images, files),
+    }),
+  );
 }
 
-export function sendContinue(
+export async function sendContinue(
   sessionId: string,
   inputId: string,
 ): Promise<unknown> {
-  return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
-    body: { kind: 'continue' },
-  });
+  return unwrap(
+    await apiClient.PUT('/sessions/{session_id}/inputs/{input_id}', {
+      params: { path: { session_id: sessionId, input_id: inputId } },
+      body: { kind: 'continue' },
+    }),
+  );
 }
 
 export type SkillLoad = components['schemas']['SkillLoad'];
 export type SkillLoadSummary = components['schemas']['SkillLoadSummary'];
 
 /** The skills a session loaded, by its model or its person, first loaded first. */
-export function listSkillLoads(
+export async function listSkillLoads(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<SkillLoadSummary[]> {
-  return get<components['schemas']['SkillLoadList']>(
-    `/extensions/skills/loads?session_id=${encodeURIComponent(sessionId)}`,
-    signal,
-  ).then((page) => page.items);
+  return unwrap(
+    await apiClient.GET('/extensions/skills/loads', {
+      params: { query: { session_id: sessionId } },
+      signal,
+    }),
+  ).items;
 }
 
 export type Artifact = components['schemas']['Artifact'];
@@ -1722,28 +2143,42 @@ export type ArtifactDetail = components['schemas']['ArtifactDetail'];
 export type ArtifactVersion = components['schemas']['ArtifactVersion'];
 
 /** Every artifact, newest change first; with `session`, only that session's. */
-export function listArtifacts(
+export async function listArtifacts(
   options: { session?: string; limit?: number; signal?: AbortSignal } = {},
 ): Promise<Artifact[]> {
-  const query = new URLSearchParams({ limit: String(options.limit ?? 200) });
-  if (options.session) query.set('session', options.session);
-  return get<{ items: Artifact[] }>(
-    `/extensions/artifacts/items?${query}`,
-    options.signal,
-  ).then((page) => page.items);
+  return unwrap(
+    await apiClient.GET('/extensions/artifacts/items', {
+      params: {
+        query: {
+          limit: options.limit ?? 200,
+          ...(options.session ? { session: options.session } : {}),
+        },
+      },
+      signal: options.signal,
+    }),
+  ).items;
 }
 
 /** One artifact with every version, newest first. */
-export function getArtifact(
+export async function getArtifact(
   id: string,
   signal?: AbortSignal,
 ): Promise<ArtifactDetail> {
-  return get(`/extensions/artifacts/items/${id}`, signal);
+  return unwrap(
+    await apiClient.GET('/extensions/artifacts/items/{artifact_id}', {
+      params: { path: { artifact_id: id } },
+      signal,
+    }),
+  );
 }
 
 /** Deletes an artifact and all its versions, from the gallery and for good. */
-export function deleteArtifact(id: string): Promise<void> {
-  return request('DELETE', `/extensions/artifacts/items/${id}`);
+export async function deleteArtifact(id: string): Promise<void> {
+  unwrap(
+    await apiClient.DELETE('/extensions/artifacts/items/{artifact_id}', {
+      params: { path: { artifact_id: id } },
+    }),
+  );
 }
 
 /**
@@ -1789,18 +2224,14 @@ export async function readSettingsGroup<T>(
   group: string,
   signal?: AbortSignal,
 ): Promise<SettingsRead<T>> {
-  const response = await apiFetch(
-    `/api/settings/${encodeURIComponent(group)}`,
-    {
-      signal,
-      headers: { accept: 'application/json' },
-    },
+  const { data, response } = await requestRaw<T>(
+    'GET',
+    `/settings/${encodeURIComponent(group)}`,
+    { signal },
   );
-  if (!response.ok) throw await failure(response);
-  const value = await response.json();
   const etag = response.headers.get('etag') ?? '';
   reportSettingsRevision(group, etag);
-  return { etag, value };
+  return { etag, value: data };
 }
 
 /**
@@ -1812,7 +2243,7 @@ export async function patchSettingsGroup<T>(
   etag: string,
   patch: unknown,
 ): Promise<SettingsSaved<T>> {
-  const change = await request<{
+  const { data: change } = await requestRaw<{
     resource: { etag: string; value: T };
     application?: {
       composition_changed?: boolean;
@@ -1820,8 +2251,8 @@ export async function patchSettingsGroup<T>(
       warnings?: { code: string; detail: string }[];
     };
   }>('PATCH', `/settings/${encodeURIComponent(group)}`, {
-    body: patch,
     headers: { 'if-match': etag },
+    body: patch,
   });
   const warnings = (change.application?.warnings ?? []).map(
     (warning) => warning.detail || warning.code,
@@ -1852,21 +2283,31 @@ export type UsageSummary = components['schemas']['UsageSummary'];
  * pool, which is a different read from leaving the account out (every account
  * of that provider), so it is only sent beside the provider that names it.
  */
-export function getUsage(
+export async function getUsage(
   days: number,
   offset: number,
   signal?: AbortSignal,
   scope: { provider?: string; account?: string } = {},
 ): Promise<UsageSummary> {
-  const query = new URLSearchParams({
-    days: String(days),
-    utc_offset_minutes: String(Math.round(offset)),
-  });
-  if (scope.provider) {
-    query.set('provider', scope.provider);
-    if (scope.account !== undefined) query.set('account', scope.account);
-  }
-  return get(`/usage?${query}`, signal);
+  return unwrap(
+    await apiClient.GET('/usage', {
+      params: {
+        query: {
+          days,
+          utc_offset_minutes: Math.round(offset),
+          ...(scope.provider
+            ? {
+                provider: scope.provider,
+                ...(scope.account !== undefined
+                  ? { account: scope.account }
+                  : {}),
+              }
+            : {}),
+        },
+      },
+      signal,
+    }),
+  );
 }
 
 /** One limit as the daemon last read it: the provider's own reading, not one this page took. */
@@ -1878,48 +2319,72 @@ export type Quota = components['schemas']['QuotaObservation'];
  * not narrowed by any usage filter, and a daemon polling none sends none.
  */
 export async function getLimits(signal?: AbortSignal): Promise<Quota[]> {
-  const server = await get<components['schemas']['Server']>('/server', signal);
+  const server = unwrap(await apiClient.GET('/server', { signal }));
   return server.quota ?? [];
 }
 
 export type QueueItem = components['schemas']['QueueItem'];
 export type QueueCollection = components['schemas']['QueueCollection'];
-export function readQueue(
+
+export async function readQueue(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<QueueCollection> {
-  return get(`/extensions/mail/sessions/${sessionId}/queue`, signal);
+  return unwrap(
+    await apiClient.GET('/extensions/mail/sessions/{session_id}/queue', {
+      params: { path: { session_id: sessionId } },
+      signal,
+    }),
+  );
 }
-export function dropQueued(
+
+export async function dropQueued(
   sessionId: string,
   itemId: string,
 ): Promise<QueueCollection> {
-  return request(
-    'DELETE',
-    `/extensions/mail/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
-    { body: {} },
+  return unwrap(
+    await apiClient.DELETE(
+      '/extensions/mail/sessions/{session_id}/queue/{item_id}',
+      {
+        params: { path: { session_id: sessionId, item_id: itemId } },
+        body: {},
+      },
+    ),
   );
 }
-export function moveQueuedFirst(
+
+export async function moveQueuedFirst(
   sessionId: string,
   itemId: string,
 ): Promise<QueueCollection> {
-  return request(
-    'POST',
-    `/extensions/mail/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/first`,
-    { body: {} },
+  return unwrap(
+    await apiClient.POST(
+      '/extensions/mail/sessions/{session_id}/queue/{item_id}/first',
+      {
+        params: { path: { session_id: sessionId, item_id: itemId } },
+        body: {},
+      },
+    ),
   );
 }
-export function arrangeQueue(
+
+export async function arrangeQueue(
   sessionId: string,
   ids: string[],
 ): Promise<QueueCollection> {
-  return request('PUT', `/extensions/mail/sessions/${sessionId}/queue/order`, {
-    body: { ids },
-  });
+  return unwrap(
+    await apiClient.PUT('/extensions/mail/sessions/{session_id}/queue/order', {
+      params: { path: { session_id: sessionId } },
+      body: { ids },
+    }),
+  );
 }
-export function clearQueue(sessionId: string): Promise<QueueCollection> {
-  return request('DELETE', `/extensions/mail/sessions/${sessionId}/queue`, {
-    body: {},
-  });
+
+export async function clearQueue(sessionId: string): Promise<QueueCollection> {
+  return unwrap(
+    await apiClient.DELETE('/extensions/mail/sessions/{session_id}/queue', {
+      params: { path: { session_id: sessionId } },
+      body: {},
+    }),
+  );
 }

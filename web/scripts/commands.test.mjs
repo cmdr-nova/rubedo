@@ -4,13 +4,36 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
-const source = stripTypeScriptTypes(
-  (
-    await readFile(new URL('../src/lib/commands.ts', import.meta.url), 'utf8')
-  ).replace(/^import .*;\n/gm, ''),
-);
+const moduleURL = (code) =>
+  `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+
+async function strip(name, replacements = []) {
+  let code = stripTypeScriptTypes(
+    await readFile(new URL(`../src/lib/${name}`, import.meta.url), 'utf8'),
+    { mode: 'transform' },
+  );
+  for (const [specifier, target] of replacements) {
+    code = code.replaceAll(`'${specifier}'`, JSON.stringify(target));
+  }
+  return moduleURL(code);
+}
+
+const transportURL = await strip('transport.ts');
+const formatURL = await strip('format.ts');
+const apiURL = await strip('api.ts', [
+  ['openapi-fetch', import.meta.resolve('openapi-fetch')],
+  ['./transport', transportURL],
+]);
+const apiShimURL = moduleURL(`
+  import { apiClient, ApiError, compactSession as realCompact, sendCommand, sendRaw, unwrap } from ${JSON.stringify(apiURL)};
+  export { apiClient, ApiError, sendCommand, sendRaw, unwrap };
+  export const compactSession = (...args) => (globalThis.compactSession ?? realCompact)(...args);
+`);
 const commands = await import(
-  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+  await strip('commands.ts', [
+    ['./api', apiShimURL],
+    ['./format', formatURL],
+  ])
 );
 
 const fast = { slash_name: '/fast', delivery: 'mutation', arguments: [] };
