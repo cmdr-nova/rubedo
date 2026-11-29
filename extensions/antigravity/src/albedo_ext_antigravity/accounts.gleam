@@ -8,7 +8,6 @@ import albedo_ext_antigravity/family
 import albedo_ext_antigravity/identity as client
 import albedo_gemini/refusal as gemini_refusal
 import albedo_model as types
-import albedo_protect
 import albedo_sdk/credential_store
 import albedo_sdk/credentials
 import albedo_sdk/google_oauth
@@ -23,6 +22,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/regexp
 import gleam/result
 import gleam/string
 
@@ -769,41 +769,41 @@ fn first_reset(values: List(Option(Int))) -> Option(Int) {
 fn duration_ms(value: Option(String)) -> Result(Option(Int), Nil) {
   case value {
     None -> Ok(None)
-    Some(text) ->
-      albedo_protect.attempt(fn() {
-        case native_text.captures(text, "([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)") {
-          Error(_) -> Error(Nil)
-          Ok([]) -> Ok(None)
-          Ok(parts) -> {
-            use parts <- result.map(
-              list.try_map(parts, fn(part) {
-                case part {
-                  [number, unit] -> {
-                    use number <- result.map(duration_number(number))
-                    let scale = case unit {
-                      "h" -> 3_600_000
-                      "m" -> 60_000
-                      "s" -> 1000
-                      _ -> 1
-                    }
-                    case number {
-                      Whole(value) -> Whole(value * scale)
-                      Fraction(value) -> Fraction(value *. int.to_float(scale))
-                    }
+    Some(text) -> {
+      use re <- result.try(
+        regexp.from_string("([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)")
+        |> result.replace_error(Nil),
+      )
+      case regexp.scan(re, text) {
+        [] -> Ok(None)
+        parts -> {
+          use parts <- result.map(
+            list.try_map(parts, fn(part) {
+              case part.submatches {
+                [Some(number), Some(unit)] -> {
+                  use number <- result.map(duration_number(number))
+                  let scale = case unit {
+                    "h" -> 3_600_000
+                    "m" -> 60_000
+                    "s" -> 1000
+                    _ -> 1
                   }
-                  _ -> Error(Nil)
+                  case number {
+                    Whole(value) -> Whole(value * scale)
+                    Fraction(value) -> Fraction(value *. int.to_float(scale))
+                  }
                 }
-              }),
-            )
-            Some(case list.fold(parts, Whole(0), add_duration) {
-              Whole(total) -> total
-              Fraction(total) -> float.round(total)
-            })
-          }
+                _ -> Error(Nil)
+              }
+            }),
+          )
+          Some(case list.fold(parts, Whole(0), add_duration) {
+            Whole(total) -> total
+            Fraction(total) -> float.round(total)
+          })
         }
-      })
-      |> result.replace_error(Nil)
-      |> result.flatten
+      }
+    }
   }
 }
 

@@ -500,7 +500,7 @@ Erlang modules with `@external` from an extension.
   stream or checksum mismatch is an error.
 - [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam):
   OTP character data as text, keeping an incomplete or invalid conversion apart
-  from a value the converter refuses, and every match's captured groups.
+  from a value the converter refuses.
 - [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam): Environment
   variable lookup. `lookup` tells an unset variable from an empty one, and `get`
   reads both as `""`. Read a variable during resolution or startup callbacks,

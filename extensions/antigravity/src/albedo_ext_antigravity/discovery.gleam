@@ -2,7 +2,6 @@
 //// side, so the cached catalog is whatever fetchAvailableModels last
 //// reported, refreshed in the background once it is six hours old.
 
-import albedo_bytes/text
 import albedo_ext_antigravity/accounts
 import albedo_ext_antigravity/identity
 import albedo_file
@@ -21,6 +20,7 @@ import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/regexp
 import gleam/result
 import gleam/string
 
@@ -81,10 +81,15 @@ fn manifest_version() -> String {
     )
     use <- guard(status == 200)
     use body <- result.try(bit_array.to_string(body))
-    case
-      text.captures(body, "(?m)^\\s*version\\s*:\\s*['\"]?(\\d+\\.\\d+\\.\\d+)")
-    {
-      Ok([[version], ..]) -> Ok(version)
+    use re <- result.try(
+      regexp.compile(
+        "^\\s*version\\s*:\\s*['\"]?(\\d+\\.\\d+\\.\\d+)",
+        regexp.Options(case_insensitive: False, multi_line: True),
+      )
+      |> result.replace_error(Nil),
+    )
+    case regexp.scan(re, body) {
+      [regexp.Match(submatches: [Some(version), ..], ..), ..] -> Ok(version)
       _ -> Error(Nil)
     }
   }

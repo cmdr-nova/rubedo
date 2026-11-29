@@ -53,9 +53,9 @@ package's name, so the module `albedo_process/memo` is the atom
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
   validates and searches binaries for protocol decoders, and
   `albedo_bytes/scalars`, `text`, `digest`, `ids`, `zlib`, `term`, and
-  `term_codec` hold scalar-bounded text, native character data and pattern
-  captures, hashes and encodings, random and seeded ids, bounded inflation, term
-  ordering, and safe external-term decoding.
+  `term_codec` hold scalar-bounded text, native character data, hashes and
+  encodings, random and seeded ids, bounded inflation, term ordering, and safe
+  external-term decoding.
 - `albedo_env`:
   [`albedo_env.lookup`](../packages/albedo_env/src/albedo_env.gleam) tells an
   unset variable from an empty one, `get` reads both as `""`, `set` and `unset`

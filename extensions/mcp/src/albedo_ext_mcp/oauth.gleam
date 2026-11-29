@@ -14,7 +14,6 @@
 
 import albedo_bytes/scalars
 import albedo_bytes/term
-import albedo_bytes/text as patterns
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_file
@@ -32,6 +31,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/regexp
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -341,32 +341,36 @@ fn lexemes(value: String) -> List(String) {
 /// The `Bearer` parameters of a WWW-Authenticate value (RFC 6750 section 3,
 /// RFC 9728 section 5.1), lower-cased names to unquoted values.
 fn parse_challenge(header: String) -> Dict(String, String) {
-  let bearer = case patterns.captures(header, "(?i)\\bbearer\\b(.*)") {
-    Ok([[rest, ..], ..]) -> rest
-    _ -> ""
+  let bearer = case
+    regexp.compile(
+      "\\bbearer\\b(.*)",
+      regexp.Options(case_insensitive: True, multi_line: False),
+    )
+  {
+    Ok(re) ->
+      case regexp.scan(re, header) {
+        [regexp.Match(submatches: [Some(rest), ..], ..), ..] -> rest
+        _ -> ""
+      }
+    Error(_) -> ""
   }
   case
-    patterns.captures(
-      bearer,
+    regexp.from_string(
       "([A-Za-z_]+)\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,\\s]*))",
     )
   {
-    Ok(pairs) ->
-      list.fold(pairs, dict.new(), fn(found, groups) {
-        case list.append(groups, [""]) {
-          [key, quoted, token, ..] ->
-            dict.insert(found, string.lowercase(key), unquote(quoted, token))
+    Ok(re) ->
+      list.fold(regexp.scan(re, bearer), dict.new(), fn(found, match) {
+        case match.submatches {
+          [Some(key), Some(quoted), ..] ->
+            dict.insert(found, string.lowercase(key), unescape(quoted, ""))
+          [Some(key), None, Some(token), ..] ->
+            dict.insert(found, string.lowercase(key), token)
+          [Some(key), ..] -> dict.insert(found, string.lowercase(key), "")
           _ -> found
         }
       })
-    Error(Nil) -> dict.new()
-  }
-}
-
-fn unquote(quoted: String, token: String) -> String {
-  case quoted {
-    "" -> token
-    _ -> unescape(quoted, "")
+    Error(_) -> dict.new()
   }
 }
 

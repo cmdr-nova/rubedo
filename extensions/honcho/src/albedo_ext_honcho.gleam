@@ -1,6 +1,5 @@
 //// Cross-session memory for conversations enrolled with Honcho.
 
-import albedo_bytes/text
 import albedo_ext_honcho/client
 import albedo_ext_honcho/config
 import albedo_ext_honcho/delivery
@@ -19,6 +18,7 @@ import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/regexp
 import gleam/result
 import gleam/string
 import sqlight
@@ -171,14 +171,16 @@ pub fn recall_note(representation: String) -> String {
     "^([ \\t]*(?:[0-9]+\\. )?\\[([0-9]{4}-[0-9]{2}-[0-9]{2}) "
     <> "([0-9]{2}:[0-9]{2}):[0-9]{2}\\] [^\\r\\n]+)"
   let pattern = header <> " \\(stated on \\2 at \\3\\)([.!?]?[ \\t]*\\r?)$"
+  let assert Ok(re) = regexp.from_string(pattern)
   representation
   |> string.split("\n")
   |> list.map(fn(line) {
     case string.contains(line, " (stated on ") {
       False -> line
       True ->
-        case text.captures(line, pattern) {
-          Ok([[observation, _, _, ending]]) -> observation <> ending
+        case regexp.scan(re, line) {
+          [regexp.Match(submatches: [Some(observation), _, _, ending], ..)] ->
+            observation <> option.unwrap(ending, "")
           _ -> line
         }
     }
