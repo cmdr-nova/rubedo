@@ -4,7 +4,10 @@
 // choice before the first paint, and this keeps <html> in step afterwards.
 // Text sizes work the same way: this sets type.ts's --ui-scale and --canvas-scale.
 
+import { FONT_FALLBACK, fontStack } from './fonts';
 import { readText, TEXT_DEFAULTS, textScales, type Text } from './type';
+
+export { FONT_FALLBACK, fontStack };
 
 export type Theme = 'system' | 'light' | 'dark';
 export type ModelNames = 'ids' | 'lowercase' | 'names';
@@ -150,43 +153,6 @@ interface Saved {
   fonts: Fonts;
   text: Text;
 }
-
-const GENERIC = new Set([
-  'serif',
-  'sans-serif',
-  'monospace',
-  'cursive',
-  'fantasy',
-  'system-ui',
-  'ui-serif',
-  'ui-sans-serif',
-  'ui-monospace',
-  'ui-rounded',
-  'math',
-  'emoji',
-]);
-
-/** A typed family list as CSS: each name quoted unless it is a generic family; nothing that could end the value. */
-export function fontStack(typed: string, fallback: string): string | null {
-  const names = typed
-    .replace(/[;{}<>\\]/g, '')
-    .slice(0, 200)
-    .split(',')
-    .map((name) => name.trim().replace(/^["']|["']$/g, ''))
-    .filter(Boolean);
-  if (!names.length) return null;
-  return [
-    ...names.map((name) =>
-      GENERIC.has(name.toLowerCase()) ? name : `"${name.replace(/"/g, '')}"`,
-    ),
-    fallback,
-  ].join(', ');
-}
-
-export const FONT_FALLBACK = {
-  ui: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
-  code: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
-};
 
 function readFonts(value: unknown): Fonts {
   const given = (

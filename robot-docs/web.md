@@ -1025,6 +1025,15 @@ colours** for individual colours and theme import or export. **text** groups
 sizes and font families. **layout** groups controls by canvas and boards,
 sidebar, and chat windows.
 
+[`prefs.svelte.ts`](../web/src/lib/prefs.svelte.ts) keeps the appearance in step
+once the workspace loads. Before that, the startup script in
+[`index.html`](../web/index.html) applies the saved theme, colours, text sizes,
+and font stacks, so the pairing screens and the startup error use them. The
+script only reads storage, and it must not import boards. It keeps its own copy
+of `fontStack` from [`fonts.ts`](../web/src/lib/fonts.ts), and
+[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) checks that both write the
+same stacks. Change them together.
+
 In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
 a category to edit its fields, or filter to see matching fields across
 categories. Collapsing a category or filtering the form keeps pending edits.

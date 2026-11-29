@@ -28,8 +28,10 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23e8e4dc' stroke='%23333' stroke-width='1.5'/%3E%3C/svg%3E"
     />
     <script>
-      // Apply the saved theme and colours before the first paint, so a custom
-      // or dark theme never flashes the default. prefs.svelte.ts keeps them after.
+      // Apply the saved theme, colours, text size, and fonts before the first
+      // paint, so a custom or dark theme never flashes the default and the
+      // pairing screens use them before the workspace loads. prefs.svelte.ts
+      // keeps them after. This only reads storage.
       (() => {
         let prefs = {};
         try {
@@ -65,6 +67,57 @@
               13,
           ),
         );
+        // Custom fonts, as fonts.ts's fontStack writes them.
+        const generic = new Set([
+          'serif',
+          'sans-serif',
+          'monospace',
+          'cursive',
+          'fantasy',
+          'system-ui',
+          'ui-serif',
+          'ui-sans-serif',
+          'ui-monospace',
+          'ui-rounded',
+          'math',
+          'emoji',
+        ]);
+        for (const [name, key, fallback] of [
+          [
+            '--sans',
+            'ui',
+            "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+          ],
+          [
+            '--mono',
+            'code',
+            "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
+          ],
+        ]) {
+          const typed = prefs.fonts && prefs.fonts[key];
+          const names =
+            typeof typed === 'string'
+              ? typed
+                  .slice(0, 200)
+                  .replace(/[;{}<>\\]/g, '')
+                  .slice(0, 200)
+                  .split(',')
+                  .map((part) => part.trim().replace(/^["']|["']$/g, ''))
+                  .filter(Boolean)
+              : [];
+          if (names.length)
+            root.style.setProperty(
+              name,
+              [
+                ...names.map((part) =>
+                  generic.has(part.toLowerCase())
+                    ? part
+                    : `"${part.replace(/"/g, '')}"`,
+                ),
+                fallback,
+              ].join(', '),
+            );
+        }
         const palette = prefs.palettes && prefs.palettes[mode];
         const hex = /^#[0-9a-f]{6}$/i;
         if (!palette) return;
