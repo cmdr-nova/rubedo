@@ -435,10 +435,17 @@ problems.
 
 Paired responses cross the relay compressed. `IrohClient::request` in the
 [bindings](../native/iroh/src/browser.rs) adds `accept-encoding: zstd` unless
-the request names its own `accept-encoding` or accepts `text/event-stream`.
-`albedo-iroh` forwards `accept-encoding` to the daemon and `content-encoding`
-back. Neither header is changed on the way. The daemon then compresses JSON and
-text replies as described in
+the request names its own `accept-encoding` or the daemon could answer it with
+an event stream. The daemon streams only when `Accept` gives `text/event-stream`
+a quality above zero, by name, through `text/*`, or through `*/*`. The bindings
+read `Accept` with the daemon's rules in
+[`accept.gleam`](../packages/albedo_web/src/albedo_web/accept.gleam). They do
+not ask when any `Accept` field could select an event stream or when the daemon
+would refuse the field. A request with no `Accept` asks for zstd, because the
+page names `text/event-stream` on every event stream it opens. `albedo-iroh`
+forwards `accept-encoding` to the daemon and `content-encoding` back. Neither
+header is changed on the way. The daemon then compresses JSON and text replies
+as described in
 [encoding rules](../docs/http-api-design.md#encoding-limits-and-pagination). The
 bindings read every `content-encoding` field of a reply, in order, as one list.
 When that list is zstd alone, they decode the body in
@@ -459,10 +466,10 @@ content size when the frame has them. A coded body must hold at least one frame,
 though that frame may decode to nothing. A corrupt, truncated, or refused body
 fails only that request, with an `IrohTransportError`. `ruzstd` holds back the
 newest window of a frame until the frame ends. A flushed event would therefore
-wait for later output, so an event stream is asked for as identity. Paired pages
-follow sessions over the event socket and never fall back to an event stream
-today. Do not ask for zstd on a stream that must deliver each chunk as it
-arrives. Request bodies and socket messages are not compressed.
+wait for later output, so a request that could get an event stream is asked for
+as identity. Paired pages follow sessions over the event socket and never fall
+back to an event stream today. Do not ask for zstd on a stream that must deliver
+each chunk as it arrives. Request bodies and socket messages are not compressed.
 
 A paired browser and the page from `albedo web` show the same views. The daemon
 checks the browser's grant in
