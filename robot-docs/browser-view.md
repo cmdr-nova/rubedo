@@ -98,15 +98,18 @@ client's CSS size times `dpr`, clamped to 64 and 2560. It does not change the
 page's viewport, so the agent's coordinates stay where they were.
 
 Chrome sends one screencast frame and waits for `Page.screencastFrameAck`. The
-helper forwards the client's `{"type": "ack", "seq"}` as that acknowledgement,
-and the daemon's binary frame carries the frame's metadata and JPEG exactly as
-[the contract](../docs/openapi.yaml) describes.
+helper acknowledges each frame as it arrives, so Chrome draws at its own pace
+rather than once per client round trip. Toward the client it keeps one frame in
+flight until the client's `{"type": "ack", "seq"}`; frames that arrive meanwhile
+replace each other, and the newest is sent on the ack, so a slow viewer gets
+fewer frames, never stale ones. The daemon's binary frame carries the frame's
+metadata and JPEG exactly as [the contract](../docs/openapi.yaml) describes.
 
 The commands map onto CDP as follows:
 
 | Client     | CDP                                                                                      |
 | ---------- | ---------------------------------------------------------------------------------------- |
-| `ack`      | `Page.screencastFrameAck`                                                                |
+| `ack`      | none: releases the next frame to the client                                              |
 | `resize`   | `Page.stopScreencast`, `Page.startScreencast`                                            |
 | `target`   | `Target.detachFromTarget`, `Target.attachToTarget`, `Target.activateTarget`              |
 | `mouse`    | `Input.dispatchMouseEvent` (`mouseMoved`, `mousePressed`, `mouseReleased`, `mouseWheel`) |

@@ -19,9 +19,11 @@ Frames, `{packet, 4}` on both sides of stdio:
 
 Server-to-client text JSON: `ready`, `targets`, `error`, `closed`, `pong`.
 Client-to-server text JSON: `ack`, `resize`, `target`, `mouse`, `key`, `text`,
-`navigate`, `history`, `reload`, `ping`. Chrome sends at most one unacked
-screencast frame, so the client's `ack` is forwarded as
-`Page.screencastFrameAck`.
+`navigate`, `history`, `reload`, `ping`. Chrome sends its next screencast
+frame only after an ack, so this helper acks each frame as it arrives rather
+than after the client's round trip. Toward the client, one frame is in flight
+until its `ack`; frames that arrive meanwhile replace each other, and the
+newest goes out on the ack, so a slow viewer gets fewer frames, never old ones.
 """
 
 from __future__ import annotations
@@ -132,7 +134,10 @@ class View:
         self.target: str | None = None
         self.session: str | None = None
         self.frame_seq = 0
-        self.unacked: tuple[int, str, int] | None = None
+        # The frame the client has not acked yet, and the newest one waiting
+        # behind it.
+        self.sent: int | None = None
+        self.waiting: tuple[int, bytes] | None = None
         self.max_width = DEFAULT_MAX_WIDTH
         self.max_height = DEFAULT_MAX_HEIGHT
 
@@ -269,7 +274,7 @@ class View:
         elif method == "Target.targetDestroyed":
             self.later(self.destroyed(params))
 
-    def later(self, work: Coroutine[Any, Any, None]) -> None:
+    def later(self, work: Coroutine[Any, Any, object]) -> None:
         """Run a handler beside the reader: a handler that sends a command
         waits for a reply, and only the reader can deliver one."""
         task = asyncio.ensure_future(work)
@@ -287,9 +292,17 @@ class View:
             jpeg = base64.b64decode(data, validate=False)
         except ValueError, TypeError:
             return
+        # Ack at once so Chrome keeps drawing; the reply comes through the
+        # reader this runs on, so it is not awaited here.
+        self.later(
+            self.call(
+                "Page.screencastFrameAck",
+                {"sessionId": integer(params.get("sessionId"), 0)},
+                session=self.session,
+            )
+        )
         self.frame_seq += 1
         seq = self.frame_seq
-        self.unacked = (seq, self.session or "", integer(params.get("sessionId"), 0))
         head = json.dumps(
             {
                 "seq": seq,
@@ -303,7 +316,12 @@ class View:
             },
             separators=(",", ":"),
         ).encode()
-        await self.out.binary(struct.pack("!I", len(head)) + head + jpeg)
+        packet = struct.pack("!I", len(head)) + head + jpeg
+        if self.sent is None:
+            self.sent = seq
+            await self.out.binary(packet)
+        else:
+            self.waiting = (seq, packet)
 
     def best(self) -> str | None:
         """The page most worth showing first: one with an address and a
@@ -457,7 +475,8 @@ class View:
         session = self.session
         self.session = None
         self.target = None
-        self.unacked = None
+        self.sent = None
+        self.waiting = None
         if session is None:
             return
         await self.call("Page.stopScreencast", session=session)
@@ -467,7 +486,8 @@ class View:
         session = self.session
         if session is None:
             return
-        self.unacked = None
+        self.sent = None
+        self.waiting = None
         await self.call(
             "Page.startScreencast",
             {
@@ -513,15 +533,13 @@ class View:
         await self.out.text({"type": "pong"})
 
     async def on_ack(self, message: dict[str, Any]) -> None:
-        unacked = self.unacked
-        if unacked is None or integer(message.get("seq"), -1) != unacked[0]:
+        if self.sent is None or integer(message.get("seq"), -1) != self.sent:
             return
-        self.unacked = None
-        await self.call(
-            "Page.screencastFrameAck",
-            {"sessionId": unacked[2]},
-            session=unacked[1] or None,
-        )
+        self.sent = None
+        waiting, self.waiting = self.waiting, None
+        if waiting is not None:
+            self.sent = waiting[0]
+            await self.out.binary(waiting[1])
 
     async def on_resize(self, message: dict[str, Any]) -> None:
         width = message.get("width")
