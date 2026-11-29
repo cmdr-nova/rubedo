@@ -31,12 +31,23 @@ fn path_segment_allowed(segment: &str) -> bool {
         else {
             return false;
         };
-        let value = (upper * 16 + lower) as u8;
-        if !matches!(value, b' ' | b'+' | b':' | b'@' | 0x80..=0xff) {
+        if !escapable((upper * 16 + lower) as u8) {
             return false;
         }
     }
     true
+}
+
+/// Whether a byte may be written as `%XX`. A file name can hold any printable
+/// character, so those pass. The ones that would change what the path means
+/// at the next hop do not: a separator, a dot, the start of a query or a
+/// fragment, and `%`, which a second decode would turn into another escape.
+fn escapable(byte: u8) -> bool {
+    match byte {
+        b'.' | b'/' | b'\\' | b'%' | b'?' | b'#' => false,
+        b' '..=b'~' | 0x80..=0xff => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +151,7 @@ mod tests {
             "/files/my%20notes/caf%C3%A9",
             "/users/me@example.com:8080",
             "/files/a%2bb%40c%3Ad",
+            "/frame/k3y/2/report%20%281%29%2C%20final%3B%5Bv2%5D.png",
         ] {
             assert!(accepts(target), "{target}");
         }
@@ -190,7 +202,8 @@ mod tests {
     #[test]
     fn only_listed_bytes_may_be_escaped() {
         for byte in 0..=u8::MAX {
-            let expected = matches!(byte, b' ' | b'+' | b':' | b'@' | 0x80..=0xff);
+            let printable = matches!(byte, b' '..=b'~' | 0x80..=0xff);
+            let expected = printable && !b"./\\%?#".contains(&byte);
             for escape in [format!("%{byte:02X}"), format!("%{byte:02x}")] {
                 assert_eq!(accepts(&format!("/files/a{escape}b")), expected, "{escape}");
             }
