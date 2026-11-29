@@ -294,16 +294,12 @@ pub async fn run() -> Result<()> {
                         candidate = start_move(&secret, tag, &relay, &shared).await;
                     }
                     Some(Command::Commit(tag)) => {
-                        if candidate.as_ref().is_some_and(|moving| moving.tag == tag)
-                            && let Some(moved) = candidate.take()
-                        {
+                        if let Some(moved) = candidate.take_if(|moving| moving.tag == tag) {
                             close(std::mem::replace(&mut primary, moved.endpoint));
                         }
                     }
                     Some(Command::Abort(tag)) => {
-                        if candidate.as_ref().is_some_and(|moving| moving.tag == tag)
-                            && let Some(moving) = candidate.take()
-                        {
+                        if let Some(moving) = candidate.take_if(|moving| moving.tag == tag) {
                             close(moving.endpoint);
                         }
                     }
