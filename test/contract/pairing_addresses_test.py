@@ -23,7 +23,6 @@ the policy cannot judge, so a helper that refuses more fails the test.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -40,7 +39,7 @@ sys.path.insert(0, str(HERE.parent))
 import hypothesis_profiles  # noqa: E402,F401
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
-from support import GleamPeer  # noqa: E402
+from support import GleamPeer, LinePeer  # noqa: E402
 
 LABELS = [
     "example",
@@ -133,36 +132,6 @@ relay = st.tuples(
 ).map("".join)
 
 
-class Helper:
-    """A long-lived process answering one JSON batch per line."""
-
-    def __init__(self, args: list[str]) -> None:
-        self._process = subprocess.Popen(
-            args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-        )
-
-    def line(self) -> object:
-        assert self._process.stdout is not None
-        return json.loads(self._process.stdout.readline())
-
-    def call(self, cases: list[dict]) -> list:
-        assert self._process.stdin is not None
-        self._process.stdin.write(json.dumps(cases) + "\n")
-        self._process.stdin.flush()
-        answer = self.line()
-        assert isinstance(answer, list) and len(answer) == len(cases)
-        return answer
-
-    def close(self) -> None:
-        assert self._process.stdin is not None
-        self._process.stdin.close()
-        try:
-            self._process.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            self._process.kill()
-            self._process.wait()
-
-
 def a_label_host(value: str) -> bool:
     """Whether a label of the host in `value` is an IDNA A-label."""
     try:
@@ -188,8 +157,8 @@ def pairing_helper() -> str:
 
 class PairingAddressesTest(unittest.TestCase):
     peer: GleamPeer
-    links: Helper
-    browsers: Helper | None
+    links: LinePeer
+    browsers: LinePeer | None
     engines: list[str]
     helper: str
 
@@ -209,7 +178,7 @@ class PairingAddressesTest(unittest.TestCase):
             check=True,
             env=dict(os.environ, CGO_ENABLED="0"),
         )
-        cls.links = Helper([str(binary)])
+        cls.links = LinePeer([str(binary)], ROOT)
         cls.addClassCleanup(cls.links.close)
         cls.browsers, cls.engines = None, []
         if not os.environ.get("PLAYWRIGHT_MODULE"):
@@ -219,7 +188,7 @@ class PairingAddressesTest(unittest.TestCase):
                 file=sys.stderr,
             )
             return
-        cls.browsers = Helper(["node", str(HERE / "pairing_browsers.mjs")])
+        cls.browsers = LinePeer(["node", str(HERE / "pairing_browsers.mjs")], ROOT)
         cls.addClassCleanup(cls.browsers.close)
         started = cls.browsers.line()
         assert isinstance(started, dict)
