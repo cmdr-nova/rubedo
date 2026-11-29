@@ -86,7 +86,7 @@ to use a copy of the web client at another address, or pass --url for one invita
 			// a code drawn on the terminal, so draw it only when both
 			// streams are terminals.
 			code := ""
-			if _, _, ok := terminalSize(cmd.OutOrStdout()); ok {
+			if writesToTerminal(cmd.OutOrStdout()) {
 				code = terminalQR(stderr, link)
 			}
 			if code != "" {
