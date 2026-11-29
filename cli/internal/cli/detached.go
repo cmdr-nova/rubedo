@@ -263,14 +263,13 @@ func (s recordedServer) stop(manifest webui.Manifest) (stopResult, error) {
 // right after the request is not missed. A server that has not exited by the
 // deadline is reported as uncertain rather than killed.
 func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error) {
-	watch, err := watchExit(manifest.PID)
-	switch {
+	wait := pidPoll(manifest.PID).Wait
+	switch watch, err := watchExit(manifest.PID); {
 	case errors.Is(err, errProcessGone):
 		return stopExited, nil
-	case err != nil:
-		watch = nil
-	default:
+	case err == nil:
 		defer watch.Close()
+		wait = watch.Wait
 	}
 	switch err := webui.RequestStop(manifest); {
 	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
@@ -281,10 +280,7 @@ func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error)
 	case err != nil:
 		return stopRefused, err
 	}
-	if watch == nil {
-		watch = pidPoll(manifest.PID)
-	}
-	if watch.Wait(webGrace) {
+	if wait(webGrace) {
 		return stopExited, nil
 	}
 	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; end it as %s describes", s.name, manifest.PID, handStopGuide)
@@ -312,5 +308,3 @@ func (p pidPoll) Wait(d time.Duration) bool {
 	}
 	return true
 }
-
-func (pidPoll) Close() error { return nil }
