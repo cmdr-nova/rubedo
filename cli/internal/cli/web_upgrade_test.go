@@ -20,14 +20,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -678,51 +676,29 @@ func TestARefusalSaysHowToStopTheGateway(t *testing.T) {
 	}
 }
 
-// Without a PID-bound handle (outside Linux), --stop asks the proven gateway
-// to stop itself and waits for its process to exit. A listener that cannot
-// prove it is the gateway is asked nothing.
-func TestStopWithoutAProcessHandleAsksTheGateway(t *testing.T) {
-	for _, proven := range []bool{true, false} {
-		t.Run(strconv.FormatBool(proven), func(t *testing.T) {
-			upgradeHome(t)
-			previous := openProcess
-			openProcess = func(int) (processHandle, error) { return nil, errNoProcessHandle }
-			t.Cleanup(func() { openProcess = previous })
-			process := exec.Command("sleep", "60")
-			if err := process.Start(); err != nil {
-				t.Fatal(err)
-			}
-			exited := make(chan struct{})
-			go func() { _ = process.Wait(); close(exited) }()
-			t.Cleanup(func() { _ = process.Process.Kill(); <-exited })
-			identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: process.Process.Pid, Stop: func() { _ = process.Process.Kill() }}
-			listener := httptest.NewServer(identity)
-			t.Cleanup(listener.Close)
-			record := webui.Manifest{Options: webui.Options{Port: 4317}, PID: process.Process.Pid, URL: listener.URL, Build: thisBuild, Secret: identity.Secret, Mode: webui.LaunchDetached}
-			if !proven {
-				record.Secret = webui.NewGatewaySecret()
-			}
-			writeGateway(t, webui.ManifestPath(), record)
-			streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
-			err := ExecuteComponent(t.Context(), WebRoot, []string{"--stop"}, Dependencies{}, streams)
-			if !proven {
-				if !errors.Is(err, errUnprovenGateway) || !running(exited) {
-					t.Fatalf("an unproven gateway: %v, running %v", err, running(exited))
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			waitExited(t, exited)
-		})
+// Without a PID-bound handle (outside Linux), a listener that cannot prove it
+// is the recorded gateway is asked nothing, and its process keeps running.
+func TestStopWithoutAProcessHandleRefusesAnUnprovenGateway(t *testing.T) {
+	upgradeHome(t)
+	previous := openProcess
+	openProcess = func(int) (processHandle, error) { return nil, errNoProcessHandle }
+	t.Cleanup(func() { openProcess = previous })
+	old := startFakeGateway(t)
+	record := old.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1")
+	record.Secret = webui.NewGatewaySecret()
+	writeGateway(t, webui.ManifestPath(), record)
+	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+	err := ExecuteComponent(t.Context(), WebRoot, []string{"--stop"}, Dependencies{}, streams)
+	if !errors.Is(err, errUnprovenGateway) || !running(old.exited) {
+		t.Fatalf("an unproven gateway: %v, running %v", err, running(old.exited))
 	}
 }
 
-// Without a PID-bound signal handle, a stop request is answered by the
-// gateway's own exit. The CLI watches for that exit from before the request,
-// so a gateway that exits but is not yet reaped, which still holds its PID,
-// counts as stopped instead of running out the grace period.
+// Without a PID-bound signal handle, --stop asks the proven gateway to stop
+// itself and is answered by its exit. The CLI watches for that exit from
+// before the request, so a gateway that exits but is not yet reaped, which
+// still holds its PID, counts as stopped instead of running out the grace
+// period.
 func TestAStopRequestSeesTheExitOfAnUnreapedGateway(t *testing.T) {
 	upgradeHome(t)
 	previous := openProcess
@@ -732,9 +708,11 @@ func TestAStopRequestSeesTheExitOfAnUnreapedGateway(t *testing.T) {
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// Nothing reaps the process until the test ends, so once killed it
-	// stays a zombie under its PID.
-	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
+	// Nothing reaps the process until the command returns, so once killed
+	// it stays a zombie under its PID.
+	reaped := make(chan struct{})
+	reap := sync.OnceFunc(func() { go func() { _ = process.Wait(); close(reaped) }() })
+	t.Cleanup(func() { _ = process.Process.Kill(); reap(); <-reaped })
 	gateway := serveFakeGateway(t, process.Process, nil)
 	writeGateway(t, webui.ManifestPath(), gateway.record(webui.Options{Port: 4317}, thisBuild, "127.0.0.1"))
 	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
@@ -747,6 +725,8 @@ func TestAStopRequestSeesTheExitOfAnUnreapedGateway(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > webGrace/2 {
 		t.Fatalf("the stop took %v", elapsed)
 	}
+	reap()
+	waitExited(t, reaped)
 }
 
 // A sign-in link goes only to a listener that proves it is the recorded
