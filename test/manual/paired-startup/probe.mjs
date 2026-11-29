@@ -10,14 +10,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { launch } from '../browser.mjs';
 import { serveSite } from '../site.mjs';
 
-const require = createRequire(import.meta.url);
-const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const web = join(import.meta.dirname, '../../../web');
 const wait = 20_000;
 
@@ -67,10 +65,7 @@ test.before(async () => {
   );
   origin = await serve(false);
   gatewayOrigin = await serve(true);
-  browser = await browsers.chromium.launch({
-    executablePath: process.env.CHROME || undefined,
-    args: ['--no-sandbox'],
-  });
+  browser = await launch();
 });
 
 const gate = (page) => page.locator('main.gate');

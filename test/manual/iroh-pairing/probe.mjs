@@ -4,14 +4,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { browsers, chromiumOptions, launch } from '../browser.mjs';
 import { serveSite } from '../site.mjs';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(
-  process.env.PLAYWRIGHT_MODULE || 'playwright-core',
-);
 const evidence = process.env.ALBEDO_PAIRING_EVIDENCE;
 const root = process.env.SITE_DIST;
 // The relay adds a few seconds to every connection.
@@ -297,15 +293,11 @@ function step(message) {
 }
 
 async function probe(origin) {
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROME,
-    args: ['--no-sandbox'],
-  });
+  const browser = await launch();
   const profilePath = join(process.env.ALBEDO_HOME, 'review-browser');
   const launchProfile = () =>
-    chromium.launchPersistentContext(profilePath, {
-      executablePath: process.env.CHROME,
-      args: ['--no-sandbox'],
+    browsers.chromium.launchPersistentContext(profilePath, {
+      ...chromiumOptions,
       viewport: { width: 390, height: 844 },
     });
   const others = [];

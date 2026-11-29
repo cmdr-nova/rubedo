@@ -10,15 +10,11 @@
 //   node test/manual/artifact-frame/probe.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
+import { launch } from '../browser.mjs';
 import { dist, serveSite, settle } from '../site.mjs';
 
-const require = createRequire(import.meta.url);
-// BROWSER picks chromium (the default), firefox, or webkit. The last two come
-// from PLAYWRIGHT_BROWSERS_PATH.
-const engine = process.env.BROWSER ?? 'chromium';
-const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const bridge = readFileSync(
   join(import.meta.dirname, '../../../apps/albedo/priv/artifacts/bridge.js'),
   'utf8',
@@ -617,16 +613,11 @@ for (const pages of [true, false]) {
 console.log('ok - the document keeps its own headers at its final address');
 
 const { server: host, origin } = await serveSite(stand, { pages: true });
-const browser = await browsers[engine]
-  .launch(
-    engine === 'chromium'
-      ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] }
-      : {},
-  )
-  .catch((error) => {
-    host.close();
-    throw error;
-  });
+// BROWSER picks the engine.
+const browser = await launch(process.env.BROWSER).catch((error) => {
+  host.close();
+  throw error;
+});
 try {
   const page = await browser.newPage();
   const violations = [];

@@ -3,14 +3,9 @@
 // named ARTIFACT_TITLE, and checks what its page found.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { launch } from '../browser.mjs';
 import { serveSite } from '../site.mjs';
 
-const require = createRequire(import.meta.url);
-// BROWSER picks chromium (the default), firefox, or webkit. The last two come
-// from PLAYWRIGHT_BROWSERS_PATH.
-const engine = process.env.BROWSER ?? 'chromium';
-const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const wait = 60_000;
 
 // SITE_ORIGIN names a server that already serves web/dist, such as the
@@ -18,19 +13,11 @@ const wait = 60_000;
 const { server, origin } = process.env.SITE_ORIGIN
   ? { server: { close() {} }, origin: process.env.SITE_ORIGIN }
   : await serveSite();
-const browser = await browsers[engine]
-  .launch(
-    engine === 'chromium'
-      ? {
-          executablePath: process.env.CHROME || undefined,
-          args: ['--no-sandbox'],
-        }
-      : {},
-  )
-  .catch((error) => {
-    server.close();
-    throw error;
-  });
+// BROWSER picks the engine.
+const browser = await launch(process.env.BROWSER).catch((error) => {
+  server.close();
+  throw error;
+});
 try {
   const printed = execFileSync(
     process.env.ALBEDO_CLI,
