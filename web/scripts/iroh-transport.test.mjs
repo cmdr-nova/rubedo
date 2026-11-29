@@ -216,40 +216,56 @@ test('a staged move settles over its own connection', async () => {
     'iroh_move_unproven',
     'iroh_unavailable',
   ];
-  // An answer: undefined when none comes, else its status and code.
-  const answer = fc.option(
-    fc.record({
-      status: fc.constantFrom(200, 403, 404, 409, 500, 503),
-      code: fc.option(fc.constantFrom(...codes), { nil: undefined }),
-    }),
-    { nil: undefined },
-  );
-  const reply = (sent, status, body) => ({
-    response: async () =>
-      JSON.stringify({
-        status,
-        headers: [['content-type', 'application/json']],
+  // An answer: undefined when none comes, else its status and code. The
+  // confirmation may also answer a success other than 200.
+  const answer = (...statuses) =>
+    fc.option(
+      fc.record({
+        status: fc.constantFrom(200, 403, 404, 409, 500, 503, ...statuses),
+        code: fc.option(fc.constantFrom(...codes), { nil: undefined }),
       }),
-    read: async () => {
-      if (sent.read) return undefined;
-      sent.read = true;
-      return new TextEncoder().encode(JSON.stringify(body));
-    },
-    cancel() {},
-  });
+      { nil: undefined },
+    );
+  const reply = (status, body, stalls) => {
+    let sent = false;
+    const stalled = Promise.withResolvers();
+    stalled.promise.catch(() => {});
+    return {
+      response: async () =>
+        JSON.stringify({
+          status,
+          headers: [['content-type', 'application/json']],
+        }),
+      read: async () => {
+        if (stalls) return stalled.promise;
+        if (sent) return undefined;
+        sent = true;
+        return new TextEncoder().encode(JSON.stringify(body));
+      },
+      cancel() {
+        stalled.reject(new DOMException('Request canceled', 'AbortError'));
+      },
+    };
+  };
+  const decisive = [
+    'iroh_move_not_found',
+    'iroh_browser_forbidden',
+    'iroh_move_unproven',
+  ];
   await check(
     fc.asyncProperty(
-      answer,
-      answer,
+      answer(202, 204),
       fc.boolean(),
-      async (confirmed, listed, inEffect) => {
+      answer(),
+      fc.boolean(),
+      async (confirmed, stalls, listed, inEffect) => {
         settled.length = 0;
         const requests = [];
         const client = {
           request(method, path) {
             requests.push(`${method} ${path}`);
-            const given = requests.length === 1 ? confirmed : listed;
-            const sent = {};
+            const confirming = requests.length === 1;
+            const given = confirming ? confirmed : listed;
             if (!given)
               return {
                 response: async () => {
@@ -257,22 +273,25 @@ test('a staged move settles over its own connection', async () => {
                 },
                 cancel() {},
               };
-            const ok = given.status === 200;
+            // A successful confirmation's body is unused, so it may never
+            // finish.
             return reply(
-              sent,
               given.status,
-              ok
+              given.status < 300
                 ? { relay: inEffect ? move.relay : 'https://old.example/' }
                 : { code: given.code },
+              confirming && stalls && given.status < 300,
             );
           },
         };
         const outcome = await settleMove('signer', client, move);
 
-        const refused = confirmed && confirmed.status !== 200;
-        const code = refused ? confirmed.code : undefined;
+        // Only the confirmation's status and code decide; the listing is
+        // read exactly when they do not.
+        const status = confirmed?.status;
+        const code = status >= 400 ? confirmed.code : undefined;
         let expected;
-        if (confirmed?.status === 200) expected = 'moved';
+        if (status === 200) expected = 'moved';
         else if (
           code === 'iroh_move_not_found' ||
           code === 'iroh_browser_forbidden'
@@ -282,10 +301,12 @@ test('a staged move settles over its own connection', async () => {
         else
           expected = listed?.status === 200 && inEffect ? 'moved' : 'unknown';
         assert.equal(outcome, expected);
-        assert.equal(requests[0], 'POST /server/iroh/moves/m%2F1');
-        const asked = expected === 'unknown' || requests.length > 1;
-        if (asked)
-          assert.deepEqual(requests.slice(1), ['GET /server/iroh/browsers']);
+        assert.deepEqual(
+          requests,
+          status === 200 || decisive.includes(code)
+            ? ['POST /server/iroh/moves/m%2F1']
+            : ['POST /server/iroh/moves/m%2F1', 'GET /server/iroh/browsers'],
+        );
         assert.deepEqual(
           settled,
           expected === 'moved'

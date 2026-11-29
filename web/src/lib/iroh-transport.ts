@@ -68,13 +68,14 @@ export async function settleMove(
 ): Promise<MoveOutcome> {
   const fetch: Fetch = (url, init) =>
     requestOver(() => client, url.slice('/api'.length), init);
+  // Only a 200 commits. Another success does not say, and no answer leaves
+  // no code.
   const refusal = await confirmPairingMove(
     move.move,
     fetch,
     AbortSignal.timeout(confirmMs),
   ).then(
-    () => undefined,
-    // No answer leaves no code.
+    (status) => (status === 200 ? undefined : ''),
     (error: unknown) => (error instanceof ApiError ? error.code : ''),
   );
   if (refusal === undefined) {

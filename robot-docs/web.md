@@ -304,12 +304,15 @@ reconnect can still find the computer if an answer is lost. `proveRelay` in
 connection through the new relay with the saved key, beside the one in use.
 `settleMove` confirms over it and saves the new relay with `settleSignerRelay`
 only once the computer says it is in effect, and the transport then adopts that
-connection and closes the old one. When no answer settles the move, the
-transport keeps it: it rechecks over the connection in use, and a reconnect that
-fails through the saved relay tries the staged one and confirms there. The
-binding opens a new endpoint for each connection, so the second connection needs
-no binding change, and the one-tab lock still holds: both connections belong to
-the tab that holds it.
+connection and closes the old one. Only a confirmation answered with status 200
+commits, and its body is never read, so a body that stalls cannot hide the move.
+A refusal code decides the outcome without another request. Any other answer, or
+none, reads the listing once over the same connection. When no answer settles
+the move, the transport keeps it: it rechecks over the connection in use, and a
+reconnect that fails through the saved relay tries the staged one and confirms
+there. The binding opens a new endpoint for each connection, so the second
+connection needs no binding change, and the one-tab lock still holds: both
+connections belong to the tab that holds it.
 
 The screen shows the move's step, then whether the relay moved. A move that did
 not happen names why: the computer or the browser could not reach the relay, the

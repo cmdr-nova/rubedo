@@ -50,18 +50,30 @@ export class ApiError extends Error {
 /** Sends an `/api` request; `apiFetch` sends it over the page's connection. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+type RequestOptions = {
+  signal?: AbortSignal;
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** Receives the response's ETag, for a later conditional change. */
+  etag?: (value: string) => void;
+  fetch?: Fetch;
+};
+
 async function request<T>(
   method: string,
   path: string,
-  init: {
-    signal?: AbortSignal;
-    body?: unknown;
-    headers?: Record<string, string>;
-    /** Receives the response's ETag, for a later conditional change. */
-    etag?: (value: string) => void;
-    fetch?: Fetch;
-  } = {},
+  init: RequestOptions = {},
 ): Promise<T> {
+  const response = await send(method, path, init);
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+/** Sends a request and refuses an unsuccessful answer, leaving the body unread. */
+async function send(
+  method: string,
+  path: string,
+  init: RequestOptions,
+): Promise<Response> {
   const raw = init.body instanceof Blob;
   const response = await (init.fetch ?? apiFetch)(`/api${path}`, {
     method,
@@ -93,7 +105,7 @@ async function request<T>(
       path.endsWith('/reload'))
   )
     clearCatalogCache();
-  return response.status === 204 ? (undefined as T) : response.json();
+  return response;
 }
 
 // The daemon answers problems as RFC 9457 bodies; `albedo web` uses {error}.
@@ -190,19 +202,23 @@ export function preparePairingMove(etag: string, relay: string | null) {
 }
 
 /**
- * Confirms the staged relay move `move`. Only a request sent with `fetch`
- * over a connection through the new relay commits it.
+ * Confirms the staged relay move `move` and gives the answer's status. Only a
+ * request sent with `fetch` over a connection through the new relay commits
+ * it. The status decides the outcome, so the body is not read: a body that
+ * never finishes must not hide a committed move.
  */
-export function confirmPairingMove(
+export async function confirmPairingMove(
   move: string,
   fetch: Fetch,
   signal?: AbortSignal,
-) {
-  return request<components['schemas']['IrohAddresses']>(
+): Promise<number> {
+  const response = await send(
     'POST',
     `/server/iroh/moves/${encodeURIComponent(move)}`,
     { signal, fetch, headers: { 'X-Albedo-Pairing': '1' } },
   );
+  response.body?.cancel().catch(() => {});
+  return response.status;
 }
 
 export function disablePairing() {
