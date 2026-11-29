@@ -890,8 +890,21 @@ it from the repository root in the Nix development shell with
 [`qr.test.mjs`](../web/scripts/qr.test.mjs) checks what `qrCode` draws for
 generated pairing links against the standard: the smallest symbol size for the
 link at level M, the quiet zone, the finder and timing patterns, and valid
-format information. No QR decoder is among the web dependencies, so it does not
-decode the code.
+format information. No QR decoder is among the web dependencies, so the
+[QR probe](../test/manual/iroh-pairing/qr.mjs) decodes the code with `zbarimg`.
+It creates invitations in the gateway's pairing settings at desktop and phone
+width, in the light and dark themes. It checks that each code reads back as the
+link beside it, is dark on a light tile with its quiet zone, and fits the
+settings without sideways scrolling. It checks that disabling pairing removes
+the code. It also decodes codes the built encoder draws for 40 generated links.
+Run it through the pairing probe's script, which owns the private daemon, with
+the same variables as below. It takes `zbarimg` from `PATH` or `ZBARIMG`, or
+else builds zbar from the flake's nixpkgs. It keeps its screenshots in
+`ALBEDO_PAIRING_EVIDENCE`.
+
+```sh
+test/manual/iroh-pairing/run.sh test/manual/iroh-pairing/qr.mjs
+```
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in

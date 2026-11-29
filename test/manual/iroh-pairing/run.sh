@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run from the Nix development shell. Uses a real daemon and the public relay.
+# Runs probe.mjs, or the probe named as the first argument, such as qr.mjs.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 : "${ALBEDO_CLI:?Path to the built albedo CLI}"
@@ -93,7 +94,7 @@ fi
 export ADMIN
 started=$SECONDS
 # In the background, so a signal reaches the trap without waiting for it.
-node test/manual/iroh-pairing/probe.mjs &
+node "${1:-test/manual/iroh-pairing/probe.mjs}" &
 probe=$!
 wait "$probe"
 printf 'Probe passed in %ss. Browser screenshots in %s\n' \
