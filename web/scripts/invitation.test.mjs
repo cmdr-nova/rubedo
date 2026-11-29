@@ -135,3 +135,94 @@ test('the address loses an invitation of any size', () => {
     200,
   );
 });
+
+// albedo pair and the pairing binding read the same file
+// (cli/internal/cli/web_pair_test.go, native/iroh/src/pairing.rs), so the
+// three cannot drift apart.
+const invitations = JSON.parse(
+  await readFile(
+    new URL('../../test/fixtures/pairing-invitations.json', import.meta.url),
+    'utf8',
+  ),
+);
+const { encodeInvitation, InvitationError } = await import(
+  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+);
+
+/** The field that kept `fields` from being written, or '' when none did. */
+function refused(fields) {
+  try {
+    encodeInvitation(fields);
+    return '';
+  } catch (failure) {
+    assert.ok(failure instanceof InvitationError, String(failure));
+    return failure.field;
+  }
+}
+
+test('invitations are written as the shared fixture says', () => {
+  assert.ok(invitations.valid.length > 0);
+  for (const { about, invitation, ...fields } of invitations.valid) {
+    assert.equal(encodeInvitation(fields), invitation, about);
+  }
+  assert.ok(invitations.unwritable.length > 0);
+  for (const { about, fields, reason } of invitations.unwritable) {
+    assert.equal(refused(fields), reason, about);
+  }
+  // Each limit counts bytes, so a two-byte character stands at the edge.
+  const { relay_bytes, name_bytes, expires_at } = invitations.limits;
+  const base = invitations.valid[0];
+  const filled = (bytes, extra) =>
+    'é'.repeat(Math.floor(bytes / 2)) + 'a'.repeat((bytes % 2) + extra);
+  for (const extra of [0, 1]) {
+    const relay = 'https://' + filled(relay_bytes - 8, extra);
+    assert.equal(refused({ ...base, relay }), extra ? 'relay' : '');
+    const name = filled(name_bytes, extra);
+    assert.equal(refused({ ...base, name }), extra ? 'name' : '');
+    const expiry = { ...base, expires_at: expires_at + extra };
+    assert.equal(refused(expiry), extra ? 'expires_at' : '');
+  }
+  assert.equal(refused({ ...base, expires_at: 1.5 }), 'expires_at');
+});
+
+/** Decodes an invitation as the pairing binding lays it out. */
+function readInvitation(text) {
+  const bytes = Buffer.from(text, 'base64url');
+  assert.equal(bytes.toString('base64url'), text);
+  assert.equal(bytes[0], 2);
+  const relayEnd = 71 + bytes.readUInt16BE(69);
+  assert.equal(relayEnd + 1 + bytes[relayEnd], bytes.length);
+  const name = bytes.subarray(relayEnd + 1).toString();
+  const expires = bytes.readUInt32BE(65);
+  return {
+    endpoint_id: bytes.subarray(1, 33).toString('hex'),
+    code: bytes.subarray(33, 65).toString('base64url'),
+    relay: bytes.subarray(71, relayEnd).toString(),
+    ...(name ? { name } : {}),
+    ...(expires ? { expires_at: expires } : {}),
+  };
+}
+
+test('every invitation the daemon can issue reads back as its fields', () => {
+  const bytes = fc.uint8Array({ minLength: 32, maxLength: 32 });
+  check(
+    fc.property(
+      bytes,
+      bytes,
+      fc.stringMatching(/^https:\/\/[a-z0-9.-]{1,60}(:[0-9]{1,5})?\/$/),
+      fc.option(fc.stringMatching(/^[A-Za-z0-9-]{1,32}$/), { nil: undefined }),
+      fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 2 ** 32 - 1 })),
+      (endpoint, code, relay, name, expires) => {
+        const fields = {
+          endpoint_id: Buffer.from(endpoint).toString('hex'),
+          code: Buffer.from(code).toString('base64url'),
+          relay,
+          ...(name ? { name } : {}),
+          ...(expires ? { expires_at: expires } : {}),
+        };
+        assert.deepEqual(readInvitation(encodeInvitation(fields)), fields);
+      },
+    ),
+    300,
+  );
+});

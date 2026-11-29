@@ -12,6 +12,7 @@ import {
   pairingSettings,
   type PairedBrowser,
 } from '../api';
+import { encodeInvitation, InvitationError } from '../invitation';
 import { addressChange } from './pairing-addresses';
 
 export type Listing = Awaited<ReturnType<typeof pairingSettings>>;
@@ -64,7 +65,11 @@ export class PairingStore {
 
   /** A failure in a paired browser that never reached the daemon's answer. */
   #lost(failure: unknown) {
-    return this.link !== undefined && !(failure instanceof ApiError);
+    return (
+      this.link !== undefined &&
+      !(failure instanceof ApiError) &&
+      !(failure instanceof InvitationError)
+    );
   }
 
   async refresh(signal?: AbortSignal) {
@@ -145,13 +150,8 @@ export class PairingStore {
       }
       onSaved();
       const value = await createPairingInvitation(name.trim());
-      const { web_url: page, ...fields } = value;
-      const encoded = btoa(JSON.stringify({ ...fields, v: 1 }))
-        .replaceAll('+', '-')
-        .replaceAll('/', '_')
-        .replace(/=+$/, '');
       this.invitation = {
-        link: page + '#pair=' + encoded,
+        link: value.web_url + '#pair=' + encodeInvitation(value),
         expires: value.expires_at,
         endpoint: value.endpoint_id,
         relay: value.relay,

@@ -42,6 +42,15 @@ const addressesURL = moduleURL(
     mode: 'transform',
   }),
 );
+const invitationURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(
+      new URL('../src/lib/invitation.ts', import.meta.url),
+      'utf8',
+    ),
+    { mode: 'transform' },
+  ),
+);
 const compiled = compileModule(
   stripTypeScriptTypes(await source('pairing.svelte.ts'), {
     mode: 'transform',
@@ -51,6 +60,7 @@ const compiled = compileModule(
   const local = new Map([
     ['../api', apiURL],
     ['./pairing-addresses', addressesURL],
+    ['../invitation', invitationURL],
   ]);
   return `from ${JSON.stringify(local.get(path) ?? import.meta.resolve(path))}`;
 });
@@ -132,6 +142,13 @@ test('the local page reads the listing after each change', async () => {
   );
   assert.deepEqual(names(), ['configure', 'invite', 'read']);
   assert.equal(store.invitation.relay, newRelay);
+  // The link opens the daemon's web address with the invitation's bytes:
+  // version 2, then the endpoint ID.
+  const [page, encoded] = store.invitation.link.split('#pair=');
+  assert.equal(page, 'https://app.albedo.sh');
+  const bytes = Buffer.from(encoded, 'base64url');
+  assert.equal(bytes[0], 2);
+  assert.equal(bytes.subarray(1, 33).toString('hex'), 'd'.repeat(64));
 
   api.calls.length = 0;
   reply('disable', undefined);
@@ -171,6 +188,25 @@ test('a paired disable the daemon refused stays on screen as an error', async ()
   assert.deepEqual(names(), ['disable', 'read']);
   assert.equal(store.phase, 'ready');
   assert.equal(store.error, 'busy');
+});
+
+test('an invitation that cannot be written is an error, not a link', async () => {
+  for (const link of [undefined, pairedLink()]) {
+    const store = await started(link);
+    reply('invite', { ...invitation(), code: 'c'.repeat(42) });
+    reply('read', listing());
+    await store.create(
+      '',
+      {},
+      undefined,
+      () => {},
+      () => {},
+    );
+    assert.deepEqual(names(), ['invite', 'read']);
+    assert.equal(store.invitation, undefined);
+    assert.equal(store.phase, 'ready');
+    assert.notEqual(store.error, '');
+  }
 });
 
 test('a paired relay move reconnects through the new relay before inviting', async () => {

@@ -179,20 +179,41 @@ Address rules need care in two places:
 Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).
 [The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL
-fragment. A version 1 link can carry a short computer name and an expiry for
-display. The [browser binding](../native/iroh/src/browser.rs) also accepts a
-version 1 link without those fields. [Startup](../web/src/main.ts) removes the
-fragment before it loads the pairing screen. An invitation opened in the same
-tab during an attempt waits for that attempt to finish before it shows its own
-review screen. [`invitation.ts`](../web/src/lib/invitation.ts) parses the link
-on the web side. It refuses text longer than a page address, `#pair=`, and a
-4,096-byte invitation before it trims or parses it, and it refuses an invitation
-past the 4,096-byte limit of the bindings. A refused invitation opens the
-invalid-link screen, and an oversized fragment still leaves the address. It also
-holds the one invitation a stale-build reload puts back in the address. The
-pairing screen replaces it when another invitation supersedes it and clears it
-when the user cancels, when pairing succeeds, and when the computer refuses the
-invitation for good. Do not keep a second copy for the reload.
+fragment, `#pair=<invitation>`. The pairing settings screen builds the same link
+with `encodeInvitation` in [`invitation.ts`](../web/src/lib/invitation.ts). The
+invitation is base64url without padding of packed bytes, not JSON, so the link
+and its QR code stay short. The bytes are, in order:
+
+- one byte, the format version, `2`;
+- 32 bytes, the daemon's endpoint ID;
+- 32 bytes, the one-time code, which the daemon spells as 43 base64url
+  characters;
+- 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none;
+- 2 bytes, big-endian, the relay's length, then the relay as UTF-8;
+- 1 byte, the computer name's length, 0 for none, then the name.
+
+Nothing follows the name. `read_invitation` in
+[`pairing.rs`](../native/iroh/src/pairing.rs) reads the bytes for the
+[browser binding](../native/iroh/src/browser.rs). It refuses another version,
+missing or extra bytes, an endpoint ID that is not a valid key, a relay that is
+not an HTTPS origin, and a name that is not 1 to 32 ASCII letters, digits, and
+hyphens. Both writers refuse fields the layout cannot hold, such as a code that
+is not the canonical spelling of 32 bytes. The writers and the reader all test
+against [`pairing-invitations.json`](../test/fixtures/pairing-invitations.json),
+so change all three and the fixture together. The `albedo-iroh` Nix package
+lists the fixture in its sources, because its check runs the reader's tests.
+[Startup](../web/src/main.ts) removes the fragment before it loads the pairing
+screen. An invitation opened in the same tab during an attempt waits for that
+attempt to finish before it shows its own review screen.
+[`invitation.ts`](../web/src/lib/invitation.ts) parses the link on the web side.
+It refuses text longer than a page address, `#pair=`, and a 4,096-byte
+invitation before it trims or parses it, and it refuses an invitation past the
+4,096-byte limit of the bindings. A refused invitation opens the invalid-link
+screen, and an oversized fragment still leaves the address. It also holds the
+one invitation a stale-build reload puts back in the address. The pairing screen
+replaces it when another invitation supersedes it and clears it when the user
+cancels, when pairing succeeds, and when the computer refuses the invitation for
+good. Do not keep a second copy for the reload.
 
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte) keeps two values apart. The
 invitation supplies a display name. The

@@ -250,10 +250,13 @@ async function createInvitation(admin, name = '', timeout = relayWait) {
     timeout,
   );
 }
-// The relay an invitation link names.
+// The relay an invitation link names. The invitation holds the version, the
+// endpoint ID, the code, and the expiry in 69 bytes, then the relay after its
+// 2-byte length (native/iroh/src/pairing.rs).
 function invitedRelay(link) {
   const encoded = new URL(link).hash.replace(/^#pair=/, '');
-  return JSON.parse(Buffer.from(encoded, 'base64url').toString()).relay;
+  const bytes = Buffer.from(encoded, 'base64url');
+  return bytes.subarray(71, 71 + bytes.readUInt16BE(69)).toString();
 }
 const settingsPhase = (page, phase) => page.locator(`[data-phase="${phase}"]`);
 const pairingStatus = (admin, state) =>

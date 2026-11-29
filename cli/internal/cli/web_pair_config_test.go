@@ -239,7 +239,7 @@ func TestPairSendsAWebAddressAndLinksTheOneTheDaemonReturns(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &request); err != nil || request["web_url"] != "https://Albedo.Example.org/app" {
 		t.Fatalf("sent %q, want the given web_url", sent[0])
 	}
-	page, _ := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+	page, _ := readInvitationLink(t, strings.TrimSpace(stdout.String()))
 	if page != "https://albedo.example.org/app" {
 		t.Fatalf("link opens %q, want the daemon's address", page)
 	}
@@ -275,7 +275,7 @@ func TestPairPrintsTheDaemonsInvitation(t *testing.T) {
 			t.Errorf("%q sent name %v, want %v", test.args, name, test.name)
 		}
 		want := fakeInvitation("https://relay.example.org/", "https://app.albedo.sh")
-		page, got := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+		page, got := readInvitationLink(t, strings.TrimSpace(stdout.String()))
 		if page != want["web_url"] {
 			t.Errorf("%q link opens %q", test.args, page)
 		}
@@ -284,7 +284,7 @@ func TestPairPrintsTheDaemonsInvitation(t *testing.T) {
 				t.Errorf("%q invitation %s is %v, want %v", test.args, field, got[field], want[field])
 			}
 		}
-		if got["expires_at"] != float64(2000000000) {
+		if got["expires_at"] != int64(2000000000) {
 			t.Errorf("%q invitation expires_at is %v", test.args, got["expires_at"])
 		}
 	}
@@ -320,7 +320,7 @@ func TestPairDrawsTheQRCodeOnlyWhenBothStreamsAreTerminals(t *testing.T) {
 		if lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n"); len(lines) != 1 {
 			t.Fatalf("stdout terminal %v: stdout has %d lines", terminal, len(lines))
 		}
-		page, _ := decodeInvitationFixture(t, strings.TrimSpace(stdout.String()))
+		page, _ := readInvitationLink(t, strings.TrimSpace(stdout.String()))
 		links = append(links, page)
 		code, err := qr.Encode(strings.TrimSpace(stdout.String()))
 		if err != nil {

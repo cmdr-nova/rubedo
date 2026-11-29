@@ -18,6 +18,85 @@ export function carriedInvitation(): string | null {
   return carried;
 }
 
+/** The fields of an invitation, as the daemon issues them. */
+export type InvitationFields = {
+  endpoint_id: string;
+  code: string;
+  relay: string;
+  name?: string;
+  /** Unix seconds; 0 or absent for none. */
+  expires_at?: number;
+};
+
+/** The field that keeps an invitation from being written. */
+export class InvitationError extends Error {
+  readonly field: keyof InvitationFields;
+
+  constructor(field: keyof InvitationFields) {
+    super(`the invitation's ${field} cannot be written`);
+    this.field = field;
+  }
+}
+
+const invitationVersion = 2;
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '');
+}
+
+/**
+ * The invitation in a `#pair=` link: base64url without padding of the version
+ * byte, the 32 bytes of the endpoint ID, the 32 bytes of the code, the expiry
+ * as 4 big-endian bytes (0 for none), the relay after its 2-byte big-endian
+ * length, and the name after its 1-byte length (0 for none). `albedo pair`
+ * writes the same bytes (cli/internal/cli/web_pair.go), and the pairing
+ * binding reads them (native/iroh/src/pairing.rs).
+ */
+export function encodeInvitation(fields: InvitationFields): string {
+  if (!/^[0-9a-f]{64}$/.test(fields.endpoint_id)) {
+    throw new InvitationError('endpoint_id');
+  }
+  // Only the daemon's own spelling of 32 bytes: no padding, no other
+  // alphabet, and no bits set past the last byte.
+  if (!/^[A-Za-z0-9_-]{43}$/.test(fields.code)) {
+    throw new InvitationError('code');
+  }
+  const code = Uint8Array.from(
+    atob(fields.code.replaceAll('-', '+').replaceAll('_', '/')),
+    (char) => char.charCodeAt(0),
+  );
+  if (code.length !== 32 || base64url(code) !== fields.code) {
+    throw new InvitationError('code');
+  }
+  const text = new TextEncoder();
+  const relay = text.encode(fields.relay);
+  if (relay.length > 0xffff) throw new InvitationError('relay');
+  const name = text.encode(fields.name ?? '');
+  if (name.length > 32) throw new InvitationError('name');
+  const expires = fields.expires_at ?? 0;
+  if (!Number.isInteger(expires) || expires < 0 || expires > 0xffffffff) {
+    throw new InvitationError('expires_at');
+  }
+  const bytes = new Uint8Array(
+    1 + 32 + 32 + 4 + 2 + relay.length + 1 + name.length,
+  );
+  const view = new DataView(bytes.buffer);
+  bytes[0] = invitationVersion;
+  for (let i = 0; i < 32; i++) {
+    bytes[1 + i] = parseInt(fields.endpoint_id.slice(2 * i, 2 * i + 2), 16);
+  }
+  bytes.set(code, 33);
+  view.setUint32(65, expires);
+  view.setUint16(69, relay.length);
+  bytes.set(relay, 71);
+  bytes[71 + relay.length] = name.length;
+  bytes.set(name, 72 + relay.length);
+  return base64url(bytes);
+}
+
 /** The longest invitation the pairing bindings read (`MAX_INVITATION`). */
 export const invitationBytes = 4096;
 /**

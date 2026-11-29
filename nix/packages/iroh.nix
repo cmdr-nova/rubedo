@@ -24,8 +24,9 @@ in
         then "albedo-iroh-web"
         else "albedo-iroh";
       inherit ((builtins.fromTOML (builtins.readFile (root + "/Cargo.toml"))).package) version;
-      # The source keeps the checkout's layout, because a test reads a fixture
-      # it shares with the web client and the daemon's end-to-end tests.
+      # The source keeps the checkout's layout, because tests read fixtures
+      # they share with the web client, the CLI, and the daemon's end-to-end
+      # tests.
       src = lib.fileset.toSource {
         root = ../..;
         fileset = lib.fileset.unions [
@@ -34,6 +35,7 @@ in
           (root + "/build-web.sh")
           (root + "/src")
           ../../test/fixtures/artifact-file-selectors.json
+          ../../test/fixtures/pairing-invitations.json
         ];
       };
       sourceRoot = "source/native/iroh";

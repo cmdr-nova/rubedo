@@ -6,16 +6,14 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{EndpointId, RelayUrl};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{Grant, parse_relay};
 
 /// The longest encoded invitation the decoder reads.
 pub const MAX_INVITATION: usize = 4096;
-pub const CODE_LENGTH: usize = 43;
+/// The invitation format this reader understands.
+pub const INVITATION_VERSION: u8 = 2;
 pub const MAX_NAME: usize = 32;
-/// The largest expiry, in Unix seconds, that a JavaScript `Date` can hold.
-pub const MAX_EXPIRES_AT: u64 = 8_640_000_000_000;
 
 /// Why pairing data was refused. The browser reports every case the same way;
 /// the variants exist so tests can tell which check refused an input.
@@ -23,22 +21,24 @@ pub const MAX_EXPIRES_AT: u64 = 8_640_000_000_000;
 pub enum Invalid {
     TooLong,
     Base64,
-    Json,
+    /// The bytes of an invitation, or the JSON of a saved host, are not laid
+    /// out as the format says: too short, too long, or missing a field.
+    Layout,
     Version,
     EndpointId,
-    Code,
     Relay,
     Name,
-    ExpiresAt,
 }
 
 /// A decoded invitation link. The name and expiry are optional, but a link
-/// that carries either one carries it valid: no producer writes a bad one, so
-/// a bad one means the link was altered.
+/// that carries a name carries it valid: no producer writes a bad one, so a
+/// bad one means the link was altered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invitation {
     pub endpoint_id: EndpointId,
     pub relay: RelayUrl,
+    /// The one-time code as the daemon compares it: base64url without padding
+    /// of 32 bytes.
     pub code: String,
     pub name: Option<String>,
     pub expires_at: Option<u64>,
@@ -76,81 +76,82 @@ impl Host {
 
 /// Reads a saved host record.
 pub fn read_host(json: &str) -> Result<Host, Invalid> {
-    let host: Host = serde_json::from_str(json).map_err(|_| Invalid::Json)?;
+    let host: Host = serde_json::from_str(json).map_err(|_| Invalid::Layout)?;
     host.validate()?;
     Ok(host)
 }
 
-#[derive(Deserialize)]
-struct InvitationJson {
-    v: u8,
-    endpoint_id: String,
-    relay: String,
-    code: String,
-    #[serde(default, deserialize_with = "present")]
-    name: Option<Value>,
-    #[serde(default, deserialize_with = "present")]
-    expires_at: Option<Value>,
+/// The bytes of an invitation not yet read.
+struct Bytes<'a>(&'a [u8]);
+
+impl<'a> Bytes<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], Invalid> {
+        if len > self.0.len() {
+            return Err(Invalid::Layout);
+        }
+        let (head, rest) = self.0.split_at(len);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], Invalid> {
+        Ok(self.take(N)?.try_into().expect("take returns N bytes"))
+    }
 }
 
-/// Reads a field that is present, so an explicit `null` is told apart from an
-/// absent field; `Option`'s own deserializer reads both as `None`.
-fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
-}
-
-/// Decodes the base64url JSON in a `#pair=` link.
+/// Decodes the invitation in a `#pair=` link: base64url without padding of
+///
+/// - one byte, the format version, 2;
+/// - 32 bytes, the daemon's endpoint id;
+/// - 32 bytes, the one-time code;
+/// - 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none;
+/// - 2 bytes, big-endian, the relay's length, then the relay as UTF-8;
+/// - 1 byte, the name's length, 0 for none, then the name.
+///
+/// Nothing may follow the name. `albedo pair` (cli/internal/cli/web_pair.go)
+/// and the settings screen (web/src/lib/invitation.ts) write this layout, and
+/// test/fixtures/pairing-invitations.json holds cases all three sides check.
 pub fn read_invitation(text: &str) -> Result<Invitation, Invalid> {
     if text.len() > MAX_INVITATION {
         return Err(Invalid::TooLong);
     }
     let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| Invalid::Base64)?;
-    let invite: InvitationJson = serde_json::from_slice(&bytes).map_err(|_| Invalid::Json)?;
-    if invite.v != 1 {
+    let mut rest = Bytes(&bytes);
+    // A later version may lay out the rest differently, so it is checked first.
+    if rest.array::<1>()? != [INVITATION_VERSION] {
         return Err(Invalid::Version);
     }
-    let endpoint_id: EndpointId = invite
-        .endpoint_id
-        .parse()
-        .map_err(|_| Invalid::EndpointId)?;
-    // The parser also takes base32 and uppercase hex; only one spelling names
-    // a daemon.
-    if invite.endpoint_id != endpoint_id.to_string() {
-        return Err(Invalid::EndpointId);
+    let endpoint_id = rest.array::<32>()?;
+    let code = rest.array::<32>()?;
+    // An expiry of 32 bits ends before 2107, well inside what a JavaScript
+    // `Date` holds, so any value but 0 is taken as given.
+    let expires_at = u32::from_be_bytes(rest.array()?);
+    let relay_len = u16::from_be_bytes(rest.array()?);
+    let relay = rest.take(relay_len.into())?;
+    let [name_len] = rest.array()?;
+    let name = rest.take(name_len.into())?;
+    if !rest.0.is_empty() {
+        return Err(Invalid::Layout);
     }
-    if !valid_code(&invite.code) {
-        return Err(Invalid::Code);
-    }
-    let relay = parse_relay(&invite.relay).map_err(|_| Invalid::Relay)?;
-    // The producers leave out a missing name or expiry and never write null.
-    let name = match invite.name {
-        None => None,
-        Some(Value::String(name)) if valid_name(&name) => Some(name),
-        Some(_) => return Err(Invalid::Name),
-    };
-    let expires_at = match invite.expires_at {
-        None => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .filter(|seconds| (1..=MAX_EXPIRES_AT).contains(seconds))
-                .ok_or(Invalid::ExpiresAt)?,
-        ),
+    let endpoint_id = EndpointId::from_bytes(&endpoint_id).map_err(|_| Invalid::EndpointId)?;
+    let relay = std::str::from_utf8(relay)
+        .ok()
+        .and_then(|relay| parse_relay(relay).ok())
+        .ok_or(Invalid::Relay)?;
+    let name = match name_len {
+        0 => None,
+        _ => match std::str::from_utf8(name) {
+            Ok(name) if valid_name(name) => Some(name.to_owned()),
+            _ => return Err(Invalid::Name),
+        },
     };
     Ok(Invitation {
         endpoint_id,
         relay,
-        code: invite.code,
+        code: URL_SAFE_NO_PAD.encode(code),
         name,
-        expires_at,
+        expires_at: (expires_at != 0).then_some(expires_at.into()),
     })
-}
-
-pub fn valid_code(code: &str) -> bool {
-    code.len() == CODE_LENGTH
-        && code
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -189,13 +190,42 @@ mod tests {
         DEFAULT_RELAY,
         testgen::{self, Rng},
     };
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE};
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
     use iroh::SecretKey;
-    use serde_json::{Map, json};
+    use serde_json::{Value, json};
 
-    const CODE_ALPHABET: &[u8] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const FIXTURE: &str = include_str!("../../../test/fixtures/pairing-invitations.json");
     const NAME_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
+    const BASE64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    /// An invitation's fields as raw bytes, before any check.
+    #[derive(Clone, Debug)]
+    struct Fields {
+        version: u8,
+        endpoint_id: [u8; 32],
+        code: [u8; 32],
+        expires_at: u32,
+        relay: Vec<u8>,
+        name: Vec<u8>,
+    }
+
+    impl Fields {
+        fn encode(&self) -> Vec<u8> {
+            let mut bytes = vec![self.version];
+            bytes.extend(self.endpoint_id);
+            bytes.extend(self.code);
+            bytes.extend(self.expires_at.to_be_bytes());
+            bytes.extend(u16::try_from(self.relay.len()).unwrap().to_be_bytes());
+            bytes.extend(&self.relay);
+            bytes.push(u8::try_from(self.name.len()).unwrap());
+            bytes.extend(&self.name);
+            bytes
+        }
+
+        fn text(&self) -> String {
+            URL_SAFE_NO_PAD.encode(self.encode())
+        }
+    }
 
     fn endpoint(rng: &mut Rng) -> EndpointId {
         SecretKey::from_bytes(&rng.array()).public()
@@ -223,28 +253,26 @@ mod tests {
         format!("https://{host}{port}{slash}")
     }
 
-    /// The fields of a valid invitation, as the daemon writes them.
-    fn valid_fields(rng: &mut Rng) -> Map<String, Value> {
-        let mut fields = Map::new();
-        fields.insert("v".into(), json!(1));
-        fields.insert("endpoint_id".into(), json!(endpoint(rng).to_string()));
-        fields.insert("relay".into(), json!(relay(rng)));
-        fields.insert(
-            "code".into(),
-            json!(rng.string_from(CODE_ALPHABET, CODE_LENGTH)),
-        );
-        if rng.chance(1, 2) {
+    /// The fields of a valid invitation, as the daemon issues them.
+    fn valid_fields(rng: &mut Rng) -> Fields {
+        let name = if rng.chance(1, 2) {
             let len = rng.between(1, MAX_NAME as u64) as usize;
-            fields.insert("name".into(), json!(rng.string_from(NAME_ALPHABET, len)));
+            rng.string_from(NAME_ALPHABET, len).into_bytes()
+        } else {
+            Vec::new()
+        };
+        Fields {
+            version: INVITATION_VERSION,
+            endpoint_id: *endpoint(rng).as_bytes(),
+            code: rng.array(),
+            expires_at: if rng.chance(1, 2) {
+                rng.between(1, u32::MAX.into()) as u32
+            } else {
+                0
+            },
+            relay: relay(rng).into_bytes(),
+            name,
         }
-        if rng.chance(1, 2) {
-            fields.insert("expires_at".into(), json!(rng.between(1, MAX_EXPIRES_AT)));
-        }
-        fields
-    }
-
-    fn encode(fields: &Map<String, Value>) -> String {
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(fields).unwrap())
     }
 
     /// Every property the browser relies on in a decoded invitation.
@@ -256,8 +284,10 @@ mod tests {
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
             "{input}"
         );
-        assert!(valid_code(&invite.code), "{input}");
-        assert_eq!(invite.code.len(), CODE_LENGTH, "{input}");
+        // The code is the daemon's spelling of 32 bytes.
+        let code = URL_SAFE_NO_PAD.decode(&invite.code).unwrap();
+        assert_eq!(code.len(), 32, "{input}");
+        assert_eq!(URL_SAFE_NO_PAD.encode(&code), invite.code, "{input}");
         let relay = &*invite.relay;
         assert_eq!(relay.scheme(), "https", "{input}");
         assert!(relay.has_host(), "{input}");
@@ -265,169 +295,174 @@ mod tests {
         assert_eq!(relay.path(), "/", "{input}");
         assert!(relay.query().is_none() && relay.fragment().is_none());
         if let Some(name) = &invite.name {
-            assert!((1..=MAX_NAME).contains(&name.len()), "{input}");
-            assert!(
-                name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-                "{input}"
-            );
+            assert!(valid_name(name), "{input}");
         }
-        if let Some(expires_at) = invite.expires_at {
-            assert!((1..=MAX_EXPIRES_AT).contains(&expires_at), "{input}");
-        }
+        assert_ne!(invite.expires_at, Some(0), "{input}");
         // The saved host is accepted when the page reconnects.
         let host = serde_json::to_string(&invite.host()).unwrap();
         assert_eq!(read_host(&host), Ok(invite.host()), "{input}");
+    }
+
+    fn assert_decodes_to(invite: &Invitation, fields: &Fields) {
+        assert_eq!(invite.endpoint_id.as_bytes(), &fields.endpoint_id);
+        let relay = std::str::from_utf8(&fields.relay).unwrap();
+        assert_eq!(invite.relay, parse_relay(relay).unwrap());
+        assert_eq!(URL_SAFE_NO_PAD.decode(&invite.code).unwrap(), fields.code);
+        let name =
+            (!fields.name.is_empty()).then(|| String::from_utf8(fields.name.clone()).unwrap());
+        assert_eq!(invite.name, name);
+        assert_eq!(
+            invite.expires_at,
+            (fields.expires_at != 0).then_some(fields.expires_at.into())
+        );
     }
 
     #[test]
     fn valid_invitations_decode_to_their_fields() {
         testgen::run("valid_invitations_decode_to_their_fields", 500, |rng| {
             let fields = valid_fields(rng);
-            let input = encode(&fields);
+            let input = fields.text();
             let invite = read_invitation(&input).unwrap_or_else(|error| {
                 panic!("{error:?} for {fields:?}");
             });
-            let text = |key: &str| fields[key].as_str().unwrap().to_owned();
-            assert_eq!(invite.endpoint_id.to_string(), text("endpoint_id"));
-            assert_eq!(invite.relay, parse_relay(&text("relay")).unwrap());
-            assert_eq!(invite.code, text("code"));
-            assert_eq!(
-                invite.name.as_deref(),
-                fields.get("name").and_then(Value::as_str)
-            );
-            assert_eq!(
-                invite.expires_at,
-                fields.get("expires_at").and_then(Value::as_u64)
-            );
+            assert_decodes_to(&invite, &fields);
             assert_well_formed(&invite, &input);
         });
     }
 
-    /// One field change that breaks exactly one constraint, and the check that
-    /// must refuse it.
-    fn violations() -> Vec<(&'static str, Invalid, fn(&mut Map<String, Value>, &mut Rng))> {
-        fn set(fields: &mut Map<String, Value>, key: &str, value: Value) {
-            fields.insert(key.into(), value);
+    #[test]
+    fn the_shared_fixture_decodes_as_the_writers_encode_it() {
+        let fixture: Value = serde_json::from_str(FIXTURE).expect("fixture is JSON");
+        let valid = fixture["valid"].as_array().expect("valid");
+        assert!(!valid.is_empty());
+        for case in valid {
+            let input = case["invitation"].as_str().unwrap();
+            let invite = read_invitation(input).unwrap_or_else(|error| panic!("{error:?}: {case}"));
+            assert_eq!(
+                invite.endpoint_id.to_string(),
+                case["endpoint_id"].as_str().unwrap()
+            );
+            assert_eq!(invite.code, case["code"].as_str().unwrap());
+            assert_eq!(invite.relay.to_string(), case["relay"].as_str().unwrap());
+            assert_eq!(invite.name.as_deref(), case["name"].as_str(), "{case}");
+            assert_eq!(invite.expires_at, case["expires_at"].as_u64(), "{case}");
+            assert_well_formed(&invite, input);
         }
-        fn code_char(fields: &mut Map<String, Value>, rng: &mut Rng, bad: char) {
-            let mut code: Vec<char> = fields["code"].as_str().unwrap().chars().collect();
-            let at = rng.below(code.len());
-            code[at] = bad;
-            set(fields, "code", json!(code.into_iter().collect::<String>()));
+        let invalid = fixture["invalid"].as_array().expect("invalid");
+        assert!(!invalid.is_empty());
+        for case in invalid {
+            let expected = match case["reason"].as_str().unwrap() {
+                "too_long" => Invalid::TooLong,
+                "base64" => Invalid::Base64,
+                "layout" => Invalid::Layout,
+                "version" => Invalid::Version,
+                "endpoint_id" => Invalid::EndpointId,
+                "relay" => Invalid::Relay,
+                "name" => Invalid::Name,
+                other => panic!("unknown reason {other}"),
+            };
+            let input = case["invitation"].as_str().unwrap();
+            assert_eq!(read_invitation(input), Err(expected), "{}", case["about"]);
+        }
+    }
+
+    #[test]
+    fn every_truncation_and_any_trailing_byte_breaks_the_layout() {
+        testgen::run(
+            "every_truncation_and_any_trailing_byte_breaks_the_layout",
+            50,
+            |rng| {
+                let bytes = valid_fields(rng).encode();
+                for len in 0..bytes.len() {
+                    let input = URL_SAFE_NO_PAD.encode(&bytes[..len]);
+                    assert_eq!(read_invitation(&input), Err(Invalid::Layout), "{len}");
+                }
+                let mut longer = bytes.clone();
+                for _ in 0..rng.between(1, 3) {
+                    longer.push(rng.next() as u8);
+                }
+                let input = URL_SAFE_NO_PAD.encode(&longer);
+                assert_eq!(read_invitation(&input), Err(Invalid::Layout));
+            },
+        );
+    }
+
+    /// One change that breaks exactly one constraint, and the check that must
+    /// refuse it.
+    fn violations() -> Vec<(&'static str, Invalid, fn(&mut Fields, &mut Rng))> {
+        fn relay(fields: &mut Fields, relay: &str) {
+            fields.relay = relay.as_bytes().to_vec();
+        }
+        fn name(fields: &mut Fields, name: &str) {
+            fields.name = name.as_bytes().to_vec();
         }
         vec![
-            ("version 0", Invalid::Version, |f, _| set(f, "v", json!(0))),
-            ("version 2", Invalid::Version, |f, _| set(f, "v", json!(2))),
-            ("version text", Invalid::Json, |f, _| {
-                set(f, "v", json!("1"))
-            }),
-            ("version 257", Invalid::Json, |f, _| set(f, "v", json!(257))),
-            ("version 1.0", Invalid::Json, |f, _| set(f, "v", json!(1.0))),
-            ("no version", Invalid::Json, |f, _| {
-                f.remove("v");
-            }),
-            ("uppercase endpoint", Invalid::EndpointId, |f, _| {
-                let id = f["endpoint_id"].as_str().unwrap().to_ascii_uppercase();
-                set(f, "endpoint_id", json!(id));
-            }),
-            ("base32 endpoint", Invalid::EndpointId, |f, _| {
-                // The key parser reads base32 too, as the same key.
-                let id: EndpointId = f["endpoint_id"].as_str().unwrap().parse().unwrap();
-                set(f, "endpoint_id", json!(base32(id.as_bytes())));
-            }),
-            ("short endpoint", Invalid::EndpointId, |f, _| {
-                let id = f["endpoint_id"].as_str().unwrap()[..62].to_owned();
-                set(f, "endpoint_id", json!(id));
-            }),
-            ("long endpoint", Invalid::EndpointId, |f, _| {
-                let id = format!("{}00", f["endpoint_id"].as_str().unwrap());
-                set(f, "endpoint_id", json!(id));
-            }),
-            ("padded endpoint", Invalid::EndpointId, |f, _| {
-                let id = format!(" {}", f["endpoint_id"].as_str().unwrap());
-                set(f, "endpoint_id", json!(id));
+            ("version 0", Invalid::Version, |f, _| f.version = 0),
+            ("version 1", Invalid::Version, |f, _| f.version = 1),
+            ("a later version", Invalid::Version, |f, r| {
+                f.version = r.between(3, 255) as u8
             }),
             ("endpoint off the curve", Invalid::EndpointId, |f, _| {
-                set(f, "endpoint_id", json!(hex(&off_curve())));
-            }),
-            ("no endpoint", Invalid::Json, |f, _| {
-                f.remove("endpoint_id");
-            }),
-            ("numeric endpoint", Invalid::Json, |f, _| {
-                set(f, "endpoint_id", json!(7))
-            }),
-            ("code of 42", Invalid::Code, |f, _| {
-                let code = f["code"].as_str().unwrap()[..42].to_owned();
-                set(f, "code", json!(code));
-            }),
-            ("code of 44", Invalid::Code, |f, _| {
-                let code = format!("{}A", f["code"].as_str().unwrap());
-                set(f, "code", json!(code));
-            }),
-            ("code with +", Invalid::Code, |f, r| code_char(f, r, '+')),
-            ("code with /", Invalid::Code, |f, r| code_char(f, r, '/')),
-            ("code with =", Invalid::Code, |f, r| code_char(f, r, '=')),
-            ("code with .", Invalid::Code, |f, r| code_char(f, r, '.')),
-            ("code with space", Invalid::Code, |f, r| {
-                code_char(f, r, ' ')
-            }),
-            ("code with NUL", Invalid::Code, |f, r| code_char(f, r, '\0')),
-            ("code with é", Invalid::Code, |f, r| {
-                // Replaces two characters so the byte length stays 43.
-                let mut code = f["code"].as_str().unwrap()[..41].to_owned();
-                code.insert(r.below(42), 'é');
-                set(f, "code", json!(code));
-            }),
-            ("no code", Invalid::Json, |f, _| {
-                f.remove("code");
+                f.endpoint_id = off_curve()
             }),
             ("relay http", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("http://relay.example/"))
+                relay(f, "http://relay.example/")
             }),
             ("relay wss", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("wss://relay.example/"))
+                relay(f, "wss://relay.example/")
             }),
             ("relay path", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example/relay"))
+                relay(f, "https://relay.example/relay")
             }),
             ("relay query", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example/?a=1"))
+                relay(f, "https://relay.example/?a=1")
             }),
             ("relay empty query", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example/?"))
+                relay(f, "https://relay.example/?")
             }),
             ("relay fragment", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example/#a"))
+                relay(f, "https://relay.example/#a")
             }),
             ("relay user", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://user@relay.example/"))
+                relay(f, "https://user@relay.example/")
             }),
             ("relay password", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://:pw@relay.example/"))
+                relay(f, "https://:pw@relay.example/")
             }),
             ("relay port 65536", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example:65536/"))
+                relay(f, "https://relay.example:65536/")
             }),
             ("relay port text", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://relay.example:https/"))
+                relay(f, "https://relay.example:https/")
             }),
             ("relay octet 256", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https://10.0.0.256/"))
+                relay(f, "https://10.0.0.256/")
             }),
             ("relay without host", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("https:///"))
+                relay(f, "https:///")
             }),
             ("relay not a URL", Invalid::Relay, |f, _| {
-                set(f, "relay", json!("relay.example"))
+                relay(f, "relay.example")
             }),
-            ("no relay", Invalid::Json, |f, _| {
-                f.remove("relay");
+            ("empty relay", Invalid::Relay, |f, _| relay(f, "")),
+            ("relay not UTF-8", Invalid::Relay, |f, r| {
+                let at = r.below(f.relay.len());
+                f.relay[at] = 0xff;
             }),
             ("name of 33", Invalid::Name, |f, r| {
-                set(f, "name", json!(r.string_from(NAME_ALPHABET, MAX_NAME + 1)))
+                f.name = r.string_from(NAME_ALPHABET, MAX_NAME + 1).into_bytes()
             }),
-            ("expiry 0", Invalid::ExpiresAt, |f, _| {
-                set(f, "expires_at", json!(0))
+            ("name with a dot", Invalid::Name, |f, _| name(f, "my.host")),
+            ("name with _", Invalid::Name, |f, _| name(f, "my_host")),
+            ("name with a space", Invalid::Name, |f, _| {
+                name(f, "my host")
+            }),
+            ("name with é", Invalid::Name, |f, _| name(f, "café")),
+            ("name with a line break", Invalid::Name, |f, _| {
+                name(f, "host\n")
+            }),
+            ("name not UTF-8", Invalid::Name, |f, _| {
+                f.name = b"host\xff".to_vec()
             }),
         ]
     }
@@ -444,29 +479,6 @@ mod tests {
             .unwrap()
     }
 
-    /// RFC 4648 base32 without padding.
-    fn base32(bytes: &[u8]) -> String {
-        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        let mut out = String::new();
-        let (mut buffer, mut bits) = (0u32, 0);
-        for &byte in bytes {
-            buffer = (buffer << 8) | u32::from(byte);
-            bits += 8;
-            while bits >= 5 {
-                bits -= 5;
-                out.push(ALPHABET[(buffer >> bits) as usize & 31] as char);
-            }
-        }
-        if bits > 0 {
-            out.push(ALPHABET[(buffer << (5 - bits)) as usize & 31] as char);
-        }
-        out
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
     #[test]
     fn each_broken_constraint_is_refused_by_its_check() {
         testgen::run(
@@ -476,9 +488,8 @@ mod tests {
                 for (label, expected, break_it) in violations() {
                     let mut fields = valid_fields(rng);
                     break_it(&mut fields, rng);
-                    let input = encode(&fields);
                     assert_eq!(
-                        read_invitation(&input).map(|_| ()),
+                        read_invitation(&fields.text()).map(|_| ()),
                         Err(expected),
                         "{label}: {fields:?}"
                     );
@@ -488,96 +499,83 @@ mod tests {
     }
 
     #[test]
-    fn a_present_name_or_expiry_that_fails_its_check_refuses_the_link() {
-        let names = [
-            json!(""),
-            json!("a".repeat(MAX_NAME + 1)),
-            json!("my.host"),
-            json!("my_host"),
-            json!("my host"),
-            json!("café"),
-            json!("host\n"),
-            json!(7),
-            json!(["host"]),
-            json!(null),
-        ];
-        let expiries = [
-            json!(0),
-            json!(-1),
-            json!(1.5),
-            json!(MAX_EXPIRES_AT + 1),
-            json!("1700000000"),
-            json!(null),
-            json!(true),
-        ];
+    fn a_length_that_runs_past_the_end_breaks_the_layout() {
         testgen::run(
-            "a_present_name_or_expiry_that_fails_its_check_refuses_the_link",
-            20,
+            "a_length_that_runs_past_the_end_breaks_the_layout",
+            100,
             |rng| {
-                for name in &names {
-                    let mut fields = valid_fields(rng);
-                    fields.insert("name".into(), name.clone());
-                    let result = read_invitation(&encode(&fields));
-                    assert_eq!(result, Err(Invalid::Name), "{name}");
-                }
-                for expires_at in &expiries {
-                    let mut fields = valid_fields(rng);
-                    fields.insert("expires_at".into(), expires_at.clone());
-                    let result = read_invitation(&encode(&fields));
-                    assert_eq!(result, Err(Invalid::ExpiresAt), "{expires_at}");
-                }
-                // Leaving either out is still a valid link.
-                let mut fields = valid_fields(rng);
-                fields.remove("name");
-                fields.remove("expires_at");
-                let invite = read_invitation(&encode(&fields)).unwrap();
-                assert_eq!((invite.name, invite.expires_at), (None, None));
+                let fields = valid_fields(rng);
+                let mut bytes = fields.encode();
+                // The relay's length sits after the version, id, code, and expiry.
+                let at = 1 + 32 + 32 + 4;
+                let past = bytes.len() - at - 2 + 1;
+                let len = rng.between(past as u64, u16::MAX.into()) as u16;
+                bytes[at..at + 2].copy_from_slice(&len.to_be_bytes());
+                let input = URL_SAFE_NO_PAD.encode(&bytes);
+                assert_eq!(read_invitation(&input), Err(Invalid::Layout), "{len}");
+
+                let mut bytes = fields.encode();
+                let at = bytes.len() - fields.name.len() - 1;
+                let len = rng.between(fields.name.len() as u64 + 1, 255) as u8;
+                bytes[at] = len;
+                let input = URL_SAFE_NO_PAD.encode(&bytes);
+                assert_eq!(read_invitation(&input), Err(Invalid::Layout), "{len}");
             },
         );
     }
 
     #[test]
-    fn only_unpadded_base64url_json_is_read() {
-        testgen::run("only_unpadded_base64url_json_is_read", 50, |rng| {
-            let fields = valid_fields(rng);
-            let mut json = serde_json::to_vec(&fields).unwrap();
+    fn a_missing_name_or_expiry_reads_as_none_and_any_other_expiry_as_given() {
+        testgen::run(
+            "a_missing_name_or_expiry_reads_as_none_and_any_other_expiry_as_given",
+            50,
+            |rng| {
+                let mut fields = valid_fields(rng);
+                fields.name.clear();
+                fields.expires_at = 0;
+                let invite = read_invitation(&fields.text()).unwrap();
+                assert_eq!((invite.name, invite.expires_at), (None, None));
+                for expires_at in [1, u32::MAX, rng.next() as u32 | 1] {
+                    fields.expires_at = expires_at;
+                    let invite = read_invitation(&fields.text()).unwrap();
+                    assert_eq!(invite.expires_at, Some(expires_at.into()));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn only_unpadded_base64url_is_read() {
+        testgen::run("only_unpadded_base64url_is_read", 50, |rng| {
+            let mut fields = valid_fields(rng);
             // Padding appears only when the length is not a multiple of three.
-            if json.len() % 3 == 0 {
-                json.push(b' ');
+            if fields.encode().len() % 3 == 0 {
+                fields.name.push(b'a');
+                if fields.name.len() > MAX_NAME {
+                    fields.name.truncate(MAX_NAME - 1);
+                }
             }
-            assert!(read_invitation(&URL_SAFE_NO_PAD.encode(&json)).is_ok());
-            for padded in [STANDARD.encode(&json), URL_SAFE.encode(&json)] {
+            let bytes = fields.encode();
+            assert_ne!(bytes.len() % 3, 0);
+            let unpadded = URL_SAFE_NO_PAD.encode(&bytes);
+            assert!(read_invitation(&unpadded).is_ok());
+            for padded in [STANDARD.encode(&bytes), URL_SAFE.encode(&bytes)] {
                 assert_eq!(read_invitation(&padded), Err(Invalid::Base64), "{padded}");
             }
             // The standard alphabet's `+` and `/` stand where base64url has `-` and `_`.
-            let unpadded = URL_SAFE_NO_PAD.encode(&json);
             if unpadded.contains(['-', '_']) {
-                let standard = unpadded.replace('-', "+").replace('_', "/");
+                let standard = STANDARD_NO_PAD.encode(&bytes);
                 assert_eq!(read_invitation(&standard), Err(Invalid::Base64));
             }
             // Bits past the last whole byte must be zero.
-            let last = unpadded.chars().last().unwrap();
-            let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-            let index = alphabet.find(last).unwrap();
-            let unused_bits = if json.len() % 3 == 1 { 0b1111 } else { 0b11 };
-            let loose = alphabet.as_bytes()[index | unused_bits] as char;
+            let last = *unpadded.as_bytes().last().unwrap();
+            let index = BASE64URL.iter().position(|&c| c == last).unwrap();
+            let unused_bits = if bytes.len() % 3 == 1 { 0b1111 } else { 0b11 };
             let mut noncanonical = unpadded.clone();
             noncanonical.pop();
-            noncanonical.push(loose);
+            noncanonical.push(BASE64URL[index | unused_bits] as char);
             assert_eq!(read_invitation(&noncanonical), Err(Invalid::Base64));
         });
-        for json in [
-            b"not json".as_slice(),
-            b"[]",
-            b"null",
-            b"{\"v\":1}",
-            b"\xff\xfe",
-        ] {
-            assert_eq!(
-                read_invitation(&URL_SAFE_NO_PAD.encode(json)),
-                Err(Invalid::Json)
-            );
-        }
         assert_eq!(read_invitation("not base64!"), Err(Invalid::Base64));
         assert_eq!(read_invitation("A"), Err(Invalid::Base64));
     }
@@ -585,19 +583,17 @@ mod tests {
     #[test]
     fn oversized_links_are_refused_before_decoding() {
         let mut rng = Rng::new(testgen::seed("oversized", 0));
-        let mut fields = valid_fields(&mut rng);
-        let short = encode(&fields);
-        // Pad an unknown field so the encoding lands on each side of the limit.
-        let pad = (MAX_INVITATION - short.len()) * 3 / 4;
-        for extra in pad.saturating_sub(8)..pad + 8 {
-            fields.insert("x".into(), json!("a".repeat(extra)));
-            let input = encode(&fields);
-            let result = read_invitation(&input);
-            if input.len() > MAX_INVITATION {
-                assert_eq!(result, Err(Invalid::TooLong), "{}", input.len());
+        let short = valid_fields(&mut rng).text();
+        // Characters that are not base64 at all, so only the length check can
+        // tell the two sides of the limit apart.
+        for len in MAX_INVITATION - 8..MAX_INVITATION + 8 {
+            let input = format!("{short}{}", "!".repeat(len - short.len()));
+            let expected = if len > MAX_INVITATION {
+                Invalid::TooLong
             } else {
-                assert!(result.is_ok(), "{}", input.len());
-            }
+                Invalid::Base64
+            };
+            assert_eq!(read_invitation(&input), Err(expected), "{len}");
         }
     }
 
@@ -608,70 +604,50 @@ mod tests {
             "random_and_mutated_links_never_yield_a_malformed_invitation",
             4000,
             |rng| {
-                let input = match rng.below(5) {
+                let input = match rng.below(4) {
                     // Random base64url text.
                     0 => {
-                        let len = rng.below(200);
-                        rng.string_from(CODE_ALPHABET, len)
+                        let len = rng.below(400);
+                        rng.string_from(BASE64URL, len)
                     }
                     // Random bytes, mostly not UTF-8 safe as text.
                     1 => {
-                        let len = rng.below(100);
+                        let len = rng.below(200);
                         String::from_utf8_lossy(&rng.bytes(len)).into_owned()
                     }
                     // A mutated encoding.
                     2 => {
-                        let mut text = encode(&valid_fields(rng)).into_bytes();
+                        let mut text = valid_fields(rng).text().into_bytes();
                         for _ in 0..rng.between(1, 3) {
                             rng.mutate(&mut text);
                         }
                         String::from_utf8_lossy(&text).into_owned()
                     }
-                    // A valid encoding of mutated JSON.
-                    3 => {
-                        let mut json = serde_json::to_vec(&valid_fields(rng)).unwrap();
-                        rng.mutate(&mut json);
-                        URL_SAFE_NO_PAD.encode(json)
-                    }
-                    // Valid JSON with one field replaced or mutated as text.
+                    // A valid encoding of mutated bytes.
                     _ => {
-                        let mut fields = valid_fields(rng);
-                        let key =
-                            *rng.pick(&["v", "endpoint_id", "relay", "code", "name", "expires_at"]);
-                        let value = match (fields.get(key), rng.below(3)) {
-                            (Some(Value::String(text)), 0) => {
-                                let mut bytes = text.clone().into_bytes();
-                                rng.mutate(&mut bytes);
-                                json!(String::from_utf8_lossy(&bytes))
-                            }
-                            (_, 1) => json!(rng.text(50)),
-                            _ => json!(rng.next() >> rng.below(64)),
-                        };
-                        fields.insert(key.into(), value);
-                        encode(&fields)
+                        let mut bytes = valid_fields(rng).encode();
+                        rng.mutate(&mut bytes);
+                        URL_SAFE_NO_PAD.encode(bytes)
                     }
                 };
                 if let Ok(invite) = read_invitation(&input) {
                     decoded += 1;
                     assert_well_formed(&invite, &input);
-                    // A decoded link keeps every optional field it carried.
-                    let json: Value =
-                        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&input).unwrap()).unwrap();
+                    // Whatever decodes reads back as the bytes it came from.
+                    let bytes = URL_SAFE_NO_PAD.decode(&input).unwrap();
+                    assert_eq!(bytes[0], INVITATION_VERSION);
+                    assert_eq!(invite.endpoint_id.as_bytes(), &bytes[1..33]);
                     assert_eq!(
-                        invite.name.map(Value::from).as_ref(),
-                        json.get("name"),
-                        "{input}"
+                        URL_SAFE_NO_PAD.decode(&invite.code).unwrap(),
+                        &bytes[33..65]
                     );
-                    assert_eq!(
-                        invite.expires_at.map(Value::from).as_ref(),
-                        json.get("expires_at"),
-                        "{input}"
-                    );
+                    let name = invite.name.as_deref().unwrap_or("").as_bytes();
+                    assert!(bytes.ends_with(name), "{input}");
+                    assert_eq!(bytes[bytes.len() - name.len() - 1] as usize, name.len());
                 }
             },
         );
-        // The mutations must reach the checks after JSON decoding. A mutated
-        // name or expiry refuses the link, so fewer cases decode than mutate.
+        // The mutations must reach the checks after decoding the layout.
         assert!(decoded > 150, "{decoded}");
     }
 
@@ -712,7 +688,7 @@ mod tests {
                 for key in ["v", "endpoint_id", "relay"] {
                     let mut changed = json.clone();
                     changed.as_object_mut().unwrap().remove(key);
-                    assert_eq!(read_host(&changed.to_string()), Err(Invalid::Json));
+                    assert_eq!(read_host(&changed.to_string()), Err(Invalid::Layout));
                 }
                 let mut text = json.to_string().into_bytes();
                 rng.mutate(&mut text);

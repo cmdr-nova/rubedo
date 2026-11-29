@@ -1,0 +1,290 @@
+{
+  "about": "The pairing invitation in a #pair= link. albedo pair (cli/internal/cli/web_pair.go) and the settings screen (web/src/lib/invitation.ts) write it; the browser binding (native/iroh/src/pairing.rs) reads it. Each side's test reads this file. `valid` cases give the fields and the exact invitation both writers produce and the reader decodes. `invalid` cases are invitations the reader refuses, with the check that refuses them. `unwritable` cases are fields both writers refuse, with the field at fault. `limits` are the largest values the writers accept.",
+  "limits": {
+    "relay_bytes": 65535,
+    "name_bytes": 32,
+    "expires_at": 4294967295
+  },
+  "valid": [
+    {
+      "about": "the built-in relay with a name and an expiry",
+      "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "code": "dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me0",
+      "relay": "https://use1-1.relay.n0.iroh.link/",
+      "name": "fallarbor",
+      "expires_at": 1800000000,
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg"
+    },
+    {
+      "about": "no name",
+      "endpoint_id": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "code": "P8TM_nRYcOLA2Z9x8w_wZWyN7dQcwdfT03aw2-aF4vM",
+      "relay": "https://use1-1.relay.n0.iroh.link/",
+      "expires_at": 1800000000,
+      "invitation": "Aj1AF8PoQ4lakrcKp00bfrycmCzPLsSWjMDNVfEq9GYMP8TM_nRYcOLA2Z9x8w_wZWyN7dQcwdfT03aw2-aF4vNrSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvAA"
+    },
+    {
+      "about": "no expiry",
+      "endpoint_id": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+      "code": "i1udsME9skJWyCmqNkqpDG0uujGLkjKkq5MTuVTTVV8",
+      "relay": "https://use1-1.relay.n0.iroh.link/",
+      "name": "studio-2",
+      "invitation": "AvxRzY5iGKGjjaR-0AIw8FgIFu0TujMDrF3rkRVIkIAli1udsME9skJWyCmqNkqpDG0uujGLkjKkq5MTuVTTVV8AAAAAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCHN0dWRpby0y"
+    },
+    {
+      "about": "neither a name nor an expiry",
+      "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "code": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "relay": "https://use1-1.relay.n0.iroh.link/",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvAA"
+    },
+    {
+      "about": "a long custom relay and a name of 32 bytes",
+      "endpoint_id": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "code": "BO-vCA9aPnThwp0cpqSFaTgsu80yTo1Z0rg-8hwDnwA",
+      "relay": "https://pairing-relay.workshop-in-the-back-garden.example.org:8443/",
+      "name": "albedo-workstation-in-the-studio",
+      "expires_at": 4294967295,
+      "invitation": "Aj1AF8PoQ4lakrcKp00bfrycmCzPLsSWjMDNVfEq9GYMBO-vCA9aPnThwp0cpqSFaTgsu80yTo1Z0rg-8hwDnwD_____AENodHRwczovL3BhaXJpbmctcmVsYXkud29ya3Nob3AtaW4tdGhlLWJhY2stZ2FyZGVuLmV4YW1wbGUub3JnOjg0NDMvIGFsYmVkby13b3Jrc3RhdGlvbi1pbi10aGUtc3R1ZGlv"
+    },
+    {
+      "about": "the earliest expiry",
+      "endpoint_id": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+      "code": "__________________________________________w",
+      "relay": "https://[2001:db8::7]:4443/",
+      "name": "a",
+      "expires_at": 1,
+      "invitation": "AvxRzY5iGKGjjaR-0AIw8FgIFu0TujMDrF3rkRVIkIAl__________________________________________wAAAABABtodHRwczovL1syMDAxOmRiODo6N106NDQ0My8BYQ"
+    }
+  ],
+  "invalid": [
+    {
+      "about": "empty",
+      "invitation": "",
+      "reason": "layout"
+    },
+    {
+      "about": "version 1, the JSON format's number",
+      "invitation": "AddamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg",
+      "reason": "version"
+    },
+    {
+      "about": "version 3",
+      "invitation": "A9damAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg",
+      "reason": "version"
+    },
+    {
+      "about": "cut inside the endpoint id",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XI",
+      "reason": "layout"
+    },
+    {
+      "about": "cut before the name length",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsv",
+      "reason": "layout"
+    },
+    {
+      "about": "cut inside the name",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJv",
+      "reason": "layout"
+    },
+    {
+      "about": "a trailing byte",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcgA",
+      "reason": "layout"
+    },
+    {
+      "about": "a relay length past the end",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAD6BodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg",
+      "reason": "layout"
+    },
+    {
+      "about": "a name length past the end",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCmZhbGxhcmJvcg",
+      "reason": "layout"
+    },
+    {
+      "about": "an endpoint id off the curve",
+      "invitation": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg",
+      "reason": "endpoint_id"
+    },
+    {
+      "about": "a plain HTTP relay",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAABVodHRwOi8vcmVsYXkuZXhhbXBsZS8JZmFsbGFyYm9y",
+      "reason": "relay"
+    },
+    {
+      "about": "a relay with a path",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAABtodHRwczovL3JlbGF5LmV4YW1wbGUvcmVsYXkJZmFsbGFyYm9y",
+      "reason": "relay"
+    },
+    {
+      "about": "a relay that is not UTF-8",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAABdodHRwczovL3JlbGF5Lv9leGFtcGxlLwlmYWxsYXJib3I",
+      "reason": "relay"
+    },
+    {
+      "about": "an empty relay",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAAAAJZmFsbGFyYm9y",
+      "reason": "relay"
+    },
+    {
+      "about": "a name with a dot",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvB215Lmhvc3Q",
+      "reason": "name"
+    },
+    {
+      "about": "a name of 33 bytes",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvIWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ",
+      "reason": "name"
+    },
+    {
+      "about": "a name that is not UTF-8",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvBWhvc3T_",
+      "reason": "name"
+    },
+    {
+      "about": "padding",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg==",
+      "reason": "base64"
+    },
+    {
+      "about": "the standard alphabet",
+      "invitation": "AtdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcg",
+      "reason": "base64"
+    },
+    {
+      "about": "bits set past the last byte",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcv",
+      "reason": "base64"
+    },
+    {
+      "about": "longer than 4096 characters",
+      "invitation": "AtdamAGCsQq31Uv-08lkBzoO4XLz2qYjJa8CGmj3B1EadpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me1rSdIAACJodHRwczovL3VzZTEtMS5yZWxheS5uMC5pcm9oLmxpbmsvCWZhbGxhcmJvcgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "reason": "too_long"
+    }
+  ],
+  "unwritable": [
+    {
+      "about": "an upper-case endpoint id",
+      "fields": {
+        "endpoint_id": "D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "endpoint_id"
+    },
+    {
+      "about": "an endpoint id of 63 digits",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "endpoint_id"
+    },
+    {
+      "about": "an endpoint id in base32",
+      "fields": {
+        "endpoint_id": "25NJQAMCWEFLPVKL73J4SZAHHIHOC4XT3KTCGJNPAINGR5YHKENA",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "endpoint_id"
+    },
+    {
+      "about": "a code of 42 characters",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSI",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a code of 44 characters",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIEA",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a code in the standard alphabet",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a code with padding",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a code with bits set past its last byte",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a code with a line break",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "AAAAAAAAAAAAAAAAAAAAA\nAAAAAAAAAAAAAAAAAAAAAA",
+        "relay": "https://use1-1.relay.n0.iroh.link/"
+      },
+      "reason": "code"
+    },
+    {
+      "about": "a name of 33 bytes",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/",
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "reason": "name"
+    },
+    {
+      "about": "a name of 17 characters and 34 bytes",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/",
+        "name": "ééééééééééééééééé"
+      },
+      "reason": "name"
+    },
+    {
+      "about": "a negative expiry",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/",
+        "expires_at": -1
+      },
+      "reason": "expires_at"
+    },
+    {
+      "about": "an expiry past 32 bits",
+      "fields": {
+        "endpoint_id": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "code": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+        "relay": "https://use1-1.relay.n0.iroh.link/",
+        "expires_at": 4294967296
+      },
+      "reason": "expires_at"
+    }
+  ]
+}

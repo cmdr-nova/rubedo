@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/base64"
-	"encoding/json"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -171,26 +173,76 @@ func PairingLink(invite protocol.IrohInvitation) (string, error) {
 }
 
 func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error) {
-	payload, err := json.Marshal(struct {
-		EndpointID string  `json:"endpoint_id"`
-		Relay      string  `json:"relay"`
-		Code       string  `json:"code"`
-		Name       *string `json:"name,omitempty"`
-		ExpiresAt  int64   `json:"expires_at,omitempty"`
-		Version    int     `json:"v"`
-	}{
-		EndpointID: invite.EndpointID,
-		Relay:      invite.Relay,
-		Code:       invite.Code,
-		Name:       invite.Name,
-		ExpiresAt:  invite.ExpiresAt,
-		Version:    1,
-	})
+	invitation, err := encodeInvitation(invite)
 	if err != nil {
 		return "", err
 	}
-	page.Fragment = "pair=" + base64.RawURLEncoding.EncodeToString(payload)
+	page.Fragment = "pair=" + invitation
 	return page.String(), nil
+}
+
+// invitationVersion is the first byte of every invitation.
+const invitationVersion = 2
+
+// invitationField names the field of an invitation that cannot be written.
+type invitationField string
+
+func (field invitationField) Error() string {
+	switch field {
+	case "endpoint_id":
+		return "the daemon returned a computer ID that is not 64 lower-case hex digits"
+	case "code":
+		return "the daemon returned an invitation code that is not 32 bytes in base64url"
+	case "relay":
+		return "the relay address is longer than 65,535 bytes"
+	case "name":
+		return "the computer name is longer than 32 bytes"
+	default:
+		return "the invitation expiry does not fit 32 bits"
+	}
+}
+
+// encodeInvitation writes the invitation in a #pair= link: base64url without
+// padding of the version byte, the 32 bytes of the endpoint id, the 32 bytes
+// of the code, the expiry as 4 big-endian bytes (0 for none), the relay after
+// its 2-byte big-endian length, and the name after its 1-byte length (0 for
+// none). The browser binding reads it (native/iroh/src/pairing.rs), and the
+// settings screen writes the same bytes (web/src/lib/invitation.ts).
+func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
+	if !hexID(invite.EndpointID) {
+		return "", invitationField("endpoint_id")
+	}
+	endpoint, _ := hex.DecodeString(invite.EndpointID)
+	// The decoder skips line breaks, so only a code that encodes back to the
+	// same text is the daemon's spelling of its 32 bytes.
+	code, err := base64.RawURLEncoding.Strict().DecodeString(invite.Code)
+	if err != nil || len(code) != 32 || base64.RawURLEncoding.EncodeToString(code) != invite.Code {
+		return "", invitationField("code")
+	}
+	relay := invite.Relay
+	if len(relay) > math.MaxUint16 {
+		return "", invitationField("relay")
+	}
+	var name string
+	if invite.Name != nil {
+		name = *invite.Name
+	}
+	if len(name) > 32 {
+		return "", invitationField("name")
+	}
+	if invite.ExpiresAt < 0 || invite.ExpiresAt > math.MaxUint32 {
+		return "", invitationField("expires_at")
+	}
+	payload := make([]byte, 0, 1+32+32+4+2+len(relay)+1+len(name))
+	payload = append(payload, invitationVersion)
+	payload = append(payload, endpoint...)
+	payload = append(payload, code...)
+	payload = binary.BigEndian.AppendUint32(payload, uint32(invite.ExpiresAt))
+	payload = binary.BigEndian.AppendUint16(payload, uint16(len(relay)))
+	payload = append(payload, relay...)
+	payload = append(payload, byte(len(name)))
+	payload = append(payload, name...)
+	return base64.RawURLEncoding.EncodeToString(payload), nil
 }
 
 // invitationPage reads a web address as a link base. Whether the address is
