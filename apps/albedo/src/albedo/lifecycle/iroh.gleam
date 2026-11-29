@@ -18,6 +18,7 @@ import albedo_env
 import albedo_file
 import albedo_ports
 import albedo_process/actor_call
+import albedo_process/pinned
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -103,7 +104,6 @@ pub type Message {
   Connected(String, String, Subject(Result(Nil, Refusal)))
   FlushConnections
   Revoke(Caller, String, Subject(Result(Nil, Refusal)))
-  Authenticate(String, Subject(Result(Nil, Refusal)))
   Ready(String, Endpoint, Subject(Result(Nil, Refusal)))
   Redeem(String, String, String, String, Subject(Result(Nil, Refusal)))
   Authorize(String, String, Subject(Result(Nil, Refusal)))
@@ -153,6 +153,51 @@ type WaitingInvitation {
   )
 }
 
+/// Where the actor publishes the credentials HTTP ingress may let through to
+/// it. The server creates one per daemon home and hands it to both.
+pub opaque type Ingress {
+  Ingress(key: String)
+}
+
+/// Digests of the companion credentials the actor would accept now: the
+/// running companion's, and the retiring one's, which may only confirm its
+/// last delivery.
+type Credentials {
+  Credentials(active: Option(BitArray), retiring: Option(BitArray))
+}
+
+const no_credentials = Credentials(None, None)
+
+fn published() -> pinned.Pinned(Credentials) {
+  pinned.new("albedo/lifecycle/iroh")
+}
+
+pub fn ingress(home: String) -> Ingress {
+  Ingress(home)
+}
+
+/// Whether `token` is the running companion's credential, as the actor last
+/// published it. A refusal here needs no call to the actor, which may be busy
+/// writing the grants file. The actor still checks every call itself.
+pub fn current(ingress: Ingress, token: String) -> Bool {
+  case pinned.get(published(), ingress.key) {
+    Ok(Credentials(active: Some(active), ..)) -> matches(active, token)
+    _ -> False
+  }
+}
+
+/// Whether `token` is the retiring companion's credential.
+pub fn retiring(ingress: Ingress, token: String) -> Bool {
+  case pinned.get(published(), ingress.key) {
+    Ok(Credentials(retiring: Some(retiring), ..)) -> matches(retiring, token)
+    _ -> False
+  }
+}
+
+fn matches(published: BitArray, token: String) -> Bool {
+  token != "" && digest.secure_equal(digest.sha256(<<token:utf8>>), published)
+}
+
 /// What the actor does outside itself. `supervise` supplies the real ones;
 /// tests supply fakes.
 pub type Effects {
@@ -168,6 +213,7 @@ pub type Effects {
     sync: fn() -> Result(Nil, Nil),
     /// How long a retiring companion may take to deliver its last answer.
     delivery_ms: Int,
+    ingress: Ingress,
   )
 }
 
@@ -184,6 +230,8 @@ type State {
     retry: Option(Reference),
     retry_ms: Int,
     flush_scheduled: Bool,
+    /// What the actor last published for HTTP ingress.
+    credentials: Credentials,
     /// The grants file holds `grants`, but the save that wrote it could not
     /// sync its directory, so a crash could bring back the file before it.
     /// The change is in force here, and nothing is acknowledged until a sync
@@ -192,7 +240,12 @@ type State {
   )
 }
 
-pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
+pub fn supervise(
+  home: String,
+  port: Int,
+  name: Name(Message),
+  ingress: Ingress,
+) -> Nil {
   let effects =
     Effects(
       find: executable,
@@ -201,6 +254,7 @@ pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
       save: fn(grants) { iroh_grants.save(home, grants) },
       sync: fn() { iroh_grants.sync(home) },
       delivery_ms:,
+      ingress:,
     )
   let daemon = process.self()
   let _ =
@@ -227,6 +281,7 @@ pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
               process.send_abnormal_exit(started.pid, atom.create("shutdown"))
             False -> io.println_error("pairing service stopped")
           }
+          pinned.erase(published(), ingress.key)
         }
       }
     })
@@ -237,6 +292,9 @@ pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
 /// real effects.
 pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
   actor.new_with_initialiser(1000, fn(owner) {
+    // A restarted actor has no companion, so nothing its predecessor
+    // published holds any more.
+    pinned.erase(published(), effects.ingress.key)
     let subject = process.new_subject()
     let state =
       State(
@@ -251,6 +309,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         retry: None,
         retry_ms: initial_retry_ms,
         flush_scheduled: False,
+        credentials: no_credentials,
         unsynced: False,
       )
     process.send(subject, Boot)
@@ -338,10 +397,6 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       use state <- managed(state, caller, reply)
       revoke(state, id)
     }
-    Authenticate(token, reply) -> {
-      process.send(reply, authenticate(state, token) |> result.replace(Nil))
-      state
-    }
     Ready(token, endpoint, reply) ->
       case authenticate(state, token) {
         Ok(companion) -> {
@@ -423,6 +478,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
     PortEvent(_, _) -> state
   }
+  let state = publish(state)
   actor.continue(state) |> actor.with_selector(selector(state))
 }
 
@@ -452,6 +508,31 @@ fn admitted(state: State, caller: Caller) -> Result(Nil, Refusal) {
     Local -> Ok(Nil)
     Paired(signer:, credential:, ..) ->
       authorized_browser(state, credential, signer) |> result.replace(Nil)
+  }
+}
+
+/// Publishes the credentials HTTP ingress may let through when they changed:
+/// a companion started, retired, or stopped.
+fn publish(state: State) -> State {
+  let token = fn(companion: Companion) {
+    digest.sha256(<<companion.token:utf8>>)
+  }
+  let credentials =
+    Credentials(
+      active: option.map(state.companion, token),
+      retiring: option.map(state.retiring, fn(retiring) {
+        token(retiring.companion)
+      }),
+    )
+  case credentials == state.credentials {
+    True -> state
+    False -> {
+      case credentials == no_credentials {
+        True -> pinned.erase(published(), state.effects.ingress.key)
+        False -> pinned.put(published(), state.effects.ingress.key, credentials)
+      }
+      State(..state, credentials:)
+    }
   }
 }
 

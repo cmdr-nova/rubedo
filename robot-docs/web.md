@@ -297,6 +297,16 @@ before it applies the operation. A revoke or a disable can reach the actor
 between the two checks, so do not pass a bare flag that says the caller was
 admitted.
 
+The actor saves the grants file synchronously, so a call to it can wait. HTTP
+ingress therefore refuses a missing or wrong helper credential before any actor
+call. The actor publishes digests of the running helper's credential and of a
+retiring helper's credential through
+[`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam),
+keyed by the daemon home. It replaces them when a helper starts or retires and
+clears them when the helper stops and when the actor restarts. `http_iroh`
+checks the callbacks and forwarded requests against them. The actor still checks
+every call itself, so keep its check.
+
 Turning pairing off or moving the relay from a paired browser stops the helper
 that carries that browser's own connection. The helper forwards each request
 with `x-albedo-iroh-stream`, which names its stream. The actor retires the

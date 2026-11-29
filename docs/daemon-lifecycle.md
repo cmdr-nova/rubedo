@@ -88,7 +88,8 @@ invitation after a change.
 `albedo-iroh` keeps its endpoint key in `iroh/` under the daemon home. The
 daemon gives the process a bearer token for its loopback calls. That token lasts
 for the life of the process. It opens the pairing callbacks and the routes the
-process forwards for paired browsers.
+process forwards for paired browsers. The daemon refuses a call with any other
+token at once, even while it is busy saving a pairing change.
 
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) runs
 the process. The actor restarts it after a failure and gives each start a fresh

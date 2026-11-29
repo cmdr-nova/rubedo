@@ -88,6 +88,7 @@ type HttpBoundary {
     instance_id: String,
     origins: List(String),
     iroh: Subject(iroh.Message),
+    iroh_ingress: iroh.Ingress,
   )
 }
 
@@ -186,6 +187,7 @@ pub fn start(
       instance_id,
       configured_list("ALBEDO_HTTP_ORIGINS"),
       process.named_subject(iroh_name),
+      iroh.ingress(config.home),
     )
   // Load the listener's code before its start is timed: under load, finding
   // and committing each cold module can take hundreds of ms.
@@ -219,7 +221,7 @@ pub fn start(
       intake_route(config, registry, boundary, _),
     ),
   )
-  iroh.supervise(config.home, port, iroh_name)
+  iroh.supervise(config.home, port, iroh_name, boundary.iroh_ingress)
   startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
@@ -393,12 +395,21 @@ fn handle_request(
     ["server", "iroh", ..], _, [_, ..] | _, Ok(_), [_, ..] ->
       http_iroh.forbidden()
     ["server", "iroh", ..], Error(_), [] ->
-      route_iroh(boundary.iroh, req, path, daemon_bearer, iroh.Local)
+      route_iroh(boundary, req, path, daemon_bearer, iroh.Local)
     _, Ok(peer), [] ->
-      case http_iroh.forwarded(boundary.iroh, req, path, peer), path {
+      case
+        http_iroh.forwarded(
+          boundary.iroh,
+          boundary.iroh_ingress,
+          req,
+          path,
+          peer,
+        ),
+        path
+      {
         Error(reply), _ -> reply
         Ok(caller), ["server", "iroh", ..] ->
-          route_iroh(boundary.iroh, req, path, True, caller)
+          route_iroh(boundary, req, path, True, caller)
         Ok(_), _ ->
           route_trusted(config, registry, boundary.instance_id, req, path, True)
       }
@@ -446,20 +457,22 @@ fn handle_request(
 }
 
 fn route_iroh(
-  owner: Subject(iroh.Message),
+  boundary: HttpBoundary,
   req: request.Request(mist.Connection),
   path: List(String),
   daemon_bearer: Bool,
   caller: iroh.Caller,
 ) -> response.Response(mist.ResponseData) {
   let operation = http_iroh.operation(req.method, path)
-  case http_iroh.preauthorize(operation, owner, req, daemon_bearer) {
+  case
+    http_iroh.preauthorize(operation, boundary.iroh_ingress, req, daemon_bearer)
+  {
     Ok(bearer_valid) ->
       admitted(
         bearer_valid,
         extension.Admission(extension.DaemonToken, 4096),
         req,
-        http_iroh.handle(operation, owner, caller, _),
+        http_iroh.handle(operation, boundary.iroh, caller, _),
       )
     Error(reply) -> reply
   }

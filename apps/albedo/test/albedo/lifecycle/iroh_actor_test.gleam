@@ -15,6 +15,7 @@
 //// A stand-in grants file lets a test fail the directory sync after the new
 //// file is in place.
 
+import albedo/http/http_iroh
 import albedo/lifecycle/iroh.{type Caller, type Message, Local, Paired}
 import albedo/lifecycle/pairing
 import albedo/refusal.{type Refusal}
@@ -24,10 +25,12 @@ import albedo_clock
 import albedo_ports
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
-import gleam/option.{type Option, None}
+import gleam/http/request
+import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 
@@ -42,7 +45,9 @@ const relay = "https://relay.example/"
 
 type Harness {
   Harness(
+    name: process.Name(Message),
     owner: Subject(Message),
+    ingress: iroh.Ingress,
     started: Subject(Helper),
     disk: Subject(Disk),
   )
@@ -60,23 +65,37 @@ type Disk {
   Sync(Subject(Result(Nil, Nil)))
   FailSync(Bool)
   Visible(Subject(Grants))
+  /// Makes the next save wait until the answered subject gets a message.
+  Hold(Subject(Subject(Nil)))
 }
 
 type File {
-  File(visible: Grants, fail_sync: Bool)
+  File(visible: Grants, fail_sync: Bool, hold: Option(Subject(Nil)))
 }
 
 fn disk() -> Subject(Disk) {
   let assert Ok(started) =
-    actor.new(File(Grants(False, dict.new(), [], None, None), False))
+    actor.new(File(Grants(False, dict.new(), [], None, None), False, None))
     |> actor.on_message(fn(file: File, message) {
       case message {
         Save(grants, reply) -> {
+          case file.hold {
+            Some(release) -> {
+              let _ = process.receive(release, 10_000)
+              Nil
+            }
+            None -> Nil
+          }
           process.send(reply, case file.fail_sync {
             True -> Error(iroh_grants.NotDurable)
             False -> Ok(Nil)
           })
-          actor.continue(File(..file, visible: grants))
+          actor.continue(File(..file, visible: grants, hold: None))
+        }
+        Hold(reply) -> {
+          let release = process.new_subject()
+          process.send(reply, release)
+          actor.continue(File(..file, hold: Some(release)))
         }
         Sync(reply) -> {
           process.send(reply, case file.fail_sync {
@@ -101,6 +120,7 @@ fn harness() -> Harness {
 }
 
 fn harness_with(delivery_ms: Int) -> Harness {
+  let ingress = iroh.ingress("iroh_actor_test-" <> ids.random_url(8))
   let started = process.new_subject()
   let disk = disk()
   let effects =
@@ -119,13 +139,14 @@ fn harness_with(delivery_ms: Int) -> Harness {
         #(port, credential)
       },
       load: fn() { Ok(Grants(False, dict.new(), [], None, None)) },
-      save: fn(grants) { process.call(disk, 1000, Save(grants, _)) },
+      save: fn(grants) { process.call(disk, 15_000, Save(grants, _)) },
       sync: fn() { process.call(disk, 1000, Sync) },
       delivery_ms:,
+      ingress:,
     )
   let name = process.new_name("iroh_actor_test")
   let assert Ok(_) = iroh.start(effects, name)
-  Harness(process.named_subject(name), started, disk)
+  Harness(name, process.named_subject(name), ingress, started, disk)
 }
 
 /// The credential of the helper the actor started next.
@@ -327,12 +348,13 @@ pub fn a_paired_disable_keeps_the_helper_until_it_delivers_the_answer_test() -> 
       _,
     ))
     == Ok(True)
+  // `enabled` waits until the actor has published too.
   assert !enabled(harness)
   // The old credential admits no new work while the answer is delivered.
   assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
     == Error(refusal.IrohAuthenticationRequired)
-  assert iroh.call(harness.owner, iroh.Authenticate(credential, _))
-    == Error(refusal.IrohAuthenticationRequired)
+  assert !iroh.current(harness.ingress, credential)
+  assert iroh.retiring(harness.ingress, credential)
   assert running(helper.port)
   // Only the retiring helper can confirm, and only for the request's stream.
   assert iroh.call(harness.owner, iroh.Delivered(credential, "8", _))
@@ -347,6 +369,9 @@ pub fn a_paired_disable_keeps_the_helper_until_it_delivers_the_answer_test() -> 
   assert process.receive(harness.started, 100) == Error(Nil)
   assert iroh.call(harness.owner, iroh.Delivered(credential, "7", _)) == Ok(Nil)
   assert !running(helper.port)
+  // The actor publishes after it answers.
+  settle(harness)
+  assert !iroh.retiring(harness.ingress, credential)
   assert iroh.call(harness.owner, iroh.Delivered(credential, "7", _))
     == Error(refusal.IrohAuthenticationRequired)
   let next = started(harness)
@@ -387,4 +412,77 @@ pub fn a_local_caller_closes_the_helper_at_once_test() -> Nil {
   assert !running(helper.port)
   assert iroh.call(harness.owner, iroh.Disable(Local, _)) == Ok(False)
   assert !running(next.port)
+}
+
+/// The number of messages waiting for the actor.
+fn queued(harness: Harness) -> Int {
+  let assert Ok(pid) = process.named(harness.name)
+  let assert Ok(length) =
+    decode.run(
+      message_queue_len(pid, atom.create("message_queue_len")),
+      decode.at([1], decode.int),
+    )
+  length
+}
+
+@external(erlang, "erlang", "process_info")
+fn message_queue_len(pid: process.Pid, item: atom.Atom) -> Dynamic
+
+fn forwarded_with(harness: Harness, credential: String) -> Result(Caller, Int) {
+  request.new()
+  |> request.set_header("authorization", "Bearer " <> credential)
+  |> http_iroh.forwarded(harness.owner, harness.ingress, _, ["sessions"], phone)
+  |> result.map_error(fn(reply) { reply.status })
+}
+
+pub fn a_wrong_credential_is_refused_without_waiting_for_a_busy_actor_test() -> Nil {
+  let harness = harness()
+  let #(helper, _) = paired(harness, phone)
+  assert iroh.current(harness.ingress, helper.credential)
+  // The actor is busy in a grants write it cannot finish yet.
+  let release = process.call(harness.disk, 1000, Hold)
+  process.send(
+    harness.owner,
+    iroh.Rename(Local, phone, "held", process.new_subject()),
+  )
+  settle_until(fn() { queued(harness) == 0 })
+  assert forwarded_with(harness, "helper-wrong") == Error(401)
+  assert forwarded_with(harness, "") == Error(401)
+  assert queued(harness) == 0
+  // The current credential still goes to the actor, which decides.
+  let answered = process.new_subject()
+  process.spawn(fn() {
+    process.send(answered, forwarded_with(harness, helper.credential))
+  })
+  settle_until(fn() { queued(harness) == 1 })
+  assert process.receive(answered, 50) == Error(Nil)
+  process.send(release, Nil)
+  let assert Ok(Ok(Paired(signer: signer, ..))) =
+    process.receive(answered, 2000)
+  assert signer == phone
+  // A relay move replaces the helper, and the old credential stops at once.
+  let _ = move_relay(harness, Local)
+  let next = started(harness)
+  assert forwarded_with(harness, helper.credential) == Error(401)
+  assert iroh.current(harness.ingress, next.credential)
+  // Turning pairing off clears what ingress lets through.
+  let assert Ok(False) = iroh.call(harness.owner, iroh.Disable(Local, _))
+  settle(harness)
+  assert !iroh.current(harness.ingress, next.credential)
+}
+
+/// Waits up to a second for `ready`.
+fn settle_until(ready: fn() -> Bool) -> Nil {
+  settle_loop(ready, 100)
+}
+
+fn settle_loop(ready: fn() -> Bool, tries: Int) -> Nil {
+  case ready(), tries {
+    True, _ -> Nil
+    False, 0 -> panic as "the condition did not hold in time"
+    False, _ -> {
+      process.sleep(10)
+      settle_loop(ready, tries - 1)
+    }
+  }
 }

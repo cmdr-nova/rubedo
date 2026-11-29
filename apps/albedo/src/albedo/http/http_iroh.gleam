@@ -1,7 +1,7 @@
 //// Pairing management for local callers, and the authenticated callbacks of
 //// the `albedo-iroh` companion.
 
-import albedo/lifecycle/iroh.{type Caller, type Message}
+import albedo/lifecycle/iroh.{type Caller, type Ingress, type Message}
 import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing
 import albedo/refusal
@@ -76,20 +76,29 @@ pub fn forbidden() -> Response(ResponseData) {
   ingress_failure(refusal.IrohBrowserForbidden)
 }
 
+/// Admits a request to `/server/iroh`. A companion callback must carry the
+/// credential the pairing actor last published, so a wrong one is refused
+/// here, without waiting behind the actor's grant writes. The actor checks
+/// the credential again when it handles the callback.
 pub fn preauthorize(
   operation: Operation,
-  owner: Subject(Message),
+  ingress: Ingress,
   req: Request(body),
   daemon_bearer: Bool,
 ) -> Result(Bool, Response(ResponseData)) {
   case operation {
     CompanionReady | Redeem | CheckBrowser(_) | BrowserConnected(_) ->
-      iroh.call(owner, iroh.Authenticate(bearer(req), _))
-      |> result.replace(True)
-      |> result.map_error(ingress_failure)
+      case iroh.current(ingress, bearer(req)) {
+        True -> Ok(True)
+        False -> Error(ingress_failure(refusal.IrohAuthenticationRequired))
+      }
     // Only a retiring companion sends this, and its credential no longer
-    // authenticates. The actor checks it against the retiring one.
-    Delivered(_) -> Ok(True)
+    // authenticates.
+    Delivered(_) ->
+      case iroh.retiring(ingress, bearer(req)) {
+        True -> Ok(True)
+        False -> Error(ingress_failure(refusal.IrohAuthenticationRequired))
+      }
     Invite
     | ListBrowsers
     | RenameBrowser(_)
@@ -108,6 +117,7 @@ pub fn preauthorize(
 /// companion's own callbacks.
 pub fn forwarded(
   owner: Subject(Message),
+  ingress: Ingress,
   req: Request(body),
   path: List(String),
   signer: String,
@@ -117,6 +127,10 @@ pub fn forwarded(
     Error(forbidden()),
   )
   let credential = bearer(req)
+  use <- bool.guard(
+    !iroh.current(ingress, credential),
+    Error(ingress_failure(refusal.IrohAuthenticationRequired)),
+  )
   let stream = request.get_header(req, stream_header) |> result.unwrap("")
   iroh.call(owner, iroh.Authorize(credential, signer, _))
   |> result.replace(iroh.Paired(signer:, credential:, stream:))
