@@ -223,6 +223,21 @@ try {
   assert.equal(opened.path, base + 'two.html');
   console.log('ok - a link to another page of the artifact asks the app');
 
+  // An entry that is a picture, not a page, is shown as a picture.
+  const picture = await browser.newPage();
+  await picture.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'img/dot.png',
+  );
+  await picture.goto(origin + '/');
+  const shown = picture.frameLocator('#frame').locator('img');
+  await shown.waitFor();
+  assert.equal(
+    await shown.evaluate((img) => img.decode().then(() => img.naturalWidth)),
+    1,
+  );
+  console.log('ok - an entry that is an image is shown as an image');
+
   // Opened outside a sandboxed frame, the document must do nothing.
   const alone = await browser.newPage();
   const requests = [];

@@ -112,12 +112,45 @@
       window.parent.postMessage({ type: 'albedo-artifact-open', path }, '*');
     }
 
+    /** An entry that is not a page: a picture, a clip, or text, shown as a browser would. */
+    function showFile(page, reply) {
+      const kind = reply.type.split('/')[0];
+      const url = URL.createObjectURL(
+        new Blob([reply.body], { type: reply.type }),
+      );
+      document.documentElement.style.height = '100%';
+      document.body.style.cssText =
+        'margin:0;min-height:100%;display:grid;place-items:center';
+      let element;
+      if (kind === 'image') {
+        element = document.createElement('img');
+        element.style.maxWidth = '100%';
+      } else if (kind === 'video' || kind === 'audio') {
+        element = document.createElement(kind);
+        element.controls = true;
+        element.style.maxWidth = '100%';
+      } else if (kind === 'text' || /json|xml/.test(reply.type)) {
+        element = document.createElement('pre');
+        element.style.cssText =
+          'place-self:start;margin:12px;white-space:pre-wrap';
+        element.textContent = new TextDecoder().decode(reply.body);
+      } else {
+        element = document.createElement('a');
+        element.download = decodeURIComponent(page.split('/').pop() || 'file');
+        element.textContent = 'download ' + element.download;
+      }
+      if (element.tagName !== 'PRE')
+        element[element.tagName === 'A' ? 'href' : 'src'] = url;
+      document.body.append(element);
+    }
+
     async function show(page) {
       const reply = await ask('GET', page);
       if (reply.status !== 200) {
         document.body.textContent = 'This page could not be loaded.';
         return;
       }
+      if (!/^text\/html\b/i.test(reply.type)) return showFile(page, reply);
       const parsed = new DOMParser().parseFromString(
         new TextDecoder().decode(reply.body),
         'text/html',
