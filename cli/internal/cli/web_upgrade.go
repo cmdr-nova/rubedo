@@ -336,17 +336,23 @@ func restartStaleService(ctx context.Context, unit loginservice.WebUnit, manifes
 	if err := prepareServiceRestart(ctx, unit, manifest); err != nil {
 		return err
 	}
-	if err := unit.Stop(ctx); err != nil {
-		return err
-	}
-	if err := unit.Start(ctx); err != nil {
-		return err
-	}
-	replacement, err := waitWebManifest(ctx)
+	replacement, err := restartService(ctx, unit)
 	if err != nil {
 		return err
 	}
 	return checkUpgraded(replacement, "", serviceByHand(unit))
+}
+
+// restartService stops and starts a CLI login service and waits for the
+// manifest of the gateway it brings up.
+func restartService(ctx context.Context, unit loginservice.WebUnit) (webui.Manifest, error) {
+	if err := unit.Stop(ctx); err != nil {
+		return webui.Manifest{}, err
+	}
+	if err := unit.Start(ctx); err != nil {
+		return webui.Manifest{}, err
+	}
+	return waitWebManifest(ctx)
 }
 
 // prepareServiceRestart checks a CLI login service before a restart for a

@@ -98,13 +98,7 @@ func webInstall(deps Dependencies) *cobra.Command {
 			upgrade := staleGateway(manifest, dist)
 			changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
 			if readErr == nil && webui.ManifestAlive(manifest) && changed {
-				if err = unit.Stop(cmd.Context()); err != nil {
-					return err
-				}
-				if err = unit.Start(cmd.Context()); err != nil {
-					return err
-				}
-				replacement, err := waitWebManifest(cmd.Context())
+				replacement, err := restartService(cmd.Context(), unit)
 				if err != nil {
 					return err
 				}
