@@ -18,7 +18,7 @@ import (
 )
 
 func newPair(deps Dependencies) *cobra.Command {
-	var hostedURL, browserName string
+	var pageURL, browserName string
 	command := &cobra.Command{
 		Use:   "pair",
 		Short: "invite an app to connect to Albedo on this computer",
@@ -28,13 +28,13 @@ sessions and files and run commands here as your user, so open it only on a devi
 you trust. Creating an invitation also turns pairing back on after albedo pair disable.
 
 The link opens Albedo's web client at https://app.albedo.sh. Run albedo pair config
-to use a web client hosted somewhere else, or pass --url for one invitation.`,
+to use a copy of the web client at another address, or pass --url for one invitation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var page *url.URL
 			if cmd.Flags().Changed("url") {
 				var err error
-				if page, err = hostedPage(hostedURL); err != nil {
+				if page, err = invitationPage(pageURL); err != nil {
 					return err
 				}
 			}
@@ -55,11 +55,11 @@ to use a web client hosted somewhere else, or pass --url for one invitation.`,
 				return fmt.Errorf("the daemon returned an invalid computer ID %q", invite.EndpointID)
 			}
 			if page == nil {
-				if page, err = hostedPage(invite.WebURL); err != nil {
+				if page, err = invitationPage(invite.WebURL); err != nil {
 					return err
 				}
 			}
-			link, err := hostedInvitationLink(*page, invite)
+			link, err := invitationLink(*page, invite)
 			if err != nil {
 				return err
 			}
@@ -87,7 +87,7 @@ to use a web client hosted somewhere else, or pass --url for one invitation.`,
 			return nil
 		},
 	}
-	command.Flags().StringVar(&hostedURL, "url", "", "web address this invitation opens, in place of the saved one")
+	command.Flags().StringVar(&pageURL, "url", "", "web address this invitation opens, in place of the saved one")
 	command.Flags().StringVar(&browserName, "name", "", "name to show for the app in albedo pair list")
 	command.AddCommand(newPairList(deps), newPairConfig(deps), newPairRename(deps), newPairRevoke(deps), newPairDisable(deps))
 	return command
@@ -150,7 +150,7 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 	return command
 }
 
-func hostedInvitationLink(page url.URL, invite protocol.IrohInvitation) (string, error) {
+func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error) {
 	payload, err := json.Marshal(struct {
 		EndpointID string  `json:"endpoint_id"`
 		Relay      string  `json:"relay"`
@@ -173,7 +173,7 @@ func hostedInvitationLink(page url.URL, invite protocol.IrohInvitation) (string,
 	return page.String(), nil
 }
 
-func hostedPage(value string) (*url.URL, error) {
+func invitationPage(value string) (*url.URL, error) {
 	page, err := url.Parse(value)
 	if err != nil || page.Hostname() == "" || page.User != nil || page.Fragment != "" {
 		return nil, fmt.Errorf("the Albedo web address must be a full URL without a user name, password, or #fragment")
@@ -310,7 +310,7 @@ func newPairDisable(deps Dependencies) *cobra.Command {
 			if err = daemon.CheckAPI(conn); err != nil {
 				return err
 			}
-			if err = daemon.DisableHostedWeb(cmd.Context(), conn); err != nil {
+			if err = daemon.DisablePairing(cmd.Context(), conn); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Pairing is off. Paired apps stay on the list; run albedo pair to turn it back on.")

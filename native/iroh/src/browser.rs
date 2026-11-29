@@ -216,7 +216,7 @@ impl IrohClient {
         if body_bytes > MAX_BODY {
             return Err(error(
                 "IrohRequestTooLarge",
-                "Request body exceeds the hosted transport limit.",
+                "Request body exceeds the transport limit.",
             ));
         }
         let headers = serde_json::from_str(headers)

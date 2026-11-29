@@ -1,22 +1,22 @@
 import type { Attachment } from 'svelte/attachments';
 import { apiFetch, onApiReconnect } from '../transport';
-import { hosted } from '../mode';
+import { paired } from '../mode';
 
-export function hostedMedia(path: string): boolean {
-  return hosted && path.startsWith('/api/');
+export function pairedMedia(path: string): boolean {
+  return paired && path.startsWith('/api/');
 }
 
 // Browser media requests would otherwise go to the static site. Keep local
-// media URLs untouched and resolve hosted ones through the paired transport.
+// media URLs untouched and resolve paired ones through the paired transport.
 export function mediaUrl(path: string): string | undefined {
-  return hostedMedia(path) ? undefined : path;
+  return pairedMedia(path) ? undefined : path;
 }
 
 export function daemonMedia(
   path: string,
 ): Attachment<HTMLImageElement | HTMLMediaElement> {
   return (element) => {
-    if (!hostedMedia(path)) return;
+    if (!pairedMedia(path)) return;
     let active: AbortController | undefined;
     let url: string | undefined;
     let visible = false;

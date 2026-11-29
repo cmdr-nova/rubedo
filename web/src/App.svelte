@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hosted } from './lib/mode';
+  import { paired } from './lib/mode';
   import { tick } from 'svelte';
   import { boards } from './lib/boards.svelte';
   import { sendAllNotes } from './lib/notes';
@@ -198,7 +198,7 @@
   }
 
   sessions.start();
-  if (!hosted) popouts.start();
+  if (!paired) popouts.start();
 
   function focusFilter() {
     if (!railOpen) peek = true;
@@ -447,7 +447,7 @@
       detail: 'what is picked, else the selected pane, with everything in it',
       run: () => toNewBoard(),
     },
-    ...(hosted
+    ...(paired
       ? []
       : [
           {

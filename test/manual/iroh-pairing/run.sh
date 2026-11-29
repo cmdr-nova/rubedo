@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../../.."
 : "${ALBEDO_IROH_BIN:?Path to the built native iroh companion}"
 export ALBEDO_WEB_DIST="${ALBEDO_WEB_DIST:-$PWD/web/dist}"
 # The probe serves this build as a static site, without the gateway's marker.
-export HOSTED_DIST="${HOSTED_DIST:-$ALBEDO_WEB_DIST}"
+export SITE_DIST="${SITE_DIST:-$ALBEDO_WEB_DIST}"
 export CHROME="${CHROME:-$(command -v chrome-headless-shell)}"
 export ALBEDO_PAIRING_EVIDENCE="${ALBEDO_PAIRING_EVIDENCE:-$(mktemp -d)}"
 ALBEDO_HOME="$(mktemp -d)"

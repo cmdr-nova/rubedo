@@ -1,5 +1,5 @@
 import type { IrohClient, IrohRequest, IrohSocket } from '#albedo-iroh-web';
-import { readSigner } from './hosted-signers';
+import { readSigner } from './pairing-key';
 import type { ApiSocket, ApiTransport } from './transport';
 
 const retryFirst = 500;
@@ -144,7 +144,7 @@ export class IrohTransport implements ApiTransport {
   }
 
   socket(path: string): ApiSocket {
-    return new HostedSocket(() => this.#available().socket(path));
+    return new PairedSocket(() => this.#available().socket(path));
   }
 }
 
@@ -214,7 +214,7 @@ async function fetchResponse(
   }
 }
 
-class HostedSocket implements ApiSocket {
+class PairedSocket implements ApiSocket {
   readyState: number = WebSocket.CONNECTING;
   onopen: ApiSocket['onopen'] = null;
   onmessage: ApiSocket['onmessage'] = null;

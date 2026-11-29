@@ -1,4 +1,4 @@
-// The generated module is present only in hosted builds.
+// The generated module is present only in paired builds.
 declare module '#albedo-iroh-web' {
   export interface IrohRequest {
     response(): Promise<string>;

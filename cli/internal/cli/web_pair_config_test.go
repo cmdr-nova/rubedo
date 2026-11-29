@@ -184,7 +184,7 @@ func TestPairRefusesAWebAddressPortOutOfRange(t *testing.T) {
 			t.Errorf("%s sent %q", address, sent)
 		}
 	}
-	if _, err := hostedPage("https://albedo.example.org:65535"); err != nil {
+	if _, err := invitationPage("https://albedo.example.org:65535"); err != nil {
 		t.Fatalf("the highest port was refused: %v", err)
 	}
 }

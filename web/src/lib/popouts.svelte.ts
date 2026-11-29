@@ -12,7 +12,7 @@ import { layout } from './layout.svelte';
 import { readModelNames, readPalette, prefs } from './prefs.svelte';
 import { leaf } from './tiles/tree';
 import { readText } from './type';
-import { hosted } from './mode';
+import { paired } from './mode';
 
 // A pane popped out of a board (a window, a section, a group, a canvas) is
 // shown by a page of its own, `/?pop=<board>&window=<the window>` or
@@ -42,7 +42,7 @@ const LONG = 4000;
 
 /** On a popped-out pane's own page: the board it came from, the pane's id (a window's or a tile's), and the pane as it left. */
 export const popup = ((): { board: string; id: string; pane: Pane } | null => {
-  if (hosted) return null;
+  if (paired) return null;
   const board = params.get('pop');
   try {
     const window = params.get('window') && JSON.parse(params.get('window')!);
@@ -81,7 +81,7 @@ function key(board: string, id: string) {
 
 /** Pops pane `id` of the active board (a window, or a section, group or canvas by its tile's id) out into a page of its own. Run it from a click or a key: the browser opens popups only for one. */
 export function popOut(id: string) {
-  if (hosted) return;
+  if (paired) return;
   const board = boards.board;
   const window = board?.windows[id];
   const pane = board?.pane(id);

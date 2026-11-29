@@ -103,14 +103,14 @@ async function failure(response: Response): Promise<ApiError> {
   );
 }
 
-export type HostedBrowser = components['schemas']['IrohBrowser'];
-export type HostedBrowsers = components['schemas']['IrohBrowsers'];
-export type HostedInvitation = components['schemas']['IrohInvitation'];
+export type PairedBrowser = components['schemas']['IrohBrowser'];
+export type PairedBrowsers = components['schemas']['IrohBrowsers'];
+export type PairingInvitation = components['schemas']['IrohInvitation'];
 
 /** The listing, with the validator `changePairingAddresses` sends back. */
-export async function hostedBrowserSettings(signal?: AbortSignal) {
+export async function pairingSettings(signal?: AbortSignal) {
   let etag = '';
-  const listing = await request<HostedBrowsers>(
+  const listing = await request<PairedBrowsers>(
     'GET',
     '/server/iroh/browsers',
     {
@@ -122,14 +122,14 @@ export async function hostedBrowserSettings(signal?: AbortSignal) {
   return { ...listing, etag };
 }
 
-export function inviteHostedBrowser(name: string) {
-  return request<HostedInvitation>('POST', '/server/iroh/invitations', {
+export function createPairingInvitation(name: string) {
+  return request<PairingInvitation>('POST', '/server/iroh/invitations', {
     body: name ? { name } : {},
     headers: { 'X-Albedo-Pairing': '1' },
   });
 }
 
-export function changeHostedBrowser(id: string, name?: string) {
+export function changePairedBrowser(id: string, name?: string) {
   return request<void>(
     name === undefined ? 'DELETE' : 'PATCH',
     `/server/iroh/browsers/${encodeURIComponent(id)}`,
@@ -160,7 +160,7 @@ export function changePairingAddresses(
   );
 }
 
-export function stopHostedAccess() {
+export function disablePairing() {
   return request<void>('DELETE', '/server/iroh', {
     headers: { 'X-Albedo-Pairing': '1' },
   });

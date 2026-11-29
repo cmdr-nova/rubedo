@@ -5,10 +5,10 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-test('a hosted exchange can fail or be canceled without closing the peer', async (t) => {
+test('a paired exchange can fail or be canceled without closing the peer', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   globalThis.window = new EventTarget();
-  globalThis.location = new URL('https://hosted.test');
+  globalThis.location = new URL('https://site.test');
 
   const peer = Promise.withResolvers();
   const startedRead = Promise.withResolvers();
@@ -57,7 +57,7 @@ test('a hosted exchange can fail or be canceled without closing the peer', async
   )
     .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
     .replace(
-      /import .* from '.\/hosted-signers';/,
+      /import .* from '.\/pairing-key';/,
       'const readSigner = async () => ({host: "host", sign: () => {}});',
     );
   const make = new Function(

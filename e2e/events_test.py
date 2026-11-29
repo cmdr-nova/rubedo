@@ -386,7 +386,7 @@ class EventsTest(unittest.TestCase):
                     finally:
                         connection.close()
 
-    def test_hosted_admission_checks_companion_credentials_and_callbacks(
+    def test_paired_admission_checks_companion_credentials_and_callbacks(
         self,
     ) -> None:
         with Albedo(self.provider) as app:

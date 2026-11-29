@@ -484,8 +484,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enable hosted access and issue a five-minute invitation */
-        post: operations["inviteHostedBrowser"];
+        /** Turn pairing on and issue a five-minute invitation */
+        post: operations["createPairingInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -499,8 +499,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paired hosted browsers */
-        get: operations["listHostedBrowsers"];
+        /** List paired browsers */
+        get: operations["listPairedBrowsers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -517,15 +517,15 @@ export interface paths {
             cookie?: never;
         };
         /** Check a browser grant using the companion bearer */
-        get: operations["authorizeHostedBrowser"];
+        get: operations["checkPairedBrowser"];
         put?: never;
         post?: never;
-        /** Revoke a hosted browser grant */
-        delete: operations["revokeHostedBrowser"];
+        /** Remove a paired browser */
+        delete: operations["revokePairedBrowser"];
         options?: never;
         head?: never;
-        /** Rename a hosted browser grant */
-        patch: operations["renameHostedBrowser"];
+        /** Rename a paired browser */
+        patch: operations["renamePairedBrowser"];
         trace?: never;
     };
     "/server/iroh/browsers/{signer_id}/connected": {
@@ -538,7 +538,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Check a browser grant and record a completed iroh authentication */
-        post: operations["recordHostedBrowserConnection"];
+        post: operations["recordPairedBrowserConnection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -555,8 +555,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Disable hosted access and preserve paired browser grants */
-        delete: operations["disableHostedWeb"];
+        /** Turn pairing off and keep the paired browsers */
+        delete: operations["disablePairing"];
         options?: never;
         head?: never;
         /**
@@ -596,7 +596,7 @@ export interface paths {
          * Redeem the current invitation for the verified browser signing key
          * @description A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
          */
-        post: operations["redeemHostedBrowserInvitation"];
+        post: operations["redeemPairingInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2739,7 +2739,7 @@ export interface components {
         IrohBrowsers: {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
-            /** @description Whether hosted access is enabled. The companion may still be starting. */
+            /** @description Whether pairing is on. The companion may still be starting. */
             enabled: boolean;
             browsers: components["schemas"]["IrohBrowser"][];
         };
@@ -8244,7 +8244,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    inviteHostedBrowser: {
+    createPairingInvitation: {
         parameters: {
             query?: never;
             header?: never;
@@ -8275,7 +8275,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    listHostedBrowsers: {
+    listPairedBrowsers: {
         parameters: {
             query?: never;
             header?: never;
@@ -8302,7 +8302,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    authorizeHostedBrowser: {
+    checkPairedBrowser: {
         parameters: {
             query?: never;
             header?: never;
@@ -8329,7 +8329,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    revokeHostedBrowser: {
+    revokePairedBrowser: {
         parameters: {
             query?: never;
             header?: never;
@@ -8356,7 +8356,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    renameHostedBrowser: {
+    renamePairedBrowser: {
         parameters: {
             query?: never;
             header?: never;
@@ -8388,7 +8388,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    recordHostedBrowserConnection: {
+    recordPairedBrowserConnection: {
         parameters: {
             query?: never;
             header?: never;
@@ -8415,7 +8415,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    disableHostedWeb: {
+    disablePairing: {
         parameters: {
             query?: never;
             header?: never;
@@ -8504,7 +8504,7 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    redeemHostedBrowserInvitation: {
+    redeemPairingInvitation: {
         parameters: {
             query?: never;
             header?: never;

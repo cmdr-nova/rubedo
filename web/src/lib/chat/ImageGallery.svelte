@@ -7,7 +7,7 @@
     type Size,
   } from './lightbox';
   import Menu from '../Menu.svelte';
-  import { daemonMedia, hostedMedia, mediaBlob, mediaUrl } from './media';
+  import { daemonMedia, pairedMedia, mediaBlob, mediaUrl } from './media';
 
   let {
     pictures,
@@ -51,7 +51,7 @@
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   async function show(event: MouseEvent, at: number) {
-    if (hostedMedia(pictures[at].src)) event.preventDefault();
+    if (pairedMedia(pictures[at].src)) event.preventDefault();
     if (
       event.button ||
       event.metaKey ||
@@ -371,7 +371,7 @@
               ></span>
             {:else if loads[at] === 'failed'}
               <p role="status">
-                Image unavailable.{!hostedMedia(picture.src)
+                Image unavailable.{!pairedMedia(picture.src)
                   ? ' Try opening the original.'
                   : ''}
               </p>
@@ -422,7 +422,7 @@
             >
           </button>
           <Menu bind:open={menu} host={corner} label="Image options" start>
-            {#if !hostedMedia(picture.src)}
+            {#if !pairedMedia(picture.src)}
               <a
                 class="item"
                 role="menuitem"

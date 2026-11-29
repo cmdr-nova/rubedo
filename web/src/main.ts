@@ -1,14 +1,14 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import Popout from './Popout.svelte';
-import { takeInvitation } from './lib/hosted-invitation';
+import { takeInvitation } from './lib/invitation';
 import { popup } from './lib/popouts.svelte';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
-import { hosted } from './lib/mode';
+import { paired } from './lib/mode';
 
-// Remove the one-time credential before loading the hosted connection code.
-const invitation = hosted ? takeInvitation() : null;
+// Remove the one-time credential before loading the paired connection code.
+const invitation = paired ? takeInvitation() : null;
 
 // Code a page loads later is fetched by hashed name; after `albedo web` starts
 // serving a newer build those files are gone, and reloading picks up the new ones.
@@ -74,9 +74,9 @@ window.addEventListener(
 );
 
 const target = document.getElementById('app')!;
-if (hosted) {
-  const { default: HostedEntry } = await import('./HostedEntry.svelte');
-  mount(HostedEntry, { target, props: { invitation } });
+if (paired) {
+  const { default: PairedApp } = await import('./PairedApp.svelte');
+  mount(PairedApp, { target, props: { invitation } });
 } else if (popup) mount(Popout, { target });
 else mount(App, { target });
 // The page started, so a later missing file is a new deploy and may reload.

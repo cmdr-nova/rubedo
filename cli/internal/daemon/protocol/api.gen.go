@@ -1912,7 +1912,7 @@ type IrohBrowserName = string
 type IrohBrowsers struct {
 	Browsers []IrohBrowser `json:"browsers"`
 
-	// Enabled Whether hosted access is enabled. The companion may still be starting.
+	// Enabled Whether pairing is on. The companion may still be starting.
 	Enabled bool      `json:"enabled"`
 	Relay   IrohRelay `json:"relay"`
 
@@ -5739,17 +5739,17 @@ type CollectForwardedMailJSONRequestBody CollectForwardedMailJSONBody
 // ConfigurePairingApplicationMergePatchPlusJSONRequestBody defines body for ConfigurePairing for application/merge-patch+json ContentType.
 type ConfigurePairingApplicationMergePatchPlusJSONRequestBody = IrohAddressChange
 
-// RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody defines body for RenameHostedBrowser for application/merge-patch+json ContentType.
-type RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody = IrohRenameRequest
+// RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody defines body for RenamePairedBrowser for application/merge-patch+json ContentType.
+type RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody = IrohRenameRequest
 
-// InviteHostedBrowserJSONRequestBody defines body for InviteHostedBrowser for application/json ContentType.
-type InviteHostedBrowserJSONRequestBody = IrohInviteRequest
+// CreatePairingInvitationJSONRequestBody defines body for CreatePairingInvitation for application/json ContentType.
+type CreatePairingInvitationJSONRequestBody = IrohInviteRequest
 
 // RegisterIrohCompanionJSONRequestBody defines body for RegisterIrohCompanion for application/json ContentType.
 type RegisterIrohCompanionJSONRequestBody = IrohEndpoint
 
-// RedeemHostedBrowserInvitationJSONRequestBody defines body for RedeemHostedBrowserInvitation for application/json ContentType.
-type RedeemHostedBrowserInvitationJSONRequestBody = IrohRedemption
+// RedeemPairingInvitationJSONRequestBody defines body for RedeemPairingInvitation for application/json ContentType.
+type RedeemPairingInvitationJSONRequestBody = IrohRedemption
 
 // ShutdownServerJSONRequestBody defines body for ShutdownServer for application/json ContentType.
 type ShutdownServerJSONRequestBody = ShutdownRequest
@@ -6846,10 +6846,10 @@ type ClientInterface interface {
 	// Corresponds with GET /server (the `GetServer` operationId).
 	GetServer(ctx context.Context, params *GetServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisableHostedWeb Disable hosted access and preserve paired browser grants
+	// DisablePairing Turn pairing off and keep the paired browsers
 	//
-	// Corresponds with DELETE /server/iroh (the `DisableHostedWeb` operationId).
-	DisableHostedWeb(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /server/iroh (the `DisablePairing` operationId).
+	DisablePairing(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConfigurePairingWithBody Choose the web address and relay used for pairing
 	//
@@ -6869,53 +6869,53 @@ type ClientInterface interface {
 	// Corresponds with PATCH /server/iroh (the `ConfigurePairing` operationId).
 	ConfigurePairingWithApplicationMergePatchPlusJSONBody(ctx context.Context, params *ConfigurePairingParams, body ConfigurePairingApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListHostedBrowsers List paired hosted browsers
+	// ListPairedBrowsers List paired browsers
 	//
-	// Corresponds with GET /server/iroh/browsers (the `ListHostedBrowsers` operationId).
-	ListHostedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /server/iroh/browsers (the `ListPairedBrowsers` operationId).
+	ListPairedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeHostedBrowser Revoke a hosted browser grant
+	// RevokePairedBrowser Remove a paired browser
 	//
-	// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokeHostedBrowser` operationId).
-	RevokeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokePairedBrowser` operationId).
+	RevokePairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AuthorizeHostedBrowser Check a browser grant using the companion bearer
+	// CheckPairedBrowser Check a browser grant using the companion bearer
 	//
-	// Corresponds with GET /server/iroh/browsers/{signer_id} (the `AuthorizeHostedBrowser` operationId).
-	AuthorizeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /server/iroh/browsers/{signer_id} (the `CheckPairedBrowser` operationId).
+	CheckPairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameHostedBrowserWithBody Rename a hosted browser grant
+	// RenamePairedBrowserWithBody Rename a paired browser
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
-	RenameHostedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
+	RenamePairedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameHostedBrowserWithApplicationMergePatchPlusJSONBody Rename a hosted browser grant
+	// RenamePairedBrowserWithApplicationMergePatchPlusJSONBody Rename a paired browser
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
-	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
-	RenameHostedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
+	RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RecordHostedBrowserConnection Check a browser grant and record a completed iroh authentication
+	// RecordPairedBrowserConnection Check a browser grant and record a completed iroh authentication
 	//
-	// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordHostedBrowserConnection` operationId).
-	RecordHostedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
+	RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// InviteHostedBrowserWithBody Enable hosted access and issue a five-minute invitation
+	// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
-	InviteHostedBrowserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
+	CreatePairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// InviteHostedBrowser Enable hosted access and issue a five-minute invitation
+	// CreatePairingInvitation Turn pairing on and issue a five-minute invitation
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
-	InviteHostedBrowser(ctx context.Context, body InviteHostedBrowserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
+	CreatePairingInvitation(ctx context.Context, body CreatePairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RegisterIrohCompanionWithBody Publish the running companion endpoint
 	//
@@ -6931,23 +6931,23 @@ type ClientInterface interface {
 	// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
 	RegisterIrohCompanion(ctx context.Context, body RegisterIrohCompanionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RedeemHostedBrowserInvitationWithBody Redeem the current invitation for the verified browser signing key
+	// RedeemPairingInvitationWithBody Redeem the current invitation for the verified browser signing key
 	//
 	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
-	RedeemHostedBrowserInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
+	RedeemPairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RedeemHostedBrowserInvitation Redeem the current invitation for the verified browser signing key
+	// RedeemPairingInvitation Redeem the current invitation for the verified browser signing key
 	//
 	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
-	RedeemHostedBrowserInvitation(ctx context.Context, body RedeemHostedBrowserInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
+	RedeemPairingInvitation(ctx context.Context, body RedeemPairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShutdownServerWithBody Drain the identified daemon
 	//
@@ -9968,11 +9968,11 @@ func (c *Client) GetServer(ctx context.Context, params *GetServerParams, reqEdit
 	return c.Client.Do(req)
 }
 
-// DisableHostedWeb Disable hosted access and preserve paired browser grants
+// DisablePairing Turn pairing off and keep the paired browsers
 //
-// Corresponds with DELETE /server/iroh (the `DisableHostedWeb` operationId).
-func (c *Client) DisableHostedWeb(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDisableHostedWebRequest(c.Server)
+// Corresponds with DELETE /server/iroh (the `DisablePairing` operationId).
+func (c *Client) DisablePairing(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDisablePairingRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -10021,11 +10021,11 @@ func (c *Client) ConfigurePairingWithApplicationMergePatchPlusJSONBody(ctx conte
 	return c.Client.Do(req)
 }
 
-// ListHostedBrowsers List paired hosted browsers
+// ListPairedBrowsers List paired browsers
 //
-// Corresponds with GET /server/iroh/browsers (the `ListHostedBrowsers` operationId).
-func (c *Client) ListHostedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListHostedBrowsersRequest(c.Server)
+// Corresponds with GET /server/iroh/browsers (the `ListPairedBrowsers` operationId).
+func (c *Client) ListPairedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPairedBrowsersRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -10036,11 +10036,11 @@ func (c *Client) ListHostedBrowsers(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
-// RevokeHostedBrowser Revoke a hosted browser grant
+// RevokePairedBrowser Remove a paired browser
 //
-// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokeHostedBrowser` operationId).
-func (c *Client) RevokeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRevokeHostedBrowserRequest(c.Server, signerID)
+// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokePairedBrowser` operationId).
+func (c *Client) RevokePairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokePairedBrowserRequest(c.Server, signerID)
 	if err != nil {
 		return nil, err
 	}
@@ -10051,11 +10051,11 @@ func (c *Client) RevokeHostedBrowser(ctx context.Context, signerID IrohSignerID,
 	return c.Client.Do(req)
 }
 
-// AuthorizeHostedBrowser Check a browser grant using the companion bearer
+// CheckPairedBrowser Check a browser grant using the companion bearer
 //
-// Corresponds with GET /server/iroh/browsers/{signer_id} (the `AuthorizeHostedBrowser` operationId).
-func (c *Client) AuthorizeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAuthorizeHostedBrowserRequest(c.Server, signerID)
+// Corresponds with GET /server/iroh/browsers/{signer_id} (the `CheckPairedBrowser` operationId).
+func (c *Client) CheckPairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckPairedBrowserRequest(c.Server, signerID)
 	if err != nil {
 		return nil, err
 	}
@@ -10066,13 +10066,13 @@ func (c *Client) AuthorizeHostedBrowser(ctx context.Context, signerID IrohSigner
 	return c.Client.Do(req)
 }
 
-// RenameHostedBrowserWithBody Rename a hosted browser grant
+// RenamePairedBrowserWithBody Rename a paired browser
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
-func (c *Client) RenameHostedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenameHostedBrowserRequestWithBody(c.Server, signerID, contentType, body)
+// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
+func (c *Client) RenamePairedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenamePairedBrowserRequestWithBody(c.Server, signerID, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10083,13 +10083,13 @@ func (c *Client) RenameHostedBrowserWithBody(ctx context.Context, signerID IrohS
 	return c.Client.Do(req)
 }
 
-// RenameHostedBrowserWithApplicationMergePatchPlusJSONBody Rename a hosted browser grant
+// RenamePairedBrowserWithApplicationMergePatchPlusJSONBody Rename a paired browser
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
-// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
-func (c *Client) RenameHostedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody(c.Server, signerID, body)
+// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
+func (c *Client) RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody(c.Server, signerID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10100,11 +10100,11 @@ func (c *Client) RenameHostedBrowserWithApplicationMergePatchPlusJSONBody(ctx co
 	return c.Client.Do(req)
 }
 
-// RecordHostedBrowserConnection Check a browser grant and record a completed iroh authentication
+// RecordPairedBrowserConnection Check a browser grant and record a completed iroh authentication
 //
-// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordHostedBrowserConnection` operationId).
-func (c *Client) RecordHostedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRecordHostedBrowserConnectionRequest(c.Server, signerID)
+// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
+func (c *Client) RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordPairedBrowserConnectionRequest(c.Server, signerID)
 	if err != nil {
 		return nil, err
 	}
@@ -10115,13 +10115,13 @@ func (c *Client) RecordHostedBrowserConnection(ctx context.Context, signerID Iro
 	return c.Client.Do(req)
 }
 
-// InviteHostedBrowserWithBody Enable hosted access and issue a five-minute invitation
+// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
-func (c *Client) InviteHostedBrowserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewInviteHostedBrowserRequestWithBody(c.Server, contentType, body)
+// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
+func (c *Client) CreatePairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePairingInvitationRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10132,13 +10132,13 @@ func (c *Client) InviteHostedBrowserWithBody(ctx context.Context, contentType st
 	return c.Client.Do(req)
 }
 
-// InviteHostedBrowser Enable hosted access and issue a five-minute invitation
+// CreatePairingInvitation Turn pairing on and issue a five-minute invitation
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
-func (c *Client) InviteHostedBrowser(ctx context.Context, body InviteHostedBrowserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewInviteHostedBrowserRequest(c.Server, body)
+// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
+func (c *Client) CreatePairingInvitation(ctx context.Context, body CreatePairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePairingInvitationRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10183,15 +10183,15 @@ func (c *Client) RegisterIrohCompanion(ctx context.Context, body RegisterIrohCom
 	return c.Client.Do(req)
 }
 
-// RedeemHostedBrowserInvitationWithBody Redeem the current invitation for the verified browser signing key
+// RedeemPairingInvitationWithBody Redeem the current invitation for the verified browser signing key
 //
 // A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
-func (c *Client) RedeemHostedBrowserInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemHostedBrowserInvitationRequestWithBody(c.Server, contentType, body)
+// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
+func (c *Client) RedeemPairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemPairingInvitationRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10202,15 +10202,15 @@ func (c *Client) RedeemHostedBrowserInvitationWithBody(ctx context.Context, cont
 	return c.Client.Do(req)
 }
 
-// RedeemHostedBrowserInvitation Redeem the current invitation for the verified browser signing key
+// RedeemPairingInvitation Redeem the current invitation for the verified browser signing key
 //
 // A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
-func (c *Client) RedeemHostedBrowserInvitation(ctx context.Context, body RedeemHostedBrowserInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemHostedBrowserInvitationRequest(c.Server, body)
+// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
+func (c *Client) RedeemPairingInvitation(ctx context.Context, body RedeemPairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemPairingInvitationRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16781,8 +16781,8 @@ func NewGetServerRequest(server string, params *GetServerParams) (*http.Request,
 	return req, nil
 }
 
-// NewDisableHostedWebRequest constructs an http.Request for the DisableHostedWeb method
-func NewDisableHostedWebRequest(server string) (*http.Request, error) {
+// NewDisablePairingRequest constructs an http.Request for the DisablePairing method
+func NewDisablePairingRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -16861,8 +16861,8 @@ func NewConfigurePairingRequestWithBody(server string, params *ConfigurePairingP
 	return req, nil
 }
 
-// NewListHostedBrowsersRequest constructs an http.Request for the ListHostedBrowsers method
-func NewListHostedBrowsersRequest(server string) (*http.Request, error) {
+// NewListPairedBrowsersRequest constructs an http.Request for the ListPairedBrowsers method
+func NewListPairedBrowsersRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -16888,8 +16888,8 @@ func NewListHostedBrowsersRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewRevokeHostedBrowserRequest constructs an http.Request for the RevokeHostedBrowser method
-func NewRevokeHostedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+// NewRevokePairedBrowserRequest constructs an http.Request for the RevokePairedBrowser method
+func NewRevokePairedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16922,8 +16922,8 @@ func NewRevokeHostedBrowserRequest(server string, signerID IrohSignerID) (*http.
 	return req, nil
 }
 
-// NewAuthorizeHostedBrowserRequest constructs an http.Request for the AuthorizeHostedBrowser method
-func NewAuthorizeHostedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+// NewCheckPairedBrowserRequest constructs an http.Request for the CheckPairedBrowser method
+func NewCheckPairedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16956,19 +16956,19 @@ func NewAuthorizeHostedBrowserRequest(server string, signerID IrohSignerID) (*ht
 	return req, nil
 }
 
-// NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody calls the generic RenameHostedBrowser builder with application/merge-patch+json body
-func NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody(server string, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+// NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody calls the generic RenamePairedBrowser builder with application/merge-patch+json body
+func NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody(server string, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewRenameHostedBrowserRequestWithBody(server, signerID, "application/merge-patch+json", bodyReader)
+	return NewRenamePairedBrowserRequestWithBody(server, signerID, "application/merge-patch+json", bodyReader)
 }
 
-// NewRenameHostedBrowserRequestWithBody constructs an http.Request for the RenameHostedBrowser method, with any body, and a specified content type
-func NewRenameHostedBrowserRequestWithBody(server string, signerID IrohSignerID, contentType string, body io.Reader) (*http.Request, error) {
+// NewRenamePairedBrowserRequestWithBody constructs an http.Request for the RenamePairedBrowser method, with any body, and a specified content type
+func NewRenamePairedBrowserRequestWithBody(server string, signerID IrohSignerID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -17003,8 +17003,8 @@ func NewRenameHostedBrowserRequestWithBody(server string, signerID IrohSignerID,
 	return req, nil
 }
 
-// NewRecordHostedBrowserConnectionRequest constructs an http.Request for the RecordHostedBrowserConnection method
-func NewRecordHostedBrowserConnectionRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+// NewRecordPairedBrowserConnectionRequest constructs an http.Request for the RecordPairedBrowserConnection method
+func NewRecordPairedBrowserConnectionRequest(server string, signerID IrohSignerID) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -17037,19 +17037,19 @@ func NewRecordHostedBrowserConnectionRequest(server string, signerID IrohSignerI
 	return req, nil
 }
 
-// NewInviteHostedBrowserRequest calls the generic InviteHostedBrowser builder with application/json body
-func NewInviteHostedBrowserRequest(server string, body InviteHostedBrowserJSONRequestBody) (*http.Request, error) {
+// NewCreatePairingInvitationRequest calls the generic CreatePairingInvitation builder with application/json body
+func NewCreatePairingInvitationRequest(server string, body CreatePairingInvitationJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewInviteHostedBrowserRequestWithBody(server, "application/json", bodyReader)
+	return NewCreatePairingInvitationRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewInviteHostedBrowserRequestWithBody constructs an http.Request for the InviteHostedBrowser method, with any body, and a specified content type
-func NewInviteHostedBrowserRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// NewCreatePairingInvitationRequestWithBody constructs an http.Request for the CreatePairingInvitation method, with any body, and a specified content type
+func NewCreatePairingInvitationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -17117,19 +17117,19 @@ func NewRegisterIrohCompanionRequestWithBody(server string, contentType string, 
 	return req, nil
 }
 
-// NewRedeemHostedBrowserInvitationRequest calls the generic RedeemHostedBrowserInvitation builder with application/json body
-func NewRedeemHostedBrowserInvitationRequest(server string, body RedeemHostedBrowserInvitationJSONRequestBody) (*http.Request, error) {
+// NewRedeemPairingInvitationRequest calls the generic RedeemPairingInvitation builder with application/json body
+func NewRedeemPairingInvitationRequest(server string, body RedeemPairingInvitationJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewRedeemHostedBrowserInvitationRequestWithBody(server, "application/json", bodyReader)
+	return NewRedeemPairingInvitationRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewRedeemHostedBrowserInvitationRequestWithBody constructs an http.Request for the RedeemHostedBrowserInvitation method, with any body, and a specified content type
-func NewRedeemHostedBrowserInvitationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// NewRedeemPairingInvitationRequestWithBody constructs an http.Request for the RedeemPairingInvitation method, with any body, and a specified content type
+func NewRedeemPairingInvitationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)

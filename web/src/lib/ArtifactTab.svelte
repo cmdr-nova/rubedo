@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hosted } from './mode';
+  import { paired } from './mode';
   import { latestFrameUrl, type Artifact } from './api';
   import { artifacts } from './artifacts.svelte';
 
@@ -21,7 +21,7 @@
   });
 </script>
 
-{#if page && !hosted}
+{#if page && !paired}
   <a
     class="tab"
     href={latestFrameUrl(page)}

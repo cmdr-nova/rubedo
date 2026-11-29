@@ -2,14 +2,14 @@
   import { onMount } from 'svelte';
   import {
     ApiError,
-    changeHostedBrowser,
+    changePairedBrowser,
     changePairingAddresses,
-    hostedBrowserSettings,
-    inviteHostedBrowser,
-    stopHostedAccess,
-    type HostedBrowser,
+    pairingSettings,
+    createPairingInvitation,
+    disablePairing,
+    type PairedBrowser,
   } from '../api';
-  import { computerID } from '../hosted-invitation';
+  import { computerID } from '../invitation';
   import {
     addressChange,
     builtinRelay,
@@ -17,7 +17,7 @@
   } from './pairing-addresses';
   import SettingsPanel from './SettingsPanel.svelte';
 
-  let listing = $state<Awaited<ReturnType<typeof hostedBrowserSettings>>>();
+  let listing = $state<Awaited<ReturnType<typeof pairingSettings>>>();
   let busy = $state(false);
   let error = $state('');
   let inviteName = $state('');
@@ -42,7 +42,7 @@
   let copied = $state(false);
   let editing = $state('');
   let editedName = $state('');
-  let confirming = $state<{ browser: HostedBrowser } | 'stop'>();
+  let confirming = $state<{ browser: PairedBrowser } | 'stop'>();
 
   onMount(() => {
     const read = new AbortController();
@@ -64,7 +64,7 @@
 
   async function refresh(signal?: AbortSignal) {
     try {
-      const updated = await hostedBrowserSettings(signal);
+      const updated = await pairingSettings(signal);
       if (!signal?.aborted) {
         listing = updated;
         // The daemon drops an open invitation when pairing is turned off or
@@ -122,7 +122,7 @@
         }
       }
       webUrl = relay = editingFrom = undefined;
-      const value = await inviteHostedBrowser(inviteName.trim());
+      const value = await createPairingInvitation(inviteName.trim());
       const { web_url: page, ...fields } = value;
       const encoded = btoa(JSON.stringify({ ...fields, v: 1 }))
         .replaceAll('+', '-')
@@ -148,9 +148,9 @@
     }
   }
 
-  function rename(browser: HostedBrowser) {
+  function rename(browser: PairedBrowser) {
     void apply(async () => {
-      await changeHostedBrowser(browser.id, editedName);
+      await changePairedBrowser(browser.id, editedName);
       editing = '';
     });
   }
@@ -160,10 +160,10 @@
     if (!choice) return;
     void apply(async () => {
       if (choice === 'stop') {
-        await stopHostedAccess();
+        await disablePairing();
         invitation = undefined;
       } else {
-        await changeHostedBrowser(choice.browser.id);
+        await changePairedBrowser(choice.browser.id);
       }
       confirming = undefined;
     });

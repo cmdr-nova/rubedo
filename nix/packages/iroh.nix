@@ -29,7 +29,7 @@ in
           description =
             if browser
             then "browser WebAssembly bindings for Albedo's iroh transport"
-            else "iroh companion for hosted Albedo web clients";
+            else "iroh process that connects paired browsers to the Albedo daemon";
           license = with lib.licenses; [agpl3Only classpathException20];
           platforms = lib.platforms.unix;
         }

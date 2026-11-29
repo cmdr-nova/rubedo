@@ -2,13 +2,13 @@
 // public signer IDs and pending invitation metadata.
 type Signer = { host: string; key: CryptoKey };
 
-export const hostedPairingKey = 'albedo.iroh.signer';
+export const pairingKey = 'albedo.iroh.signer';
 export const pendingPairingKey = 'albedo.iroh.signer.pending';
 const storeName = 'signers';
 
 async function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('albedo.hosted', 1);
+    const request = indexedDB.open('albedo.pairing', 1);
     request.onupgradeneeded = () => request.result.createObjectStore(storeName);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
@@ -84,17 +84,17 @@ export async function retainSigners(active: string | null) {
 }
 
 /** Removes this browser's saved connection and key. `reload` restarts the page. */
-export async function forgetHostedPairing(
-  expected = localStorage.getItem(hostedPairingKey),
+export async function forgetPairing(
+  expected = localStorage.getItem(pairingKey),
   reload = true,
 ) {
-  await navigator.locks.request(hostedPairingKey, async () => {
-    if (localStorage.getItem(hostedPairingKey) === expected) {
+  await navigator.locks.request(pairingKey, async () => {
+    if (localStorage.getItem(pairingKey) === expected) {
       await retainSigners(null);
-      localStorage.removeItem(hostedPairingKey);
+      localStorage.removeItem(pairingKey);
       localStorage.removeItem(pendingPairingKey);
     }
-    // The hosted page closes the connection on pagehide.
+    // The paired page closes the connection on pagehide.
     if (reload) location.reload();
   });
 }

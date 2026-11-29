@@ -182,9 +182,9 @@ function gatewayPage(): Plugin {
 // Only the dev server talks to a daemon, so a build (in the Nix sandbox, say)
 // never needs daemon.json.
 export default defineConfig(({ command, mode }) => {
-  // `vite --mode hosted` serves the page as a static host would, with no
+  // `vite --mode site` serves the page as a static host would, with no
   // daemon behind it, to work on pairing. A build is the same either way.
-  const gateway = command === 'serve' && mode !== 'hosted';
+  const gateway = command === 'serve' && mode !== 'site';
   const daemon = gateway ? daemonEndpoint() : null;
   // A build without the pairing bindings still serves `albedo web`. Naming a
   // directory makes them required.

@@ -81,7 +81,7 @@ impl Daemon {
                 send,
                 403,
                 "iroh_path_invalid",
-                "The hosted request path is invalid.",
+                "The request path is invalid.",
             )
             .await;
         }
@@ -90,7 +90,7 @@ impl Daemon {
                 send,
                 413,
                 "body_too_large",
-                "Request body exceeds the hosted transport limit.",
+                "Request body exceeds the transport limit.",
             )
             .await;
         }
@@ -188,7 +188,7 @@ impl Daemon {
                 send,
                 403,
                 "iroh_path_invalid",
-                "The hosted request path is invalid.",
+                "The request path is invalid.",
             )
             .await;
         }

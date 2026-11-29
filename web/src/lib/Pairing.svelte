@@ -6,15 +6,15 @@
     pastedInvitation,
     takeInvitation,
     type InvitationTarget,
-  } from './hosted-invitation';
+  } from './invitation';
   import {
-    forgetHostedPairing,
-    hostedPairingKey as storageKey,
+    forgetPairing,
+    pairingKey as storageKey,
     pendingPairingKey as pendingKey,
     prepareSigner,
     readSigner,
     retainSigners,
-  } from './hosted-signers';
+  } from './pairing-key';
   import {
     connectSigner,
     grantDenied,
@@ -193,7 +193,7 @@
         // The computer no longer accepts this key, so nothing is left to
         // disconnect. Forget it and keep this screen up to explain. A key this
         // build cannot read may still be valid, so that case keeps it.
-        void forgetHostedPairing(signer, false)
+        void forgetPairing(signer, false)
           .catch(() => {})
           .then(() => (saved = localStorage.getItem(storageKey)));
       }
@@ -549,7 +549,7 @@
     <button
       class="quiet"
       onclick={() =>
-        void forgetHostedPairing(saved).catch(
+        void forgetPairing(saved).catch(
           () => (problem = 'couldn’t forget this browser’s pairing.'),
         )}>forget pairing</button
     >
@@ -630,7 +630,7 @@
   {/if}
 {:else}
   <!-- data-screen names the screen for tests, which must not match on wording. -->
-  <main class="gate" data-screen={step} aria-labelledby="hosted-heading">
+  <main class="gate" data-screen={step} aria-labelledby="pairing-heading">
     <div class="stage">
       <p class="face kaomoji" aria-hidden="true">
         {#each faceFrames as frame, index (frame + index)}<span
@@ -639,7 +639,7 @@
           >{/each}
       </p>
       {#key step}
-        <h1 id="hosted-heading" tabindex="-1" bind:this={heading}>{lead}</h1>
+        <h1 id="pairing-heading" tabindex="-1" bind:this={heading}>{lead}</h1>
       {/key}
 
       {#if step === 'review' && target}

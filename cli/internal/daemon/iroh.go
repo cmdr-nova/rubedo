@@ -13,7 +13,7 @@ func InviteBrowser(ctx context.Context, conn *Connection, name *string) (protoco
 	err := executeMutation(ctx, conn, operation{
 		Name: "invite a browser",
 		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-			return protocol.NewInviteHostedBrowserRequestWithBody(base, "application/json", body)
+			return protocol.NewCreatePairingInvitationRequestWithBody(base, "application/json", body)
 		},
 		Body: protocol.IrohInviteRequest{Name: name},
 	}, []int{http.StatusCreated}, func(data []byte, _ int) error {
@@ -30,7 +30,7 @@ func ListPairedBrowsers(ctx context.Context, conn *Connection) (protocol.IrohBro
 	err := executeRead(ctx, conn, operation{
 		Name: "list paired apps", Policy: readRecovery, Validator: &etag,
 		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-			return protocol.NewListHostedBrowsersRequest(base)
+			return protocol.NewListPairedBrowsersRequest(base)
 		},
 	}, func(data []byte) error { return decodeRequired(data, &list) })
 	return list, etag, err
@@ -40,7 +40,7 @@ func RenameBrowser(ctx context.Context, conn *Connection, id, name string) error
 	return executeMutation(ctx, conn, operation{
 		Name: "rename a pairing",
 		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-			return protocol.NewRenameHostedBrowserRequestWithBody(base, id, "application/merge-patch+json", body)
+			return protocol.NewRenamePairedBrowserRequestWithBody(base, id, "application/merge-patch+json", body)
 		},
 		Body: protocol.IrohRenameRequest{Name: name},
 	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
@@ -50,16 +50,16 @@ func RevokeBrowser(ctx context.Context, conn *Connection, id string) error {
 	return executeMutation(ctx, conn, operation{
 		Name: "remove a paired browser",
 		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-			return protocol.NewRevokeHostedBrowserRequest(base, id)
+			return protocol.NewRevokePairedBrowserRequest(base, id)
 		},
 	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
 }
 
-func DisableHostedWeb(ctx context.Context, conn *Connection) error {
+func DisablePairing(ctx context.Context, conn *Connection) error {
 	return executeMutation(ctx, conn, operation{
 		Name: "disable pairing",
 		BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-			return protocol.NewDisableHostedWebRequest(base)
+			return protocol.NewDisablePairingRequest(base)
 		},
 	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
 }

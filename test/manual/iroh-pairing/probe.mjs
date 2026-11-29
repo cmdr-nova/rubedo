@@ -13,7 +13,7 @@ const { chromium } = require(
   process.env.PLAYWRIGHT_MODULE || 'playwright-core',
 );
 const evidence = process.env.ALBEDO_PAIRING_EVIDENCE;
-const root = normalize(process.env.HOSTED_DIST);
+const root = normalize(process.env.SITE_DIST);
 // The relay adds a few seconds to every connection.
 const relayWait = 45_000;
 
@@ -24,8 +24,10 @@ function parseHeaders(text) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
     if (!/^\s/.test(line)) rules.push({ path: line.trim(), headers: [] });
     else {
-      const [, name, value] = /^\s+([^:]+):\s*(.*)$/.exec(line);
-      rules.at(-1).headers.push([name, value]);
+      // `! Name` drops a header that a wider pattern set.
+      const [, dropped] = /^\s+! (\S+)$/.exec(line) ?? [];
+      const [, name, value] = /^\s+([^:!]+):\s*(.*)$/.exec(line) ?? [];
+      rules.at(-1).headers.push(dropped ? [dropped, null] : [name, value]);
     }
   }
   return rules;
@@ -37,7 +39,10 @@ function headersFor(pathname) {
     const matches = path.endsWith('*')
       ? pathname.startsWith(path.slice(0, -1))
       : pathname === path;
-    if (matches) for (const [k, v] of headers) merged.set(k.toLowerCase(), v);
+    if (matches)
+      for (const [k, v] of headers)
+        if (v === null) merged.delete(k.toLowerCase());
+        else merged.set(k.toLowerCase(), v);
   }
   return merged;
 }
@@ -54,12 +59,12 @@ const mime = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain',
 };
-const hostedRequests = [];
+const siteRequests = [];
 const host = createServer((req, res) => {
   const pathname = decodeURIComponent(
     new URL(req.url, 'http://localhost').pathname,
   );
-  hostedRequests.push(pathname);
+  siteRequests.push(pathname);
   const file = normalize(
     join(root, pathname === '/' ? 'index.html' : pathname),
   );
@@ -130,19 +135,19 @@ async function until(check, what, timeout = relayWait) {
   }
 }
 
-// The hosted pairing state this browser profile holds: Web Storage and the
+// The pairing state this browser profile holds: Web Storage and the
 // keys in IndexedDB. Never creates the database, so the page's upgrade runs.
-function hostedState(page) {
+function pairingState(page) {
   return page.evaluate(async () => {
     const local = {
       signer: localStorage.getItem('albedo.iroh.signer'),
       pending: localStorage.getItem('albedo.iroh.signer.pending'),
     };
     const known = await indexedDB.databases();
-    if (!known.some((db) => db.name === 'albedo.hosted'))
+    if (!known.some((db) => db.name === 'albedo.pairing'))
       return { ...local, keys: [] };
     const keys = await new Promise((resolve, reject) => {
-      const open = indexedDB.open('albedo.hosted');
+      const open = indexedDB.open('albedo.pairing');
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
@@ -170,7 +175,7 @@ function hostedState(page) {
 }
 async function assertForgotten(page) {
   const state = await until(async () => {
-    const now = await hostedState(page);
+    const now = await pairingState(page);
     return now.signer === null && now.pending === null && !now.keys.length
       ? now
       : false;
@@ -187,7 +192,9 @@ const gateScreen = (page, screen) =>
 const banner = (page) => page.locator('p.banner[data-link]');
 async function connected(page, timeout = relayWait) {
   await button(page, 'settings').first().waitFor({ timeout });
-  await page.locator('#hosted-heading').waitFor({ state: 'detached', timeout });
+  await page
+    .locator('#pairing-heading')
+    .waitFor({ state: 'detached', timeout });
   await banner(page).waitFor({ state: 'detached', timeout });
 }
 
@@ -304,7 +311,7 @@ function step(message) {
     const paste = await freshPage();
     await paste.goto(origin);
     assert.equal(await paste.locator('meta[name="albedo-gateway"]').count(), 0);
-    await paste.locator('#hosted-heading').waitFor();
+    await paste.locator('#pairing-heading').waitFor();
     await paste.locator('#pasted-invitation').fill(firstInvite);
     await button(paste, 'continue').click();
     await button(paste, 'pair this browser').waitFor({ timeout: relayWait });
@@ -332,14 +339,16 @@ function step(message) {
       };
     });
     const navigation = await paired.goto(firstInvite);
+    // Only the response header can carry this directive, so it shows that the
+    // static site's headers are in effect.
     assert.match(
       navigation.headers()['content-security-policy'],
-      /frame-src 'none'/,
+      /frame-ancestors 'none'/,
     );
     await paired.evaluate(() => sessionStorage.setItem('interrupt', 'yes'));
     await button(paired, 'pair this browser').click();
     await button(paired, 'try again').waitFor({ timeout: relayWait });
-    const interrupted = await hostedState(paired);
+    const interrupted = await pairingState(paired);
     assert.equal(interrupted.signer, null);
     const pending = JSON.parse(interrupted.pending);
     assert.deepEqual(Object.keys(pending).sort(), [
@@ -353,7 +362,7 @@ function step(message) {
     assert.deepEqual(pairedApps(), [{ name: 'Signed tablet', id: first }]);
     await paired.reload();
     await button(paired, 'open albedo').click({ timeout: relayWait });
-    assert.deepEqual(await hostedState(paired), {
+    assert.deepEqual(await pairingState(paired), {
       signer: first,
       pending: null,
       keys: [first],
@@ -393,7 +402,7 @@ function step(message) {
     await gateScreen(copy, 'invalid-pairing').waitFor({
       timeout: relayWait,
     });
-    assert.deepEqual((await hostedState(copy)).keys, []);
+    assert.deepEqual((await pairingState(copy)).keys, []);
     const foreign = await freshPage();
     await foreign.goto(origin);
     await foreign.evaluate(
@@ -418,7 +427,7 @@ function step(message) {
         const module = await import(binding);
         await module.default();
         const db = await new Promise((resolve, reject) => {
-          const req = indexedDB.open('albedo.hosted', 1);
+          const req = indexedDB.open('albedo.pairing', 1);
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
         });
@@ -539,7 +548,7 @@ function step(message) {
     assert.equal((await listing(admin)).enabled, false);
     await refreshAdmin(admin);
     await pairingStatus(admin, 'off').waitFor();
-    assert.deepEqual(await hostedState(paired), {
+    assert.deepEqual(await pairingState(paired), {
       signer: first,
       pending: null,
       keys: [first],
@@ -585,7 +594,7 @@ function step(message) {
     await paired.goto(secondInvite);
     await button(paired, 'pair this browser').click({ timeout: relayWait });
     await button(paired, 'open albedo').waitFor({ timeout: relayWait });
-    const replacing = await hostedState(paired);
+    const replacing = await pairingState(paired);
     const second = replacing.signer;
     assert.notEqual(second, first);
     assert.deepEqual(replacing.keys, [second]);
@@ -612,7 +621,7 @@ function step(message) {
     assert.deepEqual(pairedIds(), []);
     await card(admin, second).waitFor({ state: 'detached' });
     assert.ok(
-      hostedRequests.some(
+      siteRequests.some(
         (path) => path.startsWith('/assets/') && path.endsWith('.wasm'),
       ),
     );
@@ -646,7 +655,7 @@ function step(message) {
     await button(paired, 'pair this browser').click({ timeout: relayWait });
     await button(paired, 'open albedo').click({ timeout: relayWait });
     await connected(paired);
-    const third = (await hostedState(paired)).signer;
+    const third = (await pairingState(paired)).signer;
     assert.deepEqual(pairedApps(), [{ name: 'Third tablet', id: third }]);
     await goSettings(paired, 'connection');
     await button(paired, 'forget this pairing').click();

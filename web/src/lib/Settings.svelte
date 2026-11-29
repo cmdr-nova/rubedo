@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hosted } from './mode';
+  import { paired } from './mode';
   import { onMount } from 'svelte';
   import {
     extensionChoices,
@@ -16,7 +16,7 @@
   import SettingsIcon from './settings/SettingsIcon.svelte';
   import ExtensionIcon from './settings/ExtensionIcon.svelte';
   import ExtensionSwitch from './settings/ExtensionSwitch.svelte';
-  import { forgetHostedPairing } from './hosted-signers';
+  import { forgetPairing } from './pairing-key';
   import PairingSettings from './settings/PairingSettings.svelte';
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
@@ -36,7 +36,7 @@
   async function disconnectBrowser() {
     disconnectError = false;
     try {
-      await forgetHostedPairing();
+      await forgetPairing();
     } catch {
       disconnectError = true;
     }
@@ -143,10 +143,10 @@
           label: 'notifications',
           description: 'Control desktop alerts for sessions and agent mail.',
         },
-        ...(hosted
+        ...(paired
           ? [
               {
-                id: 'hosted-connection',
+                id: 'connection',
                 label: 'connection',
                 description:
                   'This browser connects to Albedo running on your computer.',
@@ -392,7 +392,7 @@
       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
         <BrowserSettings section={selected} />
       {/if}
-      {#if selected === 'hosted-connection'}
+      {#if selected === 'connection'}
         <p>
           Forgetting this pairing makes this browser delete its key, so it stops
           connecting. The computer running Albedo keeps this browser on its list

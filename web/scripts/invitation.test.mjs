@@ -5,10 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
 const source = stripTypeScriptTypes(
-  await readFile(
-    new URL('../src/lib/hosted-invitation.ts', import.meta.url),
-    'utf8',
-  ),
+  await readFile(new URL('../src/lib/invitation.ts', import.meta.url), 'utf8'),
 );
 const { pastedInvitation } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`

@@ -1,4 +1,4 @@
-//// Owns the hosted companion's port, ephemeral invitation, browser grants, and
+//// Owns the pairing companion's port, ephemeral invitation, browser grants, and
 //// the pairing addresses. The decisions about them live in
 //// `albedo/lifecycle/pairing`; this actor supplies the clocks and the
 //// environment, saves what they return, and runs the companion.

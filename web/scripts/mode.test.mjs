@@ -16,7 +16,7 @@ const mode = async () =>
     await import(
       `data:text/javascript;base64,${Buffer.from(`${source}\n// ${copy++}`).toString('base64')}`
     )
-  ).hosted;
+  ).paired;
 
 test('a page is paired-mode only when a document lacks the gateway mark', async (t) => {
   t.after(() => delete globalThis.document);

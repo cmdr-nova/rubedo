@@ -1,4 +1,5 @@
-//// Local administration and authenticated companion callbacks for hosted use.
+//// Pairing management for local callers, and the authenticated callbacks of
+//// the `albedo-iroh` companion.
 
 import albedo/lifecycle/iroh.{type Message}
 import albedo/lifecycle/pairing

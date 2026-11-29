@@ -12,8 +12,8 @@ import (
 	"albedo/cli/internal/qr"
 )
 
-func TestHostedInvitationFitsTerminalQR(t *testing.T) {
-	page, err := hostedPage("https://app.albedo.sh")
+func TestInvitationFitsTerminalQR(t *testing.T) {
+	page, err := invitationPage("https://app.albedo.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,31 +25,31 @@ func TestHostedInvitationFitsTerminalQR(t *testing.T) {
 	}
 	name := "albedo-workstation-in-the-studio"
 	invitation.Name = &name
-	link, err := hostedInvitationLink(*page, invitation)
+	link, err := invitationLink(*page, invitation)
 	if err != nil {
 		t.Fatal(err)
 	}
 	code, err := qr.Encode(link)
 	if err != nil {
-		t.Fatalf("invitation for the default hosted client is too long at %d bytes: %v", len(link), err)
+		t.Fatalf("invitation for the default web address is too long at %d bytes: %v", len(link), err)
 	}
-	t.Logf("default hosted invitation with a maximum-length name: %d bytes, %d QR modules per side", len(link), len(code))
+	t.Logf("default invitation with a maximum-length name: %d bytes, %d QR modules per side", len(link), len(code))
 
-	fixture, err := os.ReadFile("testdata/hosted-invitation.txt")
+	fixture, err := os.ReadFile("testdata/invitation.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPage, want := decodeHostedInvitationFixture(t, strings.TrimSpace(string(fixture)))
-	gotPage, got := decodeHostedInvitationFixture(t, link)
+	wantPage, want := decodeInvitationFixture(t, strings.TrimSpace(string(fixture)))
+	gotPage, got := decodeInvitationFixture(t, link)
 	if gotPage != wantPage {
-		t.Fatalf("hosted page is %q, want %q", gotPage, wantPage)
+		t.Fatalf("invitation page is %q, want %q", gotPage, wantPage)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("invitation is %v, want the fixture's %v", got, want)
 	}
 }
 
-func decodeHostedInvitationFixture(t *testing.T, link string) (string, map[string]any) {
+func decodeInvitationFixture(t *testing.T, link string) (string, map[string]any) {
 	t.Helper()
 	page, fragment, found := strings.Cut(link, "#pair=")
 	if !found {

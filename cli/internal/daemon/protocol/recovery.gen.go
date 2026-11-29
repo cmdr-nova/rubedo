@@ -177,23 +177,23 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "configurePairing":
 		return RecoveryPolicy("no-automatic-replay")
-	case "disableHostedWeb":
+	case "disablePairing":
 		return RecoveryPolicy("no-automatic-replay")
-	case "listHostedBrowsers":
+	case "listPairedBrowsers":
 		return RecoveryPolicy("safe-read")
-	case "authorizeHostedBrowser":
+	case "checkPairedBrowser":
 		return RecoveryPolicy("safe-read")
-	case "renameHostedBrowser":
+	case "renamePairedBrowser":
 		return RecoveryPolicy("no-automatic-replay")
-	case "revokeHostedBrowser":
+	case "revokePairedBrowser":
 		return RecoveryPolicy("no-automatic-replay")
-	case "recordHostedBrowserConnection":
+	case "recordPairedBrowserConnection":
 		return RecoveryPolicy("no-automatic-replay")
-	case "inviteHostedBrowser":
+	case "createPairingInvitation":
 		return RecoveryPolicy("no-automatic-replay")
 	case "registerIrohCompanion":
 		return RecoveryPolicy("no-automatic-replay")
-	case "redeemHostedBrowserInvitation":
+	case "redeemPairingInvitation":
 		return RecoveryPolicy("no-automatic-replay")
 	case "shutdownServer":
 		return RecoveryPolicy("no-automatic-replay")
