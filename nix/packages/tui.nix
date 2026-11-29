@@ -19,6 +19,9 @@
       ../../cli/third_party
       ../../apps/albedo/test/fixtures/build-digest
       ../../apps/albedo/test/fixtures/search
+      # Fixtures the Go tests share with other languages' tests.
+      ../../test/fixtures/artifact-message-limit.json
+      ../../test/fixtures/pairing-invitations.json
     ];
   };
 in
