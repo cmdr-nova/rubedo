@@ -11,11 +11,12 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 );
-const { addressChange, builtinRelay, relayWouldChange } = await import(
+const { addressChange, relayWouldChange } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
-const base = { web_url: 'https://app.albedo.sh', relay: builtinRelay };
+const builtin = 'https://use1-1.relay.n0.iroh.link/';
+const base = { web_url: 'https://app.albedo.sh', relay: builtin };
 
 test('only edited fields are sent, and an emptied field restores its default', () => {
   for (const [draft, expected] of [
@@ -36,26 +37,6 @@ test('only edited fields are sent, and an emptied field restores its default', (
       addressChange(base, draft),
       expected,
       JSON.stringify(draft),
-    );
-  }
-});
-
-test('the relay warning follows a real change of relay', () => {
-  const custom = 'https://relay.example.org/';
-  for (const [current, draft, expected] of [
-    [builtinRelay, undefined, false],
-    [builtinRelay, builtinRelay, false],
-    [builtinRelay, builtinRelay.slice(0, -1), false],
-    [builtinRelay, '', false],
-    [builtinRelay, custom, true],
-    [custom, 'https://relay.example.org', false],
-    [custom, '', true],
-    [custom, ' ', true],
-  ]) {
-    assert.equal(
-      relayWouldChange(current, draft),
-      expected,
-      `${current} <- ${draft}`,
     );
   }
 });
@@ -96,16 +77,46 @@ test('a change names only edited fields and applying it twice changes nothing mo
   );
 });
 
-test('the relay warning never fires for the relay already in use', () => {
+// The daemon's relay is the saved one, else the environment's, else the
+// built-in one; clearing the field resets it to the environment's or the
+// built-in one. Each relay is one of a few, typed in any of its spellings.
+const relays = [
+  builtin,
+  'https://relay.example.org/',
+  'https://env.example/',
+  'https://127.0.0.1/',
+];
+const spellings = {
+  [builtin]: [builtin, builtin.slice(0, -1), ` ${builtin} `],
+  'https://relay.example.org/': [
+    'https://relay.example.org',
+    'https://Relay.Example.org:443/',
+  ],
+  'https://env.example/': ['https://env.example/', 'HTTPS://ENV.example'],
+  'https://127.0.0.1/': ['https://127.0.0.1./', 'https://127.0.0.1:443'],
+};
+const relay = fc.constantFrom(...relays);
+
+test('the relay warning fires exactly when saving would move the relay', () => {
   check(
-    // A saved relay is an origin ending in one slash.
-    fc.property(fc.domain(), (host) => {
-      const current = `https://${host}/`;
-      assert.equal(relayWouldChange(current, current), false);
-      assert.equal(relayWouldChange(current, current.slice(0, -1)), false);
-      assert.equal(relayWouldChange(current, ` ${current} `), false);
-      assert.equal(relayWouldChange(current, current + 'x'), true);
-    }),
-    300,
+    fc.property(
+      fc.option(relay),
+      fc.option(relay),
+      fc.option(fc.tuple(relay, fc.nat())),
+      (saved, environment, typed) => {
+        const reset = environment ?? builtin;
+        const current = saved ?? reset;
+        const destination = typed ? typed[0] : reset;
+        const draft = typed
+          ? spellings[typed[0]][typed[1] % spellings[typed[0]].length]
+          : '';
+        assert.equal(
+          relayWouldChange(current, draft, reset),
+          destination !== current,
+        );
+        assert.equal(relayWouldChange(current, undefined, reset), false);
+      },
+    ),
+    500,
   );
 });

@@ -192,6 +192,10 @@ pub fn handle(
               "browsers",
               json.array(listing.browsers, iroh_grants.browser_json),
             ),
+            #(
+              "default_relay",
+              json.string(pairing.default_relay_for(iroh_relay.environment())),
+            ),
             ..addresses_json(listing.addresses)
           ]),
         )

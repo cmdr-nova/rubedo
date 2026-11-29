@@ -10,11 +10,7 @@
     type PairedBrowser,
   } from '../api';
   import { computerID } from '../invitation';
-  import {
-    addressChange,
-    builtinRelay,
-    relayWouldChange,
-  } from './pairing-addresses';
+  import { addressChange, relayWouldChange } from './pairing-addresses';
   import SettingsPanel from './SettingsPanel.svelte';
 
   let listing = $state<Awaited<ReturnType<typeof pairingSettings>>>();
@@ -259,14 +255,14 @@
               id="pairing-relay"
               type="url"
               maxlength={512}
-              placeholder={builtinRelay}
+              placeholder={listing.default_relay}
               aria-describedby="relay-note"
               value={relay ?? listing.relay}
               oninput={(event) => edit('relay', event.currentTarget.value)}
             /></label
           >
         </div>
-        {#if relayWouldChange(listing.relay, relay)}
+        {#if relayWouldChange(listing.relay, relay, listing.default_relay)}
           <p class="warn" id="relay-note">
             a new relay disconnects every paired app. each one needs a new
             invitation.

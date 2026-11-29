@@ -173,6 +173,10 @@ pub fn address_changes_follow_the_tag_and_name_their_fields_test() -> Nil {
         True -> Some(invitation)
         False -> None
       })
+    // The settings form shows this as where a cleared relay field goes.
+    assert pairing.default_relay_for(c.environment)
+      == effective(c.web_url, None, c.environment).relay
+      as string.inspect(c)
     let before = effective(c.web_url, c.relay, c.environment)
     let current = pairing.addresses_tag(before)
     let tag = case c.observed {

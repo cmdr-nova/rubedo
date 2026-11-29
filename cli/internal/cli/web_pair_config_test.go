@@ -34,7 +34,7 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 		case r.Method == http.MethodGet && r.URL.Path == "/server/iroh/browsers":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"observed"`)
-			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"web_url":"https://app.albedo.sh","relay":"` + relay + `"}`))
+			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"web_url":"https://app.albedo.sh","relay":"` + relay + `","default_relay":"https://use1-1.relay.n0.iroh.link/"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/server/iroh":
 			// A change is made from the addresses the command just read.
 			if got := r.Header.Get("If-Match"); got != `"observed"` {

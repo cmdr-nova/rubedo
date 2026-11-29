@@ -23,6 +23,11 @@ pub type Problem {
   Unavailable
 }
 
+/// `ALBEDO_IROH_RELAY`, the relay used when none is saved, or empty.
+pub fn environment() -> String {
+  albedo_env.get("ALBEDO_IROH_RELAY")
+}
+
 /// The pairing helper: `ALBEDO_IROH_BIN`, or `albedo-iroh` on the path.
 pub fn executable() -> Result(String, Nil) {
   let binary = case albedo_env.get("ALBEDO_IROH_BIN") {

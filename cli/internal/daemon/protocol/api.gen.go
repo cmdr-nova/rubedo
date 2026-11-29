@@ -1912,6 +1912,9 @@ type IrohBrowserName = string
 type IrohBrowsers struct {
 	Browsers []IrohBrowser `json:"browsers"`
 
+	// DefaultRelay The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay.
+	DefaultRelay IrohRelay `json:"default_relay"`
+
 	// Enabled Whether pairing is on. The companion may still be starting.
 	Enabled bool      `json:"enabled"`
 	Relay   IrohRelay `json:"relay"`

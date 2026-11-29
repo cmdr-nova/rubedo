@@ -2744,6 +2744,8 @@ export interface components {
         IrohBrowsers: {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
+            /** @description The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay. */
+            default_relay: components["schemas"]["IrohRelay"];
             /** @description Whether pairing is on. The companion may still be starting. */
             enabled: boolean;
             browsers: components["schemas"]["IrohBrowser"][];

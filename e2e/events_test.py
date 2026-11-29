@@ -549,4 +549,8 @@ class EventsTest(unittest.TestCase):
                 change({"web_url": "https://example.org"}, stale)
             with caught.exception as response:
                 self.assertEqual(response.code, 412)
+            # The listing names where a reset relay goes, for the settings form.
+            with app.api("/server/iroh/browsers") as response:
+                reset_to = json.load(response)["default_relay"]
             self.assertEqual(change({"relay": None}), defaults)
+            self.assertEqual(addresses()["relay"], reset_to)

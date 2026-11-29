@@ -5,9 +5,6 @@ export type Addresses = { web_url: string; relay: string };
 export type Draft = { web_url?: string; relay?: string };
 export type AddressChange = { web_url?: string | null; relay?: string | null };
 
-/** The relay the daemon uses when none is saved and its environment names none. */
-export const builtinRelay = 'https://use1-1.relay.n0.iroh.link/';
-
 /**
  * The fields to change: only those edited away from `base`, the addresses
  * shown when editing began. An emptied field becomes null, which restores its
@@ -23,14 +20,25 @@ export function addressChange(base: Addresses, draft: Draft): AddressChange {
   return change;
 }
 
+/** `relay` as a URL parser writes it, as the daemon stores it, when it parses. */
+function spelled(relay: string): string {
+  try {
+    return new URL(relay).href;
+  } catch {
+    return relay;
+  }
+}
+
 /**
- * Whether saving `draft` would move paired apps to another relay. The daemon
- * stores a relay as an origin ending in a slash, and an emptied field goes
- * back to the default.
+ * Whether saving `draft` would move paired apps to another relay. An emptied
+ * field goes back to `reset`, the relay the daemon uses with none saved.
  */
-export function relayWouldChange(current: string, draft?: string): boolean {
+export function relayWouldChange(
+  current: string,
+  draft: string | undefined,
+  reset: string,
+): boolean {
   if (draft === undefined) return false;
   const typed = draft.trim();
-  if (!typed) return current !== builtinRelay;
-  return (typed.endsWith('/') ? typed : typed + '/') !== current;
+  return spelled(typed || reset) !== spelled(current);
 }

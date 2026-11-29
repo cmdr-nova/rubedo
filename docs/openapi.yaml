@@ -9991,12 +9991,18 @@ components:
     IrohBrowsers:
       type: object
       additionalProperties: false
-      required: [browsers, enabled, web_url, relay]
+      required: [browsers, enabled, web_url, relay, default_relay]
       properties:
         web_url:
           $ref: '#/components/schemas/IrohWebUrl'
         relay:
           $ref: '#/components/schemas/IrohRelay'
+        default_relay:
+          description:
+            The relay in effect after the saved relay is reset to its default,
+            ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay.
+          allOf:
+            - $ref: '#/components/schemas/IrohRelay'
         enabled:
           type: boolean
           description:

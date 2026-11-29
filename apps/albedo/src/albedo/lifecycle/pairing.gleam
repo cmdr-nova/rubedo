@@ -249,12 +249,20 @@ pub fn disable(state: State) -> Option(State) {
 pub fn addresses(grants: Grants, environment_relay: String) -> Addresses {
   Addresses(
     web_url: option.unwrap(grants.web_url, default_web_url),
-    relay: case grants.relay, environment_relay {
-      Some(saved), _ -> canonical_relay(saved)
-      None, "" -> default_relay
-      None, relay -> canonical_relay(relay)
+    relay: case grants.relay {
+      Some(saved) -> canonical_relay(saved)
+      None -> default_relay_for(environment_relay)
     },
   )
+}
+
+/// The relay in effect once the saved one is reset: `environment_relay`,
+/// the value of `ALBEDO_IROH_RELAY`, or the default when that is empty.
+pub fn default_relay_for(environment_relay: String) -> String {
+  case environment_relay {
+    "" -> default_relay
+    relay -> canonical_relay(relay)
+  }
 }
 
 /// `relay` as `relay_origin` writes it, or unchanged when it is refused.
