@@ -170,7 +170,11 @@ var ErrStopUnanswered = errors.New("the gateway did not answer the stop request"
 // RequestStop asks the gateway recorded in manifest to shut down. It first
 // checks the gateway's proof, so a listener that took the recorded port is
 // asked nothing. The gateway accepts the request and then stops; the caller
-// waits for the process to exit.
+// waits for the process to exit. Only the recorded URL's scheme and host
+// count: the CLI records bare origins, and a record with a path, query, or
+// fragment is challenged and stopped at the origin's identity route, as
+// ProveGateway proves it. The proof, not the address, says which gateway
+// answers.
 func RequestStop(manifest Manifest) error {
 	origin, err := url.Parse(manifest.URL)
 	if err != nil {

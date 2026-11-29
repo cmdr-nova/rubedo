@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -160,6 +161,26 @@ func TestTheStopRequestKeepsTheProofsBoundaries(t *testing.T) {
 		t.Error("an address with a path did not reach the identity route")
 	}
 
+	// A record with a path is stopped at the origin's identity route too, so
+	// a gateway ProveGateway calls ours is never left running for its path.
+	var posted []string
+	stopped := &Identity{Secret: identity.Secret, PID: identity.PID, Stop: func() {}}
+	stopping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = append(posted, r.URL.RequestURI())
+		}
+		if r.URL.Path != IdentityPath {
+			http.NotFound(w, r)
+			return
+		}
+		stopped.ServeHTTP(w, r)
+	}))
+	t.Cleanup(stopping.Close)
+	err := RequestStop(Manifest{URL: stopping.URL + "/some/page?q=1#part", PID: manifest.PID, Secret: manifest.Secret})
+	if err != nil || !slices.Equal(posted, []string{IdentityPath}) {
+		t.Errorf("a record with a path returned %v after posting to %q", err, posted)
+	}
+
 	redirect := httptest.NewServer(http.RedirectHandler(gateway.URL+IdentityPath, http.StatusTemporaryRedirect))
 	t.Cleanup(redirect.Close)
 	moved := Manifest{URL: redirect.URL, PID: manifest.PID, Secret: manifest.Secret}
@@ -180,7 +201,7 @@ func TestTheStopRequestKeepsTheProofsBoundaries(t *testing.T) {
 		identity.ServeHTTP(w, r)
 	}))
 	t.Cleanup(dropping.Close)
-	err := RequestStop(Manifest{URL: dropping.URL, PID: manifest.PID, Secret: manifest.Secret})
+	err = RequestStop(Manifest{URL: dropping.URL, PID: manifest.PID, Secret: manifest.Secret})
 	if !errors.Is(err, ErrStopUnanswered) || errors.Is(err, ErrUnproven) {
 		t.Errorf("an unanswered stop request returned %v", err)
 	}
