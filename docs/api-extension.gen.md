@@ -18,6 +18,12 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
+## getArtifactFileByName
+
+`GET /extensions/artifacts/frame/{frame}/{version}/.albedo/file`
+
+Recovery: `safe-read`.
+
 ## saveArtifactState
 
 `POST /extensions/artifacts/frame/{frame}/{version}/.albedo/state`

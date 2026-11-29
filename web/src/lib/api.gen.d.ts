@@ -1665,6 +1665,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/artifacts/frame/{frame}/{version}/.albedo/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve one file of one artifact version by name
+         * @description A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
+         */
+        get: operations["getArtifactFileByName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/artifacts/frame/{frame}/{version}/.albedo/state": {
         parameters: {
             query?: never;
@@ -10986,6 +11006,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The file named by `If-None-Match` is still the one served. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getArtifactFileByName: {
+        parameters: {
+            query: {
+                /** @description The file's path inside the version. */
+                name: string;
+            };
+            header?: never;
+            path: {
+                /** @description The artifact's id and capability key, joined by a dot. */
+                frame: string;
+                /** @description A version number, or `latest` for the newest. */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, as `getArtifactFile` serves it. An HTML file has the page bridge injected at the start of its head. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
             };
             /** @description The file named by `If-None-Match` is still the one served. */
             304: {

@@ -5012,6 +5012,12 @@ type AnswerLoginParams struct {
 // RunMovedAgentCallJSONBody defines parameters for RunMovedAgentCall.
 type RunMovedAgentCallJSONBody = map[string]interface{}
 
+// GetArtifactFileByNameParams defines parameters for GetArtifactFileByName.
+type GetArtifactFileByNameParams struct {
+	// Name The file's path inside the version.
+	Name string `form:"name" json:"name"`
+}
+
 // GetArtifactLatestVersionParams defines parameters for GetArtifactLatestVersion.
 type GetArtifactLatestVersionParams struct {
 	// After The version the page shows; the answer waits for one past it.
@@ -6106,6 +6112,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
 	ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetArtifactFileByName Serve one file of one artifact version by name
+	//
+	// A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
+	//
+	// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/file (the `GetArtifactFileByName` operationId).
+	GetArtifactFileByName(ctx context.Context, frame string, version string, params *GetArtifactFileByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SaveArtifactStateWithBody Save the page's localStorage
 	//
@@ -8253,6 +8266,23 @@ func (c *Client) ReportArtifactErrorWithBody(ctx context.Context, frame string, 
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
 func (c *Client) ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportArtifactErrorRequestWithTextBody(c.Server, frame, version, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetArtifactFileByName Serve one file of one artifact version by name
+//
+// A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
+//
+// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/file (the `GetArtifactFileByName` operationId).
+func (c *Client) GetArtifactFileByName(ctx context.Context, frame string, version string, params *GetArtifactFileByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetArtifactFileByNameRequest(c.Server, frame, version, params)
 	if err != nil {
 		return nil, err
 	}
@@ -12970,6 +13000,70 @@ func NewReportArtifactErrorRequestWithBody(server string, frame string, version 
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetArtifactFileByNameRequest constructs an http.Request for the GetArtifactFileByName method
+func NewGetArtifactFileByNameRequest(server string, frame string, version string, params *GetArtifactFileByNameParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "frame", frame, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/artifacts/frame/%s/%s/.albedo/file", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }

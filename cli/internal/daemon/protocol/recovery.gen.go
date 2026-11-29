@@ -35,6 +35,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "reportArtifactError":
 		return RecoveryPolicy("no-automatic-replay")
+	case "getArtifactFileByName":
+		return RecoveryPolicy("safe-read")
 	case "saveArtifactState":
 		return RecoveryPolicy("no-automatic-replay")
 	case "getArtifactLatestVersion":
