@@ -32,11 +32,14 @@ gives the generation command and required checks.
 The [generator](../cli/tools/apigen/main.go) runs in `cli/tools/apigen`, outside
 the CLI dependency graph. It projects OpenAPI 3.2 to 3.1 in memory for the
 generator, selects raw JSON for unions, and preserves nullable field tags for
-adapter validation. The canonical spec remains authoritative. The adapter owns
-bounded response reads, semantic validation, authentication recovery, and SSE
-framing and replay. Session stream parsing is separate from chat operations.
-Transport, decoding, and receipt recovery are private machinery.
-Extension-specific result bodies remain explicit `json.RawMessage` values.
+adapter validation. It leaves out the Go bindings for operations marked
+`x-albedo-go-client: false`, as the
+[generator README](../cli/tools/apigen/README.md) describes. The canonical spec
+remains authoritative. The adapter owns bounded response reads, semantic
+validation, authentication recovery, and SSE framing and replay. Session stream
+parsing is separate from chat operations. Transport, decoding, and receipt
+recovery are private machinery. Extension-specific result bodies remain explicit
+`json.RawMessage` values.
 
 Local discovery and launching have separate responsibilities. API recovery
 cannot launch or replace a daemon. The interactive CLI still offers to keep or

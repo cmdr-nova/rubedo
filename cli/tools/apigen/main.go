@@ -53,6 +53,7 @@ func generate(check bool) error {
 	}
 	projectParameters(document["paths"])
 	projectParameters(document["components"].(map[string]any)["parameters"])
+	excluded := withoutGoClient(document["paths"].(map[string]any))
 	data, err = json.Marshal(document)
 	if err != nil {
 		return err
@@ -69,6 +70,7 @@ func generate(check bool) error {
 		OutputOptions: codegen.OutputOptions{
 			SkipPrune:             true,
 			SkipEnumValidate:      true,
+			ExcludeOperationIDs:   excluded,
 			NameNormalizer:        "ToCamelCaseWithInitialisms",
 			AdditionalInitialisms: []string{"UTF8", "TTL", "MCP", "HTTP", "JJ"},
 			UserTemplates:         map[string]string{"client-with-responses.tmpl": "// Response decoding is owned by the daemon adapter.\n"},
@@ -111,9 +113,25 @@ func generate(check bool) error {
 	return nil
 }
 
+// withoutGoClient lists the operations marked x-albedo-go-client: false. The
+// Go client never calls them; the companion or the web client does. They stay
+// in the digest, the reference pages and the recovery table.
+func withoutGoClient(paths map[string]any) []string {
+	var ids []string
+	for _, item := range paths {
+		for _, op := range item.(map[string]any) {
+			if op, ok := op.(map[string]any); ok && op["x-albedo-go-client"] == false {
+				ids = append(ids, op["operationId"].(string))
+			}
+		}
+	}
+	return ids
+}
+
 // contractDigest hashes the contract as authored, without the prose and
 // examples, so rewording a description does not split clients from daemons
-// while any change to a shape, a required set or a route does.
+// while any change to a shape, a required set or a route does. The Go client
+// selection is not wire contract either.
 func contractDigest(data []byte) (string, error) {
 	var document any
 	if err := yaml.Unmarshal(data, &document); err != nil {
@@ -140,7 +158,7 @@ func withoutProse(value any, names bool) any {
 	case map[string]any:
 		result := make(map[string]any, len(node))
 		for key, child := range node {
-			if !names && (key == "description" || key == "summary" || key == "example" || key == "examples") {
+			if !names && (key == "description" || key == "summary" || key == "example" || key == "examples" || key == "x-albedo-go-client") {
 				continue
 			}
 			result[key] = withoutProse(child, !names && key == "properties")

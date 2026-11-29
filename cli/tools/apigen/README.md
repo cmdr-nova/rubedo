@@ -15,6 +15,10 @@ the canonical OpenAPI document.
 - [`metadata.go`](metadata.go) emits open problem constants, operation recovery
   helpers, and audience reference pages from the canonical operation metadata.
   Audience grouping does not change authorization.
+- An operation marked `x-albedo-go-client: false` has no Go request builder or
+  client method. Mark operations that only the pairing process or the web client
+  calls. The marker does not change the API digest, the reference pages, or the
+  recovery table.
 - The generator adapts schemas for Go code generation. The daemon adapter owns
   response decoding and SSE framing.
 

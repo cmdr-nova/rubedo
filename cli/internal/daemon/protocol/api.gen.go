@@ -5030,12 +5030,6 @@ type AnswerLoginParams struct {
 // RunMovedAgentCallJSONBody defines parameters for RunMovedAgentCall.
 type RunMovedAgentCallJSONBody = map[string]interface{}
 
-// GetArtifactFileByNameParams defines parameters for GetArtifactFileByName.
-type GetArtifactFileByNameParams struct {
-	// Name The file's path inside the version.
-	Name string `form:"name" json:"name"`
-}
-
 // GetArtifactLatestVersionParams defines parameters for GetArtifactLatestVersion.
 type GetArtifactLatestVersionParams struct {
 	// After The version the page shows; the answer waits for one past it.
@@ -5311,12 +5305,6 @@ type GetServerParams struct {
 
 // ConfigurePairingParams defines parameters for ConfigurePairing.
 type ConfigurePairingParams struct {
-	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
-	IfMatch IfMatch `json:"If-Match"`
-}
-
-// PreparePairingRelayMoveParams defines parameters for PreparePairingRelayMove.
-type PreparePairingRelayMoveParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
 	IfMatch IfMatch `json:"If-Match"`
 }
@@ -5781,15 +5769,6 @@ type RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody = IrohRenameReq
 // CreatePairingInvitationJSONRequestBody defines body for CreatePairingInvitation for application/json ContentType.
 type CreatePairingInvitationJSONRequestBody = IrohInviteRequest
 
-// PreparePairingRelayMoveJSONRequestBody defines body for PreparePairingRelayMove for application/json ContentType.
-type PreparePairingRelayMoveJSONRequestBody = IrohMoveRequest
-
-// RegisterIrohCompanionJSONRequestBody defines body for RegisterIrohCompanion for application/json ContentType.
-type RegisterIrohCompanionJSONRequestBody = IrohEndpoint
-
-// RedeemPairingInvitationJSONRequestBody defines body for RedeemPairingInvitation for application/json ContentType.
-type RedeemPairingInvitationJSONRequestBody = IrohRedemption
-
 // ShutdownServerJSONRequestBody defines body for ShutdownServer for application/json ContentType.
 type ShutdownServerJSONRequestBody = ShutdownRequest
 
@@ -6139,13 +6118,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
 	ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetArtifactFileByName Serve one file of one artifact version by name
-	//
-	// A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
-	//
-	// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/file (the `GetArtifactFileByName` operationId).
-	GetArtifactFileByName(ctx context.Context, frame string, version string, params *GetArtifactFileByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SaveArtifactStateWithBody Save the page's localStorage
 	//
@@ -6927,11 +6899,6 @@ type ClientInterface interface {
 	// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokePairedBrowser` operationId).
 	RevokePairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CheckPairedBrowser Check a browser grant using the companion bearer
-	//
-	// Corresponds with GET /server/iroh/browsers/{signer_id} (the `CheckPairedBrowser` operationId).
-	CheckPairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// RenamePairedBrowserWithBody Rename a paired browser
 	//
 	// Takes any type of body and a specified content type.
@@ -6945,18 +6912,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
 	RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RecordPairedBrowserConnection Check a browser grant and record a completed iroh authentication
-	//
-	// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
-	RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ConfirmIrohDelivery Confirm that a retiring companion delivered its last answer
-	//
-	// A paired app's request to turn pairing off retires the companion that carried it. The daemon then admits no new work under that companion's token, and writes retire with the stream from the request's X-Albedo-Iroh-Stream header to the companion's input. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
-	//
-	// Corresponds with POST /server/iroh/delivered/{stream} (the `ConfirmIrohDelivery` operationId).
-	ConfirmIrohDelivery(ctx context.Context, stream string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 	//
@@ -6975,63 +6930,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
 	CreatePairingInvitation(ctx context.Context, body CreatePairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// PreparePairingRelayMoveWithBody Prepare a paired app's relay move
-	//
-	// Only a paired app may call this. The companion connects to the new relay as well, while the relay in use keeps working, and the answer comes once it is online there: 202 with a one-time move token. Nothing is saved. The app then connects through the new relay with its saved key and confirms with confirmPairingRelayMove over that connection within expires_in seconds, or the move is dropped and the relay in use stays. A change that moves nothing answers 200 with the addresses. If-Match carries the ETag from the pairing listing. iroh_relay_unreachable means the companion could not reach the new relay, and iroh_move_pending that another paired app is moving the relay. The same app asking again replaces its own pending move.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /server/iroh/moves (the `PreparePairingRelayMove` operationId).
-	PreparePairingRelayMoveWithBody(ctx context.Context, params *PreparePairingRelayMoveParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// PreparePairingRelayMove Prepare a paired app's relay move
-	//
-	// Only a paired app may call this. The companion connects to the new relay as well, while the relay in use keeps working, and the answer comes once it is online there: 202 with a one-time move token. Nothing is saved. The app then connects through the new relay with its saved key and confirms with confirmPairingRelayMove over that connection within expires_in seconds, or the move is dropped and the relay in use stays. A change that moves nothing answers 200 with the addresses. If-Match carries the ETag from the pairing listing. iroh_relay_unreachable means the companion could not reach the new relay, and iroh_move_pending that another paired app is moving the relay. The same app asking again replaces its own pending move.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /server/iroh/moves (the `PreparePairingRelayMove` operationId).
-	PreparePairingRelayMove(ctx context.Context, params *PreparePairingRelayMoveParams, body PreparePairingRelayMoveJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ConfirmPairingRelayMove Confirm a relay move through the new relay
-	//
-	// Only the paired app that prepared the move may confirm it, and only through a connection on the new relay; through the old relay it gets iroh_move_unproven. The daemon then saves the new relay and drops the old one, and other paired apps need a new invitation. Save the new relay only after this answer. A confirmation repeated while the moved relay stands gets the same answer, so an app that lost the answer can ask again through the new relay. iroh_move_not_found means no such move waits, and the relay did not change. After any other problem, read the pairing listing over the new connection: its relay is the one in effect.
-	//
-	// Corresponds with POST /server/iroh/moves/{move} (the `ConfirmPairingRelayMove` operationId).
-	ConfirmPairingRelayMove(ctx context.Context, move string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RegisterIrohCompanionWithBody Publish the running companion endpoint
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
-	RegisterIrohCompanionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RegisterIrohCompanion Publish the running companion endpoint
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
-	RegisterIrohCompanion(ctx context.Context, body RegisterIrohCompanionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RedeemPairingInvitationWithBody Redeem the current invitation for the verified browser signing key
-	//
-	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
-	RedeemPairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RedeemPairingInvitation Redeem the current invitation for the verified browser signing key
-	//
-	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
-	RedeemPairingInvitation(ctx context.Context, body RedeemPairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShutdownServerWithBody Drain the identified daemon
 	//
@@ -8327,23 +8225,6 @@ func (c *Client) ReportArtifactErrorWithBody(ctx context.Context, frame string, 
 // Corresponds with POST /extensions/artifacts/frame/{frame}/{version}/.albedo/errors (the `ReportArtifactError` operationId).
 func (c *Client) ReportArtifactErrorWithTextBody(ctx context.Context, frame string, version string, body ReportArtifactErrorTextRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportArtifactErrorRequestWithTextBody(c.Server, frame, version, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetArtifactFileByName Serve one file of one artifact version by name
-//
-// A file whose name holds `#`, `?`, or `%`, which a paired browser cannot put in a path; see robot-docs/artifacts.md. `name` is taken exactly as given, with no further decoding, and must be a valid file path. A wrong key, an invalid name, or a missing file answers 404.
-//
-// Corresponds with GET /extensions/artifacts/frame/{frame}/{version}/.albedo/file (the `GetArtifactFileByName` operationId).
-func (c *Client) GetArtifactFileByName(ctx context.Context, frame string, version string, params *GetArtifactFileByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetArtifactFileByNameRequest(c.Server, frame, version, params)
 	if err != nil {
 		return nil, err
 	}
@@ -10154,21 +10035,6 @@ func (c *Client) RevokePairedBrowser(ctx context.Context, signerID IrohSignerID,
 	return c.Client.Do(req)
 }
 
-// CheckPairedBrowser Check a browser grant using the companion bearer
-//
-// Corresponds with GET /server/iroh/browsers/{signer_id} (the `CheckPairedBrowser` operationId).
-func (c *Client) CheckPairedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckPairedBrowserRequest(c.Server, signerID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // RenamePairedBrowserWithBody Rename a paired browser
 //
 // Takes any type of body and a specified content type.
@@ -10193,38 +10059,6 @@ func (c *Client) RenamePairedBrowserWithBody(ctx context.Context, signerID IrohS
 // Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenamePairedBrowser` operationId).
 func (c *Client) RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody(c.Server, signerID, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RecordPairedBrowserConnection Check a browser grant and record a completed iroh authentication
-//
-// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
-func (c *Client) RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRecordPairedBrowserConnectionRequest(c.Server, signerID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ConfirmIrohDelivery Confirm that a retiring companion delivered its last answer
-//
-// A paired app's request to turn pairing off retires the companion that carried it. The daemon then admits no new work under that companion's token, and writes retire with the stream from the request's X-Albedo-Iroh-Stream header to the companion's input. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
-//
-// Corresponds with POST /server/iroh/delivered/{stream} (the `ConfirmIrohDelivery` operationId).
-func (c *Client) ConfirmIrohDelivery(ctx context.Context, stream string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewConfirmIrohDeliveryRequest(c.Server, stream)
 	if err != nil {
 		return nil, err
 	}
@@ -10263,133 +10097,6 @@ func (c *Client) CreatePairingInvitationWithBody(ctx context.Context, contentTyp
 // Corresponds with POST /server/iroh/invitations (the `CreatePairingInvitation` operationId).
 func (c *Client) CreatePairingInvitation(ctx context.Context, body CreatePairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreatePairingInvitationRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreparePairingRelayMoveWithBody Prepare a paired app's relay move
-//
-// Only a paired app may call this. The companion connects to the new relay as well, while the relay in use keeps working, and the answer comes once it is online there: 202 with a one-time move token. Nothing is saved. The app then connects through the new relay with its saved key and confirms with confirmPairingRelayMove over that connection within expires_in seconds, or the move is dropped and the relay in use stays. A change that moves nothing answers 200 with the addresses. If-Match carries the ETag from the pairing listing. iroh_relay_unreachable means the companion could not reach the new relay, and iroh_move_pending that another paired app is moving the relay. The same app asking again replaces its own pending move.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /server/iroh/moves (the `PreparePairingRelayMove` operationId).
-func (c *Client) PreparePairingRelayMoveWithBody(ctx context.Context, params *PreparePairingRelayMoveParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreparePairingRelayMoveRequestWithBody(c.Server, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreparePairingRelayMove Prepare a paired app's relay move
-//
-// Only a paired app may call this. The companion connects to the new relay as well, while the relay in use keeps working, and the answer comes once it is online there: 202 with a one-time move token. Nothing is saved. The app then connects through the new relay with its saved key and confirms with confirmPairingRelayMove over that connection within expires_in seconds, or the move is dropped and the relay in use stays. A change that moves nothing answers 200 with the addresses. If-Match carries the ETag from the pairing listing. iroh_relay_unreachable means the companion could not reach the new relay, and iroh_move_pending that another paired app is moving the relay. The same app asking again replaces its own pending move.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /server/iroh/moves (the `PreparePairingRelayMove` operationId).
-func (c *Client) PreparePairingRelayMove(ctx context.Context, params *PreparePairingRelayMoveParams, body PreparePairingRelayMoveJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreparePairingRelayMoveRequest(c.Server, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ConfirmPairingRelayMove Confirm a relay move through the new relay
-//
-// Only the paired app that prepared the move may confirm it, and only through a connection on the new relay; through the old relay it gets iroh_move_unproven. The daemon then saves the new relay and drops the old one, and other paired apps need a new invitation. Save the new relay only after this answer. A confirmation repeated while the moved relay stands gets the same answer, so an app that lost the answer can ask again through the new relay. iroh_move_not_found means no such move waits, and the relay did not change. After any other problem, read the pairing listing over the new connection: its relay is the one in effect.
-//
-// Corresponds with POST /server/iroh/moves/{move} (the `ConfirmPairingRelayMove` operationId).
-func (c *Client) ConfirmPairingRelayMove(ctx context.Context, move string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewConfirmPairingRelayMoveRequest(c.Server, move)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RegisterIrohCompanionWithBody Publish the running companion endpoint
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
-func (c *Client) RegisterIrohCompanionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRegisterIrohCompanionRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RegisterIrohCompanion Publish the running companion endpoint
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
-func (c *Client) RegisterIrohCompanion(ctx context.Context, body RegisterIrohCompanionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRegisterIrohCompanionRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RedeemPairingInvitationWithBody Redeem the current invitation for the verified browser signing key
-//
-// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
-func (c *Client) RedeemPairingInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemPairingInvitationRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RedeemPairingInvitation Redeem the current invitation for the verified browser signing key
-//
-// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /server/iroh/redeem (the `RedeemPairingInvitation` operationId).
-func (c *Client) RedeemPairingInvitation(ctx context.Context, body RedeemPairingInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemPairingInvitationRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13135,70 +12842,6 @@ func NewReportArtifactErrorRequestWithBody(server string, frame string, version 
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewGetArtifactFileByNameRequest constructs an http.Request for the GetArtifactFileByName method
-func NewGetArtifactFileByNameRequest(server string, frame string, version string, params *GetArtifactFileByNameParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "frame", frame, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/extensions/artifacts/frame/%s/%s/.albedo/file", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
 
 	return req, nil
 }
@@ -17165,40 +16808,6 @@ func NewRevokePairedBrowserRequest(server string, signerID IrohSignerID) (*http.
 	return req, nil
 }
 
-// NewCheckPairedBrowserRequest constructs an http.Request for the CheckPairedBrowser method
-func NewCheckPairedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/browsers/%s", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody calls the generic RenamePairedBrowser builder with application/merge-patch+json body
 func NewRenamePairedBrowserRequestWithApplicationMergePatchPlusJSONBody(server string, signerID IrohSignerID, body RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -17246,74 +16855,6 @@ func NewRenamePairedBrowserRequestWithBody(server string, signerID IrohSignerID,
 	return req, nil
 }
 
-// NewRecordPairedBrowserConnectionRequest constructs an http.Request for the RecordPairedBrowserConnection method
-func NewRecordPairedBrowserConnectionRequest(server string, signerID IrohSignerID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/browsers/%s/connected", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewConfirmIrohDeliveryRequest constructs an http.Request for the ConfirmIrohDelivery method
-func NewConfirmIrohDeliveryRequest(server string, stream string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "stream", stream, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/delivered/%s", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewCreatePairingInvitationRequest calls the generic CreatePairingInvitation builder with application/json body
 func NewCreatePairingInvitationRequest(server string, body CreatePairingInvitationJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -17335,173 +16876,6 @@ func NewCreatePairingInvitationRequestWithBody(server string, contentType string
 	}
 
 	operationPath := fmt.Sprintf("/server/iroh/invitations")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewPreparePairingRelayMoveRequest calls the generic PreparePairingRelayMove builder with application/json body
-func NewPreparePairingRelayMoveRequest(server string, params *PreparePairingRelayMoveParams, body PreparePairingRelayMoveJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPreparePairingRelayMoveRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewPreparePairingRelayMoveRequestWithBody constructs an http.Request for the PreparePairingRelayMove method, with any body, and a specified content type
-func NewPreparePairingRelayMoveRequestWithBody(server string, params *PreparePairingRelayMoveParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/moves")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewConfirmPairingRelayMoveRequest constructs an http.Request for the ConfirmPairingRelayMove method
-func NewConfirmPairingRelayMoveRequest(server string, move string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "move", move, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/moves/%s", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewRegisterIrohCompanionRequest calls the generic RegisterIrohCompanion builder with application/json body
-func NewRegisterIrohCompanionRequest(server string, body RegisterIrohCompanionJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRegisterIrohCompanionRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewRegisterIrohCompanionRequestWithBody constructs an http.Request for the RegisterIrohCompanion method, with any body, and a specified content type
-func NewRegisterIrohCompanionRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/ready")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewRedeemPairingInvitationRequest calls the generic RedeemPairingInvitation builder with application/json body
-func NewRedeemPairingInvitationRequest(server string, body RedeemPairingInvitationJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRedeemPairingInvitationRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewRedeemPairingInvitationRequestWithBody constructs an http.Request for the RedeemPairingInvitation method, with any body, and a specified content type
-func NewRedeemPairingInvitationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/server/iroh/redeem")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
