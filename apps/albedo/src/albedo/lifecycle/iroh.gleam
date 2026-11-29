@@ -2,6 +2,31 @@
 //// the pairing addresses. The decisions about them live in
 //// `albedo/lifecycle/pairing`; this actor supplies the clocks and the
 //// environment, saves what they return, and runs the companion.
+////
+//// ## Durability
+////
+//// The actor holds `grants`, the grants in force, and `unsynced`. The grants
+//// file on disk is written by replacing it: a new file is synced, renamed
+//// over the old one, and then its directory is synced.
+////
+//// - After a save that fully succeeds, the file holds `grants` and a crash
+////   keeps them. `unsynced` is False.
+//// - After a save whose rename succeeded but whose directory sync failed,
+////   the file holds `grants`, but a crash could bring back the file before
+////   it. The change is in force, so a restart that reads the file sees it,
+////   and `unsynced` is True.
+//// - After a save that failed before the rename, the file and `grants` keep
+////   the grants from before, and the operation is refused.
+//// - A restart loads whatever file is there. A file that was loaded counts as
+////   unsynced, because the save that put it in place may be the one whose
+////   directory sync failed. A missing file needs no sync.
+////
+//// While `unsynced` is True, every management operation and every redeem
+//// first retries the directory sync, and is refused when that fails, even
+//// when it would change nothing. So no answer acknowledges a change, or
+//// reports one as already done, before a crash can no longer undo it. A
+//// local disable is the exception in one way only: it always takes effect
+//// and closes the helper, and it still answers with the durability failure.
 
 import albedo/kernel/environment
 import albedo/lifecycle/iroh_relay
@@ -207,7 +232,7 @@ pub type Effects {
     /// Starts that executable for `relay`, returning its port and the bearer
     /// credential it was given.
     spawn: fn(String, String) -> Result(#(Port, String), Nil),
-    load: fn() -> Result(Grants, Nil),
+    load: fn() -> Result(iroh_grants.Loaded, Nil),
     save: fn(Grants) -> Result(Nil, iroh_grants.SaveError),
     /// Makes the last save durable after it returned `NotDurable`.
     sync: fn() -> Result(Nil, Nil),
@@ -232,10 +257,9 @@ type State {
     flush_scheduled: Bool,
     /// What the actor last published for HTTP ingress.
     credentials: Credentials,
-    /// The grants file holds `grants`, but the save that wrote it could not
-    /// sync its directory, so a crash could bring back the file before it.
-    /// The change is in force here, and nothing is acknowledged until a sync
-    /// succeeds.
+    /// The grants file holds `grants`, but its directory has not been synced
+    /// since the file was put in place, so a crash could bring back the file
+    /// before it. See "Durability" in the module comment.
     unsynced: Bool,
   )
 }
@@ -296,12 +320,16 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
     // published holds any more.
     pinned.erase(published(), effects.ingress.key)
     let subject = process.new_subject()
+    let #(grants, unsynced) = case effects.load() {
+      Ok(iroh_grants.Loaded(grants:, settled:)) -> #(Ok(grants), !settled)
+      Error(Nil) -> #(Error(Nil), False)
+    }
     let state =
       State(
         effects:,
         owner:,
         subject:,
-        grants: effects.load(),
+        grants:,
         companion: None,
         retiring: None,
         invite: None,
@@ -310,7 +338,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         retry_ms: initial_retry_ms,
         flush_scheduled: False,
         credentials: no_credentials,
-        unsynced: False,
+        unsynced:,
       )
     process.send(subject, Boot)
     Ok(actor.initialised(state) |> actor.selecting(selector(state)))
@@ -358,6 +386,15 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           state
         }
       }
+    // A local disable is how the computer stops pairing now, so it does
+    // not wait for an earlier save to become durable. It still answers with
+    // the durability failure while one remains.
+    Disable(Local, reply) -> {
+      let state = result.unwrap(settled(state), state)
+      let #(state, outcome) = disable(state, Local)
+      process.send(reply, acknowledged(state, outcome))
+      state
+    }
     Disable(caller, reply) -> {
       use state <- managed(state, caller, reply)
       disable(state, caller)
@@ -893,9 +930,15 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Bool, Refusal)) {
     Ok(None) -> #(state, Ok(False))
     Ok(Some(next)) -> {
       let #(state, outcome) = save(state, next.grants)
-      case outcome {
-        Error(reason) -> #(state, Error(reason))
-        Ok(Nil) -> {
+      case outcome, caller {
+        // The file still says pairing is on, but the computer asked for the
+        // helper to stop, and it stops until the next start or invitation.
+        Error(reason), Local -> {
+          let #(state, _) = stop_companion(state, Local, Stop)
+          #(cancel_waiting(drop_retiring(state), reason), Error(reason))
+        }
+        Error(reason), Paired(..) -> #(state, Error(reason))
+        Ok(Nil), _ -> {
           let state =
             cancel_waiting(
               state,

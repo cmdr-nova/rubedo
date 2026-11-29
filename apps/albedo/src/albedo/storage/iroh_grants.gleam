@@ -26,13 +26,22 @@ pub type Grants {
   )
 }
 
-pub fn load(home: String) -> Result(Grants, Nil) {
+/// What `load` read.
+pub type Loaded {
+  /// `settled` is False when the grants came from a file. A save before the
+  /// restart may have renamed that file into place and then failed to sync
+  /// its directory, so a crash could still bring back the file before it
+  /// until `sync` succeeds once.
+  Loaded(grants: Grants, settled: Bool)
+}
+
+pub fn load(home: String) -> Result(Loaded, Nil) {
   use bytes <- result.try(albedo_file.read_optional(path(home)))
   case bytes {
-    None -> Ok(Grants(False, dict.new(), [], None, None))
+    None -> Ok(Loaded(Grants(False, dict.new(), [], None, None), True))
     Some(bytes) -> {
       use content <- result.try(bit_array.to_string(bytes))
-      decode(content)
+      decode(content) |> result.map(Loaded(_, False))
     }
   }
 }

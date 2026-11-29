@@ -125,6 +125,13 @@ fn harness() -> Harness {
 }
 
 fn harness_with(delivery_ms: Int) -> Harness {
+  harness_loading(
+    delivery_ms,
+    iroh_grants.Loaded(Grants(False, dict.new(), [], None, None), True),
+  )
+}
+
+fn harness_loading(delivery_ms: Int, loaded: iroh_grants.Loaded) -> Harness {
   let ingress = iroh.ingress("iroh_actor_test-" <> ids.random_url(8))
   let started = process.new_subject()
   let disk = disk()
@@ -143,7 +150,7 @@ fn harness_with(delivery_ms: Int) -> Harness {
         process.send(started, Helper(port, credential, relay))
         #(port, credential)
       },
-      load: fn() { Ok(Grants(False, dict.new(), [], None, None)) },
+      load: fn() { Ok(loaded) },
       save: fn(grants) { process.call(disk, 15_000, Save(grants, _)) },
       sync: fn() { process.call(disk, wait_ms, Sync) },
       delivery_ms:,
@@ -328,6 +335,34 @@ pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
   assert iroh.call(harness.owner, iroh.Revoke(Local, phone, _)) == Ok(Nil)
   assert iroh.call(harness.owner, iroh.Authorize(credential, phone, _))
     == Error(refusal.IrohBrowserForbidden)
+}
+
+/// A grants file from before a restart, which already records `phone` as
+/// removed. The save that wrote it may never have synced its directory.
+fn loaded_after_a_revoke() -> iroh_grants.Loaded {
+  iroh_grants.Loaded(Grants(True, dict.new(), [phone], None, None), False)
+}
+
+pub fn a_retried_revoke_after_a_restart_waits_for_the_directory_sync_test() -> Nil {
+  let harness = harness_loading(5000, loaded_after_a_revoke())
+  let _ = started(harness)
+  process.send(harness.disk, FailSync(True))
+  // The file already records the revoke, but nothing has synced its
+  // directory since the restart, so the retry is not acknowledged.
+  assert code(iroh.call(harness.owner, iroh.Revoke(Local, phone, _)))
+    == option.Some("request_unavailable")
+  process.send(harness.disk, FailSync(False))
+  assert iroh.call(harness.owner, iroh.Revoke(Local, phone, _)) == Ok(Nil)
+}
+
+pub fn a_local_disable_closes_the_helper_while_the_sync_fails_test() -> Nil {
+  let harness = harness_loading(5000, loaded_after_a_revoke())
+  let helper = started(harness)
+  process.send(harness.disk, FailSync(True))
+  assert code(iroh.call(harness.owner, iroh.Disable(Local, _)))
+    == option.Some("request_unavailable")
+  assert !running(helper.port)
+  assert !process.call(harness.disk, 1000, Visible).enabled
 }
 
 pub fn a_disable_whose_directory_sync_fails_stays_in_force_test() -> Nil {
