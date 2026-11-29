@@ -48,11 +48,16 @@
     onquery?: (query: string, filter: SessionFilter) => void;
   } = $props();
 
+  let dialog = $state<HTMLDialogElement>();
+  let menuOpen = $state(false);
   let query = $state(untrack(() => start));
   let active = $state(0);
   let list = $state<HTMLElement>();
   let input = $state<HTMLInputElement>();
   const items = $derived(search(query));
+  let closed = false;
+  let escapeConsumed = false;
+  let clearEscapeTimer: ReturnType<typeof setTimeout> | undefined;
 
   const filter = new FilterInput({
     query: () => query,
@@ -66,7 +71,12 @@
       return query.length - trimmed.length + (trimmed.startsWith('@') ? 1 : 0);
     },
   });
+  onDestroy(() => clearTimeout(clearEscapeTimer));
   onDestroy(keepFocus());
+
+  $effect(() => {
+    if (dialog && !dialog.open) dialog.showModal();
+  });
 
   $effect(() => {
     query;
@@ -86,16 +96,31 @@
       ?.scrollIntoView({ block: 'nearest' });
   });
 
+  function close() {
+    if (closed) return;
+    closed = true;
+    if (dialog?.open) dialog.close();
+    onclose();
+  }
+
+  function markEscapeConsumed() {
+    escapeConsumed = true;
+    clearTimeout(clearEscapeTimer);
+    clearEscapeTimer = undefined;
+  }
+
   function choose(item: Item | undefined) {
     if (!item) return;
-    if (closeOnChoose) onclose();
+    if (closeOnChoose) close();
     else input?.focus();
     item.run();
   }
 
   function keydown(event: KeyboardEvent) {
-    if (filter.handleKey(event, { arrows: true, enter: true, escape: true }))
+    if (filter.handleKey(event, { arrows: true, enter: true, escape: true })) {
+      if (event.key === 'Escape') markEscapeConsumed();
       return;
+    }
     const step =
       { ArrowDown: 1, ArrowUp: -1 }[event.key] ??
       (event.ctrlKey ? { n: 1, p: -1 }[event.key] : undefined);
@@ -108,14 +133,44 @@
     }
   }
 
-  function dismiss(event: KeyboardEvent) {
+  function keydownCapture(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (!event.repeat) {
+      escapeConsumed = false;
+      clearTimeout(clearEscapeTimer);
+      clearEscapeTimer = undefined;
+    }
     if (
-      event.key === 'Escape' &&
-      !event.defaultPrevented &&
-      !(event.target instanceof Element && event.target.closest('.menu-pane'))
+      menuOpen ||
+      (event.target instanceof Element && event.target.closest('.menu-pane'))
     ) {
+      markEscapeConsumed();
+    }
+  }
+
+  function keyup(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !escapeConsumed) return;
+    clearTimeout(clearEscapeTimer);
+    clearEscapeTimer = setTimeout(() => {
+      escapeConsumed = false;
+      clearEscapeTimer = undefined;
+    }, 0);
+  }
+
+  // Nested popovers (FilterMenu) and typeahead suggestions consume the first
+  // Escape whether the browser dispatches cancel before or after keydown.
+  function cancel(event: Event) {
+    const inMenu =
+      menuOpen ||
+      (event.target instanceof Element &&
+        Boolean(event.target.closest('.menu-pane')));
+    if (escapeConsumed || inMenu || filter.suggestions) {
       event.preventDefault();
-      onclose();
+      if (inMenu) menuOpen = false;
+      else if (filter.suggestions) filter.dismiss();
+      escapeConsumed = false;
+      clearTimeout(clearEscapeTimer);
+      clearEscapeTimer = undefined;
     }
   }
 </script>
@@ -124,92 +179,89 @@
   <span>type &gt; for commands or @ for sessions</span>
 {/snippet}
 
-<div
-  class="backdrop"
-  role="presentation"
-  onpointerdown={(event) => event.target === event.currentTarget && onclose()}
+<dialog
+  bind:this={dialog}
+  aria-label="Command palette"
+  onpointerdown={(event) => event.target === dialog && close()}
+  oncancel={cancel}
+  onclose={close}
+  onkeydowncapture={keydownCapture}
+  onkeyup={keyup}
 >
-  <div
-    class="palette-wrap"
-    role="dialog"
-    aria-label="Command palette"
-    aria-modal="true"
-    tabindex="-1"
-    onkeydown={dismiss}
+  <SearchCard
+    bind:query
+    bind:list
+    bind:input
+    {placeholder}
+    foot={filterDefaults ? shortcutHelp : undefined}
+    ariaControls="palette-list"
+    ariaActivedescendant={items[active] ? `palette-${active}` : undefined}
+    autofocus
+    large
+    oncursor={filter.syncCursor}
+    onkeydown={keydown}
   >
-    <SearchCard
-      bind:query
-      bind:list
-      bind:input
-      {placeholder}
-      foot={filterDefaults ? shortcutHelp : undefined}
-      ariaControls="palette-list"
-      ariaActivedescendant={items[active] ? `palette-${active}` : undefined}
-      autofocus
-      large
-      oncursor={filter.syncCursor}
-      onkeydown={keydown}
-    >
-      {#snippet headEnd()}
-        {#if filter.slice !== null}
-          <FilterMenu {filter} />
-        {/if}
-      {/snippet}
-      {#snippet belowHead()}
-        {#if filter.chips.length || filter.suggestions}
-          <div class="palette-filters">
-            <FilterChips
-              chips={filter.chips}
-              ontoggle={(chip) => void filter.flip(chip)}
+    {#snippet headEnd()}
+      {#if filter.slice !== null}
+        <FilterMenu {filter} bind:open={menuOpen} />
+      {/if}
+    {/snippet}
+    {#snippet belowHead()}
+      {#if filter.chips.length || filter.suggestions}
+        <div class="palette-filters">
+          <FilterChips
+            chips={filter.chips}
+            ontoggle={(chip) => void filter.flip(chip)}
+          />
+          {#if filter.suggestions}
+            <FilterSuggest
+              items={filter.suggestions.items}
+              active={filter.activeIndex}
+              onhover={(index) => filter.setActive(index)}
+              onpick={(token) => void filter.pick(token)}
             />
-            {#if filter.suggestions}
-              <FilterSuggest
-                items={filter.suggestions.items}
-                active={filter.activeIndex}
-                onhover={(index) => filter.setActive(index)}
-                onpick={(token) => void filter.pick(token)}
-              />
-            {/if}
-          </div>
-        {/if}
-      {/snippet}
-      {#each items as item, index (item.key)}
-        <button
-          type="button"
-          id="palette-{index}"
-          role="option"
-          aria-selected={index === active}
-          data-index={index}
-          class="item"
-          class:active={index === active}
-          onpointermove={() => (active = index)}
-          onclick={() => choose(item)}
+          {/if}
+        </div>
+      {/if}
+    {/snippet}
+    {#each items as item, index (item.key)}
+      <button
+        type="button"
+        id="palette-{index}"
+        role="option"
+        aria-selected={index === active}
+        data-index={index}
+        class="item"
+        class:active={index === active}
+        onpointermove={() => (active = index)}
+        onclick={() => choose(item)}
+      >
+        <span class="label"
+          ><span class="category">{item.category}:</span> {item.label}</span
         >
-          <span class="label"
-            ><span class="category">{item.category}:</span> {item.label}</span
-          >
-          {#if item.detail}<span class="detail">{item.detail}</span>{/if}
-          {#if item.hint}<kbd>{item.hint}</kbd>{/if}
-        </button>
-      {:else}
-        <p class="none">{searching ? 'searching…' : 'nothing matches'}</p>
-      {/each}
-    </SearchCard>
-  </div>
-</div>
+        {#if item.detail}<span class="detail">{item.detail}</span>{/if}
+        {#if item.hint}<kbd>{item.hint}</kbd>{/if}
+      </button>
+    {:else}
+      <p class="none">{searching ? 'searching…' : 'nothing matches'}</p>
+    {/each}
+  </SearchCard>
+</dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-palette);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--scrim);
-  }
-  .palette-wrap {
+  dialog {
     width: min(560px, calc(100vw - 32px));
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    overflow: visible;
+    color: var(--text);
+    background: transparent;
+    border: 0;
+  }
+  dialog::backdrop {
+    background: var(--scrim);
   }
   .item {
     display: flex;

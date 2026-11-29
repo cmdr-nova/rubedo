@@ -10,7 +10,15 @@ import type { Attachment } from 'svelte/attachments';
 export function fit(pop: HTMLElement, up?: boolean) {
   const style = pop.style;
   style.transform = style.maxWidth = '';
-  const clip = pop.closest('.window > .body, dialog');
+  const candidate = pop.closest('.window > .body, dialog');
+  // A dialog with overflow: visible (like the command palette) does not clip
+  // anchored menus or suggestions, so measure room against the viewport.
+  const clip =
+    candidate instanceof HTMLDialogElement &&
+    getComputedStyle(candidate).overflowX === 'visible' &&
+    getComputedStyle(candidate).overflowY === 'visible'
+      ? null
+      : candidate;
   const rect = pop.getBoundingClientRect();
   const win = pop.closest('.window:not(.auto-height)');
   const wide = !win || rect.width > win.getBoundingClientRect().width - 16;

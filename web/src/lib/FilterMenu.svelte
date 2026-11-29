@@ -3,9 +3,12 @@
   import type { FilterInput } from './filter-input.svelte';
   import { FILTER_SUGGESTIONS } from './session-filter';
 
-  let { filter, up = false }: { filter: FilterInput; up?: boolean } = $props();
+  let {
+    filter,
+    up = false,
+    open = $bindable(false),
+  }: { filter: FilterInput; up?: boolean; open?: boolean } = $props();
 
-  let open = $state(false);
   let host = $state<HTMLButtonElement>();
 </script>
 

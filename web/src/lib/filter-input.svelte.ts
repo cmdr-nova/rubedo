@@ -186,6 +186,10 @@ export class FilterInput {
     this.#signature = '';
   }
 
+  dismiss() {
+    this.#dismissed = this.#query();
+  }
+
   /** Handles typeahead keys and Backspace-to-pop-chip on empty input; returns true when consumed. */
   handleKey(
     event: KeyboardEvent,
@@ -236,7 +240,7 @@ export class FilterInput {
     }
     if (options.escape && event.key === 'Escape') {
       event.preventDefault();
-      this.#dismissed = this.#query();
+      this.dismiss();
       return true;
     }
     return false;
