@@ -37,6 +37,10 @@ in
         ];
       };
       sourceRoot = "source/native/iroh";
+      # These tests connect two iroh endpoints over the machine's own network,
+      # which the build sandbox on macOS does not allow. The commit gate runs
+      # them (test.sh).
+      checkFlags = ["--skip=transport_test"];
       cargoLock.lockFile = root + "/Cargo.lock";
       meta =
         {
