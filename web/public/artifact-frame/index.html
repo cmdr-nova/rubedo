@@ -91,28 +91,57 @@
       });
     }
 
-    /** Stylesheet text with the artifact files it names loaded. */
-    async function styles(source, from) {
-      // An @import of a quoted address, or url() around a quoted or bare one.
-      const pattern =
-        /@import\s+(?:"([^"]+)"|'([^']+)')|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/g;
-      const found = [...source.matchAll(pattern)];
+    // An @import of a quoted address or of url(), and any other url() around
+    // a quoted or bare address.
+    const STYLE_REFERENCES =
+      /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)|"([^"]*)"|'([^']*)')|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/g;
+
+    /**
+     * The stylesheets each stylesheet imports, while any of them is loading.
+     * A sheet gets its address only once those it imports have theirs, so an
+     * import that closes a cycle would wait for itself.
+     */
+    const imports = new Map();
+    function reaches(from, to, seen = new Set()) {
+      if (from === to) return true;
+      if (seen.has(from)) return false;
+      seen.add(from);
+      for (const next of imports.get(from) ?? [])
+        if (reaches(next, to, seen)) return true;
+      return false;
+    }
+
+    /**
+     * Stylesheet text with the artifact files it names loaded. `sheet` is the
+     * file the text came from, or null for a style element or attribute.
+     */
+    async function styles(source, from, sheet = null) {
+      const found = [...source.matchAll(STYLE_REFERENCES)];
       const loaded = await Promise.all(
         found.map((match) => {
-          const imported = match[1] ?? match[2];
+          const imported = match.slice(1, 6).find((one) => one !== undefined);
           const path = artifactPath(
-            imported ?? match[3] ?? match[4] ?? match[5],
+            imported ?? match.slice(6).find((one) => one !== undefined),
             from,
           );
           if (!path) return null;
-          return imported ? stylesheetUrl(path) : fileUrl(path);
+          if (imported === undefined) return fileUrl(path);
+          if (sheet) {
+            // The browser ignores an import that closes a cycle. So does this.
+            if (reaches(path, sheet)) return null;
+            if (!imports.has(sheet)) imports.set(sheet, new Set());
+            imports.get(sheet).add(path);
+          }
+          return stylesheetUrl(path);
         }),
       );
       let at = 0;
-      return source.replace(pattern, (whole, double, single) => {
+      return source.replace(STYLE_REFERENCES, (whole) => {
         const url = loaded[at++];
         if (!url) return whole;
-        return double || single ? `@import "${url}"` : `url("${url}")`;
+        return whole.startsWith('@')
+          ? `@import url("${url}")`
+          : `url("${url}")`;
       });
     }
 
@@ -120,7 +149,10 @@
       return once('style', path, async () => {
         const reply = await ask('GET', path);
         if (reply.status !== 200) return null;
-        return address(await styles(text(reply), folderOf(path)), 'text/css');
+        return address(
+          await styles(text(reply), folderOf(path), path),
+          'text/css',
+        );
       });
     }
 

@@ -102,6 +102,7 @@ Promise.all(Object.entries(tasks).map(async ([name, task]) => {
   report.external = window.external_ran === true;
   report.styled = getComputedStyle(document.body).backgroundImage.startsWith('url("blob:');
   report.imported = getComputedStyle(document.documentElement).getPropertyValue('--imported').trim();
+  report.deep = getComputedStyle(document.documentElement).backgroundImage.startsWith('url("blob:');
   localStorage.setItem('saved', 'yes');
   parent.postMessage({ type: 'report', report }, '*');
 });
@@ -129,9 +130,32 @@ dispatchEvent(new CustomEvent('module-ran', { detail: value + lazy.default }));`
   [base + 'other.js']: ['text/javascript', 'export const six = 6;'],
   [base + 'style.css']: [
     'text/css',
-    '@import "more.css";\nbody { background-image: url(img/dot.png); }',
+    '@import "more.css";\n@import url("sub/deep.css");\nbody { background-image: url(img/dot.png); }',
   ],
   [base + 'more.css']: ['text/css', ':root { --imported: yes; }'],
+  [base + 'sub/deep.css']: [
+    'text/css',
+    ':root { background-image: url(pic.png); }',
+  ],
+  [base + 'sub/pic.png']: ['image/png', png],
+  // Two stylesheets that import each other, both linked by the page, so each
+  // is loaded first by one link. Each keeps its other rules.
+  [base + 'cycle.html']: [
+    'text/html',
+    `<!doctype html><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css">
+<p id="paint">shown</p>
+<script>
+addEventListener('load', () => {
+  const style = getComputedStyle(document.getElementById('paint'));
+  parent.postMessage({ type: 'cycle', width: style.width, height: style.height }, '*');
+});
+</script>`,
+  ],
+  [base + 'a.css']: ['text/css', '@import "b.css";\n#paint { width: 7px; }'],
+  [base + 'b.css']: [
+    'text/css',
+    '@import url(a.css);\n#paint { height: 9px; }',
+  ],
   [base + 'data.json']: ['application/json', '{"answer":42}'],
   [base + 'img/dot.png']: ['image/png', png],
   [base + 'img/dot,small.png']: ['image/png', png],
@@ -274,6 +298,7 @@ try {
       external: report.external,
       styled: report.styled,
       imported: report.imported,
+      deep: report.deep,
       data: report.data,
       built: report.built,
       request: report.request,
@@ -294,6 +319,9 @@ try {
       external: true,
       styled: true,
       imported: 'yes',
+      // @import url() of a sheet in a folder, whose own image is relative to
+      // that folder.
+      deep: true,
       // fetch by relative address, by an address built from the document's,
       // and by Request, and XMLHttpRequest.
       data: { answer: 42 },
@@ -361,6 +389,26 @@ try {
     .locator('object[data-shown]')
     .waitFor({ timeout: 15_000 });
   console.log('ok - an entry that is not a page is shown by the browser');
+
+  const cycle = await browser.newPage();
+  await cycle.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'cycle.html',
+  );
+  await cycle.goto(origin + '/');
+  await cycle.waitForFunction(
+    () => window.seen.messages.some((message) => message?.type === 'cycle'),
+    null,
+    { timeout: 15_000 },
+  );
+  const painted = (await cycle.evaluate(() => window.seen.messages)).find(
+    (message) => message?.type === 'cycle',
+  );
+  assert.deepEqual(
+    { width: painted.width, height: painted.height },
+    { width: '7px', height: '9px' },
+  );
+  console.log('ok - stylesheets that import each other still load');
 
   // Opened outside a sandboxed frame, the document must do nothing.
   const alone = await browser.newPage();
