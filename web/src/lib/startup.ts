@@ -17,7 +17,7 @@ import { carriedInvitation } from './invitation';
 // A stage that loads clears a guard it could have set. The gate leaves an
 // 'app' guard alone: clearing it there would let a workspace that keeps
 // failing reload the page every time the gate comes back up.
-export type Stage = 'gate' | 'app';
+type Stage = 'gate' | 'app';
 
 const guardKey = 'albedo.reloaded';
 // Imports this module is handling itself. The stale-build listener leaves
@@ -41,7 +41,7 @@ function reloadOnce(stage: Stage): boolean {
 }
 
 /** Reloads the page, keeping the invitation still open. */
-export function reload() {
+function reload() {
   // Startup took the invitation out of the address bar. Put it back, or the
   // reloaded page would not know about it.
   const invitation = carriedInvitation();

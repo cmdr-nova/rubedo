@@ -88,7 +88,7 @@ type Ask =
  * and a whole version may be in flight. Queued request bodies are page state
  * (up to 1 MiB) and errors.
  */
-export const FRAME_LIMITS = {
+const FRAME_LIMITS = {
   /** Requests running at once. */
   active: 6,
   /** Requests waiting to run. Past this a request is refused with 503. */

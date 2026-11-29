@@ -1,9 +1,9 @@
 // What the pairing form sends when the web address or relay was edited. Kept
 // apart from the component so the rules can be tested.
 
-export type Addresses = { web_url: string; relay: string };
-export type Draft = { web_url?: string; relay?: string };
-export type AddressChange = { web_url?: string | null; relay?: string | null };
+type Addresses = { web_url: string; relay: string };
+type Draft = { web_url?: string; relay?: string };
+type AddressChange = { web_url?: string | null; relay?: string | null };
 
 /**
  * The fields to change: only those edited away from `base`, the addresses

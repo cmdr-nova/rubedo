@@ -108,8 +108,8 @@ async function failure(response: Response): Promise<ApiError> {
 }
 
 export type PairedBrowser = components['schemas']['IrohBrowser'];
-export type PairedBrowsers = components['schemas']['IrohBrowsers'];
-export type PairingInvitation = components['schemas']['IrohInvitation'];
+type PairedBrowsers = components['schemas']['IrohBrowsers'];
+type PairingInvitation = components['schemas']['IrohInvitation'];
 
 /**
  * The listing, with the validator `changePairingAddresses` sends back.

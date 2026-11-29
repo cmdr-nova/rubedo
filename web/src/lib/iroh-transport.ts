@@ -53,7 +53,7 @@ export async function connectSigner(id: string, relay?: string) {
  * still waits for a confirmation through the new relay, and `unknown` that
  * no answer came.
  */
-export type MoveOutcome = 'moved' | 'unchanged' | 'pending' | 'unknown';
+type MoveOutcome = 'moved' | 'unchanged' | 'pending' | 'unknown';
 
 /**
  * Settles the staged `move` of pairing `id` by asking the computer over

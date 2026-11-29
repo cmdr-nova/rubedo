@@ -19,9 +19,9 @@ import {
 import { encodeInvitation, InvitationError } from '../invitation';
 import { addressChange } from './pairing-addresses';
 
-export type Listing = Awaited<ReturnType<typeof pairingSettings>>;
+type Listing = Awaited<ReturnType<typeof pairingSettings>>;
 
-export type Invitation = {
+type Invitation = {
   link: string;
   expires: number;
   endpoint: string;
@@ -29,7 +29,7 @@ export type Invitation = {
 };
 
 /** A connection through the relay being moved to. */
-export type Proof = { close(): void };
+type Proof = { close(): void };
 
 /**
  * What a relay move from this browser needs from its paired connection.
@@ -63,7 +63,7 @@ export type PairedLink = {
  * whether the relay moved; a move that did not happen names why, and the old
  * relay stays in use.
  */
-export type Move =
+type Move =
   | { step: 'preparing' | 'connecting' | 'confirming'; relay: string }
   | { step: 'moved'; relay: string }
   | {
@@ -79,7 +79,7 @@ export type Move =
  * answer to a change arrived, so the outcome is not known; `move` is set when
  * that change was a relay move.
  */
-export type Phase = 'ready' | 'moving' | 'paused' | 'unknown';
+type Phase = 'ready' | 'moving' | 'paused' | 'unknown';
 
 export class PairingStore {
   listing = $state<Listing>();
