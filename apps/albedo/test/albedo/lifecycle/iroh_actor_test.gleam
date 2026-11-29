@@ -77,6 +77,8 @@ type Disk {
   Save(Grants, Subject(Result(Nil, iroh_grants.SaveError)))
   Sync(Subject(Result(Nil, Nil)))
   FailSync(Bool)
+  /// Makes each save fail before the file is replaced.
+  FailSave(Bool)
   Visible(Subject(Grants))
   /// Makes the next save wait until the answered subject gets a message.
   /// The save sends to `entered` once it is waiting.
@@ -87,13 +89,19 @@ type File {
   File(
     visible: Grants,
     fail_sync: Bool,
+    fail_save: Bool,
     hold: Option(#(Subject(Nil), Subject(Nil))),
   )
 }
 
 fn disk() -> Subject(Disk) {
   let assert Ok(started) =
-    actor.new(File(Grants(False, dict.new(), [], None, None), False, None))
+    actor.new(File(
+      Grants(False, dict.new(), [], None, None),
+      False,
+      False,
+      None,
+    ))
     |> actor.on_message(fn(file: File, message) {
       case message {
         Save(grants, reply) -> {
@@ -105,11 +113,19 @@ fn disk() -> Subject(Disk) {
             }
             None -> Nil
           }
-          process.send(reply, case file.fail_sync {
-            True -> Error(iroh_grants.NotDurable)
-            False -> Ok(Nil)
-          })
-          actor.continue(File(..file, visible: grants, hold: None))
+          case file.fail_save {
+            True -> {
+              process.send(reply, Error(iroh_grants.NotSaved))
+              actor.continue(File(..file, hold: None))
+            }
+            False -> {
+              process.send(reply, case file.fail_sync {
+                True -> Error(iroh_grants.NotDurable)
+                False -> Ok(Nil)
+              })
+              actor.continue(File(..file, visible: grants, hold: None))
+            }
+          }
         }
         Hold(entered, reply) -> {
           let release = process.new_subject()
@@ -124,6 +140,7 @@ fn disk() -> Subject(Disk) {
           actor.continue(file)
         }
         FailSync(fail) -> actor.continue(File(..file, fail_sync: fail))
+        FailSave(fail) -> actor.continue(File(..file, fail_save: fail))
         Visible(reply) -> {
           process.send(reply, file.visible)
           actor.continue(file)
@@ -824,6 +841,31 @@ pub fn a_local_relay_change_takes_effect_and_cancels_the_move_test() -> Nil {
   assert code(confirm(harness, phone_via(helper, moved), token))
     == Some("authentication_required")
   assert saved_relay(harness) == Some(elsewhere)
+}
+
+pub fn a_local_relay_change_that_cannot_save_keeps_the_move_test() -> Nil {
+  use harness <- with(harness())
+  let #(helper, _) = paired(harness, phone)
+  let token = prepared(harness, helper)
+  process.send(harness.disk, FailSave(True))
+  assert code(
+      iroh.call(harness.owner, iroh.Configure(
+        Local,
+        tag(harness),
+        pairing.Keep,
+        pairing.Set("https://elsewhere.example/"),
+        _,
+      )),
+    )
+    == Some("request_unavailable")
+  // Nothing changed, so the helper keeps the move's endpoint and the app can
+  // still confirm it.
+  assert process.receive(harness.commands, 100) == Error(Nil)
+  assert running(helper.port)
+  process.send(harness.disk, FailSave(False))
+  let assert Ok(addresses) = confirm(harness, phone_via(helper, moved), token)
+  assert addresses.relay == moved
+  assert command(harness) == "commit 1"
 }
 
 pub fn a_second_move_is_refused_to_another_app_and_replaces_the_same_apps_test() -> Nil {

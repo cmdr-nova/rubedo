@@ -1020,9 +1020,12 @@ fn configure(
       Error(refusal.IrohMoveRequired),
     )
     Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)), _ ->
-      case save(cancel_move(state), next.grants) {
+      // A saved change ends the pending move. A failed save changes
+      // nothing, so the move and its helper endpoint stay as they were.
+      case save(state, next.grants) {
         #(_, Error(reason)) -> #(state, Error(reason))
-        #(state, Ok(Nil)) ->
+        #(state, Ok(Nil)) -> {
+          let state = cancel_move(state)
           case restart {
             False -> #(state, Ok(addresses))
             True -> {
@@ -1043,6 +1046,7 @@ fn configure(
               #(stop_companion(state, caller, Replace), Ok(addresses))
             }
           }
+        }
       }
   }
 }
