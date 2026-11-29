@@ -370,18 +370,18 @@ an invitation first turns pairing on and no app is paired yet. That adds a few
 seconds to that invitation. Until then, settings shows **(chosen when you
 pair)** and `albedo pair config` says the same. With an app already paired, your
 computer keeps the built-in US East relay that app uses. The relays are in US
-East, US West, the EU, and Asia Pacific. They belong to n0, the company that
-makes iroh, and n0 limits how much traffic each user sends through them. If you
-need more, run your own relay and save it here. Settings shows **(chosen
-automatically)** next to a relay your computer picked, and `albedo pair config`
-prints the same.
+East, US West, the EU, and Asia Pacific. n0, the company that makes iroh, runs
+and rate-limits these public relays. If you need more, run your own relay and
+save it here. Settings shows **(automatic)** next to a relay your computer
+picked, and `albedo pair config` prints the same.
 
 Your computer keeps that relay. It does not pick again on its own, even after
 you move to another place, because every paired app finds your computer only
 through the relay it paired with. A relay that changed by itself would cut off
 every paired app. To pick again, clear the relay field or run
 `albedo pair config --relay default`. If your computer cannot reach any of the
-public relays when it picks, it uses the US East relay and keeps that one.
+public relays when it picks, it uses the US East relay and keeps that one. That
+relay also shows as automatic.
 
 Change the relay and every paired app disconnects. Each app needs a new
 invitation after the change. A paired browser that changes the relay in its own

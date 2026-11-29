@@ -326,7 +326,7 @@
             ><span
               >relay {#if listing.measures_relay}<em>(chosen when you pair)</em
                 >{:else if listing.relay_source === 'automatic'}<em
-                  >(chosen automatically)</em
+                  >(automatic)</em
                 >{:else if listing.relay_source === 'environment'}<em
                   >(from ALBEDO_IROH_RELAY)</em
                 >{:else if listing.relay_source === 'unchosen'}<em

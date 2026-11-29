@@ -14,7 +14,6 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/qr"
 	"albedo/cli/internal/testwire"
 )
@@ -129,32 +128,36 @@ func TestPairConfigSendsOnlyNamedAddressesAndResetsDefault(t *testing.T) {
 	}
 }
 
-// pair config says where the relay came from, so a user can tell a relay the
-// daemon chose from one they saved. Each source reads differently, and every
-// relay in effect is named; before the first pairing none is yet.
+// pair config says where the relay the next invitation uses came from, as
+// the daemon's listing says, through the command itself. When the daemon
+// says that invitation measures, there is no relay to name yet. With pairing
+// off and an app paired, the daemon keeps the built-in relay instead.
 func TestPairConfigShowsWhereTheRelayCameFrom(t *testing.T) {
 	const relay = "https://euc1-1.relay.n0.iroh.link/"
-	seen := map[string]string{}
 	for _, test := range []struct {
-		source  string
-		enabled bool
-		named   bool
+		source             string
+		disabled, measures bool
+		relay              string
+		origin             relayOrigin
 	}{
-		{source: "saved", enabled: true, named: true},
-		{source: "environment", enabled: true, named: true},
-		{source: "automatic", enabled: true, named: true},
-		{source: "automatic", enabled: false, named: true},
-		{source: "unchosen", enabled: true, named: true},
-		{source: "unchosen", enabled: false},
+		{source: "saved", relay: relay, origin: originSaved},
+		{source: "environment", relay: relay, origin: originEnvironment},
+		{source: "automatic", relay: relay, origin: originAutomatic},
+		{source: "unchosen", relay: relay, origin: originBuiltIn},
+		{source: "unchosen", disabled: true, relay: relay, origin: originBuiltIn},
+		{source: "unchosen", disabled: true, measures: true, origin: originPending},
 	} {
-		line := relayInUse(protocol.IrohBrowsers{Relay: relay, RelaySource: protocol.IrohRelaySource(test.source), MeasuresRelay: test.source == "unchosen" && !test.enabled})
-		if strings.Contains(line, relay) != test.named {
-			t.Errorf("%s (enabled %v): %q names the relay: %v", test.source, test.enabled, line, !test.named)
+		var sent []string
+		fields := map[string]any{"relay": relay, "relay_source": test.source, "measures_relay": test.measures, "enabled": !test.disabled}
+		deps := listingDaemon(t, fields, relay, &sent)
+		var stdout bytes.Buffer
+		if err := Execute(t.Context(), []string{"pair", "config"}, deps, Streams{Out: &stdout, Err: io.Discard}); err != nil {
+			t.Fatal(err)
 		}
-		if other, ok := seen[line]; ok && other != test.source {
-			t.Errorf("%s and %s both read %q", test.source, other, line)
+		line := relayLine(test.relay, test.origin)
+		if !strings.HasSuffix(stdout.String(), " "+line+"\n") || !strings.Contains(line, string(test.origin)) {
+			t.Errorf("%s (measures %v): printed %q, want %q", test.source, test.measures, stdout.String(), line)
 		}
-		seen[line] = test.source
 	}
 }
 

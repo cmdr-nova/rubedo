@@ -119,8 +119,9 @@ one.
 
 Unless you choose one or set ALBEDO_IROH_RELAY, the daemon picks the closest of
 n0's public relays when an invitation first turns pairing on with no app paired,
-and keeps it. n0 runs these relays and limits how much each
-user sends through them, so save your own relay if you need more.
+and keeps it. If it cannot measure them, it keeps n0's US East relay. Either
+way the relay shows as automatic. n0 runs and rate-limits these public relays,
+so save your own relay if you need more.
 
 The word default clears the saved value. The web client goes back to the
 built-in one. The relay goes back to the daemon's ALBEDO_IROH_RELAY setting if
@@ -155,7 +156,7 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 					return err
 				}
 			}
-			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", now.WebURL, relayInUse(now)); err != nil {
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", now.WebURL, relayLine(relayInUse(now))); err != nil {
 				return err
 			}
 			if now.Relay != listing.Relay {
@@ -169,21 +170,43 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 	return command
 }
 
-// relayInUse names the relay the next invitation uses and where it came from.
-// When the daemon says that invitation measures first, there is no relay yet.
-func relayInUse(listing protocol.IrohBrowsers) string {
+// relayOrigin is where the relay pair config names came from, printed after
+// it. An automatic relay may be the closest one or the built-in relay the
+// daemon kept when it could not measure, so it says no more than automatic.
+type relayOrigin string
+
+const (
+	originSaved       relayOrigin = "saved"
+	originEnvironment relayOrigin = "from ALBEDO_IROH_RELAY"
+	originAutomatic   relayOrigin = "automatic"
+	originBuiltIn     relayOrigin = "built-in"
+	// originPending: the next invitation measures, so there is no relay yet.
+	originPending relayOrigin = "chosen when you pair"
+)
+
+// relayInUse is the relay the next invitation uses and where it came from.
+// The relay is empty when the daemon says that invitation measures first.
+func relayInUse(listing protocol.IrohBrowsers) (string, relayOrigin) {
 	if listing.MeasuresRelay {
-		return "the closest public relay, chosen when you pair"
+		return "", originPending
 	}
 	switch listing.RelaySource {
-	case "automatic":
-		return listing.Relay + " (closest public relay, chosen automatically)"
 	case "environment":
-		return listing.Relay + " (from ALBEDO_IROH_RELAY)"
+		return listing.Relay, originEnvironment
+	case "automatic":
+		return listing.Relay, originAutomatic
 	case "unchosen":
-		return listing.Relay + " (built-in)"
+		return listing.Relay, originBuiltIn
 	}
-	return listing.Relay
+	return listing.Relay, originSaved
+}
+
+// relayLine is how pair config prints a relay and its origin.
+func relayLine(relay string, origin relayOrigin) string {
+	if relay == "" {
+		relay = "closest public relay"
+	}
+	return relay + " (" + string(origin) + ")"
 }
 
 // addressChange is the patch field for one address flag. The word default
