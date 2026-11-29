@@ -201,14 +201,16 @@ Address rules need care in two places:
   [`iroh_relay`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam). The
   helper prints the relay as it would register with it, and the daemon saves
   that spelling. It answers `iroh_relay_refused` when the helper refuses the
-  relay and `iroh_unavailable` when the helper is missing. `test.sh` builds the
-  helper and exports `ALBEDO_IROH_BIN` for the end-to-end suites. The check runs
-  through `albedo_ports/subprocess`: the helper is killed at a 5-second deadline
-  counted from launch, however much it writes, and its answer is cut at 1 KiB.
-  The handler compares `If-Match` with the current addresses before it starts
-  the helper, so a stale change launches nothing. Do not run the helper through
-  a port read without a deadline, or a stuck helper keeps running after the
-  request ends.
+  relay and `iroh_unavailable` when the helper is missing.
+  [test/iroh-helper.sh](../test/iroh-helper.sh) builds the helper and prints the
+  path Cargo wrote it to. `test.sh` and a direct `e2e/run.py` export that path
+  as `ALBEDO_IROH_BIN`, and a snapshot launcher keeps it as its default. The
+  check runs through `albedo_ports/subprocess`: the helper is killed at a
+  5-second deadline counted from launch, however much it writes, and its answer
+  is cut at 1 KiB. The handler compares `If-Match` with the current addresses
+  before it starts the helper, so a stale change launches nothing. Do not run
+  the helper through a port read without a deadline, or a stuck helper keeps
+  running after the request ends.
 - Browsers disagree on some host names. Firefox checks each `xn--` label as
   IDNA, and Chromium and WebKit do not, so `https://xn--0.example/` opens in two
   of them. A web address is accepted only when the WHATWG URL parser accepts it
@@ -631,7 +633,7 @@ repository root in the Nix development shell.
 
 ```sh
 ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
-  ALBEDO_IROH_BIN=$PWD/native/iroh/target/debug/albedo-iroh \
+  ALBEDO_IROH_BIN="$(test/iroh-helper.sh)" \
   test/manual/iroh-pairing/run.sh
 ```
 

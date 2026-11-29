@@ -967,6 +967,15 @@ def snapshot_daemon():
     _executable = os.environ.get("ALBEDO_TEST_DAEMON")
     if _executable:
         return
+    # The daemon checks a relay with the pairing helper. test.sh exports the
+    # one it built; a direct run builds it the same way.
+    if not os.environ.get("ALBEDO_IROH_BIN"):
+        helper = subprocess.run(
+            [str(ROOT / "test/iroh-helper.sh")], text=True, capture_output=True
+        )
+        if helper.returncode:
+            raise RuntimeError("building the pairing helper failed:\n" + helper.stderr)
+        os.environ["ALBEDO_IROH_BIN"] = helper.stdout.strip()
     result = subprocess.run(
         [str(ROOT / "test/snapshot-daemon.sh"), tempfile.mkdtemp(prefix="daemon-")],
         text=True,

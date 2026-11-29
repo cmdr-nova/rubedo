@@ -193,7 +193,8 @@ invitation link from each accepted web address. One Node process
 in every browser engine that starts, and each must read it as the same page with
 the same invitation. The pairing helper, `albedo-iroh relay`, reads each
 accepted relay and must write it as the daemon does. The test uses
-`ALBEDO_IROH_BIN` when it is set, and otherwise builds the helper with cargo.
+`ALBEDO_IROH_BIN` when it is set, and otherwise builds the helper with
+[test/iroh-helper.sh](../test/iroh-helper.sh).
 
 The browser run needs `PLAYWRIGHT_MODULE` from the development shell. Chromium
 is `CHROME` or `chrome-headless-shell` on `PATH`. Firefox and WebKit start only

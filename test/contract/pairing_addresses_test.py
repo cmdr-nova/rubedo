@@ -173,24 +173,17 @@ def a_label_host(value: str) -> bool:
 
 
 def pairing_helper() -> str:
-    """`ALBEDO_IROH_BIN`, which the gate builds, or a fresh debug build."""
+    """`ALBEDO_IROH_BIN`, which the gate exports, or the build
+    test/iroh-helper.sh makes and locates."""
     if path := os.environ.get("ALBEDO_IROH_BIN"):
         return path
-    manifest = ROOT / "native" / "iroh" / "Cargo.toml"
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--quiet",
-            "--locked",
-            "--manifest-path",
-            str(manifest),
-            "--bin",
-            "albedo-iroh",
-        ],
+    built = subprocess.run(
+        [str(ROOT / "test" / "iroh-helper.sh")],
         check=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
-    return str(ROOT / "native" / "iroh" / "target" / "debug" / "albedo-iroh")
+    return built.stdout.strip()
 
 
 class PairingAddressesTest(unittest.TestCase):
