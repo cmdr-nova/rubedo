@@ -58,6 +58,12 @@ cache:
     fallback: true
     when: always
     paths: [native/render/target, /workspace/.cargo/registry]
+  # The pairing helper (test/iroh-helper.sh builds it into native/iroh/target).
+  - key: cargo-iroh
+    hash: [native/iroh/Cargo.lock, flake.lock]
+    fallback: true
+    when: always
+    paths: [native/iroh/target]
 
 steps:
   - name: complete test gate
