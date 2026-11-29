@@ -10,7 +10,7 @@ import gleam/bool
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
-import gleam/http.{type Method, Delete, Get, Patch, Post, Put}
+import gleam/http.{type Method, Delete, Get, Patch, Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
 import gleam/json
@@ -85,138 +85,43 @@ pub fn preauthorize(
   }
 }
 
+/// Admits a request that the companion forwarded for a paired app. An
+/// admitted request is handled like one from the web gateway, so a paired app
+/// can call every route the gateway page can. Under `/server/iroh` it reaches
+/// the management operations and never the companion's own callbacks.
 pub fn forwarded(
   owner: Subject(Message),
   req: Request(body),
   path: List(String),
   signer: String,
 ) -> Result(Nil, Response(ResponseData)) {
-  let upgrade =
-    request.get_header(req, "upgrade")
-    |> result.map(string.lowercase)
   use <- bool.guard(
-    !endpoint_id(signer)
-      || !browser_route(req.method, path, upgrade == Ok("websocket")),
+    !endpoint_id(signer) || !paired_route(req.method, path),
     Error(forbidden()),
   )
   iroh.call(owner, iroh.Authorize(bearer(req), signer, _))
   |> result.map_error(ingress_failure)
 }
 
-/// Whether a paired app may make this request: the exact method, the path
-/// segments, and whether it is a WebSocket upgrade. Each allowed shape is
-/// listed; `_` stands for one segment of any value. Pairing management under
-/// `/server/iroh` is never allowed.
-pub fn browser_route(
-  method: Method,
-  path: List(String),
-  websocket: Bool,
-) -> Bool {
-  case method, path, websocket {
-    Get, ["events"], True
-    | Get, ["terminals", _], True
-    | Get, ["auth"], False
-    | Post, ["extensions", "agents", "sessions", _, _], False
-    | Get, ["extensions", "artifacts", "items"], False
-    | Get, ["extensions", "artifacts", "items", _], False
-    | Delete, ["extensions", "artifacts", "items", _], False
-    | Get, ["extensions", "honcho", "sessions", _], False
-    | Post, ["extensions", "honcho", "sessions", _], False
-    | Get, ["extensions", "links", "groups"], False
-    | Post, ["extensions", "links", "groups"], False
-    | Delete, ["extensions", "links", "groups"], False
-    | Get, ["extensions", "mail", "sessions", _, "queue"], False
-    | Delete, ["extensions", "mail", "sessions", _, "queue"], False
-    | Put, ["extensions", "mail", "sessions", _, "queue", "order"], False
-    | Delete, ["extensions", "mail", "sessions", _, "queue", _], False
-    | Post, ["extensions", "mail", "sessions", _, "queue", _, "first"], False
-    | Get, ["extensions", "paperclips", "items"], False
-    | Post, ["extensions", "paperclips", "items"], False
-    | Get, ["extensions", "paperclips", "items", _], False
-    | Patch, ["extensions", "paperclips", "items", _], False
-    | Delete, ["extensions", "paperclips", "items", _], False
-    | Get, ["extensions", "photon", "status"], False
-    | Get, ["extensions", "run", "sessions", _, "jobs"], False
-    | Get, ["extensions", "run", "sessions", _, "jobs", "recent"], False
-    | Get, ["extensions", "run", "sessions", _, "jobs", _, "output"], False
-    | Post, ["extensions", "run", "sessions", _, "jobs", _, "stop"], False
-    | Get, ["extensions", "schedule", "jobs"], False
-    | Post, ["extensions", "schedule", "jobs"], False
-    | Get, ["extensions", "schedule", "jobs", _], False
-    | Patch, ["extensions", "schedule", "jobs", _], False
-    | Delete, ["extensions", "schedule", "jobs", _], False
-    | Get, ["extensions", "skills", "loads"], False
-    | Get, ["extensions", "web-search", "providers"], False
-    | Get, ["extensions", "work", "items"], False
-    | Post, ["extensions", "work", "items"], False
-    | Get, ["extensions", "work", "items", _], False
-    | Patch, ["extensions", "work", "items", _], False
-    | Delete, ["extensions", "work", "items", _], False
-    | Get, ["hosts"], False
-    | Get, ["models"], False
-    | Get, ["server"], False
-    | Get, ["sessions"], False
-    | Get, ["sessions", _], False
-    | Put, ["sessions", _], False
-    | Delete, ["sessions", _], False
-    | Get, ["sessions", _, "active-output", _], False
-    | Get, ["sessions", _, "catalog"], False
-    | Get, ["sessions", _, "changes"], False
-    | Put, ["sessions", _, "compactions", _], False
-    | Get, ["sessions", _, "compactions", _], False
-    | Get, ["sessions", _, "configuration"], False
-    | Patch, ["sessions", _, "configuration"], False
-    | Get, ["sessions", _, "context"], False
-    | Get, ["sessions", _, "context-window"], False
-    | Get, ["sessions", _, "context", _, "sections", _], False
-    | Get, ["sessions", _, "events"], False
-    | Get, ["sessions", _, "fast-mode"], False
-    | Patch, ["sessions", _, "fast-mode"], False
-    | Get, ["sessions", _, "files"], False
-    | Get, ["sessions", _, "history"], False
-    | Get, ["sessions", _, "history", "content"], False
-    | Get, ["sessions", _, "history", _], False
-    | Get, ["sessions", _, "history", _, _], False
-    | Put, ["sessions", _, "inputs", _], False
-    | Get, ["sessions", _, "inputs", _], False
-    | Post, ["sessions", _, "inputs", _, "cancel"], False
-    | Post, ["sessions", _, "inputs", _, "edit"], False
-    | Post, ["sessions", _, "inputs", _, "hold"], False
-    | Delete, ["sessions", _, "inputs", _, "hold"], False
-    | Post, ["sessions", _, "interrupt"], False
-    | Post, ["sessions", _, "kernel", "restart"], False
-    | Post, ["sessions", _, "kernel", "upgrade"], False
-    | Get, ["sessions", _, "media"], False
-    | Post, ["sessions", _, "media", "shake"], False
-    | Post, ["sessions", _, "reload"], False
-    | Get, ["sessions", _, "requests"], False
-    | Post, ["sessions", _, "rewind"], False
-    | Put, ["sessions", _, "shell-commands", _], False
-    | Get, ["sessions", _, "shell-commands", _], False
-    | Get, ["sessions", _, "shell-commands", _, "output"], False
-    | Post, ["sessions", _, "shell-commands", _, "stop"], False
-    | Put, ["sessions", _, "side-questions", _], False
-    | Patch, ["sessions", _, "side-questions", _], False
-    | Post, ["sessions", _, "side-questions", _, "cancel"], False
-    | Get, ["sessions", _, "status"], False
-    | Post, ["sessions", _, "title-generation"], False
-    | Put, ["sessions", _, "uploads", _], False
-    | Put, ["sessions", _, "visits", _], False
-    | Post, ["sessions", _, "workspace"], False
-    | Get, ["settings"], False
-    | Get, ["settings", "capabilities"], False
-    | Get, ["settings", "extension_settings"], False
-    | Get, ["settings", "extensions"], False
-    | Get, ["settings", "mcp"], False
-    | Get, ["settings", "models"], False
-    | Get, ["settings", "providers"], False
-    | Get, ["settings", "ui"], False
-    | Get, ["storage"], False
-    | Delete, ["terminals", _], False
-    | Get, ["usage"], False
-    | Get, ["workspaces"], False
-    -> True
-    _, _, _ -> False
+/// Whether a paired app may ask for this route. Only the companion's
+/// callbacks and unknown shapes under `/server/iroh` are refused.
+pub fn paired_route(method: Method, path: List(String)) -> Bool {
+  case path {
+    ["server", "iroh", ..] ->
+      case operation(method, path) {
+        Invite
+        | ListBrowsers
+        | RenameBrowser(_)
+        | RevokeBrowser(_)
+        | Disable
+        | Configure -> True
+        CompanionReady
+        | Redeem
+        | CheckBrowser(_)
+        | BrowserConnected(_)
+        | Unknown -> False
+      }
+    _ -> True
   }
 }
 

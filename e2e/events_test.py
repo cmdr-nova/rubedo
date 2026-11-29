@@ -386,7 +386,7 @@ class EventsTest(unittest.TestCase):
                     finally:
                         connection.close()
 
-    def test_hosted_admission_checks_method_transport_and_companion_credentials(
+    def test_hosted_admission_checks_companion_credentials_and_callbacks(
         self,
     ) -> None:
         with Albedo(self.provider) as app:
@@ -403,11 +403,11 @@ class EventsTest(unittest.TestCase):
             for method, path, headers, expected in [
                 ("GET", "/hosts", peer, authenticate),
                 ("GET", "/events", websocket_peer, authenticate),
-                ("GET", "/events", peer, forbidden),
-                ("GET", "/terminals/example", peer, forbidden),
-                ("GET", "/sessions", websocket_peer, forbidden),
-                ("POST", "/hosts/example/probe", peer, forbidden),
-                ("PATCH", "/settings/ui", peer, forbidden),
+                ("PATCH", "/settings/ui", peer, authenticate),
+                ("GET", "/server/iroh/browsers", peer, authenticate),
+                ("POST", "/server/iroh/ready", peer, forbidden),
+                ("POST", "/server/iroh/redeem", peer, forbidden),
+                ("GET", "/server/iroh/browsers/" + "a" * 64, peer, forbidden),
                 ("POST", "/server/iroh/ready", {}, authenticate),
             ]:
                 with self.subTest(method=method, path=path, headers=headers.keys()):

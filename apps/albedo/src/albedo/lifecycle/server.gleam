@@ -390,17 +390,17 @@ fn handle_request(
   let daemon_bearer =
     request.get_header(req, "authorization") == Ok("Bearer " <> config.token)
   case path, peer, origin_headers {
-    ["server", "iroh", ..], Ok(_), _
-    | ["server", "iroh", ..], _, [_, ..]
-    | _, Ok(_), [_, ..]
-    -> http_iroh.forbidden()
+    ["server", "iroh", ..], _, [_, ..] | _, Ok(_), [_, ..] ->
+      http_iroh.forbidden()
     ["server", "iroh", ..], Error(_), [] ->
       route_iroh(boundary.iroh, req, path, daemon_bearer)
     _, Ok(peer), [] ->
-      case http_iroh.forwarded(boundary.iroh, req, path, peer) {
-        Ok(_) ->
+      case http_iroh.forwarded(boundary.iroh, req, path, peer), path {
+        Error(reply), _ -> reply
+        Ok(_), ["server", "iroh", ..] ->
+          route_iroh(boundary.iroh, req, path, True)
+        Ok(_), _ ->
           route_trusted(config, registry, boundary.instance_id, req, path, True)
-        Error(reply) -> reply
       }
     _, Error(_), [] ->
       route_trusted(
