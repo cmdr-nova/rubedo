@@ -54,7 +54,7 @@
 ////    app whose answer was lost can ask again through the new relay.
 //// 4. Roll back. The actor tells the helper `abort <tag>` and keeps the old
 ////    relay when the helper reports `offline <tag>`, when it is not online
-////    within `move_start_ms`, when nobody confirms within `move_confirm_ms`,
+////    within `online_ms`, when nobody confirms within `move_confirm_ms`,
 ////    when the app that asked is removed, when pairing is turned off, when
 ////    any address change is saved, when the same app asks again, or when the
 ////    save fails before the file is replaced. When the helper exits, the
@@ -111,8 +111,12 @@ const connection_flush_ms = 60_000
 
 const initial_retry_ms = 2000
 
-// The child allows the relay 15 seconds, then has to reach our HTTP listener.
-const companion_start_ms = 18_000
+/// How long the helper gets to come online on a relay, both when it starts
+/// and when a move brings up a second relay. It allows the relay 15 seconds,
+/// then reaches our HTTP listener at its start or writes one line on its
+/// output for a move. A move's wait stays within the paired app's wait for
+/// the answer.
+const online_ms = 18_000
 
 /// How long a retiring companion may take to deliver the answer that retired
 /// it. It waits up to two seconds for the browser to receive the answer, then
@@ -331,7 +335,7 @@ pub type Effects {
     /// How long a retiring companion may take to deliver its last answer.
     delivery_ms: Int,
     /// How long a relay move may take to come online, and then to be
-    /// confirmed. See `move_start_ms` and `move_confirm_ms`.
+    /// confirmed. See `online_ms` and `move_confirm_ms`.
     move_ms: #(Int, Int),
     ingress: Ingress,
   )
@@ -381,7 +385,7 @@ pub fn supervise(
         albedo_ports.command(port, <<line:utf8, "\n">>)
       },
       delivery_ms:,
-      move_ms: #(move_start_ms, move_confirm_ms),
+      move_ms: #(online_ms, move_confirm_ms),
       ingress:,
     )
   let daemon = process.self()
@@ -853,11 +857,7 @@ fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
     Ok(#(port, token)) -> {
       let companion = Companion(port, token, None)
       let _ =
-        process.send_after(
-          state.subject,
-          companion_start_ms,
-          Starting(companion.port),
-        )
+        process.send_after(state.subject, online_ms, Starting(companion.port))
       State(..state, companion: Some(companion), retry: None)
     }
     Error(_) -> reconnect(state)
@@ -1394,11 +1394,6 @@ fn revoked(state: State, id: String) -> State {
     _ -> state
   }
 }
-
-/// The time the helper gets to come online on a new relay and report it.
-/// It allows the relay 15 seconds, as at its start; a report is one line on
-/// its output. It stays within the paired app's wait for the answer.
-const move_start_ms = 18_000
 
 /// The time a paired app gets, once the helper is online on the new relay,
 /// to connect through it and confirm. A browser's connect attempt allows 20
