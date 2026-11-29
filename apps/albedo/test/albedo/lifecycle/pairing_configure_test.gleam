@@ -4,7 +4,10 @@
 //// exactly the named fields, and `Reset` restores the default; the
 //// companion restarts, dropping the open invitation, exactly when pairing is
 //// on and the relay in effect moves; and the tag changes whenever an address
-//// in effect does. `pairing.configure` is pure, so this is checked there.
+//// in effect does. Equivalent spellings of one relay, saved, set, or from
+//// `ALBEDO_IROH_RELAY`, are one relay: the same tag, no restart, and the
+//// open invitation kept. `pairing.configure` is pure, so this is checked
+//// there.
 
 import albedo/lifecycle/pairing.{type Change, Keep, Reset, Set}
 import albedo/refusal
@@ -45,7 +48,27 @@ fn web() -> qcheck.Generator(String) {
 }
 
 fn relay() -> qcheck.Generator(String) {
-  pick(pairing.default_relay, ["https://r.example/", "https://env.example/"])
+  pick(pairing.default_relay, [
+    "https://r.example/", "https://r.example", "https://R.Example:443/",
+    "https://env.example/", "https://ENV.example:443", "https://127.0.0.1./",
+    "https://127.0.0.1",
+  ])
+}
+
+/// The one spelling of each relay the generators use, as the companion
+/// reports it. An unusable environment value stays as written.
+fn spelled(relay: String) -> String {
+  case relay {
+    "https://r.example/" | "https://r.example" | "https://R.Example:443/" ->
+      "https://r.example/"
+    "https://env.example"
+    | "https://env.example/"
+    | "https://ENV.example:443" -> "https://env.example/"
+    "https://127.0.0.1./" | "https://127.0.0.1" -> "https://127.0.0.1/"
+    "not a relay" -> "not a relay"
+    relay if relay == pairing.default_relay -> relay
+    _ -> panic as { "unexpected relay " <> relay }
+  }
 }
 
 fn change(value: qcheck.Generator(String)) -> qcheck.Generator(Change) {
@@ -71,7 +94,10 @@ fn case_() -> qcheck.Generator(Case) {
       qcheck.bool(),
       qcheck.option_from(web()),
       qcheck.option_from(relay()),
-      pick("", ["https://env.example", "https://env.example/"]),
+      pick("", [
+        "https://env.example", "https://env.example/", "https://ENV.example:443",
+        "https://127.0.0.1./", "not a relay",
+      ]),
     ),
   )
   use #(open, observed, web_change, relay_change) <- qcheck.map(qcheck.tuple4(
@@ -93,8 +119,8 @@ fn case_() -> qcheck.Generator(Case) {
 }
 
 /// What each address is in effect, worked out from the documented order: a
-/// saved value, then (for the relay) `ALBEDO_IROH_RELAY` read as an origin
-/// ending in `/`, then the default.
+/// saved value, then (for the relay) `ALBEDO_IROH_RELAY`, then the default.
+/// A relay is read in its one spelling.
 fn effective(
   web_url: Option(String),
   relay: Option(String),
@@ -102,12 +128,11 @@ fn effective(
 ) -> pairing.Addresses {
   let from_environment = case environment {
     "" -> pairing.default_relay
-    "https://env.example" | "https://env.example/" -> "https://env.example/"
-    _ -> panic as "unexpected environment relay"
+    relay -> spelled(relay)
   }
   pairing.Addresses(
     option.unwrap(web_url, pairing.default_web_url),
-    option.unwrap(relay, from_environment),
+    option.map(relay, spelled) |> option.unwrap(from_environment),
   )
 }
 

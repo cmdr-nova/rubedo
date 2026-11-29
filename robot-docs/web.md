@@ -164,6 +164,12 @@ Address rules need care in two places:
   that spelling. It answers `iroh_relay_refused` when the helper refuses the
   relay and `iroh_unavailable` when the helper is missing. `test.sh` builds the
   helper and exports `ALBEDO_IROH_BIN` for the end-to-end suites.
+- Clients compare relays as strings, so each relay has one spelling.
+  `pairing.addresses` reads a saved relay, including one saved by an older
+  daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The
+  ready callback stores the helper's reported relay the same way. ETags and the
+  restart decision use that value. An environment relay `relay_origin` refuses
+  stays as written, and the companion's start logs it.
 
 Read the user steps in
 [Pair a browser on another device](../docs/web.md#pair-a-browser-on-another-device).

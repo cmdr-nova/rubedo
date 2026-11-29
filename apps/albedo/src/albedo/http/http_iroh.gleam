@@ -416,9 +416,10 @@ fn helper_checked(
 fn endpoint_decoder() -> decode.Decoder(pairing.Endpoint) {
   use id <- decode.field("endpoint_id", http_api.bounded_string(64, True))
   use relay <- decode.field("relay", http_api.bounded_string(512, True))
-  // The relay goes into invitations, whose reader accepts only an origin.
+  // The relay goes into invitations, whose reader accepts only an origin,
+  // in the spelling the pairing addresses use, which clients compare with.
   case pairing.relay_origin(relay) {
-    Ok(_) -> decode.success(pairing.Endpoint(id, relay))
+    Ok(origin) -> decode.success(pairing.Endpoint(id, origin))
     Error(Nil) ->
       decode.failure(pairing.Endpoint(id, relay), "HTTPS relay origin")
   }

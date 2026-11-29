@@ -242,23 +242,24 @@ pub fn disable(state: State) -> Option(State) {
 }
 
 /// The addresses in effect for `grants`. `environment_relay` is the value of
-/// `ALBEDO_IROH_RELAY`, or empty.
+/// `ALBEDO_IROH_RELAY`, or empty. A saved or environment relay is read in the
+/// spelling `relay_origin` writes, as the companion reports it, so two
+/// spellings of one relay never read as a move. A relay `relay_origin`
+/// refuses is kept as written, so the companion's start can name it.
 pub fn addresses(grants: Grants, environment_relay: String) -> Addresses {
   Addresses(
     web_url: option.unwrap(grants.web_url, default_web_url),
-    relay: option.lazy_unwrap(grants.relay, fn() {
-      // Saved relays end in a slash. Read the environment's the same way, so
-      // saving the relay already in use is not taken for a change.
-      case environment_relay {
-        "" -> default_relay
-        relay ->
-          case string.ends_with(relay, "/") {
-            True -> relay
-            False -> relay <> "/"
-          }
-      }
-    }),
+    relay: case grants.relay, environment_relay {
+      Some(saved), _ -> canonical_relay(saved)
+      None, "" -> default_relay
+      None, relay -> canonical_relay(relay)
+    },
   )
+}
+
+/// `relay` as `relay_origin` writes it, or unchanged when it is refused.
+pub fn canonical_relay(relay: String) -> String {
+  result.unwrap(relay_origin(relay), relay)
 }
 
 /// The validator a client sends back to change the addresses it read.
