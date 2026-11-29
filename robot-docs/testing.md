@@ -21,12 +21,12 @@ development shell’s interpreter.
 The [test policy](writing-tests.md) puts each check in the cheapest tier that
 can observe its defect. This table maps a tier to where it runs.
 
-| Tier                           | What it checks                                   | Where it lives                                                             | Gate suite                                                                        |
-| ------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render` | `gleam test`, `workspace packages`, `go test`, the `cargo test` before the suites |
-| 2. State machines in process   | Operation sequences against a model              | the same places                                                            | the same suites                                                                   |
-| 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                          | `contracts`                                                                       |
-| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `cli/test/e2e`                                    | `python e2e`, `go e2e`                                                            |
+| Tier                           | What it checks                                   | Where it lives                                                                            | Gate suite                                                                        |
+| ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render`, `native/iroh` | `gleam test`, `workspace packages`, `go test`, the `cargo test` before the suites |
+| 2. State machines in process   | Operation sequences against a model              | the same places                                                                           | the same suites                                                                   |
+| 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                                         | `contracts`                                                                       |
+| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `cli/test/e2e`                                                   | `python e2e`, `go e2e`                                                            |
 
 ## Fake daemons in Go
 
@@ -97,9 +97,10 @@ must be a property.
   development dependency of [web/package.json](../web/package.json) and never
   reaches the build.
 - Rust: build a property's config with `crate::property::config(gate_cases)`
-  from [native/render/src/property.rs](../native/render/src/property.rs). It
-  sets proptest's `rng_seed` and `cases` and turns off `proptest-regressions`
-  files. It prints the seed, which `cargo test` shows only for a failing test.
+  from [native/render/src/property.rs](../native/render/src/property.rs) or
+  [native/iroh/src/property.rs](../native/iroh/src/property.rs). Each sets
+  proptest's `rng_seed` and `cases` and turns off `proptest-regressions` files.
+  It prints the seed, which `cargo test` shows only for a failing test.
 
 ### Counterexamples
 
@@ -222,13 +223,13 @@ peers inside its build lock.
 seeds and a large budget until a time budget runs out:
 `test/discovery.sh [seconds] [cases]`. The defaults are one hour and 2000 cases
 per property. The suites are `gleam test`, the workspace packages, the
-contracts, the renderer, the web and Photon bridge properties, the Linux HEIC
-converter, the harness, end-to-end, and perf suites that import
-`hypothesis_profiles`, and the Go packages that import `property`. Each round
-sets one integer `ALBEDO_PROPERTY_SEED` for every suite. A failing suite's log
-stays under `/tmp/albedo-discovery/<start>/` with a `summary.txt` that names its
-seed. The gate does not run it. Turn each confirmed failure into a named
-regression test and a fix.
+contracts, the renderer, the iroh helper (`--skip=transport_test`), the web and
+Photon bridge properties, the Linux HEIC converter, the harness, end-to-end, and
+perf suites that import `hypothesis_profiles`, and the Go packages that import
+`property`. Each round sets one integer `ALBEDO_PROPERTY_SEED` for every suite.
+A failing suite's log stays under `/tmp/albedo-discovery/<start>/` with a
+`summary.txt` that names its seed. The gate does not run it. Turn each confirmed
+failure into a named regression test and a fix.
 
 ## Gate and resource limits
 

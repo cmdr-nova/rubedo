@@ -490,23 +490,115 @@ impl Decoder {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::{
         Body, Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, PAUSE_BYTES, PAUSE_STEPS, Source, State,
         Stop, ask, coded,
     };
-    use crate::testgen::{self, Rng};
+    use proptest::prelude::*;
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
     /// The most one block decodes to: 1 MiB of literals and a block of
     /// sequence output, as the decoder's documentation states.
     const MAX_BLOCK_OUTPUT: usize = (1 << 20) + MAX_BLOCK;
 
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
     /// The window, in bytes, that a frame's window descriptor declares.
     fn window(descriptor: u8) -> usize {
         let base = 1usize << (10 + (descriptor >> 3));
         base + base / 8 * usize::from(descriptor & 7)
+    }
+
+    #[derive(Clone, Debug)]
+    enum ContentPiece {
+        Run(usize),
+        Text(String),
+        Numbered { word: String, count: usize },
+    }
+
+    #[derive(Clone, Debug)]
+    struct BlockPlan {
+        splits: Vec<usize>,
+        trailing_empty: usize,
+    }
+
+    fn text(max: usize) -> impl Strategy<Value = String> {
+        const PIECES: &[&str] = &[
+            "a",
+            "Z",
+            "0",
+            "-",
+            "_",
+            ".",
+            "/",
+            " ",
+            "\"",
+            "\\",
+            "\0",
+            "\n",
+            "\t",
+            "\u{7f}",
+            ",",
+            ":",
+            "{",
+            "}",
+            "é",
+            "→",
+            "\u{1f600}",
+            "\u{2028}",
+            "%",
+            "=",
+        ];
+        prop::collection::vec(prop::sample::select(PIECES), 0..=max)
+            .prop_map(|pieces| pieces.concat())
+    }
+
+    /// Text that compresses, with runs that become RLE blocks.
+    fn content_strategy() -> impl Strategy<Value = Vec<ContentPiece>> {
+        let piece = prop_oneof![
+            (0usize..3 * MAX_BLOCK).prop_map(ContentPiece::Run),
+            text(400).prop_map(ContentPiece::Text),
+            (text(12), 0usize..2000)
+                .prop_map(|(word, count)| ContentPiece::Numbered { word, count }),
+        ];
+        prop::collection::vec(piece, 0..8)
+    }
+
+    fn render_content(pieces: &[ContentPiece]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for piece in pieces {
+            match piece {
+                ContentPiece::Run(len) => bytes.extend(std::iter::repeat_n(b'x', *len)),
+                ContentPiece::Text(text) => bytes.extend_from_slice(text.as_bytes()),
+                ContentPiece::Numbered { word, count } => {
+                    for n in 0..*count {
+                        bytes.extend_from_slice(format!("{word}{n},").as_bytes());
+                    }
+                }
+            }
+        }
+        bytes
+    }
+
+    fn block_plan() -> impl Strategy<Value = BlockPlan> {
+        (prop::collection::vec(any::<usize>(), 0..=16), 0usize..=3).prop_map(
+            |(splits, trailing_empty)| BlockPlan {
+                splits,
+                trailing_empty,
+            },
+        )
+    }
+
+    fn chunk_plan() -> impl Strategy<Value = Vec<(usize, usize)>> {
+        prop::collection::vec((0usize..3, any::<usize>()), 1..=32)
     }
 
     /// One frame of `content` in raw and RLE blocks of arbitrary sizes, as a
@@ -515,7 +607,7 @@ mod tests {
     /// and, for each block, where it ends in the frame and how much content
     /// precedes that point.
     fn flushed_frame(
-        rng: &mut Rng,
+        plan: &BlockPlan,
         content: &[u8],
         descriptor: u8,
         size: Option<u64>,
@@ -529,11 +621,16 @@ mod tests {
         let largest = MAX_BLOCK.min(window(descriptor));
         let mut ends = Vec::new();
         let mut at = 0;
-        loop {
-            let size = rng.below(content.len() - at + 1).min(largest);
+        let mut splits = plan.splits.iter().copied();
+        while at < content.len() {
+            let remaining = (content.len() - at).min(largest);
+            let size = match splits.next() {
+                Some(pick) => pick % (remaining + 1),
+                None => remaining,
+            };
             let piece = &content[at..at + size];
             at += size;
-            let last = at == content.len() && rng.chance(1, 2);
+            let last = at == content.len() && plan.trailing_empty == 0;
             let rle = !piece.is_empty() && piece.iter().all(|byte| *byte == piece[0]);
             let header = u32::from(last) | u32::from(rle) << 1 | (size as u32) << 3;
             frame.extend_from_slice(&header.to_le_bytes()[..3]);
@@ -547,31 +644,20 @@ mod tests {
                 return (frame, ends);
             }
         }
-    }
-
-    /// Text that compresses, with runs that become RLE blocks.
-    fn content(rng: &mut Rng) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for _ in 0..rng.below(8) {
-            match rng.below(3) {
-                0 => bytes.extend(std::iter::repeat_n(b'x', rng.below(3 * MAX_BLOCK))),
-                1 => bytes.extend_from_slice(rng.text(400).as_bytes()),
-                _ => {
-                    let word = rng.text(12);
-                    for n in 0..rng.below(2000) {
-                        bytes.extend_from_slice(format!("{word}{n},").as_bytes());
-                    }
-                }
-            }
+        for step in 0..=plan.trailing_empty {
+            let last = step == plan.trailing_empty;
+            let header = u32::from(last);
+            frame.extend_from_slice(&header.to_le_bytes()[..3]);
+            ends.push((frame.len(), at));
         }
-        bytes
+        (frame, ends)
     }
 
     /// Feeds `stream` in arbitrary pieces, and after each piece checks what
     /// came out against `released`: the content that must be out once the
     /// stream up to that offset has arrived.
     fn decode(
-        rng: &mut Rng,
+        chunks: &[(usize, usize)],
         stream: &[u8],
         released: impl Fn(usize) -> usize,
         content: &[u8],
@@ -579,9 +665,11 @@ mod tests {
         let mut decoder = Decoder::new();
         let mut out = Vec::new();
         let mut at = 0;
+        let mut steps = chunks.iter().copied().cycle();
         while at < stream.len() {
-            let most = *rng.pick(&[3, 64, 70_000]);
-            let size = 1 + rng.below((stream.len() - at).min(most));
+            let (most_idx, size_pick) = steps.next().expect("nonempty chunk plan");
+            let most = [3, 64, 70_000][most_idx % 3];
+            let size = 1 + (size_pick % (stream.len() - at).min(most));
             decoder.push(&stream[at..at + size]);
             at += size;
             while let Some(bytes) = decoder.next()? {
@@ -597,233 +685,146 @@ mod tests {
         Ok(out)
     }
 
-    #[test]
-    fn flushed_frames_decode_whatever_the_pieces() {
-        testgen::run("flushed_frames_decode_whatever_the_pieces", 200, |rng| {
-            let mut stream = Vec::new();
-            let mut content = Vec::new();
-            // Each flushed block's content is released once its block has
-            // arrived, except the frame's last window, held until the frame
-            // ends.
-            let mut points = Vec::new();
-            for _ in 0..1 + rng.below(3) {
-                let piece = self::content(rng);
-                let descriptor = rng.below(8 << 3) as u8;
-                let size = rng.chance(1, 3).then_some(piece.len() as u64);
-                let (frame, ends) = flushed_frame(rng, &piece, descriptor, size);
-                let (base, frame_start) = (content.len(), stream.len());
-                let total = piece.len();
-                for (end, before) in ends {
-                    let held = if end == frame.len() {
-                        0
-                    } else {
-                        window(descriptor)
-                    };
-                    points.push((
-                        frame_start + end,
-                        base + before.saturating_sub(held).min(total),
-                    ));
+    #[derive(Clone, Debug)]
+    struct FlushedFrameSpec {
+        pieces: Vec<ContentPiece>,
+        plan: BlockPlan,
+        descriptor: u8,
+        declare_size: bool,
+        skippable: Option<Vec<u8>>,
+    }
+
+    fn flushed_frame_spec() -> impl Strategy<Value = FlushedFrameSpec> {
+        let skippable = prop_oneof![
+            2 => Just(None),
+            1 => prop::collection::vec(any::<u8>(), 0..20).prop_map(Some),
+        ];
+        (
+            content_strategy(),
+            block_plan(),
+            0u8..(8 << 3),
+            prop_oneof![2 => Just(false), 1 => Just(true)],
+            skippable,
+        )
+            .prop_map(|(pieces, plan, descriptor, declare_size, skippable)| {
+                FlushedFrameSpec {
+                    pieces,
+                    plan,
+                    descriptor,
+                    declare_size,
+                    skippable,
                 }
-                stream.extend_from_slice(&frame);
-                content.extend_from_slice(&piece);
-                if rng.chance(1, 3) {
-                    let length = rng.below(20);
-                    let skipped = rng.bytes(length);
-                    stream.extend_from_slice(&(0x184D_2A53u32).to_le_bytes());
-                    stream.extend_from_slice(&(skipped.len() as u32).to_le_bytes());
-                    stream.extend_from_slice(&skipped);
-                }
-            }
-            let released = |at: usize| {
-                points
-                    .iter()
-                    .filter(|(end, _)| *end <= at)
-                    .map(|(_, out)| *out)
-                    .max()
-                    .unwrap_or(0)
-            };
-            assert_eq!(decode(rng, &stream, released, &content).unwrap(), content);
-        });
+            })
     }
 
-    #[test]
-    fn compressed_frames_decode_whatever_the_pieces() {
-        testgen::run("compressed_frames_decode_whatever_the_pieces", 60, |rng| {
-            let mut stream = Vec::new();
-            let mut content = Vec::new();
-            let mut ends = Vec::new();
-            for _ in 0..1 + rng.below(3) {
-                let piece = self::content(rng);
-                stream.extend(compress_to_vec(piece.as_slice(), CompressionLevel::Fastest));
-                content.extend_from_slice(&piece);
-                ends.push((stream.len(), content.len()));
-            }
-            let released = |at: usize| {
-                ends.iter()
-                    .filter(|(end, _)| *end <= at)
-                    .map(|(_, out)| *out)
-                    .max()
-                    .unwrap_or(0)
-            };
-            assert_eq!(decode(rng, &stream, released, &content).unwrap(), content);
-        });
+    #[derive(Clone, Debug)]
+    struct AcceptElement {
+        name: &'static str,
+        upper_mask: u16,
+        charset: bool,
+        quality: u16,
+        explicit_q: bool,
+        q_space: &'static str,
+        short_q: bool,
+        q_variant: usize,
     }
 
-    #[test]
-    fn a_truncated_stream_is_refused() {
-        testgen::run("a_truncated_stream_is_refused", 200, |rng| {
-            let content = self::content(rng);
-            let stream = if rng.chance(1, 2) {
-                compress_to_vec(content.as_slice(), CompressionLevel::Fastest)
-            } else {
-                flushed_frame(rng, &content, 7 << 3, None).0
-            };
-            let cut = 1 + rng.below(stream.len() - 1);
-            let result = decode(rng, &stream[..cut], |_| 0, &content);
-            assert!(
-                result.is_err(),
-                "decoded a stream cut at {cut} of {}",
-                stream.len()
-            );
-        });
-    }
-
-    #[test]
-    fn a_window_past_the_limit_is_refused() {
-        testgen::run("a_window_past_the_limit_is_refused", 50, |rng| {
-            let length = rng.below(100);
-            let content = rng.bytes(length);
-            // Exactly 8 MiB, then the next window the descriptor can name.
-            let (largest, past) = ((23 - 10) << 3, ((23 - 10) << 3) | 1);
-            assert_eq!(window(largest) as u64, MAX_WINDOW);
-            let (frame, _) = flushed_frame(rng, &content, largest, None);
-            assert_eq!(decode(rng, &frame, |_| 0, &content).unwrap(), content);
-            let (frame, _) = flushed_frame(rng, &content, past, None);
-            assert!(decode(rng, &frame, |_| 0, &content).is_err());
-        });
-    }
-
-    #[test]
-    fn frames_that_fail_their_checks_are_refused() {
-        testgen::run("frames_that_fail_their_checks_are_refused", 100, |rng| {
-            let content = self::content(rng);
-            // The encoder writes a checksum; flip one of its bits.
-            let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
-            assert_ne!(stream[4] & 4, 0, "the encoder wrote no checksum");
-            let at = stream.len() - 1 - rng.below(4);
-            stream[at] ^= 1 << rng.below(8);
-            assert!(decode(rng, &stream, |_| 0, &content).is_err());
-
-            // A declared content size that the blocks do not match.
-            let actual = content.len() as u64;
-            let wrong = loop {
-                let size = rng.between(actual.saturating_sub(300), actual + 300);
-                if size != actual {
-                    break size;
-                }
-            };
-            let (frame, _) = flushed_frame(rng, &content, 7 << 3, Some(wrong));
-            assert!(decode(rng, &frame, |_| 0, &content).is_err());
-        });
-        // A coded body must hold a frame; a skippable frame is not one.
-        assert!(Decoder::new().finish().is_err());
-        let mut skipped = 0x184D_2A50u32.to_le_bytes().to_vec();
-        skipped.extend_from_slice(&0u32.to_le_bytes());
-        let mut rng = Rng::new(testgen::seed(
-            "frames_that_fail_their_checks_are_refused",
-            0,
-        ));
-        assert!(decode(&mut rng, &skipped, |_| 0, &[]).is_err());
-        // A frame of nothing is a complete, empty body.
-        let empty = compress_to_vec(&[][..], CompressionLevel::Fastest);
-        assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
-        let (empty, _) = flushed_frame(&mut rng, &[], 0, Some(0));
-        assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
-    }
-
-    #[test]
-    fn one_step_decodes_at_most_one_block() {
-        testgen::run("one_step_decodes_at_most_one_block", 20, |rng| {
-            // Compressed blocks of RLE literals and no sequences. Each claims
-            // up to the literals field's limit, past the format's block size,
-            // which ruzstd does not check for such a block.
-            let descriptor = rng.between(0, 13 << 3) as u8;
-            let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
-            frame.extend_from_slice(&[0, descriptor]);
-            let blocks = 1 + rng.below(12);
-            let mut total = 0;
-            for n in 0..blocks {
-                let literals = rng.between(1, (1 << 20) - 1) as u32;
-                total += literals as usize;
-                let last = u32::from(n + 1 == blocks);
-                let header = last | 2 << 1 | 5 << 3;
-                frame.extend_from_slice(&header.to_le_bytes()[..3]);
-                frame.push((1 | 3 << 2 | (literals & 0xF) << 4) as u8);
-                frame.push((literals >> 4) as u8);
-                frame.push((literals >> 12) as u8);
-                frame.extend_from_slice(&[b'a', 0]);
-            }
-            let mut decoder = Decoder::new();
-            decoder.push(&frame);
-            let mut out = 0;
-            while let Some(bytes) = decoder.next().unwrap() {
-                assert!(bytes.len() <= window(descriptor) + MAX_BLOCK_OUTPUT);
-                out += bytes.len();
-            }
-            decoder.finish().unwrap();
-            assert_eq!(out, total);
-        });
-    }
-
-    #[test]
-    fn a_skippable_frame_is_discarded_as_it_arrives() {
-        testgen::run("a_skippable_frame_is_discarded_as_it_arrives", 50, |rng| {
-            let length = rng.between(1 << 20, u64::from(u32::MAX)) as u32;
-            let mut decoder = Decoder::new();
-            decoder.push(&0x184D_2A5Fu32.to_le_bytes());
-            decoder.push(&length.to_le_bytes());
-            let mut sent = 0;
-            while sent < 1 << 20 {
-                let size = 1 + rng.below(40_000);
-                let piece = rng.bytes(size);
-                sent += piece.len();
-                decoder.push(&piece);
-                while decoder.next().unwrap().is_some() {}
-                assert!(decoder.rest().is_empty(), "kept skipped bytes");
-            }
-            // The stream ended inside the skippable frame.
-            assert!(decoder.finish().is_err());
-        });
-    }
-
-    #[test]
-    fn corrupt_streams_never_decode_to_other_bytes() {
-        testgen::run("corrupt_streams_never_decode_to_other_bytes", 300, |rng| {
-            let content = self::content(rng);
-            let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
-            for _ in 0..1 + rng.below(4) {
-                let at = rng.below(stream.len());
-                stream[at] = rng.next() as u8;
-            }
-            // A changed stream may still be a valid one, such as a frame that
-            // declares a different window, but then its checksum holds and it
-            // decodes to the same content. It must not panic either way.
-            let mut decoder = Decoder::new();
-            let mut out = Vec::new();
-            for piece in stream.chunks(1 + rng.below(5000)) {
-                decoder.push(piece);
-                loop {
-                    match decoder.next() {
-                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
-                        Ok(None) => break,
-                        Err(Invalid) => return,
+    fn accept_element() -> impl Strategy<Value = AcceptElement> {
+        let names = &[
+            "text/event-stream",
+            "text/*",
+            "*/*",
+            "application/json",
+            "text/html",
+            "image/*",
+            "application/problem+json",
+        ];
+        let qualities = &[0u16, 1, 10, 100, 500, 999, 1000];
+        (
+            prop::sample::select(names),
+            any::<u16>(),
+            prop_oneof![2 => Just(false), 1 => Just(true)],
+            prop::sample::select(qualities),
+            prop_oneof![2 => Just(false), 1 => Just(true)],
+            prop::sample::select(&["", " "]),
+            any::<bool>(),
+            any::<usize>(),
+        )
+            .prop_map(
+                |(name, upper_mask, charset, quality, explicit_q, q_space, short_q, q_variant)| {
+                    AcceptElement {
+                        name,
+                        upper_mask,
+                        charset,
+                        quality,
+                        explicit_q,
+                        q_space,
+                        short_q,
+                        q_variant,
                     }
-                }
-            }
-            if decoder.finish().is_ok() {
-                assert!(out == content, "decoded a corrupt stream to other bytes");
-            }
-        });
+                },
+            )
+    }
+
+    /// `quality` thousandths as an `Accept` writes it, in one of its forms.
+    fn written_quality(quality: u16, short_q: bool, variant: usize) -> String {
+        match quality {
+            1000 => ["1", "1.", "1.0", "1.000"][variant % 4].to_owned(),
+            0 => ["0", "0.0", "0.000"][variant % 3].to_owned(),
+            q if q % 100 == 0 && short_q => format!("0.{}", q / 100),
+            q => format!("0.{q:03}"),
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct CodingPart {
+        name: &'static str,
+        upper_mask: u8,
+        lead: &'static str,
+        trail: &'static str,
+        extra_comma: bool,
+        split_field: bool,
+        header_name: &'static str,
+    }
+
+    fn coding_part() -> impl Strategy<Value = CodingPart> {
+        (
+            prop::sample::select(&["zstd", "gzip", "br", "identity", "zstd"]),
+            any::<u8>(),
+            prop::sample::select(&["", " ", "\t"]),
+            prop::sample::select(&["", " "]),
+            prop_oneof![4 => Just(false), 1 => Just(true)],
+            any::<bool>(),
+            prop::sample::select(&["content-encoding", "Content-Encoding"]),
+        )
+            .prop_map(
+                |(name, upper_mask, lead, trail, extra_comma, split_field, header_name)| {
+                    CodingPart {
+                        name,
+                        upper_mask,
+                        lead,
+                        trail,
+                        extra_comma,
+                        split_field,
+                        header_name,
+                    }
+                },
+            )
+    }
+
+    /// The quality a list of `(range, quality)` gives `text/event-stream`:
+    /// the best among the most specific ranges that match it.
+    fn model_quality(ranges: &[(&str, u16)]) -> u16 {
+        ["text/event-stream", "text/*", "*/*"]
+            .iter()
+            .find_map(|wanted| {
+                ranges
+                    .iter()
+                    .filter(|(name, _)| name == wanted)
+                    .map(|(_, quality)| *quality)
+                    .max()
+            })
+            .unwrap_or(0)
     }
 
     /// Chunks handed out one per receive, and a cancel switch.
@@ -854,33 +855,342 @@ mod tests {
         Body::new(&mut headers)
     }
 
-    #[tokio::test]
-    async fn decoding_pauses_between_batches_of_steps() {
-        testgen::run_async(
-            "decoding_pauses_between_batches_of_steps",
-            30,
-            async |rng| {
+    proptest! {
+        #![proptest_config(crate::property::config(200))]
+
+        #[test]
+        fn flushed_frames_decode_whatever_the_pieces(
+            specs in prop::collection::vec(flushed_frame_spec(), 1..=3),
+            chunks in chunk_plan(),
+        ) {
+            let mut stream = Vec::new();
+            let mut content = Vec::new();
+            // Each flushed block's content is released once its block has
+            // arrived, except the frame's last window, held until the frame
+            // ends.
+            let mut points = Vec::new();
+            for spec in specs {
+                let piece = render_content(&spec.pieces);
+                let size = spec.declare_size.then_some(piece.len() as u64);
+                let (frame, ends) = flushed_frame(&spec.plan, &piece, spec.descriptor, size);
+                let (base, frame_start) = (content.len(), stream.len());
+                let total = piece.len();
+                for (end, before) in ends {
+                    let held = if end == frame.len() {
+                        0
+                    } else {
+                        window(spec.descriptor)
+                    };
+                    points.push((
+                        frame_start + end,
+                        base + before.saturating_sub(held).min(total),
+                    ));
+                }
+                stream.extend_from_slice(&frame);
+                content.extend_from_slice(&piece);
+                if let Some(skipped) = spec.skippable {
+                    stream.extend_from_slice(&(0x184D_2A53u32).to_le_bytes());
+                    stream.extend_from_slice(&(skipped.len() as u32).to_le_bytes());
+                    stream.extend_from_slice(&skipped);
+                }
+            }
+            let released = |at: usize| {
+                points
+                    .iter()
+                    .filter(|(end, _)| *end <= at)
+                    .map(|(_, out)| *out)
+                    .max()
+                    .unwrap_or(0)
+            };
+            prop_assert_eq!(decode(&chunks, &stream, released, &content).unwrap(), content);
+        }
+
+        #[test]
+        fn a_truncated_stream_is_refused(
+            pieces in content_strategy(),
+            use_compressed in any::<bool>(),
+            plan in block_plan(),
+            cut_pick in any::<usize>(),
+            chunks in chunk_plan(),
+        ) {
+            let content = render_content(&pieces);
+            let stream = if use_compressed {
+                compress_to_vec(content.as_slice(), CompressionLevel::Fastest)
+            } else {
+                flushed_frame(&plan, &content, 7 << 3, None).0
+            };
+            let cut = 1 + (cut_pick % (stream.len() - 1));
+            let result = decode(&chunks, &stream[..cut], |_| 0, &content);
+            prop_assert!(
+                result.is_err(),
+                "decoded a stream cut at {cut} of {}",
+                stream.len()
+            );
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(60))]
+
+        #[test]
+        fn compressed_frames_decode_whatever_the_pieces(
+            piece_lists in prop::collection::vec(content_strategy(), 1..=3),
+            chunks in chunk_plan(),
+        ) {
+            let mut stream = Vec::new();
+            let mut content = Vec::new();
+            let mut ends = Vec::new();
+            for pieces in piece_lists {
+                let piece = render_content(&pieces);
+                stream.extend(compress_to_vec(piece.as_slice(), CompressionLevel::Fastest));
+                content.extend_from_slice(&piece);
+                ends.push((stream.len(), content.len()));
+            }
+            let released = |at: usize| {
+                ends.iter()
+                    .filter(|(end, _)| *end <= at)
+                    .map(|(_, out)| *out)
+                    .max()
+                    .unwrap_or(0)
+            };
+            prop_assert_eq!(decode(&chunks, &stream, released, &content).unwrap(), content);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(50))]
+
+        #[test]
+        fn a_window_past_the_limit_is_refused(
+            content in prop::collection::vec(any::<u8>(), 0..100),
+            plan in block_plan(),
+            chunks in chunk_plan(),
+        ) {
+            // Exactly 8 MiB, then the next window the descriptor can name.
+            let (largest, past) = ((23 - 10) << 3, ((23 - 10) << 3) | 1);
+            prop_assert_eq!(window(largest) as u64, MAX_WINDOW);
+            let (frame, _) = flushed_frame(&plan, &content, largest, None);
+            prop_assert_eq!(decode(&chunks, &frame, |_| 0, &content).unwrap(), content.as_slice());
+            let (frame, _) = flushed_frame(&plan, &content, past, None);
+            prop_assert!(decode(&chunks, &frame, |_| 0, &content).is_err());
+        }
+
+        #[test]
+        fn a_skippable_frame_is_discarded_as_it_arrives(
+            length in (1u32 << 20)..=u32::MAX,
+            pieces in prop::collection::vec((1usize..=40_000, any::<u8>()), 1..=32),
+        ) {
+            let mut decoder = Decoder::new();
+            decoder.push(&0x184D_2A5Fu32.to_le_bytes());
+            decoder.push(&length.to_le_bytes());
+            let mut sent = 0;
+            let mut steps = pieces.into_iter().cycle();
+            while sent < 1 << 20 {
+                let (size, fill) = steps.next().unwrap();
+                let piece = vec![fill; size];
+                sent += piece.len();
+                decoder.push(&piece);
+                while decoder.next().unwrap().is_some() {}
+                prop_assert!(decoder.rest().is_empty(), "kept skipped bytes");
+            }
+            // The stream ended inside the skippable frame.
+            prop_assert!(decoder.finish().is_err());
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(100))]
+
+        #[test]
+        fn frames_that_fail_their_checks_are_refused(
+            pieces in content_strategy(),
+            flip_at in 0usize..4,
+            flip_bit in 0u8..8,
+            delta in 1u64..=300,
+            add_not_sub in any::<bool>(),
+            plan in block_plan(),
+            chunks in chunk_plan(),
+        ) {
+            let content = render_content(&pieces);
+            // The encoder writes a checksum; flip one of its bits.
+            let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
+            prop_assert_ne!(stream[4] & 4, 0, "the encoder wrote no checksum");
+            let at = stream.len() - 1 - flip_at;
+            stream[at] ^= 1 << flip_bit;
+            prop_assert!(decode(&chunks, &stream, |_| 0, &content).is_err());
+
+            // A declared content size that the blocks do not match.
+            let actual = content.len() as u64;
+            let wrong = if add_not_sub || actual < delta {
+                actual + delta
+            } else {
+                actual - delta
+            };
+            let (frame, _) = flushed_frame(&plan, &content, 7 << 3, Some(wrong));
+            prop_assert!(decode(&chunks, &frame, |_| 0, &content).is_err());
+        }
+
+        #[test]
+        fn a_canceled_body_yields_nothing_more_and_drops_its_decoder(
+            content in prop::collection::vec(any::<u8>(), 2000..22_000),
+            plan in block_plan(),
+            reads_before_cancel in 0usize..3,
+        ) {
+            block_on(async {
+                // Many small blocks in one chunk, so the decoder holds
+                // complete blocks it has not decoded yet.
+                let (frame, _) = flushed_frame(&plan, &content, 0, None);
+                let mut source = Chunks {
+                    chunks: [frame].into(),
+                    canceled: false,
+                    pauses: 0,
+                };
+                let mut body = zstd_body();
+                for _ in 0..reads_before_cancel {
+                    let _ = body.read(&mut source).await;
+                }
+                source.canceled = true;
+                for _ in 0..3 {
+                    assert!(matches!(
+                        body.read(&mut source).await,
+                        Err(Stop::Canceled | Stop::Failed)
+                    ));
+                    assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
+                }
+            });
+        }
+
+        #[test]
+        fn a_finished_or_failed_body_drops_its_decoder(
+            pieces in content_strategy(),
+            corrupt in any::<bool>(),
+            cut_pick in any::<usize>(),
+            chunk_size in 1usize..=9000,
+        ) {
+            block_on(async {
+                let content = render_content(&pieces);
+                let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
+                if corrupt {
+                    stream.truncate(cut_pick % stream.len());
+                }
+                let mut source = Chunks {
+                    chunks: stream.chunks(chunk_size).map(<[u8]>::to_vec).collect(),
+                    canceled: false,
+                    pauses: 0,
+                };
+                let mut body = zstd_body();
+                let mut out = Vec::new();
+                let end = loop {
+                    match body.read(&mut source).await {
+                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
+                        other => break other,
+                    }
+                };
+                assert_eq!(end.is_err(), corrupt);
+                assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
+                // Later reads repeat the outcome.
+                assert_eq!(body.read(&mut source).await.is_err(), corrupt);
+            });
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(20))]
+
+        #[test]
+        fn one_step_decodes_at_most_one_block(
+            descriptor in 0u8..=(13 << 3),
+            block_literals in prop::collection::vec(1u32..((1 << 20) - 1), 1..=12),
+        ) {
+            // Compressed blocks of RLE literals and no sequences. Each claims
+            // up to the literals field's limit, past the format's block size,
+            // which ruzstd does not check for such a block.
+            let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
+            frame.extend_from_slice(&[0, descriptor]);
+            let blocks = block_literals.len();
+            let mut total = 0;
+            for (n, literals) in block_literals.into_iter().enumerate() {
+                total += literals as usize;
+                let last = u32::from(n + 1 == blocks);
+                let header = last | 2 << 1 | 5 << 3;
+                frame.extend_from_slice(&header.to_le_bytes()[..3]);
+                frame.push((1 | 3 << 2 | (literals & 0xF) << 4) as u8);
+                frame.push((literals >> 4) as u8);
+                frame.push((literals >> 12) as u8);
+                frame.extend_from_slice(&[b'a', 0]);
+            }
+            let mut decoder = Decoder::new();
+            decoder.push(&frame);
+            let mut out = 0;
+            while let Some(bytes) = decoder.next().unwrap() {
+                prop_assert!(bytes.len() <= window(descriptor) + MAX_BLOCK_OUTPUT);
+                out += bytes.len();
+            }
+            decoder.finish().unwrap();
+            prop_assert_eq!(out, total);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(300))]
+
+        #[test]
+        fn corrupt_streams_never_decode_to_other_bytes(
+            pieces in content_strategy(),
+            edits in prop::collection::vec((any::<usize>(), any::<u8>()), 1..=4),
+            chunk_size in 1usize..=5000,
+        ) {
+            let content = render_content(&pieces);
+            let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
+            for (at, byte) in edits {
+                let at = at % stream.len();
+                stream[at] = byte;
+            }
+            // A changed stream may still be a valid one, such as a frame that
+            // declares a different window, but then its checksum holds and it
+            // decodes to the same content. It must not panic either way.
+            let mut decoder = Decoder::new();
+            let mut out = Vec::new();
+            for piece in stream.chunks(chunk_size) {
+                decoder.push(piece);
+                loop {
+                    match decoder.next() {
+                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
+                        Ok(None) => break,
+                        Err(Invalid) => return Ok(()),
+                    }
+                }
+            }
+            if decoder.finish().is_ok() {
+                prop_assert!(out == content, "decoded a corrupt stream to other bytes");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(30))]
+
+        #[test]
+        fn decoding_pauses_between_batches_of_steps(
+            blocks in prop::collection::vec((0usize..3000, 0usize..MAX_BLOCK), 1..=30),
+        ) {
+            block_on(async {
                 // Runs of empty blocks, which decode to nothing, between blocks
                 // of a 128 KiB window's worth of content, all in one chunk.
                 let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
                 frame.extend_from_slice(&[0, 7 << 3]);
                 let (mut steps, mut content) = (1, Vec::new());
-                let blocks = 1 + rng.below(30);
-                for n in 0..blocks {
-                    let empty = rng.below(3000);
+                let total_blocks = blocks.len();
+                for (n, (empty, size)) in blocks.into_iter().enumerate() {
                     for _ in 0..empty {
                         frame.extend_from_slice(&[0, 0, 0]);
                     }
-                    let last = n + 1 == blocks;
-                    let size = rng.below(MAX_BLOCK);
+                    let last = n + 1 == total_blocks;
                     let header = u32::from(last) | 1 << 1 | (size as u32) << 3;
                     frame.extend_from_slice(&header.to_le_bytes()[..3]);
                     frame.push(b'z');
                     content.extend(std::iter::repeat_n(b'z', size));
                     steps += empty + 1;
-                    if last {
-                        break;
-                    }
                 }
                 let mut source = Chunks {
                     chunks: [frame].into(),
@@ -899,174 +1209,157 @@ mod tests {
                     "{} pauses for {steps} steps",
                     source.pauses
                 );
-            },
-        )
-        .await;
+            });
+        }
     }
 
-    #[tokio::test]
-    async fn a_canceled_body_yields_nothing_more_and_drops_its_decoder() {
-        testgen::run_async(
-            "a_canceled_body_yields_nothing_more_and_drops_its_decoder",
-            100,
-            async |rng| {
-                // Many small blocks in one chunk, so the decoder holds
-                // complete blocks it has not decoded yet.
-                let length = 2000 + rng.below(20_000);
-                let content = rng.bytes(length);
-                let (frame, _) = flushed_frame(rng, &content, 0, None);
-                let mut source = Chunks {
-                    chunks: [frame].into(),
-                    canceled: false,
-                    pauses: 0,
-                };
-                let mut body = zstd_body();
-                for _ in 0..rng.below(3) {
-                    let _ = body.read(&mut source).await;
+    proptest! {
+        #![proptest_config(crate::property::config(1000))]
+
+        #[test]
+        fn requests_ask_for_zstd_only_when_no_event_stream_can_answer(
+            raw_elements in prop::collection::vec(accept_element(), 0..5),
+            empty_insert in prop_oneof![3 => Just(None), 1 => any::<usize>().prop_map(Some)],
+            joiner in prop::sample::select(&[",", ", ", " ,"]),
+            broken in prop_oneof![
+                4 => Just(None),
+                1 => prop::sample::select(&["q=2", "q=0.1234", "q=.5", "q=1.5", "q=0.5;q=0.5"])
+                    .prop_map(Some),
+            ],
+            named in prop_oneof![5 => Just(false), 1 => Just(true)],
+        ) {
+            let ranges: Vec<(&str, u16)> = raw_elements
+                .iter()
+                .map(|el| (el.name, el.quality))
+                .collect();
+            let mut elements = Vec::new();
+            for el in &raw_elements {
+                let mut element: String = el
+                    .name
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        if i < 16 && ((el.upper_mask >> i) & 1) != 0 {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                if el.charset {
+                    element.push_str(" ; charset=utf-8");
                 }
-                source.canceled = true;
-                for _ in 0..3 {
-                    assert!(matches!(
-                        body.read(&mut source).await,
-                        Err(Stop::Canceled | Stop::Failed)
+                if el.quality != 1000 || el.explicit_q {
+                    element.push_str(&format!(
+                        ";{}q={}",
+                        el.q_space,
+                        written_quality(el.quality, el.short_q, el.q_variant)
                     ));
-                    assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
                 }
-            },
-        )
-        .await;
+                elements.push(element);
+            }
+            if let Some(at) = empty_insert {
+                let at = at % (elements.len() + 1);
+                elements.insert(at, String::new());
+            }
+            let value = elements.join(joiner);
+            let mut headers = vec![("Accept".to_owned(), value.clone())];
+            // A malformed element makes the daemon refuse the header.
+            if let Some(broken) = broken {
+                headers[0].1 = format!("{value},text/plain;{broken}");
+            }
+            if named {
+                headers.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
+            }
+            let before = headers.clone();
+            ask(&mut headers);
+            let asked = !named && broken.is_none() && model_quality(&ranges) == 0;
+            let mut expected = before.clone();
+            if asked {
+                expected.push(("accept-encoding".to_owned(), "zstd".to_owned()));
+            }
+            prop_assert_eq!(headers, expected, "{:?}", before);
+        }
     }
 
-    #[tokio::test]
-    async fn a_finished_or_failed_body_drops_its_decoder() {
-        testgen::run_async(
-            "a_finished_or_failed_body_drops_its_decoder",
-            100,
-            async |rng| {
-                let content = self::content(rng);
-                let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
-                let corrupt = rng.chance(1, 2);
-                if corrupt {
-                    stream.truncate(rng.below(stream.len()));
+    proptest! {
+        #![proptest_config(crate::property::config(500))]
+
+        #[test]
+        fn only_a_sole_zstd_coding_is_decoded(
+            parts in prop::collection::vec(coding_part(), 0..4),
+        ) {
+            let codings: Vec<&str> = parts.iter().map(|part| part.name).collect();
+            let mut headers = vec![
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("Content-Length".to_owned(), "12".to_owned()),
+            ];
+            let mut field = String::new();
+            for (n, part) in parts.iter().enumerate() {
+                let coding: String = part
+                    .name
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        if i < 8 && ((part.upper_mask >> i) & 1) != 0 {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                field.push_str(part.lead);
+                field.push_str(&coding);
+                field.push_str(part.trail);
+                if part.extra_comma {
+                    field.push_str(", ");
                 }
-                let mut source = Chunks {
-                    chunks: stream
-                        .chunks(1 + rng.below(9000))
-                        .map(<[u8]>::to_vec)
-                        .collect(),
-                    canceled: false,
-                    pauses: 0,
-                };
-                let mut body = zstd_body();
-                let mut out = Vec::new();
-                let end = loop {
-                    match body.read(&mut source).await {
-                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
-                        other => break other,
+                if n + 1 < parts.len() {
+                    if part.split_field {
+                        headers.push((part.header_name.to_owned(), std::mem::take(&mut field)));
+                    } else {
+                        field.push(',');
                     }
-                };
-                assert_eq!(end.is_err(), corrupt);
-                assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
-                // Later reads repeat the outcome.
-                assert_eq!(body.read(&mut source).await.is_err(), corrupt);
-            },
-        )
-        .await;
-    }
-
-    /// The quality a list of `(range, quality)` gives `text/event-stream`:
-    /// the best among the most specific ranges that match it.
-    fn model_quality(ranges: &[(&str, u16)]) -> u16 {
-        ["text/event-stream", "text/*", "*/*"]
-            .iter()
-            .find_map(|wanted| {
-                ranges
-                    .iter()
-                    .filter(|(name, _)| name == wanted)
-                    .map(|(_, quality)| *quality)
-                    .max()
-            })
-            .unwrap_or(0)
-    }
-
-    /// `quality` thousandths as an `Accept` writes it, in one of its forms.
-    fn written_quality(rng: &mut Rng, quality: u16) -> String {
-        match quality {
-            1000 => rng.pick(&["1", "1.", "1.0", "1.000"]).to_string(),
-            0 => rng.pick(&["0", "0.0", "0.000"]).to_string(),
-            q if q % 100 == 0 && rng.chance(1, 2) => format!("0.{}", q / 100),
-            q => format!("0.{q:03}"),
+                }
+            }
+            if !parts.is_empty() {
+                headers.push(("content-encoding".to_owned(), field));
+            }
+            let before = headers.clone();
+            let sole = codings == ["zstd"];
+            prop_assert_eq!(coded(&mut headers), sole, "{:?}", before);
+            if sole {
+                prop_assert_eq!(
+                    headers,
+                    vec![("content-type".to_owned(), "application/json".to_owned())]
+                );
+            } else {
+                prop_assert_eq!(headers, before);
+            }
         }
     }
 
     #[test]
-    fn requests_ask_for_zstd_only_when_no_event_stream_can_answer() {
-        testgen::run(
-            "requests_ask_for_zstd_only_when_no_event_stream_can_answer",
-            1000,
-            |rng| {
-                let names = [
-                    "text/event-stream",
-                    "text/*",
-                    "*/*",
-                    "application/json",
-                    "text/html",
-                    "image/*",
-                    "application/problem+json",
-                ];
-                let ranges: Vec<(&str, u16)> = (0..rng.below(5))
-                    .map(|_| {
-                        let quality = *rng.pick(&[0, 1, 10, 100, 500, 999, 1000]);
-                        (*rng.pick(&names), quality)
-                    })
-                    .collect();
-                let mut elements = Vec::new();
-                for (name, quality) in &ranges {
-                    let name: String = name
-                        .chars()
-                        .map(|c| {
-                            if rng.chance(1, 3) {
-                                c.to_ascii_uppercase()
-                            } else {
-                                c
-                            }
-                        })
-                        .collect();
-                    let mut element = name;
-                    if rng.chance(1, 3) {
-                        element.push_str(" ; charset=utf-8");
-                    }
-                    if *quality != 1000 || rng.chance(1, 3) {
-                        let space = *rng.pick(&["", " "]);
-                        element.push_str(&format!(";{space}q={}", written_quality(rng, *quality)));
-                    }
-                    elements.push(element);
-                }
-                if rng.chance(1, 4) {
-                    elements.insert(rng.below(elements.len() + 1), String::new());
-                }
-                let value = elements.join(*rng.pick(&[",", ", ", " ,"]));
-                let mut headers = vec![("Accept".to_owned(), value.clone())];
-                // A malformed element makes the daemon refuse the header.
-                let malformed = rng.chance(1, 5);
-                if malformed {
-                    let broken = *rng.pick(&["q=2", "q=0.1234", "q=.5", "q=1.5", "q=0.5;q=0.5"]);
-                    headers[0].1 = format!("{value},text/plain;{broken}");
-                }
-                let named = rng.chance(1, 6);
-                if named {
-                    headers.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
-                }
-                let before = headers.clone();
-                ask(&mut headers);
-                let asked = !named && !malformed && model_quality(&ranges) == 0;
-                let mut expected = before.clone();
-                if asked {
-                    expected.push(("accept-encoding".to_owned(), "zstd".to_owned()));
-                }
-                assert_eq!(headers, expected, "{before:?}");
-            },
-        );
+    fn empty_and_skippable_only_bodies_follow_frame_rules() {
+        // A coded body must hold a frame; a skippable frame is not one.
+        assert!(Decoder::new().finish().is_err());
+        let mut skipped = 0x184D_2A50u32.to_le_bytes().to_vec();
+        skipped.extend_from_slice(&0u32.to_le_bytes());
+        let chunks = [(2, usize::MAX)];
+        assert!(decode(&chunks, &skipped, |_| 0, &[]).is_err());
+        // A frame of nothing is a complete, empty body.
+        let empty = compress_to_vec(&[][..], CompressionLevel::Fastest);
+        assert_eq!(decode(&chunks, &empty, |_| 0, &[]).unwrap(), b"");
+        let plan = BlockPlan {
+            splits: vec![],
+            trailing_empty: 0,
+        };
+        let (empty, _) = flushed_frame(&plan, &[], 0, Some(0));
+        assert_eq!(decode(&chunks, &empty, |_| 0, &[]).unwrap(), b"");
+    }
+
+    #[test]
+    fn missing_or_oversized_accept_matches_zstd_policy() {
         // No Accept at all asks for zstd; an oversized one does not.
         let mut plain = vec![];
         ask(&mut plain);
@@ -1077,61 +1370,5 @@ mod tests {
         let mut long = vec![("accept".to_owned(), "application/json,".repeat(500))];
         ask(&mut long);
         assert_eq!(long.len(), 1);
-    }
-
-    #[test]
-    fn only_a_sole_zstd_coding_is_decoded() {
-        testgen::run("only_a_sole_zstd_coding_is_decoded", 500, |rng| {
-            // A coding list, split over fields at arbitrary commas, with
-            // arbitrary case, spacing, and empty elements.
-            let codings: Vec<&str> = (0..rng.below(4))
-                .map(|_| *rng.pick(&["zstd", "gzip", "br", "identity", "zstd"]))
-                .collect();
-            let mut headers = vec![
-                ("content-type".to_owned(), "application/json".to_owned()),
-                ("Content-Length".to_owned(), "12".to_owned()),
-            ];
-            let mut field = String::new();
-            for (n, coding) in codings.iter().enumerate() {
-                let coding: String = coding
-                    .chars()
-                    .map(|c| {
-                        if rng.chance(1, 2) {
-                            c.to_ascii_uppercase()
-                        } else {
-                            c
-                        }
-                    })
-                    .collect();
-                field.push_str(rng.pick(&["", " ", "\t"]));
-                field.push_str(&coding);
-                field.push_str(rng.pick(&["", " "]));
-                if rng.chance(1, 5) {
-                    field.push_str(", ");
-                }
-                if n + 1 < codings.len() {
-                    if rng.chance(1, 2) {
-                        let name = *rng.pick(&["content-encoding", "Content-Encoding"]);
-                        headers.push((name.to_owned(), std::mem::take(&mut field)));
-                    } else {
-                        field.push(',');
-                    }
-                }
-            }
-            if !codings.is_empty() {
-                headers.push(("content-encoding".to_owned(), field));
-            }
-            let before = headers.clone();
-            let sole = codings == ["zstd"];
-            assert_eq!(coded(&mut headers), sole, "{before:?}");
-            if sole {
-                assert_eq!(
-                    headers,
-                    vec![("content-type".to_owned(), "application/json".to_owned())]
-                );
-            } else {
-                assert_eq!(headers, before);
-            }
-        });
     }
 }

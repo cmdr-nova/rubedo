@@ -1285,7 +1285,7 @@ mod tests {
         Arrival, Grant, Line, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace,
         Roster, Slot, Slots, grant_outcome, lock_within, read_limited,
     };
-    use crate::testgen;
+    use proptest::prelude::*;
     use reqwest::StatusCode;
     use std::{
         collections::{HashMap, VecDeque},
@@ -1518,29 +1518,55 @@ mod tests {
         replaced: bool,
     }
 
-    #[test]
-    fn generated_admissions_and_ends_keep_the_budget() {
-        const SIGNERS: [&str; 4] = ["a", "b", "c", "d"];
-        testgen::run(
-            "generated_admissions_and_ends_keep_the_budget",
-            400,
-            |rng| {
-                let max = rng.between(1, 6) as usize;
-                let per_signer = rng.between(1, 4) as usize;
-                let signers = &SIGNERS[..rng.between(1, 4) as usize];
-                let slots = Slots::new(max, per_signer);
-                let mut live: Vec<Held> = Vec::new();
-                // The model: each signer's connection ids in admission order.
-                let mut model: HashMap<String, VecDeque<u64>> = HashMap::new();
-                for _ in 0..rng.between(1, 80) {
-                    if live.is_empty() || rng.chance(3, 5) {
-                        let signer = *rng.pick(signers);
+    #[derive(Clone, Debug)]
+    enum RosterOp {
+        Admit(usize),
+        End(usize),
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(400))]
+
+        #[test]
+        fn generated_admissions_and_ends_keep_the_budget(
+            max in 1usize..=6,
+            per_signer in 1usize..=4,
+            signer_count in 1usize..=4,
+            ops in prop::collection::vec(
+                prop_oneof![
+                    3 => (0usize..4).prop_map(RosterOp::Admit),
+                    2 => any::<usize>().prop_map(RosterOp::End),
+                ],
+                1..=80,
+            ),
+        ) {
+            const SIGNERS: [&str; 4] = ["a", "b", "c", "d"];
+            let signers = &SIGNERS[..signer_count];
+            let slots = Slots::new(max, per_signer);
+            let mut live: Vec<Held> = Vec::new();
+            // The model: each signer's connection ids in admission order.
+            let mut model: HashMap<String, VecDeque<u64>> = HashMap::new();
+            for op in ops {
+                match op {
+                    RosterOp::End(pick) if !live.is_empty() => {
+                        // Ending a replaced connection is the race with eviction.
+                        let ended = live.swap_remove(pick % live.len());
+                        if !ended.replaced {
+                            let held = model.get_mut(&ended.slot.signer).unwrap();
+                            held.retain(|id| *id != ended.slot.id);
+                            if held.is_empty() {
+                                model.remove(&ended.slot.signer);
+                            }
+                        }
+                    }
+                    RosterOp::Admit(pick) | RosterOp::End(pick) => {
+                        let signer = signers[pick % signers.len()];
                         let held = model.get(signer).map_or(0, VecDeque::len);
                         let total: usize = model.values().map(VecDeque::len).sum();
                         let victim = if held >= per_signer {
                             Some(model.get_mut(signer).unwrap().pop_front().unwrap())
                         } else if total >= max {
-                            assert!(slots.reserve(signer).is_none(), "{signer}");
+                            prop_assert!(slots.reserve(signer).is_none(), "{signer}");
                             continue;
                         } else {
                             None
@@ -1552,54 +1578,44 @@ mod tests {
                             .push_back(slot.id);
                         if let Some(victim) = victim {
                             let held = live.iter_mut().find(|held| held.slot.id == victim).unwrap();
-                            assert!(!held.replaced);
-                            assert_eq!(held.slot.evicted.try_recv(), Ok(()), "{victim}");
+                            prop_assert!(!held.replaced);
+                            prop_assert_eq!(held.slot.evicted.try_recv(), Ok(()), "{}", victim);
                             held.replaced = true;
                         }
                         live.push(Held {
                             slot,
                             replaced: false,
                         });
-                    } else {
-                        // Ending a replaced connection is the race with eviction.
-                        let ended = live.swap_remove(rng.below(live.len()));
-                        if !ended.replaced {
-                            let held = model.get_mut(&ended.slot.signer).unwrap();
-                            held.retain(|id| *id != ended.slot.id);
-                            if held.is_empty() {
-                                model.remove(&ended.slot.signer);
-                            }
-                        }
-                    }
-                    let roster = slots.roster.lock().unwrap();
-                    let tracked: HashMap<String, VecDeque<u64>> = roster
-                        .signers
-                        .iter()
-                        .map(|(signer, held)| {
-                            (signer.clone(), held.iter().map(|(id, _)| *id).collect())
-                        })
-                        .collect();
-                    assert_eq!(tracked, model);
-                    assert!(tracked.values().all(|held| held.len() <= per_signer));
-                    let total: usize = tracked.values().map(VecDeque::len).sum();
-                    assert_eq!(roster.total, total);
-                    assert!(total <= max);
-                    drop(roster);
-                    let mut current: Vec<u64> = live
-                        .iter()
-                        .filter(|held| !held.replaced)
-                        .map(|held| held.slot.id)
-                        .collect();
-                    current.sort_unstable();
-                    let mut expected: Vec<u64> = model.values().flatten().copied().collect();
-                    expected.sort_unstable();
-                    assert_eq!(current, expected);
-                    for held in live.iter_mut().filter(|held| !held.replaced) {
-                        assert_eq!(held.slot.evicted.try_recv(), Err(TryRecvError::Empty));
                     }
                 }
-            },
-        );
+                let roster = slots.roster.lock().unwrap();
+                let tracked: HashMap<String, VecDeque<u64>> = roster
+                    .signers
+                    .iter()
+                    .map(|(signer, held)| {
+                        (signer.clone(), held.iter().map(|(id, _)| *id).collect())
+                    })
+                    .collect();
+                prop_assert_eq!(&tracked, &model);
+                prop_assert!(tracked.values().all(|held| held.len() <= per_signer));
+                let total: usize = tracked.values().map(VecDeque::len).sum();
+                prop_assert_eq!(roster.total, total);
+                prop_assert!(total <= max);
+                drop(roster);
+                let mut current: Vec<u64> = live
+                    .iter()
+                    .filter(|held| !held.replaced)
+                    .map(|held| held.slot.id)
+                    .collect();
+                current.sort_unstable();
+                let mut expected: Vec<u64> = model.values().flatten().copied().collect();
+                expected.sort_unstable();
+                prop_assert_eq!(current, expected);
+                for held in live.iter_mut().filter(|held| !held.replaced) {
+                    prop_assert_eq!(held.slot.evicted.try_recv(), Err(TryRecvError::Empty));
+                }
+            }
+        }
     }
 
     fn waiting(arrival: Arrival) -> super::Waiting {

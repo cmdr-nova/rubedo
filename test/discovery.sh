@@ -39,7 +39,10 @@ run_suite() {
   gleam) (cd apps/albedo && gleam test) ;;
   packages) test/packages.sh test ;;
   contracts) python3 test/contract/run.py ;;
-  rust) cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml ;;
+  rust)
+    cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &&
+      cargo test --quiet --release --locked --manifest-path native/iroh/Cargo.toml -- --skip=transport_test
+    ;;
   python) python3 test/python_test_runner.py --jobs 4 "${python_suites[@]}" ;;
   go) go -C cli test -count=1 "${go_packages[@]}" ;;
   heic) env PYTHONPATH=test "$ALBEDO_PHOTON_TEST_PYTHON" tools/photon/test/normalize_heic_test.py ;;

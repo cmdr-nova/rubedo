@@ -30,6 +30,7 @@ WRAPPERS = {
     "web/scripts/property.mjs",
     "test/hypothesis_profiles.py",
     "native/render/src/property.rs",
+    "native/iroh/src/property.rs",
 }
 
 DOCS = "robot-docs/testing.md#seeds-and-budgets"

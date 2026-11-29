@@ -375,9 +375,9 @@ mod tests {
         Daemon, RELAY_HEADER, SIGNER_HEADER, STREAM_HEADER, UPLOAD_TOTAL_TIMEOUT, UpstreamTimeout,
         request_header_allowed, upstream_timeout,
     };
-    use crate::testgen::{self, Rng};
     use futures_util::poll;
-    use http::{HeaderName, header};
+    use http::{HeaderMap, HeaderName, header};
+    use proptest::prelude::*;
     use std::{pin::pin, task::Poll, time::Duration};
     use tokio::{sync::watch, time};
 
@@ -385,131 +385,207 @@ mod tests {
     const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
     const RELAY: &str = "https://relay.example.org/";
 
+    const HEADER_NAMES: &[&str] = &[
+        "authorization",
+        "x-albedo-iroh-signer",
+        "x-albedo-iroh-stream",
+        "x-albedo-iroh-relay",
+        "host",
+        "origin",
+        "upgrade",
+        "connection",
+        "transfer-encoding",
+        "content-length",
+        "cookie",
+        "forwarded",
+        "x-forwarded-for",
+        "proxy-authorization",
+        "te",
+        "expect",
+        "accept",
+        "accept-encoding",
+        "content-type",
+        "if-match",
+        "if-none-match",
+        "last-event-id",
+        "range",
+        "if-range",
+        "x-custom",
+    ];
+
+    fn text(max: usize) -> impl Strategy<Value = String> {
+        const PIECES: &[&str] = &[
+            "a",
+            "Z",
+            "0",
+            "-",
+            "_",
+            ".",
+            "/",
+            " ",
+            "\"",
+            "\\",
+            "\0",
+            "\n",
+            "\t",
+            "\u{7f}",
+            ",",
+            ":",
+            "{",
+            "}",
+            "é",
+            "→",
+            "\u{1f600}",
+            "\u{2028}",
+            "%",
+            "=",
+        ];
+        prop::collection::vec(prop::sample::select(PIECES), 0..=max)
+            .prop_map(|pieces| pieces.concat())
+    }
+
+    fn cased_header_name() -> impl Strategy<Value = String> {
+        (prop::sample::select(HEADER_NAMES), any::<u32>()).prop_map(|(name, upper_mask)| {
+            name.chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if i < 32 && ((upper_mask >> i) & 1) != 0 {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        })
+    }
+
     /// A header name a peer might send, in any case, sometimes malformed.
-    fn header_name(rng: &mut Rng) -> String {
-        let name = *rng.pick(&[
-            "authorization",
-            "x-albedo-iroh-signer",
-            "x-albedo-iroh-stream",
-            "x-albedo-iroh-relay",
-            "host",
-            "origin",
-            "upgrade",
-            "connection",
-            "transfer-encoding",
-            "content-length",
-            "cookie",
-            "forwarded",
-            "x-forwarded-for",
-            "proxy-authorization",
-            "te",
-            "expect",
-            "accept",
-            "accept-encoding",
-            "content-type",
-            "if-match",
-            "if-none-match",
-            "last-event-id",
-            "range",
-            "if-range",
-            "x-custom",
-        ]);
-        let mut name: String = name
-            .chars()
-            .map(|c| {
-                if rng.chance(1, 4) {
-                    c.to_ascii_uppercase()
-                } else {
-                    c
+    fn header_name() -> impl Strategy<Value = String> {
+        const ODD: &[&str] = &[" ", "\t", "\n", "\r", "\0", ":", "é", "\u{7f}"];
+        (
+            cased_header_name(),
+            prop_oneof![11 => Just(None), 1 => (any::<usize>(), prop::sample::select(ODD)).prop_map(Some)],
+            prop_oneof![19 => Just(false), 1 => Just(true)],
+        )
+            .prop_map(|(mut name, insertion, clear)| {
+                if let Some((at, odd)) = insertion {
+                    let at = at % (name.len() + 1);
+                    name.insert_str(at, odd);
                 }
+                if clear {
+                    name.clear();
+                }
+                name
             })
-            .collect();
-        if rng.chance(1, 12) {
-            let at = rng.below(name.len() + 1);
-            let odd = *rng.pick(&[" ", "\t", "\n", "\r", "\0", ":", "é", "\u{7f}"]);
-            name.insert_str(at, odd);
-        }
-        if rng.chance(1, 20) {
-            name = String::new();
-        }
-        name
     }
 
-    fn header_value(rng: &mut Rng) -> String {
-        match rng.below(4) {
-            0 => format!("Bearer {}", rng.text(8)),
-            1 => SIGNER.chars().rev().collect(),
-            2 => rng.text(20),
-            _ => "application/json".into(),
-        }
+    fn header_value() -> impl Strategy<Value = String> {
+        prop_oneof![
+            text(8).prop_map(|token| format!("Bearer {token}")),
+            Just(SIGNER.chars().rev().collect()),
+            text(20),
+            Just("application/json".into()),
+        ]
     }
 
-    #[test]
-    fn forwarded_requests_carry_only_the_companions_credentials() {
-        let daemon = Daemon::new(4321, TOKEN).unwrap();
+    fn valid_header_value() -> impl Strategy<Value = String> {
+        let token = prop::collection::vec(
+            prop::sample::select(b"abcdefghijklmnopqrstuvwxyz0123456789-_."),
+            0..=12,
+        )
+        .prop_map(|bytes| String::from_utf8(bytes).expect("ASCII token"));
+        prop_oneof![
+            token.clone().prop_map(|v| format!("Bearer {v}")),
+            Just(SIGNER.chars().rev().collect()),
+            token,
+            Just("application/json".into()),
+        ]
+    }
+
+    fn assert_forwarded_only_companions_credentials(
+        headers: &HeaderMap,
+        peer: &[(String, String)],
+    ) -> std::result::Result<(), TestCaseError> {
         let signer_header = HeaderName::from_static(SIGNER_HEADER);
         let stream_header = HeaderName::from_static(STREAM_HEADER);
         let relay_header = HeaderName::from_static(RELAY_HEADER);
-        let mut forwarded = 0;
-        testgen::run(
-            "forwarded_requests_carry_only_the_companions_credentials",
-            3000,
-            |rng| {
-                let peer: Vec<(String, String)> = (0..rng.below(10))
-                    .map(|_| (header_name(rng), header_value(rng)))
-                    .collect();
-                let Ok(headers) = daemon.forwarded_headers(SIGNER, RELAY, 41, peer.clone()) else {
-                    // A malformed header refuses the whole request.
-                    return;
-                };
-                forwarded += 1;
-                let all = |name: &HeaderName| -> Vec<&[u8]> {
-                    headers
-                        .get_all(name)
-                        .iter()
-                        .map(http::HeaderValue::as_bytes)
-                        .collect()
-                };
-                let bearer = format!("Bearer {TOKEN}");
-                assert_eq!(all(&header::AUTHORIZATION), [bearer.as_bytes()], "{peer:?}");
-                assert_eq!(all(&signer_header), [SIGNER.as_bytes()], "{peer:?}");
-                assert_eq!(all(&stream_header), [b"41"], "{peer:?}");
-                assert_eq!(all(&relay_header), [RELAY.as_bytes()], "{peer:?}");
-                for name in headers.keys() {
-                    if *name == header::AUTHORIZATION
-                        || *name == signer_header
-                        || *name == stream_header
-                        || *name == relay_header
-                    {
-                        continue;
-                    }
-                    assert!(request_header_allowed(name), "{name} from {peer:?}");
-                    let sent: Vec<&[u8]> = peer
-                        .iter()
-                        .filter(|(sent, _)| sent.eq_ignore_ascii_case(name.as_str()))
-                        .map(|(_, value)| value.as_bytes())
-                        .collect();
-                    assert_eq!(all(name), sent, "{name} from {peer:?}");
-                }
-                for forbidden in [
-                    header::HOST,
-                    header::ORIGIN,
-                    header::UPGRADE,
-                    header::CONNECTION,
-                    header::TRANSFER_ENCODING,
-                    header::CONTENT_LENGTH,
-                    header::COOKIE,
-                    header::FORWARDED,
-                    header::PROXY_AUTHORIZATION,
-                ] {
-                    assert!(
-                        !headers.contains_key(&forbidden),
-                        "{forbidden} from {peer:?}"
-                    );
-                }
-            },
+        let all = |name: &HeaderName| -> Vec<&[u8]> {
+            headers
+                .get_all(name)
+                .iter()
+                .map(http::HeaderValue::as_bytes)
+                .collect()
+        };
+        let bearer = format!("Bearer {TOKEN}");
+        prop_assert_eq!(
+            all(&header::AUTHORIZATION),
+            [bearer.as_bytes()],
+            "{:?}",
+            peer
         );
-        assert!(forwarded > 1000, "{forwarded}");
+        prop_assert_eq!(all(&signer_header), [SIGNER.as_bytes()], "{:?}", peer);
+        prop_assert_eq!(all(&stream_header), [b"41"], "{:?}", peer);
+        prop_assert_eq!(all(&relay_header), [RELAY.as_bytes()], "{:?}", peer);
+        for name in headers.keys() {
+            if *name == header::AUTHORIZATION
+                || *name == signer_header
+                || *name == stream_header
+                || *name == relay_header
+            {
+                continue;
+            }
+            prop_assert!(request_header_allowed(name), "{name} from {peer:?}");
+            let sent: Vec<&[u8]> = peer
+                .iter()
+                .filter(|(sent, _)| sent.eq_ignore_ascii_case(name.as_str()))
+                .map(|(_, value)| value.as_bytes())
+                .collect();
+            prop_assert_eq!(all(name), sent, "{} from {:?}", name, peer);
+        }
+        for forbidden in [
+            header::HOST,
+            header::ORIGIN,
+            header::UPGRADE,
+            header::CONNECTION,
+            header::TRANSFER_ENCODING,
+            header::CONTENT_LENGTH,
+            header::COOKIE,
+            header::FORWARDED,
+            header::PROXY_AUTHORIZATION,
+        ] {
+            prop_assert!(
+                !headers.contains_key(&forbidden),
+                "{forbidden} from {peer:?}"
+            );
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(1000))]
+
+        #[test]
+        fn valid_forwarded_requests_carry_only_the_companions_credentials(
+            peer in prop::collection::vec((cased_header_name(), valid_header_value()), 0..10),
+        ) {
+            let daemon = Daemon::new(4321, TOKEN).unwrap();
+            let headers = daemon
+                .forwarded_headers(SIGNER, RELAY, 41, peer.clone())
+                .expect("valid peer headers");
+            assert_forwarded_only_companions_credentials(&headers, &peer)?;
+        }
+
+        #[test]
+        fn forwarded_requests_carry_only_the_companions_credentials(
+            peer in prop::collection::vec((header_name(), header_value()), 0..10),
+        ) {
+            let daemon = Daemon::new(4321, TOKEN).unwrap();
+            let Ok(headers) = daemon.forwarded_headers(SIGNER, RELAY, 41, peer.clone()) else {
+                // A malformed header refuses the whole request.
+                return Ok(());
+            };
+            assert_forwarded_only_companions_credentials(&headers, &peer)?;
+        }
     }
 
     #[tokio::test(start_paused = true)]

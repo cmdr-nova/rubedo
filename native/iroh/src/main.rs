@@ -13,8 +13,8 @@ mod routes;
 #[cfg(test)]
 mod frame_selectors;
 
-#[cfg(test)]
-mod testgen;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod property;
 
 #[cfg(not(target_family = "wasm"))]
 #[tokio::main]

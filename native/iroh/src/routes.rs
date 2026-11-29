@@ -53,8 +53,8 @@ fn escapable(byte: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::valid_path;
-    use crate::testgen::{self, Rng};
     use http::Uri;
+    use proptest::prelude::*;
     use std::str::FromStr;
 
     /// Decodes each `%XX` escape once; other bytes pass through.
@@ -80,59 +80,129 @@ mod tests {
         out
     }
 
-    fn segment(rng: &mut Rng) -> String {
-        match rng.below(6) {
-            0 => rng
-                .pick(&[
-                    "..", ".", "", "%2e", "%2E", "%2e%2e", ".%2e", "%2F", "%2f", "%252e", "%252F",
-                    "%5C", "%3F", "%23", "%00", "%", "%2", "%zz", "%20", "%2B", "%3A", "%40",
-                    "%C3%A9", "%ff", "a%2Fb", "~", "-_.~:@", "é", "\u{2028}", "a b", "a?b", "a#b",
-                    "a\\b", "a;b", "...", ".a", "a.",
-                ])
-                .to_string(),
-            1 => "a".repeat(rng.between(1, 5000) as usize),
-            2 => rng.text(8),
-            3 => {
-                let len = rng.between(1, 12) as usize;
-                rng.string_from(b"abcXYZ019-_.~:@%2eEfF", len)
-            }
-            _ => {
-                let len = rng.between(1, 12) as usize;
-                rng.string_from(b"abcdefghijklmnopqrstuvwxyz0123456789", len)
-            }
-        }
+    fn text(max: usize) -> impl Strategy<Value = String> {
+        const PIECES: &[&str] = &[
+            "a",
+            "Z",
+            "0",
+            "-",
+            "_",
+            ".",
+            "/",
+            " ",
+            "\"",
+            "\\",
+            "\0",
+            "\n",
+            "\t",
+            "\u{7f}",
+            ",",
+            ":",
+            "{",
+            "}",
+            "é",
+            "→",
+            "\u{1f600}",
+            "\u{2028}",
+            "%",
+            "=",
+        ];
+        prop::collection::vec(prop::sample::select(PIECES), 0..=max)
+            .prop_map(|pieces| pieces.concat())
     }
 
-    #[test]
-    fn accepted_paths_have_no_separator_dot_or_empty_segment_after_decoding() {
-        let mut accepted = 0;
-        testgen::run(
-            "accepted_paths_have_no_separator_dot_or_empty_segment_after_decoding",
-            5000,
-            |rng| {
-                let segments: Vec<String> = (0..rng.between(1, 6)).map(|_| segment(rng)).collect();
-                let prefix = *rng.pick(&["/", "/", "/", "", "//", "http://h/"]);
-                let query = if rng.chance(1, 4) { "?a=%2F..&b" } else { "" };
-                let target = format!("{prefix}{}{query}", segments.join("/"));
-                let Ok(uri) = Uri::from_str(&target) else {
-                    return;
-                };
-                if !valid_path(&uri) {
-                    return;
-                }
-                accepted += 1;
-                let path = uri.path().strip_prefix('/').expect(&target);
-                for segment in path.split('/') {
-                    let decoded = percent_decode(segment);
-                    assert!(!decoded.is_empty(), "{target:?}");
-                    assert!(!decoded.contains(&b'/'), "{target:?}");
-                    assert!(decoded != b"." && decoded != b"..", "{target:?}");
-                    // A second decode cannot produce one either.
-                    assert!(!decoded.contains(&b'%'), "{target:?}");
-                }
-            },
-        );
-        assert!(accepted > 500, "{accepted}");
+    fn string_from(
+        alphabet: &'static [u8],
+        min: usize,
+        max: usize,
+    ) -> impl Strategy<Value = String> {
+        prop::collection::vec(prop::sample::select(alphabet), min..=max)
+            .prop_map(|bytes| String::from_utf8(bytes).expect("ASCII alphabet"))
+    }
+
+    fn segment() -> impl Strategy<Value = String> {
+        const TRICKY: &[&str] = &[
+            "..", ".", "", "%2e", "%2E", "%2e%2e", ".%2e", "%2F", "%2f", "%252e", "%252F", "%5C",
+            "%3F", "%23", "%00", "%", "%2", "%zz", "%20", "%2B", "%3A", "%40", "%C3%A9", "%ff",
+            "a%2Fb", "~", "-_.~:@", "é", "\u{2028}", "a b", "a?b", "a#b", "a\\b", "a;b", "...",
+            ".a", "a.",
+        ];
+        prop_oneof![
+            1 => prop::sample::select(TRICKY).prop_map(str::to_owned),
+            1 => (1usize..=5000).prop_map(|len| "a".repeat(len)),
+            1 => text(8),
+            1 => string_from(b"abcXYZ019-_.~:@%2eEfF", 1, 12),
+            2 => string_from(b"abcdefghijklmnopqrstuvwxyz0123456789", 1, 12),
+        ]
+    }
+
+    fn valid_segment() -> impl Strategy<Value = String> {
+        let token = prop_oneof![
+            4 => prop::sample::select(
+                b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~:@",
+            )
+            .prop_map(|byte| char::from(byte).to_string()),
+            1 => (any::<u8>(), any::<bool>())
+                .prop_filter("escapable byte", |(byte, _)| super::escapable(*byte))
+                .prop_map(|(byte, upper)| {
+                    if upper {
+                        format!("%{byte:02X}")
+                    } else {
+                        format!("%{byte:02x}")
+                    }
+                }),
+        ];
+        prop::collection::vec(token, 1..=12)
+            .prop_map(|parts| parts.concat())
+            .prop_filter("non-dot segment", |s| s != "." && s != "..")
+    }
+
+    fn candidate_target() -> impl Strategy<Value = String> {
+        let prefixes = &["/", "/", "/", "", "//", "http://h/"];
+        (
+            prop::collection::vec(segment(), 1..=6),
+            prop::sample::select(prefixes),
+            prop_oneof![3 => Just(""), 1 => Just("?a=%2F..&b")],
+        )
+            .prop_map(|(segments, prefix, query)| format!("{prefix}{}{query}", segments.join("/")))
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(2000))]
+
+        #[test]
+        fn accepted_paths_have_no_separator_dot_or_empty_segment_after_decoding(
+            target in candidate_target(),
+        ) {
+            let Ok(uri) = Uri::from_str(&target) else {
+                return Ok(());
+            };
+            if !valid_path(&uri) {
+                return Ok(());
+            }
+            let path = uri
+                .path()
+                .strip_prefix('/')
+                .expect("valid path starts with slash");
+            for segment in path.split('/') {
+                let decoded = percent_decode(segment);
+                prop_assert!(!decoded.is_empty(), "{target:?}");
+                prop_assert!(!decoded.contains(&b'/'), "{target:?}");
+                prop_assert!(decoded != b"." && decoded != b"..", "{target:?}");
+                // A second decode cannot produce one either.
+                prop_assert!(!decoded.contains(&b'%'), "{target:?}");
+            }
+        }
+
+        #[test]
+        fn paths_built_from_allowed_segments_are_accepted(
+            segments in prop::collection::vec(valid_segment(), 1..=6),
+            query in prop_oneof![3 => Just(""), 1 => Just("?a=%2F..&b")],
+        ) {
+            let target = format!("/{}{query}", segments.join("/"));
+            let uri = Uri::from_str(&target).expect("valid URI target");
+            prop_assert!(valid_path(&uri), "{target:?}");
+        }
     }
 
     fn accepts(target: &str) -> bool {

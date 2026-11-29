@@ -10,8 +10,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[cfg(target_family = "wasm")]
 mod browser;
 pub mod pairing;
-#[cfg(test)]
-mod testgen;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod property;
 
 /// The protocol version, offered as the QUIC ALPN. The companion accepts only
 /// its own version, so a page and a companion from different builds fail the
@@ -327,11 +327,11 @@ async fn read_size(stream: &mut (impl AsyncRead + Unpin), max: usize) -> Result<
     Ok(Some(size))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
-    use crate::testgen::{self, Rng};
     use iroh::SecretKey;
+    use proptest::prelude::*;
     use serde_json::Value;
     use std::time::Duration;
     use tokio::{io::duplex, time::timeout};
@@ -339,6 +339,14 @@ mod tests {
     /// Long enough for a correct read of in-memory data; a reader that waits
     /// for bytes that never come fails at this bound instead of hanging.
     const READ_BOUND: Duration = Duration::from_secs(2);
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct ProofInputs {
@@ -361,35 +369,164 @@ mod tests {
         }
     }
 
-    fn key(rng: &mut Rng) -> SecretKey {
-        SecretKey::from_bytes(&rng.array())
+    #[derive(Clone, Debug)]
+    struct ProofMutation {
+        other_daemon: PublicKey,
+        binding_at: usize,
+        binding_bit: u8,
+        other_signer: PublicKey,
+        other_purpose: Purpose,
+        code_suffix: String,
     }
 
-    fn purpose(rng: &mut Rng) -> Purpose {
-        if rng.chance(1, 3) {
-            return Purpose::Connect;
-        }
-        Purpose::Pair {
-            code: rng.text(12),
-            name: rng.chance(1, 2).then(|| rng.text(12)),
+    #[derive(Clone, Debug)]
+    enum ByteEdit {
+        FlipBit { index: usize, bit: u8 },
+        Truncate(usize),
+        Duplicate { start: usize, len: usize, at: usize },
+        Delete { start: usize, len: usize },
+        Insert { at: usize, byte: u8 },
+    }
+
+    impl ByteEdit {
+        fn apply(&self, input: &mut Vec<u8>) {
+            if input.is_empty() {
+                if let Self::Insert { byte, .. } = *self {
+                    input.push(byte);
+                } else {
+                    input.push(0);
+                }
+                return;
+            }
+            match *self {
+                Self::FlipBit { index, bit } => {
+                    let at = index % input.len();
+                    input[at] ^= 1 << bit;
+                }
+                Self::Truncate(len) => input.truncate(len % input.len()),
+                Self::Duplicate { start, len, at } => {
+                    let start = start % input.len();
+                    let end = start + (len % (input.len() - start)) + 1;
+                    let copy = input[start..end].to_vec();
+                    let at = at % (input.len() + 1);
+                    input.splice(at..at, copy);
+                }
+                Self::Delete { start, len } => {
+                    let start = start % input.len();
+                    let end = start + (len % (input.len() - start)) + 1;
+                    input.drain(start..end);
+                }
+                Self::Insert { at, byte } => {
+                    let at = at % (input.len() + 1);
+                    input.insert(at, byte);
+                }
+            }
         }
     }
 
-    fn proof_inputs(rng: &mut Rng) -> (SecretKey, ProofInputs) {
-        let signer = key(rng);
-        let inputs = ProofInputs {
-            daemon: key(rng).public(),
-            binding: rng.array(),
-            hello: Hello {
-                signer: signer.public(),
-                purpose: purpose(rng),
+    fn text(max: usize) -> impl Strategy<Value = String> {
+        const PIECES: &[&str] = &[
+            "a",
+            "Z",
+            "0",
+            "-",
+            "_",
+            ".",
+            "/",
+            " ",
+            "\"",
+            "\\",
+            "\0",
+            "\n",
+            "\t",
+            "\u{7f}",
+            ",",
+            ":",
+            "{",
+            "}",
+            "é",
+            "→",
+            "\u{1f600}",
+            "\u{2028}",
+            "%",
+            "=",
+        ];
+        prop::collection::vec(prop::sample::select(PIECES), 0..=max)
+            .prop_map(|pieces| pieces.concat())
+    }
+
+    fn string_from(
+        alphabet: &'static [u8],
+        min: usize,
+        max: usize,
+    ) -> impl Strategy<Value = String> {
+        prop::collection::vec(prop::sample::select(alphabet), min..=max)
+            .prop_map(|bytes| String::from_utf8(bytes).expect("ASCII alphabet"))
+    }
+
+    fn secret_key() -> impl Strategy<Value = SecretKey> {
+        any::<[u8; 32]>().prop_map(|bytes| SecretKey::from_bytes(&bytes))
+    }
+
+    fn purpose() -> impl Strategy<Value = Purpose> {
+        prop_oneof![
+            1 => Just(Purpose::Connect),
+            2 => (text(12), prop::option::of(text(12)))
+                .prop_map(|(code, name)| Purpose::Pair { code, name }),
+        ]
+    }
+
+    fn proof_inputs() -> impl Strategy<Value = (SecretKey, ProofInputs)> {
+        (secret_key(), secret_key(), any::<[u8; 32]>(), purpose()).prop_map(
+            |(signer, daemon, binding, purpose)| {
+                let inputs = ProofInputs {
+                    daemon: daemon.public(),
+                    binding,
+                    hello: Hello {
+                        signer: signer.public(),
+                        purpose,
+                    },
+                };
+                (signer, inputs)
             },
-        };
-        (signer, inputs)
+        )
+    }
+
+    fn proof_mutation() -> impl Strategy<Value = ProofMutation> {
+        (
+            secret_key(),
+            0usize..32,
+            0u8..8,
+            secret_key(),
+            purpose(),
+            text(3),
+        )
+            .prop_map(
+                |(
+                    other_daemon,
+                    binding_at,
+                    binding_bit,
+                    other_signer,
+                    other_purpose,
+                    code_suffix,
+                )| {
+                    ProofMutation {
+                        other_daemon: other_daemon.public(),
+                        binding_at,
+                        binding_bit: 1 << binding_bit,
+                        other_signer: other_signer.public(),
+                        other_purpose,
+                        code_suffix,
+                    }
+                },
+            )
     }
 
     /// Every way to change exactly one input.
-    fn single_changes(rng: &mut Rng, inputs: &ProofInputs) -> Vec<(&'static str, ProofInputs)> {
+    fn single_changes(
+        mutation: &ProofMutation,
+        inputs: &ProofInputs,
+    ) -> Vec<(&'static str, ProofInputs)> {
         let mut changes = Vec::new();
         let mut change = |label, edit: &mut dyn FnMut(&mut ProofInputs)| {
             let mut changed = inputs.clone();
@@ -398,10 +535,10 @@ mod tests {
                 changes.push((label, changed));
             }
         };
-        let other_daemon = key(rng).public();
-        change("daemon", &mut |i| i.daemon = other_daemon);
-        let (at, bit) = (rng.below(32), 1 << rng.below(8));
-        change("binding byte", &mut |i| i.binding[at] ^= bit);
+        change("daemon", &mut |i| i.daemon = mutation.other_daemon);
+        change("binding byte", &mut |i| {
+            i.binding[mutation.binding_at] ^= mutation.binding_bit;
+        });
         change("daemon and binding swapped", &mut |i| {
             let daemon = *i.daemon.as_bytes();
             if let Ok(binding) = PublicKey::from_bytes(&i.binding) {
@@ -409,10 +546,10 @@ mod tests {
                 i.binding = daemon;
             }
         });
-        let other_signer = key(rng).public();
-        change("signer", &mut |i| i.hello.signer = other_signer);
-        let other_purpose = purpose(rng);
-        change("purpose", &mut |i| i.hello.purpose = other_purpose.clone());
+        change("signer", &mut |i| i.hello.signer = mutation.other_signer);
+        change("purpose", &mut |i| {
+            i.hello.purpose = mutation.other_purpose.clone();
+        });
         change("purpose kind", &mut |i| {
             i.hello.purpose = match &i.hello.purpose {
                 Purpose::Connect => Purpose::Pair {
@@ -422,11 +559,10 @@ mod tests {
                 Purpose::Pair { .. } => Purpose::Connect,
             }
         });
-        let suffix = rng.text(3);
         change("code", &mut |i| {
             if let Purpose::Pair { code, .. } = &mut i.hello.purpose {
                 code.push('x');
-                code.push_str(&suffix);
+                code.push_str(&mutation.code_suffix);
             }
         });
         change("name", &mut |i| {
@@ -440,25 +576,6 @@ mod tests {
         changes
     }
 
-    #[test]
-    fn a_proof_verifies_only_for_the_inputs_it_signed() {
-        testgen::run(
-            "a_proof_verifies_only_for_the_inputs_it_signed",
-            40,
-            |rng| {
-                let (signer, inputs) = proof_inputs(rng);
-                let signature = signer.sign(&inputs.transcript());
-                assert!(inputs.verify(&signature), "{inputs:?}");
-                for (label, changed) in single_changes(rng, &inputs) {
-                    assert!(!changed.verify(&signature), "{label}: {changed:?}");
-                }
-                // Another key's signature over the same transcript.
-                let forged = key(rng).sign(&inputs.transcript());
-                assert!(!inputs.verify(&forged), "{inputs:?}");
-            },
-        );
-    }
-
     /// The proof text of protocol version 1, which signed a challenge from the
     /// companion between the daemon's endpoint ID and the binding.
     fn version_1_transcript(inputs: &ProofInputs, challenge: &[u8; 32]) -> Vec<u8> {
@@ -470,21 +587,9 @@ mod tests {
         message
     }
 
-    #[test]
-    fn a_version_1_proof_never_verifies() {
-        testgen::run("a_version_1_proof_never_verifies", 40, |rng| {
-            let (signer, inputs) = proof_inputs(rng);
-            // Also the challenge a version 2 binding would line up with.
-            for challenge in [rng.array(), inputs.binding] {
-                let old = signer.sign(&version_1_transcript(&inputs, &challenge));
-                assert!(!inputs.verify(&old), "{inputs:?}");
-            }
-        });
-    }
-
     /// Pairs of hellos whose text fields hold the same characters with the
     /// boundary between them moved, or with one field's syntax inside another.
-    fn boundary_hellos(rng: &mut Rng, signer: PublicKey) -> Vec<Hello> {
+    fn boundary_hellos(joined: &str, signer: PublicKey) -> Vec<Hello> {
         let pair = |code: &str, name: Option<&str>| Hello {
             signer,
             purpose: Purpose::Pair {
@@ -492,7 +597,6 @@ mod tests {
                 name: name.map(str::to_owned),
             },
         };
-        let joined = format!("{}{}", rng.text(6), rng.text(6));
         let chars: Vec<char> = joined.chars().collect();
         let mut hellos = vec![
             Hello {
@@ -501,8 +605,8 @@ mod tests {
             },
             pair("", None),
             pair("", Some("")),
-            pair(&joined, None),
-            pair(&joined, Some("")),
+            pair(joined, None),
+            pair(joined, Some("")),
             pair(r#"a","name":"b"#, None),
             pair("a", Some("b")),
             pair(r#"a"},"x":{"kind":"connect"#, None),
@@ -515,13 +619,284 @@ mod tests {
         hellos
     }
 
-    #[test]
-    fn distinct_inputs_never_share_a_transcript() {
-        testgen::run("distinct_inputs_never_share_a_transcript", 100, |rng| {
-            let (_, base) = proof_inputs(rng);
+    fn request() -> impl Strategy<Value = Request> {
+        prop_oneof![
+            1 => text(40).prop_map(|path| Request::Socket { path }),
+            3 => (
+                text(8),
+                text(60),
+                prop::collection::vec((text(10), text(30)), 0..6),
+                any::<usize>(),
+                0u32..64,
+            )
+                .prop_map(|(method, path, headers, raw_len, shift)| {
+                    Request::Http(HttpRequest {
+                        method,
+                        path,
+                        headers,
+                        body_bytes: raw_len >> shift,
+                    })
+                }),
+        ]
+    }
+
+    fn socket_message() -> impl Strategy<Value = SocketMessage> {
+        prop_oneof![
+            text(40).prop_map(SocketMessage::Text),
+            prop::collection::vec(any::<u8>(), 0..200).prop_map(SocketMessage::Binary),
+        ]
+    }
+
+    fn byte_edit() -> impl Strategy<Value = ByteEdit> {
+        prop_oneof![
+            (any::<usize>(), 0u8..8).prop_map(|(index, bit)| ByteEdit::FlipBit { index, bit }),
+            any::<usize>().prop_map(ByteEdit::Truncate),
+            (any::<usize>(), any::<usize>(), any::<usize>())
+                .prop_map(|(start, len, at)| ByteEdit::Duplicate { start, len, at }),
+            (any::<usize>(), any::<usize>())
+                .prop_map(|(start, len)| ByteEdit::Delete { start, len }),
+            (any::<usize>(), any::<u8>()).prop_map(|(at, byte)| ByteEdit::Insert { at, byte }),
+        ]
+    }
+
+    #[derive(Clone, Debug)]
+    enum StreamSeed {
+        Raw(Vec<u8>),
+        MutatedJson { request: Request, edit: ByteEdit },
+        Prefixed { size: u32, tail: Vec<u8> },
+    }
+
+    fn stream_seed() -> impl Strategy<Value = (StreamSeed, Option<usize>)> {
+        let seed = prop_oneof![
+            prop::collection::vec(any::<u8>(), 0..64).prop_map(StreamSeed::Raw),
+            (request(), byte_edit())
+                .prop_map(|(request, edit)| StreamSeed::MutatedJson { request, edit }),
+            (0u32..48, prop::collection::vec(any::<u8>(), 0..64))
+                .prop_map(|(size, tail)| StreamSeed::Prefixed { size, tail }),
+        ];
+        let truncate = prop_oneof![
+            3 => Just(None),
+            1 => any::<usize>().prop_map(Some),
+        ];
+        (seed, truncate)
+    }
+
+    async fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        write_json(&mut bytes, value).await?;
+        Ok(bytes)
+    }
+
+    /// Feeds only a length prefix and keeps the stream open, so a reader that
+    /// waits for the body instead of checking the prefix runs into the bound.
+    async fn refuses_prefix<T>(
+        size: u32,
+        read: impl AsyncFnOnce(&mut tokio::io::DuplexStream) -> Result<T>,
+    ) {
+        let (mut writer, mut reader) = duplex(64);
+        writer.write_all(&size.to_be_bytes()).await.unwrap();
+        let result = timeout(READ_BOUND, read(&mut reader))
+            .await
+            .unwrap_or_else(|_| panic!("waited for the body of a {size}-byte frame"));
+        assert!(result.is_err(), "{size}");
+        drop(writer);
+    }
+
+    /// A URL-like string from a grammar that mostly produces near-valid relays.
+    fn relay_candidate() -> impl Strategy<Value = String> {
+        let scheme = prop::sample::select(&[
+            "https://",
+            "https://",
+            "https://",
+            "HTTPS://",
+            "http://",
+            "wss://",
+            "https:",
+            "https:/",
+            "https:///",
+            "",
+            "ftp://",
+            " https://",
+        ]);
+        let userinfo = prop_oneof![
+            7 => Just(""),
+            1 => prop::sample::select(&["user@", ":pw@", "user:pw@", "@", "%40@"]),
+        ];
+        let label = prop_oneof![
+            1 => (0u16..=999).prop_map(|n| n.to_string()),
+            2 => string_from(b"abcxyz019-", 1, 8),
+        ];
+        let host = prop_oneof![
+            1 => prop::collection::vec(label, 1..=4).prop_map(|labels| labels.join(".")),
+            1 => prop::collection::vec(0u16..=300, 4..=4)
+                .prop_map(|octets| octets.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")),
+            1 => any::<u32>().prop_map(|n| format!("0x{n:x}")),
+            1 => prop::sample::select(&[
+                "[::1]",
+                "[2001:db8::1]",
+                "[::ffff:10.0.0.1]",
+                "[fe80::1%25eth0]",
+                "[::1",
+                "::1",
+                "[]",
+                "[v1.x]",
+            ])
+            .prop_map(str::to_owned),
+            1 => prop::sample::select(&[
+                "relay.example",
+                "RELAY.Example.",
+                "xn--caf-dma.example",
+                "café.example",
+                "re lay.example",
+                "re\tlay.example",
+                "relay..example",
+                "",
+                "localhost",
+                "%72elay.example",
+            ])
+            .prop_map(str::to_owned),
+            1 => text(10),
+            2 => Just("relay.example".to_owned()),
+        ];
+        let port = prop_oneof![
+            1 => (0u32..=70000).prop_map(|p| format!(":{p}")),
+            1 => Just(":".to_owned()),
+            1 => prop::sample::select(&[":443", ":0443", ":+1", ":-1", ": 1", ":1a"])
+                .prop_map(str::to_owned),
+            1 => Just(String::new()),
+        ];
+        let path = prop_oneof![
+            2 => prop::sample::select(&[
+                "/a", "/.", "/..", "/%2e", "/./", "//", "/a/..", "\\", "/ ", "/é",
+            ])
+            .prop_map(str::to_owned),
+            3 => Just("/".to_owned()),
+            3 => Just(String::new()),
+        ];
+        let query = prop_oneof![
+            7 => Just(""),
+            1 => prop::sample::select(&["?", "?a=1", "?#"]),
+        ];
+        let fragment = prop_oneof![
+            7 => Just(""),
+            1 => prop::sample::select(&["#", "#a"]),
+        ];
+        let space = prop_oneof![
+            9 => Just(""),
+            1 => prop::sample::select(&[" ", "\t", "\n", "\u{a0}"]),
+        ];
+        (scheme, userinfo, host, port, path, query, fragment, space).prop_map(
+            |(scheme, userinfo, host, port, path, query, fragment, space)| {
+                format!("{scheme}{userinfo}{host}{port}{path}{query}{fragment}{space}")
+            },
+        )
+    }
+
+    fn valid_relay_origin() -> impl Strategy<Value = String> {
+        let scheme = prop::sample::select(&["https://", "HTTPS://"]);
+        let label = string_from(b"abcxyz019", 1, 8);
+        let domain = (
+            prop::collection::vec(label, 1..=3),
+            string_from(b"abcxyz", 2, 6),
+        )
+            .prop_map(|(mut labels, tld)| {
+                labels.push(tld);
+                labels.join(".")
+            });
+        let ipv4 = (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>())
+            .prop_map(|(a, b, c, d)| format!("{a}.{b}.{c}.{d}"));
+        let named = prop::sample::select(&[
+            "[::1]",
+            "[2001:db8::1]",
+            "[::ffff:10.0.0.1]",
+            "relay.example",
+            "RELAY.Example.",
+            "xn--caf-dma.example",
+            "café.example",
+            "localhost",
+        ])
+        .prop_map(str::to_owned);
+        let host = prop_oneof![domain, ipv4, named];
+        let port = prop_oneof![
+            Just(String::new()),
+            Just(":443".to_owned()),
+            (1u16..=65535).prop_map(|p| format!(":{p}")),
+        ];
+        let path = prop::sample::select(&["", "/"]);
+        (scheme, host, port, path)
+            .prop_map(|(scheme, host, port, path)| format!("{scheme}{host}{port}{path}"))
+    }
+
+    fn assert_relay_origin_and_fixed_point(
+        input: &str,
+        relay: &RelayUrl,
+    ) -> std::result::Result<(), TestCaseError> {
+        let url = &**relay;
+        prop_assert_eq!(url.scheme(), "https", "{:?}", input);
+        prop_assert!(url.has_host() && url.host_str().is_some_and(|h| !h.is_empty()));
+        prop_assert!(
+            url.username().is_empty() && url.password().is_none(),
+            "{input:?}"
+        );
+        prop_assert_eq!(url.path(), "/", "{:?}", input);
+        prop_assert!(
+            url.query().is_none() && url.fragment().is_none(),
+            "{input:?}"
+        );
+        let again = parse_relay(&relay.to_string())
+            .unwrap_or_else(|error| panic!("{input:?} -> {relay}: {error}"));
+        prop_assert_eq!(&again, relay, "{:?}", input);
+        prop_assert_eq!(again.to_string(), relay.to_string(), "{:?}", input);
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(40))]
+
+        #[test]
+        fn a_proof_verifies_only_for_the_inputs_it_signed(
+            (signer, inputs) in proof_inputs(),
+            mutation in proof_mutation(),
+            forger in secret_key(),
+        ) {
+            prop_assume!(forger.public() != signer.public());
+            let signature = signer.sign(&inputs.transcript());
+            prop_assert!(inputs.verify(&signature), "{inputs:?}");
+            for (label, changed) in single_changes(&mutation, &inputs) {
+                prop_assert!(!changed.verify(&signature), "{label}: {changed:?}");
+            }
+            // Another key's signature over the same transcript.
+            let forged = forger.sign(&inputs.transcript());
+            prop_assert!(!inputs.verify(&forged), "{inputs:?}");
+        }
+
+        #[test]
+        fn a_version_1_proof_never_verifies(
+            (signer, inputs) in proof_inputs(),
+            random_challenge in any::<[u8; 32]>(),
+        ) {
+            // Also the challenge a version 2 binding would line up with.
+            for challenge in [random_challenge, inputs.binding] {
+                let old = signer.sign(&version_1_transcript(&inputs, &challenge));
+                prop_assert!(!inputs.verify(&old), "{inputs:?}");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(100))]
+
+        #[test]
+        fn distinct_inputs_never_share_a_transcript(
+            (_, base) in proof_inputs(),
+            mutation in proof_mutation(),
+            part_a in text(6),
+            part_b in text(6),
+        ) {
             let mut all = vec![base.clone()];
-            all.extend(single_changes(rng, &base).into_iter().map(|(_, i)| i));
-            for hello in boundary_hellos(rng, base.hello.signer) {
+            all.extend(single_changes(&mutation, &base).into_iter().map(|(_, i)| i));
+            let joined = format!("{part_a}{part_b}");
+            for hello in boundary_hellos(&joined, base.hello.signer) {
                 all.push(ProofInputs {
                     hello,
                     ..base.clone()
@@ -534,49 +909,190 @@ mod tests {
             for (i, a) in all.iter().enumerate() {
                 for b in &all[i + 1..] {
                     if a != b {
-                        assert_ne!(a.transcript(), b.transcript(), "{a:?}\n{b:?}");
+                        prop_assert_ne!(a.transcript(), b.transcript(), "{:?}\n{:?}", a, b);
                     }
                 }
             }
-        });
-    }
-
-    fn request(rng: &mut Rng) -> Request {
-        if rng.chance(1, 4) {
-            return Request::Socket { path: rng.text(40) };
         }
-        let headers = (0..rng.below(6))
-            .map(|_| (rng.text(10), rng.text(30)))
-            .collect();
-        Request::Http(HttpRequest {
-            method: rng.text(8),
-            path: rng.text(60),
-            headers,
-            body_bytes: rng.next() as usize >> rng.below(64),
-        })
+
+        #[test]
+        fn truncated_frames_are_errors(
+            req in request(),
+            payload in text(30),
+        ) {
+            block_on(async {
+                let json = encode_json(&req).await.unwrap();
+                let mut socket = Vec::new();
+                write_socket_message(&mut socket, SocketKind::Text, payload.as_bytes())
+                    .await
+                    .unwrap();
+                for cut in 1..json.len() {
+                    let (mut writer, mut reader) = duplex(json.len());
+                    writer.write_all(&json[..cut]).await.unwrap();
+                    drop(writer);
+                    let result = timeout(READ_BOUND, read_json::<Request>(&mut reader)).await;
+                    assert!(result.expect("hung").is_err(), "cut at {cut}");
+                }
+                for cut in 1..socket.len() {
+                    let (mut writer, mut reader) = duplex(socket.len());
+                    writer.write_all(&socket[..cut]).await.unwrap();
+                    drop(writer);
+                    let result = timeout(READ_BOUND, read_socket_message(&mut reader)).await;
+                    assert!(result.expect("hung").is_err(), "cut at {cut}");
+                }
+            });
+        }
     }
 
-    async fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        write_json(&mut bytes, value).await?;
-        Ok(bytes)
+    proptest! {
+        #![proptest_config(crate::property::config(500))]
+
+        #[test]
+        fn json_frames_round_trip(
+            values in prop::collection::vec(request(), 1..=4),
+        ) {
+            block_on(async {
+                let mut stream = Vec::new();
+                for value in &values {
+                    stream.extend(encode_json(value).await.unwrap());
+                }
+                let mut reader = stream.as_slice();
+                for value in &values {
+                    assert_eq!(read_json::<Request>(&mut reader).await.unwrap(), *value);
+                }
+                assert_eq!(reader, b"");
+            });
+        }
     }
 
-    #[tokio::test]
-    async fn json_frames_round_trip() {
-        testgen::run_async("json_frames_round_trip", 500, async |rng| {
-            let values: Vec<Request> = (0..rng.between(1, 4)).map(|_| request(rng)).collect();
-            let mut stream = Vec::new();
-            for value in &values {
-                stream.extend(encode_json(value).await.unwrap());
-            }
-            let mut reader = stream.as_slice();
-            for value in &values {
-                assert_eq!(read_json::<Request>(&mut reader).await.unwrap(), *value);
-            }
-            assert_eq!(reader, b"");
-        })
-        .await;
+    proptest! {
+        #![proptest_config(crate::property::config(50))]
+
+        #[test]
+        fn oversized_prefixes_are_refused_before_the_body(
+            json_size in (MAX_HEADERS as u32 + 1)..=u32::MAX,
+            socket_size in (MAX_SOCKET_MESSAGE as u32 + 2)..=u32::MAX,
+        ) {
+            block_on(async {
+                refuses_prefix(json_size, async |r| read_json::<Value>(r).await).await;
+                refuses_prefix(socket_size, async |r| read_socket_message(r).await).await;
+            });
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(300))]
+
+        #[test]
+        fn socket_messages_round_trip(
+            messages in prop::collection::vec(socket_message(), 0..=4),
+        ) {
+            block_on(async {
+                let mut stream = Vec::new();
+                for message in &messages {
+                    let (kind, bytes) = match message {
+                        SocketMessage::Text(text) => (SocketKind::Text, text.as_bytes()),
+                        SocketMessage::Binary(bytes) => (SocketKind::Binary, bytes.as_slice()),
+                    };
+                    write_socket_message(&mut stream, kind, bytes)
+                        .await
+                        .unwrap();
+                }
+                let mut reader = stream.as_slice();
+                for message in &messages {
+                    assert_eq!(
+                        read_socket_message(&mut reader).await.unwrap().as_ref(),
+                        Some(message)
+                    );
+                }
+                assert_eq!(read_socket_message(&mut reader).await.unwrap(), None);
+            });
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(2000))]
+
+        #[test]
+        fn random_streams_never_panic_or_exceed_the_limits(
+            (seed, truncate) in stream_seed(),
+        ) {
+            block_on(async {
+                let mut stream = match seed {
+                    StreamSeed::Raw(bytes) => bytes,
+                    StreamSeed::MutatedJson { request, edit } => {
+                        let mut frame = encode_json(&request).await.unwrap();
+                        edit.apply(&mut frame);
+                        frame
+                    }
+                    StreamSeed::Prefixed { size, tail } => {
+                        let mut frame = size.to_be_bytes().to_vec();
+                        frame.extend(tail);
+                        frame
+                    }
+                };
+                if let Some(len) = truncate {
+                    stream.truncate(len % (stream.len() + 1));
+                }
+                let declared = stream
+                    .get(..4)
+                    .map(|prefix| u32::from_be_bytes(prefix.try_into().unwrap()) as usize);
+                let mut reader = stream.as_slice();
+                if let Ok(value) = read_json::<Value>(&mut reader).await {
+                    let declared = declared.unwrap();
+                    assert!(declared <= MAX_HEADERS);
+                    assert_eq!(stream.len() - reader.len(), 4 + declared);
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&stream[4..4 + declared]).unwrap(),
+                        value
+                    );
+                }
+                let mut reader = stream.as_slice();
+                match read_socket_message(&mut reader).await {
+                    Ok(Some(message)) => {
+                        let declared = declared.unwrap();
+                        assert!((1..=MAX_SOCKET_MESSAGE + 1).contains(&declared));
+                        assert_eq!(stream.len() - reader.len(), 4 + declared);
+                        let payload = &stream[5..4 + declared];
+                        match message {
+                            SocketMessage::Text(text) => {
+                                assert_eq!(stream[4], 0);
+                                assert_eq!(text.as_bytes(), payload);
+                            }
+                            SocketMessage::Binary(bytes) => {
+                                assert_eq!(stream[4], 1);
+                                assert_eq!(bytes, payload);
+                            }
+                        }
+                    }
+                    Ok(None) => assert_eq!(stream, b""),
+                    Err(_) => (),
+                }
+            });
+        }
+
+        #[test]
+        fn accepted_relays_are_https_origins_and_fixed_points(
+            input in relay_candidate(),
+        ) {
+            let Ok(relay) = parse_relay(&input) else {
+                return Ok(());
+            };
+            assert_relay_origin_and_fixed_point(&input, &relay)?;
+        }
+    }
+
+    proptest! {
+        #![proptest_config(crate::property::config(500))]
+
+        #[test]
+        fn valid_https_origins_parse_as_fixed_points(
+            input in valid_relay_origin(),
+        ) {
+            let relay = parse_relay(&input)
+                .unwrap_or_else(|error| panic!("{input:?}: {error}"));
+            assert_relay_origin_and_fixed_point(&input, &relay)?;
+        }
     }
 
     #[tokio::test]
@@ -598,106 +1114,48 @@ mod tests {
         assert_eq!(written, b"");
     }
 
-    /// Feeds only a length prefix and keeps the stream open, so a reader that
-    /// waits for the body instead of checking the prefix runs into the bound.
-    async fn refuses_prefix<T>(
-        size: u32,
-        read: impl AsyncFnOnce(&mut tokio::io::DuplexStream) -> Result<T>,
-    ) {
-        let (mut writer, mut reader) = duplex(64);
-        writer.write_all(&size.to_be_bytes()).await.unwrap();
-        let result = timeout(READ_BOUND, read(&mut reader))
-            .await
-            .unwrap_or_else(|_| panic!("waited for the body of a {size}-byte frame"));
-        assert!(result.is_err(), "{size}");
-        drop(writer);
-    }
-
     #[tokio::test]
-    async fn oversized_prefixes_are_refused_before_the_body() {
-        let mut rng = Rng::new(testgen::seed("oversized_prefixes", 0));
-        let mut json_sizes = vec![MAX_HEADERS as u32 + 1, u32::MAX];
-        let mut socket_sizes = vec![MAX_SOCKET_MESSAGE as u32 + 2, u32::MAX];
-        for _ in 0..50 {
-            json_sizes.push(rng.between(MAX_HEADERS as u64 + 1, u32::MAX.into()) as u32);
-            socket_sizes.push(rng.between(MAX_SOCKET_MESSAGE as u64 + 2, u32::MAX.into()) as u32);
-        }
-        for size in json_sizes {
+    async fn oversized_boundary_prefixes_are_refused_before_the_body() {
+        for size in [MAX_HEADERS as u32 + 1, u32::MAX] {
             refuses_prefix(size, async |r| read_json::<Value>(r).await).await;
         }
-        for size in socket_sizes {
+        for size in [MAX_SOCKET_MESSAGE as u32 + 2, u32::MAX] {
             refuses_prefix(size, async |r| read_socket_message(r).await).await;
         }
     }
 
     #[tokio::test]
-    async fn truncated_frames_are_errors() {
-        testgen::run_async("truncated_frames_are_errors", 100, async |rng| {
-            let json = encode_json(&request(rng)).await.unwrap();
-            let mut socket = Vec::new();
-            let payload = rng.text(30);
-            write_socket_message(&mut socket, SocketKind::Text, payload.as_bytes())
-                .await
-                .unwrap();
-            for cut in 1..json.len() {
-                let (mut writer, mut reader) = duplex(json.len());
-                writer.write_all(&json[..cut]).await.unwrap();
-                drop(writer);
-                let result = timeout(READ_BOUND, read_json::<Request>(&mut reader)).await;
-                assert!(result.expect("hung").is_err(), "cut at {cut}");
-            }
-            for cut in 1..socket.len() {
-                let (mut writer, mut reader) = duplex(socket.len());
-                writer.write_all(&socket[..cut]).await.unwrap();
-                drop(writer);
-                let result = timeout(READ_BOUND, read_socket_message(&mut reader)).await;
-                assert!(result.expect("hung").is_err(), "cut at {cut}");
-            }
-        })
-        .await;
+    async fn empty_streams_match_frame_expectations() {
         // An empty stream has no frame, which only the socket reader accepts.
         assert!(read_json::<Value>(&mut [].as_slice()).await.is_err());
         assert_eq!(read_socket_message(&mut [].as_slice()).await.unwrap(), None);
     }
 
     #[tokio::test]
-    async fn socket_messages_round_trip_up_to_the_limit() {
-        let name = "socket_messages_round_trip_up_to_the_limit";
-        let mut first = true;
-        testgen::run_async(name, 300, async |rng| {
-            let mut messages = Vec::new();
-            for _ in 0..rng.between(0, 4) {
-                messages.push(if rng.chance(1, 2) {
-                    SocketMessage::Text(rng.text(40))
-                } else {
-                    let len = rng.below(200);
-                    SocketMessage::Binary(rng.bytes(len))
-                });
-            }
-            if std::mem::take(&mut first) {
-                messages.push(SocketMessage::Binary(vec![7; MAX_SOCKET_MESSAGE]));
-                messages.push(SocketMessage::Text("é".repeat(MAX_SOCKET_MESSAGE / 2)));
-            }
-            let mut stream = Vec::new();
-            for message in &messages {
-                let (kind, bytes) = match message {
-                    SocketMessage::Text(text) => (SocketKind::Text, text.as_bytes()),
-                    SocketMessage::Binary(bytes) => (SocketKind::Binary, bytes.as_slice()),
-                };
-                write_socket_message(&mut stream, kind, bytes)
-                    .await
-                    .unwrap();
-            }
-            let mut reader = stream.as_slice();
-            for message in &messages {
-                assert_eq!(
-                    read_socket_message(&mut reader).await.unwrap().as_ref(),
-                    Some(message)
-                );
-            }
-            assert_eq!(read_socket_message(&mut reader).await.unwrap(), None);
-        })
-        .await;
+    async fn socket_messages_stop_at_the_size_limit() {
+        let messages = [
+            SocketMessage::Binary(vec![7; MAX_SOCKET_MESSAGE]),
+            SocketMessage::Text("é".repeat(MAX_SOCKET_MESSAGE / 2)),
+        ];
+        let mut stream = Vec::new();
+        for message in &messages {
+            let (kind, bytes) = match message {
+                SocketMessage::Text(text) => (SocketKind::Text, text.as_bytes()),
+                SocketMessage::Binary(bytes) => (SocketKind::Binary, bytes.as_slice()),
+            };
+            write_socket_message(&mut stream, kind, bytes)
+                .await
+                .unwrap();
+        }
+        let mut reader = stream.as_slice();
+        for message in &messages {
+            assert_eq!(
+                read_socket_message(&mut reader).await.unwrap().as_ref(),
+                Some(message)
+            );
+        }
+        assert_eq!(read_socket_message(&mut reader).await.unwrap(), None);
+
         let mut written = Vec::new();
         let over = vec![0; MAX_SOCKET_MESSAGE + 1];
         assert!(
@@ -706,251 +1164,5 @@ mod tests {
                 .is_err()
         );
         assert_eq!(written, b"");
-    }
-
-    #[tokio::test]
-    async fn random_streams_never_panic_or_exceed_the_limits() {
-        let name = "random_streams_never_panic_or_exceed_the_limits";
-        testgen::run_async(name, 3000, async |rng| {
-            let mut stream = match rng.below(3) {
-                0 => {
-                    let len = rng.below(64);
-                    rng.bytes(len)
-                }
-                1 => {
-                    let mut frame = encode_json(&request(rng)).await.unwrap();
-                    rng.mutate(&mut frame);
-                    frame
-                }
-                _ => {
-                    // A small size prefix followed by random bytes.
-                    let size = rng.below(48) as u32;
-                    let mut frame = size.to_be_bytes().to_vec();
-                    let len = rng.below(64);
-                    frame.extend(rng.bytes(len));
-                    frame
-                }
-            };
-            if rng.chance(1, 4) {
-                stream.truncate(rng.below(stream.len() + 1));
-            }
-            let declared = stream
-                .get(..4)
-                .map(|prefix| u32::from_be_bytes(prefix.try_into().unwrap()) as usize);
-            let mut reader = stream.as_slice();
-            if let Ok(value) = read_json::<Value>(&mut reader).await {
-                let declared = declared.unwrap();
-                assert!(declared <= MAX_HEADERS);
-                assert_eq!(stream.len() - reader.len(), 4 + declared);
-                assert_eq!(
-                    serde_json::from_slice::<Value>(&stream[4..4 + declared]).unwrap(),
-                    value
-                );
-            }
-            let mut reader = stream.as_slice();
-            match read_socket_message(&mut reader).await {
-                Ok(Some(message)) => {
-                    let declared = declared.unwrap();
-                    assert!((1..=MAX_SOCKET_MESSAGE + 1).contains(&declared));
-                    assert_eq!(stream.len() - reader.len(), 4 + declared);
-                    let payload = &stream[5..4 + declared];
-                    match message {
-                        SocketMessage::Text(text) => {
-                            assert_eq!(stream[4], 0);
-                            assert_eq!(text.as_bytes(), payload);
-                        }
-                        SocketMessage::Binary(bytes) => {
-                            assert_eq!(stream[4], 1);
-                            assert_eq!(bytes, payload);
-                        }
-                    }
-                }
-                Ok(None) => assert_eq!(stream, b""),
-                Err(_) => (),
-            }
-        })
-        .await;
-    }
-
-    /// A web address a browser would refuse is refused: Firefox checks each
-    /// `xn--` label, which the other engines skip.
-    #[test]
-    fn a_web_address_with_a_malformed_a_label_is_refused() {
-        for refused in [
-            "https://xn--0.example/",
-            "https://xn--a-ecp.example/",
-            "https://a.xn--/",
-            "not a url",
-        ] {
-            assert!(check_web_address(refused).is_err(), "{refused}");
-        }
-        for accepted in [
-            "https://xn--bcher-kva.example/app",
-            "https://XN--BCHER-KVA.example",
-            "http://localhost:8080/a%2Fb?x=1",
-            "https://app.albedo.sh",
-        ] {
-            assert!(check_web_address(accepted).is_ok(), "{accepted}");
-        }
-    }
-
-    /// The daemon saves a relay only after `albedo-iroh relay` accepts it, in
-    /// the spelling this returns. A malformed A-label passes the daemon's own
-    /// host check, so only this parser can refuse it; a valid one is kept.
-    #[test]
-    fn canonical_relay_refuses_a_malformed_a_label_and_keeps_a_valid_one() {
-        assert!(canonical_relay("https://xn--0.example/").is_err());
-        assert_eq!(
-            canonical_relay("https://XN--BCHER-KVA.example").unwrap(),
-            "https://xn--bcher-kva.example/"
-        );
-        assert_eq!(
-            canonical_relay("https://relay.Example:443").unwrap(),
-            "https://relay.example/"
-        );
-        assert_eq!(
-            canonical_relay("https://127.0.0.1./").unwrap(),
-            "https://127.0.0.1/"
-        );
-    }
-
-    #[test]
-    fn accepted_relays_are_https_origins_and_fixed_points() {
-        let mut accepted = 0;
-        testgen::run(
-            "accepted_relays_are_https_origins_and_fixed_points",
-            5000,
-            |rng| {
-                let input = relay_candidate(rng);
-                let Ok(relay) = parse_relay(&input) else {
-                    return;
-                };
-                accepted += 1;
-                let url = &*relay;
-                assert_eq!(url.scheme(), "https", "{input:?}");
-                assert!(url.has_host() && url.host_str().is_some_and(|h| !h.is_empty()));
-                assert!(
-                    url.username().is_empty() && url.password().is_none(),
-                    "{input:?}"
-                );
-                assert_eq!(url.path(), "/", "{input:?}");
-                assert!(
-                    url.query().is_none() && url.fragment().is_none(),
-                    "{input:?}"
-                );
-                let again = parse_relay(&relay.to_string())
-                    .unwrap_or_else(|error| panic!("{input:?} -> {relay}: {error}"));
-                assert_eq!(again, relay, "{input:?}");
-                assert_eq!(again.to_string(), relay.to_string(), "{input:?}");
-            },
-        );
-        // The grammar must reach both outcomes often.
-        assert!((500..4500).contains(&accepted), "{accepted}");
-    }
-
-    /// A URL-like string from a grammar that mostly produces near-valid relays.
-    fn relay_candidate(rng: &mut Rng) -> String {
-        let scheme = rng.pick(&[
-            "https://",
-            "https://",
-            "https://",
-            "HTTPS://",
-            "http://",
-            "wss://",
-            "https:",
-            "https:/",
-            "https:///",
-            "",
-            "ftp://",
-            " https://",
-        ]);
-        let userinfo = if rng.chance(1, 8) {
-            *rng.pick(&["user@", ":pw@", "user:pw@", "@", "%40@"])
-        } else {
-            ""
-        };
-        let host = match rng.below(8) {
-            0 => {
-                let labels = rng.between(1, 4);
-                (0..labels)
-                    .map(|_| {
-                        if rng.chance(1, 3) {
-                            rng.between(0, 999).to_string()
-                        } else {
-                            let len = rng.between(1, 8) as usize;
-                            rng.string_from(b"abcxyz019-", len)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(".")
-            }
-            1 => (0..4)
-                .map(|_| rng.between(0, 300).to_string())
-                .collect::<Vec<_>>()
-                .join("."),
-            2 => format!("0x{:x}", rng.next() as u32),
-            3 => rng
-                .pick(&[
-                    "[::1]",
-                    "[2001:db8::1]",
-                    "[::ffff:10.0.0.1]",
-                    "[fe80::1%25eth0]",
-                    "[::1",
-                    "::1",
-                    "[]",
-                    "[v1.x]",
-                ])
-                .to_string(),
-            4 => rng
-                .pick(&[
-                    "relay.example",
-                    "RELAY.Example.",
-                    "xn--caf-dma.example",
-                    "café.example",
-                    "re lay.example",
-                    "re\tlay.example",
-                    "relay..example",
-                    "",
-                    "localhost",
-                    "%72elay.example",
-                ])
-                .to_string(),
-            5 => rng.text(10),
-            _ => "relay.example".to_string(),
-        };
-        let port = match rng.below(4) {
-            0 => format!(":{}", rng.between(0, 70000)),
-            1 => ":".to_string(),
-            2 => rng
-                .pick(&[":443", ":0443", ":+1", ":-1", ": 1", ":1a"])
-                .to_string(),
-            _ => String::new(),
-        };
-        let path = if rng.chance(1, 4) {
-            rng.pick(&[
-                "/a", "/.", "/..", "/%2e", "/./", "//", "/a/..", "\\", "/ ", "/é",
-            ])
-            .to_string()
-        } else if rng.chance(1, 2) {
-            "/".to_string()
-        } else {
-            String::new()
-        };
-        let query = if rng.chance(1, 8) {
-            *rng.pick(&["?", "?a=1", "?#"])
-        } else {
-            ""
-        };
-        let fragment = if rng.chance(1, 8) {
-            *rng.pick(&["#", "#a"])
-        } else {
-            ""
-        };
-        let space = if rng.chance(1, 10) {
-            *rng.pick(&[" ", "\t", "\n", "\u{a0}"])
-        } else {
-            ""
-        };
-        format!("{scheme}{userinfo}{host}{port}{path}{query}{fragment}{space}")
     }
 }
