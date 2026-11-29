@@ -83,11 +83,20 @@ test('every message a page sends counts against the guard', async () => {
       new RegExp(`m${limit.messages + 1}$`),
     );
     assert.equal(host.held.length, 0);
-    // A window on, the page may send again.
-    now += limit.window_ms;
+    // The burst went out at one instant. A millisecond before its window
+    // ends, a message is still held; at the end, the page may send again.
+    now += limit.window_ms - 1;
     say(limit.messages + 2);
     await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(api.sent.length, limit.messages + 1);
+    assert.equal(host.held.length, 1);
+    assert.equal(answers.at(-1).error?.code, -32001);
+    host.discard();
+    now += 1;
+    say(limit.messages + 3);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(api.sent.length, limit.messages + 2);
+    assert.equal(host.held.length, 0);
   } finally {
     Date.now = realNow;
   }
