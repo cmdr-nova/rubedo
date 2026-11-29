@@ -391,12 +391,6 @@ func abs(n int) int {
 
 const border = 2
 
-// RenderSize reports the columns and lines occupied by Render.
-func (c Code) RenderSize() (columns, lines int) {
-	columns = len(c) + 2*border
-	return columns, (columns + 1) / 2
-}
-
 // Render draws the code black on white, two module rows to a line, with a
 // two-module white border. The colours are set explicitly so it scans on a
 // dark theme too.
