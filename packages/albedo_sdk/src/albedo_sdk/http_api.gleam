@@ -5,10 +5,10 @@
 //// the same wire conventions. `albedo_web` reads Accept headers and makes
 //// content validators, and `albedo_clock.format_rfc3339` writes timestamps.
 
+import albedo_bytes
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
-import albedo_protect
 import albedo_sdk/hosts
 import albedo_web/accept
 import gleam/bit_array
@@ -18,7 +18,6 @@ import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/http.{Patch}
 import gleam/http/request
 import gleam/http/response
@@ -325,7 +324,7 @@ pub fn page_state(
   use #(encoded, signature) <- result.try(
     case string.byte_size(token) <= 16_384 {
       True ->
-        case split_global(token, ".") {
+        case string.split(token, ".") {
           [encoded, signature] -> Ok(#(encoded, signature))
           _ -> Error(ContinuationInvalid)
         }
@@ -333,14 +332,15 @@ pub fn page_state(
     },
   )
   use mac <- result.try(
-    base64_url_decode(signature) |> result.replace_error(ContinuationInvalid),
+    albedo_bytes.base64_url_decode(signature)
+    |> result.replace_error(ContinuationInvalid),
   )
   use <- bool.guard(
     !crypto.secure_compare(token_mac(secret, encoded), mac),
     Error(ContinuationInvalid),
   )
   use payload <- result.try(
-    base64_url_decode(encoded)
+    albedo_bytes.base64_url_decode(encoded)
     |> result.try(fn(bytes) { strict_json(bytes) |> result.replace_error(Nil) })
     |> result.replace_error(ContinuationInvalid),
   )
@@ -366,18 +366,6 @@ fn token_mac(secret: String, encoded: String) -> BitArray {
     crypto.Sha256,
     bit_array.from_string(secret),
   )
-}
-
-/// Unpadded URL-safe base64, decoded as strictly as OTP's `base64` module
-/// does. That module raises on invalid input.
-fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
-  let options =
-    dict.from_list([
-      #(atom.create("mode"), atom.to_dynamic(atom.create("urlsafe"))),
-      #(atom.create("padding"), dynamic.bool(False)),
-    ])
-  albedo_protect.attempt(fn() { otp_base64_decode(text, options) })
-  |> result.replace_error(Nil)
 }
 
 /// At most `limit` bytes of `text` from byte `offset`, ending on a UTF-8
@@ -678,27 +666,6 @@ fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
     }
   }
 }
-
-type SplitOption {
-  Global
-}
-
-fn split_global(text: String, separator: String) -> List(String) {
-  binary_split(text, separator, [Global])
-}
-
-@external(erlang, "base64", "decode")
-fn otp_base64_decode(
-  text: String,
-  options: dict.Dict(atom.Atom, Dynamic),
-) -> BitArray
-
-@external(erlang, "binary", "split")
-fn binary_split(
-  text: String,
-  separator: String,
-  options: List(SplitOption),
-) -> List(String)
 
 @external(erlang, "binary", "part")
 fn binary_part(text: String, start: Int, length: Int) -> String

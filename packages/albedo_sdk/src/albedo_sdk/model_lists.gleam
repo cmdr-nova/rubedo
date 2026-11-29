@@ -11,6 +11,7 @@
 
 import albedo_clock
 import albedo_file
+import albedo_file/info as file_info
 import albedo_http/buffered
 import albedo_openai/catalog
 import albedo_process/registry.{type Registry}
@@ -325,23 +326,10 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
 
 /// Whether a saved list is not a regular file modified within `unused_ms`.
 fn stale(path: Charlist) -> Bool {
-  let modified = {
-    use info <- result.try(
-      read_file_info(path, [Time(Posix)]) |> result.replace_error(Nil),
-    )
-    let regular = {
-      use kind <- decode.field(2, atom.decoder())
-      use mtime <- decode.field(5, decode.int)
-      case kind == atom.create("regular") {
-        True -> decode.success(mtime)
-        False -> decode.failure(mtime, "regular file")
-      }
-    }
-    decode.run(info, regular) |> result.replace_error(Nil)
-  }
-  case modified {
-    Ok(seconds) -> albedo_clock.system_ms() - seconds * 1000 >= unused_ms
-    Error(Nil) -> True
+  case file_info.read(charlist.to_string(path)) {
+    Ok(info) if info.kind == file_info.Regular ->
+      albedo_clock.system_ms() - info.mtime * 1000 >= unused_ms
+    _ -> True
   }
 }
 
@@ -440,14 +428,6 @@ fn bounded(fetch: Fetch) -> Result(List(String), String) {
   }
 }
 
-type FileInfoOption {
-  Time(TimeKind)
-}
-
-type TimeKind {
-  Posix
-}
-
 @external(erlang, "ets", "lookup")
 fn ets_lookup(table: Table, key: Key) -> List(#(Key, Pid))
 
@@ -482,12 +462,6 @@ fn dirname(path: String) -> String
 
 @external(erlang, "filelib", "wildcard")
 fn wildcard(pattern: Charlist) -> List(Charlist)
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(
-  path: Charlist,
-  options: List(FileInfoOption),
-) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "delete")
 fn delete_file(path: Charlist) -> Dynamic

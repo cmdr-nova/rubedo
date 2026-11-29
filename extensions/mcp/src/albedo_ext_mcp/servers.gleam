@@ -10,6 +10,7 @@ import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_file
+import albedo_http
 import albedo_ports/subprocess
 import albedo_sdk/priv
 import albedo_sdk/settings
@@ -212,7 +213,7 @@ fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
 
 fn valid_target(field: String, target: String) -> Bool {
   case field {
-    "headers" -> valid_header(target)
+    "headers" -> albedo_http.is_field_name(target)
     _ -> valid_env_name(target)
   }
 }
@@ -321,7 +322,7 @@ fn set_header(
   name: String,
   value: String,
 ) -> Result(List(#(String, String)), Nil) {
-  use <- check(valid_header(name) && !has_newline(value))
+  use <- check(albedo_http.is_field_name(name) && !has_newline(value))
   Ok([#(name, value), ..list.filter(headers, fn(header) { header.0 != name })])
 }
 
@@ -373,36 +374,6 @@ fn environment_name(reference: Dynamic) -> Result(String, Nil) {
 
 fn required_env(name: String) -> Result(String, Nil) {
   variable(name)
-}
-
-fn valid_header(name: String) -> Bool {
-  case bit_array.from_string(name) {
-    <<>> -> False
-    bytes ->
-      all_bytes(bytes, fn(byte) {
-        alphanumeric(byte)
-        || list.contains(
-          [
-            0x21,
-            0x23,
-            0x24,
-            0x25,
-            0x26,
-            0x27,
-            0x2A,
-            0x2B,
-            0x2E,
-            0x5E,
-            0x5F,
-            0x60,
-            0x7C,
-            0x7E,
-            0x2D,
-          ],
-          byte,
-        )
-      })
-  }
 }
 
 fn valid_env_name(name: String) -> Bool {
@@ -589,7 +560,7 @@ fn properties(pairs: List(#(String, Dynamic))) -> Dynamic {
 fn valid_editor_header(header: #(String, String)) -> Bool {
   let #(name, value) = header
   let lower = string.lowercase(name)
-  valid_header(name)
+  albedo_http.is_field_name(name)
   && !list.contains(
     [
       "accept", "connection", "content-length", "content-type", "expect", "host",

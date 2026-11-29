@@ -17,6 +17,7 @@
 //// failure into its message and any other crash, including a Gleam `panic`
 //// or failed `let assert`, into `"invalid settings"`.
 
+import albedo_file
 import albedo_file/info as file_info
 import albedo_file/journal
 import albedo_json
@@ -348,30 +349,13 @@ fn read_capabilities_locked(home: String) -> Result(BitArray, String) {
     Error(file_info.Missing) -> Ok(<<"{}">>)
     Error(file_info.Unreadable(_)) -> unreadable
     Ok(info) if info.kind == file_info.Regular ->
-      case
-        open(path, [
-          atom.create("read"),
-          atom.create("binary"),
-          atom.create("raw"),
-        ])
-      {
-        Error(_) -> unreadable
-        Ok(device) -> {
-          let read = read_device(device, capability_bytes + 1)
-          let _ = close(device)
-          case read == atom.to_dynamic(atom.create("eof")) {
-            True -> Ok(<<>>)
-            False ->
-              case decode.run(read, decode.at([1], decode.bit_array)) {
-                Ok(bytes) ->
-                  case bit_array.byte_size(bytes) <= capability_bytes {
-                    True -> Ok(bytes)
-                    False -> unreadable
-                  }
-                Error(_) -> unreadable
-              }
+      case albedo_file.read_prefix(path, capability_bytes + 1) {
+        Ok(bytes) ->
+          case bit_array.byte_size(bytes) <= capability_bytes {
+            True -> Ok(bytes)
+            False -> unreadable
           }
-        }
+        Error(_) -> unreadable
       }
     Ok(_) -> unreadable
   }
@@ -545,14 +529,3 @@ fn dirname(path: String) -> String
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Atom)
-
-type Device
-
-@external(erlang, "file", "open")
-fn open(path: String, modes: List(Atom)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "read")
-fn read_device(device: Device, size: Int) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close(device: Device) -> Dynamic

@@ -13,7 +13,9 @@
 
 import albedo_clock
 import albedo_file
+import albedo_file/info as file_info
 import albedo_json
+import albedo_process/pinned
 import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -63,27 +65,10 @@ pub fn write(path: String, data: Dynamic) -> Result(Nil, Dynamic) {
 
 /// Whether a regular file is missing or older than `max_age_ms`.
 pub fn stale(path: String, max_age_ms: Int) -> Bool {
-  let modified = {
-    use info <- result.try(
-      read_file_info(text_path(path), [
-        #(atom.create("time"), atom.create("posix")),
-      ])
-      |> result.replace_error(Nil),
-    )
-    decode.run(info, {
-      use kind <- decode.subfield([2], atom.decoder())
-      use modified <- decode.subfield([5], decode.int)
-      decode.success(#(kind, modified))
-    })
-    |> result.replace_error(Nil)
-  }
-  case modified {
-    Ok(#(kind, modified)) ->
-      case kind == atom.create("regular") {
-        True -> !{ albedo_clock.system_ms() - modified * 1000 < max_age_ms }
-        False -> True
-      }
-    Error(_) -> True
+  case file_info.read(text_path(path)) {
+    Ok(info) if info.kind == file_info.Regular ->
+      !{ albedo_clock.system_ms() - info.mtime * 1000 < max_age_ms }
+    _ -> True
   }
 }
 
@@ -562,18 +547,20 @@ fn retire(
     True -> list.append(moved, ["config.json"])
     False -> moved
   }
-  let _ = persistent_put(migrated_key(), retired)
+  pinned.put(migrated_store(), migrated_key, retired)
   retired
 }
 
 /// Each client can observe this daemon's migration. Dismissal is a saved UI
 /// preference and does not destroy the native observation for other clients.
 pub fn migrated() -> List(String) {
-  persistent_get(migrated_key(), [])
+  pinned.get(migrated_store(), migrated_key) |> result.unwrap([])
 }
 
-fn migrated_key() -> #(Atom, Atom) {
-  #(atom.create("albedo_credentials"), atom.create("migrated"))
+const migrated_key = "migrated"
+
+fn migrated_store() -> pinned.Pinned(List(String)) {
+  pinned.new("albedo_sdk/credential_store")
 }
 
 fn move(file: String, to: String) -> Bool {
@@ -704,12 +691,6 @@ fn dirname(path: String) -> String
 @external(erlang, "filelib", "ensure_path")
 fn ensure_path(path: String) -> Dynamic
 
-@external(erlang, "file", "read_file_info")
-fn read_file_info(
-  path: String,
-  options: List(#(Atom, Atom)),
-) -> Result(Dynamic, Dynamic)
-
 @external(erlang, "file", "change_mode")
 fn change_mode(path: String, mode: Int) -> Dynamic
 
@@ -724,9 +705,3 @@ fn is_list(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "iolist_to_binary")
 fn iolist_to_binary(iodata: Dynamic) -> BitArray
-
-@external(erlang, "persistent_term", "put")
-fn persistent_put(key: #(Atom, Atom), value: List(String)) -> Dynamic
-
-@external(erlang, "persistent_term", "get")
-fn persistent_get(key: #(Atom, Atom), default: List(String)) -> List(String)

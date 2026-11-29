@@ -55,7 +55,7 @@ pub fn python_source(code: String) -> Bool {
   case has_bytes(code, "\u{0}") {
     True -> True
     False -> {
-      let lines = split(code, "\n", [Global])
+      let lines = string.split(code, "\n")
       corrupted_prefixes(lines, 0) >= 2 || has_repeated_lines(lines)
     }
   }
@@ -135,7 +135,7 @@ fn normalize_counters(line: String) -> String {
 }
 
 fn elided_code(code: String) -> String {
-  case first_comment_line(split(code, "\n", [Global])) {
+  case first_comment_line(string.split(code, "\n")) {
     "" -> elided_note
     comment -> comment <> "\n" <> elided_note
   }
@@ -201,9 +201,6 @@ fn string_trim(
   direction: Direction,
   characters: List(UtfCodepoint),
 ) -> String
-
-@external(erlang, "binary", "split")
-fn split(text: String, pattern: String, options: List(Option)) -> List(String)
 
 @external(erlang, "binary", "part")
 fn binary_part(text: String, start: Int, length: Int) -> String

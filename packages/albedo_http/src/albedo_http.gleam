@@ -26,7 +26,6 @@ import albedo_http/tls.{type Trust}
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
-import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -38,6 +37,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree.{type StringTree}
+import gleam/uri
 
 /// A streaming HTTP connection owned by the process that opened it.
 pub opaque type Connection {
@@ -306,11 +306,13 @@ fn valid_header(header: #(String, String)) -> Bool {
   && is_binary(element(2, entry))
   && {
     let #(name, value) = header
-    name != ""
-    && token(bit_array.from_string(name))
-    && !has_bytes(value, "\r")
-    && !has_bytes(value, "\n")
+    is_field_name(name) && !has_bytes(value, "\r") && !has_bytes(value, "\n")
   }
+}
+
+/// Whether `name` is a nonempty RFC 9110 HTTP field-name token.
+pub fn is_field_name(name: String) -> Bool {
+  name != "" && token(bit_array.from_string(name))
 }
 
 // HTTP field names use the ASCII token alphabet.
@@ -1051,94 +1053,49 @@ fn parse_url(
   method: String,
   options: Options,
 ) -> Result(Request, Nil) {
-  case protect(fn() { uri_string_parse(url) }) {
-    Ok(parsed) ->
-      case is_map(parsed) {
-        True -> validate_url(coerce(parsed), method, options)
-        False -> Error(Nil)
-      }
-    Error(_) -> Error(Nil)
-  }
-}
-
-fn validate_url(
-  uri: Dict(Atom, Dynamic),
-  method: String,
-  options: Options,
-) -> Result(Request, Nil) {
-  let part = fn(name) { dict.get(uri, atom.create(name)) }
-  let scheme = case part("scheme") {
-    Ok(scheme) ->
-      case is_binary(scheme) {
-        True -> lowercase(coerce(scheme))
-        False -> ""
-      }
-    Error(Nil) -> ""
-  }
-  let transport = case scheme {
-    "https" -> Ok(#(Tls, 443))
-    "http" -> Ok(#(Tcp, 80))
+  use parsed <- result.try(uri.parse(url))
+  let transport = case parsed.scheme {
+    Some("https") -> Ok(#(Tls, 443))
+    Some("http") -> Ok(#(Tcp, 80))
     _ -> Error(Nil)
   }
-  let host = case part("host") {
-    Ok(host) ->
-      case is_binary(host) && host != dynamic.string("") {
-        True -> Ok(coerce(host))
-        False -> Error(Nil)
-      }
-    Error(Nil) -> Error(Nil)
+  let host = case parsed.host {
+    Some("") | None -> Error(Nil)
+    Some(host) -> Ok(host)
   }
   let forbidden =
-    dict.has_key(uri, atom.create("userinfo"))
-    || dict.has_key(uri, atom.create("fragment"))
+    option.is_some(parsed.userinfo) || option.is_some(parsed.fragment)
   case transport, host, forbidden {
     Ok(#(transport, default)), Ok(host), False -> {
-      let port = case part("port") {
-        Error(Nil) -> Ok(default)
-        Ok(port) ->
-          case is_integer(port) {
-            True ->
-              case coerce(port) {
-                port if port > 0 && port <= 65_535 -> Ok(port)
-                _ -> Error(Nil)
-              }
-            False -> Error(Nil)
-          }
+      let port = case parsed.port {
+        None -> Ok(default)
+        Some(port) if port > 0 && port <= 65_535 -> Ok(port)
+        Some(_) -> Error(Nil)
       }
-      case port {
-        Ok(port) ->
-          Ok(Request(
-            transport:,
-            host:,
-            port:,
-            target: request_target(part("path"), part("query")),
-            method:,
-            guard: options.guard,
-            route: options.route,
-            trust: options.trust,
-          ))
-        Error(Nil) -> Error(Nil)
-      }
+      use port <- result.map(port)
+      Request(
+        transport:,
+        host:,
+        port:,
+        target: request_target(parsed.path, parsed.query),
+        method:,
+        guard: options.guard,
+        route: options.route,
+        trust: options.trust,
+      )
     }
     _, _, _ -> Error(Nil)
   }
 }
 
-fn request_target(
-  path: Result(Dynamic, Nil),
-  query: Result(Dynamic, Nil),
-) -> String {
+fn request_target(path: String, query: Option(String)) -> String {
   let path = case path {
-    Ok(path) ->
-      case coerce(path) {
-        "" -> "/"
-        path -> path
-      }
-    Error(Nil) -> "/"
+    "" -> "/"
+    path -> path
   }
   case query {
-    Ok(query) -> path <> "?" <> coerce(query)
-    Error(Nil) -> path
+    Some(query) -> path <> "?" <> query
+    None -> path
   }
 }
 
@@ -1360,14 +1317,8 @@ fn element(index: Int, tuple: Dynamic) -> Dynamic
 @external(erlang, "erlang", "is_binary")
 fn is_binary(value: Dynamic) -> Bool
 
-@external(erlang, "erlang", "is_integer")
-fn is_integer(value: Dynamic) -> Bool
-
 @external(erlang, "erlang", "is_atom")
 fn is_atom(value: Dynamic) -> Bool
-
-@external(erlang, "erlang", "is_map")
-fn is_map(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
@@ -1377,9 +1328,6 @@ fn characters_to_binary(characters: a) -> String
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(format: String, arguments: List(Dynamic)) -> Dynamic
-
-@external(erlang, "uri_string", "parse")
-fn uri_string_parse(url: String) -> Dynamic
 
 @external(erlang, "string", "lowercase")
 fn lowercase(text: String) -> String

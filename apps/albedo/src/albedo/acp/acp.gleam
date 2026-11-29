@@ -17,6 +17,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 
 pub type McpServer =
   editor_mcp.McpServer
@@ -415,32 +416,12 @@ fn local_path(rest: String) -> Result(String, String) {
     _ -> Error("file URI must be absolute")
   })
   use decoded <- result.try(
-    percent_decode(encoded) |> result.replace_error("file URI has a bad escape"),
+    uri.percent_decode(encoded)
+    |> result.replace_error("file URI has a bad escape"),
   )
   case string.starts_with(decoded, "/"), string.contains(decoded, "\u{0}") {
     True, False -> Ok(decoded)
     _, _ -> Error("file URI must decode to an absolute path")
-  }
-}
-
-/// RFC 3986 path decoding, once: `+` is literal and a malformed escape fails,
-/// as does a result that is not UTF-8.
-fn percent_decode(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(unescape(<<path:utf8>>, <<>>))
-  bit_array.to_string(bytes)
-}
-
-fn unescape(rest: BitArray, decoded: BitArray) -> Result(BitArray, Nil) {
-  case rest {
-    <<"%":utf8, high, low, rest:bytes>> -> {
-      // base16 takes hex digits only; `int.base_parse` would read `+A` as 10.
-      use digits <- result.try(bit_array.to_string(<<high, low>>))
-      use byte <- result.try(bit_array.base16_decode(digits))
-      unescape(rest, <<decoded:bits, byte:bits>>)
-    }
-    <<"%":utf8, _:bytes>> -> Error(Nil)
-    <<byte, rest:bytes>> -> unescape(rest, <<decoded:bits, byte>>)
-    _ -> Ok(decoded)
   }
 }
 

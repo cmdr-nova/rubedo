@@ -5,6 +5,8 @@
 //// in decoder diagnostics.
 
 import albedo_env
+import albedo_file
+import albedo_file/info as file_info
 import albedo_json
 import albedo_protect
 import albedo_sdk/credential_store
@@ -13,7 +15,6 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/int
 import gleam/json
 import gleam/list
@@ -381,12 +382,12 @@ fn update_section(
   let read = read_locked(home)
   settings_store.check(read)
   let assert Ok(bytes) = read
-  let sections = json_object(decode_json(bytes))
+  let sections = json_object(bytes)
   let saved = settings_store.object(name, sections)
   use #(encoded, removed) <- result.try(
     prepare(settings_store.to_dynamic(saved)),
   )
-  let fields = json_object(decode_json(<<encoded:utf8>>))
+  let fields = json_object(<<encoded:utf8>>)
   let assert True = list.all(removed, fn(key) { !dict.has_key(fields, key) })
   let candidate = dict.merge(dict.drop(saved, removed), fields)
   use value <- result.try(validate(settings_store.to_dynamic(candidate)))
@@ -409,15 +410,12 @@ fn update_section(
   }
 }
 
-/// A decoded JSON object. Crashes on any other JSON value.
-fn json_object(value: Dynamic) -> Dict(String, Dynamic) {
+/// A decoded JSON object. Crashes on invalid JSON or any other JSON value.
+fn json_object(bytes: BitArray) -> Dict(String, Dynamic) {
   let assert Ok(object) =
-    decode.run(value, decode.dict(decode.string, decode.dynamic))
+    json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
   object
 }
-
-@external(erlang, "json", "decode")
-fn decode_json(bytes: BitArray) -> Dynamic
 
 /// `section`'s config from a saved value, checked as `load_section` checks
 /// it. Pure, so an owner's policy over its config can be tested without a
@@ -621,33 +619,22 @@ fn read(home: String) -> Result(BitArray, String) {
 
 fn read_locked(home: String) -> Result(BitArray, String) {
   let path = join(home, "extensions.json")
-  case read_file_info(path) {
-    Error(reason) ->
-      case decode.run(reason, atom.decoder()) == Ok(atom.create("enoent")) {
-        True -> Ok(<<"{}">>)
-        False -> Error("extensions.json is not a readable regular file")
-      }
-    Ok(info) -> {
-      // The size and type fields of OTP's `#file_info{}` record.
-      let fields = {
-        use size <- decode.subfield([1], decode.int)
-        use kind <- decode.subfield([2], atom.decoder())
-        decode.success(#(size, kind == atom.create("regular")))
-      }
-      case decode.run(info, fields) {
-        Ok(#(size, True)) if size <= max_bytes ->
-          case read_file(path) {
-            Ok(bytes) ->
-              case bit_array.byte_size(bytes) <= max_bytes {
-                True -> Ok(bytes)
-                False -> Error("extensions.json exceeds 1 MiB")
-              }
-            Error(_) -> Error("could not read extensions.json")
+  case file_info.read(path) {
+    Error(file_info.Missing) -> Ok(<<"{}">>)
+    Error(file_info.Unreadable(_)) ->
+      Error("extensions.json is not a readable regular file")
+    Ok(info) if info.kind != file_info.Regular ->
+      Error("extensions.json is not a readable regular file")
+    Ok(info) if info.size > max_bytes -> Error("extensions.json exceeds 1 MiB")
+    Ok(_) ->
+      case albedo_file.read_prefix(path, max_bytes + 1) {
+        Ok(bytes) ->
+          case bit_array.byte_size(bytes) <= max_bytes {
+            True -> Ok(bytes)
+            False -> Error("extensions.json exceeds 1 MiB")
           }
-        Ok(#(_, True)) -> Error("extensions.json exceeds 1 MiB")
-        _ -> Error("extensions.json is not a readable regular file")
+        Error(_) -> Error("could not read extensions.json")
       }
-    }
   }
 }
 
@@ -688,7 +675,7 @@ fn rename_locked(
   let assert Ok(bytes) = read_locked(home)
   let sections = case bytes {
     <<>> -> dict.new()
-    _ -> json_object(decode_json(bytes))
+    _ -> json_object(bytes)
   }
   let entries = case scope {
     Root -> sections
@@ -725,9 +712,3 @@ fn rename_locked(
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)

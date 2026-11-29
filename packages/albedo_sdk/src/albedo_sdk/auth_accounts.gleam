@@ -24,13 +24,13 @@ import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
 
 /// An HTTP status, error code, and message.
 pub type Failure =
@@ -769,13 +769,12 @@ fn key_bytes() -> decode.Decoder(BitArray) {
 /// The endpoint's host, or the endpoint itself when it has none.
 fn host(endpoint: Dynamic) -> Dynamic {
   case
-    decode.run(
-      uri_parse(endpoint),
-      decode.field(atom.create("host"), decode.dynamic, decode.success),
-    )
+    decode.run(endpoint, decode.string)
+    |> result.replace_error(Nil)
+    |> result.try(uri.parse)
   {
-    Ok(host) -> host
-    Error(_) -> endpoint
+    Ok(uri.Uri(host: Some(host), ..)) -> dyn(host)
+    _ -> endpoint
   }
 }
 
@@ -1066,6 +1065,3 @@ fn dyn(value: a) -> Dynamic {
 
 @external(erlang, "lists", "usort")
 fn usort(values: List(a)) -> List(a)
-
-@external(erlang, "uri_string", "parse")
-fn uri_parse(url: Dynamic) -> Dynamic

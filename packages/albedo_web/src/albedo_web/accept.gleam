@@ -19,7 +19,7 @@ pub type Range {
 /// as RFC 9110 asks of a recipient, and a malformed one refuses the whole
 /// header. Bound the header's size before calling this.
 pub fn parse(header: String) -> Result(List(Range), Nil) {
-  split_global(header, ",")
+  string.split(header, ",")
   |> list.map(string.trim)
   |> list.filter(fn(element) { element != "" })
   |> list.try_map(parse_range)
@@ -29,15 +29,15 @@ pub fn parse(header: String) -> Result(List(Range), Nil) {
 /// which only `q` is read. An empty name, a quality that is not `0` to `1`
 /// with at most three decimals, or two qualities refuse it.
 pub fn parse_range(element: String) -> Result(Range, Nil) {
-  let #(kind, parameters) = case split_global(string.lowercase(element), ";") {
+  let #(kind, parameters) = case string.split(string.lowercase(element), ";") {
     [kind, ..parameters] -> #(kind, parameters)
     [] -> #("", [])
   }
   let name = string.trim(kind)
   let qualities =
     list.filter_map(parameters, fn(parameter) {
-      case split_once(string.trim(parameter), "=") {
-        ["q", value] -> Ok(string.trim(value))
+      case string.split_once(string.trim(parameter), "=") {
+        Ok(#("q", value)) -> Ok(string.trim(value))
         _ -> Error(Nil)
       }
     })
@@ -132,21 +132,3 @@ fn all_bytes_loop(bytes: BitArray, accept: fn(Int) -> Bool) -> Bool {
     _ -> True
   }
 }
-
-type SplitOption {
-  Global
-}
-
-fn split_global(text: String, separator: String) -> List(String) {
-  binary_split(text, separator, [Global])
-}
-
-@external(erlang, "binary", "split")
-fn binary_split(
-  text: String,
-  separator: String,
-  options: List(SplitOption),
-) -> List(String)
-
-@external(erlang, "binary", "split")
-fn split_once(text: String, separator: String) -> List(String)

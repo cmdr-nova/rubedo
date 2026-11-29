@@ -10,6 +10,7 @@ import albedo/session/session/creation
 import albedo/storage/operations
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_http
 import albedo_json
 import albedo_model
 import albedo_sdk/context_limits
@@ -257,37 +258,7 @@ fn is_token(name: String) -> Bool {
     True -> scalars.take(name, scalars.length(name) - 1)
     False -> name
   }
-  name != "" && all_bytes(<<name:utf8>>, is_token_byte)
-}
-
-fn is_token_byte(byte: Int) -> Bool {
-  is_alphanumeric(byte)
-  || list.contains(
-    [
-      0x21,
-      0x23,
-      0x24,
-      0x25,
-      0x26,
-      0x27,
-      0x2A,
-      0x2B,
-      0x2E,
-      0x5E,
-      0x5F,
-      0x60,
-      0x7C,
-      0x7E,
-      0x2D,
-    ],
-    byte,
-  )
-}
-
-fn is_alphanumeric(byte: Int) -> Bool {
-  { byte >= 0x30 && byte <= 0x39 }
-  || { byte >= 0x41 && byte <= 0x5A }
-  || { byte >= 0x61 && byte <= 0x7A }
+  albedo_http.is_field_name(name)
 }
 
 fn is_hex_digit(byte: Int) -> Bool {

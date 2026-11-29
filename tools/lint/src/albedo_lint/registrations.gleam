@@ -120,20 +120,6 @@ pub const reviewed = [
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
-    sdk
-    <> "credential_store.gleam",
-    "persistent_term:put",
-    Cache,
-    "names of the files startup migrated, read back by clients",
-  ),
-  Allowed(
-    sdk
-    <> "credential_store.gleam",
-    "persistent_term:get",
-    Cache,
-    "names of the files startup migrated, read back by clients",
-  ),
-  Allowed(
     memo,
     "gleam/otp/actor.named",
     Cache,

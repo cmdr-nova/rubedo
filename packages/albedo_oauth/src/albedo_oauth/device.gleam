@@ -13,7 +13,6 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/float
 import gleam/http
 import gleam/http/request.{type Request}
@@ -24,6 +23,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri.{type Uri}
 
 const default_expires_s = 900
 
@@ -208,8 +208,8 @@ fn request(
 ) -> Result(#(Int, BitArray), Error) {
   let url = trim(flow.server) <> path
   let unreachable =
-    Unreachable(case parse(url) {
-      Ok(Parts(host: Some(host), ..)) -> host
+    Unreachable(case uri.parse(url) {
+      Ok(uri.Uri(host: Some(host), ..)) -> host
       _ -> ""
     })
   use built <- result.try(request.to(url) |> result.replace_error(unreachable))
@@ -239,19 +239,8 @@ fn verification_url(started: Dict(String, Dynamic), server: String) -> String {
   }
 }
 
-/// The parts of a URL that `uri_string:parse` reports.
-type Parts {
-  Parts(
-    scheme: Option(String),
-    host: Option(String),
-    port: Option(Int),
-    path: String,
-    query: String,
-  )
-}
-
 fn absolute(url: String, server: String) -> String {
-  case parse(url) {
+  case uri.parse(url) {
     Ok(parts) if parts.host != None && parts.host != Some("") ->
       case web(parts) {
         True -> url
@@ -262,7 +251,7 @@ fn absolute(url: String, server: String) -> String {
 }
 
 fn relative_to(url: String, server: String) -> String {
-  case parse(server), parse(url) {
+  case uri.parse(server), uri.parse(url) {
     Ok(base), Ok(relative) ->
       case web(base) && base.host != Some("") && base.host != None {
         True -> join_base(base, relative)
@@ -272,11 +261,11 @@ fn relative_to(url: String, server: String) -> String {
   }
 }
 
-fn web(parts: Parts) -> Bool {
+fn web(parts: Uri) -> Bool {
   parts.scheme == Some("http") || parts.scheme == Some("https")
 }
 
-fn join_base(base: Parts, relative: Parts) -> String {
+fn join_base(base: Uri, relative: Uri) -> String {
   let port = case base.port {
     Some(number) -> ":" <> int.to_string(number)
     None -> ""
@@ -287,8 +276,8 @@ fn join_base(base: Parts, relative: Parts) -> String {
     _ -> base.path <> "/" <> relative.path
   }
   let query = case relative.query {
-    "" -> ""
-    value -> "?" <> value
+    None | Some("") -> ""
+    Some(value) -> "?" <> value
   }
   option.unwrap(base.scheme, "")
   <> "://"
@@ -296,31 +285,6 @@ fn join_base(base: Parts, relative: Parts) -> String {
   <> port
   <> path
   <> query
-}
-
-fn parse(url: String) -> Result(Parts, Nil) {
-  let key = fn(name) { atom.create(name) }
-  decode.run(uri_parse(url), {
-    use scheme <- decode.optional_field(
-      key("scheme"),
-      None,
-      decode.map(decode.string, Some),
-    )
-    use host <- decode.optional_field(
-      key("host"),
-      None,
-      decode.map(decode.string, Some),
-    )
-    use port <- decode.optional_field(
-      key("port"),
-      None,
-      decode.one_of(decode.map(decode.int, Some), [decode.success(None)]),
-    )
-    use path <- decode.optional_field(key("path"), "", decode.string)
-    use query <- decode.optional_field(key("query"), "", decode.string)
-    decode.success(Parts(scheme, host, port, path, query))
-  })
-  |> result.replace_error(Nil)
 }
 
 /// `url` without trailing slashes.
@@ -370,6 +334,3 @@ fn positive_int(value: Result(Dynamic, Nil), default: Int) -> Int {
     _ -> default
   }
 }
-
-@external(erlang, "uri_string", "parse")
-fn uri_parse(url: String) -> Dynamic

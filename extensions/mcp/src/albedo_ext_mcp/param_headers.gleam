@@ -1,4 +1,5 @@
 /// MCP parameter-header annotations and call argument projection.
+import albedo_http
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -89,7 +90,7 @@ fn annotation(value: Value, path: List(String)) -> Result(List(Header), Nil) {
         Ok(Text(name)) -> {
           case dict.get(fields, "type") {
             Ok(Text("string")) | Ok(Text("integer")) | Ok(Text("boolean")) -> {
-              case valid_name(name) {
+              case albedo_http.is_field_name(name) {
                 True -> Ok([#(path, name)])
                 False -> Error(Nil)
               }
@@ -101,20 +102,6 @@ fn annotation(value: Value, path: List(String)) -> Result(List(Header), Nil) {
       }
     }
     _ -> Ok([])
-  }
-}
-
-fn valid_name(name: String) -> Bool {
-  name != ""
-  && {
-    name
-    |> string.to_graphemes
-    |> list.all(fn(character) {
-      string.contains(
-        "!#$%&'*+.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-",
-        character,
-      )
-    })
   }
 }
 
