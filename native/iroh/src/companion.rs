@@ -261,9 +261,13 @@ pub async fn run() -> Result<()> {
         // only the end of input matters here.
         () = async { while commands.recv().await.is_some() {} } => Err("stopped".into()),
     };
+    // The endpoint browsers reach now, and the one a relay move is bringing
+    // up beside it.
+    let mut primary = endpoint;
+    let mut candidate: Option<Candidate> = None;
     if result.is_ok() {
         tokio::spawn(accept(
-            endpoint.clone(),
+            primary.clone(),
             options.relay.clone(),
             shared.clone(),
         ));
@@ -272,7 +276,7 @@ pub async fn run() -> Result<()> {
                 () = &mut stop => break,
                 command = commands.recv() => match command {
                     None => break,
-                    Some(Command::Retire(stream)) => {
+                                        Some(Command::Retire(stream)) => {
                         retire.send_replace(Some(stream));
                         // The answer may already be gone with its stream.
                         if !shared.serving(stream) {
@@ -280,11 +284,34 @@ pub async fn run() -> Result<()> {
                             tokio::spawn(async move { daemon.delivered(stream).await });
                         }
                     }
+                    Some(Command::Move(tag, relay)) => {
+                        if let Some(replaced) = candidate.take() {
+                            close(replaced.endpoint);
+                        }
+                        candidate = start_move(&secret, tag, &relay, &shared).await;
+                    }
+                    Some(Command::Commit(tag)) => {
+                        if candidate.as_ref().is_some_and(|moving| moving.tag == tag)
+                            && let Some(moved) = candidate.take()
+                        {
+                            close(std::mem::replace(&mut primary, moved.endpoint));
+                        }
+                    }
+                    Some(Command::Abort(tag)) => {
+                        if candidate.as_ref().is_some_and(|moving| moving.tag == tag)
+                            && let Some(moving) = candidate.take()
+                        {
+                            close(moving.endpoint);
+                        }
+                    }
                 },
             }
         }
     }
-    endpoint.close().await;
+    if let Some(moving) = candidate {
+        moving.endpoint.close().await;
+    }
+    primary.close().await;
     match result {
         Err(error) if error.to_string() == "stopped" => Ok(()),
         result => result,
@@ -292,6 +319,12 @@ pub async fn run() -> Result<()> {
 }
 
 /// An instruction from the daemon, one line on standard input.
+///
+/// A relay move runs a second endpoint, with the same key, beside the one in
+/// use, so a browser can prove the new relay before anything is saved. The
+/// companion reports on it with one line on standard output: `online <tag>`
+/// once the endpoint is online and serving, or `offline <tag>` when it could
+/// not come online.
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     /// `retire <stream>`: the daemon is closing this companion. Admit no
@@ -299,15 +332,83 @@ enum Command {
     /// answer, and confirm with `delivered`. A stream that never existed,
     /// such as `0`, drains nothing.
     Retire(u64),
+    /// `move <tag> <relay>`: bring up an endpoint on `relay` beside the one
+    /// in use, replacing any earlier move's.
+    Move(u64, String),
+    /// `commit <tag>`: the move is saved. Close the old endpoint, and with
+    /// it every connection through the old relay.
+    Commit(u64),
+    /// `abort <tag>`: the move is abandoned. Close its endpoint.
+    Abort(u64),
 }
 
 impl Command {
     fn parse(line: &str) -> Option<Self> {
-        match line.split_once(' ')? {
-            ("retire", stream) => Some(Self::Retire(stream.parse().unwrap_or(0))),
+        let (name, rest) = line.split_once(' ')?;
+        let tag = || rest.parse().ok();
+        match name {
+            "retire" => Some(Self::Retire(rest.parse().unwrap_or(0))),
+            "move" => {
+                let (tag, relay) = rest.split_once(' ')?;
+                Some(Self::Move(tag.parse().ok()?, relay.to_owned()))
+            }
+            "commit" => Some(Self::Commit(tag()?)),
+            "abort" => Some(Self::Abort(tag()?)),
             _ => None,
         }
     }
+}
+
+/// The endpoint a relay move brings up.
+struct Candidate {
+    tag: u64,
+    endpoint: Endpoint,
+}
+
+/// Binds the endpoint for move `tag` on `relay` and reports when it is
+/// online, or that it could not be. Returns `None` after reporting a relay
+/// it cannot use.
+async fn start_move(
+    secret: &SecretKey,
+    tag: u64,
+    relay: &str,
+    shared: &Shared,
+) -> Option<Candidate> {
+    let bound = match parse_relay(relay) {
+        Ok(relay) => bind(secret, &relay).await.map(|endpoint| (relay, endpoint)),
+        Err(error) => Err(error),
+    };
+    let Ok((relay, endpoint)) = bound else {
+        report(&format!("offline {tag}"));
+        return None;
+    };
+    let serving = endpoint.clone();
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        if time::timeout(PROTOCOL_TIMEOUT, serving.online())
+            .await
+            .is_err()
+        {
+            report(&format!("offline {tag}"));
+            serving.close().await;
+            return;
+        }
+        report(&format!("online {tag}"));
+        accept(serving, relay, shared).await;
+    });
+    Some(Candidate { tag, endpoint })
+}
+
+/// Writes one report line for the daemon.
+fn report(line: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+/// Closes `endpoint` and every connection through it, without waiting.
+fn close(endpoint: Endpoint) {
+    tokio::spawn(async move { endpoint.close().await });
 }
 
 /// The daemon's commands. The channel closes when standard input does,
@@ -1245,6 +1346,34 @@ mod tests {
             read_limited(response(vec![]), MAX_PROBLEM_BODY).await,
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn daemon_commands_parse_only_in_their_exact_shape() {
+        use super::Command;
+        let relay = "https://relay.example.org/";
+        assert_eq!(Command::parse("retire 7"), Some(Command::Retire(7)));
+        // A retirement still happens when its stream is unreadable.
+        assert_eq!(Command::parse("retire "), Some(Command::Retire(0)));
+        assert_eq!(
+            Command::parse(&format!("move 3 {relay}")),
+            Some(Command::Move(3, relay.into()))
+        );
+        assert_eq!(Command::parse("commit 3"), Some(Command::Commit(3)));
+        assert_eq!(Command::parse("abort 3"), Some(Command::Abort(3)));
+        for line in [
+            "",
+            "retire",
+            "move 3",
+            "move x https://relay.example.org/",
+            "commit",
+            "commit x",
+            "abort -1",
+            "online 3",
+            "Commit 3",
+        ] {
+            assert_eq!(Command::parse(line), None, "{line:?}");
+        }
     }
 
     #[test]

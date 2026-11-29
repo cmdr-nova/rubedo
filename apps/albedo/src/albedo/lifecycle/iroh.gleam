@@ -27,6 +27,51 @@
 //// reports one as already done, before a crash can no longer undo it. A
 //// local disable is the exception in one way only: it always takes effect
 //// and closes the helper, and it still answers with the durability failure.
+////
+//// ## Relay moves
+////
+//// A local caller's relay change is saved and takes effect at once: the
+//// helper restarts on the new relay. A paired app cannot do that, because
+//// its own connection runs through the helper on the old relay, and a lost
+//// answer or an unreachable new relay would strand it. Its move is staged:
+////
+//// 1. Prepare (`PrepareMove`). The actor tells the running helper
+////    `move <tag> <relay>`. The helper brings up a second endpoint with the
+////    same key on the new relay, beside the one in use, and reports
+////    `online <tag>`. The actor then answers the app, over its old
+////    connection, with the new relay and a one-time token. Nothing is saved,
+////    and other paired apps notice nothing.
+//// 2. Prove. The app connects through the new relay with its key, keeping
+////    its old connection, and confirms (`ConfirmMove`) over the new one. The
+////    helper names the relay of each forwarded request's connection, and the
+////    confirmation counts only from the app that asked, with its token,
+////    through the new relay.
+//// 3. Commit. The actor saves the new relay, tells the helper
+////    `commit <tag>`, which closes the old endpoint and every connection
+////    through it, and answers. Other paired apps then need an invitation.
+////    The open invitation named the old relay, so it is cancelled. The token
+////    stays valid for a repeated confirmation while the relay stands, so an
+////    app whose answer was lost can ask again through the new relay.
+//// 4. Roll back. The actor tells the helper `abort <tag>` and keeps the old
+////    relay when the helper reports `offline <tag>`, when it is not online
+////    within `move_start_ms`, when nobody confirms within `move_confirm_ms`,
+////    when the app that asked is removed, when pairing is turned off, when
+////    any address change is saved, when the same app asks again, or when the
+////    save fails before the file is replaced. When the helper exits, the
+////    move ends with it.
+////
+//// The invariants:
+////
+//// - At most one move is pending. Another app's move is refused with
+////   `IrohMovePending`; the same app's second move replaces its first.
+//// - A pending move changes nothing on disk, so a daemon restart, which also
+////   stops the helper, leaves the old relay in force.
+//// - A disable, from either caller, cancels the pending move first. A revoke
+////   cancels it when it removes the app that asked. An invitation is issued
+////   on the old relay while a move is pending, and the commit cancels it.
+////   A local address change cancels the pending move and takes effect at once.
+//// - A paired app's plain address change that would move the relay is
+////   refused with `IrohMoveRequired`.
 
 import albedo/kernel/environment
 import albedo/lifecycle/iroh_relay
@@ -44,6 +89,7 @@ import albedo_file
 import albedo_ports
 import albedo_process/actor_call
 import albedo_process/pinned
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -91,8 +137,19 @@ pub type Caller {
   /// credential. The actor checks both again against its current state before
   /// it applies the operation, because a revoke or a disable can land between
   /// the HTTP layer's check and this message. `stream` names the stream that
-  /// carries the request and its answer within that companion.
-  Paired(signer: String, credential: String, stream: String)
+  /// carries the request and its answer within that companion, and `relay`
+  /// the relay its connection came through.
+  Paired(signer: String, credential: String, stream: String, relay: String)
+}
+
+/// What a paired app's relay move answers.
+pub type Moving {
+  /// Nothing had to move, and these addresses are in effect.
+  Moved(Addresses)
+  /// The helper is online on `relay` beside the relay in use. The app
+  /// connects through it and confirms with `token` within `expires_in`
+  /// seconds; until then nothing is saved.
+  Prepared(token: String, relay: String, expires_in: Int)
 }
 
 pub type Message {
@@ -118,6 +175,20 @@ pub type Message {
     relay: Change,
     reply: Subject(Result(Addresses, Refusal)),
   )
+  /// A paired app asks to move the relay. See "Relay moves".
+  PrepareMove(
+    caller: Caller,
+    observed: String,
+    relay: Change,
+    reply: Subject(Result(Moving, Refusal)),
+  )
+  /// The app that asked confirms the pending move through the new relay.
+  ConfirmMove(
+    caller: Caller,
+    token: String,
+    reply: Subject(Result(Addresses, Refusal)),
+  )
+  MoveExpired(Reference)
   Rename(Caller, String, String, Subject(Result(Bool, Refusal)))
   Connected(String, String, Subject(Result(Nil, Refusal)))
   FlushConnections
@@ -138,6 +209,31 @@ pub type Message {
 
 type Companion {
   Companion(port: Port, token: String, endpoint: Option(Endpoint))
+}
+
+/// A relay move a paired app asked for, which nothing has saved yet.
+type Move {
+  Move(
+    /// Names the move in the helper's commands and reports.
+    tag: Int,
+    /// The one-time value the app confirms with.
+    token: String,
+    signer: String,
+    change: Change,
+    /// The relay the move goes to, as the helper writes it.
+    relay: String,
+    id: Reference,
+    timer: Timer,
+    phase: MovePhase,
+  )
+}
+
+type MovePhase {
+  /// The helper is coming online on the new relay, and the app waits for
+  /// this answer.
+  Coming(reply: Subject(Result(Moving, Refusal)))
+  /// The helper is online on both relays, and the app has the token.
+  Proving
 }
 
 /// What follows a retiring companion.
@@ -234,6 +330,9 @@ pub type Effects {
     command: fn(Port, String) -> Nil,
     /// How long a retiring companion may take to deliver its last answer.
     delivery_ms: Int,
+    /// How long a relay move may take to come online, and then to be
+    /// confirmed. See `move_start_ms` and `move_confirm_ms`.
+    move_ms: #(Int, Int),
     ingress: Ingress,
   )
 }
@@ -257,6 +356,11 @@ type State {
     /// since the file was put in place, so a crash could bring back the file
     /// before it. See "Durability" in the module comment.
     unsynced: Bool,
+    moving: Option(Move),
+    /// The token and signer of the last move committed, while its relay is
+    /// in effect, so a confirmation whose answer was lost can be repeated.
+    committed: Option(#(String, String)),
+    next_tag: Int,
   )
 }
 
@@ -277,6 +381,7 @@ pub fn supervise(
         albedo_ports.command(port, <<line:utf8, "\n">>)
       },
       delivery_ms:,
+      move_ms: #(move_start_ms, move_confirm_ms),
       ingress:,
     )
   let daemon = process.self()
@@ -338,6 +443,9 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         flush_scheduled: False,
         credentials: no_credentials,
         unsynced:,
+        moving: None,
+        committed: None,
+        next_tag: 1,
       )
     process.send(subject, Boot)
     Ok(actor.initialised(state) |> actor.selecting(selector(state)))
@@ -352,6 +460,17 @@ pub fn call(
   message: fn(Subject(Result(value, Refusal))) -> Message,
 ) -> Result(value, Refusal) {
   request(owner, 1500, message)
+}
+
+/// Asks for a relay move, which waits for the helper to come online on the
+/// new relay.
+pub fn prepare_move(
+  owner: Subject(Message),
+  caller: Caller,
+  observed: String,
+  relay: Change,
+) -> Result(Moving, Refusal) {
+  request(owner, invitation_reply_ms, PrepareMove(caller, observed, relay, _))
 }
 
 pub fn invite(
@@ -416,6 +535,24 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       use state <- managed(state, caller, reply)
       configure(state, caller, observed, web_url, relay)
     }
+    PrepareMove(caller, observed, relay, reply) ->
+      case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
+        Ok(state) -> begin_move(state, caller, observed, relay, reply)
+        Error(reason) -> {
+          process.send(reply, Error(reason))
+          state
+        }
+      }
+    ConfirmMove(caller, token, reply) -> {
+      use state <- managed(state, caller, reply)
+      confirm_move(state, caller, token)
+    }
+    MoveExpired(id) ->
+      case state.moving {
+        Some(move) if move.id == id ->
+          abandon_move(state, refusal.IrohRelayUnreachable)
+        _ -> state
+      }
     Rename(caller, id, name, reply) -> {
       use state <- managed(state, caller, reply)
       rename(state, id, name)
@@ -505,9 +642,15 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         }
         _ -> state
       }
+    PortEvent(port, albedo_ports.LineData(line, True)) ->
+      case state.companion {
+        Some(companion) if companion.port == port -> reported(state, line)
+        _ -> state
+      }
     PortEvent(port, albedo_ports.Exited(_)) ->
       case state.companion, state.retiring {
-        Some(companion), _ if companion.port == port -> reconnect(state)
+        Some(companion), _ if companion.port == port ->
+          reconnect(drop_move(state, refusal.IrohRelayUnreachable))
         _, Some(retiring) if retiring.companion.port == port ->
           finish_retiring(state)
         _, _ -> state
@@ -761,6 +904,8 @@ fn spawn(
       albedo_ports.Args(args),
       albedo_ports.Env(env),
       albedo_ports.Binary,
+      // The helper reports on a relay move one line at a time.
+      albedo_ports.Line(4096),
       albedo_ports.ExitStatus,
       albedo_ports.UseStdio,
     ])
@@ -863,14 +1008,19 @@ fn configure(
       relay,
     )
   }
-  case decided {
-    Error(reason) -> #(state, Error(reason))
-    Ok(pairing.Reconfiguration(save: False, addresses:, ..)) -> #(
+  case decided, caller {
+    Error(reason), _ -> #(state, Error(reason))
+    Ok(pairing.Reconfiguration(save: False, addresses:, ..)), _ -> #(
       state,
       Ok(addresses),
     )
-    Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)) ->
-      case save(state, next.grants) {
+    // The paired app would lose its own connection with nothing proven.
+    Ok(pairing.Reconfiguration(restart: True, ..)), Paired(..) -> #(
+      state,
+      Error(refusal.IrohMoveRequired),
+    )
+    Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)), _ ->
+      case save(cancel_move(state), next.grants) {
         #(_, Error(reason)) -> #(state, Error(reason))
         #(state, Ok(Nil)) ->
           case restart {
@@ -921,6 +1071,7 @@ fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
 }
 
 fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
+  let state = drop_move(state, refusal.IrohMoveNotFound)
   // The computer's own disable closes a helper that is still delivering a
   // paired app's last answer too.
   let state = case caller {
@@ -1227,11 +1378,258 @@ fn revoke(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
 }
 
 /// Stops what still serves `id` once its revoke is in force: a helper that
-/// is delivering its last answer to it.
+/// is delivering its last answer to it, and a relay move it asked for.
 fn revoked(state: State, id: String) -> State {
+  let state = case state.moving {
+    Some(move) if move.signer == id ->
+      drop_move(state, refusal.IrohBrowserForbidden)
+    _ -> state
+  }
   case state.retiring {
     Some(retiring) if retiring.signer == id -> finish_retiring(state)
     _ -> state
+  }
+}
+
+/// The time the helper gets to come online on a new relay and report it.
+/// It allows the relay 15 seconds, as at its start; a report is one line on
+/// its output. It stays within the paired app's wait for the answer.
+const move_start_ms = 18_000
+
+/// The time a paired app gets, once the helper is online on the new relay,
+/// to connect through it and confirm. A browser's connect attempt allows 20
+/// seconds, so this covers its first attempt, a retry after a backoff, and
+/// the confirmation's trip.
+const move_confirm_ms = 60_000
+
+fn begin_move(
+  state: State,
+  caller: Caller,
+  observed: String,
+  relay: Change,
+  reply: Subject(Result(Moving, Refusal)),
+) -> State {
+  let decided = {
+    use signer <- result.try(case caller {
+      Paired(signer:, ..) -> Ok(signer)
+      Local -> Error(refusal.IrohBrowserForbidden)
+    })
+    use grants <- result.try(grants(state))
+    use decision <- result.map(pairing.configure(
+      pairing.State(grants, state.invite),
+      albedo_env.get("ALBEDO_IROH_RELAY"),
+      observed,
+      pairing.Keep,
+      relay,
+    ))
+    #(signer, decision)
+  }
+  case decided, state.moving, state.companion {
+    Error(reason), _, _ -> answer_move(state, reply, Error(reason))
+    // Nothing moves: the effective relay stays the same.
+    Ok(#(_, pairing.Reconfiguration(restart: False, ..))), _, _ -> {
+      let #(state, outcome) =
+        configure(state, caller, observed, pairing.Keep, relay)
+      answer_move(state, reply, result.map(outcome, Moved))
+    }
+    Ok(#(signer, _)), Some(move), _ if move.signer != signer ->
+      answer_move(state, reply, Error(refusal.IrohMovePending))
+    Ok(#(signer, pairing.Reconfiguration(addresses:, ..))),
+      _,
+      Some(Companion(port:, endpoint: Some(_), ..))
+    -> {
+      // The same app asking again replaces its own move.
+      let state = cancel_move(state)
+      let tag = state.next_tag
+      state.effects.command(
+        port,
+        "move " <> int.to_string(tag) <> " " <> addresses.relay,
+      )
+      let id = reference.new()
+      let timer =
+        process.send_after(
+          state.subject,
+          state.effects.move_ms.0,
+          MoveExpired(id),
+        )
+      let move =
+        Move(
+          tag:,
+          token: ids.random_url(32),
+          signer:,
+          change: relay,
+          relay: addresses.relay,
+          id:,
+          timer:,
+          phase: Coming(reply),
+        )
+      State(..state, moving: Some(move), next_tag: tag + 1)
+    }
+    Ok(_), _, _ -> answer_move(state, reply, Error(companion_not_ready()))
+  }
+}
+
+fn answer_move(
+  state: State,
+  reply: Subject(Result(Moving, Refusal)),
+  outcome: Result(Moving, Refusal),
+) -> State {
+  process.send(reply, acknowledged(state, outcome))
+  state
+}
+
+/// A line the running helper wrote: `online <tag>` once it serves the new
+/// relay of move `tag` too, or `offline <tag>` when it could not.
+fn reported(state: State, line: BitArray) -> State {
+  let report = bit_array.to_string(line) |> result.unwrap("")
+  case state.moving, string.split_once(report, " ") {
+    Some(move), Ok(#(kind, tag)) ->
+      case tag == int.to_string(move.tag), kind, move.phase {
+        True, "online", Coming(reply) -> {
+          let _ = process.cancel_timer(move.timer)
+          let id = reference.new()
+          let confirm_ms = state.effects.move_ms.1
+          let timer =
+            process.send_after(state.subject, confirm_ms, MoveExpired(id))
+          process.send(
+            reply,
+            Ok(Prepared(move.token, move.relay, int.max(1, confirm_ms / 1000))),
+          )
+          State(
+            ..state,
+            moving: Some(Move(..move, id:, timer:, phase: Proving)),
+          )
+        }
+        True, "offline", _ -> abandon_move(state, refusal.IrohRelayUnreachable)
+        _, _, _ -> state
+      }
+    _, _ -> state
+  }
+}
+
+fn confirm_move(
+  state: State,
+  caller: Caller,
+  token: String,
+) -> #(State, Result(Addresses, Refusal)) {
+  let #(signer, via) = case caller {
+    Paired(signer:, relay:, ..) -> #(signer, relay)
+    Local -> #("", "")
+  }
+  let named = fn(expected: String) {
+    signer != "" && digest.secure_equal(<<token:utf8>>, <<expected:utf8>>)
+  }
+  case state.moving, state.committed {
+    Some(Move(phase: Proving, ..) as move), _
+      if move.signer == signer && via != move.relay
+    -> #(state, Error(refusal.IrohMoveUnproven))
+    Some(Move(phase: Proving, ..) as move), _ if move.signer == signer ->
+      case named(move.token) {
+        True -> commit_move(state, move)
+        False -> #(state, Error(refusal.IrohMoveNotFound))
+      }
+    _, Some(#(committed, by)) if by == signer ->
+      case named(committed), grants(state) {
+        True, Ok(grants) -> #(state, Ok(addresses(grants)))
+        _, _ -> #(state, Error(refusal.IrohMoveNotFound))
+      }
+    _, _ -> #(state, Error(refusal.IrohMoveNotFound))
+  }
+}
+
+/// Saves the move the app proved, and closes the helper's endpoint on the
+/// old relay. Paired apps that still use the old relay need an invitation.
+fn commit_move(
+  state: State,
+  move: Move,
+) -> #(State, Result(Addresses, Refusal)) {
+  let decided = {
+    use grants <- result.try(grants(state))
+    pairing.configure(
+      pairing.State(grants, state.invite),
+      albedo_env.get("ALBEDO_IROH_RELAY"),
+      pairing.addresses_tag(addresses(grants)),
+      pairing.Keep,
+      move.change,
+    )
+  }
+  case decided {
+    Error(reason) -> #(abandon_move(state, reason), Error(reason))
+    Ok(pairing.Reconfiguration(state: next, addresses:, ..)) ->
+      case save(state, next.grants) {
+        #(_, Error(reason)) -> #(abandon_move(state, reason), Error(reason))
+        #(state, Ok(Nil)) -> {
+          let _ = process.cancel_timer(move.timer)
+          let state =
+            cancel_waiting(
+              state,
+              refusal.Unavailable(
+                "the pairing relay changed. Create the invitation again",
+              ),
+            )
+          let companion = case state.companion {
+            Some(companion) -> {
+              state.effects.command(
+                companion.port,
+                "commit " <> int.to_string(move.tag),
+              )
+              let endpoint =
+                option.map(companion.endpoint, fn(endpoint) {
+                  pairing.Endpoint(..endpoint, relay: move.relay)
+                })
+              Some(Companion(..companion, endpoint:))
+            }
+            None -> None
+          }
+          #(
+            State(
+              ..state,
+              companion:,
+              invite: next.invitation,
+              moving: None,
+              committed: Some(#(move.token, move.signer)),
+            ),
+            Ok(addresses),
+          )
+        }
+      }
+  }
+}
+
+/// Stops the pending move, if any, and keeps the relay in use. A waiting
+/// app hears `reason`.
+fn drop_move(state: State, reason: Refusal) -> State {
+  case state.moving {
+    None -> state
+    Some(_) -> abandon_move(state, reason)
+  }
+}
+
+/// `drop_move` before an address change is saved, which also ends a
+/// committed move's replay.
+fn cancel_move(state: State) -> State {
+  State(..drop_move(state, refusal.IrohMoveNotFound), committed: None)
+}
+
+fn abandon_move(state: State, reason: Refusal) -> State {
+  case state.moving {
+    None -> state
+    Some(move) -> {
+      let _ = process.cancel_timer(move.timer)
+      case state.companion {
+        Some(companion) ->
+          state.effects.command(
+            companion.port,
+            "abort " <> int.to_string(move.tag),
+          )
+        None -> Nil
+      }
+      case move.phase {
+        Coming(reply) -> process.send(reply, Error(reason))
+        Proving -> Nil
+      }
+      State(..state, moving: None)
+    }
   }
 }
 

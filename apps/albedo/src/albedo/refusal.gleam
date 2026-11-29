@@ -103,6 +103,17 @@ pub type Refusal {
   /// The caller presented the live code of an invitation that already paired
   /// a different app.
   IrohInvitationUsed
+  /// A paired app asked to change the relay with an address change. It has
+  /// to move the relay through the staged move instead.
+  IrohMoveRequired
+  /// Another paired app's relay move is waiting for confirmation.
+  IrohMovePending
+  /// No relay move waits for that confirmation from that app.
+  IrohMoveNotFound
+  /// The confirmation did not come through a connection on the new relay.
+  IrohMoveUnproven
+  /// The helper could not come online on the new relay.
+  IrohRelayUnreachable
   Unavailable(detail: String)
 }
 
@@ -515,6 +526,36 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         403,
         "iroh_invitation_used",
         "This invitation was already used to pair another app.",
+      )
+    IrohMoveRequired ->
+      sdk_http_api.Failure(
+        409,
+        "iroh_move_required",
+        "A paired app moves the relay with POST /server/iroh/moves, which keeps the old relay until this app connects through the new one.",
+      )
+    IrohMovePending ->
+      sdk_http_api.Failure(
+        409,
+        "iroh_move_pending",
+        "Another paired app is moving the relay. Try again when it finishes.",
+      )
+    IrohMoveNotFound ->
+      sdk_http_api.Failure(
+        404,
+        "iroh_move_not_found",
+        "No relay move is waiting for this confirmation. The relay did not change.",
+      )
+    IrohMoveUnproven ->
+      sdk_http_api.Failure(
+        409,
+        "iroh_move_unproven",
+        "Confirm the relay move through a connection on the new relay.",
+      )
+    IrohRelayUnreachable ->
+      sdk_http_api.Failure(
+        503,
+        "iroh_relay_unreachable",
+        "This computer could not reach the new relay. The relay did not change.",
       )
     Unavailable(detail) ->
       sdk_http_api.Failure(

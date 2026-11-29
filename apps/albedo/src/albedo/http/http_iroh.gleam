@@ -27,6 +27,9 @@ pub const signer_header = "x-albedo-iroh-signer"
 /// Names the companion's stream that carries a forwarded request.
 pub const stream_header = "x-albedo-iroh-stream"
 
+/// Names the relay the forwarded request's connection came through.
+pub const relay_header = "x-albedo-iroh-relay"
+
 fn bearer(req: Request(body)) -> String {
   case request.get_header(req, "authorization") {
     Ok("Bearer " <> token) -> token
@@ -42,6 +45,8 @@ pub opaque type Operation {
   BrowserConnected(id: String)
   Disable
   Configure
+  PrepareMove
+  ConfirmMove(token: String)
   CompanionReady
   Redeem
   CheckBrowser(id: String)
@@ -59,6 +64,8 @@ pub fn operation(method: Method, path: List(String)) -> Operation {
     Delete, ["server", "iroh", "browsers", id] -> RevokeBrowser(id)
     Delete, ["server", "iroh"] -> Disable
     Patch, ["server", "iroh"] -> Configure
+    Post, ["server", "iroh", "moves"] -> PrepareMove
+    Post, ["server", "iroh", "moves", token] -> ConfirmMove(token)
     Post, ["server", "iroh", "ready"] -> CompanionReady
     Post, ["server", "iroh", "redeem"] -> Redeem
     Get, ["server", "iroh", "browsers", id] -> CheckBrowser(id)
@@ -100,6 +107,8 @@ pub fn preauthorize(
     | RevokeBrowser(_)
     | Disable
     | Configure
+    | PrepareMove
+    | ConfirmMove(_)
     | Unknown -> Ok(daemon_bearer)
   }
 }
@@ -127,8 +136,9 @@ pub fn forwarded(
     Error(ingress_failure(refusal.IrohAuthenticationRequired)),
   )
   let stream = request.get_header(req, stream_header) |> result.unwrap("")
+  let relay = request.get_header(req, relay_header) |> result.unwrap("")
   iroh.call(owner, iroh.Authorize(credential, signer, _))
-  |> result.replace(iroh.Paired(signer:, credential:, stream:))
+  |> result.replace(iroh.Paired(signer:, credential:, stream:, relay:))
   |> result.map_error(ingress_failure)
 }
 
@@ -143,7 +153,9 @@ pub fn paired_route(method: Method, path: List(String)) -> Bool {
         | RenameBrowser(_)
         | RevokeBrowser(_)
         | Disable
-        | Configure -> True
+        | Configure
+        | PrepareMove
+        | ConfirmMove(_) -> True
         CompanionReady
         | Redeem
         | CheckBrowser(_)
@@ -252,14 +264,7 @@ pub fn handle(
         pairing.relay_origin,
         "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
       ))
-      use observed <- result.try(
-        request.get_header(req, "if-match")
-        |> result.replace_error(http_api.Failure(
-          428,
-          "precondition_required",
-          "If-Match is required. Read the pairing addresses and send their ETag with the change.",
-        )),
-      )
+      use observed <- result.try(if_match(req))
       // A stale change is refused before the helper is asked about its
       // relay. The actor compares the tag again when it applies the change.
       use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
@@ -278,6 +283,57 @@ pub fn handle(
       })
       use addresses <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
+      )
+      Ok(
+        http_api.reply(200, json.object(addresses_json(addresses)))
+        |> response.set_header("etag", pairing.addresses_tag(addresses)),
+      )
+    }
+    PrepareMove -> {
+      use _ <- result.try(paired_only(caller))
+      use relay <- result.try(
+        http_api.body(req, ["relay"], {
+          use relay <- decode.field("relay", change())
+          decode.success(relay)
+        }),
+      )
+      use relay <- result.try(checked(
+        relay,
+        pairing.relay_origin,
+        "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
+      ))
+      use relay <- result.try(helper_checked(relay))
+      use observed <- result.try(if_match(req))
+      use moving <- result.try(
+        iroh.prepare_move(owner, caller, observed, relay)
+        |> result.map_error(refusal.failure),
+      )
+      case moving {
+        iroh.Moved(addresses) ->
+          Ok(
+            http_api.reply(200, json.object(addresses_json(addresses)))
+            |> response.set_header("etag", pairing.addresses_tag(addresses)),
+          )
+        iroh.Prepared(token:, relay:, expires_in:) ->
+          Ok(http_api.reply(
+            202,
+            json.object([
+              #("move", json.string(token)),
+              #("relay", json.string(relay)),
+              #("expires_in", json.int(expires_in)),
+            ]),
+          ))
+      }
+    }
+    ConfirmMove(token) -> {
+      use _ <- result.try(paired_only(caller))
+      use _ <- result.try(http_api.empty_body(req))
+      use <- bool.guard(
+        string.byte_size(token) > 64,
+        Error(refusal.failure(refusal.IrohMoveNotFound)),
+      )
+      use addresses <- result.try(
+        call(owner, iroh.ConfirmMove(caller, token, _)),
       )
       Ok(
         http_api.reply(200, json.object(addresses_json(addresses)))
@@ -367,6 +423,27 @@ fn call(
   message: fn(Subject(Result(value, refusal.Refusal))) -> Message,
 ) -> Result(value, http_api.Failure) {
   iroh.call(owner, message) |> result.map_error(refusal.failure)
+}
+
+/// A staged relay move proves a paired app's own new connection, so only a
+/// paired app can ask for one. The computer changes the relay at once.
+fn paired_only(caller: Caller) -> Result(Nil, http_api.Failure) {
+  case caller {
+    iroh.Paired(..) -> Ok(Nil)
+    iroh.Local ->
+      Error(http_api.invalid(
+        "Only a paired app moves the relay this way. Change it with PATCH /server/iroh.",
+      ))
+  }
+}
+
+fn if_match(req: Request(body)) -> Result(String, http_api.Failure) {
+  request.get_header(req, "if-match")
+  |> result.replace_error(http_api.Failure(
+    428,
+    "precondition_required",
+    "If-Match is required. Read the pairing addresses and send their ETag with the change.",
+  ))
 }
 
 fn no_content() -> Response(ResponseData) {

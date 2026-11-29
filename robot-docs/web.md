@@ -439,9 +439,26 @@ The actor accepts only the retiring credential and that stream. It closes the
 helper on that call, when the helper exits, after five seconds, when the app
 that asked is removed, or on a local disable. Do not move the reply ahead of the
 close instead: the close discards bytes still in flight. Local callers keep the
-immediate close. Do not add a route allowlist for a paired browser. Do not hide
-a view in a paired browser to limit what it can do. A paired app can already run
-commands as the daemon's user, so such a limit protects nothing.
+immediate close.
+
+A paired browser moves the relay in stages, and the "Relay moves" section of the
+[iroh actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) states the
+invariants. `POST /server/iroh/moves` prepares: the actor writes
+`move <tag> <relay>` to the helper, which brings up a second endpoint with the
+same key beside the one in use and writes `online <tag>` or `offline <tag>` on
+its standard output. The actor then answers 202 with a one-time `move` token.
+The browser connects through the new relay with its key and confirms with
+`POST /server/iroh/moves/{move}` over that connection. The helper names each
+forwarded connection's relay in `x-albedo-iroh-relay`, and the actor accepts the
+confirmation only from the browser that asked, through the new relay. It then
+saves the relay and writes `commit <tag>`, and the helper closes the old
+endpoint. Any other end writes `abort <tag>` and keeps the old relay. A paired
+browser's plain `PATCH /server/iroh` that would move the relay gets 409
+`iroh_move_required`. Do not save anything before the confirmation: a lost
+answer or an unreachable relay must leave the browser a way back. Do not add a
+route allowlist for a paired browser. Do not hide a view in a paired browser to
+limit what it can do. A paired app can already run commands as the daemon's
+user, so such a limit protects nothing.
 
 Event and terminal attachments use WebSockets on both transports.
 [`routes.rs`](../native/iroh/src/routes.rs) checks each path before

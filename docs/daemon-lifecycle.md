@@ -103,13 +103,24 @@ request replaces a wait still pending, and turning pairing off cancels the wait.
 The daemon closes the process's input pipe when you turn pairing off and when
 the daemon exits. The process reads that closure as its shutdown signal.
 
-A paired app can turn pairing off or move the relay too. Its own connection runs
-through the process that the change stops, so the daemon does not close that
-process at once. It stops taking new requests through the process and lets the
-process finish sending the app its answer. The daemon closes the process when
-the process reports the answer delivered, when the process exits, or after five
-seconds. For a relay move, the process for the new relay starts then. A change
-from the CLI or the page from `albedo web` closes the process at once.
+A paired app can turn pairing off too. Its own connection runs through the
+process that the change stops, so the daemon does not close that process at
+once. The process stops taking new requests and closes every other connection
+and open terminal, then finishes sending the app its answer. The daemon closes
+the process when the process reports the answer delivered, when the process
+exits, or after five seconds. A change from the CLI or the page from
+`albedo web` closes the process at once.
+
+A paired app can move the relay without losing its way back. The process first
+connects to the new relay as well, while the old relay keeps working. The app
+then connects through the new relay and confirms the move there. Only then does
+the daemon save the new relay and drop the old one, and other paired apps need a
+new invitation. If the process cannot reach the new relay within 18 seconds, or
+the app does not confirm within a minute after that, the daemon drops the new
+relay and keeps the old one. Removing that app, turning pairing off, and any
+other address change also end the move. Nothing is saved before the
+confirmation, so a daemon restart during a move keeps the old relay. A relay
+change from the CLI or the page from `albedo web` still takes effect at once.
 
 The daemon saves the pairing on/off state and the list of paired apps in
 `iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
@@ -117,7 +128,10 @@ grants, and the public keys you revoked. The daemon flushes the file and its
 folder to disk before it reports a change as done, so a revoke or a disable it
 reported survives a power loss. If the folder cannot be flushed, the change
 still takes effect at once, but the daemon reports an error. It reports later
-pairing changes as failed until a flush succeeds.
+pairing changes as failed until a flush succeeds. After a restart the daemon
+flushes the folder once more before it reports any pairing change, because the
+file it read may be the one whose flush failed. Turning pairing off from the CLI
+always stops `albedo-iroh`, and still reports the error while flushing fails.
 
 For each request, the daemon checks the browser's public Ed25519 key against
 that list. [The pairing API](api-internal-companion.gen.md) defines those calls.
