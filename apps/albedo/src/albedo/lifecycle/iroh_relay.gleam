@@ -15,9 +15,9 @@
 //// answer is one relay. The checking process waits for the answer, so a check
 //// never outlives its request by more than the deadline.
 ////
-//// `nearest` runs the same way: the request that needs the automatic relay
-//// asks the helper to measure the candidates before it calls the pairing
-//// actor, so the actor never waits for the network.
+//// `nearest` runs the same way. The pairing actor runs it in a process of its
+//// own for the first invitation, and a relay reset runs it in the request
+//// before it calls the actor, so the actor never waits for the network.
 
 import albedo/lifecycle/pairing
 import albedo_env
@@ -35,13 +35,17 @@ import gleam/string
 const refused_status = 65
 
 /// How long a check may take, from launch to exit. The helper answers from
-/// its parser alone, in milliseconds.
-const check_ms = 5000
+/// its parser alone, in milliseconds. An invitation's deadline includes it
+/// (`iroh.invitation_ms`).
+pub const check_ms = 5000
 
-/// How long measuring the candidate relays may take, from launch to exit.
-/// The helper allows its measurement six seconds and its endpoint one more to
-/// close.
-const nearest_ms = 8000
+/// How long measuring the candidate relays may take, from launch to exit. The
+/// helper is killed at this limit, so it bounds the measurement whatever the
+/// helper's own timers are: `albedo-iroh nearest` must measure, close its
+/// endpoint, and exit within it (`native/iroh/src/nearest.rs`). The first
+/// invitation's deadline includes it (`iroh.invitation_ms`), so raising it
+/// lengthens that deadline and the CLI's wait.
+pub const nearest_ms = 8000
 
 /// The most output a check keeps. A relay the daemon accepts is at most 512
 /// bytes, so a longer answer is not one.

@@ -6,6 +6,7 @@ import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing
 import albedo/refusal
 import albedo/storage/iroh_grants
+import albedo_clock
 import albedo_sdk/http_api
 import gleam/bit_array
 import gleam/bool
@@ -188,9 +189,9 @@ pub fn handle(
 }
 
 /// `handle`, with `nearest` measuring the candidate relays. It runs in the
-/// request's own process, only when an invitation would turn pairing on with
-/// no relay chosen, or a relay reset chooses again. It returns the closest
-/// candidate, or `None` when it could not measure.
+/// request's own process, only when a relay reset chooses again. It returns
+/// the closest candidate, or `None` when it could not measure. The first
+/// invitation's measurement belongs to the pairing actor.
 pub fn handle_measuring(
   operation: Operation,
   owner: Subject(Message),
@@ -200,6 +201,9 @@ pub fn handle_measuring(
 ) -> Response(ResponseData) {
   let outcome = case operation {
     Invite -> {
+      // The invitation's deadline counts from here, so it covers the web
+      // address check below.
+      let started = albedo_clock.monotonic_ms()
       use #(name, web_url) <- result.try(
         http_api.body(req, ["name", "web_url"], {
           use name <- decode.optional_field(
@@ -224,15 +228,8 @@ pub fn handle_measuring(
           |> result.try(helper_web_address)
           |> result.map(Some)
       })
-      // Measuring the relays counts against the invitation's own wait.
-      let deadline = iroh.invitation_deadline()
-      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
-      let measured = case listing.measures {
-        True -> nearest()
-        False -> None
-      }
       use invite <- result.try(
-        iroh.invite(owner, caller, name, measured, deadline)
+        iroh.invite(owner, caller, name, started)
         |> result.map_error(refusal.failure),
       )
       Ok(http_api.reply(

@@ -72,6 +72,28 @@
 ////   A local address change cancels the pending move and takes effect at once.
 //// - A paired app's plain address change that would move the relay is
 ////   refused with `IrohMoveRequired`.
+////
+//// ## The first invitation
+////
+//// An invitation that turns pairing on with no relay chosen and no app
+//// paired (`pairing.measures`) first measures the candidate relays. The
+//// actor owns that measurement, so a disable or another invitation always
+//// sees it, but never waits on the network itself:
+////
+//// 1. The actor records the measurement as in flight, starts it in a process
+////    of its own, and keeps the invitation waiting, with nothing saved.
+//// 2. Another first invitation meanwhile replaces the waiting one, as any
+////    newer invitation does, and waits for the same measurement.
+//// 3. A disable, even with pairing already off, forgets the measurement and
+////    refuses the waiting invitation. Its late result is then dropped.
+//// 4. When the result arrives with an invitation still waiting for it,
+////    the actor turns pairing on with the measured relay saved as the
+////    automatic choice, and the invitation waits for the helper as usual.
+////
+//// One deadline covers the whole request: the web address check, the
+//// measurement, the save, and the helper's start, each within its own limit
+//// in `Timing`. Pairing turns on only while the helper's whole start still
+//// fits, so an invitation that fails for time saves nothing.
 
 import albedo/kernel/environment
 import albedo/lifecycle/iroh_relay
@@ -89,6 +111,7 @@ import albedo_file
 import albedo_ports
 import albedo_process/actor_call
 import albedo_process/pinned
+import albedo_protect
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -123,10 +146,39 @@ const online_ms = 18_000
 /// acknowledges, so this covers that wait and the acknowledgement's trip.
 const delivery_ms = 5000
 
-// Keep the operation and reply wait within the CLI's invitation deadline.
-const invitation_wait_ms = 18_500
+/// How long saving the grants may take when an invitation turns pairing on.
+const save_ms = 1000
 
-const invitation_reply_ms = 19_500
+/// How much longer than its deadline the caller of an invitation or a move
+/// waits for the answer, which the actor sends by that deadline.
+const reply_ms = 1000
+
+/// The time limits an invitation's stages run under. Its deadline,
+/// `invitation_ms`, is their sum, so an invitation whose stages each finish
+/// within their own limit is issued in time:
+///
+/// - `check_ms`: the helper's check of a web address sent with the request.
+/// - `nearest_ms`: measuring the candidate relays, when the invitation turns
+///   pairing on with no relay chosen.
+/// - `online_ms`: the helper's start on the relay, until it reports ready.
+///
+/// `timing` gives the daemon's own; tests scale them down.
+pub type Timing {
+  Timing(check_ms: Int, nearest_ms: Int, online_ms: Int)
+}
+
+/// The daemon's time limits. `iroh_relay` owns the first two, which bound
+/// the helper's subprocesses.
+pub fn timing() -> Timing {
+  Timing(iroh_relay.check_ms, iroh_relay.nearest_ms, online_ms)
+}
+
+/// How long an invitation may take from the request's arrival until it is
+/// issued, under `timing`. The CLI's wait for the answer
+/// (`cli/internal/daemon/iroh.go`) covers this and `reply_ms`.
+pub fn invitation_ms(timing: Timing) -> Int {
+  timing.check_ms + timing.nearest_ms + timing.online_ms + save_ms
+}
 
 /// `measures` says whether an invitation now would first measure the
 /// candidate relays, as `pairing.measures` decides.
@@ -164,16 +216,17 @@ pub type Moving {
 }
 
 pub type Message {
-  /// `measured` is the closest candidate relay, which the caller measured
-  /// when the listing said an invitation would, or `None`. See
-  /// `pairing.enable`.
+  /// `started` is the monotonic time the request arrived. The invitation must
+  /// be issued within `invitation_ms` of it. See "The first invitation".
   Invite(
     caller: Caller,
-    deadline: Int,
+    started: Int,
     name: Option(String),
-    measured: Option(String),
     reply: Subject(Result(Invitation, Refusal)),
   )
+  /// The measurement `probe` found this closest candidate relay, or `None`
+  /// when it could not measure.
+  Measured(probe: Reference, measured: Option(String))
   /// A paired caller's own connection runs through the companion this
   /// stops, so that companion retires instead of closing at once: the actor
   /// tells it which stream carries the answer, it cancels every other stream
@@ -272,6 +325,8 @@ type Retiring {
   )
 }
 
+/// An invitation request that waits for the helper to report ready, or,
+/// with `probe`, for that measurement of the candidate relays first.
 type WaitingInvitation {
   WaitingInvitation(
     caller: Caller,
@@ -279,6 +334,7 @@ type WaitingInvitation {
     timer: Timer,
     name: Option(String),
     deadline: Int,
+    probe: Option(Reference),
     reply: Subject(Result(Invitation, Refusal)),
   )
 }
@@ -348,6 +404,11 @@ pub type Effects {
     /// How long a relay move may take to come online, and then to be
     /// confirmed. See `online_ms` and `move_confirm_ms`.
     move_ms: #(Int, Int),
+    /// Measures the candidate relays and returns the closest, or `None` when
+    /// it could not. The actor runs it in a process of its own, so it may
+    /// wait on the network; it must end within `timing.nearest_ms`.
+    nearest: fn() -> Option(String),
+    timing: Timing,
     ingress: Ingress,
   )
 }
@@ -372,6 +433,9 @@ type State {
     /// before it. See "Durability" in the module comment.
     unsynced: Bool,
     moving: Option(Move),
+    /// The measurement of the candidate relays in flight for the first
+    /// invitation. See "The first invitation".
+    measuring: Option(Reference),
     /// The token and signer of the last move committed, while its relay is
     /// in effect, so a confirmation whose answer was lost can be repeated.
     committed: Option(#(String, String)),
@@ -397,6 +461,8 @@ pub fn supervise(
       },
       delivery_ms:,
       move_ms: #(online_ms, move_confirm_ms),
+      nearest: fn() { option.from_result(iroh_relay.nearest()) },
+      timing: timing(),
       ingress:,
     )
   let daemon = process.self()
@@ -459,6 +525,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         credentials: no_credentials,
         unsynced:,
         moving: None,
+        measuring: None,
         committed: None,
         next_tag: 1,
       )
@@ -485,30 +552,20 @@ pub fn prepare_move(
   observed: String,
   relay: Change,
 ) -> Result(Moving, Refusal) {
-  request(owner, invitation_reply_ms, PrepareMove(caller, observed, relay, _))
+  request(owner, online_ms + reply_ms, PrepareMove(caller, observed, relay, _))
 }
 
-/// The monotonic time by which an invitation requested now must be issued.
-/// The caller takes it before it measures the relays, so the measurement
-/// counts against the same wait.
-pub fn invitation_deadline() -> Int {
-  albedo_clock.monotonic_ms() + invitation_wait_ms
-}
-
-/// Asks for an invitation by `deadline`, from `invitation_deadline`.
+/// Asks for an invitation for a request that arrived at monotonic time
+/// `started`, and waits until the actor's deadline for it has passed.
 pub fn invite(
   owner: Subject(Message),
   caller: Caller,
   name: Option(String),
-  measured: Option(String),
-  deadline: Int,
+  started: Int,
 ) -> Result(Invitation, Refusal) {
   let wait =
-    deadline
-    - albedo_clock.monotonic_ms()
-    + invitation_reply_ms
-    - invitation_wait_ms
-  request(owner, int.max(wait, 1), Invite(caller, deadline, name, measured, _))
+    started + invitation_ms(timing()) + reply_ms - albedo_clock.monotonic_ms()
+  request(owner, int.max(wait, 1), Invite(caller, started, name, _))
 }
 
 fn request(
@@ -525,15 +582,18 @@ fn request(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let state = case message {
-    Invite(caller, deadline, name, measured, reply) ->
+    Invite(caller, started, name, reply) ->
       case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
-        Ok(state) ->
-          request_invitation(state, caller, deadline, name, measured, reply)
+        Ok(state) -> {
+          let deadline = started + invitation_ms(state.effects.timing)
+          request_invitation(state, caller, deadline, name, reply)
+        }
         Error(reason) -> {
           process.send(reply, Error(reason))
           state
         }
       }
+    Measured(probe, measured) -> measured_relays(state, probe, measured)
     // A local disable is how the computer stops pairing now, so it does
     // not wait for an earlier save to become durable. It still answers with
     // the durability failure while one remains.
@@ -887,7 +947,11 @@ fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
     Ok(#(port, token)) -> {
       let companion = Companion(port, token, None)
       let _ =
-        process.send_after(state.subject, online_ms, Starting(companion.port))
+        process.send_after(
+          state.subject,
+          state.effects.timing.online_ms,
+          Starting(companion.port),
+        )
       State(..state, companion: Some(companion), retry: None)
     }
     Error(_) -> reconnect(state)
@@ -1121,6 +1185,12 @@ fn enable(
 
 fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
   let state = abandon_move(state, refusal.IrohMoveNotFound)
+  // Pairing is still off while the first invitation measures, so nothing
+  // below would end its wait. Its late result then turns nothing on.
+  let state = case state.measuring {
+    None -> state
+    Some(_) -> cancel_waiting(State(..state, measuring: None), paused())
+  }
   // The computer's own disable closes a helper that is still delivering a
   // paired app's last answer too.
   let state = case caller {
@@ -1146,13 +1216,7 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
         )
         Error(reason), Paired(..) -> #(state, Error(reason))
         Ok(Nil), _ -> {
-          let state =
-            cancel_waiting(
-              state,
-              refusal.Unavailable(
-                "Pairing was paused before the invitation was ready.",
-              ),
-            )
+          let state = cancel_waiting(state, paused())
           #(
             State(
               ..stop_companion(state, caller),
@@ -1168,6 +1232,10 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
   }
 }
 
+fn paused() -> Refusal {
+  refusal.Unavailable("Pairing was paused before the invitation was ready.")
+}
+
 fn companion_not_ready() -> Refusal {
   refusal.Unavailable(
     "Pairing isn't ready. Check that albedo-iroh is installed and that this computer can reach the relay.",
@@ -1179,10 +1247,98 @@ fn request_invitation(
   caller: Caller,
   deadline: Int,
   name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  let first = case state.grants {
+    Ok(grants) -> pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY"))
+    Error(Nil) -> False
+  }
+  case first {
+    True -> await_measurement(state, caller, deadline, name, reply)
+    False -> turn_on(state, caller, deadline, name, None, reply)
+  }
+}
+
+/// Waits for the measurement of the candidate relays, which starts now
+/// unless one is already in flight: a second first invitation replaces the
+/// first's wait, as any newer invitation does, and shares its measurement.
+fn await_measurement(
+  state: State,
+  caller: Caller,
+  deadline: Int,
+  name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  let #(state, probe) = case state.measuring {
+    Some(probe) -> #(state, probe)
+    None -> {
+      let probe = reference.new()
+      let subject = state.subject
+      let nearest = state.effects.nearest
+      process.spawn_unlinked(fn() {
+        let measured = albedo_protect.rescue(nearest) |> result.unwrap(None)
+        process.send(subject, Measured(probe, measured))
+      })
+      #(State(..state, measuring: Some(probe)), probe)
+    }
+  }
+  wait_for(state, caller, deadline, name, Some(probe), reply)
+}
+
+/// The measurement `probe` ended. The invitation waiting for it turns
+/// pairing on with the result. With none waiting, because its deadline
+/// passed or a disable cancelled it, the result is dropped and nothing is
+/// saved.
+fn measured_relays(
+  state: State,
+  probe: Reference,
+  measured: Option(String),
+) -> State {
+  case state.measuring == Some(probe), state.waiting {
+    False, _ -> state
+    True, Some(waiting) if waiting.probe == Some(probe) -> {
+      let _ = process.cancel_timer(waiting.timer)
+      let state = State(..state, measuring: None, waiting: None)
+      case
+        admitted(state, waiting.caller) |> result.try(fn(_) { settled(state) })
+      {
+        Ok(state) ->
+          turn_on(
+            state,
+            waiting.caller,
+            waiting.deadline,
+            waiting.name,
+            measured,
+            waiting.reply,
+          )
+        Error(reason) -> {
+          process.send(waiting.reply, Error(reason))
+          state
+        }
+      }
+    }
+    True, _ -> State(..state, measuring: None)
+  }
+}
+
+/// Turns pairing on, saving `measured` as the automatic choice when
+/// `pairing.enable` takes it, and waits for the helper. Pairing is turned on
+/// only when the helper's whole start still fits before `deadline`, so an
+/// invitation that then fails for time saved nothing.
+fn turn_on(
+  state: State,
+  caller: Caller,
+  deadline: Int,
+  name: Option(String),
   measured: Option(String),
   reply: Subject(Result(Invitation, Refusal)),
 ) -> State {
-  case albedo_clock.monotonic_ms() >= deadline {
+  let remaining = deadline - albedo_clock.monotonic_ms()
+  let needed = case state.grants {
+    Ok(Grants(enabled: False, ..)) -> state.effects.timing.online_ms
+    _ -> 1
+  }
+  case remaining < needed {
     True -> {
       process.send(reply, Error(companion_not_ready()))
       state
@@ -1224,34 +1380,46 @@ fn await_endpoint(
       process.send(reply, Error(companion_not_ready()))
       state
     }
-    True -> {
-      let state =
-        cancel_waiting(
-          state,
-          refusal.Unavailable("A newer invitation replaced this one."),
-        )
+    True ->
       case state.companion {
         Some(Companion(endpoint: Some(endpoint), ..)) ->
-          issue(state, endpoint, name, reply)
-        _ -> {
-          let id = reference.new()
-          let timer =
-            process.send_after(state.subject, remaining, InvitationExpired(id))
-          State(
-            ..state,
-            waiting: Some(WaitingInvitation(
-              caller,
-              id,
-              timer,
-              name,
-              deadline,
-              reply,
-            )),
-          )
-        }
+          issue(cancel_waiting(state, replaced()), endpoint, name, reply)
+        _ -> wait_for(state, caller, deadline, name, None, reply)
       }
-    }
   }
+}
+
+fn replaced() -> Refusal {
+  refusal.Unavailable("A newer invitation replaced this one.")
+}
+
+/// Makes this invitation request the one waiting, until `deadline`. It
+/// replaces the request waiting before.
+fn wait_for(
+  state: State,
+  caller: Caller,
+  deadline: Int,
+  name: Option(String),
+  probe: Option(Reference),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  let state = cancel_waiting(state, replaced())
+  let id = reference.new()
+  let remaining = int.max(deadline - albedo_clock.monotonic_ms(), 0)
+  let timer =
+    process.send_after(state.subject, remaining, InvitationExpired(id))
+  State(
+    ..state,
+    waiting: Some(WaitingInvitation(
+      caller,
+      id,
+      timer,
+      name,
+      deadline,
+      probe,
+      reply,
+    )),
+  )
 }
 
 fn cancel_waiting(state: State, reason: Refusal) -> State {
@@ -1268,6 +1436,8 @@ fn cancel_waiting(state: State, reason: Refusal) -> State {
 fn complete_invitation(state: State, endpoint: Endpoint) -> State {
   case state.waiting {
     None -> state
+    // It waits for the relays to be measured before pairing turns on.
+    Some(WaitingInvitation(probe: Some(_), ..)) -> state
     Some(waiting) ->
       case
         albedo_clock.monotonic_ms() < waiting.deadline,

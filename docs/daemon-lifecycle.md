@@ -87,9 +87,11 @@ with no saved relay, no `ALBEDO_IROH_RELAY`, and no app paired. It runs
 `albedo-iroh nearest`, which measures n0's four public relays from this computer
 and names the one with the lowest latency, within about eight seconds. The
 daemon saves that relay in `iroh-grants.json` before it starts `albedo-iroh`. If
-the measurement fails, it saves the built-in relay instead. The daemon log names
-the relay it chose, or says the measurement failed. n0 runs these relays and
-rate-limits them, so save your own relay if you need more.
+the measurement fails, it saves the built-in relay instead. Turning pairing off
+during the measurement cancels that invitation, and pairing stays off. An
+invitation request may take up to 33 seconds in all, and `albedo pair` waits 35.
+The daemon log names the relay it chose, or says the measurement failed. n0 runs
+these relays and rate-limits them, so save your own relay if you need more.
 
 The saved choice does not change by itself. A paired app can reach the daemon
 only through the relay it paired with, so a choice that moved after a network

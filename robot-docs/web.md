@@ -550,23 +550,43 @@ The choice is measured only in two cases. `pairing.measures` holds when pairing
 is off, nothing is saved or set, no choice is saved, and no app is paired; the
 invitation that turns pairing on then measures. A relay reset with no
 `ALBEDO_IROH_RELAY` measures again and reaches the actor as
-`pairing.Remeasured`. The HTTP handler runs the measurement in the request's own
-process, before it calls the actor, as it does for the other helper checks:
-[`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam)
-runs `albedo-iroh nearest <candidates>` with an 8-second deadline, and the
-helper's [`nearest`](../native/iroh/src/nearest.rs) reads iroh's own home relay
-choice from a throwaway endpoint. The actor never waits for the network. It
-decides again with `pairing.enable` or `pairing.configure` against its current
-state, so a measurement that raced another change is ignored or refused by the
-ETag. An invitation's deadline starts before the measurement, so the CLI's
-20-second wait still covers it.
+`pairing.Remeasured`. Both run
+[`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
+which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
+(`iroh_relay.nearest_ms`), and the helper's
+[`nearest`](../native/iroh/src/nearest.rs) reads iroh's own home relay choice
+from a throwaway endpoint. The actor never waits for the network. It decides
+again with `pairing.enable` or `pairing.configure` against its current state, so
+a measurement that raced another change is ignored or refused by the ETag.
+
+The pairing actor owns the first invitation's measurement, as "The first
+invitation" in [`iroh.gleam`](../apps/albedo/src/albedo/lifecycle/iroh.gleam)
+describes. It records the measurement before it starts it in a process of its
+own, so a disable cancels the waiting invitation even with pairing still off,
+and a second first invitation shares the measurement instead of starting
+another. Do not measure for an invitation in the HTTP handler: the actor would
+not know an invitation is pending, and a disable during the measurement would be
+undone. A reset still measures in the request, because the actor compares its
+ETag when it applies the change.
+
+One deadline covers an invitation, counted from the request's arrival:
+`iroh.invitation_ms` adds the web address check (5 seconds), the measurement (8
+seconds), a second for the save, and the helper's start (18 seconds). Each stage
+has its own limit in `iroh.Timing`, so a request whose stages each finish in
+time is issued. Pairing turns on only while the whole helper start still fits,
+so an invitation that fails for time saves nothing. The daemon answers within 33
+seconds, and the CLI waits 35 (`invitationTimeout` in
+[`iroh.go`](../cli/internal/daemon/iroh.go)). Raising a stage's limit raises
+both.
 
 A failed measurement saves the built-in relay. Only a candidate is ever saved.
 The choice never changes on its own: a paired browser reaches the helper only
 through the relay it paired with. Do not measure at boot, on a timer, or after a
-network change. A grants file without `automatic_relay`, written before the
-automatic choice, reads as the US East relay, so existing pairings keep working.
-The encoder always writes the field, as null before a choice.
+network change. A version 1 grants file without `automatic_relay`, written
+before the automatic choice, reads as the US East relay, so existing pairings
+keep working. The encoder writes version 2, which always carries the field, as
+null before a choice. Daemons before the choice read only version 1 and would
+ignore the field, so they refuse the newer file rather than move the relay.
 
 A reset from the computer is a relay change like any other when the measured
 relay differs: the helper restarts and the open invitation is cancelled. A reset

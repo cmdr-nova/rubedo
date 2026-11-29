@@ -4,9 +4,17 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"time"
 
 	"albedo/cli/internal/daemon/protocol"
 )
+
+// invitationTimeout is how long InviteBrowser waits for the answer. The
+// daemon answers within 33 seconds of the request's arrival: its invitation
+// deadline, iroh.invitation_ms in apps/albedo/src/albedo/lifecycle/iroh.gleam,
+// covers the web address check (5 s), measuring the relays (8 s), saving, and
+// the helper's start (18 s), and the answer follows within a second.
+const invitationTimeout = 35 * time.Second
 
 // InviteBrowser creates an invitation, which replaces the open one. A non-nil
 // webURL is the address this invitation opens in place of the saved one; the
@@ -18,7 +26,8 @@ func InviteBrowser(ctx context.Context, conn *Connection, name *string, webURL *
 		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 			return protocol.NewCreatePairingInvitationRequestWithBody(base, "application/json", body)
 		},
-		Body: protocol.IrohInviteRequest{Name: name, WebURL: webURL},
+		Body:    protocol.IrohInviteRequest{Name: name, WebURL: webURL},
+		Timeout: invitationTimeout,
 	}, []int{http.StatusCreated}, func(data []byte, _ int) error {
 		return decodeRequired(data, &invitation)
 	})

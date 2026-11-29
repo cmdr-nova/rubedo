@@ -20,11 +20,16 @@
 //// A stand-in grants file lets a test fail the directory sync after the new
 //// file is in place.
 ////
-//// The relay chosen automatically is measured by the request that needs it,
-//// before it reaches the actor. The actor saves the measured relay when
-//// pairing first turns on, the built-in relay when measuring failed, and a
-//// new measurement only on a relay reset, which restarts the helper like any
-//// other relay change. Nothing else replaces the choice.
+//// The first invitation measures the candidate relays in a process the actor
+//// starts, and a stand-in measurement lets a test hold it. The actor saves
+//// the measured relay when pairing first turns on, the built-in relay when
+//// measuring failed, and a new measurement only on a relay reset, which the
+//// request measures and which restarts the helper like any other relay
+//// change. Nothing else replaces the choice. A disable or a second
+//// invitation during the measurement must see it: the disable leaves
+//// pairing off, and the second invitation shares it. One deadline covers the
+//// invitation's stages, and pairing turns on only when the helper's start
+//// still fits.
 
 import albedo/http/http_iroh
 import albedo/lifecycle/iroh.{type Caller, type Message, Local, Paired}
@@ -69,7 +74,17 @@ type Harness {
     disk: Subject(Disk),
     /// Each command line the actor wrote to a helper, with its port.
     commands: Subject(#(Port, String)),
+    /// One subject for each measurement of the candidate relays. A held
+    /// measurement answers what the test sends to it.
+    probes: Subject(Subject(Option(String))),
   )
+}
+
+/// What the stand-in measurement of the candidate relays answers: this, at
+/// once, or, when `Held`, what the test sends to the subject in `probes`.
+type Probe {
+  Answer(Option(String))
+  Held
 }
 
 /// A stand-in helper the actor started.
@@ -180,9 +195,29 @@ fn harness_moving(
   loaded: iroh_grants.Loaded,
   move_ms: #(Int, Int),
 ) -> Harness {
+  harness_timed(delivery_ms, loaded, move_ms, Answer(None), long())
+}
+
+/// Time limits longer than any wait here, as `harness_loading` sets.
+fn long() -> iroh.Timing {
+  iroh.Timing(check_ms: 0, nearest_ms: 10 * wait_ms, online_ms: 10 * wait_ms)
+}
+
+fn harness_probing(probe: Probe) -> Harness {
+  harness_timed(5000, empty(), #(10 * wait_ms, 10 * wait_ms), probe, long())
+}
+
+fn harness_timed(
+  delivery_ms: Int,
+  loaded: iroh_grants.Loaded,
+  move_ms: #(Int, Int),
+  probe: Probe,
+  timing: iroh.Timing,
+) -> Harness {
   let ingress = iroh.ingress("iroh_actor_test-" <> ids.random_url(8))
   let started = process.new_subject()
   let commands = process.new_subject()
+  let probes = process.new_subject()
   let disk = disk()
   let effects =
     iroh.Effects(
@@ -205,11 +240,28 @@ fn harness_moving(
       command: fn(port, line) { process.send(commands, #(port, line)) },
       delivery_ms:,
       move_ms:,
+      nearest: fn() {
+        let answer = process.new_subject()
+        process.send(probes, answer)
+        case probe {
+          Answer(measured) -> measured
+          Held -> process.receive(answer, 10 * wait_ms) |> result.unwrap(None)
+        }
+      },
+      timing:,
       ingress:,
     )
   let name = process.new_name("iroh_actor_test")
   let assert Ok(_) = iroh.start(effects, name)
-  Harness(name, process.named_subject(name), ingress, started, disk, commands)
+  Harness(
+    name,
+    process.named_subject(name),
+    ingress,
+    started,
+    disk,
+    commands,
+    probes,
+  )
 }
 
 /// The credential of the helper the actor started next.
@@ -259,13 +311,9 @@ fn send_invite(
   let reply = process.new_subject()
   process.send(
     harness.owner,
-    iroh.Invite(caller, deadline(), None, None, reply),
+    iroh.Invite(caller, albedo_clock.monotonic_ms(), None, reply),
   )
   reply
-}
-
-fn deadline() -> Int {
-  albedo_clock.monotonic_ms() + 10_000
 }
 
 fn ready(harness: Harness, credential: String) -> Nil {
@@ -964,16 +1012,23 @@ const euc1 = "https://euc1-1.relay.n0.iroh.link/"
 
 const aps1 = "https://aps1-1.relay.n0.iroh.link/"
 
-fn invite_measured(
-  harness: Harness,
-  measured: Option(String),
-) -> Subject(Result(pairing.Invitation, Refusal)) {
-  let reply = process.new_subject()
-  process.send(
-    harness.owner,
-    iroh.Invite(Local, deadline(), None, measured, reply),
-  )
-  reply
+/// The measurements started so far.
+fn measurements(harness: Harness) -> Int {
+  settle(harness)
+  count_probes(harness, 0)
+}
+
+fn count_probes(harness: Harness, seen: Int) -> Int {
+  case process.receive(harness.probes, 0) {
+    Ok(_) -> count_probes(harness, seen + 1)
+    Error(Nil) -> seen
+  }
+}
+
+/// The next held measurement, once it has started.
+fn held(harness: Harness) -> Subject(Option(String)) {
+  let assert Ok(probe) = process.receive(harness.probes, wait_ms)
+  probe
 }
 
 fn saved_choice(harness: Harness) -> Option(String) {
@@ -995,9 +1050,9 @@ fn reset_measured(
 }
 
 pub fn the_first_invitation_saves_the_measured_relay_once_test() -> Nil {
-  use harness <- with(harness())
+  use harness <- with(harness_probing(Answer(Some(euc1))))
   assert listing(harness).measures
-  let _ = invite_measured(harness, Some(euc1))
+  let _ = send_invite(harness, Local)
   let helper = started(harness)
   // The helper starts on the measured relay, which is saved with pairing on.
   assert helper.relay == euc1
@@ -1006,18 +1061,18 @@ pub fn the_first_invitation_saves_the_measured_relay_once_test() -> Nil {
   assert !now.measures
   assert now.addresses.relay == euc1
   assert now.addresses.source == pairing.AutomaticRelay
-  // Turning pairing off and on again keeps the choice: a later measurement
-  // that reaches the actor is ignored.
+  // Turning pairing off and on again keeps the choice, without measuring.
   let assert Ok(Nil) = iroh.call(harness.owner, iroh.Disable(Local, _))
   assert !listing(harness).measures
-  let _ = invite_measured(harness, Some(aps1))
+  let _ = send_invite(harness, Local)
   assert started(harness).relay == euc1
   assert saved_choice(harness) == Some(euc1)
+  assert measurements(harness) == 1
 }
 
 pub fn a_failed_measurement_saves_the_built_in_relay_test() -> Nil {
-  use harness <- with(harness())
-  let _ = invite_measured(harness, None)
+  use harness <- with(harness_probing(Answer(None)))
+  let _ = send_invite(harness, Local)
   assert started(harness).relay == pairing.default_relay
   assert saved_choice(harness) == Some(pairing.default_relay)
   assert listing(harness).addresses.source == pairing.AutomaticRelay
@@ -1031,18 +1086,19 @@ pub fn a_home_from_before_the_automatic_choice_keeps_its_relay_test() -> Nil {
   use harness <- with(harness_loading(5000, iroh_grants.Loaded(earlier, True)))
   assert started(harness).relay == "https://use1-1.relay.n0.iroh.link/"
   assert !listing(harness).measures
-  // An invitation carrying a measurement does not move it.
-  let _ = invite_measured(harness, Some(euc1))
+  // An invitation does not measure or move it.
+  let _ = send_invite(harness, Local)
   settle(harness)
   assert process.receive(harness.started, 0) == Error(Nil)
+  assert measurements(harness) == 0
   assert listing(harness).addresses.relay
     == "https://use1-1.relay.n0.iroh.link/"
   assert saved_choice(harness) == None
 }
 
 pub fn a_local_reset_saves_a_new_measurement_and_restarts_the_helper_test() -> Nil {
-  use harness <- with(harness())
-  let _ = invite_measured(harness, Some(euc1))
+  use harness <- with(harness_probing(Answer(Some(euc1))))
+  let _ = send_invite(harness, Local)
   let first = started(harness)
   // The same relay measured again changes nothing that runs.
   let assert Ok(same) = reset_measured(harness, Local, Some(euc1))
@@ -1091,4 +1147,93 @@ pub fn a_paired_reset_onto_another_relay_must_be_a_staged_move_test() -> Nil {
   let assert Ok(addresses) = confirm(harness, phone_via(helper, aps1), token)
   assert addresses.relay == aps1
   assert saved_choice(harness) == Some(aps1)
+}
+
+pub fn a_disable_during_the_first_measurement_leaves_pairing_off_test() -> Nil {
+  use harness <- with(harness_probing(Held))
+  let reply = send_invite(harness, Local)
+  let probe = held(harness)
+  // Pairing is still off, and the disable still ends the wait.
+  let assert Ok(Nil) = iroh.call(harness.owner, iroh.Disable(Local, _))
+  assert code(answer(reply)) == Some("request_unavailable")
+  process.send(probe, Some(euc1))
+  settle(harness)
+  assert !enabled(harness)
+  assert process.receive(harness.started, 100) == Error(Nil)
+  assert saved_choice(harness) == None
+  // Nothing was chosen, so the next invitation measures again.
+  assert listing(harness).measures
+  let _ = send_invite(harness, Local)
+  process.send(held(harness), Some(aps1))
+  assert started(harness).relay == aps1
+  assert saved_choice(harness) == Some(aps1)
+}
+
+pub fn overlapping_first_invitations_share_one_measurement_test() -> Nil {
+  use harness <- with(harness_probing(Held))
+  let first = send_invite(harness, Local)
+  let probe = held(harness)
+  let second = send_invite(harness, Local)
+  // The newer invitation replaces the first's wait, as any newer one does.
+  assert code(answer(first)) == Some("request_unavailable")
+  assert measurements(harness) == 0
+  process.send(probe, Some(euc1))
+  let helper = started(harness)
+  assert helper.relay == euc1
+  ready(harness, helper.credential)
+  let assert Ok(invitation) = answer(second)
+  assert invitation.endpoint.relay == relay
+  assert saved_choice(harness) == Some(euc1)
+}
+
+/// The stages at their limits, scaled down: a web address check that took
+/// all of `check_ms`, a measurement just under `nearest_ms`, and a helper
+/// ready just under `online_ms` after it started. Each finished within its
+/// own limit, so the invitation is issued. The measurement takes longer than
+/// the deadline's allowance for the save, so a deadline without it fails.
+pub fn an_invitation_whose_stages_each_finish_in_time_is_issued_test() -> Nil {
+  let timing = iroh.Timing(check_ms: 200, nearest_ms: 1300, online_ms: 500)
+  use harness <- with(harness_timed(
+    5000,
+    empty(),
+    #(10 * wait_ms, 10 * wait_ms),
+    Held,
+    timing,
+  ))
+  let reply = process.new_subject()
+  process.send(
+    harness.owner,
+    iroh.Invite(Local, albedo_clock.monotonic_ms() - 200, None, reply),
+  )
+  let probe = held(harness)
+  process.sleep(1200)
+  process.send(probe, Some(euc1))
+  let helper = started(harness)
+  process.sleep(400)
+  ready(harness, helper.credential)
+  let assert Ok(_) = answer(reply)
+  assert saved_choice(harness) == Some(euc1)
+}
+
+/// A measurement that leaves the helper less than its whole start before the
+/// deadline turns nothing on: the invitation fails for time with nothing
+/// saved.
+pub fn a_measurement_too_late_for_the_helper_saves_nothing_test() -> Nil {
+  let timing = iroh.Timing(check_ms: 0, nearest_ms: 100, online_ms: 1000)
+  use harness <- with(harness_timed(
+    5000,
+    empty(),
+    #(10 * wait_ms, 10 * wait_ms),
+    Held,
+    timing,
+  ))
+  let reply = send_invite(harness, Local)
+  let probe = held(harness)
+  process.sleep(1200)
+  process.send(probe, Some(euc1))
+  assert code(answer(reply)) == Some("request_unavailable")
+  settle(harness)
+  assert !enabled(harness)
+  assert saved_choice(harness) == None
+  assert process.receive(harness.started, 100) == Error(Nil)
 }
