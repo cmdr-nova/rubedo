@@ -765,7 +765,7 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 		t.Errorf("an empty message answered %d", response.Code)
 	}
 	// The first message counts too, though it claimed a click.
-	for i := range unpromptedPerMinute - 1 {
+	for i := range messagesPerMinute - 1 {
 		if response := post("art.right", `{"text":"tick"}`); response.Code != http.StatusNoContent {
 			t.Fatalf("unprompted message %d answered %d", i, response.Code)
 		}
@@ -777,8 +777,8 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 	if response := post("art.right", `{"text":"a click","gesture":true}`); response.Code != http.StatusTooManyRequests {
 		t.Errorf("a message that claims a click past the guard answered %d", response.Code)
 	}
-	if got := len(inputs); got != unpromptedPerMinute {
-		t.Errorf("posted %d messages, want %d", got, unpromptedPerMinute)
+	if got := len(inputs); got != messagesPerMinute {
+		t.Errorf("posted %d messages, want %d", got, messagesPerMinute)
 	}
 	for _, header := range []string{"Content-Security-Policy", "Access-Control-Allow-Origin"} {
 		if held.Header().Get(header) == "" {

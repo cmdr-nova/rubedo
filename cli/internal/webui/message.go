@@ -22,52 +22,40 @@ import (
 // past the loop guard they are refused rather than held.
 
 const (
-	messageLimit        = 64 << 10 // bytes of one message request
-	unpromptedPerMinute = 5        // messages a minute without a click or key press behind each
-	messagesPerMinute   = 30       // messages a minute in all, for a page that claims every one
+	messageLimit      = 64 << 10 // bytes of one message request
+	messagesPerMinute = 5        // messages a minute from one artifact
 )
 
 // guard counts each artifact's messages over the last minute.
 type guard struct {
 	mu   sync.Mutex
-	sent map[string][]sent
+	sent map[string][]time.Time
 }
 
-type sent struct {
-	at      time.Time
-	gesture bool
-}
-
-// admit records a message unless the artifact is over either limit, and
-// says why when it is.
-func (g *guard) admit(artifact string, gesture bool, now time.Time) string {
+// admit records a message unless the artifact is over the limit, and says
+// why when it is.
+func (g *guard) admit(artifact string, now time.Time) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sent == nil {
-		g.sent = map[string][]sent{}
+		g.sent = map[string][]time.Time{}
 	}
-	var recent []sent
-	unprompted := 0
-	for _, one := range g.sent[artifact] {
-		if now.Sub(one.at) < time.Minute {
-			recent = append(recent, one)
-			if !one.gesture {
-				unprompted++
-			}
+	var recent []time.Time
+	for _, at := range g.sent[artifact] {
+		if now.Sub(at) < time.Minute {
+			recent = append(recent, at)
 		}
 	}
-	switch {
-	case len(recent) >= messagesPerMinute:
-		return "held: this page sent too many messages this minute"
-	case !gesture && unprompted >= unpromptedPerMinute:
+	if len(recent) >= messagesPerMinute {
 		return "held: this page sent several messages by itself; open it beside the chat to send more"
 	}
-	g.sent[artifact] = append(recent, sent{now, gesture})
+	g.sent[artifact] = append(recent, now)
 	return ""
 }
 
 // message posts a page's message to the chat its artifact came from:
-// POST /frame/{id}.{key}/{version}/.albedo/message with {text, gesture}.
+// POST /frame/{id}.{key}/{version}/.albedo/message with {text}. A page
+// may still send a `gesture` field, which is ignored.
 func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/frame/"), "/")
 	if len(parts) != 4 {
@@ -81,8 +69,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text    string `json:"text"`
-		Gesture bool   `json:"gesture"`
+		Text string `json:"text"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, messageLimit)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
 		writeError(w, http.StatusBadRequest, "invalid", "a message is JSON with text")
@@ -107,10 +94,10 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "session_deleted", "the chat this artifact came from is gone")
 		return
 	}
-	// The page can claim a click behind every message, so the claim counts
-	// for nothing and every message meets the unprompted limit, as it does
-	// beside the chat (web/src/lib/artifacts.svelte.ts).
-	if reason := s.messages.admit(id, false, time.Now()); reason != "" {
+	// The page can claim a click behind every message, so no claim counts:
+	// every message meets the same limit, as it does beside the chat
+	// (web/src/lib/artifacts.svelte.ts).
+	if reason := s.messages.admit(id, time.Now()); reason != "" {
 		writeError(w, http.StatusTooManyRequests, "held", reason)
 		return
 	}
