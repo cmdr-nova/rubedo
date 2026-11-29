@@ -650,7 +650,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     PortEvent(port, albedo_ports.Exited(_)) ->
       case state.companion, state.retiring {
         Some(companion), _ if companion.port == port ->
-          reconnect(drop_move(state, refusal.IrohRelayUnreachable))
+          reconnect(abandon_move(state, refusal.IrohRelayUnreachable))
         _, Some(retiring) if retiring.companion.port == port ->
           finish_retiring(state)
         _, _ -> state
@@ -1075,7 +1075,7 @@ fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
 }
 
 fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
-  let state = drop_move(state, refusal.IrohMoveNotFound)
+  let state = abandon_move(state, refusal.IrohMoveNotFound)
   // The computer's own disable closes a helper that is still delivering a
   // paired app's last answer too.
   let state = case caller {
@@ -1386,7 +1386,7 @@ fn revoke(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
 fn revoked(state: State, id: String) -> State {
   let state = case state.moving {
     Some(move) if move.signer == id ->
-      drop_move(state, refusal.IrohBrowserForbidden)
+      abandon_move(state, refusal.IrohBrowserForbidden)
     _ -> state
   }
   case state.retiring {
@@ -1600,21 +1600,14 @@ fn commit_move(
   }
 }
 
-/// Stops the pending move, if any, and keeps the relay in use. A waiting
-/// app hears `reason`.
-fn drop_move(state: State, reason: Refusal) -> State {
-  case state.moving {
-    None -> state
-    Some(_) -> abandon_move(state, reason)
-  }
-}
-
-/// `drop_move` before an address change is saved, which also ends a
+/// `abandon_move` once an address change is saved, which also ends a
 /// committed move's replay.
 fn cancel_move(state: State) -> State {
-  State(..drop_move(state, refusal.IrohMoveNotFound), committed: None)
+  State(..abandon_move(state, refusal.IrohMoveNotFound), committed: None)
 }
 
+/// Stops the pending move, if any, and keeps the relay in use. A waiting
+/// app hears `reason`.
 fn abandon_move(state: State, reason: Refusal) -> State {
   case state.moving {
     None -> state
