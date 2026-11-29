@@ -47,12 +47,14 @@ function childrenOf(family: Session[], rank?: Rank): Map<string, Session[]> {
   return children;
 }
 
+/** When the agent's latest turn started or ended, in ms; creation stands in for none. */
+function latest(session: Session): number {
+  return Date.parse(session.activity_at ?? session.created_at ?? '') || 0;
+}
+
 /** Working agents first, then idle, then closed; within each, the latest turn (its start or end) first. */
 function agentRank(session: Session, working: boolean): number[] {
-  return [
-    session.closed ? 2 : working ? 0 : 1,
-    -(Date.parse(session.activity_at ?? session.created_at ?? '') || 0),
-  ];
+  return [session.closed ? 2 : working ? 0 : 1, -latest(session)];
 }
 
 /**
@@ -99,8 +101,6 @@ export function workingBelow(
   id: string,
   working: (session: Session) => boolean,
 ): Session[] {
-  const latest = (session: Session) =>
-    Date.parse(session.activity_at ?? session.created_at ?? '') || 0;
   return descendants(family, id)
     .filter((agent) => !agent.closed && working(agent))
     .sort((a, b) => latest(b) - latest(a));
