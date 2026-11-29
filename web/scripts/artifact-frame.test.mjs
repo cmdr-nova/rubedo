@@ -118,11 +118,12 @@ test('a page names each of its files as the fixture says', () => {
   for (const { reference, target } of selectors.reads) {
     // As the artifact document resolves a page's reference.
     const url = new URL(reference, `https://artifact.invalid${root}1/`);
-    assert.equal(
-      frameRequest(root, 'GET', url.pathname + url.search),
-      target,
-      reference,
-    );
+    for (const method of selectors.methods)
+      assert.equal(
+        frameRequest(root, method, url.pathname + url.search),
+        target,
+        `${method} ${reference}`,
+      );
   }
 });
 

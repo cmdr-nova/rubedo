@@ -174,9 +174,12 @@ segment of the file's address once, refuses a separator inside a segment, and
 builds the query with `URLSearchParams`. It drops the page's own query, so the
 page cannot add a second `name`. The service checks the capability and version
 as it does for any frame route, reads exactly one `name`, checks it with
-`ledger.valid_path`, and serves the file as the path route does.
+`ledger.valid_path`, and serves the file as the path route does. The service
+answers a `HEAD` on any frame route with the status and headers of a `GET` and
+no body, so a page's `HEAD` reaches both routes alike.
 [`artifact-file-selectors.json`](../test/fixtures/artifact-file-selectors.json)
-fixes what the browser sends. The web client's test, the helper's
+fixes what the browser sends and the methods each read answers. The web client's
+test, the helper's
 [`frame_selectors.rs`](../native/iroh/src/frame_selectors.rs), and
 [`artifacts_test.py`](../e2e/artifacts_test.py) each read it.
 [`artifact-frame.test.mjs`](../web/scripts/artifact-frame.test.mjs) pins this

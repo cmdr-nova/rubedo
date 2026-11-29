@@ -305,10 +305,19 @@ class ArtifactsTest(unittest.TestCase):
 
         for read in SELECTORS["reads"]:
             with self.subTest(name=read["name"]):
-                status, _, served = self.get(daemon_path(read["target"]))
+                status, got, served = self.get(daemon_path(read["target"]))
                 self.assertEqual(status, 200)
                 # A page comes with the bridge in front of its own bytes.
                 self.assertTrue(served.endswith(read["bytes"].encode()), served)
+                # Every other method answers as a GET does, without a body.
+                for method in set(SELECTORS["methods"]) - {"GET"}:
+                    with self.app.api(
+                        daemon_path(read["target"]), method=method
+                    ) as response:
+                        headed = dict(response.getheaders())
+                        self.assertEqual((response.status, response.read()), (200, b""))
+                    for name in ("content-type", "content-length", "etag"):
+                        self.assertEqual(headed.get(name), got.get(name), name)
         for target in SELECTORS["refusals"]:
             with self.subTest(target=target):
                 self.assertIn(self.refused(daemon_path(target)), (400, 404))

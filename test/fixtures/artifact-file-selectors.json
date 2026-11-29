@@ -1,5 +1,6 @@
 {
-  "about": "How a paired browser names an artifact's files to its daemon. A page writes `reference`; web/src/lib/artifact-frame.ts turns it into `target`; native/iroh accepts the target's path; the daemon serves `bytes` for the file called `name`. Each side's test reads this file. `/frame/art1.k3y/` stands for a real artifact's capability.",
+  "about": "How a paired browser names an artifact's files to its daemon. A page writes `reference`; web/src/lib/artifact-frame.ts turns it into `target`; native/iroh accepts the target's path; the daemon serves `bytes` for the file called `name`, and answers each method in `methods` (a `HEAD` with the status and headers of a `GET` and no body). Each side's test reads this file. `/frame/art1.k3y/` stands for a real artifact's capability.",
+  "methods": ["GET", "HEAD"],
   "reads": [
     {
       "name": "report#1?%.png",

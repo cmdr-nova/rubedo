@@ -16,7 +16,7 @@ import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
-import gleam/http.{Delete, Get, Post}
+import gleam/http.{Delete, Get, Head, Post}
 import gleam/http/request
 import gleam/http/response
 import gleam/int
@@ -92,6 +92,9 @@ fn dispatch(
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
   case req.method, path {
+    // A `HEAD` of a file gets what a `GET` would, with the same status and
+    // headers. The server sends no body for it.
+    Head, ["frame", ..] -> dispatch(daemon, path, request.set_method(req, Get))
     Get, ["items"] -> gallery(daemon, req)
     Get, ["items", id] -> {
       use _ <- result.try(json_only(req))
