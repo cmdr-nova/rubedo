@@ -20,6 +20,13 @@ const relayWait = 45_000;
 const otherRelay =
   process.env.ALBEDO_PAIRING_OTHER_RELAY ??
   'https://euc1-1.relay.n0.iroh.link/';
+// A third public relay, which the probe hides from the paired browser so
+// that only the computer can reach it.
+const hiddenRelay =
+  process.env.ALBEDO_PAIRING_HIDDEN_RELAY ??
+  'https://aps1-1.relay.n0.iroh.link/';
+// A relay address nothing answers at, so the computer cannot come online.
+const deadRelay = 'https://relay.invalid/';
 
 // Serve web/dist as a static host would, with the rules in its _headers file.
 function parseHeaders(text) {
@@ -259,6 +266,90 @@ function invitedRelay(link) {
   return bytes.subarray(71, 71 + bytes.readUInt16BE(69)).toString();
 }
 const settingsPhase = (page, phase) => page.locator(`[data-phase="${phase}"]`);
+const moveNotice = (page, step, why) =>
+  page.locator(
+    `[data-move="${step}"]` + (why === undefined ? '' : `[data-why="${why}"]`),
+  );
+
+// The saved pairing's relay and any staged move, from IndexedDB.
+function savedPairing(page) {
+  return page.evaluate(async () => {
+    const id = localStorage.getItem('albedo.iroh.signer');
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('albedo.pairing', 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const item = await new Promise((resolve, reject) => {
+      const get = db.transaction('signers').objectStore('signers').get(id);
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+    });
+    db.close();
+    return { relay: JSON.parse(item.host).relay, moving: item.moving ?? null };
+  });
+}
+
+// Screenshots of `page` at desktop and phone width, light and dark.
+async function shots(page, name) {
+  const viewport = page.viewportSize();
+  for (const [size, width, height] of [
+    ['desktop', 1320, 950],
+    ['phone', 390, 844],
+  ])
+    for (const colorScheme of ['light', 'dark']) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({
+        path: join(evidence, `${name}-${size}-${colorScheme}.png`),
+      });
+    }
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ colorScheme: null });
+}
+
+/**
+ * Routes the page's relay WebSockets through the probe, so it can hide a
+ * relay from the browser or cut the connections through one. The wasm
+ * binding reaches the computer only through its relay's WebSocket.
+ */
+async function relayRoutes(page) {
+  const hidden = new Set();
+  const open = new Map();
+  await page.routeWebSocket(/^wss:\/\//, (socket) => {
+    const host = new URL(socket.url()).host;
+    if (hidden.has(host)) {
+      socket.close({ code: 1011, reason: 'hidden by the probe' });
+      return;
+    }
+    const server = socket.connectToServer();
+    const live = open.get(host) ?? new Set();
+    open.set(host, live);
+    const both = { socket, server };
+    live.add(both);
+    socket.onClose(() => live.delete(both));
+    server.onClose(() => live.delete(both));
+  });
+  return {
+    hide: (relay) => hidden.add(new URL(relay).host),
+    show: (relay) => hidden.delete(new URL(relay).host),
+    /**
+     * Closes every open connection through `relay`. The binding reconnects
+     * to a relay on its own, so a connection is lost only when the relay is
+     * hidden too.
+     */
+    cut(relay) {
+      for (const { socket, server } of open.get(new URL(relay).host) ?? []) {
+        socket
+          .close({ code: 1011, reason: 'cut by the probe' })
+          .catch(() => {});
+        server
+          .close({ code: 1011, reason: 'cut by the probe' })
+          .catch(() => {});
+      }
+    },
+  };
+}
 const pairingStatus = (admin, state) =>
   admin.locator(`p.state[data-pairing="${state}"]`);
 const card = (admin, id) =>
@@ -578,6 +669,7 @@ async function probe() {
     await profile.close();
     profile = await launchProfile();
     paired = profile.pages()[0] ?? (await profile.newPage());
+    const relays = await relayRoutes(paired);
     await paired.goto(origin);
     await connected(paired);
     step('Reconnected after a browser restart.');
@@ -600,26 +692,180 @@ async function probe() {
     await paired.screenshot({ path: join(evidence, 'reconnected-phone.png') });
     step('Reconnected after a daemon restart, which recorded the connection.');
 
-    // A relay move from the paired page stops the connection that carries
-    // it. The page still gets the answer, follows the relay with its key,
-    // and creates the invitation through the new relay. Then it moves back.
+    // A relay move from the paired page: the computer reaches the new relay
+    // beside the old one, the page proves it with its key and confirms, and
+    // only then is the move saved, on the computer and in the browser.
+    const firstRelay = (await listing(admin)).relay;
+    const relayField = paired.locator('#pairing-relay');
     await goSettings(paired, 'pairing');
-    await paired.locator('#pairing-relay').fill(otherRelay);
-    const moved = await createInvitation(paired, '', 120_000);
+    await relayField.fill(otherRelay);
+    await button(paired, 'create invitation').click();
+    await moveNotice(paired, 'preparing').waitFor({ timeout: relayWait });
+    assert.equal(await relayField.isDisabled(), true);
+    await shots(paired, 'move-preparing');
+    await moveNotice(paired, 'connecting').waitFor({ timeout: relayWait });
+    // Nothing is saved until the browser has proved the new relay.
+    assert.equal((await listing(admin)).relay, firstRelay);
+    const staged = await savedPairing(paired);
+    assert.equal(staged.relay, firstRelay);
+    assert.equal(staged.moving.relay, otherRelay);
+    await shots(paired, 'move-connecting');
+    await moveNotice(paired, 'moved').waitFor({ timeout: 120_000 });
+    await shots(paired, 'move-moved');
+    const moved = await until(async () => {
+      const link = await paired.locator('#invitation-link').inputValue();
+      return link || false;
+    }, 'the invitation through the new relay');
     assert.equal(invitedRelay(moved), otherRelay);
     assert.equal((await listing(admin)).relay, otherRelay);
-    // Edit from the listing read after the move, as a person would see it.
+    assert.deepEqual(await savedPairing(paired), {
+      relay: otherRelay,
+      moving: null,
+    });
+    await paired.keyboard.press('Escape');
+    await connected(paired);
+    step('A relay move from the paired page was proved, saved, and followed.');
+
+    // And back to the default relay.
+    await goSettings(paired, 'pairing');
     await until(
-      async () =>
-        (await paired.locator('#pairing-relay').inputValue()) === otherRelay,
+      async () => (await relayField.inputValue()) === otherRelay,
       'the form to show the new relay',
     );
-    await paired.locator('#pairing-relay').fill('');
+    await relayField.fill('');
     const back = await createInvitation(paired, '', 120_000);
-    assert.notEqual(invitedRelay(back), otherRelay);
-    assert.equal((await listing(admin)).relay, invitedRelay(back));
+    await moveNotice(paired, 'moved').waitFor();
+    assert.equal(invitedRelay(back), firstRelay);
+    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.deepEqual(await savedPairing(paired), {
+      relay: firstRelay,
+      moving: null,
+    });
     assert.deepEqual(pairedIds(), [first]);
-    step('A relay move from the paired page reached it, and it followed.');
+    step('It moved back to the default relay the same way.');
+
+    // A relay the computer cannot reach changes nothing, and the field keeps
+    // what was typed.
+    await relayField.fill(deadRelay);
+    await button(paired, 'create invitation').click();
+    await moveNotice(paired, 'unchanged', 'computer').waitFor({
+      timeout: 60_000,
+    });
+    await shots(paired, 'move-computer-unreachable');
+    assert.equal(await relayField.inputValue(), deadRelay);
+    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.equal((await savedPairing(paired)).relay, firstRelay);
+    step('A relay the computer could not reach changed nothing.');
+
+    // A relay only the computer can reach: the browser cannot prove it, the
+    // computer drops the move, and the old connection carries on.
+    relays.hide(hiddenRelay);
+    await relayField.fill(hiddenRelay);
+    await button(paired, 'create invitation').click();
+    await moveNotice(paired, 'connecting').waitFor({ timeout: relayWait });
+    assert.equal((await savedPairing(paired)).moving.relay, hiddenRelay);
+    await moveNotice(paired, 'unchanged', 'browser').waitFor({
+      timeout: 120_000,
+    });
+    await shots(paired, 'move-browser-unreachable');
+    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.deepEqual(await savedPairing(paired), {
+      relay: firstRelay,
+      moving: null,
+    });
+    // The old connection still answers: the listing reads through it.
+    await refreshAdmin(paired);
+    assert.equal(await banner(paired).count(), 0);
+    step(
+      'A relay the browser could not reach left the old connection in use and nothing saved.',
+    );
+
+    // A connection lost while the computer starts on the new relay: nothing
+    // was staged, the computer drops the move, and the page reconnects.
+    relays.show(hiddenRelay);
+    await button(paired, 'create invitation').click();
+    await moveNotice(paired, 'preparing').waitFor({ timeout: relayWait });
+    relays.hide(firstRelay);
+    relays.cut(firstRelay);
+    await moveNotice(paired, 'unchanged', 'lost').waitFor({
+      timeout: 120_000,
+    });
+    await shots(paired, 'move-lost');
+    relays.show(firstRelay);
+    await refreshAdmin(paired).catch(() => {});
+    await until(
+      async () => (await banner(paired).count()) === 0,
+      'the page to reconnect',
+      90_000,
+    );
+    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.deepEqual(await savedPairing(paired), {
+      relay: firstRelay,
+      moving: null,
+    });
+    step('A connection lost before the move started changed nothing.');
+
+    // A connection lost while the computer confirms: the outcome is unknown
+    // until the page reconnects, and then the browser settles on the relay
+    // the computer uses. The probe cuts the connection through the new relay
+    // as soon as the page shows it is confirming, which can lose the race to
+    // the answer; then the move simply finishes. Settings are still open.
+    await relayField.fill(otherRelay);
+    await button(paired, 'create invitation').click();
+    await moveNotice(paired, 'confirming').waitFor({ timeout: 120_000 });
+    relays.hide(otherRelay);
+    relays.cut(otherRelay);
+    const ending = await until(
+      async () =>
+        ((await settingsPhase(paired, 'unknown').count()) && 'unknown') ||
+        ((await moveNotice(paired, 'moved').count()) && 'moved'),
+      'the confirmation to end',
+      120_000,
+    );
+    if (ending === 'unknown') await shots(paired, 'move-unknown');
+    relays.show(otherRelay);
+    const settled = await until(
+      async () => {
+        const saved = await savedPairing(paired);
+        return saved.moving === null ? saved : false;
+      },
+      'the browser to settle the move',
+      180_000,
+    );
+    const inUse = (await listing(admin)).relay;
+    assert.equal(settled.relay, inUse);
+    await until(
+      async () => (await banner(paired).count()) === 0,
+      'the page to reconnect',
+      90_000,
+    );
+    // The screen ends its own wait for the answer before it takes edits.
+    await until(
+      async () =>
+        (await settingsPhase(paired, 'unknown').count()) === 0 &&
+        (await relayField.isEnabled()),
+      'the settings to end their wait',
+      120_000,
+    );
+    // Open the settings afresh, so the edits below start from the addresses
+    // in use.
+    await paired.keyboard.press('Escape');
+    await goSettings(paired, 'pairing');
+    await until(
+      async () => (await relayField.inputValue()) === inUse,
+      'the settings to show the relay in use',
+    );
+    step(
+      `A confirmation cut off ended as ${ending}, and the browser settled on the relay in use (${inUse === otherRelay ? 'moved' : 'unchanged'}).`,
+    );
+    if (inUse !== firstRelay) {
+      await relayField.fill('');
+      await createInvitation(paired, '', 120_000);
+      assert.equal((await listing(admin)).relay, firstRelay);
+    }
+    await paired.keyboard.press('Escape');
+    await connected(paired);
+    await goSettings(paired, 'pairing');
 
     // Disabling from the paired page delivers the answer before the
     // connection closes, keeps the key, and reconnects once the computer

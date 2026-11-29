@@ -146,15 +146,36 @@ export function changePairedBrowser(id: string, name?: string) {
  * Saves the pairing addresses. Null restores an address's default. The daemon
  * refuses the change when the addresses no longer match `etag`.
  */
-export function changePairingAddresses(
+/** The addresses now in effect, with the validator for the next change. */
+export async function changePairingAddresses(
   etag: string,
   change: components['schemas']['IrohAddressPatch'],
 ) {
-  return request<components['schemas']['IrohAddresses']>(
+  let next = '';
+  const addresses = await request<components['schemas']['IrohAddresses']>(
     'PATCH',
     '/server/iroh',
     {
       body: change,
+      headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
+      etag: (value) => (next = value),
+    },
+  );
+  return { ...addresses, etag: next };
+}
+
+export type PairingMove = components['schemas']['IrohMove'];
+
+/**
+ * Asks to move the relay from a paired browser. The answer is a pending move
+ * to confirm through the new relay, or the addresses when nothing moved.
+ */
+export function preparePairingMove(etag: string, relay: string | null) {
+  return request<PairingMove | components['schemas']['IrohAddresses']>(
+    'POST',
+    '/server/iroh/moves',
+    {
+      body: { relay },
       headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
     },
   );

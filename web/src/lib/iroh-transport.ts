@@ -1,6 +1,15 @@
 import type { IrohClient, IrohRequest, IrohSocket } from '#albedo-iroh-web';
-import { readSigner } from './pairing-key';
-import type { ApiSocket, ApiTransport } from './transport';
+import {
+  hostOn,
+  readSigner,
+  settleSignerRelay,
+  type StagedMove,
+} from './pairing-key';
+import {
+  notifyApiConnected,
+  type ApiSocket,
+  type ApiTransport,
+} from './transport';
 
 const retryFirst = 500;
 const retryMost = 15_000;
@@ -24,10 +33,165 @@ async function start() {
   return module;
 }
 
-export async function connectSigner(id: string) {
+/** Connects with the saved pairing `id`, through `relay` when one is given. */
+export async function connectSigner(id: string, relay?: string) {
   const module = await loadIroh();
   const signer = await readSigner(id);
-  return module.connect(signer.host, id, signer.sign);
+  const host = relay === undefined ? signer.host : hostOn(signer.host, relay);
+  return module.connect(host, id, signer.sign);
+}
+
+/**
+ * What became of a staged relay move, as far as this browser can tell:
+ * `moved` and `unchanged` are settled and saved, `pending` means the computer
+ * still waits for a confirmation through the new relay, and `unknown` that
+ * no answer came.
+ */
+export type MoveOutcome = 'moved' | 'unchanged' | 'pending' | 'unknown';
+
+/**
+ * Settles the staged `move` of pairing `id` by asking the computer over
+ * `client`. Over a connection through the new relay the confirmation commits
+ * the move; over the old relay the computer only says whether the move still
+ * waits. The new relay is saved only once the computer says it is in effect.
+ */
+export async function settleMove(
+  id: string,
+  client: IrohClient,
+  move: StagedMove,
+): Promise<MoveOutcome> {
+  const confirmed = await call(
+    client,
+    'POST',
+    `/server/iroh/moves/${encodeURIComponent(move.move)}`,
+  );
+  if (confirmed?.status === 200) {
+    await settleSignerRelay(id, move, true);
+    return 'moved';
+  }
+  if (
+    confirmed?.code === 'iroh_move_not_found' ||
+    confirmed?.code === 'iroh_browser_forbidden'
+  ) {
+    await settleSignerRelay(id, move, false);
+    return 'unchanged';
+  }
+  if (confirmed?.code === 'iroh_move_unproven') return 'pending';
+  // No answer, or one that does not say, such as a save that is in place but
+  // not yet durable: the relay in effect is the one the listing names.
+  const listing = await call(client, 'GET', '/server/iroh/browsers');
+  if (listing?.status === 200 && listing.body?.relay === move.relay) {
+    await settleSignerRelay(id, move, true);
+    return 'moved';
+  }
+  return 'unknown';
+}
+
+/** One request over `client`, or undefined when no answer came. */
+async function call(
+  client: IrohClient,
+  method: string,
+  path: string,
+): Promise<
+  { status: number; code?: string; body?: { relay?: string } } | undefined
+> {
+  try {
+    const input = new Request(new URL('/api', location.origin), {
+      method,
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(confirmMs),
+    });
+    const response = await fetchResponse(
+      client.request(
+        method,
+        path,
+        JSON.stringify([...input.headers]),
+        new Uint8Array(),
+      ),
+      input,
+    );
+    const body = await response.json().catch(() => undefined);
+    return { status: response.status, code: body?.code, body };
+  } catch {
+    return undefined;
+  }
+}
+
+/** How long a move's confirmation or listing read may take. */
+const confirmMs = 15_000;
+/** How often a staged move is checked while its outcome is unknown. */
+const recheckMs = 10_000;
+
+/** A connection through a relay being moved to, beside the one in use. */
+export type Proof = { client: IrohClient; close(): void };
+
+/**
+ * Connects with pairing `id` through `relay`, keeping the connection the page
+ * uses, and retries on the transport's backoff until `until`. Rejects when
+ * no connection comes by then, when the grant is refused, or when `signal`
+ * aborts; a connection that arrives after that is closed.
+ */
+export async function proveRelay(
+  id: string,
+  relay: string,
+  until: number,
+  signal: AbortSignal,
+): Promise<Proof> {
+  let delay = retryFirst;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      const client = await connectSigner(id, relay);
+      if (signal.aborted) {
+        client.close();
+        signal.throwIfAborted();
+      }
+      return { client, close: () => client.close() };
+    } catch (error) {
+      if (signal.aborted || grantDenied(error) || invalidCredential(error))
+        throw error;
+      if (Date.now() + delay >= until) throw error;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(done, delay);
+      function done() {
+        signal.removeEventListener('abort', stop);
+        resolve();
+      }
+      function stop() {
+        clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal.addEventListener('abort', stop, { once: true });
+    });
+    delay = Math.min(retryMost, delay * 2);
+  }
+}
+
+/** The page's paired connection, while it has one. */
+let active: IrohTransport | undefined;
+
+/**
+ * Makes `proof` the page's connection after a move through its relay, and
+ * closes the connection through the old one. Returns false when the page has
+ * no paired connection to replace, and closes `proof` then.
+ */
+/**
+ * Checks the staged move over the page's connection. A screen waiting on a
+ * move hears a reconnect once the move is settled, also when a reconnect
+ * already settled it while the screen was still waiting.
+ */
+export function recheckMove() {
+  active?.recheck(true);
+}
+
+export function adoptConnection(proof: Proof): boolean {
+  if (!active) {
+    proof.close();
+    return false;
+  }
+  active.adopt(proof.client);
+  return true;
 }
 
 export type LinkState =
@@ -45,6 +209,7 @@ export class IrohTransport implements ApiTransport {
   #client?: IrohClient;
   #pending?: Promise<void>;
   #timer?: ReturnType<typeof setTimeout>;
+  #recheck?: ReturnType<typeof setTimeout>;
   #delay = retryFirst;
   #state: LinkState = 'connecting';
   #closed = false;
@@ -54,6 +219,7 @@ export class IrohTransport implements ApiTransport {
     private readonly onState: (state: LinkState) => void,
   ) {
     window.addEventListener('online', this.retry);
+    active = this;
   }
 
   #report(state: LinkState) {
@@ -75,26 +241,71 @@ export class IrohTransport implements ApiTransport {
 
   close() {
     this.#closed = true;
+    if (active === this) active = undefined;
     window.removeEventListener('online', this.retry);
     clearTimeout(this.#timer);
+    clearTimeout(this.#recheck);
     this.#client?.close();
     this.#client = undefined;
   }
 
+  /** Uses `client`, a connection through a relay this browser moved to. */
+  adopt(client: IrohClient) {
+    if (this.#closed) {
+      client.close();
+      return;
+    }
+    clearTimeout(this.#timer);
+    const previous = this.#client;
+    this.#use(client);
+    previous?.close();
+  }
+
+  #use(client: IrohClient) {
+    this.#client = client;
+    this.#delay = retryFirst;
+    this.#report('connected');
+    void client.closed().then(() => this.#lost(client));
+    this.recheck();
+  }
+
+  /**
+   * Asks the computer, over the connection in use, what became of a staged
+   * relay move, and asks again every `recheckMs` while it still waits. Over
+   * the old relay that only reads the outcome; a reconnect through the new
+   * relay settles it. Screens hear of a settled move as a reconnect.
+   */
+  recheck = (announce = false) => {
+    clearTimeout(this.#recheck);
+    const client = this.#client;
+    if (this.#closed || !client) return;
+    void readSigner(this.signer)
+      .then(async ({ moving }) => {
+        if (this.#client !== client) return;
+        if (!moving) {
+          if (announce) notifyApiConnected();
+          return;
+        }
+        const outcome = await settleMove(this.signer, client, moving);
+        if (outcome === 'moved' || outcome === 'unchanged')
+          notifyApiConnected();
+        else if (this.#client === client && !this.#closed)
+          this.#recheck = setTimeout(() => this.recheck(), recheckMs);
+      })
+      .catch(() => {});
+  };
+
   #connect() {
     clearTimeout(this.#timer);
     this.#report('connecting');
-    this.#pending = connectSigner(this.signer)
+    this.#pending = this.#reach()
       .then((client) => {
         if (!client) return;
-        if (this.#closed) {
+        if (this.#closed || this.#client) {
           client.close();
           return;
         }
-        this.#client = client;
-        this.#delay = retryFirst;
-        this.#report('connected');
-        void client.closed().then(() => this.#lost(client));
+        this.#use(client);
       })
       .catch((error: unknown) => {
         if (!this.#closed) {
@@ -105,6 +316,35 @@ export class IrohTransport implements ApiTransport {
       })
       .finally(() => (this.#pending = undefined));
     return this.#pending;
+  }
+
+  /**
+   * A connection through the saved relay, or, while a relay move's outcome
+   * is unknown, through the relay it moved to. A move the computer
+   * committed after its answer was lost closed the old relay, so only the
+   * new one reaches the computer then, and the confirmation repeated there
+   * saves it. Over the saved relay, the computer says whether the move still
+   * waits, so a move it dropped is forgotten.
+   */
+  async #reach(): Promise<IrohClient> {
+    const { moving } = await readSigner(this.signer);
+    try {
+      return await connectSigner(this.signer);
+    } catch (error) {
+      if (!moving || grantDenied(error) || invalidCredential(error))
+        throw error;
+      const client = await connectSigner(this.signer, moving.relay).catch(
+        () => {
+          throw error;
+        },
+      );
+      const outcome = await settleMove(this.signer, client, moving);
+      if (outcome === 'unchanged' || outcome === 'pending') {
+        client.close();
+        throw error;
+      }
+      return client;
+    }
   }
 
   #reconnect() {

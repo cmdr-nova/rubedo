@@ -367,7 +367,17 @@ The **relay** field and `albedo pair config --relay <origin>` choose the relay
 that paired apps connect through. Change the relay and every paired app
 disconnects. Each app needs a new invitation after the change. A paired browser
 that changes the relay in its own settings is the exception: it keeps its
-pairing and reconnects through the new relay on its own.
+pairing and moves to the new relay on its own.
+
+That move happens in steps, and the settings screen shows each one. Your
+computer first connects to the new relay as well, while the old relay keeps
+working. The browser then connects through the new relay and asks your computer
+to finish the move. Only then does your computer drop the old relay, and only
+then does the browser save the new one. If your computer or the browser cannot
+reach the new relay, the screen says so and the old relay stays in use. Nothing
+changes, and the fields keep what you typed. If the connection drops before your
+computer confirms, the screen says the outcome is unknown. The browser keeps
+both relays until it reconnects, and then uses the one your computer kept.
 
 Clear a field in settings or pass `default` to `albedo pair config` to stop
 using a saved address. The web address returns to `https://app.albedo.sh`. The

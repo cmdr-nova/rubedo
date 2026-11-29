@@ -60,7 +60,8 @@ mkdir -p "$ALBEDO_PAIRING_EVIDENCE"
 "$ALBEDO_CLI" web --local --foreground --bind-url http://127.0.0.1:0 --no-auth=false --no-open >"$ALBEDO_HOME/gateway.log" 2>&1 &
 gateway=$!
 ADMIN=
-for _ in $(seq 1 150); do
+# A first daemon start under a loaded machine can take most of a minute.
+for _ in $(seq 1 300); do
   ADMIN=$(sed -nE 's/.*(http:\/\/127\.0\.0\.1:[0-9]+\/\?key=[0-9a-f]+).*/\1/p' "$ALBEDO_HOME/gateway.log" | head -1)
   [[ -n $ADMIN ]] && break
   if ! kill -0 "$gateway" 2>/dev/null; then

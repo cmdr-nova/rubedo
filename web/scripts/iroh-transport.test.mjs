@@ -57,8 +57,13 @@ test('a paired exchange can fail or be canceled without closing the peer', async
   )
     .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
     .replace(
-      /import .* from '.\/pairing-key';/,
-      'const readSigner = async () => ({host: "host", sign: () => {}});',
+      /import [^;]* from '.\/pairing-key';/,
+      'const readSigner = async () => ({host: "host", sign: () => {}});' +
+        ' const hostOn = (host) => host; const settleSignerRelay = async () => {};',
+    )
+    .replace(
+      /import [^;]* from '.\/transport';/,
+      'const notifyApiConnected = () => {};',
     );
   const make = new Function(
     'binding',
@@ -130,8 +135,13 @@ test('a request body is sent where Request has no body property', async (t) => {
   )
     .replace("import('#albedo-iroh-web')", 'Promise.resolve(binding)')
     .replace(
-      /import .* from '.\/pairing-key';/,
-      'const readSigner = async () => ({host: "host", sign: () => {}});',
+      /import [^;]* from '.\/pairing-key';/,
+      'const readSigner = async () => ({host: "host", sign: () => {}});' +
+        ' const hostOn = (host) => host; const settleSignerRelay = async () => {};',
+    )
+    .replace(
+      /import [^;]* from '.\/transport';/,
+      'const notifyApiConnected = () => {};',
     );
   const IrohTransport = new Function(
     'binding',

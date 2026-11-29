@@ -288,18 +288,40 @@ long relay address or web address makes the link too long for the QR encoder,
 the user opens the printed link instead.
 
 [`pairing.svelte.ts`](../web/src/lib/settings/pairing.svelte.ts) owns the
-requests of the pairing settings. In a paired browser, turning pairing off or
-moving the relay ends the connection the page talks through. The store sends
-nothing on that connection after such a change. After turning pairing off it
-shows the off state without reading the listing. After a relay move it saves the
-relay the daemon reports with the browser's key, through `changeSignerRelay` in
-[`pairing-key.ts`](../web/src/lib/pairing-key.ts). It then waits for the
-transport's next connection before it asks for the invitation. The grant and the
-computer ID survive a relay move, so the same key works on the new relay. Each
-listing read takes a number, and starting a change makes every read in flight
-stale, so an older read cannot erase a new invitation.
+requests and screen states of the pairing settings. In a paired browser, turning
+pairing off ends the connection the page talks through. The store sends nothing
+on that connection after it, and shows the off state without reading the
+listing.
+
+A relay move from a paired browser follows the staged move described under the
+helper's retirement above. The store saves an edited web address on its own
+first, then prepares the move. It keeps the move beside the saved relay with
+`stageSignerRelay` in [`pairing-key.ts`](../web/src/lib/pairing-key.ts), so a
+reconnect can still find the computer if an answer is lost. `proveRelay` in
+[`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) opens a second
+connection through the new relay with the saved key, beside the one in use.
+`settleMove` confirms over it and saves the new relay with `settleSignerRelay`
+only once the computer says it is in effect, and the transport then adopts that
+connection and closes the old one. When no answer settles the move, the
+transport keeps it: it rechecks over the connection in use, and a reconnect that
+fails through the saved relay tries the staged one and confirms there. The
+binding opens a new endpoint for each connection, so the second connection needs
+no binding change, and the one-tab lock still holds: both connections belong to
+the tab that holds it.
+
+The screen shows the move's step, then whether the relay moved. A move that did
+not happen names why: the computer or the browser could not reach the relay, the
+move was not confirmed in time, or the connection dropped before it started. In
+each of those the old relay stays in use. The connection-lost state appears only
+when the outcome is truly unknown. The fields are disabled while a change runs,
+and a failed change leaves what was typed. The wait ends when the screen closes,
+and a closed screen asks the daemon for nothing more, but a move already
+confirmed is still saved. A new invitation clears the previous link as soon as
+the daemon issues it, even if the new link cannot be shown. Each listing read
+takes a number, and starting a change makes every read in flight stale, so an
+older read cannot erase a new invitation.
 [`pairing-settings.test.mjs`](../web/scripts/pairing-settings.test.mjs) checks
-the requests each mode sends.
+the requests and the screen state of each case.
 
 Pairing screens use one set of words. Keep it that way in
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte), in

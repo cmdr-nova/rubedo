@@ -1,6 +1,14 @@
 // IndexedDB structured-clones the non-extractable key. Web Storage holds only
 // public signer IDs and pending invitation metadata.
-type Signer = { host: string; key: CryptoKey };
+type Signer = {
+  host: string;
+  key: CryptoKey;
+  /** A relay move whose outcome this browser does not know yet. */
+  moving?: StagedMove;
+};
+
+/** A relay move kept beside the saved relay until its outcome is known. */
+export type StagedMove = { relay: string; move: string };
 
 export const pairingKey = 'albedo.iroh.signer';
 export const pendingPairingKey = 'albedo.iroh.signer.pending';
@@ -70,29 +78,55 @@ export async function readSigner(id: string) {
   }
   return {
     host: signer.host,
+    moving: signer.moving,
     sign: async (message: Uint8Array<ArrayBuffer>) =>
       new Uint8Array(await crypto.subtle.sign('Ed25519', signer.key, message)),
   };
 }
 
-/**
- * Points the saved pairing `id` at `relay` and keeps its key. A relay move
- * made from this browser keeps its grant, and the computer keeps its
- * computer ID, so the browser reconnects through the new relay unchanged.
- */
-export async function changeSignerRelay(id: string, relay: string) {
+/** `host`, the saved pairing's JSON, pointed at `relay`. */
+export function hostOn(host: string, relay: string): string {
+  return JSON.stringify({ ...JSON.parse(host), relay });
+}
+
+/** Changes the saved pairing `id` under the pairing lock. */
+async function updateSigner(id: string, change: (signer: Signer) => Signer) {
   await navigator.locks.request(pairingKey, async () => {
     const signer: Signer | undefined = await transaction('readonly', (store) =>
       store.get(id),
     );
     if (!signer) return;
-    const host = { ...JSON.parse(signer.host), relay };
-    await transaction('readwrite', (store) =>
-      store.put(
-        { host: JSON.stringify(host), key: signer.key } satisfies Signer,
-        id,
-      ),
-    );
+    await transaction('readwrite', (store) => store.put(change(signer), id));
+  });
+}
+
+/**
+ * Keeps `move` beside the saved relay of pairing `id`. The saved relay stays
+ * the one this browser connects through until the computer confirms the
+ * move, and a reconnect can still find the computer through the new relay
+ * when that answer was lost.
+ */
+export async function stageSignerRelay(id: string, move: StagedMove) {
+  await updateSigner(id, ({ host, key }) => ({ host, key, moving: move }));
+}
+
+/**
+ * Ends the staged move of pairing `id`. When the computer confirmed it,
+ * `moved` points the saved pairing at the new relay and keeps its key: the
+ * grant and the computer ID survive the move. Otherwise the saved relay
+ * stays. A different move staged since is left alone.
+ */
+export async function settleSignerRelay(
+  id: string,
+  move: StagedMove,
+  moved: boolean,
+) {
+  await updateSigner(id, (signer) => {
+    if (signer.moving?.move !== move.move) return signer;
+    return {
+      host: moved ? hostOn(signer.host, move.relay) : signer.host,
+      key: signer.key,
+    };
   });
 }
 

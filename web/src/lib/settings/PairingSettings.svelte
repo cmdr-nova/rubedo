@@ -3,39 +3,46 @@
   import { type PairedBrowser } from '../api';
   import { computerID } from '../invitation';
   import { paired } from '../mode';
-  import { changeSignerRelay, pairingKey } from '../pairing-key';
+  import {
+    pairingKey,
+    settleSignerRelay,
+    stageSignerRelay,
+  } from '../pairing-key';
+  import {
+    adoptConnection,
+    proveRelay,
+    recheckMove,
+    settleMove,
+    type Proof,
+  } from '../iroh-transport';
   import { onApiReconnect } from '../transport';
   import { relayWouldChange } from './pairing-addresses';
   import { PairingStore, type PairedLink } from './pairing.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
-  // How long a relay move waits for this browser to reconnect through the
-  // new relay. The computer first starts albedo-iroh there and registers.
-  const reconnectMs = 90_000;
+  function signer() {
+    const id = localStorage.getItem(pairingKey);
+    if (!id) throw new Error('this browser has no saved pairing.');
+    return id;
+  }
 
   const link: PairedLink | undefined = paired
     ? {
-        async moveRelay(relay) {
-          const signer = localStorage.getItem(pairingKey);
-          if (signer) await changeSignerRelay(signer, relay);
-        },
-        reconnected() {
-          let cancel = () => {};
-          const done = new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(() => {
-              stop();
-              reject(new Error('couldn’t reconnect through the new relay.'));
-            }, reconnectMs);
-            const stop = onApiReconnect(() => {
-              cancel();
-              resolve();
-            });
-            cancel = () => {
-              clearTimeout(timer);
-              stop();
-            };
-          });
-          return { done, cancel: () => cancel() };
+        stage: (move) => stageSignerRelay(signer(), move),
+        drop: (move) => settleSignerRelay(signer(), move, false),
+        prove: (relay, until, signal) =>
+          proveRelay(signer(), relay, until, signal),
+        async settle(proof, move) {
+          const connection = proof as Proof;
+          const outcome = await settleMove(signer(), connection.client, move);
+          if (outcome === 'moved') adoptConnection(connection);
+          else connection.close();
+          if (outcome === 'pending' || outcome === 'unknown') {
+            // The connection in use finds out once the computer decides.
+            recheckMove();
+            return 'unknown';
+          }
+          return outcome;
         },
       }
     : undefined;
@@ -67,11 +74,25 @@
         void settings.refresh(read.signal);
     };
     window.addEventListener('focus', onFocus);
-    const stop = onApiReconnect(() => settings.reconnect());
+    const stop = onApiReconnect(async () => {
+      await settings.reconnect();
+      // A move whose answer was lost may have happened. Edits that it carried
+      // out are done, and keeping them would name addresses that changed.
+      const now = settings.listing;
+      if (
+        now &&
+        editingFrom &&
+        editingFrom.etag !== now.etag &&
+        !relayWouldChange(now.relay, relay, now.default_relay) &&
+        (webUrl === undefined || webUrl.trim() === now.web_url)
+      )
+        forget();
+    });
     return () => {
       window.removeEventListener('focus', onFocus);
       stop();
       read.abort();
+      settings.dispose();
     };
   });
 
@@ -80,18 +101,15 @@
   }
 
   function create() {
-    void settings.create(
-      inviteName,
-      { web_url: webUrl, relay },
-      editingFrom,
-      () => {
-        forget();
+    void settings.create(inviteName, { web_url: webUrl, relay }, editingFrom, {
+      onSaved: forget,
+      onInvited: () => {
         copied = false;
         inviteName = '';
       },
       // Show what the addresses are now instead of the stale edits.
-      forget,
-    );
+      onStale: forget,
+    });
   }
 
   async function copy(link: string) {
@@ -166,16 +184,69 @@
       <span class="dot"></span>connection lost
     </p>
     <p class="sub">
-      the connection closed before your computer answered, so the change may not
-      have been saved. this browser reconnects when it can. check here again
-      then.
+      {#if settings.move}
+        the connection closed before your computer confirmed the move, so the
+        relay may or may not have changed. this browser keeps both relays and
+        reconnects through the one that works. check here again then.
+      {:else}
+        the connection closed before your computer answered, so the change may
+        not have been saved. this browser reconnects when it can. check here
+        again then.
+      {/if}
     </p>
   </div>
 {:else if settings.listing}
   {@const listing = settings.listing}
+  {@const move = settings.move}
   <div class="panels">
-    {#if settings.phase === 'reconnecting'}
-      <p class="muted" role="status">reconnecting through the new relay…</p>
+    {#if move}
+      <div
+        class="card notice"
+        role={move.step === 'unchanged' ? 'alert' : 'status'}
+        data-move={move.step}
+        data-why={move.step === 'unchanged' ? move.why : undefined}
+      >
+        <p class="state">
+          <span
+            class="dot"
+            class:on={move.step === 'moved'}
+            class:off={move.step === 'unchanged'}
+          ></span>
+          {#if move.step === 'moved'}
+            moved to the new relay
+          {:else if move.step === 'unchanged'}
+            relay not changed
+          {:else}
+            moving to the new relay
+          {/if}
+        </p>
+        <p class="sub">
+          {#if move.step === 'preparing'}
+            waiting for your computer to reach <code>{move.relay}</code>. the
+            old relay stays in use meanwhile.
+          {:else if move.step === 'connecting'}
+            connecting this browser through <code>{move.relay}</code>. the old
+            relay stays in use meanwhile.
+          {:else if move.step === 'confirming'}
+            connected through <code>{move.relay}</code>. waiting for your
+            computer to confirm the move.
+          {:else if move.step === 'moved'}
+            this browser now connects through <code>{move.relay}</code>. other
+            paired apps need a new invitation.
+          {:else if move.step === 'unchanged'}
+            {#if move.why === 'computer'}
+              your computer couldn’t reach <code>{move.relay}</code>.
+            {:else if move.why === 'browser'}
+              this browser couldn’t reach <code>{move.relay}</code>.
+            {:else if move.why === 'expired'}
+              the move wasn’t confirmed in time.
+            {:else}
+              the connection dropped before the move started.
+            {/if}
+            the old relay is still in use, and nothing changed.
+          {/if}
+        </p>
+      </div>
     {/if}
     <SettingsPanel label="pairing">
       <div class="group-head">
@@ -214,6 +285,7 @@
           ><span>name <em>(optional)</em></span><input
             id="invitation-name"
             bind:value={inviteName}
+            disabled={settings.busy}
             maxlength={80}
             placeholder="work laptop"
           /></label
@@ -226,6 +298,7 @@
               maxlength={512}
               placeholder="https://app.albedo.sh"
               value={webUrl ?? listing.web_url}
+              disabled={settings.busy}
               oninput={(event) => edit('web', event.currentTarget.value)}
             /></label
           >
@@ -237,6 +310,7 @@
               placeholder={listing.default_relay}
               aria-describedby="relay-note"
               value={relay ?? listing.relay}
+              disabled={settings.busy}
               oninput={(event) => edit('relay', event.currentTarget.value)}
             /></label
           >
@@ -245,7 +319,8 @@
           <p class="warn" id="relay-note">
             {#if link}
               a new relay disconnects every other paired app. each one needs a
-              new invitation. this browser reconnects on its own.
+              new invitation. this browser checks it can connect through the new
+              relay first, and keeps the old one if it can’t.
             {:else}
               a new relay disconnects every paired app. each one needs a new
               invitation.
@@ -449,6 +524,9 @@
   }
   .dot.on {
     background: var(--added);
+  }
+  .dot.off {
+    background: var(--danger);
   }
   label {
     display: grid;
