@@ -253,7 +253,3 @@ func listenWeb(bind string, options webui.Options, replacePort int) (net.Listene
 	}
 	return listener, nil
 }
-
-func webOrigin(host string, port int) *url.URL {
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
-}

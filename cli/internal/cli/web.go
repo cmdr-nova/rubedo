@@ -159,7 +159,7 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		server.Identity = &webui.Identity{Secret: webui.NewGatewaySecret(), PID: os.Getpid(), Stop: shutdown}
 		manifest := webui.Manifest{
 			Options: options, Names: names, Addresses: addresses, PID: os.Getpid(),
-			URL: webOrigin(host, options.Port).String(), NoAuth: noAuth, Build: webui.RunningBuild(),
+			URL: webui.HTTPOrigin(host, options.Port).String(), NoAuth: noAuth, Build: webui.RunningBuild(),
 			Listen: bind, Secret: server.Identity.Secret, Mode: mode, WebDist: absolutePath(dist),
 		}
 		manifestPath := webui.ManifestPath()

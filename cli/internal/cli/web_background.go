@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -309,9 +308,6 @@ func webDestinations(manifest webui.Manifest) (*url.URL, []webDestination, error
 	if err != nil {
 		return nil, nil, err
 	}
-	direct := func(host string) *url.URL {
-		return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(manifest.Port))}
-	}
 	public := manifest.PublicOrigin()
 	destinations := []webDestination{{origin: listener, kind: "main"}}
 	if public != nil {
@@ -322,13 +318,13 @@ func webDestinations(manifest webui.Manifest) (*url.URL, []webDestination, error
 	// (notifications, clipboard).
 	tailnetPublic := public != nil && slices.Contains(manifest.Names, public.Hostname())
 	if len(manifest.Names) > 0 && !tailnetPublic {
-		destinations = append(destinations, webDestination{origin: direct(manifest.Names[0]), kind: "tailnet", reachable: true})
+		destinations = append(destinations, webDestination{origin: webui.HTTPOrigin(manifest.Names[0], manifest.Port), kind: "tailnet", reachable: true})
 	}
 	for _, address := range manifest.Addresses {
 		if tailnetPublic && webui.TailscaleNetwork.Contains(net.ParseIP(address)) {
 			continue
 		}
-		destinations = append(destinations, webDestination{origin: direct(address), kind: "network", reachable: true})
+		destinations = append(destinations, webDestination{origin: webui.HTTPOrigin(address, manifest.Port), kind: "network", reachable: true})
 	}
 	return listener, destinations, nil
 }

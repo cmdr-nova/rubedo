@@ -144,10 +144,14 @@ func SameOrigin(a, b *url.URL) bool {
 		originPort(a) == originPort(b)
 }
 
-// Loopback is the origin of a listener on port at 127.0.0.1.
-func Loopback(port int) *url.URL {
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+// HTTPOrigin is the http origin of a listener on port at host, with the port
+// always written and an IPv6 host in brackets.
+func HTTPOrigin(host string, port int) *url.URL {
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
 }
+
+// Loopback is the origin of a listener on port at 127.0.0.1.
+func Loopback(port int) *url.URL { return HTTPOrigin("127.0.0.1", port) }
 
 // LaunchLink returns the browser address, with a sign-in key when required.
 func LaunchLink(origin *url.URL, key string) string {
