@@ -12,7 +12,7 @@ const FIXTURE: &str = include_str!("../../../test/fixtures/artifact-file-selecto
 fn every_artifact_file_target_passes_the_route_check() {
     let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture is JSON");
     let reads = fixture["reads"].as_array().expect("reads");
-    assert!(!reads.is_empty());
+    assert_ne!(reads.len(), 0);
     for read in reads {
         let target = read["target"].as_str().expect("target");
         // The web client strips `/api` before the request reaches iroh.

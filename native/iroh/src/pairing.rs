@@ -46,6 +46,7 @@ pub struct Invitation {
 
 impl Invitation {
     /// The record the page saves to reconnect after pairing.
+    #[must_use]
     pub fn host(&self) -> Host {
         Host {
             v: 1,
@@ -65,6 +66,11 @@ pub struct Host {
 }
 
 impl Host {
+    /// Checks the version and the relay of a decoded record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Invalid::Version`] or [`Invalid::Relay`].
     pub fn validate(&self) -> Result<(), Invalid> {
         if self.v != 1 {
             return Err(Invalid::Version);
@@ -75,6 +81,11 @@ impl Host {
 }
 
 /// Reads a saved host record.
+///
+/// # Errors
+///
+/// Returns [`Invalid::Layout`] for text that is not a host record, or the
+/// reason [`Host::validate`] refuses it.
 pub fn read_host(json: &str) -> Result<Host, Invalid> {
     let host: Host = serde_json::from_str(json).map_err(|_| Invalid::Layout)?;
     host.validate()?;
@@ -108,9 +119,13 @@ impl<'a> Bytes<'a> {
 /// - 2 bytes, big-endian, the relay's length, then the relay as UTF-8;
 /// - 1 byte, the name's length, 0 for none, then the name.
 ///
-/// Nothing may follow the name. `albedo pair` (cli/internal/cli/web_pair.go)
-/// and the settings screen (web/src/lib/invitation.ts) write this layout, and
-/// test/fixtures/pairing-invitations.json holds cases all three sides check.
+/// Nothing may follow the name. `albedo pair` (`cli/internal/cli/web_pair.go`)
+/// and the settings screen (`web/src/lib/invitation.ts`) write this layout, and
+/// `test/fixtures/pairing-invitations.json` holds cases all three sides check.
+///
+/// # Errors
+///
+/// Returns the first rule the text breaks.
 pub fn read_invitation(text: &str) -> Result<Invitation, Invalid> {
     if text.len() > MAX_INVITATION {
         return Err(Invalid::TooLong);
@@ -154,6 +169,7 @@ pub fn read_invitation(text: &str) -> Result<Invitation, Invalid> {
     })
 }
 
+#[must_use]
 pub fn valid_name(name: &str) -> bool {
     (1..=MAX_NAME).contains(&name.len())
         && name
@@ -174,6 +190,7 @@ pub enum Refusal {
 
 /// The refusal for a grant that was not accepted, or `None` when the grant
 /// admits the browser or the companion could not decide.
+#[must_use]
 pub fn refusal(grant: Grant, pairing: bool) -> Option<Refusal> {
     match (grant, pairing) {
         (Grant::Accepted | Grant::Unavailable, _) => None,
@@ -331,7 +348,7 @@ mod tests {
     fn the_shared_fixture_decodes_as_the_writers_encode_it() {
         let fixture: Value = serde_json::from_str(FIXTURE).expect("fixture is JSON");
         let valid = fixture["valid"].as_array().expect("valid");
-        assert!(!valid.is_empty());
+        assert_ne!(valid.len(), 0);
         for case in valid {
             let input = case["invitation"].as_str().unwrap();
             let invite = read_invitation(input).unwrap_or_else(|error| panic!("{error:?}: {case}"));
@@ -348,7 +365,7 @@ mod tests {
             assert_well_formed(&invite, input);
         }
         let invalid = fixture["invalid"].as_array().expect("invalid");
-        assert!(!invalid.is_empty());
+        assert_ne!(invalid.len(), 0);
         for case in invalid {
             let expected = match case["reason"].as_str().unwrap() {
                 "too_long" => Invalid::TooLong,
@@ -399,49 +416,49 @@ mod tests {
             ("version 0", Invalid::Version, |f, _| f.version = 0),
             ("version 1", Invalid::Version, |f, _| f.version = 1),
             ("a later version", Invalid::Version, |f, r| {
-                f.version = r.between(3, 255) as u8
+                f.version = r.between(3, 255) as u8;
             }),
             ("endpoint off the curve", Invalid::EndpointId, |f, _| {
-                f.endpoint_id = off_curve()
+                f.endpoint_id = off_curve();
             }),
             ("relay http", Invalid::Relay, |f, _| {
-                relay(f, "http://relay.example/")
+                relay(f, "http://relay.example/");
             }),
             ("relay wss", Invalid::Relay, |f, _| {
-                relay(f, "wss://relay.example/")
+                relay(f, "wss://relay.example/");
             }),
             ("relay path", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example/relay")
+                relay(f, "https://relay.example/relay");
             }),
             ("relay query", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example/?a=1")
+                relay(f, "https://relay.example/?a=1");
             }),
             ("relay empty query", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example/?")
+                relay(f, "https://relay.example/?");
             }),
             ("relay fragment", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example/#a")
+                relay(f, "https://relay.example/#a");
             }),
             ("relay user", Invalid::Relay, |f, _| {
-                relay(f, "https://user@relay.example/")
+                relay(f, "https://user@relay.example/");
             }),
             ("relay password", Invalid::Relay, |f, _| {
-                relay(f, "https://:pw@relay.example/")
+                relay(f, "https://:pw@relay.example/");
             }),
             ("relay port 65536", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example:65536/")
+                relay(f, "https://relay.example:65536/");
             }),
             ("relay port text", Invalid::Relay, |f, _| {
-                relay(f, "https://relay.example:https/")
+                relay(f, "https://relay.example:https/");
             }),
             ("relay octet 256", Invalid::Relay, |f, _| {
-                relay(f, "https://10.0.0.256/")
+                relay(f, "https://10.0.0.256/");
             }),
             ("relay without host", Invalid::Relay, |f, _| {
-                relay(f, "https:///")
+                relay(f, "https:///");
             }),
             ("relay not a URL", Invalid::Relay, |f, _| {
-                relay(f, "relay.example")
+                relay(f, "relay.example");
             }),
             ("empty relay", Invalid::Relay, |f, _| relay(f, "")),
             ("relay not UTF-8", Invalid::Relay, |f, r| {
@@ -449,19 +466,19 @@ mod tests {
                 f.relay[at] = 0xff;
             }),
             ("name of 33", Invalid::Name, |f, r| {
-                f.name = r.string_from(NAME_ALPHABET, MAX_NAME + 1).into_bytes()
+                f.name = r.string_from(NAME_ALPHABET, MAX_NAME + 1).into_bytes();
             }),
             ("name with a dot", Invalid::Name, |f, _| name(f, "my.host")),
             ("name with _", Invalid::Name, |f, _| name(f, "my_host")),
             ("name with a space", Invalid::Name, |f, _| {
-                name(f, "my host")
+                name(f, "my host");
             }),
             ("name with é", Invalid::Name, |f, _| name(f, "café")),
             ("name with a line break", Invalid::Name, |f, _| {
-                name(f, "host\n")
+                name(f, "host\n");
             }),
             ("name not UTF-8", Invalid::Name, |f, _| {
-                f.name = b"host\xff".to_vec()
+                f.name = b"host\xff".to_vec();
             }),
         ]
     }
@@ -548,7 +565,7 @@ mod tests {
         testgen::run("only_unpadded_base64url_is_read", 50, |rng| {
             let mut fields = valid_fields(rng);
             // Padding appears only when the length is not a multiple of three.
-            if fields.encode().len() % 3 == 0 {
+            if fields.encode().len().is_multiple_of(3) {
                 fields.name.push(b'a');
                 if fields.name.len() > MAX_NAME {
                     fields.name.truncate(MAX_NAME - 1);

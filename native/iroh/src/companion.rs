@@ -539,13 +539,14 @@ async fn accept(endpoint: Endpoint, relay: RelayUrl, shared: Shared) {
         tokio::spawn(async move {
             let (pending, granted) = match arrival {
                 Arrival::Admitted(permit) => (permit, granted),
-                Arrival::Waiting(waiting) => match waiting.admitted().await {
-                    Some(permit) => (permit, Instant::now()),
-                    None => {
+                Arrival::Waiting(waiting) => {
+                    if let Some(permit) = waiting.admitted().await {
+                        (permit, Instant::now())
+                    } else {
                         incoming.refuse();
                         return;
                     }
-                },
+                }
                 Arrival::Refused => return,
             };
             // The time to admit starts when the slot does, also for an

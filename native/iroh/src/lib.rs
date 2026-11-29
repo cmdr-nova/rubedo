@@ -38,6 +38,11 @@ pub enum Purpose {
 
 pub type Challenge = [u8; 32];
 
+/// The bytes a browser signs to prove its key on `connection`.
+///
+/// # Errors
+///
+/// Fails when the TLS session cannot export keying material.
 pub fn proof_message(
     connection: &Connection,
     daemon: EndpointId,
@@ -71,6 +76,11 @@ fn proof_transcript(
     Ok(message)
 }
 
+/// Checks a browser's signature over its proof on `connection`.
+///
+/// # Errors
+///
+/// Fails when the signature does not match or the proof cannot be built.
 pub fn verify_proof(
     connection: &Connection,
     daemon: EndpointId,
@@ -147,6 +157,10 @@ pub enum SocketMessage {
 /// since the daemon logs it when the companion cannot start: an
 /// `ALBEDO_IROH_RELAY` the parser refuses otherwise shows only as pairing
 /// never becoming ready.
+///
+/// # Errors
+///
+/// Fails for a value that is not an HTTPS origin.
 pub fn parse_relay(value: &str) -> Result<RelayUrl> {
     let relay: RelayUrl = value
         .parse()
@@ -172,6 +186,10 @@ pub fn parse_relay(value: &str) -> Result<RelayUrl> {
 /// three open. The daemon asks this through `albedo-iroh web` before it uses a
 /// web address. Whether the address suits an invitation is the daemon's own
 /// policy.
+///
+/// # Errors
+///
+/// Fails for a value the URL parser refuses.
 pub fn check_web_address(value: &str) -> Result<()> {
     value
         .parse::<RelayUrl>()
@@ -181,10 +199,20 @@ pub fn check_web_address(value: &str) -> Result<()> {
 
 /// `value` as the companion writes the relay it registers with, when
 /// `parse_relay` accepts it.
+///
+/// # Errors
+///
+/// Fails when `parse_relay` refuses `value`.
 pub fn canonical_relay(value: &str) -> Result<String> {
     Ok(parse_relay(value)?.to_string())
 }
 
+/// Writes `value` as one length-prefixed JSON frame.
+///
+/// # Errors
+///
+/// Fails for a frame over `MAX_HEADERS`, before writing anything, or when
+/// the stream fails.
 pub async fn write_json<T: Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
     value: &T,
@@ -197,6 +225,11 @@ pub async fn write_json<T: Serialize>(
     Ok(())
 }
 
+/// Reads one length-prefixed JSON frame.
+///
+/// # Errors
+///
+/// Fails for a missing, truncated, oversized, or malformed frame.
 pub async fn read_json<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Result<T> {
     let size = read_size(stream, MAX_HEADERS)
         .await?
@@ -206,6 +239,12 @@ pub async fn read_json<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Writes one length-prefixed socket message of `kind`.
+///
+/// # Errors
+///
+/// Fails for a message over `MAX_SOCKET_MESSAGE`, before writing anything, or
+/// when the stream fails.
 pub async fn write_socket_message(
     stream: &mut (impl AsyncWrite + Unpin),
     kind: SocketKind,
@@ -219,6 +258,12 @@ pub async fn write_socket_message(
     Ok(())
 }
 
+/// Reads one length-prefixed socket message, or `None` at the end of the
+/// stream.
+///
+/// # Errors
+///
+/// Fails for a truncated, oversized, or malformed message.
 pub async fn read_socket_message(
     stream: &mut (impl AsyncRead + Unpin),
 ) -> Result<Option<SocketMessage>> {
@@ -346,7 +391,7 @@ mod tests {
         let (at, bit) = (rng.below(32), 1 << rng.below(8));
         change("binding byte", &mut |i| i.binding[at] ^= bit);
         change("challenge and binding swapped", &mut |i| {
-            std::mem::swap(&mut i.challenge, &mut i.binding)
+            std::mem::swap(&mut i.challenge, &mut i.binding);
         });
         let other_signer = key(rng).public();
         change("signer", &mut |i| i.hello.signer = other_signer);
@@ -491,7 +536,7 @@ mod tests {
             for value in &values {
                 assert_eq!(read_json::<Request>(&mut reader).await.unwrap(), *value);
             }
-            assert!(reader.is_empty());
+            assert_eq!(reader, b"");
         })
         .await;
     }
@@ -512,7 +557,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(written.is_empty());
+        assert_eq!(written, b"");
     }
 
     /// Feeds only a length prefix and keeps the stream open, so a reader that
@@ -622,7 +667,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(written.is_empty());
+        assert_eq!(written, b"");
     }
 
     #[tokio::test]
@@ -682,7 +727,7 @@ mod tests {
                         }
                     }
                 }
-                Ok(None) => assert!(stream.is_empty()),
+                Ok(None) => assert_eq!(stream, b""),
                 Err(_) => (),
             }
         })

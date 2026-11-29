@@ -18,8 +18,8 @@ mod testgen;
 async fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref() {
-        Some(mode) if mode == "relay" => return check_relay(args.collect()),
-        Some(mode) if mode == "web" => return check_web(args.collect()),
+        Some(mode) if mode == "relay" => return check_relay(&args.collect::<Vec<_>>()),
+        Some(mode) if mode == "web" => return check_web(&args.collect::<Vec<_>>()),
         _ => (),
     }
     match companion::run().await {
@@ -41,8 +41,8 @@ const RELAY_REFUSED: u8 = 65;
 /// it and exits zero, or exits with `RELAY_REFUSED` when `serve` would refuse
 /// it. The daemon asks this before it saves a relay.
 #[cfg(not(target_family = "wasm"))]
-fn check_relay(args: Vec<std::ffi::OsString>) -> std::process::ExitCode {
-    let [value] = args.as_slice() else {
+fn check_relay(args: &[std::ffi::OsString]) -> std::process::ExitCode {
+    let [value] = args else {
         eprintln!("usage: albedo-iroh relay <HTTPS origin>");
         return std::process::ExitCode::FAILURE;
     };
@@ -67,8 +67,8 @@ fn check_relay(args: Vec<std::ffi::OsString>) -> std::process::ExitCode {
 /// (`albedo_iroh::check_web_address`). It prints nothing on success. The
 /// daemon asks this before it uses a web address.
 #[cfg(not(target_family = "wasm"))]
-fn check_web(args: Vec<std::ffi::OsString>) -> std::process::ExitCode {
-    let [value] = args.as_slice() else {
+fn check_web(args: &[std::ffi::OsString]) -> std::process::ExitCode {
+    let [value] = args else {
         eprintln!("usage: albedo-iroh web <URL>");
         return std::process::ExitCode::FAILURE;
     };

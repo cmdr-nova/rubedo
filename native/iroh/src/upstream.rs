@@ -15,7 +15,7 @@ use crate::routes::valid_path;
 const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Total time for one request body. A full `MAX_BODY` upload fits at about
 /// 37 KB/s, so only a body that trickles in to hold the stream reaches it.
-const UPLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const UPLOAD_TOTAL_TIMEOUT: Duration = Duration::from_mins(30);
 const RESPONSE_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
 const SIGNER_HEADER: &str = "x-albedo-iroh-signer";
 /// Names the stream that carries a forwarded request, so the daemon can name
@@ -125,17 +125,16 @@ impl Daemon {
 
         let response = tokio::select! {
             biased;
-            response = upstream.send() => match response {
-                Ok(response) => response,
-                Err(_) => {
-                    write_problem(
-                        send,
-                        502,
-                        "daemon_unavailable",
-                        "The companion could not complete the request to the Albedo daemon.",
-                    ).await?;
-                    return Ok(());
-                }
+            response = upstream.send() => if let Ok(response) = response {
+                response
+            } else {
+                write_problem(
+                    send,
+                    502,
+                    "daemon_unavailable",
+                    "The companion could not complete the request to the Albedo daemon.",
+                ).await?;
+                return Ok(());
             },
             timeout = upstream_timeout(upload_progress) => {
                 let (status, code, detail) = match timeout {
@@ -465,7 +464,7 @@ mod tests {
                     headers
                         .get_all(name)
                         .iter()
-                        .map(|value| value.as_bytes())
+                        .map(http::HeaderValue::as_bytes)
                         .collect()
                 };
                 let bearer = format!("Bearer {TOKEN}");
@@ -564,7 +563,7 @@ mod tests {
             assert!(poll!(timeout.as_mut()).is_pending());
         }
         // The deadline timer and the final chunk are both ready at the next poll.
-        time::advance(UPLOAD_TOTAL_TIMEOUT - started.elapsed()).await;
+        time::advance(UPLOAD_TOTAL_TIMEOUT.checked_sub(started.elapsed()).unwrap()).await;
         progress.send_replace(true);
         assert!(matches!(
             poll!(timeout.as_mut()),

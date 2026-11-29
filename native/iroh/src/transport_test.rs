@@ -4,6 +4,7 @@
 
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -118,10 +119,10 @@ async fn serve_http(
         let (status, headers, body) = handler(seen).await;
         let mut head = format!("HTTP/1.1 {status} X\r\n");
         for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
+            write!(head, "{name}: {value}\r\n").unwrap();
         }
         if status != 204 {
-            head.push_str(&format!("content-length: {}\r\n", body.len()));
+            write!(head, "content-length: {}\r\n", body.len()).unwrap();
         }
         head.push_str("\r\n");
         write.write_all(head.as_bytes()).await?;
