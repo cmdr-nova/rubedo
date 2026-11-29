@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -215,26 +216,32 @@ func newPairList(deps Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			if len(listing.Browsers) == 0 {
-				_, err := fmt.Fprintln(out, "No apps are paired with this computer yet. Run albedo pair to invite one.")
-				return err
-			}
-			for _, browser := range listing.Browsers {
-				stamp := func(seconds int64) string { return time.Unix(seconds, 0).Local().Format("Jan 2 15:04") }
-				if _, err := fmt.Fprintf(out, "%s\n  id              %s\n  paired          %s\n  last connected  %s\n",
-					browser.Name, browser.ID, stamp(browser.PairedAt), stamp(browser.LastConnectedAt)); err != nil {
-					return err
-				}
-			}
-			if !listing.Enabled {
-				_, err := fmt.Fprintln(out, "\nPairing is off. Run albedo pair to turn it back on.")
-				return err
-			}
-			return nil
+			return writePairList(cmd.OutOrStdout(), listing)
 		},
 	}
 	return command
+}
+
+// writePairList prints the paired apps, then whether pairing is off, which
+// holds whether or not any app is paired.
+func writePairList(out io.Writer, listing protocol.IrohBrowsers) error {
+	if len(listing.Browsers) == 0 {
+		if _, err := fmt.Fprintln(out, "No apps are paired with this computer yet. Run albedo pair to invite one."); err != nil {
+			return err
+		}
+	}
+	for _, browser := range listing.Browsers {
+		stamp := func(seconds int64) string { return time.Unix(seconds, 0).Local().Format("Jan 2 15:04") }
+		if _, err := fmt.Fprintf(out, "%s\n  id              %s\n  paired          %s\n  last connected  %s\n",
+			browser.Name, browser.ID, stamp(browser.PairedAt), stamp(browser.LastConnectedAt)); err != nil {
+			return err
+		}
+	}
+	if !listing.Enabled {
+		_, err := fmt.Fprintln(out, "\nPairing is off. Run albedo pair to turn it back on.")
+		return err
+	}
+	return nil
 }
 
 func newPairRename(deps Dependencies) *cobra.Command {

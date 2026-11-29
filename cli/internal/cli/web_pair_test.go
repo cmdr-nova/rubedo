@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -64,4 +65,29 @@ func decodeInvitationFixture(t *testing.T, link string) (string, map[string]any)
 		t.Fatal(err)
 	}
 	return page, payload
+}
+
+// Whether pairing is off matters most when no app is paired, so the listing
+// says so for an empty list as for a full one: turning pairing off adds the
+// same block after an unchanged list.
+func TestPairListSaysPairingIsOffWithOrWithoutApps(t *testing.T) {
+	apps := []protocol.IrohBrowser{{ID: strings.Repeat("a", 64), Name: "phone", PairedAt: 1, LastConnectedAt: 2}}
+	var added []string
+	for _, browsers := range [][]protocol.IrohBrowser{nil, apps} {
+		render := func(enabled bool) string {
+			var out bytes.Buffer
+			if err := writePairList(&out, protocol.IrohBrowsers{Browsers: browsers, Enabled: enabled}); err != nil {
+				t.Fatal(err)
+			}
+			return out.String()
+		}
+		on, off := render(true), render(false)
+		if !strings.HasPrefix(off, on) || len(off) == len(on) {
+			t.Fatalf("with %d apps, off %q does not extend on %q", len(browsers), off, on)
+		}
+		added = append(added, off[len(on):])
+	}
+	if added[0] != added[1] {
+		t.Fatalf("pairing off adds %q without apps and %q with apps", added[0], added[1])
+	}
 }
