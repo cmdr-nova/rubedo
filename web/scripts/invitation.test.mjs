@@ -75,9 +75,10 @@ test('a computer ID shows its first twelve characters in groups of four', () => 
   );
 });
 
-const { invitationBytes, linkLength, takeInvitation } = await import(
-  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-);
+const { invitationBytes, linkLength, pasteReady, takeInvitation } =
+  await import(
+    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+  );
 // Invitations around the bindings' limit, and filler that makes the link
 // around its own limit.
 const sized = fc
@@ -110,6 +111,36 @@ test('a pasted invitation past either limit is never read', () => {
     }),
     200,
   );
+});
+
+test('the paste control trims only text short enough to hold a link', () => {
+  const trim = String.prototype.trim;
+  // Trimming text past the limit fails the test.
+  String.prototype.trim = function () {
+    assert.ok(this.length <= linkLength + 64, 'trimmed oversized text');
+    return trim.call(this);
+  };
+  try {
+    check(
+      fc.property(
+        fc.oneof(
+          fc.constantFrom('', ' ', '\n\t'),
+          fc.string({ maxLength: 40 }),
+        ),
+        filler,
+        (text, padding) => {
+          const pasted = ' '.repeat(padding) + text;
+          assert.equal(
+            pasteReady(pasted),
+            pasted.length > linkLength + 64 || trim.call(pasted) !== '',
+          );
+        },
+      ),
+      200,
+    );
+  } finally {
+    String.prototype.trim = trim;
+  }
 });
 
 test('the address loses an invitation of any size', () => {

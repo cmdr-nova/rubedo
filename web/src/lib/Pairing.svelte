@@ -7,6 +7,7 @@
     computerID,
     invitationInAddress,
     pastedInvitation,
+    pasteReady,
     takeInvitation,
     type InvitationTarget,
   } from './invitation';
@@ -626,7 +627,7 @@
       autocapitalize="off"
       spellcheck="false"
     />
-    <button disabled={!pasted.trim()}>continue</button>
+    <button disabled={!pasteReady(pasted)}>continue</button>
   </form>
   {#if pasteProblem}<p class="problem" role="alert">{pasteProblem}</p>{/if}
 {/snippet}

@@ -143,10 +143,20 @@ export function computerID(endpointID: string): string {
   return endpointID.slice(0, 12).replace(/(.{4})(?=.)/g, '$1 ');
 }
 
+// Leave room for the spaces a copy can carry around the link.
+const pasteLength = linkLength + 64;
+
+/**
+ * Whether the paste control can submit the text. Text too long to hold a link
+ * can, without being trimmed, and opening it shows the invalid-link screen.
+ */
+export function pasteReady(text: string): boolean {
+  return text.length > pasteLength || text.trim() !== '';
+}
+
 /** The invitation in pasted text: a whole link, or the part after `#`. */
 export function pastedInvitation(text: string): string | null {
-  // Leave room for the spaces a copy can carry around the link.
-  if (text.length > linkLength + 64) return '';
+  if (text.length > pasteLength) return '';
   const pasted = text.trim();
   const fragment = pasted.includes('#')
     ? pasted.slice(pasted.indexOf('#') + 1)

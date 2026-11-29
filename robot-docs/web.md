@@ -209,11 +209,13 @@ attempt to finish before it shows its own review screen.
 It refuses text longer than a page address, `#pair=`, and a 4,096-byte
 invitation before it trims or parses it, and it refuses an invitation past the
 4,096-byte limit of the bindings. A refused invitation opens the invalid-link
-screen, and an oversized fragment still leaves the address. It also holds the
-one invitation a stale-build reload puts back in the address. The pairing screen
-replaces it when another invitation supersedes it and clears it when the user
-cancels, when pairing succeeds, and when the computer refuses the invitation for
-good. Do not keep a second copy for the reload.
+screen, and an oversized fragment still leaves the address. The paste control
+checks the length before it trims the text too, so oversized text can be
+submitted and opens that screen. It also holds the one invitation a stale-build
+reload puts back in the address. The pairing screen replaces it when another
+invitation supersedes it and clears it when the user cancels, when pairing
+succeeds, and when the computer refuses the invitation for good. Do not keep a
+second copy for the reload.
 
 [`Pairing.svelte`](../web/src/lib/Pairing.svelte) keeps two values apart. The
 invitation supplies a display name. The
