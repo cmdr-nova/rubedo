@@ -54,10 +54,13 @@ async function serve(gateway) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-// Cleanup is registered before anything it cleans up exists, so a failed
-// build or browser launch still leaves nothing behind.
+// Setup runs in a hook, after cleanup is registered: a failed build or browser
+// launch still leaves nothing behind. Node skips cleanup hooks when the
+// module's own code throws.
 let dist;
 let browser;
+let origin;
+let gatewayOrigin;
 const servers = [];
 test.after(async () => {
   await browser?.close();
@@ -65,24 +68,26 @@ test.after(async () => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
-dist = mkdtempSync(join(tmpdir(), 'albedo-paired-startup-'));
-execFileSync(
-  'npx',
-  ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'],
-  {
-    cwd: web,
-    stdio: ['ignore', 'ignore', 'inherit'],
-    env: {
-      ...process.env,
-      ALBEDO_IROH_WEB: join(import.meta.dirname, 'fake-iroh'),
+test.before(async () => {
+  dist = mkdtempSync(join(tmpdir(), 'albedo-paired-startup-'));
+  execFileSync(
+    'npx',
+    ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'],
+    {
+      cwd: web,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env: {
+        ...process.env,
+        ALBEDO_IROH_WEB: join(import.meta.dirname, 'fake-iroh'),
+      },
     },
-  },
-);
-const origin = await serve(false);
-const gatewayOrigin = await serve(true);
-browser = await browsers.chromium.launch({
-  executablePath: process.env.CHROME || undefined,
-  args: ['--no-sandbox'],
+  );
+  origin = await serve(false);
+  gatewayOrigin = await serve(true);
+  browser = await browsers.chromium.launch({
+    executablePath: process.env.CHROME || undefined,
+    args: ['--no-sandbox'],
+  });
 });
 
 const gate = (page) => page.locator('main.gate');
