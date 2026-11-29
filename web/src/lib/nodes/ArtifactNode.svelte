@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { hosted } from '../mode';
   import { frameUrl, latestFrameUrl } from '../api';
   import { artifacts } from '../artifacts.svelte';
   import type { ArtifactWindow, WindowProps } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { ago } from '../format';
   import MenuButton from '../MenuButton.svelte';
-  import ArtifactView from '../views/ArtifactView.svelte';
+  import ArtifactPreview from '../views/ArtifactPreview.svelte';
   import WindowFrame from './WindowFrame.svelte';
 
   // A page the agent made, beside the chat it came from. It follows the
@@ -20,7 +21,7 @@
   );
   // A tab follows as the window does: the latest address reloads itself.
   const tab = $derived(
-    detail && shown
+    detail && shown && !hosted
       ? data.version === null
         ? latestFrameUrl(detail)
         : frameUrl(detail, shown, entry)
@@ -79,33 +80,35 @@
             </li>
           {/each}
         </MenuButton>
-        <a
-          class="tab"
-          href={tab}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Open in a browser tab"
-          title={data.version === null
-            ? 'Open in a browser tab, following new versions'
-            : `Open v${shown} in a browser tab`}
-        >
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-            ><path
-              d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            /></svg
+        {#if tab}
+          <a
+            class="tab"
+            href={tab}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open in a browser tab"
+            title={data.version === null
+              ? 'Open in a browser tab, following new versions'
+              : `Open v${shown} in a browser tab`}
           >
-        </a>
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+              ><path
+                d="M9 3h4v4M13 3L7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              /></svg
+            >
+          </a>
+        {/if}
       </span>
     {/if}
   {/snippet}
 
   {#snippet menu()}
-    {#if detail && shown}
+    {#if tab}
       <button class="item" role="menuitem" onclick={() => reloads++}>
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
           ><path
@@ -121,7 +124,7 @@
     {/if}
   {/snippet}
 
-  <ArtifactView
+  <ArtifactPreview
     windowId={id}
     artifactId={data.artifact}
     sessionId={data.sessionId}

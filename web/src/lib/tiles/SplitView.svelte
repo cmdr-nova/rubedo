@@ -99,7 +99,7 @@
         data-index={at - 1}
         role="separator"
         aria-orientation={row ? 'vertical' : 'horizontal'}
-        aria-label="resize"
+        aria-label="resize panes"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(share * 100)}

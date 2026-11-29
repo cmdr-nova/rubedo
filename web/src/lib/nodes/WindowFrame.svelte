@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hosted } from '../mode';
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { WINDOW_ZOOM } from '../board.svelte';
@@ -216,7 +217,7 @@
         </span>
       </div>
       {#if menu}{@render menu()}{/if}
-      {#if canPopOut && !popup && !layout.phone}
+      {#if canPopOut && !popup && !layout.phone && !hosted}
         <button class="item" role="menuitem" onclick={() => popOut(id)}>
           <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
             ><path

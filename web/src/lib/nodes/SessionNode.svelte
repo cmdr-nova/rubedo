@@ -169,7 +169,9 @@
         sessions.recordReading(data.sessionId, next, items)}
     />
   {:else}
-    <p class="gone">(・_・;) this session is no longer on the daemon</p>
+    <p class="gone">
+      <span aria-hidden="true">(・_・;)</span> this session is no longer on the daemon
+    </p>
   {/if}
 </WindowFrame>
 

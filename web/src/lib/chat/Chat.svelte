@@ -68,6 +68,7 @@
 </script>
 
 <script lang="ts">
+  import { daemonMedia, mediaUrl } from './media';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { busy, clock } from '../live.svelte';
   import { boards } from '../boards.svelte';
@@ -151,7 +152,7 @@
   import { CdQuestion } from './cd.svelte';
   import { lazy } from '../lazy';
   // Panels a chat opens on request, loaded the first time.
-  const artifactView = lazy(() => import('../views/ArtifactView.svelte'));
+  const artifactView = lazy(() => import('../views/ArtifactPreview.svelte'));
   const displayView = lazy(() => import('../views/DisplayView.svelte'));
   const diffClient = lazy(() => import('../views/DiffClient.svelte'));
   const terminalView = lazy(() => import('../views/TerminalView.svelte'));
@@ -1496,10 +1497,12 @@
         <span></span>
       {:else if transcript.error}
         <p class="quiet error">
-          (｡•︿•｡) couldn't read the transcript: {transcript.error}
+          <span aria-hidden="true">(｡•︿•｡)</span> couldn't read the transcript: {transcript.error}
         </p>
       {:else if transcript.groups.length === 0}
-        <p class="quiet">(˶ᵔ ᵕ ᵔ˶) nothing here yet. say hi below</p>
+        <p class="quiet">
+          <span aria-hidden="true">(˶ᵔ ᵕ ᵔ˶)</span> nothing here yet. say hi below
+        </p>
       {:else if transcript.more}
         <p class="quiet">earlier messages load as you scroll up</p>
       {/if}
@@ -1586,19 +1589,24 @@
                         {#each pictures as picture, index (index)}
                           {@const thumb = thumbnailSource(picture)}
                           <a
-                            href={picture.src}
+                            href={mediaUrl(picture.src) ?? '#'}
                             onclick={(event) => open(event, index)}
                             onkeydown={(event) => {
                               if (event.key === 'Enter')
                                 event.stopPropagation();
                             }}
-                            target="_blank"
+                            target={mediaUrl(picture.src)
+                              ? '_blank'
+                              : undefined}
                             rel="noopener noreferrer"
                             title="Image #{number(picture)}"
                           >
                             <img
-                              src={thumb.src}
-                              srcset={thumb.srcset}
+                              src={mediaUrl(thumb.src)}
+                              srcset={mediaUrl(thumb.src)
+                                ? thumb.srcset
+                                : undefined}
+                              {@attach daemonMedia(thumb.src)}
                               alt="Image #{number(picture)}"
                               width={picture.width}
                               height={picture.height}
@@ -1793,7 +1801,7 @@
                   <button
                     class="act"
                     title="trace this turn and its agents on a timeline"
-                    aria-label="trace"
+                    aria-label="trace this turn"
                     onclick={() =>
                       boards.board?.openTrace(sessionId, group.from, windowId)}
                   >
@@ -1949,7 +1957,7 @@
       <section class="answer" class:failed={answer.failed} aria-live="polite">
         <header>
           <span>{answer.name}</span><button
-            aria-label="dismiss"
+            aria-label="dismiss side question answer"
             onclick={() => (answer = null)}>×</button
           >
         </header>
@@ -1967,7 +1975,7 @@
             >
           </header>
           {#key artifact.id}
-            {#await artifactView() then ArtifactView}<ArtifactView
+            {#await artifactView() then ArtifactPreview}<ArtifactPreview
                 artifactId={artifact.id}
                 {sessionId}
                 latest={artifact.version}

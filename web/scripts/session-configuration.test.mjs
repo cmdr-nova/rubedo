@@ -10,7 +10,7 @@ const source = (
 ).replace(/^import type .*;\n/gm, '');
 const javascript = stripTypeScriptTypes(source, { mode: 'transform' });
 const api = await import(
-  `data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`
+  `data:text/javascript;base64,${Buffer.from(javascript.replace("'./transport'", JSON.stringify(import.meta.resolve('../src/lib/transport.ts')))).toString('base64')}`
 );
 
 test('a configuration save returns the confirmed embedded value', async (t) => {

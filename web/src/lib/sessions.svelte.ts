@@ -11,6 +11,7 @@ import {
 } from './api';
 import type { HistoryEntry, Usage } from './context';
 import { followSessions, type CollectionEvent } from './stream';
+import { pairedTransport } from './transport';
 import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
 import { chatName } from './settings/chat-name.svelte';
@@ -201,8 +202,9 @@ class Sessions {
     this.#stopStream ??= followSessions(
       (events) => this.#apply(events),
       (connected) => {
+        const resumed = pairedTransport() && connected && !this.streaming;
         this.streaming = connected;
-        if (!connected) this.#later(0);
+        if (!connected || resumed) this.#later(0);
       },
       true,
     );

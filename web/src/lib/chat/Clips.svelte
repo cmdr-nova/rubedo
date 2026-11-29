@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Picture } from '../transcript.svelte';
   import { clipKind } from './attachments';
+  import { daemonMedia, mediaUrl } from './media';
 
   // numbers default to clips only: pass them when the message has pictures too.
   let {
@@ -22,22 +23,26 @@
       {#if clipKind(clip.mime) === 'video'}
         <!-- svelte-ignore a11y_media_has_caption (shown media, not authored) -->
         <video
-          src={clip.src}
+          src={mediaUrl(clip.src)}
+          {@attach daemonMedia(clip.src)}
           controls
           preload="metadata"
           aria-label="{label} #{numbers[index]}"
         ></video>
       {:else}
         <audio
-          src={clip.src}
+          src={mediaUrl(clip.src)}
+          {@attach daemonMedia(clip.src)}
           controls
           preload="none"
           aria-label="{label} #{numbers[index]}"
         ></audio>
       {/if}
-      <a href={clip.src} target="_blank" rel="noopener noreferrer"
-        >{clip.mime}</a
-      >
+      {#if mediaUrl(clip.src)}
+        <a href={clip.src} target="_blank" rel="noopener noreferrer"
+          >{clip.mime}</a
+        >
+      {/if}
     </li>
   {/each}
 </ul>

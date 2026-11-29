@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hosted } from './lib/mode';
   import { tick } from 'svelte';
   import { boards } from './lib/boards.svelte';
   import { sendAllNotes } from './lib/notes';
@@ -18,6 +19,7 @@
     shortcut,
     typing,
   } from './lib/keys';
+  import DeleteArtifact from './lib/DeleteArtifact.svelte';
   import Palette, { itemLabel, type Item } from './lib/Palette.svelte';
   import { prefs } from './lib/prefs.svelte';
   import { busy } from './lib/live.svelte';
@@ -87,6 +89,7 @@
   /** The gallery of every artifact, in the palette: to open one, or to delete one. */
   let gallery = $state<'open' | 'delete' | null>(null);
   let shelf = $state<Artifact[]>([]);
+  let deletingArtifact = $state<Artifact | null>(null);
   /** The letters of ⌥/ while picking a window by them; `arming` waits for the arrow after ⌥P. */
   let picks = $state.raw<Mark[] | null>(null);
   let arming = $state(false);
@@ -104,11 +107,18 @@
 
   // The palette finds artifacts too, so the list is read whenever it opens.
   $effect(() => {
-    if (paletteOpen || gallery)
-      listArtifacts().then(
-        (found) => (shelf = found),
-        () => {},
-      );
+    if (!paletteOpen && !gallery) return;
+    let current = true;
+    shelf = [];
+    listArtifacts().then(
+      (found) => {
+        if (current) shelf = found;
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
   });
 
   $effect(() => localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed'));
@@ -116,6 +126,7 @@
   // The MCP store stays fresh even with Settings closed, so the gear button
   // can show the servers that need a sign-in; a reload mid-sign-in resumes.
   $effect(() => {
+    if (hosted) return;
     const stop = mcp.watch();
     mcp.resume();
     return stop;
@@ -188,7 +199,7 @@
   }
 
   sessions.start();
-  popouts.start();
+  if (!hosted) popouts.start();
 
   function focusFilter() {
     if (!railOpen) peek = true;
@@ -437,13 +448,17 @@
       detail: 'what is picked, else the selected pane, with everything in it',
       run: () => toNewBoard(),
     },
-    {
-      category: 'pane',
-      label: 'pop out',
-      detail:
-        'the selected window, section or canvas, into a browser window of its own; closing that puts it back',
-      run: () => popOutSelected(),
-    },
+    ...(hosted
+      ? []
+      : [
+          {
+            category: 'pane',
+            label: 'pop out',
+            detail:
+              'the selected window, section or canvas, into a browser window of its own; closing that puts it back',
+            run: () => popOutSelected(),
+          },
+        ]),
     {
       category: 'canvas',
       label: 'toggle overview map',
@@ -540,7 +555,7 @@
       key: `artifact:${artifact.id}`,
       kind: 'artifact',
       category: 'artifact',
-      label: deleting ? `delete “${artifact.title}”` : artifact.title,
+      label: deleting ? `delete "${artifact.title}"` : artifact.title,
       detail: [
         artifact.versions > 1 ? `v${artifact.version}` : '',
         artifact.session_deleted
@@ -550,7 +565,8 @@
       ]
         .filter(Boolean)
         .join(' · '),
-      run: () => (deleting ? removeArtifact(artifact) : openArtifact(artifact)),
+      run: () =>
+        deleting ? (deletingArtifact = artifact) : openArtifact(artifact),
     }));
   }
 
@@ -895,6 +911,7 @@
   // other layouts' Alt characters (⌥8 is { and ⌥2 is “ on a German Mac); Ctrl types none, so it
   // always jumps. A terminal keeps the keys for its shell.
   function boardKey(event: KeyboardEvent) {
+    if (deletingArtifact) return;
     // The commands palette: Alt+Shift+P on Firefox, which keeps Ctrl+Shift+P for itself.
     if (
       commandsOnAlt &&
@@ -1257,7 +1274,7 @@
 
 {#if paletteOpen}
   <Palette
-    placeholder="open a session or run a command… (> commands, @ sessions)"
+    placeholder="open a session or run a command…"
     search={searchPalette}
     start={paletteStart}
     filterDefaults={sessions.defaults}
@@ -1281,11 +1298,23 @@
     <Palette
       placeholder={gallery === 'open'
         ? 'open an artifact…'
-        : 'delete an artifact, for good…'}
+        : 'find an artifact to delete…'}
+      closeOnChoose={gallery !== 'delete'}
       search={(query) => artifactItems(query, gallery === 'delete')}
       onclose={() => (gallery = null)}
     />
   {/key}
+{/if}
+
+{#if deletingArtifact}
+  <DeleteArtifact
+    artifact={deletingArtifact}
+    remove={removeArtifact}
+    refresh={async () => {
+      shelf = await listArtifacts();
+    }}
+    onclose={() => (deletingArtifact = null)}
+  />
 {/if}
 
 <style>

@@ -439,11 +439,13 @@
     </div>
   {:else}
     <p class="quiet" class:error={failed}>
-      {loaded
-        ? 'no agents here (・_・ )'
-        : failed
-          ? "(｡•︿•｡) couldn't read the agents"
-          : 'reading the agents… (・ω・)ﾉ'}
+      {#if loaded}
+        no agents here <span aria-hidden="true">(・_・ )</span>
+      {:else if failed}
+        <span aria-hidden="true">(｡•︿•｡)</span> couldn't read the agents
+      {:else}
+        reading the agents… <span aria-hidden="true">(・ω・)ﾉ</span>
+      {/if}
     </p>
   {/if}
 </div>

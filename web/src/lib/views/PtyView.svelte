@@ -315,14 +315,16 @@
 
   {#if error}
     <div class="error-banner">
-      <span>(｡•︿•｡) {error}</span>
+      <span><span aria-hidden="true">(｡•︿•｡)</span> {error}</span>
       <button class="retry-btn" onclick={restart}>retry</button>
     </div>
   {/if}
 
   {#if !running && exitCode !== null}
     <div class="exit-banner">
-      <span>(・_・ ) process exited (code {exitCode})</span>
+      <span
+        ><span aria-hidden="true">(・_・ )</span> process exited (code {exitCode})</span
+      >
       <button class="restart-btn" onclick={restart}>restart shell</button>
     </div>
   {/if}

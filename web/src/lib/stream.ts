@@ -1,3 +1,9 @@
+import {
+  apiFetch,
+  openApiSocket,
+  pairedTransport,
+  type ApiSocket,
+} from './transport';
 // A tab multiplexes its live follows over one WebSocket. Older daemons fall
 // back to SSE; each transport resumes after the last fully handled batch.
 
@@ -333,7 +339,7 @@ function sessionBatchOf(
 }
 
 let nextKey = 0;
-let socket: WebSocket | null = null;
+let socket: ApiSocket | null = null;
 let socketDelay = RETRY.first;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
 let websocketUnavailable = false;
@@ -400,8 +406,7 @@ function ensureSocket() {
   if (socket) return;
   clearTimeout(reconnect);
   reconnect = undefined;
-  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${scheme}//${location.host}/api/events`);
+  const ws = openApiSocket('/events');
   socket = ws;
   let opened = false;
   let lastMessage = Date.now();
@@ -439,7 +444,7 @@ function ensureSocket() {
     if (socket !== ws) return;
     socket = null;
     for (const follow of follows.values()) disconnected(follow);
-    if (!opened) {
+    if (!opened && !pairedTransport()) {
       websocketUnavailable = true;
       ensureSocket();
     } else if (hasActive()) {
@@ -638,7 +643,7 @@ function sseSubscribe(follow: Follow): () => void {
           for (const [key, value] of Object.entries(follow.after))
             query.set(key, value);
         }
-        const response = await fetch(`/api${base}?${query}`, {
+        const response = await apiFetch(`/api${base}?${query}`, {
           headers: { accept: 'text/event-stream' },
           signal,
         });
@@ -689,19 +694,23 @@ async function* frames(
   const decoder = new TextDecoder();
   let pending = '';
   let data: string[] = [];
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    pending += decoder.decode(value, { stream: true });
-    let end: number;
-    while ((end = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, end).replace(/\r$/, '');
-      pending = pending.slice(end + 1);
-      if (line === '') {
-        if (data.length) yield data.join('\n');
-        data = [];
-      } else if (line.startsWith('data:'))
-        data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      pending += decoder.decode(value, { stream: true });
+      let end: number;
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, end).replace(/\r$/, '');
+        pending = pending.slice(end + 1);
+        if (line === '') {
+          if (data.length) yield data.join('\n');
+          data = [];
+        } else if (line.startsWith('data:'))
+          data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
+      }
     }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }

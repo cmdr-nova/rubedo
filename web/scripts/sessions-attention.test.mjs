@@ -149,6 +149,7 @@ test('inactive-board children and older roots stay observed without mounted chat
   await load('live.svelte.ts');
   await load('attention.ts');
   const { notifications } = await load('notifications.svelte.ts');
+  await load('transport.ts');
   await load('stream.ts');
   const { sessions } = await load('sessions.svelte.ts');
   const settle = async () => {

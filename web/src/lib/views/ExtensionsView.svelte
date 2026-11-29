@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hosted } from '../mode';
   import {
     choiceQuestion,
     displayName,
@@ -189,7 +190,7 @@
         ondefaults?.();
         notice = 'saved for all sessions. reload open sessions to apply it.';
       } else if (sessionId !== undefined) {
-        notice = 'choice saved · reloading this session…';
+        notice = 'saved for this session. reloading it now…';
         const result = (await reloadSession(sessionId)).session;
         notice =
           result?.state === 'applied'
@@ -207,7 +208,7 @@
           'the configuration changed. review the refreshed choices before saving.';
       } else {
         notice = '';
-        error = `${saved ? 'choice saved; reload failed' : 'could not save'}: ${(cause as Error).message}`;
+        error = `${saved ? "choice saved. couldn't reload this session" : "couldn't save the choice"}: ${(cause as Error).message}`;
       }
     } finally {
       await refresh();
@@ -277,9 +278,15 @@
       }}>refresh</button
     >
   </div>
+  {#if hosted}<p class="empty">
+      Change defaults for all sessions in the local Albedo web client.
+    </p>{/if}
   {#if below}<div class="below">{@render below()}</div>{/if}
   <div class="feedback" aria-live="polite">
-    {#if error}<p class="error">(｡•︿•｡) {error}</p>{/if}
+    {#if error}<p class="error">
+        <span aria-hidden="true">(｡•︿•｡)</span>
+        {error}
+      </p>{/if}
     {#if notice}<p>{notice}</p>{/if}
     {#if pending}
       <div class="confirm">
@@ -302,10 +309,10 @@
       {/if}
     </div>
     {#if loading && !data}<p class="empty" role="status">
-        (・ω・) reading extensions…
+        <span aria-hidden="true">(・ω・)</span> reading extensions…
       </p>
     {:else if data && !items.some(matches)}<p class="empty">
-        (・_・) no extensions match this search
+        <span aria-hidden="true">(・_・)</span> no extensions match this search
       </p>{/if}
     {#each shelves as shelf (shelf.id)}
       {@const all = items
@@ -370,7 +377,7 @@
                       name="memory-global-{sessionId ?? 'all'}"
                       aria-label="{displayName(item)} for all sessions"
                       checked={globalOn(item)}
-                      disabled={busy}
+                      disabled={busy || hosted}
                       onclick={(event) => {
                         event.preventDefault();
                         ask(item, 'global', true);
@@ -382,7 +389,7 @@
                       role="switch"
                       aria-checked={globalOn(item)}
                       aria-label="{displayName(item)} for all sessions"
-                      disabled={busy}
+                      disabled={busy || hosted}
                       onclick={() => ask(item, 'global', !globalOn(item))}
                       ><span></span></button
                     >{/if}

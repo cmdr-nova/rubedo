@@ -1,3 +1,5 @@
+import { apiFetch, openApiSocket, type ApiSocket } from './transport';
+
 // Interactive pseudo-terminal client connecting to the daemon's PTY service.
 
 export interface TerminalReady {
@@ -25,7 +27,7 @@ export class PtyClient {
   error = $state<string | null>(null);
   exitCode = $state<number | null>(null);
 
-  #ws: WebSocket | null = null;
+  #ws: ApiSocket | null = null;
   #options: TerminalOptions;
   #onOutput: ((data: Uint8Array | string, replay: boolean) => void) | null =
     null;
@@ -53,7 +55,6 @@ export class PtyClient {
     if (this.#disposed || this.#ws) return;
     clearTimeout(this.#reconnectTimer);
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const params = new URLSearchParams();
     if (this.#options.cwd) params.set('cwd', this.#options.cwd);
     if (this.#options.sessionId)
@@ -63,11 +64,10 @@ export class PtyClient {
     if (this.#options.restart) params.set('restart', 'true');
 
     const query = params.toString() ? `?${params.toString()}` : '';
-    const url = `${protocol}//${window.location.host}/api/terminals/${encodeURIComponent(this.id)}${query}`;
+    const url = `/terminals/${encodeURIComponent(this.id)}${query}`;
 
     try {
-      const ws = new WebSocket(url);
-      ws.binaryType = 'arraybuffer';
+      const ws = openApiSocket(url);
       this.#ws = ws;
 
       ws.onopen = () => {
@@ -114,7 +114,7 @@ export class PtyClient {
               if (this.ready) this.ready.state = 'exited';
               this.#onExit?.(code);
             } else if (msg.type === 'error') {
-              this.error = msg.detail || 'terminal connection error';
+              this.error = msg.detail || 'terminal connection failed';
             }
           } catch {
             // raw text output
@@ -125,7 +125,7 @@ export class PtyClient {
 
       ws.onerror = () => {
         if (this.#ws !== ws) return;
-        this.error = 'terminal socket error';
+        this.error = 'terminal connection failed';
       };
 
       ws.onclose = () => {
@@ -202,7 +202,9 @@ export class PtyClient {
 }
 
 export async function deleteTerminal(id: string): Promise<void> {
-  await fetch(`/api/terminals/${encodeURIComponent(id)}`, {
+  await apiFetch(`/api/terminals/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-  }).catch(() => {});
+  })
+    .then((response) => response.body?.cancel())
+    .catch(() => {});
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { daemonMedia, mediaUrl } from './media';
   import { tick, untrack } from 'svelte';
   import type { Session } from '../api';
   import { summarize, type Step } from '../burst';
@@ -376,18 +377,19 @@
           {#each pictures as picture, index (index)}
             {@const thumb = thumbnailSource(picture)}
             <a
-              href={picture.src}
+              href={mediaUrl(picture.src) ?? '#'}
               onclick={(event) => open(event, index)}
               onkeydown={(event) => {
                 if (event.key === 'Enter') event.stopPropagation();
               }}
-              target="_blank"
+              target={mediaUrl(picture.src) ? '_blank' : undefined}
               rel="noopener noreferrer"
               title="Tool image #{index + 1}"
             >
               <img
-                src={thumb.src}
-                srcset={thumb.srcset}
+                src={mediaUrl(thumb.src)}
+                srcset={mediaUrl(thumb.src) ? thumb.srcset : undefined}
+                {@attach daemonMedia(thumb.src)}
                 alt="Tool image #{index + 1}"
                 width={picture.width}
                 height={picture.height}

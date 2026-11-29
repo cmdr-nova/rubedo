@@ -1052,7 +1052,9 @@
   {/if}
 
   {#if failure && !trace}
-    <p class="state">(｡•︿•｡) couldn't read this trace: {failure}</p>
+    <p class="state">
+      <span aria-hidden="true">(｡•︿•｡)</span> couldn't read this trace: {failure}
+    </p>
   {:else if !trace}
     <div class="skeleton" aria-hidden="true">
       {#each [0.7, 0.45, 0.6] as size, index (index)}
@@ -1064,7 +1066,9 @@
       {/each}
     </div>
   {:else if !steps.length}
-    <p class="state">(・_・ ) nothing ran in this turn</p>
+    <p class="state">
+      <span aria-hidden="true">(・_・ )</span> nothing ran in this turn
+    </p>
   {:else}
     <div class="body nowheel zooms-itself" bind:this={body}>
       <div class="axis">

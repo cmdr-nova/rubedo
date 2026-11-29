@@ -83,8 +83,8 @@
     <header>
       <h2><span class="spark" aria-hidden="true">✦</span> albedo</h2>
       <p class="lead">
-        a coding agent that lives in a daemon, with a terminal and a canvas to
-        work with it. free software under the
+        a coding agent that runs in a daemon. use it from a terminal or a
+        canvas. free software under the
         <a
           href="https://www.gnu.org/licenses/agpl-3.0.html"
           target="_blank"

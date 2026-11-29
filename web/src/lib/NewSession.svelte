@@ -107,6 +107,7 @@
   let starting = $state(false);
   let choiceLocked = $state(false);
   let problem = $state('');
+  let startDetail = $state('');
   let made: Session | null = null;
   const sendId = uuidv7();
   const futureSessionId = uuidv7();
@@ -131,7 +132,7 @@
             models(p.id, futureSessionId, true).then(
               (items) => [p.id, items] as const,
               (error) => {
-                problem = `Could not verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
+                problem = `couldn't verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
                 return [p.id, [] as Model[]] as const;
               },
             ),
@@ -141,7 +142,10 @@
         all = found.profiles;
         fallback = found.fallback ?? found.profiles[0]?.id ?? null;
       })
-      .catch((error) => (problem = String((error as Error).message ?? error)));
+      .catch(
+        (error) =>
+          (problem = `couldn't load provider setups: ${String((error as Error).message ?? error)}`),
+      );
   });
 
   $effect(() => {
@@ -630,6 +634,7 @@
     }
     starting = true;
     choiceLocked = true;
+    startDetail = '';
     problem = '';
     try {
       made ??= await createSession(
@@ -647,7 +652,9 @@
       onclose();
       boards.openSession(made);
     } catch (error) {
-      problem = `${String((error as Error).message ?? error)}. Retry this choice, or close to choose another.`;
+      problem =
+        "couldn't finish starting the session. try again, or close to choose another model or setup.";
+      startDetail = String((error as Error).message ?? error);
       starting = false;
     }
   }
@@ -878,7 +885,7 @@
             <div
               class="host-menu nowheel holds-wheel"
               role="dialog"
-              aria-label="hosts"
+              aria-label="choose a host"
               {@attach fitted(false)}
             >
               <label class="host-search">
@@ -886,7 +893,9 @@
                   bind:value={hostQuery}
                   oninput={() => (hostHi = 0)}
                   onkeydown={hostMenuKey}
-                  placeholder="host…"
+                  placeholder="host or user@host"
+                  aria-label="find a host"
+                  aria-describedby="host-format"
                   spellcheck="false"
                   autocomplete="off"
                   {@attach focusOnMount}
@@ -935,9 +944,10 @@
                       <span class="name">{bareHost(item)}</span>
                     {/if}
                   </button>
-                {:else}
-                  <p class="host-empty">type user@host</p>
                 {/each}
+                <p id="host-format" class="host-empty">
+                  use a host name or user@host
+                </p>
               </div>
             </div>
           {/if}
@@ -984,8 +994,8 @@
               : listing === null
                 ? 'looking…'
                 : query
-                  ? 'nothing here'
-                  : 'no folders yet: type a path'}
+                  ? 'no matching folders'
+                  : 'no folders to show. type a path.'}
           </p>
         {/each}
       </div>
@@ -1037,8 +1047,8 @@
               >
               <span class="note">{row.profile}</span>
               {#if row.blueReason}<span class="availability"
-                  >Blue access could not be verified: {row.blueReason}. Standard
-                  remains available.</span
+                  >couldn't verify Daybreak Blue access. you can still choose
+                  Standard. {row.blueReason}</span
                 >{/if}
             </button>
           {:else}
@@ -1066,16 +1076,18 @@
         {@render question(2)}
         <textarea
           bind:value={text}
-          placeholder="or leave it empty and just start"
+          placeholder="write a first message or leave this empty"
           {@attach focusOnMount}></textarea>
       </label>
     {/if}
-    {#if problem}<p class="problem">{problem}</p>{/if}
+    {#if problem}<p class="problem" role="alert">
+        {problem}{#if startDetail}<br />{startDetail}{/if}
+      </p>{/if}
 
     {#if starting}
       <div class="done">
-        <b>ヽ(・∀・)ノ</b>
-        <span>see you in {folder ? nameOf(folder) : ''}</span>
+        <b aria-hidden="true">ヽ(・∀・)ノ</b>
+        <span>starting in {nameOf(folder ?? '')}…</span>
       </div>
     {/if}
   </div>

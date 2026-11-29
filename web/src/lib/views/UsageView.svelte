@@ -281,7 +281,8 @@
       <p class="context">{usageNote(offsetName(offset))} · {scopeLine}</p>
       {#if usage?.state === 'error'}
         <p class="quiet bad" role="status">
-          (｡•︿•｡) {USAGE_COPY.usageFailed}
+          <span aria-hidden="true">(｡•︿•｡)</span>
+          {USAGE_COPY.usageFailed}
           <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
         </p>
       {:else}
@@ -514,7 +515,8 @@
       <p class="quiet">{USAGE_COPY.readingLimits}</p>
     {:else if !limits.data}
       <p class="quiet bad" role="status">
-        (｡•︿•｡) {USAGE_COPY.limitsFailed}
+        <span aria-hidden="true">(｡•︿•｡)</span>
+        {USAGE_COPY.limitsFailed}
         <button class="retry" onclick={pokeUsage}>{USAGE_COPY.retry}</button>
       </p>
     {:else}

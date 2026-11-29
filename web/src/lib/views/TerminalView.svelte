@@ -131,7 +131,7 @@
     class="output nowheel"
     bind:this={scroller}
     onscroll={scrolled}>{#if showingCode}{#if autoCode}<span class="quiet"
-          >(・ω・)ﾉ waiting for output…</span
+          ><span aria-hidden="true">(・ω・)ﾉ</span> waiting for output…</span
         >{#if activeChildren.length}
           {#each activeChildren.slice(0, 3) as child (child.id)}<span
               class="quiet"
@@ -152,9 +152,11 @@
 </span>{tail.source}{/if}{:else}{#if tail.skipped}<span class="quiet"
           >… {tail.skipped.toLocaleString()} earlier bytes not shown
 </span>{/if}{shown}{#if !shown && !tail.problem && !tail.done}<span
-          class="quiet">(・ω・)ﾉ waiting for output…</span
+          class="quiet"
+          ><span aria-hidden="true">(・ω・)ﾉ</span> waiting for output…</span
         >{:else if !shown && tail.done && !tail.problem}<span class="quiet"
-          >(・_・ ) this {tail.job?.kind === 'cell'
+          ><span aria-hidden="true">(・_・ )</span> this {tail.job?.kind ===
+          'cell'
             ? 'cell'
             : 'job'} wrote nothing</span
         >{/if}{/if}</pre>

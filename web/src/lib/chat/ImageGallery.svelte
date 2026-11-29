@@ -7,6 +7,7 @@
     type Size,
   } from './lightbox';
   import Menu from '../Menu.svelte';
+  import { daemonMedia, hostedMedia, mediaBlob, mediaUrl } from './media';
 
   let {
     pictures,
@@ -50,6 +51,7 @@
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   async function show(event: MouseEvent, at: number) {
+    if (hostedMedia(pictures[at].src)) event.preventDefault();
     if (
       event.button ||
       event.metaKey ||
@@ -141,9 +143,7 @@
   async function download() {
     menu = false;
     try {
-      const response = await fetch(picture.src);
-      if (!response.ok) throw new Error(response.statusText);
-      const blob = await response.blob();
+      const blob = await mediaBlob(picture.src);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       const extension = blob.type.split('/')[1]?.split('+')[0] || 'png';
@@ -351,7 +351,8 @@
           >
             {#if Math.abs(at - index) <= 1}
               <img
-                src={item.src}
+                src={mediaUrl(item.src)}
+                {@attach daemonMedia(item.src)}
                 alt="{label} {at + 1}"
                 decoding="async"
                 draggable="false"
@@ -369,7 +370,11 @@
               <span class="spinner" role="status" aria-label="Loading image"
               ></span>
             {:else if loads[at] === 'failed'}
-              <p role="status">Image unavailable. Try opening the original.</p>
+              <p role="status">
+                Image unavailable.{!hostedMedia(picture.src)
+                  ? ' Try opening the original.'
+                  : ''}
+              </p>
             {/if}
           </li>
         {/each}
@@ -417,28 +422,30 @@
             >
           </button>
           <Menu bind:open={menu} host={corner} label="Image options" start>
-            <a
-              class="item"
-              role="menuitem"
-              href={picture.src}
-              target="_blank"
-              rel="noopener noreferrer"
-              onclick={() => (menu = false)}
-              >Open original<svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path
-                  d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
-                /></svg
-              ></a
-            >
-            <button type="button" class="item" role="menuitem" onclick={share}
-              >{canShare ? 'Share image' : 'Copy image link'}<svg
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                ><path
-                  d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                /></svg
-              ></button
-            >
+            {#if !hostedMedia(picture.src)}
+              <a
+                class="item"
+                role="menuitem"
+                href={picture.src}
+                target="_blank"
+                rel="noopener noreferrer"
+                onclick={() => (menu = false)}
+                >Open original<svg viewBox="0 0 24 24" aria-hidden="true"
+                  ><path
+                    d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
+                  /></svg
+                ></a
+              >
+              <button type="button" class="item" role="menuitem" onclick={share}
+                >{canShare ? 'Share image' : 'Copy image link'}<svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  ><path
+                    d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
+                  /></svg
+                ></button
+              >
+            {/if}
             <button
               type="button"
               class="item"

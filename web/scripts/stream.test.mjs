@@ -8,7 +8,7 @@ import test from 'node:test';
 const source = stripTypeScriptTypes(
   await readFile(new URL('../src/lib/stream.ts', import.meta.url), 'utf8'),
 );
-const transport = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+const transport = `data:text/javascript;base64,${Buffer.from(source.replace("'./transport'", JSON.stringify(import.meta.resolve('../src/lib/transport.ts')))).toString('base64')}`;
 
 async function browser(t, name) {
   const tab = Object.assign(new EventTarget(), { hidden: false });

@@ -229,9 +229,13 @@
 
   <div class="stream nowheel">
     {#if problem}
-      <p class="quiet">(｡•︿•｡) couldn't load display: {problem}</p>
+      <p class="quiet">
+        <span aria-hidden="true">(｡•︿•｡)</span> couldn't load display: {problem}
+      </p>
     {:else if loading}
-      <p class="quiet">(・ω・)ﾉ loading display…</p>
+      <p class="quiet">
+        <span aria-hidden="true">(・ω・)ﾉ</span> loading display…
+      </p>
     {:else if !detail}
       <p class="quiet">nothing displayed</p>
     {:else if mode === 'diff'}

@@ -884,7 +884,7 @@
       disabled={isCompacting}
       title={queue.error ||
         (queue.compact
-          ? 'Queued for when the turn finishes (click to cancel)'
+          ? 'compaction queued until this turn finishes. activate to cancel.'
           : 'Compact session context')}
       onclick={runCompact}
     >

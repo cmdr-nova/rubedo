@@ -11,7 +11,7 @@
   import { prefs } from './prefs.svelte';
   import { sessions } from './sessions.svelte';
   import { deleteTerminal } from './terminals.svelte';
-  import ArtifactView from './views/ArtifactView.svelte';
+  import ArtifactPreview from './views/ArtifactPreview.svelte';
   import DisplayView from './views/DisplayView.svelte';
   import PtyView from './views/PtyView.svelte';
   import DiffClient from './views/DiffClient.svelte';
@@ -322,7 +322,7 @@
         </div>
         <div class="view">
           {#if panel.kind === 'artifact'}
-            {#key panel.id}<ArtifactView
+            {#key panel.id}<ArtifactPreview
                 artifactId={panel.id}
                 {sessionId}
                 latest={panel.version}
@@ -411,7 +411,10 @@
             sessions.recordReading(sessionId, next, items)}
         />
       {:else}
-        <p class="gone">(・_・;) this session is no longer on the daemon</p>
+        <p class="gone">
+          <span aria-hidden="true">(・_・;)</span> this session is no longer on the
+          daemon
+        </p>
       {/if}
     </main>
   </div>

@@ -69,7 +69,11 @@
     );
   }
   async function clear() {
-    if (!confirm(`clear ${total} waiting ${total === 1 ? 'item' : 'items'}?`))
+    if (
+      !confirm(
+        `clear ${total} waiting ${total === 1 ? 'item' : 'items'} from the queue?`,
+      )
+    )
       return;
     const ids = items.map((item) => item.id);
     await act('all', () => clearQueue(sessionId), ids);
@@ -113,7 +117,9 @@
           onclick={clear}>clear all</button
         >{/if}
     </header>
-    {#if error}<p class="error">couldn't update the queue · {error}</p>{/if}
+    {#if error}<p class="error" role="alert">
+        couldn't update the queue. {error}
+      </p>{/if}
     {#if items.length}
       <ol>
         {#each shown as item (item.id)}
@@ -151,8 +157,8 @@
             >
             <span class="actions">
               {#if transcript.own(item.id)}<button
-                  aria-label="edit"
-                  title="edit"
+                  aria-label="edit waiting message"
+                  title="edit waiting message"
                   disabled={busy !== null ||
                     transcript.editing !== null ||
                     transcript.editPending !== null}

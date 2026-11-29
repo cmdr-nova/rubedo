@@ -68,7 +68,7 @@
     {#if query || filter.hasTyped}
       {#each found as session (session.id)}{@render row(session)}{/each}
       {#if !found.length && !result.loading}<p class="none">
-          nothing matches (・_・ )
+          nothing matches <span aria-hidden="true">(・_・ )</span>
         </p>{/if}
     {:else}
       {#if tiles.length}
@@ -93,7 +93,7 @@
       {#if tiles.length && rest.length}<hr class="dots" />{/if}
       {#each rest as session (session.id)}{@render row(session)}{/each}
       {#if sessions.loaded && !shown.length}<p class="none">
-          no sessions yet (・ω・)ﾉ
+          no sessions yet <span aria-hidden="true">(・ω・)ﾉ</span>
         </p>{/if}
     {/if}
   </div>
@@ -136,7 +136,7 @@
       <input
         bind:this={input}
         bind:value={query}
-        placeholder="search"
+        placeholder="search sessions"
         aria-label="search sessions"
         spellcheck="false"
         autocomplete="off"

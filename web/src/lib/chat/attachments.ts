@@ -90,11 +90,11 @@ export function attachmentProblem(
   selection: AttachmentSelection,
 ): string | null {
   if (selection.imageCount > MAX_IMAGES)
-    return `${selection.imageCount} images attached — remove some to send at most ${MAX_IMAGES}`;
+    return `${selection.imageCount} images attached. remove some to send at most ${MAX_IMAGES}.`;
   if (selection.fileCount > MAX_FILES)
-    return `${selection.fileCount} files attached — remove some to send at most ${MAX_FILES}`;
+    return `${selection.fileCount} files attached. remove some to send at most ${MAX_FILES}.`;
   if (selection.bytes > MAX_BYTES)
-    return `attachments total ${formatSize(selection.bytes)} — remove some to send at most 20 MiB`;
+    return `attachments total ${formatSize(selection.bytes)}. remove some to get to 20 MiB or less.`;
   return null;
 }
 
@@ -110,11 +110,11 @@ export function chooseAttachment(
   const limit = image ? MAX_IMAGES : MAX_FILES;
   if (count >= limit)
     return {
-      problem: `this message is full — up to ${limit} ${image ? 'images' : 'files'} at a time`,
+      problem: `this message already has the maximum of ${limit} ${image ? 'images' : 'files'}.`,
     };
   if (selected.bytes + file.size > MAX_BYTES)
     return {
-      problem: `${file.name} won't fit — keep attachments at 20 MiB or less`,
+      problem: `"${file.name}" would put attachments over 20 MiB.`,
     };
   if (
     !image &&

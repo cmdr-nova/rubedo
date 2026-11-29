@@ -196,7 +196,7 @@
           bind:this={search}
           bind:value={query}
           placeholder="filter sessions"
-          aria-label="Filter sessions"
+          aria-label="filter sessions"
           spellcheck="false"
           oninput={filter.syncCursor}
           onclick={filter.syncCursor}
@@ -275,9 +275,10 @@
       </p>{/if}
     {#if sessions.loaded && !result.loading && visible.length === 0 && (!(query || filter.effective.archived) || archived.length === 0)}
       <p class="none">
-        {query || filter.hasTyped
-          ? 'nothing matches (・_・ )'
-          : 'no sessions yet (・ω・)ﾉ'}
+        {query || filter.hasTyped ? 'nothing matches' : 'no sessions yet'}
+        <span aria-hidden="true"
+          >{query || filter.hasTyped ? '(・_・ )' : '(・ω・)ﾉ'}</span
+        >
       </p>
     {:else if !sessions.loaded && sessions.link === 'connecting'}
       {#each { length: 6 } as _}<div class="ghost"></div>{/each}

@@ -33,6 +33,7 @@
     start = '',
     filterDefaults,
     searching = false,
+    closeOnChoose = true,
     onquery,
   }: {
     placeholder: string;
@@ -42,6 +43,7 @@
     /** When given, the palette shows session filter chips and token completions. */
     filterDefaults?: SessionFilter;
     searching?: boolean;
+    closeOnChoose?: boolean;
     /** Hears each query and active filter as they change. */
     onquery?: (query: string, filter: SessionFilter) => void;
   } = $props();
@@ -71,6 +73,11 @@
     active = 0;
   });
 
+  // Deleting the last result can move the end of the list above the selection.
+  $effect(() => {
+    if (active >= items.length) active = Math.max(0, items.length - 1);
+  });
+
   $effect(() => onquery?.(query, filter.activeTyped));
 
   $effect(() => {
@@ -81,7 +88,8 @@
 
   function choose(item: Item | undefined) {
     if (!item) return;
-    onclose();
+    if (closeOnChoose) onclose();
+    else input?.focus();
     item.run();
   }
 
@@ -112,6 +120,10 @@
   }
 </script>
 
+{#snippet shortcutHelp()}
+  <span>type &gt; for commands or @ for sessions</span>
+{/snippet}
+
 <div
   class="backdrop"
   role="presentation"
@@ -130,6 +142,7 @@
       bind:list
       bind:input
       {placeholder}
+      foot={filterDefaults ? shortcutHelp : undefined}
       ariaControls="palette-list"
       ariaActivedescendant={items[active] ? `palette-${active}` : undefined}
       autofocus

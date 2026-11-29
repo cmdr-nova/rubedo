@@ -60,7 +60,7 @@
   <div
     class="controls"
     role="toolbar"
-    aria-label="View"
+    aria-label="canvas controls"
     tabindex="-1"
     bind:offsetWidth={width}
   >

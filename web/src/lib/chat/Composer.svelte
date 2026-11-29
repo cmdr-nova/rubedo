@@ -485,7 +485,7 @@
     const parsed = oncommand ? parse(commands, text) : null;
     if (parsed?.command.id === 'web:btw' && attachmentCount) {
       destination.notice =
-        'side questions use the existing conversation; remove attached images and files first';
+        'side questions use this conversation. remove attached images and files first.';
       return;
     }
     const typed = !attachmentCount ? parsed : null;
@@ -541,7 +541,7 @@
             files.set(n, await readFile(file));
           }
         } catch {
-          problems.push(`couldn't read ${file.name} — try choosing it again`);
+          problems.push(`couldn't read "${file.name}". try choosing it again.`);
         }
       }
       destination.notice = [...new Set(problems)].join(' · ');
@@ -952,8 +952,8 @@
             : editPending === 'releasing'
               ? 'finishing the edit…'
               : text.trim() || attachmentCount
-                ? 'editing a waiting message · enter saves'
-                : 'enter drops the waiting message'}</span
+                ? 'enter saves this edit'
+                : 'enter removes this message from the queue'}</span
       >
       {#if editing}
         <button
@@ -1073,8 +1073,8 @@
         type="button"
         class="stop"
         disabled={stopping || !!editPending || (editing && reading > 0)}
-        aria-label="Stop"
-        title="stop albedo (Esc)"
+        aria-label="stop this turn"
+        title="stop this turn (Esc)"
         onclick={stop}
       >
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"

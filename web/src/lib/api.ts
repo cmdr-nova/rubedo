@@ -1,8 +1,6 @@
-// The page only ever talks to its own origin: `/api` is forwarded to the
-// daemon with its token by `albedo web` (or by Vite in development).
-
 import type { components } from './api.gen';
 import type { SessionFilter } from './session-filter';
+import { apiFetch } from './transport';
 type SettingsRevisionObserver = (group: string, etag: string) => void;
 const settingsRevisionObservers = new Set<SettingsRevisionObserver>();
 
@@ -56,10 +54,12 @@ async function request<T>(
     signal?: AbortSignal;
     body?: unknown;
     headers?: Record<string, string>;
+    /** Receives the response's ETag, for a later conditional change. */
+    etag?: (value: string) => void;
   } = {},
 ): Promise<T> {
   const raw = init.body instanceof Blob;
-  const response = await fetch(`/api${path}`, {
+  const response = await apiFetch(`/api${path}`, {
     method,
     signal: init.signal,
     headers: {
@@ -80,6 +80,7 @@ async function request<T>(
         : JSON.stringify(init.body),
   });
   if (!response.ok) throw await failure(response);
+  init.etag?.(response.headers.get('etag') ?? '');
   if (
     method !== 'GET' &&
     method !== 'HEAD' &&
@@ -98,8 +99,71 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(
     response.status,
     problem.code ?? 'http_error',
-    problem.detail ?? problem.title ?? response.statusText,
+    problem.detail ?? problem.title ?? problem.message ?? response.statusText,
   );
+}
+
+export type HostedBrowser = components['schemas']['IrohBrowser'];
+export type HostedBrowsers = components['schemas']['IrohBrowsers'];
+export type HostedInvitation = components['schemas']['IrohInvitation'];
+
+/** The listing, with the validator `changePairingAddresses` sends back. */
+export async function hostedBrowserSettings(signal?: AbortSignal) {
+  let etag = '';
+  const listing = await request<HostedBrowsers>(
+    'GET',
+    '/server/iroh/browsers',
+    {
+      signal,
+      headers: { 'X-Albedo-Pairing': '1' },
+      etag: (value) => (etag = value),
+    },
+  );
+  return { ...listing, etag };
+}
+
+export function inviteHostedBrowser(name: string) {
+  return request<HostedInvitation>('POST', '/server/iroh/invitations', {
+    body: name ? { name } : {},
+    headers: { 'X-Albedo-Pairing': '1' },
+  });
+}
+
+export function changeHostedBrowser(id: string, name?: string) {
+  return request<void>(
+    name === undefined ? 'DELETE' : 'PATCH',
+    `/server/iroh/browsers/${encodeURIComponent(id)}`,
+    {
+      body: name === undefined ? undefined : { name },
+      headers: {
+        'X-Albedo-Pairing': '1',
+      },
+    },
+  );
+}
+
+/**
+ * Saves the pairing addresses. Null restores an address's default. The daemon
+ * refuses the change when the addresses no longer match `etag`.
+ */
+export function changePairingAddresses(
+  etag: string,
+  change: components['schemas']['IrohAddressChange'],
+) {
+  return request<components['schemas']['IrohAddresses']>(
+    'PATCH',
+    '/server/iroh',
+    {
+      body: change,
+      headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
+    },
+  );
+}
+
+export function stopHostedAccess() {
+  return request<void>('DELETE', '/server/iroh', {
+    headers: { 'X-Albedo-Pairing': '1' },
+  });
 }
 
 function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -421,6 +485,18 @@ async function sessionCatalog(
   return candidates;
 }
 
+async function readETag(
+  url: string,
+  init: RequestInit,
+): Promise<string | null> {
+  const response = await apiFetch(url, init);
+  if (!response.ok) throw await failure(response);
+  // These callers only need the validator. Release the response stream even
+  // when a transport waits for the reader before pulling any body bytes.
+  void response.body?.cancel().catch(() => {});
+  return response.headers.get('etag');
+}
+
 /** The installed extensions and the validators for the two choice columns.
  * Without a session only the global column exists (see `globalExtensionChoices`). */
 export async function extensionChoices(
@@ -429,16 +505,14 @@ export async function extensionChoices(
 ): Promise<ExtensionChoices> {
   if (sessionId === undefined) return globalExtensionChoices(signal);
   const [configuration, settings] = await Promise.all([
-    fetch(`/api/sessions/${sessionId}/configuration`, { signal }),
-    fetch('/api/settings/extensions', { signal }),
+    readETag(`/api/sessions/${sessionId}/configuration`, { signal }),
+    readETag('/api/settings/extensions', { signal }),
   ]);
-  for (const response of [configuration, settings])
-    if (!response.ok) throw await failure(response);
   const candidates = await sessionCatalog(sessionId, signal);
   return {
     candidates,
-    sessionETag: configuration.headers.get('etag') ?? '',
-    globalETag: settings.headers.get('etag') ?? '',
+    sessionETag: configuration ?? '',
+    globalETag: settings ?? '',
   };
 }
 
@@ -453,8 +527,7 @@ export async function extensionChoices(
 async function globalExtensionChoices(
   signal?: AbortSignal,
 ): Promise<ExtensionChoices> {
-  const settings = await fetch('/api/settings/extensions', { signal });
-  if (!settings.ok) throw await failure(settings);
+  const settings = await readETag('/api/settings/extensions', { signal });
   const inventory = await listGlobalExtensions(signal);
   const [session] = (await listSessions(signal)).items;
   const described = new Map<string, CatalogCandidate['extension']>();
@@ -488,7 +561,7 @@ async function globalExtensionChoices(
   return {
     candidates,
     sessionETag: '',
-    globalETag: settings.headers.get('etag') ?? '',
+    globalETag: settings ?? '',
   };
 }
 
@@ -898,7 +971,7 @@ export async function readChanges(
   etag?: string,
   signal?: AbortSignal,
 ): Promise<{ etag: string; changes: CheckoutChanges } | null> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${sessionId}/changes?base=${base}`,
     {
       signal,
@@ -1196,13 +1269,12 @@ export async function answerLogin(
   id: string,
   response: string,
 ): Promise<Login> {
-  const current = await fetch(`/api/auth/logins/${id}`, {
+  const etag = await readETag(`/api/auth/logins/${id}`, {
     headers: { accept: 'application/json' },
   });
-  if (!current.ok) throw await failure(current);
   return request('PATCH', `/auth/logins/${id}`, {
     body: { response },
-    headers: { 'if-match': current.headers.get('etag') ?? '*' },
+    headers: { 'if-match': etag ?? '*' },
   });
 }
 
@@ -1305,7 +1377,7 @@ export async function hookPermission(
   session: string,
   signal?: AbortSignal,
 ): Promise<{ agent_manage: boolean; etag: string }> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/extensions/webhooks/permissions/${encodeURIComponent(session)}`,
     { signal, headers: { accept: 'application/json' } },
   );
@@ -1648,10 +1720,13 @@ export async function readSettingsGroup<T>(
   group: string,
   signal?: AbortSignal,
 ): Promise<SettingsRead<T>> {
-  const response = await fetch(`/api/settings/${encodeURIComponent(group)}`, {
-    signal,
-    headers: { accept: 'application/json' },
-  });
+  const response = await apiFetch(
+    `/api/settings/${encodeURIComponent(group)}`,
+    {
+      signal,
+      headers: { accept: 'application/json' },
+    },
+  );
   if (!response.ok) throw await failure(response);
   const value = await response.json();
   const etag = response.headers.get('etag') ?? '';

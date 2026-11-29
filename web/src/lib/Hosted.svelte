@@ -1,0 +1,1128 @@
+<script lang="ts">
+  import { onMount, untrack, type Snippet } from 'svelte';
+  import {
+    browserGrantName,
+    computerID,
+    pastedInvitation,
+    takeInvitation,
+    type InvitationTarget,
+  } from './hosted-invitation';
+  import {
+    forgetHostedPairing,
+    hostedPairingKey as storageKey,
+    pendingPairingKey as pendingKey,
+    prepareSigner,
+    readSigner,
+    retainSigners,
+  } from './hosted-signers';
+  import {
+    connectSigner,
+    grantDenied,
+    invalidCredential,
+    IrohTransport,
+    loadIroh,
+    type LinkState,
+  } from './iroh-transport';
+  import { FRAME_MS } from './moods';
+  import { installApiTransport, notifyApiConnected } from './transport';
+
+  let {
+    client,
+    invitation: offered,
+  }: { client: Snippet; invitation: string | null } = $props();
+
+  let invitation = $state(untrack(() => offered));
+  type InvitationReview =
+    | {
+        step:
+          'inspecting' | 'inspection-failed' | 'invalid' | 'denied' | 'used';
+      }
+    | { step: 'review'; target: InvitationTarget };
+  let review = $state<InvitationReview>({ step: 'inspecting' });
+  const target = $derived(review.step === 'review' ? review.target : undefined);
+  let queuedInvitation: string | null = null;
+  let saved = $state<string | null>(null);
+  let prepared:
+    | { fingerprint: string; signer: string; target?: InvitationTarget }
+    | undefined;
+  let linkState = $state<LinkState>('connecting');
+  let hasConnected = $state(false);
+  let accepting = $state(false);
+  let completion = $state<InvitationTarget>();
+  let problem = $state('');
+  let transport = $state.raw<IrohTransport>();
+  let waiting = $state(false);
+  let lifetime: AbortController | undefined;
+  let heading: HTMLHeadingElement | undefined = $state();
+  let pasted = $state('');
+  let pasteProblem = $state('');
+  // 'same' when an invitation is for the computer already paired, or that
+  // other computer's ID.
+  let replaces = $state<string>();
+
+  let step = $derived.by<keyof typeof screens>(() => {
+    if (accepting) return 'pairing';
+    if (invitation !== null) return review.step;
+    if (linkState === 'revoked' || linkState === 'invalid-pairing')
+      return linkState;
+    if (hasConnected && !completion) return 'workspace';
+    if (waiting) return 'waiting';
+    if (linkState === 'connected' && completion) return 'success';
+    if (saved && !problem) return 'connecting';
+    return 'setup';
+  });
+  // Each screen is a face, a short lead, and what to do next, as on an empty
+  // board. Faces come from the pools in moods.ts; a waiting screen animates.
+  const waving = ['(・ω・)ﾉ', '(・ω・)ﾉ ･', '(・ω・)ﾉ ･･', '(・ω・)ﾉ ･･･'];
+  const screens = {
+    setup: { lead: 'pair this browser', face: ['(・ω・)ﾉ'] },
+    inspecting: {
+      lead: 'opening invitation',
+      face: ['(・ω・ )?', '( ・ω・)?'],
+    },
+    review: { lead: '', face: ['(・ω・ )?'] },
+    pairing: { lead: 'pairing', face: waving },
+    success: { lead: 'paired', face: ['(˶ᵔ ᵕ ᵔ˶)'] },
+    connecting: { lead: 'reconnecting', face: waving },
+    waiting: {
+      lead: 'albedo is open in another tab',
+      face: ['( ˘ω˘ )～', '( ˘ω˘ )～～', '( ˘ω˘ )～～～'],
+    },
+    revoked: { lead: 'pairing removed', face: ['(・_・;)'] },
+    'invalid-pairing': { lead: 'pairing unavailable', face: ['(｡•︿•｡)'] },
+    invalid: { lead: 'incomplete link', face: ['(・_・ )?'] },
+    denied: { lead: 'invitation expired', face: ['(｡•︿•｡)'] },
+    used: { lead: 'invitation already used', face: ['(・_・;)'] },
+    'inspection-failed': {
+      lead: 'couldn’t open invitation',
+      face: ['(｡•︿•｡)'],
+    },
+    workspace: { lead: '', face: [] },
+  };
+  const offline = $derived(step === 'connecting' && linkState === 'offline');
+  const lead = $derived.by(() => {
+    if (step === 'review') return `pair with ${computer(target)}?`;
+    if (offline) return `can’t reach ${computer(completion)}`;
+    if (step === 'connecting' && completion) return 'connecting';
+    return screens[step].lead;
+  });
+  const faceFrames = $derived(offline ? ['(・ω・;)ゞ'] : screens[step].face);
+  let tick = $state(0);
+  $effect(() => {
+    if (
+      faceFrames.length < 2 ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
+    const timer = setInterval(() => tick++, FRAME_MS);
+    return () => clearInterval(timer);
+  });
+  let copiedCommand = $state(false);
+
+  const unsupported =
+    'this browser can’t pair with albedo. open the link in an up-to-date browser over https.';
+
+  // The invitation's name is the computer's short host name. It is shown as
+  // a label only; the computer ID is what the browser authenticates.
+  function computer(daemon?: InvitationTarget) {
+    return daemon?.name ?? 'your computer';
+  }
+
+  $effect(() => heading?.focus({ preventScroll: true }));
+
+  async function fingerprint(value: string) {
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(value),
+    );
+    return Array.from(new Uint8Array(digest)).join('.');
+  }
+
+  function disconnect() {
+    transport?.close();
+    transport = undefined;
+    lifetime?.abort();
+    lifetime = undefined;
+    waiting = false;
+  }
+
+  async function holdConnection(signer: string, signal: AbortSignal) {
+    const name = `albedo.iroh.connection:${signer}`;
+    signal.throwIfAborted();
+    await navigator.locks.request(name, { signal }, () => {
+      signal.throwIfAborted();
+      waiting = false;
+      startTransport(signer);
+      return new Promise<void>((release) =>
+        signal.addEventListener('abort', () => release(), { once: true }),
+      );
+    });
+  }
+
+  function connect(signer: string) {
+    disconnect();
+    linkState = 'connecting';
+    if (!navigator.locks) {
+      problem = unsupported;
+      return;
+    }
+    const controller = new AbortController();
+    lifetime = controller;
+    const showWaiting = setTimeout(() => {
+      if (!controller.signal.aborted && !transport) waiting = true;
+    }, 150);
+    void holdConnection(signer, controller.signal)
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        waiting = false;
+        problem =
+          'couldn’t open this browser’s saved pairing. reload the page to try again.';
+      })
+      .finally(() => clearTimeout(showWaiting));
+  }
+
+  function startTransport(signer: string) {
+    const next = new IrohTransport(signer, (update) => {
+      linkState = update;
+      if (update === 'connected') {
+        hasConnected = true;
+        notifyApiConnected();
+      }
+      if (update === 'revoked' || update === 'invalid-pairing') disconnect();
+      if (update === 'revoked') {
+        // The computer no longer accepts this key, so nothing is left to
+        // disconnect. Forget it and keep this screen up to explain. A key this
+        // build cannot read may still be valid, so that case keeps it.
+        void forgetHostedPairing(signer, false)
+          .catch(() => {})
+          .then(() => (saved = localStorage.getItem(storageKey)));
+      }
+    });
+    transport = next;
+    installApiTransport(next);
+    next.retry();
+  }
+
+  async function finishPairing(
+    signer: string,
+    pairedTarget?: InvitationTarget,
+  ) {
+    localStorage.setItem(storageKey, signer);
+    localStorage.removeItem(pendingKey);
+    prepared = undefined;
+    saved = signer;
+    invitation = null;
+    hasConnected = false;
+    completion = pairedTarget;
+    connect(signer);
+    await retainSigners(signer).catch(() => {});
+  }
+
+  async function recover(pending: NonNullable<typeof prepared>) {
+    accepting = true;
+    try {
+      await navigator.locks.request(storageKey, async () => {
+        if (localStorage.getItem(storageKey) !== saved)
+          throw new Error('Pairing changed in another tab');
+        if (readPending()?.signer !== pending.signer)
+          throw new Error('The pending pairing changed in another tab');
+        try {
+          const peer = await connectSigner(pending.signer);
+          peer.close();
+          await finishPairing(pending.signer, pending.target);
+        } catch (error) {
+          if (grantDenied(error) || invalidCredential(error)) {
+            localStorage.removeItem(pendingKey);
+            prepared = undefined;
+            await retainSigners(saved).catch(() => {});
+          }
+          throw error;
+        }
+      });
+    } catch {
+      problem =
+        'couldn’t finish pairing. open the invitation link again, or create a new invitation.';
+    } finally {
+      finishAttempt();
+    }
+  }
+
+  function readPending(): typeof prepared {
+    const value = localStorage.getItem(pendingKey);
+    return value === null ? undefined : JSON.parse(value);
+  }
+
+  onMount(() => {
+    try {
+      saved = localStorage.getItem(storageKey);
+      prepared = readPending();
+      if (prepared?.signer === saved) {
+        if (invitation === null) completion = prepared.target;
+        prepared = undefined;
+        localStorage.removeItem(pendingKey);
+      }
+      if (invitation !== null) void inspect(invitation);
+      else {
+        if (prepared) void recover(prepared);
+        else if (saved) connect(saved);
+      }
+    } catch {
+      problem =
+        'allow site storage in this browser, then reload. albedo keeps this browser’s pairing there.';
+    }
+
+    function changed(event: StorageEvent) {
+      if (event.key !== storageKey && event.key !== null) return;
+      // A reload would drop an invitation this tab is showing: its link was
+      // removed from the address bar at startup.
+      if (invitation !== null || accepting)
+        saved = localStorage.getItem(storageKey);
+      else location.reload();
+    }
+    function shown(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      if (localStorage.getItem(storageKey) !== saved) {
+        // As in `changed`: keep an invitation this tab is showing.
+        if (invitation === null && !accepting) {
+          location.reload();
+          return;
+        }
+        saved = localStorage.getItem(storageKey);
+      }
+      reviewHash();
+      if (
+        saved &&
+        invitation === null &&
+        linkState !== 'revoked' &&
+        linkState !== 'invalid-pairing'
+      )
+        connect(saved);
+    }
+    window.addEventListener('hashchange', reviewHash);
+    window.addEventListener('storage', changed);
+    window.addEventListener('pagehide', disconnect);
+    window.addEventListener('pageshow', shown);
+    return () => {
+      window.removeEventListener('hashchange', reviewHash);
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('pagehide', disconnect);
+      window.removeEventListener('pageshow', shown);
+      disconnect();
+    };
+  });
+
+  function reviewHash() {
+    // The workspace owns document-lifetime subscriptions and daemon state.
+    // Open an invitation in a fresh document once it has been mounted.
+    if (
+      hasConnected &&
+      !completion &&
+      new URLSearchParams(location.hash.slice(1)).has('pair')
+    ) {
+      location.reload();
+      return;
+    }
+    const code = takeInvitation();
+    if (code === null) return;
+    if (accepting) {
+      queuedInvitation = code;
+      return;
+    }
+    void inspect(code);
+  }
+
+  async function inspect(code: string) {
+    invitation = code;
+    problem = pasteProblem = '';
+    replaces = undefined;
+    review = { step: 'inspecting' };
+    try {
+      const module = await loadIroh();
+      if (invitation !== code) return;
+      const data: {
+        endpoint_id: string;
+        name?: string;
+        expires_at?: number;
+      } = JSON.parse(module.inspect_invitation(code));
+      review = {
+        step: 'review',
+        target: {
+          endpointID: data.endpoint_id,
+          name: data.name,
+          expiresAt: data.expires_at,
+        },
+      };
+      void currentComputer().then((current) => {
+        if (invitation !== code || !current) return;
+        replaces = current === data.endpoint_id ? 'same' : current;
+      });
+    } catch (error) {
+      if (invitation !== code) return;
+      if (error instanceof Error && error.name === 'IrohInvitationInvalid')
+        review = { step: 'invalid' };
+      else review = { step: 'inspection-failed' };
+    }
+  }
+
+  function openPasted() {
+    const code = pastedInvitation(pasted);
+    if (code === null) {
+      pasteProblem =
+        'that isn’t an invitation link. copy the whole link and paste it again.';
+      return;
+    }
+    pasted = pasteProblem = '';
+    if (hasConnected) {
+      // The workspace was mounted in this document. Open the invitation in a
+      // fresh one, as an opened link does.
+      location.hash = 'pair=' + code;
+      location.reload();
+      return;
+    }
+    void inspect(code);
+  }
+
+  // The computer this browser is paired with now, to say what accepting an
+  // invitation replaces. A link can carry any name, so only the ID tells two
+  // computers apart.
+  async function currentComputer(): Promise<string | undefined> {
+    if (!saved) return undefined;
+    try {
+      return JSON.parse((await readSigner(saved)).host).endpoint_id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function finishAttempt() {
+    accepting = false;
+    const code = queuedInvitation;
+    queuedInvitation = null;
+    if (code !== null) void inspect(code);
+  }
+
+  async function redeem(
+    code: string,
+    pairedTarget: InvitationTarget,
+  ): Promise<string> {
+    if (localStorage.getItem(storageKey) !== saved)
+      throw new Error('Pairing changed in another tab');
+    const module = await loadIroh();
+    const invitationFingerprint = await fingerprint(code);
+    prepared = readPending();
+    let signer =
+      prepared?.fingerprint === invitationFingerprint
+        ? prepared.signer
+        : undefined;
+    if (!signer) {
+      await retainSigners(saved);
+      signer = await prepareSigner(module.invitation_host(code));
+    }
+    prepared = {
+      fingerprint: invitationFingerprint,
+      signer,
+      target: pairedTarget,
+    };
+    localStorage.setItem(pendingKey, JSON.stringify(prepared));
+    try {
+      const key = await readSigner(signer);
+      await module.pair(
+        code,
+        key.host,
+        signer,
+        key.sign,
+        browserGrantName(navigator.userAgent),
+      );
+      return signer;
+    } catch (error) {
+      // The daemon can commit the grant before the redemption response is lost.
+      if (error instanceof Error && error.name === 'IrohInvitationInvalid')
+        throw error;
+      try {
+        const peer = await connectSigner(signer);
+        peer.close();
+        return signer;
+      } catch (recoveryError) {
+        if (
+          grantDenied(recoveryError) &&
+          error instanceof Error &&
+          ['IrohInvitationDenied', 'IrohInvitationUsed'].includes(error.name)
+        ) {
+          prepared = undefined;
+          localStorage.removeItem(pendingKey);
+          await retainSigners(saved).catch(() => {});
+        }
+        throw error;
+      }
+    }
+  }
+
+  async function pair() {
+    if (invitation === null || !target || accepting) return;
+    accepting = true;
+    problem = '';
+    const code = invitation;
+    const pairedTarget = $state.snapshot(target);
+    try {
+      if (!navigator.locks || !window.indexedDB || !crypto.subtle) {
+        problem = unsupported;
+        return;
+      }
+      await navigator.locks.request(storageKey, async () => {
+        const signer = await redeem(code, pairedTarget);
+        await finishPairing(signer, pairedTarget);
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : '';
+      if (name === 'IrohInvitationDenied') {
+        review = { step: 'denied' };
+      } else if (name === 'IrohInvitationUsed') {
+        // Another app paired with this invitation first.
+        localStorage.removeItem(pendingKey);
+        prepared = undefined;
+        review = { step: 'used' };
+      } else if (invalidCredential(error)) {
+        // The key prepared for this invitation is gone, so trying again with
+        // it cannot work.
+        localStorage.removeItem(pendingKey);
+        prepared = undefined;
+        problem =
+          'this browser lost the key that proves who it is. create a new invitation to pair again.';
+      } else if (name === 'IrohInvitationInvalid') {
+        review = { step: 'invalid' };
+      } else if (name === 'NotSupportedError') {
+        problem =
+          'this browser can’t create the key albedo needs. update it or use another browser.';
+      } else if (
+        error instanceof DOMException &&
+        ['QuotaExceededError', 'SecurityError'].includes(error.name)
+      ) {
+        problem = 'allow site storage in this browser, then try again.';
+      } else {
+        problem = `couldn’t reach ${computer(pairedTarget)}. check that albedo is running there and that this device is online, then try again.`;
+      }
+    } finally {
+      finishAttempt();
+    }
+  }
+
+  function resume() {
+    invitation = null;
+    problem = '';
+    const pending = prepared;
+    prepared = undefined;
+    if (pending && navigator.locks) {
+      void navigator.locks
+        .request(storageKey, async () => {
+          if (readPending()?.signer !== pending.signer) return;
+          localStorage.removeItem(pendingKey);
+          await retainSigners(localStorage.getItem(storageKey));
+        })
+        .catch(() => {});
+    }
+    if (saved) connect(saved);
+  }
+
+  function expiryTime(seconds: number) {
+    return new Date(seconds * 1000).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    });
+  }
+</script>
+
+{#snippet identity(daemon: InvitationTarget, verified: boolean)}
+  <dl class="identity">
+    <dt>computer ID{verified ? ' · verified' : ''}</dt>
+    <dd><code>{computerID(daemon.endpointID)}</code></dd>
+  </dl>
+{/snippet}
+
+{#snippet disconnectControl()}
+  <details class="forget">
+    <summary>forget this pairing</summary>
+    <p>
+      this browser forgets its pairing and stops connecting. it stays on your
+      computer’s list until you remove it there.
+    </p>
+    <button
+      class="quiet"
+      onclick={() =>
+        void forgetHostedPairing(saved).catch(
+          () => (problem = 'couldn’t forget this browser’s pairing.'),
+        )}>forget pairing</button
+    >
+  </details>
+{/snippet}
+
+{#snippet pasteLink()}
+  <form
+    class="paste"
+    onsubmit={(event) => {
+      event.preventDefault();
+      openPasted();
+    }}
+  >
+    <label class="visually-hidden" for="pasted-invitation"
+      >invitation link</label
+    >
+    <input
+      id="pasted-invitation"
+      bind:value={pasted}
+      oninput={() => (pasteProblem = '')}
+      placeholder="paste an invitation link"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+    />
+    <button disabled={!pasted.trim()}>continue</button>
+  </form>
+  {#if pasteProblem}<p class="problem" role="alert">{pasteProblem}</p>{/if}
+{/snippet}
+
+{#snippet steps()}
+  <ol class="steps">
+    <li>
+      <span class="count" aria-hidden="true">1</span>
+      <div>
+        <p class="what">create an invitation on your computer</p>
+        <div class="command">
+          <code>albedo pair</code>
+          <button
+            class="quiet"
+            type="button"
+            onclick={() =>
+              void navigator.clipboard
+                ?.writeText('albedo pair')
+                .then(() => (copiedCommand = true))
+                .catch(() => {})}>{copiedCommand ? 'copied' : 'copy'}</button
+          >
+        </div>
+        <p class="hint">
+          or open <strong>settings → pairing</strong> in albedo there
+        </p>
+      </div>
+    </li>
+    <li>
+      <span class="count" aria-hidden="true">2</span>
+      <div>
+        <p class="what">open it in this browser</p>
+        {@render pasteLink()}
+        <p class="hint">
+          on a phone, scan the QR code <code>albedo pair</code> prints
+        </p>
+      </div>
+    </li>
+  </ol>
+{/snippet}
+
+{#if step === 'workspace'}
+  {@render client()}
+  {#if linkState !== 'connected'}
+    <p class="banner" role="status" data-link={waiting ? 'waiting' : linkState}>
+      {waiting
+        ? 'waiting for the other albedo tab to close…'
+        : linkState === 'connecting'
+          ? 'reconnecting to your computer…'
+          : 'can’t reach your computer. retrying…'}
+    </p>
+  {/if}
+{:else}
+  <!-- data-screen names the screen for tests, which must not match on wording. -->
+  <main class="gate" data-screen={step} aria-labelledby="hosted-heading">
+    <div class="stage">
+      <p class="face kaomoji" aria-hidden="true">
+        {#each faceFrames as frame, index (frame + index)}<span
+            class="frame"
+            class:now={index === tick % faceFrames.length}>{frame}</span
+          >{/each}
+      </p>
+      {#key step}
+        <h1 id="hosted-heading" tabindex="-1" bind:this={heading}>{lead}</h1>
+      {/key}
+
+      {#if step === 'review' && target}
+        <p class="line">
+          this invitation lets this browser use albedo on {computer(target)}.
+        </p>
+        <section class="sheet">
+          {@render identity(target, false)}
+          <p class="hint">
+            check it matches the ID shown where you made the invitation. if you
+            didn’t just make one, cancel.
+          </p>
+          <h2>this browser will be able to</h2>
+          <ul class="allows">
+            <li>read your sessions and files on {computer(target)}</li>
+            <li>start work that runs commands there as you</li>
+            <li>
+              stay paired until you remove it in <strong
+                >settings → pairing</strong
+              >
+              or with <code>albedo pair revoke</code>
+            </li>
+          </ul>
+          {#if saved}
+            <p class="note">
+              {#if replaces === 'same'}
+                this browser is already paired with this computer. pairing again
+                replaces that pairing.
+              {:else if replaces}
+                this browser is paired with a different computer,
+                <code>{computerID(replaces)}</code>. pairing here replaces it,
+                and this browser stops using that computer.
+              {:else}
+                this browser is already paired. pairing again replaces that
+                pairing here.
+              {/if}
+            </p>
+          {/if}
+          {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+        </section>
+        <div class="actions">
+          <button class="quiet" onclick={resume}>cancel</button>
+          <button onclick={pair}
+            >{problem ? 'try again' : 'pair this browser'}</button
+          >
+        </div>
+        {#if target.expiresAt}
+          <p class="fine">
+            expires at <time
+              datetime={new Date(target.expiresAt * 1000).toISOString()}
+              >{expiryTime(target.expiresAt)}</time
+            >
+          </p>
+        {/if}
+      {:else if step === 'inspecting'}
+        <p class="line" role="status">reading the invitation…</p>
+      {:else if step === 'inspection-failed'}
+        <p class="line" role="alert">
+          this browser couldn’t read the invitation. try again, or reload the
+          page.
+        </p>
+        <div class="actions">
+          <button class="quiet" onclick={resume}>cancel</button>
+          <button onclick={() => invitation !== null && inspect(invitation)}
+            >try again</button
+          >
+        </div>
+      {:else if step === 'pairing'}
+        <p class="line" role="status">
+          asking {computer(target)} to add this browser…
+        </p>
+      {:else if step === 'success' && completion}
+        <p class="line">
+          this browser can use albedo on {computer(completion)} and reconnects on
+          its own next time.
+        </p>
+        <section class="sheet slim">
+          {@render identity(completion, true)}
+        </section>
+        <div class="actions">
+          <button onclick={() => (completion = undefined)}>open albedo</button>
+        </div>
+        <p class="fine">
+          remove it any time in <strong>settings → pairing</strong> on that computer
+        </p>
+      {:else if step === 'invalid' || step === 'denied' || step === 'used'}
+        <p class="line">
+          {#if step === 'invalid'}
+            part of the link is missing. copy the whole link and try again.
+          {:else if step === 'used'}
+            another app paired with this invitation first. if that wasn’t you,
+            open <strong>settings → pairing</strong> on your computer and remove anything
+            you don’t recognise.
+          {:else}
+            it ran out, or a newer one replaced it. invitations last five
+            minutes.
+          {/if}
+        </p>
+        <section class="sheet">{@render steps()}</section>
+        <div class="actions">
+          <button class="quiet" onclick={resume}
+            >{saved ? 'keep current pairing' : 'back'}</button
+          >
+        </div>
+      {:else if step === 'revoked'}
+        <p class="line">
+          this browser was removed from your computer’s paired apps. pair again
+          to keep using albedo here.
+        </p>
+        <section class="sheet">{@render steps()}</section>
+      {:else if step === 'invalid-pairing'}
+        <p class="line">
+          the pairing saved in this browser is missing or damaged. pair again to
+          keep using albedo here.
+        </p>
+        <section class="sheet">{@render steps()}</section>
+      {:else if step === 'waiting'}
+        <p class="line" role="status">
+          albedo runs in one tab per browser. close the other tab and this one
+          connects on its own.
+        </p>
+      {:else if step === 'connecting'}
+        <p class="line" role="status">
+          {#if offline}
+            check that albedo is running there and that this device is online.
+            this browser keeps trying.
+          {:else if completion}
+            opening albedo on {computer(completion)}…
+          {:else}
+            connecting to your computer…
+          {/if}
+        </p>
+        {#if offline && transport}
+          <div class="actions">
+            <button onclick={transport.retry}>try now</button>
+          </div>
+          <p class="fine">
+            if the relay changed on that computer, create a new invitation there
+            and open it here
+          </p>
+        {/if}
+      {:else}
+        <p class="line">
+          albedo runs on your own computer. pair this browser to use it from
+          here.
+        </p>
+        {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+        <section class="sheet">{@render steps()}</section>
+        {#if saved}
+          <div class="actions">
+            <button onclick={resume}>reconnect</button>
+          </div>
+        {/if}
+        <p class="fine">
+          anyone using a paired browser can run commands on your computer. pair
+          only browsers you trust.
+        </p>
+      {/if}
+      {#if saved && !accepting && invitation === null}
+        {@render disconnectControl()}
+        {#if problem && step !== 'setup'}<p class="problem" role="alert">
+            {problem}
+          </p>{/if}
+      {/if}
+    </div>
+  </main>
+{/if}
+
+<style>
+  .gate {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    padding: max(24px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right))
+      max(24px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+    color: var(--muted);
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    line-height: 1.5;
+    /* The board's dots, so the gate reads as albedo before anything opens. */
+    background-image: radial-gradient(var(--dots) 1px, transparent 1.5px);
+    background-size: 22px 22px;
+  }
+  .stage {
+    width: min(100%, 440px);
+    margin: auto;
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    text-align: center;
+    /* A clear patch, so the dots do not run through the words. */
+    padding-block: 28px;
+    background: radial-gradient(
+      ellipse closest-side,
+      var(--bg) 82%,
+      transparent
+    );
+  }
+  .face {
+    display: inline-grid;
+    margin: 0 0 2px;
+    color: var(--agent);
+    font-size: calc(var(--type-3xl) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+    line-height: 1.3;
+  }
+  /* Every frame shares one cell, so the face holds its place as it moves. */
+  .frame {
+    grid-area: 1 / 1;
+    text-align: start;
+    visibility: hidden;
+  }
+  .frame.now {
+    visibility: visible;
+  }
+  h1 {
+    margin: 0;
+    color: var(--text);
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  h1:focus {
+    outline: none;
+  }
+  p {
+    margin: 0;
+  }
+  .line {
+    max-width: 36ch;
+    text-wrap: balance;
+  }
+  .sheet {
+    width: 100%;
+    margin-top: 14px;
+    padding: 18px;
+    display: grid;
+    gap: 12px;
+    text-align: start;
+    background: var(--surface);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .sheet.slim {
+    padding-block: 14px;
+  }
+  h2 {
+    margin: 4px 0 -4px;
+    color: var(--text);
+    font-size: inherit;
+    font-weight: var(--weight-strong);
+  }
+  .steps {
+    display: grid;
+    gap: 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .steps li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  .steps li > div {
+    display: grid;
+    gap: 8px;
+  }
+  .count {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    color: var(--accent);
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
+    background: var(--open-tint);
+    border-radius: 50%;
+  }
+  .what {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+  .hint,
+  .fine {
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  .fine {
+    max-width: 38ch;
+    margin-top: 8px;
+    color: var(--faint);
+    text-wrap: balance;
+  }
+  .command,
+  .paste {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+  }
+  .command code,
+  .paste input {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    color: var(--text);
+    background: var(--well);
+    border: 1px solid transparent;
+    border-radius: 10px;
+  }
+  .paste input {
+    font: inherit;
+    /* Below 16px, iOS zooms the page when the field takes focus. */
+    font-size: max(16px, 1em);
+  }
+  .paste input::placeholder {
+    color: var(--faint);
+  }
+  .paste input:focus-visible {
+    border-color: var(--accent);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+  code {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.94em;
+    overflow-wrap: anywhere;
+  }
+  strong {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+  .identity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 16px;
+    margin: 0;
+  }
+  dd {
+    margin: 0;
+  }
+  dd code {
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-medium);
+    letter-spacing: 0.04em;
+  }
+  .allows {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding-inline-start: 1.1em;
+  }
+  .allows li::marker {
+    color: var(--faint);
+  }
+  .note {
+    padding: 9px 12px;
+    color: var(--text);
+    background: var(--well);
+    border-radius: 9px;
+  }
+  .problem {
+    color: var(--danger);
+  }
+  .stage > .problem {
+    max-width: 40ch;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  button {
+    min-height: 40px;
+    padding: 0 16px;
+    color: var(--accent);
+    font: inherit;
+    font-weight: var(--weight-medium);
+    background: var(--surface);
+    border: 0;
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    transition:
+      transform 120ms ease-out,
+      box-shadow 120ms ease-out;
+  }
+  button:hover:not(:disabled) {
+    box-shadow: var(--shadow-raised);
+  }
+  button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .sheet button:disabled {
+    color: var(--faint);
+    background: var(--hover);
+    cursor: default;
+  }
+  button.quiet {
+    color: var(--text);
+  }
+  /* The one action a screen is asking for. */
+  .actions button:not(.quiet) {
+    color: var(--surface);
+    background: var(--accent);
+  }
+  /* Inside a sheet a button sits on the surface, so it takes the tint the
+     settings panels use instead of a shadow. */
+  .sheet button,
+  .forget button {
+    background: var(--open-tint);
+    box-shadow: none;
+  }
+  .sheet button.quiet,
+  .forget button {
+    background: var(--hover);
+  }
+  .forget {
+    margin-top: 18px;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+  }
+  .forget summary {
+    padding-block: 10px;
+    color: var(--faint);
+    cursor: pointer;
+    list-style: none;
+  }
+  .forget summary::-webkit-details-marker {
+    display: none;
+  }
+  .forget summary:hover {
+    color: var(--muted);
+  }
+  .forget p {
+    max-width: 38ch;
+    margin: 8px auto 10px;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .banner {
+    position: fixed;
+    z-index: 200;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    pointer-events: none;
+    box-shadow: var(--shadow);
+  }
+  @media (pointer: coarse) {
+    button,
+    .command code,
+    .paste input {
+      min-height: 44px;
+    }
+  }
+  @media (max-width: 420px) {
+    .paste {
+      flex-wrap: wrap;
+    }
+    .paste input {
+      flex-basis: 100%;
+    }
+    .paste button {
+      flex: 1;
+    }
+  }
+</style>

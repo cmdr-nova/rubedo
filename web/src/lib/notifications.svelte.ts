@@ -94,7 +94,7 @@ class Notifications {
         this.enabled = this.permission === 'granted';
       } catch {
         this.error =
-          'the browser could not enable notifications. try again here.';
+          "couldn't enable notifications. use the switch above to try again.";
       } finally {
         this.requesting = false;
       }

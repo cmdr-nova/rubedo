@@ -1,3 +1,4 @@
+import { apiFetch } from './transport';
 import type { components } from './api.gen';
 import { ApiError, compactSession, sendCommand } from './api';
 import { rank } from './format';
@@ -83,7 +84,7 @@ export async function catalogue(
   let query = 'kind=commands&limit=200';
   let revision: string | null | undefined;
   for (;;) {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/sessions/${sessionId}/catalog?${query}`,
       { signal, headers: { accept: 'application/json' } },
     );
@@ -255,7 +256,7 @@ export async function invoke(
     }
     return { command: command.slash_name, ok: true, result };
   }
-  const session = await fetch(`/api/sessions/${sessionId}`, {
+  const session = await apiFetch(`/api/sessions/${sessionId}`, {
     headers: { accept: 'application/json' },
   }).then((response) => response.json());
   let path = operation.path_template;
@@ -293,11 +294,14 @@ export async function invoke(
         ? 'application/merge-patch+json'
         : 'application/json';
   }
-  const response = await fetch(`/api${path}${query.size ? `?${query}` : ''}`, {
-    method: operation.method,
-    headers,
-    body: body && JSON.stringify(body),
-  });
+  const response = await apiFetch(
+    `/api${path}${query.size ? `?${query}` : ''}`,
+    {
+      method: operation.method,
+      headers,
+      body: body && JSON.stringify(body),
+    },
+  );
   const result = await response.json().catch(() => null);
   if (!response.ok)
     throw new ApiError(

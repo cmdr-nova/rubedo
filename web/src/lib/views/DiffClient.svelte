@@ -512,10 +512,12 @@
       <div class="stream nowheel" bind:this={stream} onscroll={follow}>
         {#if problem}
           <p class="quiet error">
-            (｡•︿•｡) couldn't read the changes: {problem}
+            <span aria-hidden="true">(｡•︿•｡)</span> couldn't read the changes: {problem}
           </p>
         {:else if !files}
-          <p class="quiet">(・ω・)ﾉ gathering the changes…</p>
+          <p class="quiet">
+            <span aria-hidden="true">(・ω・)ﾉ</span> gathering the changes…
+          </p>
         {:else if !files.length}
           <p class="quiet">
             (￣ω￣) nothing changed {scope === 'turn'

@@ -1,13 +1,32 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import Popout from './Popout.svelte';
+import { takeInvitation } from './lib/hosted-invitation';
 import { popup } from './lib/popouts.svelte';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
+import { hosted } from './lib/mode';
+
+// Remove the one-time credential before loading the hosted connection code.
+const invitation = hosted ? takeInvitation() : null;
 
 // Code a page loads later is fetched by hashed name; after `albedo web` starts
 // serving a newer build those files are gone, and reloading picks up the new ones.
-addEventListener('vite:preloadError', () => location.reload());
+// One reload per tab: a file that is still missing afterwards is not a stale
+// build, and reloading again would loop.
+const reloaded = 'albedo.reloaded';
+addEventListener('vite:preloadError', () => {
+  try {
+    if (sessionStorage.getItem(reloaded)) return;
+    sessionStorage.setItem(reloaded, '1');
+  } catch {
+    return;
+  }
+  // The invitation was taken out of the address bar at startup. Put it back,
+  // or the reloaded page would not know about it.
+  if (invitation !== null) location.hash = 'pair=' + invitation;
+  location.reload();
+});
 // Missing a chat must never let a file drop navigate either app or popout away.
 function keepFileDrop(event: DragEvent) {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
@@ -55,5 +74,14 @@ window.addEventListener(
 );
 
 const target = document.getElementById('app')!;
-if (popup) mount(Popout, { target });
+if (hosted) {
+  const { default: HostedEntry } = await import('./HostedEntry.svelte');
+  mount(HostedEntry, { target, props: { invitation } });
+} else if (popup) mount(Popout, { target });
 else mount(App, { target });
+// The page started, so a later missing file is a new deploy and may reload.
+try {
+  sessionStorage.removeItem(reloaded);
+} catch {
+  // Without storage the guard above already declines to reload.
+}

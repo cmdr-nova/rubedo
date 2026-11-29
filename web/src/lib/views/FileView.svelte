@@ -106,9 +106,15 @@
 </script>
 
 {#if problem}
-  <p class="quiet">(｡•︿•｡) couldn't open {path.split('/').pop()}: {problem}</p>
+  <p class="quiet">
+    <span aria-hidden="true">(｡•︿•｡)</span> couldn't open {path
+      .split('/')
+      .pop()}: {problem}
+  </p>
 {:else if !file}
-  <p class="quiet">(・ω・)ﾉ opening {path.split('/').pop()}…</p>
+  <p class="quiet">
+    <span aria-hidden="true">(・ω・)ﾉ</span> opening {path.split('/').pop()}…
+  </p>
 {:else if rendered}
   <div class="document"><Markdown text={file.text} {changed} /></div>
 {:else}

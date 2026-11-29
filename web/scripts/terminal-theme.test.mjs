@@ -9,7 +9,7 @@ import { parse } from 'svelte/compiler';
 
 const load = async (path) =>
   import(
-    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8'))).toString('base64')}`
+    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8')).replace("'./transport'", JSON.stringify(import.meta.resolve('../src/lib/transport.ts')))).toString('base64')}`
   );
 const theme = await load('../src/lib/terminal-theme.ts');
 const prefsSource = await readFile(

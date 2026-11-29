@@ -223,7 +223,7 @@ export class CdQuestion {
         this.failure =
           move.error?.detail ||
           move.error?.code ||
-          'some bindings could not be disarmed';
+          "couldn't disarm every binding. review the checklist, then try again.";
     } catch (error) {
       if (this.#controller.signal.aborted) return;
       this.phase = 'checklist';

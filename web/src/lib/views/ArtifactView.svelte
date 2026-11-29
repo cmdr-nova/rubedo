@@ -194,11 +194,15 @@
         ></iframe>
       {/key}
     </div>
-    {#if !loaded}<p class="state">(・ω・)ﾉ opening the page…</p>{/if}
+    {#if !loaded}<p class="state">
+        <span aria-hidden="true">(・ω・)ﾉ</span> opening the page…
+      </p>{/if}
   {:else if problem}
-    <p class="state">(・_・;) {problem}</p>
+    <p class="state"><span aria-hidden="true">(・_・;)</span> {problem}</p>
   {:else}
-    <p class="state">(・ω・)ﾉ opening the page…</p>
+    <p class="state">
+      <span aria-hidden="true">(・ω・)ﾉ</span> opening the page…
+    </p>
   {/if}
 
   {#if host.failures.length}

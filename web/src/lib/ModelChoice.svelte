@@ -91,7 +91,7 @@
             models(p.id, sessionId).then(
               (items) => [p.id, items] as const,
               (error) => {
-                problem = `Could not verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
+                problem = `couldn't verify model access for ${p.id}: ${String((error as Error).message ?? error)}`;
                 return [p.id, [] as Model[]] as const;
               },
             ),
@@ -113,7 +113,10 @@
           model = loaded[profile][0].id;
         }
       })
-      .catch((error) => (problem = String((error as Error).message ?? error)))
+      .catch(
+        (error) =>
+          (problem = `couldn't load provider setups: ${String((error as Error).message ?? error)}`),
+      )
       .finally(() => (loading = false));
   });
 
@@ -384,7 +387,7 @@
       <p class="empty">no models match</p>
     {/each}
   {/if}
-  {#if problem}<p class="problem">{problem}</p>{/if}
+  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </SearchCard>
 
 {#snippet effortFoot()}
