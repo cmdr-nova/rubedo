@@ -162,7 +162,10 @@ the reference at it:
   send the page's method and body through the same path. An asynchronous
   `XMLHttpRequest` then loads the reply's bytes from a blob, so its response
   type, events, and progress behave as usual. Its caller sees the reply's status
-  and content type. The reply carries no other headers.
+  and content type. The reply carries no other headers. A request the page gives
+  up on, by `abort()`, by its `timeout`, or by a fetch's signal, sends its id to
+  the app, which stops it and frees its place. A request's timeout runs from
+  `send()`. A second `send()` before `open()` throws, as the standard says.
 - Frames: a frame on another file of the artifact loads this same document
   inside it.
 - Links: a click on a link to another page of the artifact asks the app to show

@@ -193,7 +193,9 @@ function harness() {
   const calls = [];
   const fetch = async (target, init) => {
     const size = Number(/size=(\d+)/.exec(target)?.[1] ?? 0);
-    const call = { target, init, size, sent: 0, gates: [], done: false };
+    const id = Number(/n=(\d+)/.exec(target)?.[1]);
+    const call = { id, target, init, size, sent: 0, gates: [], done: false };
+    init.signal.addEventListener('abort', () => (call.gates.length = 0));
     calls.push(call);
     const body = new ReadableStream(
       {
@@ -236,6 +238,7 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
       post: fc.integer({ min: 0, max: 6 }),
     }),
     fc.record({ kind: fc.constant('chunk'), pick: fc.nat(5) }),
+    fc.record({ kind: fc.constant('cancel'), pick: fc.nat(10) }),
   );
   await check(
     fc.asyncProperty(
@@ -246,14 +249,18 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
         /** Requests the model expects to be served, in the order they came. */
         const accepted = [];
         let next = 0;
+        const replied = () => new Set(port.posted.map((one) => one.id));
+        const started = (one) => calls.some((call) => call.id === one.id);
         for (const operation of operations) {
           if (operation.kind === 'ask') {
             const id = ++next;
             const post = operation.post > 0;
             const path = post
-              ? root + '1/.albedo/state'
-              : `${root}1/file.png?size=${operation.size}`;
-            const waiting = accepted.slice(calls.length);
+              ? `${root}1/.albedo/state?n=${id}`
+              : `${root}1/file.png?size=${operation.size}&n=${id}`;
+            const waiting = accepted.filter(
+              (one) => !one.cancelled && !started(one),
+            );
             const waitingBytes = waiting.reduce(
               (sum, one) => sum + one.post,
               0,
@@ -281,16 +288,34 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
                 id,
                 size: post ? 0 : operation.size,
                 post: post ? operation.post : 0,
+                cancelled: false,
               });
             }
+          } else if (operation.kind === 'cancel') {
+            // The page gives up on a request it is still waiting for.
+            const done = replied();
+            const open = accepted.filter(
+              (one) => !one.cancelled && !done.has(one.id),
+            );
+            const one = open[operation.pick % Math.max(open.length, 1)];
+            if (!one) continue;
+            one.cancelled = true;
+            port.onmessage({ data: { cancel: one.id } });
           } else {
             const open = calls.filter((call) => call.gates.length);
             open[operation.pick % Math.max(open.length, 1)]?.gates.shift()();
           }
           await settle();
-          const replied = new Set(port.posted.map((one) => one.id));
+          const done = replied();
+          for (const one of accepted.filter((one) => one.cancelled)) {
+            assert.ok(!done.has(one.id), 'a cancelled request is answered');
+            const call = calls.find((call) => call.id === one.id);
+            if (call) assert.ok(call.init.signal.aborted, 'it runs on');
+          }
           const running = calls.filter(
-            (call, index) => !replied.has(accepted[index].id),
+            (call) =>
+              !done.has(call.id) &&
+              !accepted.find((one) => one.id === call.id).cancelled,
           );
           assert.ok(running.length <= LIMITS.active, 'runs at most `active`');
           const held = running.reduce((sum, call) => sum + call.sent, 0);
@@ -302,10 +327,8 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
         }
         if (dispose) {
           const before = port.posted.length;
-          const unfinished = calls.filter(
-            (call, index) =>
-              !port.posted.some((one) => one.id === accepted[index].id),
-          );
+          const done = replied();
+          const unfinished = calls.filter((call) => !done.has(call.id));
           stop();
           await settle();
           assert.ok(port.closed);
@@ -314,7 +337,8 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
             assert.ok(call.init.signal.aborted, 'a running read is aborted');
           return;
         }
-        // Delivering every chunk serves every accepted request once, whole.
+        // Delivering every chunk serves every request still wanted once,
+        // whole, so a cancelled one left its place.
         for (let turn = 0; turn < 200; turn++) {
           const open = calls.find((call) => call.gates.length);
           if (!open) break;
@@ -326,7 +350,9 @@ test('serveFrame bounds what a preview runs, waits for, and holds', async () => 
             .filter((one) => one.status !== 503)
             .map((one) => [one.id, one.status, one.body.byteLength])
             .sort((a, b) => a[0] - b[0]),
-          accepted.map((one) => [one.id, 200, one.size]),
+          accepted
+            .filter((one) => !one.cancelled)
+            .map((one) => [one.id, 200, one.size]),
         );
         // With everything served, a new request runs at once.
         port.onmessage({

@@ -74,7 +74,9 @@ export function frameRequest(
   return `/api/extensions/artifacts${file}${path.slice(pathname.length)}`;
 }
 
-type Ask = { id: number; method: string; path: unknown; body?: ArrayBuffer };
+type Ask =
+  | { id: number; method: string; path: unknown; body?: ArrayBuffer }
+  | { cancel: number };
 
 /**
  * How much one preview may hold at once. The connection to the daemon carries
@@ -103,7 +105,8 @@ type Fetch = (path: string, init: RequestInit) => Promise<Response>;
 /**
  * Answers the page's requests on `port` until the returned function is
  * called, which aborts the requests still running, drops those waiting, and
- * closes the port. Requests past `active` wait their turn. Once the replies
+ * closes the port. A `{ cancel: id }` message gives up one request: it
+ * leaves the queue or is aborted, frees its place, and gets no reply. Requests past `active` wait their turn. Once the replies
  * being read hold `buffered` bytes, each waits before reading more, except
  * the oldest running one, so one reply always makes progress; the bytes held
  * stay under `buffered` plus that reply and one chunk of each other.
@@ -116,7 +119,13 @@ export function serveFrame(
     fetch = apiFetch,
   }: { limits?: Limits; fetch?: Fetch } = {},
 ): () => void {
-  type Job = { id: number; method: string; target: string; body?: ArrayBuffer };
+  type Job = {
+    id: number;
+    method: string;
+    target: string;
+    body?: ArrayBuffer;
+    cancelled?: boolean;
+  };
   const waiting: Job[] = [];
   let waitingBytes = 0;
   /** Running requests in the order they started, oldest first. */
@@ -200,7 +209,7 @@ export function serveFrame(
       running.delete(job);
       wake();
     }
-    reply(job.id, status, type, bytes);
+    if (!job.cancelled) reply(job.id, status, type, bytes);
     pump();
   }
 
@@ -212,9 +221,25 @@ export function serveFrame(
     }
   }
 
+  function cancel(id: unknown) {
+    for (let at = waiting.length - 1; at >= 0; at--) {
+      if (waiting[at].id !== id) continue;
+      waitingBytes -= waiting[at].body?.byteLength ?? 0;
+      waiting.splice(at, 1);
+    }
+    for (const [job, control] of running)
+      if (job.id === id) {
+        job.cancelled = true;
+        control.abort();
+      }
+  }
+
   port.onmessage = (event: MessageEvent<Ask>) => {
-    const { id, path, body } = event.data;
-    const method = String(event.data.method);
+    const data = event.data;
+    if (data && typeof data === 'object' && 'cancel' in data)
+      return cancel(data.cancel);
+    const { id, path, body } = data;
+    const method = String(data.method);
     const target = frameRequest(root, method, path);
     if (!target) return reply(id, 403, 'text/plain', new ArrayBuffer(0));
     const size = method === 'POST' ? (body?.byteLength ?? 0) : 0;

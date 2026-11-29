@@ -317,6 +317,73 @@ const load = (src) => new Promise((done) => {
   // A file the daemon is slow to send, and a page that reloads while it
   // waits for it.
   [base + 'slow.bin']: ['application/octet-stream', 'slow'],
+  // Requests the page gives up on, by abort and by timeout, and one it
+  // sends twice. Each reports what the page saw; the app's side records
+  // what it stopped.
+  [base + 'xhr.html']: [
+    'text/html',
+    `<!doctype html><iframe src="./xhr-child.html"></iframe><script>
+const watch = (xhr) => {
+  const seen = [];
+  for (const type of ['readystatechange', 'abort', 'timeout', 'load', 'loadend'])
+    xhr.addEventListener(type, () => seen.push(type + ' ' + xhr.readyState));
+  return seen;
+};
+const report = {};
+const aborted = new XMLHttpRequest();
+aborted.open('GET', './slow.bin?abort');
+const abortSeen = watch(aborted);
+aborted.send();
+setTimeout(() => {
+  aborted.abort();
+  let again = 'sent';
+  try { aborted.send(); } catch (error) { again = error.name; }
+  report.abort = { events: abortSeen, state: aborted.readyState, status: aborted.status, again };
+}, 200);
+const late = new XMLHttpRequest();
+late.open('GET', './slow.bin?timeout');
+late.timeout = 300;
+const lateSeen = watch(late);
+const started = performance.now();
+late.onloadend = () => (report.timeout = {
+  events: lateSeen,
+  state: late.readyState,
+  status: late.status,
+  timeout: late.timeout,
+  quick: performance.now() - started < 3000,
+});
+late.send();
+const twice = new XMLHttpRequest();
+twice.open('GET', './data.json?twice');
+twice.send();
+try { twice.send(); report.twice = 'sent'; } catch (error) { report.twice = error.name; }
+const control = new AbortController();
+fetch('./slow.bin?fetch', { signal: control.signal }).then(
+  () => (report.fetch = 'answered'),
+  (error) => (report.fetch = error.name),
+);
+setTimeout(() => control.abort(), 200);
+addEventListener('message', (event) => {
+  if (event.data?.type === 'child') report.child = event.data.result;
+});
+const done = setInterval(() => {
+  if (!['abort', 'timeout', 'fetch', 'child'].every((name) => name in report)) return;
+  clearInterval(done);
+  parent.postMessage({ type: 'xhr', report }, '*');
+}, 50);
+</script>`,
+  ],
+  [base + 'xhr-child.html']: [
+    'text/html',
+    `<!doctype html><script>
+const control = new AbortController();
+fetch('./slow.bin?nested', { signal: control.signal }).then(
+  () => parent.postMessage({ type: 'child', result: 'answered' }, '*'),
+  (error) => parent.postMessage({ type: 'child', result: error.name }, '*'),
+);
+setTimeout(() => control.abort(), 200);
+</script>`,
+  ],
   [base + 'reload.html']: [
     'text/html',
     `<!doctype html><script>
@@ -782,6 +849,52 @@ try {
   assert.equal(await reload.evaluate(() => window.seen.setups), 1);
   await reload.close();
   console.log('ok - a document that replaces the one served ends its requests');
+
+  // A request the page gives up on stops in the app too, and frees its
+  // place there: by abort, by timeout, and from a frame inside the page.
+  const given = await browser.newPage();
+  await given.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'xhr.html',
+  );
+  await given.goto(origin + '/');
+  await given.waitForFunction(
+    () => window.seen.messages.some((m) => m?.type === 'xhr'),
+    null,
+    { timeout: 8_000 },
+  );
+  const gave = await given.evaluate(() => window.seen);
+  assert.deepEqual(gave.messages.find((m) => m?.type === 'xhr').report, {
+    abort: {
+      events: ['readystatechange 4', 'abort 4', 'loadend 4'],
+      state: 0,
+      status: 0,
+      again: 'InvalidStateError',
+    },
+    timeout: {
+      events: ['readystatechange 4', 'timeout 4', 'loadend 4'],
+      state: 4,
+      status: 0,
+      timeout: 300,
+      quick: true,
+    },
+    twice: 'InvalidStateError',
+    fetch: 'AbortError',
+    child: 'AbortError',
+  });
+  await given.waitForFunction(
+    (wanted) => wanted.every((path) => window.seen.aborted.includes(path)),
+    ['abort', 'timeout', 'fetch', 'nested'].map(
+      (one) => `${base}slow.bin?${one}`,
+    ),
+    { timeout: 8_000 },
+  );
+  assert.equal(
+    gave.asks.filter((ask) => ask.endsWith('data.json?twice')).length,
+    1,
+  );
+  await given.close();
+  console.log('ok - a request the page gives up on stops in the app');
 
   // Past its cache's limits the document refuses a file cleanly, and a file
   // it already holds still loads.

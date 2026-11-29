@@ -83,6 +83,7 @@ const createObjectURL = URL.createObjectURL;
 const revokeObjectURL = URL.revokeObjectURL;
 const reflectApply = Reflect.apply;
 const defineProperty = Object.defineProperty;
+const hasOwn = Object.hasOwn;
 const ITERATOR = Symbol.iterator;
 const WINDOW = window;
 const PARENT = window.parent;
@@ -175,6 +176,13 @@ function shell() {
   }
   const ask = (method, path, body) =>
     new SafePromise((resolve) => request(method, path, body, resolve));
+  /**
+   * Gives up on a request: its reply is dropped here, and the app stops it
+   * and frees its place in the queue.
+   */
+  function cancel(id) {
+    if (mapDelete(calls, id)) portPost(port, { cancel: id });
+  }
 
   /** The artifact file a reference names, or null for any other address. */
   function artifactPath(reference, from = folder) {
@@ -688,29 +696,52 @@ function shell() {
    * Sends a request the page made for one of its files through the app, the
    * same for fetch and XMLHttpRequest. `sent` is any body either one takes.
    */
-  async function forward(method, path, sent) {
+  async function forward(method, path, sent, turn = {}) {
     const body =
       sent == null || method === 'GET' || method === 'HEAD'
         ? undefined
         : await (sent instanceof Request
             ? sent.arrayBuffer()
             : new Response(sent).arrayBuffer());
-    const reply = await ask(method, path, body);
+    if (turn.stopped) return new SafePromise(() => {});
+    const reply = await new SafePromise((resolve) => {
+      turn.id = request(method, path, body, resolve);
+    });
     // A reply to these has no body, whatever the bytes say.
     const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
     return { ...reply, body: empty ? new ArrayBuffer(0) : reply.body };
   }
+  /** Stops a request `forward` sent or is about to send. */
+  function stop(turn) {
+    turn.stopped = true;
+    if (turn.id !== undefined) cancel(turn.id);
+  }
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
-    const request = input instanceof Request ? input : null;
-    const path = artifactPath(request ? request.url : String(input));
+    const given = input instanceof Request ? input : null;
+    const path = artifactPath(given ? given.url : String(input));
     if (!path) return nativeFetch(input, init);
-    const method = String(
-      init.method ?? request?.method ?? 'GET',
-    ).toUpperCase();
-    const sent = init.body ?? (request && method !== 'GET' ? request : null);
-    const reply = await forward(method, path, sent);
+    const method = String(init.method ?? given?.method ?? 'GET').toUpperCase();
+    const sent = init.body ?? (given && method !== 'GET' ? given : null);
+    // An abort reaches the app, which stops the request.
+    const signal = init.signal ?? given?.signal;
+    signal?.throwIfAborted();
+    const turn = {};
+    const aborted = new SafePromise((_, fail) =>
+      signal?.addEventListener(
+        'abort',
+        () => {
+          stop(turn);
+          fail(signal.reason);
+        },
+        { once: true },
+      ),
+    );
+    const reply = await SafePromise.race([
+      forward(method, path, sent, turn),
+      aborted,
+    ]);
     const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
     return new Response(empty ? null : reply.body, {
       status: reply.status,
@@ -727,14 +758,48 @@ function shell() {
   const send = uncurry(XHR.send);
   const abort = uncurry(XHR.abort);
   const readyState = getter(XHR, 'readyState');
+  const timeout = own(XHR, 'timeout');
+  const timeoutOf = uncurry(timeout.get);
+  const setTimeoutOf = uncurry(timeout.set);
   /** The page's own method and file for a request it opened. */
   const opened = new SafeWeakMap();
-  /** Requests sent and not yet answered, which `abort` or `open` cancels. */
+  /**
+   * Each request between `send()` and the app's reply: the turn that sent
+   * it, its timer, and the state the page sees, which the browser's own
+   * request, opened on nothing yet, does not hold.
+   */
   const waiting = new SafeWeakMap();
+  /** The state a request ended in before the browser sent it, by `abort` or `timeout`. */
+  const ended = new SafeWeakMap();
   /** The reply each request is showing. */
   const replied = new SafeWeakMap();
+  /** The timeout the page set on each request. */
+  const timeouts = new SafeWeakMap();
+  /** Stops a request that waits for the app. */
+  function drop(xhr) {
+    const turn = weakGet(waiting, xhr);
+    if (!turn) return false;
+    weakDelete(waiting, xhr);
+    clearTimeout(turn.timer);
+    stop(turn);
+    return true;
+  }
+  /**
+   * Ends a request that waits for the app, as the browser ends one with an
+   * error: done, with readystatechange, the event, and loadend, and then
+   * in `after` state.
+   */
+  function fail(xhr, type, after) {
+    drop(xhr);
+    weakSet(ended, xhr, 4);
+    xhr.dispatchEvent(new Event('readystatechange'));
+    xhr.dispatchEvent(new ProgressEvent(type));
+    xhr.dispatchEvent(new ProgressEvent('loadend'));
+    weakSet(ended, xhr, after);
+  }
   XHR.open = function (method, url, ...rest) {
-    weakGet(waiting, this)?.cancel();
+    drop(this);
+    weakDelete(ended, this);
     weakDelete(replied, this);
     // A synchronous request cannot wait for the app, so it is left alone.
     const path = rest[0] === false ? null : artifactPath(String(url));
@@ -754,30 +819,58 @@ function shell() {
   XHR.send = function (body) {
     const sent = weakGet(opened, this);
     if (!sent) return send(this, body);
-    let cancelled = false;
-    const turn = { cancel: () => (cancelled = true) };
+    // As the standard says: a request is sent once per `open`.
+    if (
+      weakGet(waiting, this) ||
+      weakGet(replied, this) ||
+      weakGet(ended, this) !== undefined
+    )
+      throw new DOMException(
+        'the request was already sent',
+        'InvalidStateError',
+      );
+    const turn = { timer: undefined };
     weakSet(waiting, this, turn);
-    forward(sent.method, sent.path, body).then((reply) => {
-      if (cancelled) return;
-      weakDelete(waiting, this);
+    // The timeout runs from here, not from when the browser reads the reply.
+    const started = performance.now();
+    const limit = weakGet(timeouts, this) ?? 0;
+    if (limit > 0)
+      turn.timer = setTimeout(() => fail(this, 'timeout', 4), limit);
+    forward(sent.method, sent.path, body, turn).then((reply) => {
+      if (weakGet(waiting, this) !== turn) return;
+      drop(this);
       // Let go once read, so it is not kept.
       const url = createObjectURL(new Blob([reply.body], { type: reply.type }));
       open(this, 'GET', url, true);
+      if (limit > 0)
+        setTimeoutOf(this, Math.max(1, limit - (performance.now() - started)));
       weakSet(replied, this, reply);
       listen(this, 'loadend', () => revokeObjectURL(url), { once: true });
       send(this);
     });
   };
   XHR.abort = function () {
-    const turn = weakGet(waiting, this);
-    if (!turn) return abort(this);
+    if (!weakGet(waiting, this)) return abort(this);
     // The browser never sent it, so it would report nothing.
-    turn.cancel();
-    weakDelete(waiting, this);
     abort(this);
-    for (const type of ['abort', 'loadend'])
-      this.dispatchEvent(new ProgressEvent(type));
+    fail(this, 'abort', 0);
   };
+  defineProperty(XHR, 'timeout', {
+    ...timeout,
+    get() {
+      return weakGet(timeouts, this) ?? timeoutOf(this);
+    },
+    set(value) {
+      setTimeoutOf(this, value);
+      weakSet(timeouts, this, timeoutOf(this));
+    },
+  });
+  defineProperty(XHR, 'readyState', {
+    ...own(XHR, 'readyState'),
+    get() {
+      return weakGet(ended, this) ?? readyState(this);
+    },
+  });
   /** Replaces a reading of the request with the reply's, once it shows. */
   function stand(name, read) {
     const native = own(XHR, name);
@@ -841,11 +934,21 @@ function shell() {
     const channel = new SafeChannel();
     const reply = channelPort1(channel);
     setup.port = reply;
+    /** The frame's request ids, each with the id this document asked by. */
+    const ids = new SafeMap();
     portOnMessage(reply, (asked) => {
       const one = eventData(asked);
-      request(one.method, one.path, one.body, (answered) =>
-        portPost(reply, { ...answered, id: one.id }, only(answered.body)),
-      );
+      if (hasOwn(one, 'cancel')) {
+        const mine = mapGet(ids, one.cancel);
+        if (mine === undefined) return;
+        mapDelete(ids, one.cancel);
+        return cancel(mine);
+      }
+      const mine = request(one.method, one.path, one.body, (answered) => {
+        mapDelete(ids, one.id);
+        portPost(reply, { ...answered, id: one.id }, only(answered.body));
+      });
+      mapSet(ids, one.id, mine);
     });
     try {
       source.postMessage(
