@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testwire"
 )
 
 // These cover the boundary that keeps the daemon token out of the browser;
@@ -51,7 +53,7 @@ func newServer(t *testing.T, daemonHandler http.HandlerFunc) (*Server, *fakeUpst
 		t.Cleanup(backend.Close)
 		upstream.snapshot.Port = backend.Listener.Addr().(*net.TCPAddr).Port
 	}
-	server, err := New(dist, upstream)
+	server, err := New(dist, upstream, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +139,10 @@ func TestRefusesWithoutReachingTheDaemon(t *testing.T) {
 		"wrong key":    {request(http.MethodGet, "/?key=guess", ""), http.StatusForbidden},
 		"cross origin": {crossOrigin, http.StatusForbidden},
 		"foreign host": {rebound, http.StatusMisdirectedRequest},
+		"pairing administration": {
+			request(http.MethodPost, "/api/server/./iroh/invitations", server.key),
+			http.StatusNotFound,
+		},
 	} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, test.request)
@@ -149,6 +155,129 @@ func TestRefusesWithoutReachingTheDaemon(t *testing.T) {
 	}
 	if reached.Load() {
 		t.Fatal("a refused request reached the daemon")
+	}
+}
+
+// Pairing is managed from the gateway's own page: its origin, with the marker
+// the settings page sends. A gateway that asks for sign-in also needs the
+// cookie; one that does not manages pairing like any other route.
+func TestPairingAdministrationComesFromTheGatewaysOwnPage(t *testing.T) {
+	var forwarded []string
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		forwarded = append(forwarded, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Errorf("upstream request %s %s without the daemon token", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	})
+	check := func(method, path, key, origin string, header bool, want int) {
+		t.Helper()
+		call := request(method, path, key)
+		if header {
+			call.Header.Set("X-Albedo-Pairing", "1")
+		}
+		if origin != "" {
+			call.Header.Set("Origin", origin)
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, call)
+		if response.Code != want {
+			t.Errorf("%s %s returned %d, want %d", method, path, response.Code, want)
+		}
+	}
+	const browsers = "/api/server/iroh/browsers"
+	check(http.MethodGet, browsers, "", "", true, http.StatusUnauthorized)
+	check(http.MethodGet, browsers, server.key, "", false, http.StatusForbidden)
+	check(http.MethodGet, browsers, server.key, "http://127.0.0.1:9999", true, http.StatusForbidden)
+	check(http.MethodPost, "/api/server/iroh/ready", server.key, "", true, http.StatusNotFound)
+	check(http.MethodGet, browsers, server.key, "", true, http.StatusOK)
+
+	server.noAuth = true
+	check(http.MethodGet, browsers, "", "", true, http.StatusOK)
+	check(http.MethodGet, browsers, "", "", false, http.StatusForbidden)
+	check(http.MethodGet, browsers, "", "http://127.0.0.1:9999", true, http.StatusForbidden)
+	check(http.MethodGet, "/api/server//iroh/browsers", "", "", true, http.StatusNotFound)
+	browser := browsers + "/" + strings.Repeat("ab", 32)
+	for _, write := range []struct{ method, path string }{
+		{http.MethodPost, "/api/server/iroh/invitations"},
+		{http.MethodPatch, "/api/server/iroh"},
+		{http.MethodDelete, browser},
+	} {
+		check(write.method, write.path, "", "", false, http.StatusForbidden)
+		check(write.method, write.path, "", "http://127.0.0.1:4317", true, http.StatusOK)
+	}
+	want := []string{
+		"GET /server/iroh/browsers",
+		"GET /server/iroh/browsers",
+		"POST /server/iroh/invitations",
+		"PATCH /server/iroh",
+		"DELETE " + strings.TrimPrefix(browser, "/api"),
+	}
+	if strings.Join(forwarded, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("the daemon received %q, want %q", forwarded, want)
+	}
+}
+
+func TestUnauthenticatedGatewayKeepsItsAdmissionChecks(t *testing.T) {
+	t.Setenv("ALBEDO_HOME", t.TempDir())
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(KeyPath(), []byte("invalid key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var forwarded atomic.Int32
+	backend := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Add(1)
+		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
+			t.Errorf("forwarded authorization %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"items":[],"next":null}`)
+	}))
+	upstream := &fakeUpstream{snapshot: daemon.ConnectionSnapshot{
+		Port: backend.Listener.Addr().(*net.TCPAddr).Port, Token: "secret",
+	}}
+	server, err := New(dist, upstream, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, network, err := net.ParseCIDR("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Share([]*net.IPNet{network}, []string{"192.0.2.5"})
+	for _, check := range []struct {
+		name, path, host, remote, origin string
+		status                           int
+	}{
+		{"old link", "/?key=old", "192.0.2.5", "192.0.2.1:1234", "", http.StatusOK},
+		{"allowed peer", "/api/sessions", "192.0.2.5", "192.0.2.1:1234", "http://192.0.2.5", http.StatusOK},
+		{"foreign host", "/api/sessions", "evil.example", "192.0.2.1:1234", "", http.StatusMisdirectedRequest},
+		{"foreign network", "/api/sessions", "192.0.2.5", "198.51.100.1:1234", "", http.StatusForbidden},
+		{"foreign origin", "/api/sessions", "192.0.2.5", "192.0.2.1:1234", "http://evil.example", http.StatusForbidden},
+		{"pairing administration", "/api/server/iroh/invitations", "192.0.2.5", "192.0.2.1:1234", "", http.StatusNotFound},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			call := request(http.MethodGet, check.path, "")
+			call.Host, call.RemoteAddr = check.host, check.remote
+			if check.origin != "" {
+				call.Header.Set("Origin", check.origin)
+			}
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, call)
+			if response.Code != check.status {
+				t.Errorf("status %d, want %d", response.Code, check.status)
+			}
+			if response.Header().Get("Set-Cookie") != "" {
+				t.Error("gateway set a sign-in cookie")
+			}
+		})
+	}
+	if got := forwarded.Load(); got != 1 {
+		t.Errorf("%d requests reached the daemon, want 1", got)
 	}
 }
 
@@ -309,7 +438,7 @@ func TestProxyFollowsADaemonRestartedWithAnotherContract(t *testing.T) {
 	fresh := daemon.ConnectionSnapshot{Port: restarted.Listener.Addr().(*net.TCPAddr).Port, Token: "fresh"}
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) { return fresh, nil })
 	t.Cleanup(conn.HTTPClient().CloseIdleConnections)
-	server, err := New(dist, conn)
+	server, err := New(dist, conn, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +472,7 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: gone, Token: "stale"}, func(context.Context) (daemon.ConnectionSnapshot, error) {
 		return daemon.ConnectionSnapshot{}, errors.New("no daemon.json")
 	})
-	server, err := New(dist, conn)
+	server, err := New(dist, conn, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,11 +538,12 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 					}
 					continue
 				}
-				body := after
+				served := string(gatewayPage([]byte(after)))
+				body := served
 				if method == http.MethodHead {
 					body = ""
 				}
-				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != fmt.Sprint(len(after)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
+				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != fmt.Sprint(len(served)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
 					t.Fatalf("%s of a changed page with %s: %d %q %v", method, etag, response.Code, response.Body.String(), response.Header())
 				}
 			}
@@ -434,7 +564,7 @@ func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 }
 
 func TestMissingBuildNamesTheFix(t *testing.T) {
-	if _, err := New(t.TempDir(), &fakeUpstream{}); err == nil {
+	if _, err := New(t.TempDir(), &fakeUpstream{}, false); err == nil {
 		t.Fatal("an empty dist was accepted")
 	}
 }
@@ -476,6 +606,45 @@ func TestArtifactFrameBoundary(t *testing.T) {
 	server.ServeHTTP(response, request(http.MethodPost, "/frame/id.key/1/index.html", ""))
 	if response.Code != http.StatusMethodNotAllowed {
 		t.Errorf("post file answered %d", response.Code)
+	}
+}
+
+// The daemon resolves dot segments, so an aliased frame path must not reach
+// it with the daemon token, plain or percent-encoded.
+func TestFramePathAliasesStayOnTheArtifactRoute(t *testing.T) {
+	var asked []string
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.EscapedPath())
+	})
+	for _, target := range []string{
+		"/frame/../server/iroh/browsers",
+		"/frame/id.key/../../../server/iroh/browsers",
+		"/frame/%2e%2e/server/iroh/browsers",
+		"/frame/id.key/%2E%2E/%2e%2e/%2e%2e/server/iroh/browsers",
+		"/frame/id.key%2F..%2F..%2F..%2Fserver%2Firoh%2Fbrowsers",
+		"/frame//server/iroh/browsers",
+		"/frame/./x",
+		"/frame/",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, request(method, target+"/.albedo/state", ""))
+			if response.Code != http.StatusNotFound {
+				t.Errorf("%s %s/.albedo/state answered %d", method, target, response.Code)
+			}
+			response = httptest.NewRecorder()
+			server.ServeHTTP(response, request(method, target, ""))
+			if response.Code != http.StatusNotFound {
+				t.Errorf("%s %s answered %d", method, target, response.Code)
+			}
+		}
+	}
+	if len(asked) != 0 {
+		t.Fatalf("aliases reached the daemon: %v", asked)
+	}
+	server.ServeHTTP(httptest.NewRecorder(), request(http.MethodGet, "/frame/id.key/1/", ""))
+	if len(asked) != 1 || asked[0] != "/extensions/artifacts/frame/id.key/1/" {
+		t.Fatalf("a directory address forwarded as %v", asked)
 	}
 }
 
@@ -858,5 +1027,114 @@ func TestAPublishedIPv6OriginMatchesTheBrowsersForm(t *testing.T) {
 				t.Fatalf("answered %d, reached %v", response.Code, reached.Load())
 			}
 		})
+	}
+}
+
+// The client decides between the gateway and pairing by a mark in the page
+// (web/src/lib/mode.ts). Without it, the page `albedo web` serves would ask to
+// be paired instead of opening the workspace.
+func TestTheGatewayMarksThePageItServes(t *testing.T) {
+	server, _ := newServer(t, nil)
+	for name, page := range map[string]string{
+		"with a head":    "<!doctype html><html><head><title>albedo</title></head><body></body></html>",
+		"without a head": "<!DOCTYPE html>\n<title>albedo</title><script type=module src=/assets/a.js></script>",
+	} {
+		if err := os.WriteFile(filepath.Join(server.dist, "index.html"), []byte(page), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request(http.MethodGet, "/", server.key))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), gatewayMark) {
+			t.Errorf("%s: GET / = %d without the gateway mark: %s", name, response.Code, response.Body)
+		}
+	}
+}
+
+// The file server answers an alias of / with index.html as it is on disk,
+// without the mark, so `albedo web` would show the pairing screen.
+func TestAliasesOfTheRootDoNotServeThePage(t *testing.T) {
+	server, _ := newServer(t, nil)
+	page := "<!doctype html><html><head><title>albedo</title></head></html>"
+	if err := os.WriteFile(filepath.Join(server.dist, "index.html"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"//", "/%2F", "/./", "//index.html"} {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request(http.MethodGet, target, server.key))
+		if strings.Contains(response.Body.String(), "<title>albedo</title>") {
+			t.Errorf("GET %s = %d served the page", target, response.Code)
+		}
+	}
+}
+
+// A gateway without sign-in trusts loopback clients. A proxy in front that
+// rewrites Host makes remote clients look local, so a request a proxy says it
+// forwarded is refused until the proxy's address is named.
+func TestAGatewayWithoutSignInRefusesProxiedRequests(t *testing.T) {
+	var reached atomic.Int32
+	server, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	})
+	server.noAuth = true
+	status := func(header string, values ...string) int {
+		call := request(http.MethodGet, "/api/sessions", "")
+		if len(values) == 0 {
+			values = []string{"203.0.113.7"}
+		}
+		if header != "" {
+			call.Header[http.CanonicalHeaderKey(header)] = values
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, call)
+		return response.Code
+	}
+	if got := status(""); got != http.StatusOK {
+		t.Fatalf("a direct request returned %d", got)
+	}
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Port", "X-Forwarded-Something", "X-Real-IP"} {
+		if got := status(header); got != http.StatusForbidden {
+			t.Errorf("a request with %s returned %d, want 403", header, got)
+		}
+	}
+	if got := status("X-Forwarded-For", "", "203.0.113.7"); got != http.StatusForbidden {
+		t.Errorf("a request whose first X-Forwarded-For is empty returned %d, want 403", got)
+	}
+	if got := status("X-Forwarded-Host", ""); got != http.StatusForbidden {
+		t.Errorf("a request with an empty X-Forwarded-Host returned %d, want 403", got)
+	}
+	if got := reached.Load(); got != 1 {
+		t.Fatalf("%d requests reached the daemon, want only the direct one", got)
+	}
+	// Naming the proxy's address is the supported setup, with or without sign-in.
+	public, _ := url.Parse("https://albedo.example")
+	server.public = public
+	if got := status("X-Forwarded-For"); got == http.StatusForbidden {
+		t.Fatalf("a proxied request was refused after the proxy's address was named")
+	}
+}
+
+// A later albedo web signals the recorded process only after the listener
+// proves it holds web.json's secret for that process. The gateway answers the
+// proof on a sign-in gateway, before the name and network checks a local
+// command might not pass, and only for the secret it was given.
+func TestTheGatewayProvesItOwnsItsManifest(t *testing.T) {
+	server, _ := newServer(t, nil)
+	server.Secret = NewGatewaySecret()
+	listener := httptest.NewServer(server)
+	t.Cleanup(listener.Close)
+	manifest := Manifest{URL: listener.URL, PID: os.Getpid(), Secret: server.Secret}
+	if !ProveGateway(manifest) {
+		t.Fatal("the gateway did not prove it owns its manifest")
+	}
+	for name, other := range map[string]Manifest{
+		"another secret":  {URL: listener.URL, PID: os.Getpid(), Secret: NewGatewaySecret()},
+		"another process": {URL: listener.URL, PID: os.Getpid() + 1, Secret: server.Secret},
+		"no secret":       {URL: listener.URL, PID: os.Getpid()},
+	} {
+		if ProveGateway(other) {
+			t.Errorf("a manifest with %s was proved", name)
+		}
 	}
 }

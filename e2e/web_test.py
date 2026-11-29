@@ -57,7 +57,8 @@ class WebTest(unittest.TestCase):
         self.app.env["ALBEDO_WEB_DIST"] = str(self.app.workspace)
 
     def web(self, *args):
-        out = self.app.cli("web", "--local", "--no-open", *args)
+        # A gateway on this computer alone opens without sign-in unless asked.
+        out = self.app.cli("web", "--local", "--no-open", "--no-auth=false", *args)
         match = re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out)
         self.assertIsNotNone(match, out)
         assert match is not None

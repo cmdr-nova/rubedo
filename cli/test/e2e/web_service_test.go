@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"albedo/cli/internal/webui"
 )
@@ -24,6 +26,20 @@ func loginManager(t *testing.T) {
 	original := suite.env
 	suite.env = append(slices.Clone(suite.env), "ALBEDO_LAUNCHCTL="+stub, "ALBEDO_SYSTEMCTL="+stub)
 	t.Cleanup(func() { suite.env = original })
+}
+
+func checkWebAPI(t *testing.T, url string, want int) {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	response, err := client.Get(url + "/api/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != want {
+		t.Fatalf("GET %s/api/sessions: got %d, want %d", url, response.StatusCode, want)
+	}
 }
 
 func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
@@ -82,6 +98,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 	if !slices.Equal(first.Allow, []string{network}) {
 		t.Fatalf("service ignored saved networks: %+v", first)
 	}
+	checkWebAPI(t, first.URL, http.StatusUnauthorized)
 	cli(t, "web", "--no-open")
 	if record().PID != first.PID {
 		t.Fatal("bare start duplicated the web server")
@@ -169,6 +186,20 @@ func TestWebServiceCommands(t *testing.T) {
 			t.Fatal("install succeeded with unavailable service manager")
 		}
 	}
+	keyPath := filepath.Join(suite.home, "web-key")
+	previousKey, readErr := os.ReadFile(keyPath)
+	if readErr == nil {
+		t.Cleanup(func() {
+			if err := os.WriteFile(keyPath, previousKey, 0o600); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := os.Remove(keyPath); err != nil {
+			t.Fatal(err)
+		}
+	} else if !os.IsNotExist(readErr) {
+		t.Fatal(readErr)
+	}
 	cli(t, "web", "install", "--port", "0")
 	t.Cleanup(func() { cli(t, "web", "uninstall") })
 	status := func() (int, string) {
@@ -186,20 +217,69 @@ func TestWebServiceCommands(t *testing.T) {
 	if original == 0 {
 		t.Fatal("installed web gateway did not start")
 	}
+	record := func() webui.Manifest {
+		t.Helper()
+		manifest, err := webui.ReadManifest(filepath.Join(suite.home, "web.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return manifest
+	}
+	startKeyless := func() webui.Manifest {
+		t.Helper()
+		link := cli(t, "web", "--no-open")
+		manifest := record()
+		if !strings.Contains(link, manifest.URL) || strings.Contains(link, "?key=") {
+			t.Fatal("keyless service did not print a plain link for its listener")
+		}
+		if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
+			t.Fatalf("keyless service created a sign-in key: %v", err)
+		}
+		checkWebAPI(t, manifest.URL, http.StatusOK)
+		return manifest
+	}
+	startKeyless()
 	cli(t, "web", "install", "--port", "0")
 	if pid, _ := status(); pid != original {
 		t.Fatal("refresh replaced the running gateway")
 	}
+	serviceEnv := suite.env
+	suite.env = append(slices.Clone(serviceEnv), "ALBEDO_WEB_NO_AUTH=true")
+	cli(t, "web", "install", "--no-auth=false")
+	suite.env = serviceEnv
+	authenticated := record()
+	if original == authenticated.PID {
+		t.Fatal("install kept the running process after changing authentication")
+	}
+	checkWebAPI(t, authenticated.URL, http.StatusUnauthorized)
 	cli(t, "web", "--stop")
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
 	suite.env = append(suite.env, "ALBEDO_WEB_DIST=")
+	addresses, err := webui.NetworkAddresses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fallback.Close()
+	install := []string{"web", "install", "--port", strconv.Itoa(fallback.Addr().(*net.TCPAddr).Port), "--no-auth", "--bind-url"}
+	if len(addresses) > 0 {
+		install = append(install, "http://0.0.0.0:0", "--allow", addresses[0]+"/32")
+	} else {
+		install = append(install, "http://127.0.0.1:0")
+	}
+	cli(t, install...)
 	cli(t, "web", "install")
 	if pid, state := status(); pid != 0 || state == "active" || state == "running" {
 		t.Fatal("refresh started a stopped gateway")
 	}
-	cli(t, "web", "--no-open")
-	manifest, err := webui.ReadManifest(filepath.Join(suite.home, "web.json"))
-	if err != nil {
-		t.Fatal(err)
+	manifest := startKeyless()
+	if len(addresses) > 0 {
+		checkWebAPI(t, "http://"+net.JoinHostPort(addresses[0], strconv.Itoa(manifest.Port)), http.StatusOK)
 	}
 	response, err := http.Get(manifest.URL)
 	if err != nil {
@@ -207,7 +287,8 @@ func TestWebServiceCommands(t *testing.T) {
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
-	if err != nil || string(body) != "web service fixture" {
+	// The gateway adds its marker to the page, so the fixture is part of the body.
+	if err != nil || !strings.Contains(string(body), "web service fixture") {
 		t.Fatalf("refreshed service lost its configured web assets: %v", err)
 	}
 	cli(t, "web", "uninstall")
@@ -234,7 +315,7 @@ func TestDeclaredWebRegistrationCannotBeReplacedByCLI(t *testing.T) {
 	for _, action := range []string{"install", "uninstall", "--save"} {
 		cmd := exec.CommandContext(t.Context(), suite.cli, "web", action)
 		cmd.Env = append(slices.Clone(suite.env), "HOME="+userHome, "XDG_CONFIG_HOME="+configHome, "ALBEDO_HOME="+home)
-		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "external") {
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "another tool manages") {
 			t.Fatalf("%s: %s (%v)", action, out, err)
 		}
 	}

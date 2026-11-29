@@ -10,18 +10,28 @@ import (
 	"time"
 )
 
-// startDetached waits until the child owns its ready manifest, or stops a failed start.
+// startDetached runs this executable in the background with args. See
+// startExecutable.
 func startDetached(parent context.Context, args []string, logPath string, ready func(int) bool) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	return startExecutable(parent, executable, args, nil, logPath, ready)
+}
+
+// startExecutable waits until the child owns its ready manifest, or stops a
+// failed start. env adds to this process's environment.
+func startExecutable(parent context.Context, executable string, args, env []string, logPath string, ready func(int) bool) error {
 	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer output.Close()
 	child := exec.Command(executable, args...)
+	if len(env) > 0 {
+		child.Env = append(os.Environ(), env...)
+	}
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	child.Stdout, child.Stderr = output, output
 	if err := child.Start(); err != nil {

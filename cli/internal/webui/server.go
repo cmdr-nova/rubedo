@@ -1,7 +1,7 @@
 // Package webui serves the browser client in web/dist and forwards its API
 // calls to the daemon. The daemon token stays in this process: the browser
-// proves it was opened by `albedo web` with a launch key it trades once for a
-// cookie, and the proxy adds the token to each request it forwards.
+// normally signs in with a launch key it trades for a cookie. The proxy adds
+// the daemon token to each request it forwards.
 package webui
 
 import (
@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -39,48 +40,34 @@ type Upstream interface {
 }
 
 type Server struct {
-	dist string
-	key  string
 	*Access
-	upstream Upstream
 	proxy    *httputil.ReverseProxy
-	static   http.Handler
 	frames   *httputil.ReverseProxy
 	messages guard
+	upstream Upstream
+	static   http.Handler
+	dist     string
+	key      string
+	noAuth   bool
+	// Secret answers IdentityPath (AnswerIdentity); empty answers nothing.
+	Secret string
 }
 
 func KeyPath() string { return filepath.Join(config.HomeDir(), "web-key") }
 
-// New checks the built client and reuses the home's private sign-in key.
-func New(dist string, upstream Upstream) (*Server, error) {
+// New checks the built client and loads the private sign-in key when required.
+func New(dist string, upstream Upstream, noAuth bool) (*Server, error) {
 	if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
 		return nil, fmt.Errorf("the web client is not built (%s has no index.html); run npm ci && npm run build in web/", dist)
 	}
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, err
-	}
-	key := hex.EncodeToString(raw)
-	file, err := os.OpenFile(KeyPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		_, err = file.WriteString(key)
-		if err = errors.Join(err, file.Close()); err != nil {
-			return nil, err
-		}
-	} else {
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		data, err := os.ReadFile(KeyPath())
+	s := &Server{dist: dist, noAuth: noAuth, Access: NewAccess(), upstream: upstream, static: http.FileServer(http.Dir(dist))}
+	if !noAuth {
+		key, err := loadSignInKey()
 		if err != nil {
 			return nil, err
 		}
-		key = string(data)
-		if _, err := hex.DecodeString(key); err != nil || len(key) != 48 {
-			return nil, fmt.Errorf("invalid web sign-in key in %s", KeyPath())
-		}
+		s.key = key
 	}
-	s := &Server{dist: dist, key: key, Access: NewAccess(), upstream: upstream, static: http.FileServer(http.Dir(dist))}
 	s.proxy = &httputil.ReverseProxy{
 		Rewrite:        s.rewrite,
 		FlushInterval:  -1, // session streams are server-sent events
@@ -91,11 +78,46 @@ func New(dist string, upstream Upstream) (*Server, error) {
 	return s, nil
 }
 
-// Key is the sign-in key the printed links carry; a browser trades it once
-// for the cookie and keeps that after.
+func loadSignInKey() (string, error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	key := hex.EncodeToString(raw)
+	file, err := os.OpenFile(KeyPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = file.WriteString(key)
+		if err = errors.Join(err, file.Close()); err != nil {
+			return "", err
+		}
+	} else {
+		if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		data, err := os.ReadFile(KeyPath())
+		if err != nil {
+			return "", err
+		}
+		key = string(data)
+		if _, err := hex.DecodeString(key); err != nil || len(key) != 48 {
+			return "", fmt.Errorf("invalid web sign-in key in %s", KeyPath())
+		}
+	}
+	return key, nil
+}
+
+// Key returns the sign-in key for launch links, or an empty string when sign-in
+// is disabled.
 func (s *Server) Key() string { return s.key }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The proof reveals nothing to a caller without the manifest's secret, so
+	// it is answered before the name, network and sign-in checks that a
+	// local command reaching the recorded URL might not pass.
+	if r.URL.Path == IdentityPath {
+		AnswerIdentity(w, r, s.Secret, os.Getpid())
+		return
+	}
 	// Every answer on the frame route is sandboxed, refusals included.
 	if strings.HasPrefix(r.URL.Path, "/frame/") {
 		for name, value := range frameHeaders {
@@ -110,7 +132,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "albedo web does not serve this network; allow it with --allow", http.StatusForbidden)
 		return
 	}
-	if key := r.URL.Query().Get("key"); key != "" && r.URL.Path == "/" {
+	if s.noAuth && s.public == nil && forwarded(r) {
+		http.Error(w, "albedo web is open without sign-in for this computer only, and this request came through a proxy; restart it with --public-url <the proxy's address>", http.StatusForbidden)
+		return
+	}
+	if key := r.URL.Query().Get("key"); !s.noAuth && key != "" && r.URL.Path == "/" {
 		s.signIn(w, r, key)
 		return
 	}
@@ -137,11 +163,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		page = gatewayPage(page)
 		// Packaged files share an epoch mtime across releases. Validate the
 		// shell's bytes, never that date, including old date-only requests.
 		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(page)))
 		w.Header().Set("Content-Security-Policy", appPolicy(page))
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
+		return
+	}
+	// An alias of / such as // would reach the file server, which serves
+	// index.html without the gateway mark or its policy.
+	if path.Clean(r.URL.Path) != r.URL.Path {
+		http.NotFound(w, r)
 		return
 	}
 	s.static.ServeHTTP(w, r)
@@ -158,6 +191,43 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, key string) {
 	// carries it; a browser refuses a Secure cookie from a plain-http page.
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.key, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// forwarded reports whether a proxy says it passed r along. A gateway without
+// sign-in trusts every client on loopback, and a proxy that rewrites Host to
+// the loopback address makes its remote clients look local. Naming the
+// proxy's address with --public-url turns sign-in on unless --no-auth says
+// otherwise. A proxy that strips these headers is not detected.
+func forwarded(r *http.Request) bool {
+	for name := range r.Header {
+		name = http.CanonicalHeaderKey(name)
+		if name == "Forwarded" || name == "X-Real-Ip" || strings.HasPrefix(name, "X-Forwarded-") {
+			return true
+		}
+	}
+	return false
+}
+
+// gatewayMark tells the client that this gateway serves it, so it talks to the
+// daemon behind the gateway. The same files on a static host carry no mark and
+// reach a daemon by pairing (web/src/lib/mode.ts).
+const gatewayMark = `<meta name="albedo-gateway" content="1" />`
+
+// leadingDoctype is the document type declaration at the start of a page,
+// which must stay first.
+var leadingDoctype = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
+
+// gatewayPage puts the mark first in the head, or first in the document after
+// any doctype when the page has no literal <head>; the parser places it in the
+// implied head either way.
+func gatewayPage(page []byte) []byte {
+	at := 0
+	if head := bytes.Index(page, []byte("<head>")); head >= 0 {
+		at = head + len("<head>")
+	} else if found := leadingDoctype.FindIndex(page); found != nil {
+		at = found[1]
+	}
+	return append(append(append([]byte{}, page[:at]...), gatewayMark...), page[at:]...)
 }
 
 // inlineScript is a script written into the page itself, as the theme
@@ -178,6 +248,8 @@ func appPolicy(page []byte) string {
 	}
 	return "default-src 'self'; script-src " + strings.Join(scripts, " ") +
 		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:" +
+		// The composer previews an attached clip from a data: URL, as it does an image.
+		"; media-src 'self' data: blob:" +
 		"; connect-src 'self'; frame-src 'self'; worker-src 'self' blob:" +
 		"; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 }
@@ -197,6 +269,13 @@ var frameHeaders = map[string]string{
 // the capability, so it needs no sign-in, and a page may only read and save
 // its own state and failures, and post a message to its own chat.
 func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
+	// The daemon drops dot segments and repeated slashes, so an alias could
+	// leave the artifact route carrying the daemon token. Nothing in front of
+	// this handler cleans the path.
+	if !canonicalFrame(r.URL.Path) {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/.albedo/message") {
 		s.message(w, r)
 		return
@@ -210,6 +289,17 @@ func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.frames.ServeHTTP(w, r)
+}
+
+// canonicalFrame reports whether the decoded path names a file under /frame/
+// with no dot segment or empty segment. A trailing slash is kept, since a
+// page's directory address ends in one.
+func canonicalFrame(p string) bool {
+	clean := path.Clean(p)
+	if strings.HasSuffix(p, "/") {
+		clean += "/"
+	}
+	return clean == p && strings.HasPrefix(p, "/frame/") && len(p) > len("/frame/")
 }
 
 func (s *Server) rewriteFrame(pr *httputil.ProxyRequest) {
@@ -230,19 +320,53 @@ func (s *Server) observeFrame(response *http.Response) error {
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(cookieName)
-	if err != nil || !s.validKey(cookie.Value) {
-		writeError(w, http.StatusUnauthorized, "web_signed_out", "open the link albedo web printed to sign this browser in")
+	daemonPath := strings.TrimPrefix(r.URL.Path, "/api")
+	// The daemon drops dot segments and repeated slashes. Refuse aliases
+	// before selecting which credential to send upstream.
+	if daemonPath != "" && path.Clean(daemonPath) != daemonPath {
+		http.NotFound(w, r)
 		return
 	}
-	// The cookie is SameSite=Strict, so this only catches a page on another
-	// local port that shares the cookie jar's host, and one behind a proxy
-	// that rewrites Host and serves the page from an origin of its own.
-	if origin := r.Header.Get("Origin"); origin != "" && !s.ownOrigin(origin, r.Host) {
+	management := daemonPath == "/server/iroh" || strings.HasPrefix(daemonPath, "/server/iroh/")
+	if management {
+		if !pairingOperation(r.Method, daemonPath) || r.Header.Get("Upgrade") != "" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("X-Albedo-Pairing") != "1" {
+			writeError(w, http.StatusForbidden, "origin_forbidden", "pairing requires a request from web settings")
+			return
+		}
+	}
+
+	if !s.noAuth {
+		cookie, err := r.Cookie(cookieName)
+		if err != nil || !s.validKey(cookie.Value) {
+			writeError(w, http.StatusUnauthorized, "web_signed_out", "open the link albedo web printed to sign this browser in")
+			return
+		}
+	}
+	// Check the browser's origin even when sign-in is disabled or another local
+	// port shares the cookie jar's host.
+	if origins := r.Header.Values("Origin"); len(origins) > 1 || len(origins) == 1 && !s.ownOrigin(origins[0], r.Host) {
 		writeError(w, http.StatusForbidden, "origin_forbidden", "origin is not allowed")
 		return
 	}
 	s.proxy.ServeHTTP(w, r)
+}
+
+func pairingOperation(method, path string) bool {
+	switch path {
+	case "/server/iroh":
+		return method == http.MethodDelete || method == http.MethodPatch
+	case "/server/iroh/invitations":
+		return method == http.MethodPost
+	case "/server/iroh/browsers":
+		return method == http.MethodGet
+	}
+	id, found := strings.CutPrefix(path, "/server/iroh/browsers/")
+	return found && len(id) == 64 && !strings.Contains(id, "/") &&
+		(method == http.MethodPatch || method == http.MethodDelete)
 }
 
 func (s *Server) rewrite(pr *httputil.ProxyRequest) {

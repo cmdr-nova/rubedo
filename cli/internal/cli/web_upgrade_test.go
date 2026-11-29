@@ -1,0 +1,581 @@
+// A gateway keeps the binary it started from and reads the new web files from
+// disk, so one left running across an upgrade serves a page that does not
+// match it. These check that each way of reaching a live gateway replaces a
+// detached one that records another build and proves it owns web.json, starts
+// the replacement from this installation with the recorded listener, and
+// leaves alone a gateway of this build, one in a terminal, and one that
+// cannot prove it is this home's gateway. They also check what an automatic
+// replacement must not do: stop a gateway before its replacement can start,
+// lose its settings when the replacement fails, move its port, carry a
+// no-sign-in choice it only used on loopback onto a wider listener, or restart
+// a service again and again when the restart keeps the old build. They run in
+// process because the build identity, the process start, and the service
+// manager are seams an end-to-end test cannot swap.
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"albedo/cli/internal/app"
+	"albedo/cli/internal/config"
+	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/property"
+	"albedo/cli/internal/webui"
+
+	"pgregory.net/rapid"
+)
+
+const thisBuild = "this-build"
+
+// upgradeHome is a private home whose web build reads as thisBuild, with a
+// sign-in key, a built web client in ALBEDO_WEB_DIST, and an albedo-web of
+// this installation. It returns that executable's path.
+func upgradeHome(t *testing.T) (executable string, key []byte) {
+	t.Helper()
+	t.Setenv("ALBEDO_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_WEB_DIST", dist)
+	executable = filepath.Join(t.TempDir(), "albedo-web")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	previousBuild, previousExecutable, previousOwned := webBuild, gatewayExecutable, gatewayOwned
+	webBuild = func() string { return thisBuild }
+	gatewayExecutable = func() (string, error) { return executable, nil }
+	// The stand-in processes are not albedo-web; the proof over HTTP stays.
+	gatewayOwned = webui.ProveGateway
+	t.Cleanup(func() { webBuild, gatewayExecutable, gatewayOwned = previousBuild, previousExecutable, previousOwned })
+	key = []byte(strings.Repeat("ab", 24))
+	if err := os.WriteFile(webui.KeyPath(), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return executable, key
+}
+
+// fakeGateway stands in for a running gateway: a process whose exit is reaped
+// at once, so a stopped gateway stops answering signals, and a listener that
+// answers the identity challenge for that process.
+type fakeGateway struct {
+	pid    int
+	exited <-chan struct{}
+	url    string
+	secret string
+}
+
+func startFakeGateway(t *testing.T) fakeGateway {
+	t.Helper()
+	process := exec.Command("sleep", "60")
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = process.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = process.Process.Kill(); <-exited })
+	gateway := fakeGateway{pid: process.Process.Pid, exited: exited, secret: webui.NewGatewaySecret()}
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == webui.IdentityPath {
+			webui.AnswerIdentity(w, r, gateway.secret, gateway.pid)
+		}
+	}))
+	t.Cleanup(listener.Close)
+	gateway.url = listener.URL
+	return gateway
+}
+
+// record is the manifest a detached gateway of build writes for options.
+func (g fakeGateway) record(options webui.Options, build, listen string) webui.Manifest {
+	return webui.Manifest{Options: options, PID: g.pid, URL: g.url, Build: build, Secret: g.secret, Mode: webui.LaunchDetached, Listen: listen}
+}
+
+func running(exited <-chan struct{}) bool {
+	select {
+	case <-exited:
+		return false
+	default:
+		return true
+	}
+}
+
+func waitExited(t *testing.T, exited <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old gateway is still running")
+	}
+}
+
+func writeGateway(t *testing.T, path string, manifest webui.Manifest) {
+	t.Helper()
+	if err := webui.WriteManifest(path, manifest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// launchedOptions reads a detached gateway's command line the way the gateway
+// does, through the web command's own flags.
+func launchedOptions(t *testing.T, args []string) webui.Options {
+	t.Helper()
+	command := newWeb(Dependencies{})
+	if err := command.ParseFlags(args); err != nil {
+		t.Fatalf("the gateway would refuse %q: %v", args, err)
+	}
+	flags := command.Flags()
+	if serve, _ := flags.GetBool("serve"); !serve {
+		t.Fatalf("%q does not start a detached gateway", args)
+	}
+	var options webui.Options
+	options.Port, _ = flags.GetInt("port")
+	options.Allow, _ = flags.GetStringArray("allow")
+	options.Local, _ = flags.GetBool("local")
+	options.BindURL, _ = flags.GetString("bind-url")
+	options.Public, _ = flags.GetString("public-url")
+	options.TailnetHTTPS, _ = flags.GetBool("tailnet-https")
+	if flags.Changed("no-auth") {
+		noAuth, _ := flags.GetBool("no-auth")
+		options.NoAuthOverride = &noAuth
+	}
+	return options
+}
+
+func sameListener(a, b webui.Options) bool {
+	return a.Port == b.Port && a.BindURL == b.BindURL && a.Local == b.Local && a.SameAllow(b) &&
+		a.Public == b.Public && a.TailnetHTTPS == b.TailnetHTTPS && sameAuthOverride(a, b)
+}
+
+// fakeStarts replaces the detached start: each launch starts a fake gateway
+// that records the options its command line carries and build.
+func fakeStarts(t *testing.T, build string, fail error) *[]gatewayLaunch {
+	t.Helper()
+	var launches []gatewayLaunch
+	previous := startWebGateway
+	startWebGateway = func(_ context.Context, launch gatewayLaunch) error {
+		launches = append(launches, launch)
+		if fail != nil {
+			return fail
+		}
+		replacement := startFakeGateway(t)
+		writeGateway(t, webui.ManifestPath(), replacement.record(launchedOptions(t, launch.Args), build, "127.0.0.1"))
+		return nil
+	}
+	t.Cleanup(func() { startWebGateway = previous })
+	return &launches
+}
+
+var upgradeEntries = map[string]func(t *testing.T) error{
+	"albedo web": func(t *testing.T) error {
+		streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+		return ExecuteComponent(t.Context(), WebRoot, []string{"--no-open"}, Dependencies{}, streams)
+	},
+	"daemon upgrade": func(t *testing.T) error {
+		_, err := ReplaceStaleWeb(t.Context(), "")
+		return err
+	},
+}
+
+func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
+	keyless := true
+	// Each recorded listener and what its replacement must listen on.
+	listeners := map[string]struct {
+		listen         string
+		recorded, want webui.Options
+	}{
+		"networks": {
+			listen:   "0.0.0.0",
+			recorded: webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8"}, NoAuthOverride: &keyless},
+			want:     webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8"}, NoAuthOverride: &keyless},
+		},
+		"any free port": {
+			listen:   "127.0.0.1",
+			recorded: webui.Options{Port: 41234, BindURL: "http://127.0.0.1:0"},
+			want:     webui.Options{Port: 41234, BindURL: "http://127.0.0.1:41234"},
+		},
+	}
+	for name, run := range upgradeEntries {
+		for listenerName, listener := range listeners {
+			for _, test := range []struct {
+				name     string
+				record   func(fakeGateway, webui.Manifest) webui.Manifest
+				replaced bool
+			}{
+				{name: "older build", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest { m.Build = "older-build"; return m }, replaced: true},
+				{name: "this build", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest { m.Build = thisBuild; return m }},
+				{name: "from before the identity", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest {
+					return webui.Manifest{Options: m.Options, PID: m.PID, URL: m.URL}
+				}},
+				{name: "in a terminal", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest {
+					m.Build, m.Mode = "older-build", webui.LaunchForeground
+					return m
+				}},
+				{name: "another listener on the port", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest {
+					m.Build, m.Secret = "older-build", webui.NewGatewaySecret()
+					return m
+				}},
+			} {
+				t.Run(name+"/"+listenerName+"/"+test.name, func(t *testing.T) {
+					executable, key := upgradeHome(t)
+					old := startFakeGateway(t)
+					writeGateway(t, webui.ManifestPath(), test.record(old, old.record(listener.recorded, "", listener.listen)))
+					launches := fakeStarts(t, thisBuild, nil)
+					err := run(t)
+					if !test.replaced {
+						if err != nil && !errors.Is(err, errReplaceByHand) {
+							t.Fatal(err)
+						}
+						if len(*launches) != 0 || !running(old.exited) {
+							t.Fatalf("replaced a gateway it must leave alone: %d starts", len(*launches))
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					waitExited(t, old.exited)
+					if len(*launches) != 1 {
+						t.Fatalf("started %d gateways, want 1", len(*launches))
+					}
+					launch := (*launches)[0]
+					if launch.Executable != executable {
+						t.Fatalf("started %s, want this installation's %s", launch.Executable, executable)
+					}
+					if got := launchedOptions(t, launch.Args); !sameListener(got, listener.want) {
+						t.Fatalf("replacement listens with %+v, want %+v", got, listener.want)
+					}
+					replacement, err := webui.ReadManifest(webui.ManifestPath())
+					if err != nil || replacement.PID == old.pid || replacement.Build != thisBuild || !webui.ManifestAlive(replacement) {
+						t.Fatalf("web.json after the replacement: %+v, %v", replacement, err)
+					}
+					if saved, err := os.ReadFile(webui.KeyPath()); err != nil || string(saved) != string(key) {
+						t.Fatalf("sign-in key %q, %v after the replacement", saved, err)
+					}
+					// The replacement records this build, so it is reused.
+					if err := run(t); err != nil {
+						t.Fatal(err)
+					}
+					if len(*launches) != 1 {
+						t.Fatalf("replaced the replacement: %d starts", len(*launches))
+					}
+				})
+			}
+		}
+	}
+}
+
+// A replacement that cannot start must not take the working gateway down:
+// what it needs is checked first, the old gateway's web files are used when
+// this shell names none, and a start that fails after the stop keeps the
+// settings for the next albedo web.
+func TestAFailedReplacementKeepsTheGateway(t *testing.T) {
+	options := webui.Options{Port: 5000, Allow: []string{"10.0.0.0/8"}}
+	for name, run := range upgradeEntries {
+		t.Run(name+"/web files from the old gateway", func(t *testing.T) {
+			upgradeHome(t)
+			recordedDist := os.Getenv("ALBEDO_WEB_DIST")
+			t.Setenv("ALBEDO_WEB_DIST", "")
+			old := startFakeGateway(t)
+			record := old.record(options, "older-build", "0.0.0.0")
+			record.WebDist = recordedDist
+			writeGateway(t, webui.ManifestPath(), record)
+			launches := fakeStarts(t, thisBuild, nil)
+			if err := run(t); err != nil {
+				t.Fatal(err)
+			}
+			if len(*launches) != 1 || (*launches)[0].WebDist != recordedDist {
+				t.Fatalf("launches %+v, want one serving %s", *launches, recordedDist)
+			}
+		})
+		t.Run(name+"/no web files", func(t *testing.T) {
+			upgradeHome(t)
+			t.Setenv("ALBEDO_WEB_DIST", t.TempDir())
+			old := startFakeGateway(t)
+			writeGateway(t, webui.ManifestPath(), old.record(options, "older-build", "0.0.0.0"))
+			launches := fakeStarts(t, thisBuild, nil)
+			if err := run(t); err == nil {
+				t.Fatal("a replacement without web files succeeded")
+			}
+			if len(*launches) != 0 || !running(old.exited) {
+				t.Fatalf("the old gateway was stopped for a replacement that could not start (%d starts)", len(*launches))
+			}
+		})
+		t.Run(name+"/start fails", func(t *testing.T) {
+			upgradeHome(t)
+			old := startFakeGateway(t)
+			writeGateway(t, webui.ManifestPath(), old.record(options, "older-build", "0.0.0.0"))
+			fakeStarts(t, thisBuild, errors.New("the replacement exited"))
+			if err := run(t); err == nil {
+				t.Fatal("a failed replacement reported success")
+			}
+			waitExited(t, old.exited)
+			// The next albedo web starts the gateway again as it was.
+			launches := fakeStarts(t, thisBuild, nil)
+			if err := upgradeEntries["albedo web"](t); err != nil {
+				t.Fatal(err)
+			}
+			if len(*launches) != 1 {
+				t.Fatalf("started %d gateways, want 1", len(*launches))
+			}
+			if got := launchedOptions(t, (*launches)[0].Args); !sameListener(got, options) {
+				t.Fatalf("restored with %+v, want %+v", got, options)
+			}
+		})
+	}
+}
+
+// drawRecorded draws a gateway as it was started and what it reached, and
+// reports whether it served beyond loopback.
+func drawRecorded(t *rapid.T) (webui.Manifest, bool) {
+	var options webui.Options
+	options.Port = rapid.SampledFrom([]int{4317, 41234}).Draw(t, "bound port")
+	switch rapid.IntRange(0, 2).Draw(t, "no-auth") {
+	case 1:
+		options.NoAuthOverride = new(true)
+	case 2:
+		options.NoAuthOverride = new(false)
+	}
+	host := rapid.SampledFrom([]string{"", "127.0.0.1", "0.0.0.0"}).Draw(t, "bind host")
+	if host != "" {
+		options.BindURL = "http://" + host + ":" + rapid.SampledFrom([]string{"0", "4317"}).Draw(t, "bind port")
+	}
+	options.Local = host != "0.0.0.0" && rapid.Bool().Draw(t, "local")
+	if !options.Local && rapid.Bool().Draw(t, "allow") {
+		options.Allow = []string{"10.0.0.0/8"}
+	}
+	switch rapid.IntRange(0, 2).Draw(t, "publish") {
+	case 1:
+		options.Public = "https://albedo.example"
+	case 2:
+		options.TailnetHTTPS = !options.Local
+	}
+	manifest := webui.Manifest{Options: options}
+	if rapid.Bool().Draw(t, "from before the listener was recorded") {
+		return manifest, false
+	}
+	// A gateway that could reach a network either did (Tailscale up, an
+	// address in the allowed network) or did not.
+	wide := host == "0.0.0.0" || host == "" && !options.Local && rapid.Bool().Draw(t, "found a network")
+	manifest.Listen = "127.0.0.1"
+	if wide {
+		manifest.Listen = "0.0.0.0"
+		manifest.Addresses = []string{"100.64.1.2"}
+	}
+	return manifest, wide || options.Public != "" || options.TailnetHTTPS
+}
+
+// mayReachBeyondLoopback models the widest listener a start with options can
+// take: a loopback bind URL or --local without a bind URL stays on loopback,
+// anything else may find the tailnet or a network, and a published origin
+// reaches past it.
+func mayReachBeyondLoopback(options webui.Options) bool {
+	if options.Public != "" || options.TailnetHTTPS {
+		return true
+	}
+	if options.BindURL != "" {
+		bind, _ := url.Parse(options.BindURL)
+		return bind.Hostname() != "127.0.0.1"
+	}
+	return !options.Local || len(options.Allow) > 0
+}
+
+// An automatic replacement and a relaunch from web.json start from what the
+// recorded gateway reached. A no-sign-in gateway that only served loopback
+// must not come back reachable beyond loopback without sign-in; one that was
+// chosen for a wider listener keeps it. Only the sign-in choice and a bind
+// URL's free port change.
+func TestAReplacementDoesNotWidenNoSignIn(t *testing.T) {
+	t.Setenv("ALBEDO_HOME", t.TempDir())
+	property.Check(t, func(t *rapid.T) {
+		recorded, served := drawRecorded(t)
+		command := newWeb(Dependencies{})
+		if err := command.ParseFlags(nil); err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]webui.Options{
+			"replacement": replacementOptions(recorded),
+			"relaunch":    relaunchOptions(command, recorded, webui.Options{Port: 4317}, webSelection{}),
+		} {
+			// webWithoutAuth on the widest bind decides sign-in at start.
+			widest := "127.0.0.1"
+			if mayReachBeyondLoopback(got) {
+				widest = "0.0.0.0"
+			}
+			keyless := webWithoutAuth(widest, got)
+			explicit := recorded.NoAuthOverride != nil && *recorded.NoAuthOverride
+			if keyless && widest != "127.0.0.1" && !(served && explicit) {
+				t.Fatalf("%s %+v of %+v reaches past loopback without sign-in", name, got, recorded)
+			}
+			if served && explicit && !keyless {
+				t.Fatalf("%s %+v dropped a no-sign-in choice made for a wider listener", name, got)
+			}
+			if name == "relaunch" {
+				continue
+			}
+			want := recorded.Options
+			want.NoAuthOverride, got.NoAuthOverride = nil, nil
+			if bind, err := url.Parse(want.BindURL); want.BindURL != "" && err == nil && bind.Port() == "0" {
+				want.BindURL = "http://" + bind.Hostname() + ":" + strconv.Itoa(recorded.Port)
+			}
+			if !sameListener(got, want) {
+				t.Fatalf("replacement %+v of %+v, want %+v", got, recorded, want)
+			}
+		}
+	})
+}
+
+func TestGatewayImageNamesAlbedoWeb(t *testing.T) {
+	for target, want := range map[string]bool{
+		"/usr/lib/albedo/bin/albedo-web":                          true,
+		"/usr/lib/albedo/bin/albedo-web (deleted)":                true,
+		"/nix/store/abc-albedo/bin/.albedo-web-wrapped":           true,
+		"/nix/store/abc-albedo/bin/.albedo-web-wrapped (deleted)": true,
+		"/usr/bin/python3.12":                                     false,
+		"/usr/lib/albedo-web/bin/node":                            false,
+	} {
+		if gatewayImage(target) != want {
+			t.Errorf("gatewayImage(%q) = %v, want %v", target, !want, want)
+		}
+	}
+}
+
+// serviceStub is a systemctl that records its calls, reports the loaded
+// definition as changed until a daemon-reload when stale is set, and on start
+// writes the manifest at $REPLACEMENT as the new gateway's.
+func serviceStub(t *testing.T) (calls, replacement, reloaded string) {
+	t.Helper()
+	dir := t.TempDir()
+	calls, replacement, reloaded = filepath.Join(dir, "calls"), filepath.Join(dir, "replacement.json"), filepath.Join(dir, "reloaded")
+	stub := filepath.Join(dir, "systemctl")
+	script := `#!/bin/sh
+echo "$*" >>"$CALLS"
+case "$*" in
+*UnitFileState*) echo enabled ;;
+*NeedDaemonReload*)
+  if [ -n "$STALE" ] && [ ! -f "$RELOADED" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi
+  echo "ExecStart={ path=$PROGRAM ; argv[]=$PROGRAM web --foreground ; }" ;;
+*daemon-reload*) [ -n "$STALE" ] && touch "$RELOADED" ;;
+*" start "*) [ -f "$REPLACEMENT" ] && cp "$REPLACEMENT" "$ALBEDO_HOME/web.json" ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	program, err := loginservice.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_SYSTEMCTL", stub)
+	t.Setenv("CALLS", calls)
+	t.Setenv("REPLACEMENT", replacement)
+	t.Setenv("RELOADED", reloaded)
+	t.Setenv("PROGRAM", program)
+	t.Setenv("STALE", "")
+	return calls, replacement, reloaded
+}
+
+func serviceCalls(t *testing.T, path string) []string {
+	t.Helper()
+	log, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	_ = os.Remove(path)
+	return strings.Split(strings.TrimSpace(string(log)), "\n")
+}
+
+// A CLI login service starts this installation, so a restart through the
+// service manager brings up this build. albedo web and the install refresh
+// restart it (stop, then start); a gateway of this build keeps running. When
+// the manager still holds an older definition, albedo web reloads it before
+// the restart, and a restart that still brings up another build is reported
+// and not repeated.
+func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the systemctl stub stands in for systemd")
+	}
+	entries := map[string][]string{
+		"albedo web": {"--no-open"},
+		"install":    {"install"},
+	}
+	for name, args := range entries {
+		for _, test := range []struct {
+			recorded, comesBack string
+			staleDefinition     bool
+			restarted, fails    bool
+		}{
+			{recorded: "", comesBack: thisBuild, restarted: true},
+			{recorded: "older-build", comesBack: thisBuild, staleDefinition: true, restarted: true},
+			{recorded: "older-build", comesBack: "older-build", restarted: true, fails: true},
+			{recorded: thisBuild, comesBack: thisBuild},
+		} {
+			t.Run(name+"/recorded "+test.recorded+"/comes back "+test.comesBack, func(t *testing.T) {
+				upgradeHome(t)
+				calls, replacement, _ := serviceStub(t)
+				unit, err := loginservice.FindWeb(config.HomeDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = unit.Install(t.Context(), "--no-open", "--port", "4317"); err != nil {
+					t.Fatal(err)
+				}
+				serviceCalls(t, calls)
+				if test.staleDefinition {
+					t.Setenv("STALE", "1")
+				}
+				old := startFakeGateway(t)
+				record := old.record(webui.Options{Port: 4317}, test.recorded, "127.0.0.1")
+				record.Mode = webui.LaunchService
+				writeGateway(t, webui.ManifestPath(), record)
+				next := startFakeGateway(t)
+				comesBack := next.record(webui.Options{Port: 4317}, test.comesBack, "127.0.0.1")
+				comesBack.Mode = webui.LaunchService
+				writeGateway(t, replacement, comesBack)
+				deps := Dependencies{Application: &app.Service{Connect: func(context.Context) (*daemon.Connection, error) { return nil, nil }}}
+				streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+				err = ExecuteComponent(t.Context(), WebRoot, args, deps, streams)
+				if (err != nil) != test.fails {
+					t.Fatalf("returned %v, want failure %v", err, test.fails)
+				}
+				log := serviceCalls(t, calls)
+				stop := slices.Index(log, "--user stop "+unit.Name())
+				start := slices.Index(log, "--user start "+unit.Name())
+				if test.restarted != (stop >= 0 && start > stop) {
+					t.Fatalf("restarted %v, want %v; calls:\n%s", stop >= 0 && start > stop, test.restarted, strings.Join(log, "\n"))
+				}
+				if test.staleDefinition && name == "albedo web" {
+					if reload := slices.Index(log, "--user daemon-reload"); reload < 0 || reload > stop {
+						t.Fatalf("restarted without reloading the changed definition; calls:\n%s", strings.Join(log, "\n"))
+					}
+				}
+				if !test.fails {
+					return
+				}
+				// The same restart is not tried again.
+				if err = ExecuteComponent(t.Context(), WebRoot, args, deps, streams); err != nil && name == "albedo web" {
+					t.Fatal(err)
+				}
+				if again := serviceCalls(t, calls); slices.Contains(again, "--user stop "+unit.Name()) {
+					t.Fatalf("restarted the old build again; calls:\n%s", strings.Join(again, "\n"))
+				}
+			})
+		}
+	}
+}

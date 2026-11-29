@@ -7,9 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"albedo/cli/internal/daemon"
@@ -23,10 +20,11 @@ func newWeb(deps Dependencies) *cobra.Command {
 	var noOpen, save, local, foreground, serve, stop, newLink, tailnetHTTPS, service bool
 	var allow []string
 	var publicURL string
-	command := &cobra.Command{Use: "web", Short: "open the canvas client in a browser", Long: `Serve the browser client and open it. The daemon is found or started as for
-the terminal client. The page reaches the daemon through this command, which
-keeps the daemon's token; it signs the browser in with the link it prints, so
-keep that link to yourself. It keeps serving after this command exits.
+	command := &cobra.Command{Use: "web", Short: "serve the browser client", Long: `Serve the browser client and open it. The daemon is found or started as for
+the terminal client. Open the printed link in your browser. A loopback-only
+listener needs no sign-in. Shared and published listeners require sign-in by
+default. Keep sign-in links private. The web server keeps running
+after this command exits.
 Use --stop to stop it, --new-link to sign browsers out, or --foreground to
 serve in this terminal until Ctrl-C.
 
@@ -45,9 +43,16 @@ listens on this machine's addresses inside that network and prints a link for
 each, and only devices on an allowed network may connect. A network is CIDR
 (10.0.0.0/8) or an address whose trailing zeros stand for any (10.0.0.0).
 A bare 0.0.0.0 or :: is refused; give 0.0.0.0/0 or ::/0 to allow every client.
-Repeat it for several. --save remembers the networks and installs a login
-service; --save alone forgets them and removes the service.
-Anyone holding a link controls the daemon, so only open it to your own devices.
+Repeat --allow for several networks.
+
+Use --save with --allow to save networks and install or update the login service.
+Use --save without --allow to clear saved networks and remove the CLI-installed
+login service if present.
+
+--bind-url selects the HTTP listener, for example http://127.0.0.1:4317
+or http://0.0.0.0:4317. A port in the URL takes precedence over --port.
+--no-auth disables browser sign-in. Anyone who can reach the gateway and
+passes any configured network filter can control the daemon.
 
 --public-url names the origin a proxy in front serves this through
 (https://albedo.example); the printed link and QR code carry it.
@@ -76,16 +81,21 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if !foreground && !serve {
 			return backgroundWeb(cmd, deps, options, save, stop, newLink, noOpen)
 		}
+		// Detached and supervised children use the settings supplied by their launcher.
+		selection, err := webGatewaySelection(cmd, !serve && !service)
+		if err != nil {
+			return err
+		}
+		selection.apply(&options)
+		if err = validateWebListener(options); err != nil {
+			return err
+		}
 		lock, lockErr := serverLock("web")
 		if lockErr != nil {
 			return lockErr
 		}
 		defer lock.Close()
 		conn, err := deps.Application.Connect(cmd.Context())
-		if err != nil {
-			return err
-		}
-		server, err := webui.New(dist, conn)
 		if err != nil {
 			return err
 		}
@@ -96,59 +106,23 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if len(options.Allow) == 0 && !options.Local {
 			options.Allow = settings.UI.WebAllow
 		}
-		var networks []*net.IPNet
-		for _, text := range options.Allow {
-			network, err := webui.ParseNetwork(text)
-			if err != nil {
-				return err
-			}
-			networks = append(networks, network)
-		}
-		var tailnet webui.Tailnet
-		onTailnet := false
-		if !options.Local {
-			tailnet, onTailnet = webui.CurrentTailnet(cmd.Context())
-		}
-		implicit := len(networks) == 0 && onTailnet
-		if implicit {
-			networks = []*net.IPNet{webui.TailscaleNetwork}
-		}
-		bind := "127.0.0.1"
-		var addresses, names []string
-		if len(networks) > 0 {
-			machine, err := webui.NetworkAddresses()
-			if err != nil {
-				return fmt.Errorf("cannot list this machine's network addresses: %w", err)
-			}
-			addresses = server.Share(networks, machine)
-			if len(addresses) == 0 && !implicit {
-				return fmt.Errorf("this machine has no address in %s", strings.Join(options.Allow, ", "))
-			}
-			if len(addresses) > 0 {
-				bind = "0.0.0.0"
-			}
-			if onTailnet && slices.ContainsFunc(addresses, func(a string) bool { return webui.TailscaleNetwork.Contains(net.ParseIP(a)) }) {
-				server.Answer(tailnet.Names...)
-				names = tailnet.Names
-			}
-		}
-		// A wildcard listener binds beside one already on loopback (Go sets
-		// SO_REUSEADDR), and the loopback one keeps answering 127.0.0.1, so
-		// an older albedo web would silently shadow this one: claim loopback
-		// first to find out.
-		if bind != "127.0.0.1" && options.Port != 0 {
-			probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(options.Port)))
-			if err != nil {
-				return fmt.Errorf("cannot listen on 127.0.0.1:%d, is another albedo web running? (use --port to pick another): %w", options.Port, err)
-			}
-			probe.Close()
-		}
-		listener, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(options.Port)))
+		access := webui.NewAccess()
+		bind, addresses, names, tailnet, err := configureWebAccess(cmd, access, options)
 		if err != nil {
-			return fmt.Errorf("cannot listen on %s:%d (use --port to pick another): %w", bind, options.Port, err)
+			return err
+		}
+		listener, err := listenWeb(bind, options)
+		if err != nil {
+			return err
 		}
 		defer listener.Close()
 		options.Port = listener.Addr().(*net.TCPAddr).Port
+		noAuth := webWithoutAuth(bind, options)
+		server, err := webui.New(dist, conn, noAuth)
+		if err != nil {
+			return err
+		}
+		server.Access = access
 		if options.TailnetHTTPS {
 			claim, err := tailnet.ServeHTTPS(options.Port)
 			if err != nil {
@@ -166,7 +140,23 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		if public := options.PublicOrigin(); public != nil {
 			server.Publish(public)
 		}
-		manifest := webui.Manifest{Options: options, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(options.Port).String()}
+		host := bind
+		if bind == "0.0.0.0" {
+			host = "127.0.0.1"
+		}
+		mode := webui.LaunchForeground
+		switch {
+		case service:
+			mode = webui.LaunchService
+		case serve:
+			mode = webui.LaunchDetached
+		}
+		server.Secret = webui.NewGatewaySecret()
+		manifest := webui.Manifest{
+			Options: options, Names: names, Addresses: addresses, PID: os.Getpid(),
+			URL: webOrigin(host, options.Port).String(), NoAuth: noAuth, Build: webui.RunningBuild(),
+			Listen: bind, Secret: server.Secret, Mode: mode, WebDist: absolutePath(dist),
+		}
 		manifestPath := webui.ManifestPath()
 		if existing, readErr := webui.ReadManifest(manifestPath); readErr != nil || !webui.ManifestAlive(existing) {
 			if err := webui.WriteManifest(manifestPath, manifest); err != nil {
@@ -193,12 +183,13 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 		}
 		return nil
 	}}
+	addWebGatewayFlags(command.Flags())
 	command.Flags().IntVar(&port, "port", 4317, "port to serve on; 0 picks a free one")
 	command.Flags().BoolVar(&noOpen, "no-open", false, "print the link without opening a browser")
 	command.Flags().StringArrayVar(&allow, "allow", nil, "serve devices on this network instead of the tailnet (CIDR, or 10.0.0.0 for 10.0.0.0/8); repeatable")
 	command.Flags().BoolVar(&local, "local", false, "serve this machine only, even on a tailnet")
 	command.MarkFlagsMutuallyExclusive("local", "allow")
-	command.Flags().BoolVar(&save, "save", false, "remember the --allow networks and run at login (alone, forget them)")
+	command.Flags().BoolVar(&save, "save", false, "with --allow, save networks and install or update the login service. Without --allow, clear saved networks and remove the CLI-installed service.")
 	command.Flags().BoolVar(&service, "service", false, "supervised web server")
 	_ = command.Flags().MarkHidden("service")
 	command.Flags().BoolVar(&foreground, "foreground", false, "serve in this terminal until interrupted")

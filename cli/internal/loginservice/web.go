@@ -21,7 +21,9 @@ type WebUnit struct {
 	Service
 	SavedOptions     []string
 	savedEnvironment map[string]string
-	Declared         bool
+	// program is the executable a CLI registration starts.
+	program  string
+	Declared bool
 }
 
 func (unit WebUnit) Registered() bool { return unit.Declared || unit.SavedOptions != nil }
@@ -65,10 +67,12 @@ func FindWeb(home string) (WebUnit, error) {
 		if readErr != nil {
 			return unit, readErr
 		}
-		unit.SavedOptions, unit.savedEnvironment = service.parseWebRegistration(data)
-		if unit.SavedOptions == nil {
+		var args []string
+		args, unit.savedEnvironment = service.parseWebRegistration(data)
+		if args == nil {
 			return unit, fmt.Errorf("unrecognized web service definition at %s; reconcile it through its owner", service.path)
 		}
+		unit.program, unit.SavedOptions = args[0], args[4:]
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return unit, err
 	}
@@ -184,8 +188,88 @@ func (s Service) State(ctx context.Context) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// Only a definition produced for this home can be refreshed or removed.
-// Older --save registrations used a different restart policy and unordered env.
+// StartsThisInstallation reports whether the CLI registration starts the same
+// installation as this process, so restarting it runs this build.
+func (unit WebUnit) StartsThisInstallation() bool {
+	if unit.program == "" {
+		return false
+	}
+	current, err := Executable()
+	if err != nil {
+		return false
+	}
+	current, err = filepath.EvalSymlinks(current)
+	if err != nil {
+		return false
+	}
+	registered, err := filepath.EvalSymlinks(unit.program)
+	return err == nil && registered == current
+}
+
+// LoadedStartsThisInstallation reports whether a restart through the service
+// manager would start this installation. systemd keeps the definition it
+// loaded until a daemon-reload, so a refresh whose reload failed leaves it
+// starting the old program although the file names the new one. When the
+// manager reports the file changed, this reloads it first. launchd reads the
+// file when the service is bootstrapped, which Stop and Start do, so there
+// the file decides.
+func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, error) {
+	if !unit.StartsThisInstallation() {
+		return false, nil
+	}
+	if runtime.GOOS != "linux" {
+		return true, nil
+	}
+	for attempt := 0; ; attempt++ {
+		out, err := unit.manager(ctx, "show", unit.Name(), "--property=NeedDaemonReload,ExecStart")
+		if err != nil {
+			return false, err
+		}
+		stale, program := loadedProgram(out)
+		if !stale {
+			// A unit the manager has not loaded is read from the file when it
+			// starts.
+			return program == "" || sameProgram(program, unit.program), nil
+		}
+		if attempt > 0 {
+			return false, nil
+		}
+		if _, err = unit.manager(ctx, "daemon-reload"); err != nil {
+			return false, err
+		}
+	}
+}
+
+// loadedProgram reads systemctl show output for NeedDaemonReload and
+// ExecStart: whether the file changed since the manager loaded it, and the
+// program the loaded definition starts.
+func loadedProgram(out string) (stale bool, program string) {
+	for line := range strings.SplitSeq(out, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "NeedDaemonReload":
+			stale = value == "yes"
+		case "ExecStart":
+			if command, ok := strings.CutPrefix(value, "{ path="); ok {
+				program, _, _ = strings.Cut(command, " ;")
+			}
+		}
+	}
+	return stale, program
+}
+
+func sameProgram(a, b string) bool {
+	left, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false
+	}
+	right, err := filepath.EvalSymlinks(b)
+	return err == nil && left == right
+}
+
+// Only a definition produced for this home can be refreshed or removed, and
+// its full command line is returned. Older --save registrations used a
+// different restart policy and unordered env.
 func (s Service) parseWebRegistration(data []byte) ([]string, map[string]string) {
 	var args, environment []string
 	if runtime.GOOS == "darwin" {
@@ -238,7 +322,7 @@ func (s Service) parseWebRegistration(data []byte) ([]string, map[string]string)
 		return nil, nil
 	}
 	if bytes.Equal(data, s.renderRegistration(args, environment, false)) || bytes.Equal(data, s.renderRegistration(args, environment, true)) {
-		return args[4:], saved
+		return args, saved
 	}
 	return nil, nil
 }

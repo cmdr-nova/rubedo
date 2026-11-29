@@ -23,14 +23,66 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		if err := service.Stop(ctx); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "stopped albedo web. it will return at the next login; forget it with: albedo web --save")
+		fmt.Fprintln(out, "Stopped Albedo web. Its login service can start it again. To remove the service and clear saved networks, run albedo web --save without --allow.")
 		return nil
 	}
-	if installed && !save && (cmd.Flags().Changed("local") || cmd.Flags().Changed("allow") || cmd.Flags().Changed("port") || cmd.Flags().Changed("public-url") || cmd.Flags().Changed("tailnet-https")) {
+	if installed && !save && webListenerFlagsChanged(cmd) {
 		return errors.New("albedo web has a login service; use albedo web install to change its listener, or albedo web uninstall to remove it")
 	}
 	if save && (options.Public != "" || options.TailnetHTTPS) {
 		return errors.New("the web login service does not save --public-url or --tailnet-https")
+	}
+	if save && len(options.Allow) > 0 {
+		var saved webui.Options
+		if installed {
+			var err error
+			if saved, err = installedWebOptions(service); err != nil {
+				return err
+			}
+			options.BindURL, options.NoAuthOverride = saved.BindURL, saved.NoAuthOverride
+		}
+		selection, err := webGatewaySelection(cmd, true)
+		if err != nil {
+			return err
+		}
+		selection.apply(&options)
+		limitInheritedNoAuth(saved, &options, selection)
+		if err := validateWebListener(options); err != nil {
+			return err
+		}
+	}
+	// A keyless gateway does not hold the key, so a new link alone needs no
+	// restart. The stored key is revoked either way.
+	restart := save || rotate
+	if rotate && !save {
+		saved, err := installedWebOptions(service)
+		if err != nil {
+			return err
+		}
+		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
+			restart = !manifest.NoAuth
+		} else {
+			restart = !explicitlyKeyless(saved)
+		}
+	}
+	// A gateway from another build restarts when the service starts this
+	// installation. A service that starts another one would start the same
+	// build again.
+	// The restart is checked first and verified after (restartStaleService).
+	upgrade := false
+	if installed && !restart && service.StartsThisInstallation() {
+		if manifest, err := webui.ReadManifest(webui.ManifestPath()); err == nil && webui.ManifestAlive(manifest) {
+			switch {
+			case staleGateway(manifest) && manifest.Mode != webui.LaunchDetached && manifest.Mode != webui.LaunchForeground:
+				if err = prepareServiceRestart(ctx, service, manifest); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), err)
+				} else {
+					restart, upgrade = true, true
+				}
+			case stuckGateway(manifest):
+				fmt.Fprintf(cmd.ErrOrStderr(), "albedo web is running an older build; run %s\n", serviceByHand(service))
+			}
+		}
 	}
 	for _, text := range options.Allow {
 		if _, err := webui.ParseNetwork(text); err != nil {
@@ -59,19 +111,19 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 			}
 		}
 		if len(options.Allow) == 0 {
-			fmt.Fprintln(out, "forgot the web networks and removed its login service.")
+			fmt.Fprintln(out, "Cleared the saved web networks.")
 			return nil
 		}
 	}
 	// Keep the registration present across reconfiguration. A failed restart
 	// can be retried through the same native service.
-	args := []string{"--no-open", "--port", strconv.Itoa(options.Port)}
+	args := append([]string{"--no-open", "--port", strconv.Itoa(options.Port)}, webGatewayArgs(options)...)
 	if save && installed {
 		if err = service.Refresh(ctx, args...); err != nil {
 			return err
 		}
 	}
-	if installed && (save || rotate) {
+	if installed && restart {
 		if err = service.Stop(ctx); err != nil {
 			return err
 		}
@@ -88,6 +140,15 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 	} else if err = service.Start(ctx); err != nil {
 		return err
 	}
+	if upgrade {
+		replacement, err := waitWebManifest(ctx)
+		if err != nil {
+			return err
+		}
+		if err = checkUpgraded(replacement, serviceByHand(service)); err != nil {
+			return err
+		}
+	}
 	return waitWebLinks(cmd, deps, noOpen)
 }
 
@@ -99,7 +160,13 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 		return err
 	}
 	alive := err == nil && webui.ManifestAlive(manifest)
-	if alive && !stop && !rotate {
+	if alive && !stop && (!rotate || manifest.NoAuth) {
+		// A keyless gateway does not hold the key; revoke it without a restart.
+		if rotate {
+			if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 		return waitWebLinks(cmd, deps, noOpen)
 	}
 	pid, err := unit.DeclaredPID(cmd.Context())
@@ -133,13 +200,9 @@ func waitWebLinks(cmd *cobra.Command, deps Dependencies, noOpen bool) error {
 	if err != nil {
 		return err
 	}
-	key, err := os.ReadFile(webui.KeyPath())
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(out, "albedo web is running through its login service.")
+	fmt.Fprintln(out, "Albedo web is running through its login service.")
 	fmt.Fprint(out, loginservice.LingerNote(cmd.Context()))
-	return printWebLinks(cmd, deps, string(key), manifest, noOpen)
+	return printRunningWebLinks(cmd, deps, manifest, noOpen)
 }
 
 func waitWebManifest(parent context.Context) (webui.Manifest, error) {

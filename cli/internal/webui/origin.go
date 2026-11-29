@@ -149,11 +149,13 @@ func Loopback(port int) *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 }
 
-// LaunchLink is the address that signs a browser in through origin: the key
-// trades once for the cookie, so the link itself is the secret.
+// LaunchLink returns the browser address, with a sign-in key when required.
 func LaunchLink(origin *url.URL, key string) string {
 	link := *origin
 	link.Path = "/"
-	link.RawQuery = url.Values{"key": {key}}.Encode()
+	link.RawQuery, link.ForceQuery = "", false
+	if key != "" {
+		link.RawQuery = url.Values{"key": {key}}.Encode()
+	}
 	return link.String()
 }

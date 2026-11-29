@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/loginservice"
@@ -29,45 +28,98 @@ func webInstall() *cobra.Command {
 			return err
 		}
 		if unit.Declared {
-			return fmt.Errorf("%s belongs to an external declaration", unit.Name())
+			return externalWebServiceError(unit)
 		}
 		if os.Getenv("APPIMAGE") != "" {
 			return errors.New("install the packaged web gateway before registering a login service")
 		}
-		options := []string{"--no-open", "--port", strconv.Itoa(port)}
-		if unit.SavedOptions != nil && !cmd.Flags().Changed("port") {
-			options[2] = unit.SavedOptions[2]
+		options, err := installedWebOptions(unit)
+		if err != nil {
+			return err
 		}
-		if unit.SavedOptions != nil && !cmd.Flags().Changed("allow") && !cmd.Flags().Changed("local") {
-			options = append(options, unit.SavedOptions[3:]...)
-		} else if len(allow) == 0 {
-			options = append(options, "--local")
+		previous := options
+		if cmd.Flags().Changed("port") {
+			options.Port = port
 		}
-		for _, network := range allow {
+		selection, err := webGatewaySelection(cmd, true)
+		if err != nil {
+			return err
+		}
+		selection.apply(&options)
+		switch {
+		case cmd.Flags().Changed("local"):
+			options.Local, _ = cmd.Flags().GetBool("local")
+			if options.Local {
+				options.Allow = nil
+			}
+		case cmd.Flags().Changed("allow"):
+			options.Allow = allow
+			options.Local = false
+		case selection.BindURL != nil && options.BindURL != "":
+			options.Local = false
+		}
+		limitInheritedNoAuth(previous, &options, selection)
+		// A gateway this service runs now shows what the saved options
+		// actually reached.
+		manifest, readErr := webui.ReadManifest(webui.ManifestPath())
+		if readErr == nil && webui.ManifestAlive(manifest) {
+			limitRecordedNoAuth(manifest, &options, selection)
+		}
+		for _, network := range options.Allow {
 			if _, err = webui.ParseNetwork(network); err != nil {
 				return err
 			}
-			options = append(options, "--allow", network)
 		}
+		if err = validateWebListener(options); err != nil {
+			return err
+		}
+		args := serviceArgs(options)
 		needsInstall, err := unit.NeedsInstall(cmd.Context())
 		if err != nil {
 			return err
 		}
 		if !needsInstall {
-			if err = unit.Refresh(cmd.Context(), options...); err != nil {
+			if err = unit.Refresh(cmd.Context(), args...); err != nil {
 				return err
+			}
+			// Compare with the gateway that is serving as well as with the
+			// old definition: a refresh whose restart failed has already
+			// saved the new one. The refreshed definition starts this
+			// installation, so a gateway from another build restarts too.
+			manifest, readErr = webui.ReadManifest(webui.ManifestPath())
+			upgrade := staleGateway(manifest)
+			changed := !previous.SameAllow(options) || gatewayDiffers(options, previous) || gatewayDiffers(options, manifest.Options) || upgrade
+			if readErr == nil && webui.ManifestAlive(manifest) && changed {
+				if err = unit.Stop(cmd.Context()); err != nil {
+					return err
+				}
+				if err = unit.Start(cmd.Context()); err != nil {
+					return err
+				}
+				replacement, err := waitWebManifest(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if replacement.PID == manifest.PID || gatewayDiffers(options, replacement.Options) {
+					return fmt.Errorf("%s is not serving the refreshed settings; run albedo web install again", unit.Name())
+				}
+				if upgrade {
+					if err = checkUpgraded(replacement, serviceByHand(unit)); err != nil {
+						return err
+					}
+				}
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "refreshed", unit.Name())
 			return err
 		}
-		manifest, err := webui.ReadManifest(webui.ManifestPath())
+		manifest, err = webui.ReadManifest(webui.ManifestPath())
 		if !unit.Registered() && err == nil && webui.ManifestAlive(manifest) {
 			return errors.New("stop the running gateway with albedo web --stop before installing its service")
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err = unit.Install(cmd.Context(), options...); err != nil {
+		if err = unit.Install(cmd.Context(), args...); err != nil {
 			return err
 		}
 		if _, err = waitWebManifest(cmd.Context()); err != nil {
@@ -76,11 +128,25 @@ func webInstall() *cobra.Command {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), "installed", unit.Name())
 		return err
 	}}
+	addWebGatewayFlags(cmd.Flags())
 	cmd.Flags().Bool("local", false, "serve loopback only")
 	cmd.Flags().IntVar(&port, "port", 4317, "port to serve on; 0 picks a free one")
 	cmd.Flags().StringArrayVar(&allow, "allow", nil, "allow a network; default is loopback only")
 	cmd.MarkFlagsMutuallyExclusive("local", "allow")
 	return cmd
+}
+
+// gatewayDiffers reports whether a gateway with the running options listens or
+// signs in differently from the requested ones. A request with neither --local
+// nor --allow leaves the networks to the daemon's saved ones, which the
+// gateway reads when it starts. A requested port of 0 accepts whatever port the
+// gateway took.
+func gatewayDiffers(requested, running webui.Options) bool {
+	daemonNetworks := !requested.Local && len(requested.Allow) == 0
+	port := listenPort(requested)
+	return requested.BindURL != running.BindURL || !sameAuthOverride(requested, running) ||
+		port != 0 && port != listenPort(running) ||
+		requested.Local != running.Local || !daemonNetworks && !requested.SameAllow(running)
 }
 
 func webUninstall() *cobra.Command {
@@ -95,7 +161,7 @@ func webUninstall() *cobra.Command {
 			return err
 		}
 		if unit.Declared {
-			return fmt.Errorf("%s belongs to an external declaration", unit.Name())
+			return externalWebServiceError(unit)
 		}
 		if unit.Registered() {
 			if err = unit.Remove(cmd.Context()); err != nil {
@@ -109,7 +175,7 @@ func webUninstall() *cobra.Command {
 
 func webStatus() *cobra.Command {
 	var jsonOutput bool
-	cmd := &cobra.Command{Use: "status", Short: "show web gateway and login service status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "status", Short: "show web server and login service status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		unit, err := loginservice.FindWeb(config.HomeDir())
 		if err != nil {
 			return err
@@ -154,4 +220,8 @@ func webStatus() *cobra.Command {
 	}}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print structured status")
 	return cmd
+}
+
+func externalWebServiceError(unit loginservice.WebUnit) error {
+	return fmt.Errorf("another tool manages %s. Change the service in that tool's configuration", unit.Name())
 }

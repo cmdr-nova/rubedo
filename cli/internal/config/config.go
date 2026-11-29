@@ -18,9 +18,7 @@ var providerNameRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // HomeDir returns the albedo configuration directory.
 func HomeDir() string {
-	settings := viper.New()
-	settings.SetEnvPrefix("ALBEDO")
-	settings.AutomaticEnv()
+	settings := environment()
 	if env := settings.GetString("home"); env != "" {
 		abs, err := filepath.Abs(env)
 		if err == nil {
@@ -33,6 +31,14 @@ func HomeDir() string {
 		return ".albedo"
 	}
 	return filepath.Join(home, ".albedo")
+}
+
+func environment() *viper.Viper {
+	settings := viper.New()
+	settings.SetEnvPrefix("ALBEDO")
+	settings.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	settings.AutomaticEnv()
+	return settings
 }
 
 // Settings represents a provider configuration. Its api key lives in the

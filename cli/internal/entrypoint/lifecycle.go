@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"albedo/cli/internal/cli"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/localdaemon"
 	"albedo/cli/internal/loginservice"
@@ -133,7 +134,17 @@ func (connector *connector) connectDirect(ctx context.Context, found localdaemon
 			return nil, confirmErr
 		}
 		if restart {
-			return checkedConnection(localdaemon.Upgrade(ctx, connector.options, found.Snapshot))
+			conn, err := checkedConnection(localdaemon.Upgrade(ctx, connector.options, found.Snapshot))
+			if err == nil {
+				// A gateway reconnects to the new daemon by itself, but it
+				// keeps its own binary; replace one from the old build too.
+				if replaced, webErr := cli.ReplaceStaleWeb(ctx, connector.options.ProjectRoot); webErr != nil {
+					fmt.Fprintf(connector.term.Err, "could not restart albedo web: %v\n", webErr)
+				} else if replaced {
+					fmt.Fprintln(connector.term.Err, "Restarted albedo web on this build.")
+				}
+			}
+			return conn, err
 		}
 	}
 	connector.chosen, err = checkedConnection(localdaemon.AttachOrLaunch(ctx, connector.options, found.Snapshot))
