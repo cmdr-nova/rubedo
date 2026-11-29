@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     env, fs,
+    future::Future,
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -379,15 +380,16 @@ async fn admit(
     })
     .await??;
     let signer = hello.signer.to_string();
-    let grant = if verify_proof(connection, daemon_id, &challenge, &hello, &proof).is_err() {
-        Grant::Denied
-    } else if !pace.wait(deadline).await {
-        Grant::Unavailable
-    } else {
+    let verified = verify_proof(connection, daemon_id, &challenge, &hello, &proof);
+    let grant = decide(verified, || async {
+        if !pace.wait(deadline).await {
+            return Grant::Unavailable;
+        }
         time::timeout_at(deadline, daemon.authenticate(&signer, &hello.purpose))
             .await
             .unwrap_or(Grant::Unavailable)
-    };
+    })
+    .await;
     // Pairing clients close this connection after the acknowledgement. Only
     // reconnects can carry application streams, so only an accepted reconnect
     // takes a slot. Taking one may replace this signer's oldest connection,
@@ -413,6 +415,20 @@ async fn admit(
             let _ = time::timeout_at(deadline + ACKNOWLEDGEMENT_GRACE, send.stopped()).await;
             Ok(None)
         }
+    }
+}
+
+/// The grant for a peer whose possession proof was checked. A failed proof is
+/// denied before `authenticate` runs, so a peer without the key never reaches
+/// the daemon, where a pairing would redeem the invitation.
+async fn decide<F, Fut>(verified: Result<()>, authenticate: F) -> Grant
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Grant>,
+{
+    match verified {
+        Err(_) => Grant::Denied,
+        Ok(()) => authenticate().await,
     }
 }
 
@@ -722,7 +738,7 @@ fn grant_outcome(status: StatusCode, problem: Option<&[u8]>) -> Grant {
 mod tests {
     use super::{
         Grant, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace, Roster, Slot,
-        Slots, grant_outcome, lock_within, read_limited,
+        Slots, decide, grant_outcome, lock_within, read_limited,
     };
     use crate::testgen;
     use reqwest::StatusCode;
@@ -811,6 +827,29 @@ mod tests {
             read_limited(response(vec![]), MAX_PROBLEM_BODY).await,
             Some(vec![])
         );
+    }
+
+    /// Decides with a counting stand-in for the pace and the daemon, which
+    /// answers `answer`, and returns the grant with the number of calls.
+    async fn decided(verified: albedo_iroh::Result<()>, answer: Grant) -> (Grant, u32) {
+        let calls = std::cell::Cell::new(0);
+        let grant = decide(verified, || async {
+            calls.set(calls.get() + 1);
+            answer
+        })
+        .await;
+        (grant, calls.get())
+    }
+
+    #[tokio::test]
+    async fn an_invalid_proof_never_reaches_the_daemon() {
+        for answer in [Grant::Accepted, Grant::InvitationUsed, Grant::Unavailable] {
+            assert_eq!(
+                decided(Err("bad proof".into()), answer).await,
+                (Grant::Denied, 0)
+            );
+            assert_eq!(decided(Ok(()), answer).await, (answer, 1));
+        }
     }
 
     #[test]
