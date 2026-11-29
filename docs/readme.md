@@ -75,5 +75,5 @@ The generated HTML is ignored by Git.
 - [HTTP workflows](http-api-workflows.md): create, submit, watch, edit, and
   recover.
 - Generated consumer references: [client](api-client.gen.md),
-  [extension](api-extension.gen.md), and
-  [transfer](api-internal-transfer.gen.md).
+  [extension](api-extension.gen.md), [transfer](api-internal-transfer.gen.md),
+  and [iroh companion](api-internal-companion.gen.md).

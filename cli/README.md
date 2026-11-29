@@ -6,7 +6,8 @@ and local web server for the daemon.
 Build or install all five executables with `go build -o bin/ ./cmd/albedo...` or
 `go install ./cmd/albedo...` from this directory. Keep them together. The
 dispatcher resolves companions beside its executable when needed. A missing
-companion exits 127 and an unlaunchable companion exits 126.
+companion exits 127 and an unlaunchable companion exits 126. Help uses the
+command you invoked, such as `albedo web` or `albedo-web`.
 
 - [`cmd/albedo`](cmd/albedo/main.go) builds the `albedo` executable.
   [`internal/cli`](internal/cli) parses commands and dispatches application

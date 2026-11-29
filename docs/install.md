@@ -1,8 +1,8 @@
 # Install
 
-Albedo is pre-alpha and runs on Linux and macOS. The Nix package is the easy
-way: it carries everything Albedo needs. Without Nix you build it from a
-checkout.
+Albedo is pre-alpha and runs on Linux and macOS. The Nix package includes the
+daemon, clients, hosted pairing companion, Python for the kernel, and headless
+Chrome for the agent's browser tools.
 
 ## With Nix
 
@@ -21,8 +21,7 @@ albedo
 
 The package installs `albedo` and four companion commands. `albedo-tui` opens
 the terminal client, `albedo-web` serves the browser client, `albedo-acp` speaks
-ACP over stdio, and `albedo-server` runs the daemon in the foreground. It also
-includes Python for the kernel and headless Chrome for browser work.
+ACP over stdio, and `albedo-server` runs the daemon in the foreground.
 
 To declare Albedo in your configuration and run its daemon as a login service,
 see [Manage Albedo with home-manager](home-manager.md).
@@ -37,8 +36,9 @@ conflicting files. Debian and RPM upgrades can replace them.
 To build from a checkout, you need:
 
 - [Gleam](https://gleam.run) 1.19 or newer, with Erlang/OTP 29
-- [Go](https://go.dev) 1.26 or newer
+- [Go](https://go.dev) 1.27.3 or newer
 - Python 3.14 or newer and `uv`
+- Rust 1.96 or newer and Cargo for the daemon's hosted pairing companion
 - Node.js for the [web client](web.md) or [Photon iMessage](photon.md)
 
 ```sh
@@ -46,6 +46,7 @@ git clone https://tangled.org/okami.mom/albedo
 cd albedo
 uv sync --locked --project python
 (cd apps/albedo && gleam build)
+cargo build --locked --release --manifest-path native/iroh/Cargo.toml --target-dir native/iroh/target
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
 albedo
 ```
@@ -59,6 +60,11 @@ set `ALBEDO_ROOT` to its new path. Run `uv sync --locked --project python` again
 when an update changes the kernel lockfile. If you use the web client, also
 rebuild it and restart the gateway after an update. See
 [Updating the web client](web.md#updating).
+
+The checkout daemon finds its companion under `native/iroh/target/release`.
+Repeat the Cargo build when updating Albedo. Run
+[`albedo pair`](web.md#pair-a-hosted-browser) to connect a browser on another
+device.
 
 ## First run
 

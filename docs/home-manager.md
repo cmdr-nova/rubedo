@@ -80,12 +80,42 @@ connects to the local daemon and can start it on demand. Set
 ```
 
 By default, `services.albedo.web.allowedNetworks` is `null`. Like `albedo web`,
-the gateway uses saved networks first. With none saved it serves the tailnet
-when available, or loopback alone otherwise. Set `allowedNetworks = [];` for
-loopback only, or set a list such as `[ "192.168.1.0/24" ]` to select networks.
+the gateway uses saved networks first. With none saved and no explicit bind URL,
+it serves the tailnet when available, or loopback alone otherwise. Set
+`allowedNetworks = [];` for loopback only, or set a list such as
+`[ "192.168.1.0/24" ]` to select networks.
+
+Set `services.albedo.web.bindURL` to choose the address explicitly. For example,
+the following listens on all IPv4 interfaces and admits clients on the given
+network and loopback.
+
+```nix
+services.albedo.web = {
+  enable = true;
+  bindURL = "http://0.0.0.0:4317";
+  allowedNetworks = [ "192.168.1.0/24" ];
+};
+```
+
+If the URL omits its port, the gateway uses `services.albedo.web.port`. For an
+explicit loopback listener, use `"http://127.0.0.1"`. With a non-loopback bind
+URL and no explicit or saved network filters, peers can connect wherever the
+listener is reachable. An empty `allowedNetworks` list requires a loopback
+listener.
+
+With `services.albedo.web.noAuth = null;` (the default), loopback-only gateways
+open without sign-in. Non-loopback listeners, public URLs, and Tailscale Serve
+require sign-in. Set `noAuth = false;` to require sign-in even on loopback, or
+`noAuth = true;` to disable it. When sign-in is disabled, every peer that can
+reach the gateway and passes its network filters can control the daemon without
+signing in. For this service, Home Manager supplies `bindURL` and `noAuth`
+independently of the CLI configuration and environment.
+
 The package defaults to `services.albedo.package`. The gateway uses the same
 home and writes to `web.log`. Use `albedo web status --json` to inspect it and
-`albedo web` to open the sign-in link.
+`albedo web` to open its link. See
+[web access](web.md#use-it-from-your-other-devices) for standalone gateway
+options.
 
 Before enabling the declaration, stop a detached gateway with
 `albedo web --stop` or remove a CLI-installed web service with

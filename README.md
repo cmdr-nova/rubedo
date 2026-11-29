@@ -24,7 +24,10 @@ links API contracts and operator guides.
 
 ## Build and install
 
-The CLI uses the Charm stack.
+Follow the [install guide](docs/install.md) to install Albedo with its daemon
+and hosted pairing companion.
+
+To build or install the Go clients separately:
 
 ```sh
 # build native go cli
@@ -49,9 +52,9 @@ or embed the root at install time:
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
 ```
 
-The default Nix package includes the client, compiled server, Python runtime,
-and Chrome Headless Shell for browser automation. The development shell also
-includes the browser:
+The default Nix package includes the clients, daemon, hosted pairing companion,
+Python runtime, and Chrome Headless Shell for browser automation. The
+development shell also includes the browser:
 
 ```sh
 nix build .#albedo
@@ -69,11 +72,11 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
-To build the daemon without Nix, use a Gleam version that satisfies
-[`apps/albedo/gleam.toml`](apps/albedo/gleam.toml).
+To build the daemon and hosted pairing companion from the checkout:
 
 ```sh
 (cd apps/albedo && gleam build)
+cargo build --locked --release --manifest-path native/iroh/Cargo.toml --target-dir native/iroh/target
 ```
 
 To install the client and declare a login user service with home-manager, import
@@ -103,6 +106,9 @@ albedo sessions send SESSION_ID "message"
 
 Session IDs can be shortened to any unique prefix. Run `albedo --help` or
 `albedo COMMAND --help` for command options.
+
+Run `albedo pair` to
+[connect a hosted browser](docs/web.md#pair-a-hosted-browser).
 
 To inspect disk usage without starting the daemon, run `albedo storage --json`
 or `albedo storage --sessions`. Offline database inspection and cleanup use the
@@ -152,8 +158,9 @@ npm --prefix web run build
 ```
 
 `albedo web` finds or starts the daemon the same way the terminal client does,
-and keeps the daemon's token to itself. It prints a link that signs the browser
-in, so don't share it. On a Tailscale-connected host, it automatically shares
+and keeps the daemon's token to itself. On this computer alone it opens
+directly. Shared on a network, it prints a link that signs the browser in, so
+don't share that link. On a Tailscale-connected host, it automatically shares
 with the tailnet when no explicit or saved networks are selected. Saved networks
 also apply on later launches. Use `albedo web --local` for local-only serving:
 

@@ -61,6 +61,58 @@ It preserves the record and does not authorize attachment, shutdown, or launch.
 Stop that daemon with its matching client, then launch the protocol 4 client.
 The current client does not call older API routes.
 
+## Hosted browser companion
+
+The daemon starts `albedo-iroh` when you first create a
+[hosted browser invitation](web.md#pair-a-hosted-browser), and at daemon startup
+while pairing is on. The packaged and checkout launchers select their bundled
+executable. Set `ALBEDO_IROH_BIN` to override that path. A daemon with neither a
+bundled path nor an override searches its own `PATH`.
+
+The companion registers with the relay saved by
+`albedo pair config --relay <origin>` or the **relay** field in **settings →
+pairing**. Saving a different relay restarts the companion at once while pairing
+is on. With none saved, the daemon uses `ALBEDO_IROH_RELAY` from its
+environment, which it reads when the companion starts. Home Manager sets that
+variable from `services.albedo.irohRelay`. With neither, the daemon uses the
+built-in relay. New invitations carry the selected relay. Browsers that saved
+the old relay need a fresh invitation. The web client connects to whichever
+relay the invitation names.
+
+The companion keeps its endpoint key in `iroh/` under the daemon home. Its
+bearer token lasts for the life of the companion process and grants access to
+the pairing callbacks and browser routes on daemon loopback.
+
+The [hosted lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam)
+restarts the companion with a fresh bearer and backs off after failed starts.
+The daemon's local listener stays available while the actor retries, with the
+wait between starts capped at 60 seconds. A lost companion clears the
+outstanding invitation. The actor bounds each wait for an invitation. A newer
+request replaces a pending wait, and disabling pairing cancels it. The daemon
+preserves the opt-in flag and browser grants in `iroh-grants.json`. It closes
+the companion's input pipe on disable or daemon exit, which tells the companion
+to shut down.
+
+[The companion API](api-internal-companion.gen.md) uses the browser's proven
+Ed25519 public signing key. Gleam checks membership on each new request. The
+companion also checks about once per second for each active connection. It
+closes the connection when a check says the grant is gone, or after four checks
+in a row that the daemon could not answer. Revocation leaves previously admitted
+work running. A revoked key stays revoked. The browser creates a new key when
+you pair again.
+
+The actor updates the last-connected date on an accepted pairing or reconnect.
+The companion's membership polls and API traffic leave this date alone. A live
+list reads the updated value immediately. Connection-only writes batch across
+browsers on a one-minute timer. Grant changes also save the latest dates, and a
+daemon exit before a flush can lose recent connection dates. The private version
+1 file stores the opt-in, grants, and revoked public signing keys.
+
+Restoring an older copy of `iroh-grants.json` can restore a revoked grant and
+turn paired connections back on. If you restore a daemon home with its old
+endpoint key, review the grants and opt-in before making the companion
+reachable.
+
 ## Daemon log
 
 [`localdaemon`](../cli/internal/localdaemon/log.go) rotates `daemon.log` at
