@@ -25,7 +25,10 @@ use tokio::{
     time,
 };
 
-use super::{Daemon, Gate, MAX_STREAMS_PER_CONNECTION, Pace, Slots, admit, serve_peer, transport};
+use super::{
+    Daemon, Gate, MAX_LONG_STREAMS_PER_CONNECTION, MAX_STREAMS_PER_CONNECTION, Pace, Slots, admit,
+    serve_peer, transport,
+};
 
 pub const SIGNER: &str = "4f3c0a7b9e1d2c5f6a8b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7";
 pub const TOKEN: &str = "test-helper-token";
@@ -222,6 +225,24 @@ pub async fn exchange(
     let response: Response = read_json(&mut recv).await?;
     let body = recv.read_to_end(1 << 20).await?;
     Ok((response, body))
+}
+
+/// Opens an event stream and sends its request, leaving the response to
+/// the caller.
+pub async fn event_stream(
+    connection: Connection,
+    path: &str,
+) -> Result<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream)> {
+    let (mut send, recv) = connection.open_bi().await?;
+    let request = Request::Http(HttpRequest {
+        method: "GET".into(),
+        path: path.into(),
+        headers: vec![("accept".into(), "text/event-stream".into())],
+        body_bytes: 0,
+    });
+    write_json(&mut send, &request).await?;
+    send.finish()?;
+    Ok((send, recv))
 }
 
 /// Waits until `ready` holds, polling, or fails after five seconds.
@@ -513,4 +534,57 @@ async fn a_forged_proof_is_denied_before_the_daemon_hears_of_it() {
         Grant::Accepted
     );
     assert_eq!(callbacks(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn long_lived_streams_never_take_the_handlers_short_requests_need() {
+    // The daemon never answers an event stream, so each one keeps its
+    // handler for the whole test, as an open event stream does.
+    let daemon = FakeDaemon::start(handler(|seen: Seen| async move {
+        if seen.path.starts_with("/events/") {
+            std::future::pending::<()>().await;
+        }
+        (200, vec![], seen.path.into_bytes())
+    }))
+    .await;
+    let peer = admitted_connection(&daemon).await;
+    let connection = peer.connection.clone();
+    let mut held = Vec::new();
+    for n in 0..MAX_LONG_STREAMS_PER_CONNECTION {
+        held.push(
+            event_stream(connection.clone(), &format!("/events/{n}"))
+                .await
+                .unwrap(),
+        );
+    }
+    eventually(|| daemon.paths().len() == MAX_LONG_STREAMS_PER_CONNECTION).await;
+    // One more long-lived stream is refused at once instead of waiting.
+    let (_send, mut recv) = event_stream(connection.clone(), "/events/over")
+        .await
+        .unwrap();
+    let refused: Response = time::timeout(Duration::from_secs(10), read_json(&mut recv))
+        .await
+        .expect("the stream past the budget was not answered")
+        .unwrap();
+    assert_eq!(refused.status, 503);
+    assert!(!daemon.paths().contains(&"/events/over".to_owned()));
+    // Short requests still have every one of their handlers.
+    let short: Vec<_> = (0..MAX_STREAMS_PER_CONNECTION)
+        .map(|n| {
+            let connection = connection.clone();
+            tokio::spawn(
+                async move { exchange(connection, "GET", &format!("/free/{n}"), b"").await },
+            )
+        })
+        .collect();
+    for (n, request) in short.into_iter().enumerate() {
+        let (response, body) = time::timeout(Duration::from_secs(10), request)
+            .await
+            .expect("a short request waited behind the event streams")
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(body, format!("/free/{n}").into_bytes());
+    }
+    drop(held);
 }

@@ -360,10 +360,16 @@ and it displays daemon data.
 
 [`iroh-transport.ts`](../web/src/lib/iroh-transport.ts) uses the WebAssembly
 bindings for daemon requests and for event and terminal sockets. Each exchange
-uses its own bidirectional QUIC stream. `albedo-iroh` serves at most 32 streams
-of one connection at a time, and up to eight more wait unaccepted. A further
-exchange waits in the browser until a stream finishes. Do not reset a stream for
-being over that budget: the page caches a failed artifact file as missing. The
+uses its own bidirectional QUIC stream. `albedo-iroh` serves at most 32 short
+requests of one connection at a time, and up to eight more wait unaccepted. A
+further request waits in the browser until a stream finishes. Do not reset a
+stream for being over that budget: the page caches a failed artifact file as
+missing. Sockets and event streams hold their stream until it closes, so they
+have a separate budget of 16 per connection: the event socket and fifteen
+terminals. A long-lived stream past it gets a 503 problem with code
+`iroh_streams_busy` at once, because waiting would hold a short request's
+handler. Do not let long-lived streams share the short budget: one event socket
+and 31 terminals would leave every short request waiting. The
 [transport test](../native/iroh/src/transport_test.rs) runs the serving loop
 over a local iroh connection against a stand-in daemon. The binding reports a
 closed connection to the transport, and the transport reconnects. It does not

@@ -333,7 +333,12 @@ fn upload(
     )
 }
 
-async fn write_problem(send: &mut SendStream, status: u16, code: &str, detail: &str) -> Result<()> {
+pub async fn write_problem(
+    send: &mut SendStream,
+    status: u16,
+    code: &str,
+    detail: &str,
+) -> Result<()> {
     let headers = vec![("content-type".into(), "application/problem+json".into())];
     write_json(send, &Response { status, headers }).await?;
     let body = serde_json::to_vec(&serde_json::json!({

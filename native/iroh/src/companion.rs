@@ -89,24 +89,31 @@ const CLOSE_NORMAL: u32 = 0;
 /// The application close code for a connection replaced by a newer one from
 /// the same signer. The browser treats it like any other transport close.
 const CLOSE_REPLACED: u32 = 1;
-/// Stream handlers one admitted connection may run at once. An exchange past
-/// it waits, either unaccepted in the transport or in the browser's `open_bi`,
-/// instead of being reset. A reset would fail the request, and the page
-/// caches a failed artifact file as missing.
-///
-/// The long-lived streams share this budget: the page keeps one event socket
-/// and one socket per open terminal, and falls back to one event stream per
-/// followed session only when sockets fail. That leaves most of the budget
-/// for short requests such as an artifact's files, which finish and free
-/// their handler. Each handler can hold a loopback connection to the daemon,
-/// and the companion admits `MAX_CONNECTIONS` connections, so the product of
-/// the two bounds what it asks of the daemon.
+/// Handlers for short requests one admitted connection may run at once. An
+/// exchange past it waits, either unaccepted in the transport or in the
+/// browser's `open_bi`, instead of being reset. A reset would fail the
+/// request, and the page caches a failed artifact file as missing. Short
+/// requests, such as an artifact's files, finish and free their handler, so
+/// a burst waits only briefly.
 const MAX_STREAMS_PER_CONNECTION: usize = 32;
-/// Streams the peer may open beyond the handler budget. They wait unaccepted
-/// until a handler is free. QUIC announces new stream credit only after more
-/// than an eighth of the advertised streams have closed, so without these a
-/// freed handler would sit idle while the next exchange waited for credit.
-/// Eight is more than an eighth of the 40 streams advertised.
+/// Handlers for long-lived streams, which hold theirs until they close: the
+/// page keeps one event socket and one socket per open terminal, and falls
+/// back to one event stream per followed session only when sockets fail.
+/// They have their own budget so they can never take every handler and
+/// leave a short request waiting forever. Sixteen covers the event socket
+/// and fifteen terminals in one page. A long-lived stream past it is
+/// refused at once with 503, because waiting would hold a short handler.
+///
+/// Each handler can hold a loopback connection to the daemon, and the
+/// companion admits `MAX_CONNECTIONS` connections, so the product of the
+/// budgets and that bound limits what it asks of the daemon.
+const MAX_LONG_STREAMS_PER_CONNECTION: usize = 16;
+/// Streams the peer may open beyond the handler budgets. They wait
+/// unaccepted until a handler is free. QUIC announces new stream credit only
+/// after more than an eighth of the advertised streams have closed, so
+/// without these a freed handler would sit idle while the next exchange
+/// waited for credit. Eight is more than an eighth of the 56 streams
+/// advertised.
 const WAITING_STREAMS: usize = 8;
 /// Consecutive membership polls that may fail before the connection closes.
 /// The daemon's pairing actor can be briefly busy writing its file.
@@ -411,9 +418,10 @@ async fn serve_peer(
     slot: &mut Slot,
 ) -> Result<Ended> {
     connection.set_max_concurrent_bi_streams(VarInt::from_u32(
-        (MAX_STREAMS_PER_CONNECTION + WAITING_STREAMS) as u32,
+        (MAX_STREAMS_PER_CONNECTION + MAX_LONG_STREAMS_PER_CONNECTION + WAITING_STREAMS) as u32,
     ));
     let streams = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONNECTION));
+    let long_streams = Arc::new(Semaphore::new(MAX_LONG_STREAMS_PER_CONNECTION));
     let mut membership = Membership::default();
     // One check is in flight at a time, and the next starts one interval after
     // the previous answer, so a slow daemon is never polled back to back.
@@ -436,9 +444,11 @@ async fn serve_peer(
                 check.set(next_check());
             }
             _ = connection.closed() => return Ok(Ended::Finished),
-            // A handler is free before the next stream is taken, so a stream
-            // the transport could not yet credit back waits rather than being
-            // reset. Both waits drop cleanly when another branch wins.
+            // A short handler is free before the next stream is taken, so a
+            // stream the transport could not yet credit back waits rather
+            // than being reset. Both waits drop cleanly when another branch
+            // wins. A long-lived stream trades it for a long handler once its
+            // request is read.
             (permit, request) = async {
                 let permit = streams
                     .clone()
@@ -451,9 +461,15 @@ async fn serve_peer(
                 let daemon = daemon.clone();
                 let signer = signer.to_owned();
                 let stream = NEXT_STREAM.fetch_add(1, Ordering::Relaxed);
+                let handlers = Handlers {
+                    short: permit,
+                    long: long_streams.clone(),
+                };
                 tokio::spawn(async move {
-                    let _permit = permit;
-                    if serve_stream(&daemon, &signer, stream, &mut send, recv).await.is_err() {
+                    if serve_stream(&daemon, &signer, stream, &mut send, recv, handlers)
+                        .await
+                        .is_err()
+                    {
                         // A partial response needs to surface as a read error.
                         let _ = send.reset(1u32.into());
                     }
@@ -721,12 +737,35 @@ impl Drop for Slot {
     }
 }
 
+/// The handler a stream holds: a short one from the start, and a long one
+/// from `long` once its request turns out to be long-lived.
+struct Handlers {
+    short: OwnedSemaphorePermit,
+    long: Arc<Semaphore>,
+}
+
+/// Whether a request holds its stream open until one side closes it: a
+/// socket, or an event stream.
+fn long_lived(request: &Request) -> bool {
+    match request {
+        Request::Socket { .. } => true,
+        Request::Http(request) => {
+            request.method.eq_ignore_ascii_case("GET")
+                && request.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("accept")
+                        && value.to_ascii_lowercase().contains("text/event-stream")
+                })
+        }
+    }
+}
+
 async fn serve_stream(
     daemon: &Daemon,
     signer: &str,
     stream: u64,
     send: &mut SendStream,
     mut recv: RecvStream,
+    handlers: Handlers,
 ) -> Result<()> {
     let stopped = send.stopped();
     let mut delivery = Delivery::Plain;
@@ -735,6 +774,25 @@ async fn serve_stream(
         _ = stopped => Ok(()),
         outcome = async {
             let request = time::timeout(PROTOCOL_TIMEOUT, read_json(&mut recv)).await??;
+            // Held until the exchange ends.
+            let _handler = if long_lived(&request) {
+                let Ok(long) = handlers.long.try_acquire_owned() else {
+                    drop(handlers.short);
+                    upstream::write_problem(
+                        send,
+                        503,
+                        "iroh_streams_busy",
+                        "Too many sockets and event streams are open on this connection.",
+                    )
+                    .await?;
+                    send.finish()?;
+                    return Ok(());
+                };
+                drop(handlers.short);
+                long
+            } else {
+                handlers.short
+            };
             match request {
                 Request::Http(request) => {
                     daemon.http(signer, stream, request, send, recv, &mut delivery).await
