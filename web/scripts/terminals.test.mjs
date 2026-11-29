@@ -100,9 +100,12 @@ test('a retry after a failed connection attaches to the same shell', () => {
   client.dispose();
 });
 
-// Any mix of drops, retries, and restarts replaces the shell exactly once per
-// restart, and never otherwise.
-test('each restart replaces the shell once, whatever the connection does', () => {
+// Any mix of drops, retries, and restarts asks the daemon for exactly one new
+// shell per restart, and never otherwise. A restart asks over the open socket,
+// or else in the address of the socket it opens next. That socket may never
+// open, and then the daemon never sees the request: this counts what the
+// client asks for, not shells the daemon replaced.
+test('each restart asks for one new shell, whatever the connection does', () => {
   // `timer` is the automatic reconnect a drop schedules two seconds later.
   const step = fc.constantFrom('open', 'drop', 'timer', 'reconnect', 'restart');
   check(
