@@ -80,9 +80,7 @@ func New(dist string, upstream Upstream, noAuth bool) (*Server, error) {
 
 func loadSignInKey() (string, error) {
 	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
+	rand.Read(raw) // ends the process rather than return an error
 	key := hex.EncodeToString(raw)
 	file, err := os.OpenFile(KeyPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
