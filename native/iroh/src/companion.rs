@@ -280,9 +280,8 @@ pub async fn run() -> Result<()> {
                 command = commands.recv() => match command {
                     None => break,
                                         Some(Command::Retire(stream)) => {
-                        retire.send_replace(Some(stream));
                         // The answer may already be gone with its stream.
-                        if !shared.serving(stream) {
+                        if !shared.retire(&retire, stream) {
                             let daemon = daemon.clone();
                             tokio::spawn(async move { daemon.delivered(stream).await });
                         }
@@ -450,6 +449,10 @@ struct Shared {
     /// The stream to drain once the daemon retires this companion.
     retire: watch::Receiver<Option<u64>>,
     streams: Arc<Mutex<HashMap<u64, u64>>>,
+    /// Runs as a stream's exchange ends, in the same poll, so a test can
+    /// signal retirement exactly then.
+    #[cfg(test)]
+    answered: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
 impl Shared {
@@ -465,6 +468,8 @@ impl Shared {
             pace: Arc::new(Pace::new(CALLBACK_INTERVAL, CALLBACK_BURST)),
             retire,
             streams: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(test)]
+            answered: None,
         }
     }
 
@@ -472,12 +477,26 @@ impl Shared {
         *self.retire.borrow()
     }
 
-    /// Whether `stream` is still being served.
-    fn serving(&self, stream: u64) -> bool {
-        self.streams
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(&stream)
+    /// Signals the retirement that drains `stream`, and tells whether
+    /// `stream` is still served. If it is, its handler confirms delivery;
+    /// otherwise the caller must. This and `settle` take the same lock, so
+    /// exactly one side confirms whichever comes first.
+    fn retire(&self, signal: &watch::Sender<Option<u64>>, stream: u64) -> bool {
+        let streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        signal.send_replace(Some(stream));
+        streams.contains_key(&stream)
+    }
+
+    /// Called once `stream`'s exchange has ended. Tells whether a retirement
+    /// drains it, in which case it stays served until its handler confirms
+    /// delivery and calls `forget`. Otherwise it is forgotten now.
+    fn settle(&self, stream: u64) -> bool {
+        let mut streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        let drained = self.retiring() == Some(stream);
+        if !drained {
+            streams.remove(&stream);
+        }
+        drained
     }
 
     /// Whether connection `connection` serves `stream`.
@@ -735,7 +754,6 @@ async fn serve_peer(
                         // A partial response needs to surface as a read error.
                         let _ = send.reset(1u32.into());
                     }
-                    shared.forget(stream);
                 });
             }
         }
@@ -1094,6 +1112,10 @@ async fn serve_stream(
                 Request::Socket { path } => daemon.socket(route.signer, path, send, recv).await,
             }?;
             send.finish()?;
+            #[cfg(test)]
+            if let Some(answered) = &shared.answered {
+                answered(route.stream);
+            }
             Result::Ok(())
         };
         tokio::pin!(exchange);
@@ -1128,7 +1150,10 @@ async fn serve_stream(
             }
         }
     };
-    if let Some(deadline) = deadline {
+    // The retirement may have come after the last check, even as the
+    // exchange ended, and this stream must still confirm it.
+    if shared.settle(route.stream) {
+        let deadline = deadline.unwrap_or_else(|| Instant::now() + DELIVERY_WAIT);
         // The browser has every byte once its transport acknowledges them.
         // When the answer failed, the browser is gone or stalled, so there
         // is nothing to wait for. Either way the daemon may close this
@@ -1137,6 +1162,7 @@ async fn serve_stream(
             let _ = time::timeout_at(deadline, send.stopped()).await;
         }
         daemon.delivered(route.stream).await;
+        shared.forget(route.stream);
     }
     outcome
 }

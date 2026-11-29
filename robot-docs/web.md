@@ -540,11 +540,16 @@ It stops the membership checks too, because the retired credential would fail
 them and close the connection early. It gives the named answer two seconds from
 the signal, headers and body together, for the browser's transport to
 acknowledge every byte. It then calls `POST /server/iroh/delivered/{stream}`.
-The actor accepts only the retiring credential and that stream. It closes the
-helper on that call, when the helper exits, after five seconds, when the app
-that asked is removed, or on a local disable. Do not move the reply ahead of the
-close instead: the close discards bytes still in flight. Local callers keep the
-immediate close.
+The signal and the answer reach the helper on separate channels, in either
+order, so the signal can land after the stream finished or as its exchange ends.
+Exactly one side confirms: the stream, when it ends and finds itself retired, or
+the command, when the stream is already gone. Both decide under the lock on the
+helper's stream table, so keep that check after the exchange ends rather than
+only inside the serving loop. The actor accepts only the retiring credential and
+that stream. It closes the helper on that call, when the helper exits, after
+five seconds, when the app that asked is removed, or on a local disable. Do not
+move the reply ahead of the close instead: the close discards bytes still in
+flight. Local callers keep the immediate close.
 
 A paired browser moves the relay in stages, and the "Relay moves" section of the
 [iroh actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) states the

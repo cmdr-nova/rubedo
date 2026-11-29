@@ -167,6 +167,17 @@ pub struct Companion {
 
 impl Companion {
     pub async fn start(daemon: &FakeDaemon, browser: QuicTransportConfig) -> Self {
+        Self::start_retiring_on_answer(daemon, browser, false).await
+    }
+
+    /// `start`, but when `retire_on_answer` is set each stream's exchange
+    /// signals the retirement that drains that stream as it ends, in the
+    /// poll that ends it.
+    pub async fn start_retiring_on_answer(
+        daemon: &FakeDaemon,
+        browser: QuicTransportConfig,
+        retire_on_answer: bool,
+    ) -> Self {
         let server = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .alpns(vec![ALPN.to_vec()])
@@ -176,7 +187,14 @@ impl Companion {
             .unwrap();
         let address = server.addr();
         let (retire, retiring) = watch::channel(None);
-        let shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
+        let retire = Arc::new(retire);
+        let mut shared = Shared::new(Arc::new(Daemon::new(daemon.port, TOKEN).unwrap()), retiring);
+        if retire_on_answer {
+            let retire = retire.clone();
+            shared.answered = Some(Arc::new(move |stream| {
+                retire.send_replace(Some(stream));
+            }));
+        }
         let close = Arc::new(Notify::new());
         let closing = close.clone();
         tokio::spawn(async move {
@@ -201,7 +219,7 @@ impl Companion {
         Self {
             address,
             browser,
-            retire: Arc::new(retire),
+            retire,
             close,
         }
     }
@@ -360,10 +378,10 @@ type Signal = Arc<Mutex<Option<Arc<watch::Sender<Option<u64>>>>>>;
 
 /// A stand-in daemon that retires the companion on `PATCH /server/iroh`: it
 /// signals retirement for the request's stream, as the pairing actor does
-/// before it answers, and answers with `answer`, or never when that is
-/// `None`. `/held` requests are never answered. Each confirmation's stream
-/// and bearer go to the returned receiver, with the stream the retiring
-/// request named.
+/// before it answers, when the signal holds a companion, and answers with
+/// `answer`, or never when that is `None`. `/held` requests are never
+/// answered. Each confirmation's stream and bearer go to the returned
+/// receiver, with the stream the retiring request named.
 async fn retiring_daemon(
     answer: Option<usize>,
 ) -> (
@@ -383,8 +401,9 @@ async fn retiring_daemon(
             if seen.path == "/server/iroh" {
                 let stream = seen.headers["x-albedo-iroh-stream"].clone();
                 *named.lock().unwrap() = stream.clone();
-                let sender = retire.lock().unwrap().clone().expect("no companion");
-                sender.send_replace(Some(stream.parse().unwrap()));
+                if let Some(sender) = retire.lock().unwrap().clone() {
+                    sender.send_replace(Some(stream.parse().unwrap()));
+                }
                 let Some(bytes) = answer else {
                     std::future::pending::<()>().await;
                     unreachable!();
@@ -740,6 +759,25 @@ async fn retiring_cancels_every_stream_but_the_one_it_drains() {
     .await;
     assert!(!matches!(late, Ok(Ok(_))), "{late:?}");
     assert!(!daemon.paths().contains(&"/late".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retirement_that_lands_as_the_answer_ends_is_still_confirmed() {
+    // The retirement reaches the helper apart from the answer, so it can land
+    // after the stream's last look at it, in the poll that ends the exchange.
+    let (daemon, mut confirmations, _signal) = retiring_daemon(Some(64)).await;
+    let companion =
+        Companion::start_retiring_on_answer(&daemon, QuicTransportConfig::builder().build(), true)
+            .await;
+    let peer = companion.connect().await;
+    let (mut recv, response) = retiring_request(&peer.connection).await;
+    assert_eq!(response.status, 200);
+    assert_eq!(recv.read_to_end(1024).await.unwrap(), vec![b'r'; 64]);
+    let (stream, _, named) = time::timeout(Duration::from_secs(10), confirmations.recv())
+        .await
+        .expect("no confirmation")
+        .unwrap();
+    assert_eq!(stream, named);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
