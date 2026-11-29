@@ -457,8 +457,13 @@ decodes zstd through `DecompressionStream`, so the decoder ships in the
 bindings. It is the pure-Rust `ruzstd` crate, and only the WebAssembly build and
 the helper's tests compile it.
 
-The decoder takes one block at a time, so one block of input never expands past
-128 KiB at once. It discards a skippable frame as its bytes arrive, so a large
+The decoder takes one block at a time. The format caps a block's output at 128
+KiB, but `ruzstd` checks that cap only while it runs a block's sequences. A
+malformed block can still decode to about 1.1 MiB: up to 1 MiB of literals from
+its 20-bit size field, plus 128 KiB of sequence output. The decoder also holds
+back the frame's window until the frame ends. One read therefore holds at most
+the window, one block of input, and one block's output, about 9.3 MiB under the
+8 MiB window cap. It discards a skippable frame as its bytes arrive, so a large
 one costs no memory. It refuses a frame whose window is larger than 8 MiB, the
 same cap the [CLI](../cli/internal/daemon/coding.go) uses. The daemon's frames
 declare at most 64 KiB. The decoder checks a frame's checksum and declared

@@ -171,8 +171,12 @@ struct Frame {
 
 /// Decodes a zstd stream that arrives in pieces of any size. Feed input with
 /// [`push`](Self::push) and take output with [`next`](Self::next), which
-/// decodes at most one block per call, so a highly compressed block never
-/// expands more than 128 KiB at a time.
+/// decodes at most one block per call. The format allows a block 128 KiB of
+/// output, but ruzstd checks a compressed block's output only while it runs
+/// sequences: its literals may claim up to the 20-bit size field's 1 MiB, and
+/// its sequences may add 128 KiB more. The decoder therefore holds at most the
+/// frame's window, one block of input, and about 1.1 MiB of one block's
+/// output, and one call returns at most the window and that output.
 pub struct Decoder {
     frames: FrameDecoder,
     input: Vec<u8>,
@@ -352,6 +356,10 @@ mod tests {
     use super::{Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, ask, coded};
     use crate::testgen::{self, Rng};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+    /// The most one block decodes to: 1 MiB of literals and a block of
+    /// sequence output, as the decoder's documentation states.
+    const MAX_BLOCK_OUTPUT: usize = (1 << 20) + MAX_BLOCK;
 
     /// The window, in bytes, that a frame's window descriptor declares.
     fn window(descriptor: u8) -> usize {
@@ -589,6 +597,40 @@ mod tests {
         assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
         let (empty, _) = flushed_frame(&mut rng, &[], 0, Some(0));
         assert_eq!(decode(&mut rng, &empty, |_| 0, &[]).unwrap(), b"");
+    }
+
+    #[test]
+    fn one_step_decodes_at_most_one_block() {
+        testgen::run("one_step_decodes_at_most_one_block", 20, |rng| {
+            // Compressed blocks of RLE literals and no sequences. Each claims
+            // up to the literals field's limit, past the format's block size,
+            // which ruzstd does not check for such a block.
+            let descriptor = rng.between(0, 13 << 3) as u8;
+            let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
+            frame.extend_from_slice(&[0, descriptor]);
+            let blocks = 1 + rng.below(12);
+            let mut total = 0;
+            for n in 0..blocks {
+                let literals = rng.between(1, (1 << 20) - 1) as u32;
+                total += literals as usize;
+                let last = u32::from(n + 1 == blocks);
+                let header = last | 2 << 1 | 5 << 3;
+                frame.extend_from_slice(&header.to_le_bytes()[..3]);
+                frame.push((1 | 3 << 2 | (literals & 0xF) << 4) as u8);
+                frame.push((literals >> 4) as u8);
+                frame.push((literals >> 12) as u8);
+                frame.extend_from_slice(&[b'a', 0]);
+            }
+            let mut decoder = Decoder::new();
+            decoder.push(&frame);
+            let mut out = 0;
+            while let Some(bytes) = decoder.next().unwrap() {
+                assert!(bytes.len() <= window(descriptor) + MAX_BLOCK_OUTPUT);
+                out += bytes.len();
+            }
+            decoder.finish().unwrap();
+            assert_eq!(out, total);
+        });
     }
 
     #[test]
