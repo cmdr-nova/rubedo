@@ -259,6 +259,7 @@ pub fn handle_measuring(
           200,
           json.object([
             #("enabled", json.bool(listing.enabled)),
+            #("measures_relay", json.bool(listing.measures)),
             #(
               "browsers",
               json.array(listing.browsers, iroh_grants.browser_json),

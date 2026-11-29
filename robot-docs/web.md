@@ -550,7 +550,10 @@ The choice is measured only in two cases. `pairing.measures` holds when pairing
 is off, nothing is saved or set, no choice is saved, and no app is paired; the
 invitation that turns pairing on then measures. A relay reset with no
 `ALBEDO_IROH_RELAY` measures again and reaches the actor as
-`pairing.Remeasured`. Both run
+`pairing.Remeasured`. The listing reports `pairing.measures` as
+`measures_relay`. Clients read it to say whether the next invitation measures,
+and do not infer that from `relay_source` or `enabled`: a home paused with an
+app paired is `unchosen` but does not measure. Both run
 [`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam),
 which runs `albedo-iroh nearest <candidates>` with an 8-second deadline
 (`iroh_relay.nearest_ms`), and the helper's

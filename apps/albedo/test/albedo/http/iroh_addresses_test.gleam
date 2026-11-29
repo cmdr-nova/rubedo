@@ -681,6 +681,38 @@ pub fn the_relays_are_measured_only_when_a_choice_is_due_test() -> Nil {
   Nil
 }
 
+// ---- The listing ----
+
+/// The listing carries the daemon's own decision whether the next invitation
+/// measures the relays, so clients need not infer it from other fields.
+pub fn the_listing_says_whether_the_next_invitation_measures_test() -> Nil {
+  list.each([True, False], fn(measures) {
+    let owner = process.new_subject()
+    let answered = process.new_subject()
+    let _ =
+      process.spawn_unlinked(fn() {
+        let operation =
+          http_iroh.operation(http.Get, ["server", "iroh", "browsers"])
+        process.send(
+          answered,
+          http_iroh.handle(
+            operation,
+            owner,
+            iroh.Local,
+            request.set_body(request.new(), <<>>),
+          ),
+        )
+      })
+    let assert Ok(iroh.ListBrowsers(_, reply)) = process.receive(owner, 5000)
+    process.send(reply, Ok(listing(unchosen(), measures)))
+    let assert Ok(reply) = process.receive(answered, 5000)
+    assert reply.status == 200
+    let assert Ok(sent) =
+      json.parse(body_json(reply), decode.at(["measures_relay"], decode.bool))
+    assert sent == measures
+  })
+}
+
 // ---- An invitation's expiry ----
 
 /// Both invitation writers pack the expiry in 32 bits, and a new invitation

@@ -486,7 +486,7 @@ export interface paths {
         put?: never;
         /**
          * Turn pairing on and issue a five-minute invitation
-         * @description A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
+         * @description A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. When the listing's measures_relay is true, the invitation first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead. Turning pairing off meanwhile refuses the invitation. The daemon answers within 33 seconds of the request's arrival.
          */
         post: operations["createPairingInvitation"];
         delete?: never;
@@ -2796,7 +2796,7 @@ export interface components {
         /** @description The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. The daemon writes the scheme and host in lower case. */
         IrohWebUrl: string;
         /**
-         * @description Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect; the next invitation that turns pairing on with no app paired measures and chooses.
+         * @description Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect. measures_relay in the listing says whether the next invitation measures and chooses.
          * @enum {string}
          */
         IrohRelaySource: "saved" | "environment" | "automatic" | "unchosen";
@@ -2849,6 +2849,8 @@ export interface components {
             default_relay?: components["schemas"]["IrohRelay"];
             /** @description Whether pairing is on. The companion may still be starting. */
             enabled: boolean;
+            /** @description Whether the next invitation first measures n0's public relays and saves the closest as the automatic relay. True only while pairing is off, no relay is saved or set by ALBEDO_IROH_RELAY, no automatic relay is saved, and no app is paired. Otherwise the next invitation uses the relay listed here. */
+            measures_relay: boolean;
             browsers: components["schemas"]["IrohBrowser"][];
         };
         TransferPreflight: {
