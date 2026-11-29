@@ -42,6 +42,7 @@ const png = Buffer.from(
 // Each way a page can name one of its own files, with what it should find.
 const page = `<!doctype html><html><head><script>window.__albedo=${boot};${bridge}</script>
 <link rel="stylesheet" href="./style.css"><script src="./app.js"></script>
+<script type="importmap">{ "imports": { "named": "./lib/named.js" } }</script>
 <script type="module" src="./main.js"></script></head>
 <body><img id="dot" src="img/dot.png"><img id="set" srcset="img/dot.png 1x">
 <img id="comma" srcset="img/dot,small.png 1x">
@@ -94,6 +95,13 @@ const tasks = {
     if (event.data?.type === 'second-page') done(event.data.external);
   })),
   module: new Promise((done) => addEventListener('module-ran', (event) => done(event.detail))),
+  late: new Promise((done) => {
+    addEventListener('late-ran', (event) => done(event.detail));
+    const script = document.createElement('script');
+    script.type = 'module';
+    script.src = './late.js';
+    document.head.append(script);
+  }),
 };
 const late = new Promise((done) => setTimeout(() => done('timed out'), 8000));
 Promise.all(Object.entries(tasks).map(async ([name, task]) => {
@@ -119,14 +127,41 @@ const files = {
   [base + 'main.js']: [
     'text/javascript',
     `import { value } from './lib/dep.js';
+import { pair } from './cyc/b.js';
+import named from 'named';
+// import './missing.js';
+const literal = "import './other.js'";
 const lazy = await import('./lib/lazy.js');
-dispatchEvent(new CustomEvent('module-ran', { detail: value + lazy.default }));`,
+dispatchEvent(new CustomEvent('module-ran', { detail: {
+  sum: value + lazy.default,
+  literal,
+  cycle: pair(),
+  named,
+  meta: import.meta.url.startsWith('blob:'),
+} }));`,
   ],
   [base + 'lib/dep.js']: [
     'text/javascript',
     `import { six } from '../other.js';\nexport const value = six + 1;`,
   ],
   [base + 'lib/lazy.js']: ['text/javascript', 'export default 35;'],
+  [base + 'lib/named.js']: ['text/javascript', "export default 'named';"],
+  // Two modules that import each other.
+  [base + 'cyc/a.js']: [
+    'text/javascript',
+    `import { b } from './b.js';\nexport const a = 'a';\nexport const both = () => a + b;`,
+  ],
+  [base + 'cyc/b.js']: [
+    'text/javascript',
+    `import { both } from './a.js';\nexport const b = 'b';\nexport const pair = () => both();`,
+  ],
+  // A module the page loads later, outside the import map, which imports one
+  // the map names and one it does not.
+  [base + 'late.js']: [
+    'text/javascript',
+    `import { six } from './other.js';\nimport { fresh } from './lib/fresh.js';\ndispatchEvent(new CustomEvent('late-ran', { detail: six + fresh }));`,
+  ],
+  [base + 'lib/fresh.js']: ['text/javascript', 'export const fresh = 1;'],
   [base + 'other.js']: ['text/javascript', 'export const six = 6;'],
   [base + 'style.css']: [
     'text/css',
@@ -312,6 +347,7 @@ try {
       markup: report.markup,
       nested: report.nested,
       module: report.module,
+      late: report.late,
     },
     {
       inline: true,
@@ -341,8 +377,19 @@ try {
       // A frame on another page of the artifact, which loads its own script.
       nested: true,
       // A module with a static import, an import above its folder, and a
-      // dynamic one: 6 + 1 + 35.
-      module: 42,
+      // dynamic one: 6 + 1 + 35. A string that reads like an import stays as
+      // written, two modules that import each other load, a name from the
+      // page's import map reaches its file, and import.meta stays the
+      // module's own.
+      module: {
+        sum: 42,
+        literal: "import './other.js'",
+        cycle: 'ab',
+        named: 'named',
+        meta: true,
+      },
+      // A module loaded later: 6 + 1.
+      late: 7,
     },
   );
   assert.ok(

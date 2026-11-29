@@ -4,7 +4,13 @@ import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
+import {
+  build,
+  defineConfig,
+  type Plugin,
+  type ProxyOptions,
+  type Rolldown,
+} from 'vite';
 
 // In development the page talks to the running daemon through Vite: the proxy
 // reads the daemon's port and token the way the CLI does, so the browser never
@@ -69,9 +75,10 @@ function refuseForeignOrigin(
 
 // Artifact pages are sandboxed by the same headers `albedo web` sets on its
 // /frame route (robot-docs/artifacts.md), so the client is tried as it ships.
+const SANDBOX =
+  'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
 const FRAME_HEADERS = {
-  'content-security-policy':
-    'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock',
+  'content-security-policy': SANDBOX,
   'access-control-allow-origin': '*',
   'cross-origin-resource-policy': 'cross-origin',
   'referrer-policy': 'no-referrer',
@@ -146,6 +153,73 @@ function trimBundle(): Plugin {
   };
 }
 
+// The document a paired browser shows an artifact's page in
+// (robot-docs/artifacts.md): artifact-frame/shell.js and its module lexer,
+// bundled into one classic script and written inline, at a folder's address.
+// A frame inside the page runs the same script from its own text, so the
+// page loads nothing else.
+function artifactFrame(): Plugin {
+  const entry = fileURLToPath(
+    new URL('./artifact-frame/shell.js', import.meta.url),
+  );
+  async function page(): Promise<string> {
+    const built = (await build({
+      configFile: false,
+      root: fileURLToPath(new URL('.', import.meta.url)),
+      publicDir: false,
+      logLevel: 'warn',
+      build: {
+        write: false,
+        minify: false,
+        target: 'es2022',
+        rolldownOptions: {
+          input: entry,
+          output: { format: 'iife', entryFileNames: 'shell.js' },
+        },
+      },
+    })) as Rolldown.RolldownOutput;
+    const script = built.output[0].code;
+    // Written inside a script element, in this page and in a frame's srcdoc.
+    if (/<\/script|<!--/i.test(script))
+      throw new Error('artifact-frame/shell.js would end its script element');
+    // The lexer's license travels with its copy.
+    const license = readFileSync(
+      new URL('./node_modules/es-module-lexer/LICENSE', import.meta.url),
+      'utf8',
+    );
+    if (/--!?>/.test(license))
+      throw new Error('the lexer license ends a comment');
+    return `<!doctype html>\n<meta charset="utf-8" />\n<title>artifact</title>\n<!-- es-module-lexer\n${license}-->\n<script>\n${script}</script>\n`;
+  }
+  return {
+    name: 'albedo-artifact-frame',
+    async generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'artifact-frame/index.html',
+        source: await page(),
+      });
+    },
+    // `vite --mode site` serves it as the static site does.
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.url?.split('?')[0] !== '/artifact-frame/') return next();
+        try {
+          const html = await page();
+          res.setHeader('content-type', 'text/html; charset=utf-8');
+          res.setHeader(
+            'content-security-policy',
+            `${SANDBOX}; frame-ancestors 'self'`,
+          );
+          res.end(html);
+        } catch (error) {
+          next(error);
+        }
+      });
+    },
+  };
+}
+
 // The dev server stands in for `albedo web`, which marks the page it serves
 // (web/src/lib/mode.ts).
 function gatewayPage(): Plugin {
@@ -199,7 +273,12 @@ export default defineConfig(({ command, mode }) => {
           new URL('./src/lib/iroh-unavailable.ts', import.meta.url),
         );
   return {
-    plugins: [trimBundle(), svelte(), ...(gateway ? [gatewayPage()] : [])],
+    plugins: [
+      trimBundle(),
+      svelte(),
+      artifactFrame(),
+      ...(gateway ? [gatewayPage()] : []),
+    ],
     resolve: {
       alias: { '#albedo-iroh-web': bindings },
     },

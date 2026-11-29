@@ -15,6 +15,7 @@ buildNpmPackage {
       ../../web/package.json
       ../../web/package-lock.json
       ../../web/index.html
+      ../../web/artifact-frame
       ../../web/public
       ../../web/svelte.config.js
       ../../web/tsconfig.json
@@ -23,7 +24,7 @@ buildNpmPackage {
       ../../web/scripts/site-policy.mjs
     ];
   };
-  npmDepsHash = "sha256-5Itp6k2TUvIcXBzZELdivWbPq/te8srjmJMy40s4YXo=";
+  npmDepsHash = "sha256-QjdCHqpOndJkJHYC3Tkwc8u0rvfu4jOBC+MprGtjJws=";
   env = {ALBEDO_IROH_WEB = toString irohWeb;};
   installPhase = ''
     runHook preInstall

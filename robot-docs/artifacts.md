@@ -58,15 +58,25 @@ route. [`Server.ServeHTTP`](../cli/internal/webui/server.go) sends a sandbox
 document an origin of its own.
 
 A paired browser has no gateway and no `/frame/` route to load. A static site
-cannot add one. The app therefore frames the static document
-[`/artifact-frame/`](../web/public/artifact-frame/index.html) with the `sandbox`
-attribute. See
+cannot add one. The app therefore frames the static document `/artifact-frame/`
+with the `sandbox` attribute. See
 [`ArtifactView.svelte`](../web/src/lib/views/ArtifactView.svelte). The site also
 sends a sandbox `Content-Security-Policy` for that path. Read the header rule in
 [Deploy the static site](web.md#deploy-the-static-site). Either sandbox alone
 gives the document an origin of its own, away from the app's key and data. The
 framed document checks that its origin is `null` and does nothing when the check
 fails.
+
+The web build writes that document from
+[`shell.js`](../web/artifact-frame/shell.js). The `albedo-artifact-frame` plugin
+in [`vite.config.ts`](../web/vite.config.ts) bundles the file with its module
+lexer into one classic script and writes it inline into
+`artifact-frame/index.html`. A frame inside the page runs the same script from
+its own text, so the document loads no other file. Keep it free of other
+dependencies. The lexer is the asm.js build of
+[`es-module-lexer`](https://github.com/guybedford/es-module-lexer), under the
+MIT license, which the page carries in a comment. It needs no WebAssembly
+compilation, so no script policy has to allow it.
 
 The app answers that document's requests itself.
 [`serveFrame`](../web/src/lib/artifact-frame.ts) takes each request over a
@@ -85,7 +95,15 @@ the reference at it:
   elements in the page or outside it, and markup added later.
 - Stylesheets: `url()` and `@import`, in files, `style` elements, and `style`
   attributes.
-- Modules: static and dynamic relative imports, each loaded as a module too.
+- Modules: static imports, and dynamic imports of a string, that name a file by
+  a relative or absolute address. The lexer reports where each specifier lies,
+  and the document rewrites only those ranges, so text that reads like an import
+  inside a string or a comment stays as written. An import with attributes loads
+  its file, as a stylesheet when its type is `css`. Each module is imported by a
+  made-up address of its own file. An import map written into the page before
+  any module runs sends that address to the module's blob URL, so modules may
+  import each other in a cycle. The page's own import map is merged into that
+  one, and its entries that name the artifact's files point at their blob URLs.
 - Requests: `fetch` and `XMLHttpRequest`. The bridge's saves use `fetch`.
 - Frames: a frame on another file of the artifact loads this same document
   inside it.
@@ -117,8 +135,15 @@ The following do not work on this path:
 - Navigation that a script starts, such as `location = './two.html'` or
   `window.open('./two.html')`, and a form that submits to an artifact file.
 - A synchronous `XMLHttpRequest`.
-- Modules that import each other in a cycle, and `import.meta.url`, which is a
-  blob URL.
+- An import whose specifier is computed, such as `import(name)`, and a dynamic
+  import in a classic script.
+- A cycle among modules first loaded after the page was written, for example by
+  a module script added later. Some browsers take only one import map, so such
+  modules name blob URLs directly, and the import that closes the cycle fails to
+  load.
+- An import map scope for the artifact's own folders, and an import map entry
+  that maps a prefix to one of its folders.
+- `import.meta.url`, which is a blob URL.
 - The **open in a browser tab** action, which a paired browser does not show.
   See [`ArtifactTab.svelte`](../web/src/lib/ArtifactTab.svelte).
 
