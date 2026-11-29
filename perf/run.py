@@ -191,23 +191,51 @@ def checkpoint_at(run, label, count):
     )
 
 
+def waiting_reductions_per_second(run):
+    """The BEAM's work for one second in which a turn only waits.
+
+    The daemon's timers and this harness's sampler run by the clock, so a turn
+    that takes longer on a busy host costs more reductions without doing more.
+    The scenario times two turns that sleep for different lengths; the extra
+    reductions of the longer one, over its extra seconds, are that rate. A run
+    recorded without the two turns has no rate, and none is taken out."""
+    holds = sorted(
+        (p for p in run["checkpoints"] if p["label"] == "hold"),
+        key=lambda p: p["count"],
+    )
+    if len(holds) != 3:
+        return 0.0
+    (short_work, short_seconds), (long_work, long_seconds) = (
+        (after["reductions"] - before["reductions"], after["at"] - before["at"])
+        for before, after in zip(holds, holds[1:])
+    )
+    if long_seconds <= short_seconds:
+        return 0.0
+    return max(0.0, (long_work - short_work) / (long_seconds - short_seconds))
+
+
 def context_metrics(run):
     """Loop cost per decimal MB of final JSON request body: memory, the BEAM's
-    work per cell (reductions, which host load does not move), and milliseconds
-    per cell."""
+    work per cell, and milliseconds per cell. The work is reductions, less what
+    the same seconds of waiting would have cost, so host load does not move it."""
     ready = checkpoint_at(run, "ready", 0)
     final = next(p for p in run["checkpoints"] if p["label"] == "context")
     turn = next(t for t in run["turns"] if t["turn"] == 2)
     request_bytes = run["requests"][-1]["request_bytes"]
     mb = request_bytes / 1_000_000
+    reductions = final["reductions"] - ready["reductions"]
+    waiting = waiting_reductions_per_second(run)
+    seconds = final["at"] - ready["at"] if "at" in final and "at" in ready else 0.0
     result = {
         "steps": final["count"],
         "final_request_bytes": request_bytes,
         "peak_beam_blocks_per_mb": turn["peak_beam_blocks"] / mb,
         "retained_beam_per_mb": (beam_kept(final) - beam_kept(ready)) / mb,
-        "reductions_per_step_per_mb": (final["reductions"] - ready["reductions"])
+        "reductions_per_step_per_mb": (reductions - waiting * seconds)
         / final["count"]
         / mb,
+        "total_reductions_per_step_per_mb": reductions / final["count"] / mb,
+        "waiting_reductions_per_second": waiting,
         "wall_ms_per_step": turn["wall_ms"] / final["count"],
     }
     before = uss_by_kind(ready["processes"])

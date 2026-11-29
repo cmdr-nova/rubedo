@@ -64,18 +64,21 @@ together before comparing runs.
 
 ## Large-context loop
 
-The `context` scenario warms one session's kernel, then runs 300 Python cells in
-one turn. Each cell prints 6144 characters. The final request is about 2 MB,
-spread across many medium tool results. The session window is set to one million
-tokens so compaction does not shorten the loop. Replay fails if the loop uses a
-different number of requests or the final body is outside 1.8 to 2.5 MB.
-[`scenarios.py`](../perf/scenarios.py) owns those checks.
+The `context` scenario warms one session's kernel, times two turns that only
+wait, then runs 300 Python cells in one turn. Each cell prints 6144 characters.
+The final request is about 2 MB, spread across many medium tool results. The
+session window is set to one million tokens so compaction does not shorten the
+loop. Replay fails if the loop uses a different number of requests or the final
+body is outside 1.8 to 2.5 MB. [`scenarios.py`](../perf/scenarios.py) owns those
+checks.
 
 [`recordings/generate_context.py`](../perf/recordings/generate_context.py)
 generates the synthetic SSE recording without an upstream. Regenerate it with
-`python3 perf/recordings/generate_context.py`. Synthetic recordings have no
-original request digests. Their response count and workload size are checked
-instead. The other recordings retain their digest checks.
+`python3 perf/recordings/generate_context.py`. A synthetic response can carry
+`hold_seconds`, and [`transport.py`](../perf/transport.py) waits that long
+before it answers. Synthetic recordings have no original request digests. Their
+response count and workload size are checked instead. The other recordings
+retain their digest checks.
 
 [`run.py`](../perf/run.py) reports the loop's costs in
 `scenarios.context.context`:
@@ -87,12 +90,20 @@ instead. The other recordings retain their digest checks.
   `beam_kept`, including its heap-slack and unowned-binary exclusions.
 - Each memory cost is divided by the final decompressed JSON request body's
   decimal megabytes, not cumulative traffic or compressed wire bytes.
-- `reductions_per_step_per_mb` divides the BEAM's reductions between those two
-  checkpoints by the number of cells and by the same megabytes. The
-  [probe](../perf/albedo_perf_probe.erl) reads `exact_reductions` in each
-  snapshot. Reductions count work done, so host load does not move them: five
-  concurrent repetitions agree within 0.1%. Work that grows with history, such
-  as parsing every stored result again for each request, raises it.
+- `reductions_per_step_per_mb` divides the loop's work by the number of cells
+  and by the same megabytes. The [probe](../perf/albedo_perf_probe.erl) reads
+  `exact_reductions` in each snapshot, and the work is the reductions between
+  those two checkpoints, less what the same seconds of waiting cost. The
+  daemon's timers and the harness's sampler work by the clock, so a slow host
+  raises the total without the loop doing more. Before the loop, the scenario
+  runs two turns whose replies the replay holds for 0 and 4 seconds. The extra
+  reductions of the longer turn, over its extra seconds, are
+  `waiting_reductions_per_second`. With that taken out, five quiet repetitions
+  agree within 0.1%, and a host with every core busy moves the median by 0.3%.
+  Work that grows with history, such as parsing every stored result again for
+  each request, raises it.
+- `total_reductions_per_step_per_mb` is the same ratio with nothing taken out.
+  Compare it with records made before the waiting turns existed.
 - `wall_ms_per_step` divides prompt-to-idle wall time by the number of cells. It
   excludes checkpoint settling, inspection, and client history reads, but
   includes local replay transport and tool execution. It is not provider

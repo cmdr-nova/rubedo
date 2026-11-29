@@ -148,10 +148,28 @@ floor = 1_200_000
 # medians. Only the reductions ceiling blocks: the other two stay advisory
 # until Linux CI records calibrate them. Re-derive all three then.
 # Linux: python3 perf/run.py --mode replay --runs 5 --scenario context --out FILE
+#
+# Host load did move the total: the daemon's timers and the harness's sampler
+# work by the clock while a turn lasts. On Linux (32 cores, 9e4c1fff) five
+# concurrent repetitions totalled 876,272 in 28.9 s, and 954,362 in 256.4 s
+# with every core kept busy. In CI, efae5402 totalled 1,000,504 in a 147.4 s
+# run, over the old 1,000,000 ceiling, where main's 49.1 s run totalled
+# 901,766. The gated value now leaves out what the same seconds of waiting
+# cost, priced in each run by two turns the replay holds for 0 and 4 s
+# (run.py waiting_reductions_per_second): 1.07M reductions a second quiet,
+# 0.42M loaded. Gated value in those two batches: 843,803 (MAD 469, samples
+# 842,623 to 844,333) and 846,238 (MAD 2,556, samples 832,942 to 848,794).
+# The ceiling is unchanged. It was set for the total, and the gated value is
+# never above the total, so it cannot fail a run the old gate passed. Those
+# two batches come from one Linux machine, not from CI, so they do not set a
+# tighter one: lower it to about 10% above the CI median once CI has recorded
+# the gated value on main. Until then the baseline comparison catches a
+# regression (the re-parsing one added 27% to the total). The floor covers
+# three times the loaded MAD and the 2,435 between the two medians.
 [metrics.context_reductions_per_step_per_mb]
 kind = "memory"
 ceiling = 1_000_000
-floor = 5_000
+floor = 10_000
 
 [metrics.context_peak_beam_blocks_per_mb]
 kind = "memory"

@@ -18,7 +18,7 @@ import harness  # noqa: E402
 from harness import Albedo, Daemon, operation_id  # noqa: E402
 from measurement import Measurement, Writes, exited, uss_by_kind  # noqa: E402
 from transport import Recordings, TCPProxy  # noqa: E402
-from recordings.generate_context import CONTEXT_STEPS  # noqa: E402
+from recordings.generate_context import CONTEXT_STEPS, HOLD_SECONDS  # noqa: E402
 
 NAMES = (
     "boot",
@@ -342,7 +342,15 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
 
     def checkpoint(label, count):
         if meter:
-            checkpoints.append({"label": label, "count": count, **meter.retained()})
+            checkpoints.append(
+                {
+                    "label": label,
+                    "count": count,
+                    **meter.retained(),
+                    # When the snapshot was taken, to time the work between two.
+                    "at": time.monotonic(),
+                }
+            )
 
     def turn(session, prompt, ordinal, measure=True):
         """One prompt to idle. Wire bytes are counted for every turn; memory
@@ -527,6 +535,15 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                 # Keep the loop intact instead of measuring a compaction workload.
                 app.patch_session(session, {"context_window": 1_000_000})
                 turn(session, cell("print('ready')"), 1, measure=False)
+                # Two turns that only wait: the replay holds each reply for a
+                # different length. The daemon and this harness do some work
+                # for every second a turn lasts, whatever the turn does. The
+                # pair prices that second, so the loop's cost can leave it out
+                # (run.py context_metrics).
+                checkpoint("hold", 0)
+                for hold in range(1, len(HOLD_SECONDS) + 1):
+                    turn(session, "Reply done.", 2 + hold, measure=False)
+                    checkpoint("hold", hold)
                 checkpoint("ready", 0)
                 turn(
                     session,

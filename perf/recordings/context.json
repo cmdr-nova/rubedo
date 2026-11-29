@@ -16,6 +16,18 @@
     {
       "status": 200,
       "headers": [["Content-Type", "text/event-stream"]],
+      "body": "ZGF0YTogeyJjaG9pY2VzIjogW3siaW5kZXgiOiAwLCAiZGVsdGEiOiB7InJvbGUiOiAiYXNzaXN0YW50IiwgImNvbnRlbnQiOiAiZG9uZSJ9LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCmRhdGE6IHsiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInN0b3AifV19CgpkYXRhOiBbRE9ORV0KCg==",
+      "hold_seconds": 0
+    },
+    {
+      "status": 200,
+      "headers": [["Content-Type", "text/event-stream"]],
+      "body": "ZGF0YTogeyJjaG9pY2VzIjogW3siaW5kZXgiOiAwLCAiZGVsdGEiOiB7InJvbGUiOiAiYXNzaXN0YW50IiwgImNvbnRlbnQiOiAiZG9uZSJ9LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCmRhdGE6IHsiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInN0b3AifV19CgpkYXRhOiBbRE9ORV0KCg==",
+      "hold_seconds": 4
+    },
+    {
+      "status": 200,
+      "headers": [["Content-Type", "text/event-stream"]],
       "body": "ZGF0YTogeyJjaG9pY2VzIjogW3siaW5kZXgiOiAwLCAiZGVsdGEiOiB7InJvbGUiOiAiYXNzaXN0YW50IiwgInRvb2xfY2FsbHMiOiBbeyJpbmRleCI6IDAsICJpZCI6ICJjb250ZXh0LTIiLCAidHlwZSI6ICJmdW5jdGlvbiIsICJmdW5jdGlvbiI6IHsibmFtZSI6ICJweXRob24iLCAiYXJndW1lbnRzIjogIntcImNvZGVcIjogXCJwcmludCgnMDAwICcgKyAnY29udGV4dCAnICogNzY3ICsgJ2VuZCEnKVwifSJ9fV19LCAiZmluaXNoX3JlYXNvbiI6IG51bGx9XX0KCmRhdGE6IHsiY2hvaWNlcyI6IFt7ImluZGV4IjogMCwgImRlbHRhIjoge30sICJmaW5pc2hfcmVhc29uIjogInRvb2xfY2FsbHMifV19CgpkYXRhOiBbRE9ORV0KCg=="
     },
     {

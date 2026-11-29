@@ -72,6 +72,50 @@ class PerformanceContract(unittest.TestCase):
         )
         self.assertEqual(measured["wall_ms_per_step"], 7)
 
+    @given(
+        work=st.integers(min_value=0, max_value=10**9),
+        rate=st.integers(min_value=0, max_value=10**7),
+        fixed=st.integers(min_value=0, max_value=10**7),
+        seconds=st.integers(min_value=1, max_value=1000),
+        steps=st.integers(min_value=1, max_value=1000),
+    )
+    def test_context_work_leaves_out_what_waiting_costs(
+        self, work, rate, fixed, seconds, steps
+    ):
+        """A loop that does `work` and lasts `seconds` on a host where a second
+        of waiting costs `rate` reports `work`, however long it lasted."""
+
+        def point(label, count, reductions, at):
+            return {
+                "label": label,
+                "count": count,
+                "beam": {"total": 0, "heap_slack": 0, "binary": 0},
+                "processes": [],
+                "reductions": reductions,
+                "at": at,
+            }
+
+        # Two waiting turns with the same fixed cost, one 0 s and one 4 s long.
+        held = fixed + fixed + rate * 4
+        run = {
+            "checkpoints": [
+                point("hold", 0, 0, 0),
+                point("hold", 1, fixed, 1),
+                point("hold", 2, held, 6),
+                point("ready", 0, held, 6),
+                point("context", steps, held + work + rate * seconds, 6 + seconds),
+            ],
+            "turns": [{"turn": 2, "peak_beam_blocks": 0, "wall_ms": 1}],
+            "requests": [{"request_bytes": 1_000_000}],
+        }
+        measured = context_metrics(run)
+        self.assertEqual(measured["waiting_reductions_per_second"], rate)
+        self.assertAlmostEqual(measured["reductions_per_step_per_mb"], work / steps)
+        self.assertEqual(
+            measured["total_reductions_per_step_per_mb"],
+            (work + rate * seconds) / steps,
+        )
+
     def test_pool_memory_requires_both_held_kernels_and_the_sharing_cohort(self):
         processes = [
             {"pid": 1, "kind": "zygote"},

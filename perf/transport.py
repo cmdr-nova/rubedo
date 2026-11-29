@@ -15,6 +15,7 @@ import select
 import socket
 import socketserver
 import threading
+import time
 from urllib.parse import urlsplit
 from typing import Any
 from safety import SecretScanner
@@ -229,6 +230,8 @@ class Recordings:
                             finally:
                                 connection.close()
                     owner.scanner.check(response, label="provider response")
+                    # A synthetic recording can make a turn wait on its reply.
+                    time.sleep(response.get("hold_seconds", 0))
                     body = base64.b64decode(response["body"])
                     owner.requests.append(
                         {
