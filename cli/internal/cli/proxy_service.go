@@ -57,7 +57,7 @@ func managedProxy(cmd *cobra.Command, deps Dependencies, service loginService, o
 				return err
 			}
 		} else if alive {
-			if err := stopDetached(manifest.PID); err != nil {
+			if result, err := recordedProxy.stop(manifest.Manifest); !result.exited() {
 				return err
 			}
 		}

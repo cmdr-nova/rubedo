@@ -55,28 +55,29 @@ func startExecutable(parent context.Context, executable string, args, env []stri
 			output, _ := os.ReadFile(logPath)
 			return fmt.Errorf("server did not start: %s (%v)", strings.TrimSpace(string(output)), err)
 		case <-ctx.Done():
-			_ = stopDetached(child.Process.Pid)
-			<-done
+			// The child is this command's own: signal it through its process
+			// handle, which never reaches a process that later takes its PID,
+			// and let the goroutine above reap it.
+			stopChild(child.Process, done)
 			return fmt.Errorf("server startup: %w (check %s)", ctx.Err(), logPath)
 		case <-ticker.C:
 		}
 	}
 }
 
-// stopDetached gives the server time to release its listener and tailscale handler.
-func stopDetached(pid int) error {
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		return err
-	}
-	until := time.Now().Add(webGrace)
-	for syscall.Kill(pid, 0) == nil {
-		if time.Now().After(until) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			return fmt.Errorf("server %d did not stop, so it was killed", pid)
+// stopChild ends a child of this command that failed to start: SIGTERM so it
+// can release its listener and tailscale handler, then SIGKILL after the grace
+// period. done receives once the child has been reaped.
+func stopChild(process *os.Process, done <-chan error) {
+	if process.Signal(syscall.SIGTERM) == nil {
+		select {
+		case <-done:
+			return
+		case <-time.After(webGrace):
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	return nil
+	_ = process.Kill()
+	<-done
 }
 
 // processHandle holds one process. A signal through it never reaches another
@@ -125,25 +126,45 @@ func (r stopResult) exited() bool { return r == stopExited || r == stopForced }
 // home's gateway, so this command signals nothing.
 var errUnprovenGateway = errors.New("albedo web cannot prove that the process in web.json is its gateway, so it was not stopped; stop it from its terminal or service manager")
 
-// stopGateway is the one way the web commands stop a recorded gateway. It
-// holds the process before it checks the gateway's proof and signals only
-// through that hold, so a process that takes the PID after the proof, during
-// the grace period, or before the kill gets no signal. Where no such hold
-// exists (outside Linux), it asks the proven gateway to stop itself and does
-// not escalate.
+// recordedServer is a server this command found by its record rather than
+// started: the web gateway (web.json) or the proxy (proxy.json). It may be
+// signalled only after it proves it wrote the record.
+type recordedServer struct {
+	// name is the command that runs it, for messages.
+	name string
+	// owned reports whether the recorded process proves it is this server.
+	owned func(webui.Manifest) bool
+	// unproven is the refusal when it does not.
+	unproven error
+}
+
+// webGateway is the gateway recorded in web.json.
+var webGateway = recordedServer{name: "albedo web", owned: func(m webui.Manifest) bool { return gatewayOwned(m) }, unproven: errUnprovenGateway}
+
+// stopGateway is the one way the web commands stop a recorded gateway
+// (recordedServer.stop).
 func stopGateway(manifest webui.Manifest) (stopResult, error) {
+	return webGateway.stop(manifest)
+}
+
+// stop is the one way a command stops a recorded server. It holds the process
+// before it checks the server's proof and signals only through that hold, so
+// a process that takes the PID after the proof, during the grace period, or
+// before the kill gets no signal. Where no such hold exists (outside Linux),
+// it asks the proven server to stop itself and does not escalate.
+func (s recordedServer) stop(manifest webui.Manifest) (stopResult, error) {
 	handle, err := openProcess(manifest.PID)
 	switch {
 	case errors.Is(err, errProcessGone):
 		return stopExited, nil
 	case errors.Is(err, errNoProcessHandle):
-		return requestGatewayStop(manifest)
+		return s.requestStop(manifest)
 	case err != nil:
 		return stopRefused, err
 	}
 	defer handle.Close()
-	if !gatewayOwned(manifest) {
-		return stopRefused, errUnprovenGateway
+	if !s.owned(manifest) {
+		return stopRefused, s.unproven
 	}
 	switch err := handle.Signal(syscall.SIGTERM); {
 	case errors.Is(err, errProcessGone):
@@ -155,29 +176,29 @@ func stopGateway(manifest webui.Manifest) (stopResult, error) {
 		return stopExited, nil
 	}
 	if err := handle.Signal(syscall.SIGKILL); err != nil && !errors.Is(err, errProcessGone) {
-		return stopUncertain, fmt.Errorf("albedo web (pid %d) did not stop, and it could not be killed: %w", manifest.PID, err)
+		return stopUncertain, fmt.Errorf("%s (pid %d) did not stop, and it could not be killed: %w", s.name, manifest.PID, err)
 	}
 	if handle.Wait(killGrace) {
-		return stopForced, fmt.Errorf("albedo web (pid %d) did not stop in time, so it was killed", manifest.PID)
+		return stopForced, fmt.Errorf("%s (pid %d) did not stop in time, so it was killed", s.name, manifest.PID)
 	}
-	return stopUncertain, fmt.Errorf("albedo web (pid %d) did not exit after it was killed", manifest.PID)
+	return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was killed", s.name, manifest.PID)
 }
 
-// requestGatewayStop asks a proven gateway to stop itself and waits for its
-// process to exit. A wait for a PID cannot tell the gateway from a process
-// that took its PID, so a gateway that has not exited by the deadline is
-// reported as uncertain rather than killed.
-func requestGatewayStop(manifest webui.Manifest) (stopResult, error) {
+// requestStop asks a proven server to stop itself and waits for its process
+// to exit. A wait for a PID cannot tell the server from a process that took
+// its PID, so a server that has not exited by the deadline is reported as
+// uncertain rather than killed.
+func (s recordedServer) requestStop(manifest webui.Manifest) (stopResult, error) {
 	switch err := webui.RequestStop(manifest); {
 	case errors.Is(err, webui.ErrUnproven), errors.Is(err, webui.ErrStopUnsupported):
-		return stopRefused, errUnprovenGateway
+		return stopRefused, s.unproven
 	case err != nil:
 		return stopRefused, err
 	}
 	until := time.Now().Add(webGrace)
 	for !errors.Is(syscall.Kill(manifest.PID, 0), syscall.ESRCH) {
 		if time.Now().After(until) {
-			return stopUncertain, fmt.Errorf("albedo web (pid %d) did not exit after it was asked to stop; stop it from its terminal or service manager", manifest.PID)
+			return stopUncertain, fmt.Errorf("%s (pid %d) did not exit after it was asked to stop; stop it from its terminal or service manager", s.name, manifest.PID)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

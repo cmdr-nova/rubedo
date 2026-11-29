@@ -191,10 +191,14 @@ var gatewayOwned = func(manifest webui.Manifest) bool {
 	return webui.ProveGateway(manifest) && processRunsGateway(manifest.PID)
 }
 
-// processRunsGateway reads the executable of pid where /proc shows it. A
+// processRunsGateway reports whether pid runs an albedo-web
+// (processRunsImage).
+func processRunsGateway(pid int) bool { return processRunsImage(pid, gatewayImage) }
+
+// processRunsImage reads the executable of pid where /proc shows it. A
 // process whose executable cannot be read passes, since the proof over HTTP
 // already named it.
-func processRunsGateway(pid int) bool {
+func processRunsImage(pid int, image func(string) bool) bool {
 	if runtime.GOOS != "linux" {
 		return true
 	}
@@ -202,7 +206,7 @@ func processRunsGateway(pid int) bool {
 	if err != nil {
 		return true
 	}
-	return gatewayImage(target)
+	return image(target)
 }
 
 // gatewayImage reports whether an executable path, as /proc reports it, is an

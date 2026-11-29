@@ -154,8 +154,13 @@ login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
 			}
 			server.Publish(origin)
 		}
+		// A proven stop request ends the proxy as SIGTERM would, where a
+		// later albedo proxy --stop cannot hold its process by a handle.
+		requested, requestStop := context.WithCancel(cmd.Context())
+		defer requestStop()
+		identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: os.Getpid(), Stop: requestStop}
 		manifest := proxyManifest{
-			Manifest: webui.Manifest{Options: webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(port).String()},
+			Manifest: webui.Manifest{Options: webui.Options{Port: port, Allow: allow, Public: public, TailnetHTTPS: tailnetHTTPS}, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(port).String(), Secret: identity.Secret},
 			Started:  time.Now().UTC(), Quiet: quiet, Providers: prepared.Providers, Unavailable: prepared.Unavailable,
 		}
 		if err := writeProxyManifest(manifest); err != nil {
@@ -170,9 +175,16 @@ login service if present.`, RunE: func(cmd *cobra.Command, _ []string) error {
 			printProxySummary(cmd.OutOrStdout(), key, manifest)
 			fmt.Fprintln(cmd.OutOrStdout(), "\nserving until ctrl-c")
 		}
-		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := signal.NotifyContext(requested, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == webui.IdentityPath {
+				identity.ServeHTTP(w, r)
+				return
+			}
+			server.ServeHTTP(w, r)
+		})
+		httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 		finished := make(chan struct{})
 		go func() {
 			defer close(finished)

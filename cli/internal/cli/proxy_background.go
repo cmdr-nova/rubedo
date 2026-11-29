@@ -27,6 +27,18 @@ type proxyManifest struct {
 	Unavailable []string            `json:"unavailable,omitempty"`
 }
 
+// errUnprovenProxy is a recorded proxy that did not prove it wrote
+// proxy.json, so this command signals nothing.
+var errUnprovenProxy = errors.New("albedo proxy cannot prove that the process in proxy.json is its server, so it was not stopped; stop it from its terminal or service manager")
+
+// recordedProxy is the proxy recorded in proxy.json. It proves itself the way
+// the web gateway does, and runs from the albedo executable.
+var recordedProxy = recordedServer{name: "albedo proxy", owned: func(m webui.Manifest) bool {
+	return webui.ProveGateway(m) && processRunsImage(m.PID, func(target string) bool {
+		return strings.Contains(filepath.Base(target), "albedo")
+	})
+}, unproven: errUnprovenProxy}
+
 func proxyManifestPath() string { return filepath.Join(config.HomeDir(), "proxy.json") }
 
 func readProxyManifest() (proxyManifest, error) {
@@ -84,8 +96,10 @@ func backgroundProxy(cmd *cobra.Command, deps Dependencies, options webui.Option
 			_, err := fmt.Fprintln(out, "Albedo proxy is not running.")
 			return err
 		}
-		if err := stopDetached(manifest.PID); err != nil {
+		if result, err := recordedProxy.stop(manifest.Manifest); !result.exited() {
 			return err
+		} else if err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), err)
 		}
 		_, err := fmt.Fprintf(out, "Stopped Albedo proxy on %s/v1.\n", manifest.URL)
 		return err
