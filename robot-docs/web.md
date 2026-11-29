@@ -470,7 +470,7 @@ end-to-end scenarios for them.
 
 - [`pairing_model_test`](../apps/albedo/test/albedo/lifecycle/pairing_model_test.gleam)
   replays generated pairing histories against a model. It includes wall-clock
-  jumps.
+  jumps and checks each grant's pairing and last-connected times.
 - [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing_configure_test.gleam)
   covers address changes, ETags, and restarts of `albedo-iroh`.
 - [`iroh_routes_test`](../apps/albedo/test/albedo/http/iroh_routes_test.gleam)

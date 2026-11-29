@@ -2,8 +2,10 @@
 //// security properties: an invitation admits at most one signer, only with
 //// its exact code before its monotonic deadline; a wrong, expired, replaced,
 //// or missing invitation never grants; a revoked signer never comes back;
-//// pausing removes no grant; a relay move drops the open invitation; and a
-//// forwarded request is authorized exactly for the signers granted now.
+//// pausing removes no grant; a relay move drops the open invitation; a
+//// forwarded request is authorized exactly for the signers granted now; and
+//// each grant keeps the wall time it was paired at while its last connection
+//// only moves forward.
 //// Generated histories run against `albedo/lifecycle/pairing` the way the
 //// actor calls it, and against a small model that ignores the wall clock,
 //// while the wall clock jumps backwards and forwards. The actor itself adds
@@ -98,10 +100,17 @@ type Invitation {
   )
 }
 
+/// When a granted signer was paired and last connected, in wall-clock
+/// seconds.
+type Times {
+  Times(paired_at: Int, last_connected_at: Int)
+}
+
 type Model {
   Model(
     enabled: Bool,
     granted: Dict(String, String),
+    times: Dict(String, Times),
     revoked: List(String),
     invitation: Option(Invitation),
     relay: Option(String),
@@ -172,6 +181,7 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
                 Model(
                   ..model,
                   granted: dict.insert(model.granted, signer, name),
+                  times: connected(model.times, signer, world.wall),
                   invitation: Some(
                     Invitation(..invitation, used_by: Some(signer)),
                   ),
@@ -186,10 +196,12 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
     Revoke(signer) ->
       case dict.has_key(model.granted, signer) {
         True -> #(
-          Model(..model, granted: dict.delete(model.granted, signer), revoked: [
-            signer,
-            ..model.revoked
-          ]),
+          Model(
+            ..model,
+            granted: dict.delete(model.granted, signer),
+            times: dict.delete(model.times, signer),
+            revoked: [signer, ..model.revoked],
+          ),
           Done,
         )
         False -> #(model, Done)
@@ -219,7 +231,36 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
         False, False -> #(Model(..model, relay: Some(relay)), Done)
       }
     }
-    Advance(_) | WallJump(_) | Connect(_) -> #(model, Done)
+    Connect(signer) ->
+      case dict.has_key(model.granted, signer) {
+        True -> #(
+          Model(..model, times: connected(model.times, signer, world.wall)),
+          Done,
+        )
+        False -> #(model, Done)
+      }
+    Advance(_) | WallJump(_) -> #(model, Done)
+  }
+}
+
+/// A signer that connects at wall time `now`: a new grant is paired then,
+/// and an existing one's last connection moves to `now` unless it is later.
+fn connected(
+  times: Dict(String, Times),
+  signer: String,
+  now: Int,
+) -> Dict(String, Times) {
+  case dict.get(times, signer) {
+    Ok(Times(paired_at:, last_connected_at:)) ->
+      dict.insert(
+        times,
+        signer,
+        Times(paired_at, case now > last_connected_at {
+          True -> now
+          False -> last_connected_at
+        }),
+      )
+    Error(_) -> dict.insert(times, signer, Times(now, now))
   }
 }
 
@@ -366,13 +407,18 @@ fn check(world: World, before: Grants, op: Op) -> Nil {
       Error(_) -> Nil
     }
   })
+  let times =
+    dict.map_values(grants.browsers, fn(_, browser) {
+      Times(browser.paired_at, browser.last_connected_at)
+    })
+  assert times == model.times as string.inspect(op)
 }
 
 fn replay(ops: List(Op), wall: Int) -> Nil {
   let world =
     World(
       state: pairing.State(Grants(False, dict.new(), [], None, None), None),
-      model: Model(False, dict.new(), [], None, None),
+      model: Model(False, dict.new(), dict.new(), [], None, None),
       // The VM's monotonic clock is often negative.
       monotonic: -576_460_000_000,
       wall:,
@@ -402,6 +448,22 @@ pub fn pairing_decisions_match_the_model_test_() -> albedo_property.Timed {
       fn(input) { replay(input.0, input.1) },
     )
   })
+}
+
+/// A paired signer that connects after the clock moved on records that
+/// connection, and an earlier wall time does not move it back.
+pub fn a_later_connection_is_recorded_test() -> Nil {
+  replay(
+    [
+      Issue(None),
+      Redeem(Current, x, "Browser"),
+      Advance(120_000),
+      Connect(x),
+      WallJump(-400),
+      Connect(x),
+    ],
+    1_700_000_000,
+  )
 }
 
 // ---- Named cases the maintainer decided ----
