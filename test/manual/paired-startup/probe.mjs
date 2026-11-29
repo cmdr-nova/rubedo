@@ -21,7 +21,51 @@ const browsers = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const web = join(import.meta.dirname, '../../../web');
 const wait = 20_000;
 
-const dist = mkdtempSync(join(tmpdir(), 'albedo-paired-startup-'));
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm',
+};
+// The page `albedo web` serves carries this mark (cli/internal/webui).
+const gatewayMark = '<meta name="albedo-gateway" content="1" />';
+
+// Serves the build, as a static host does or, with `gateway`, as `albedo web`
+// does. Each server is its own origin, so its pages keep their own storage.
+async function serve(gateway) {
+  const server = createServer((request, response) => {
+    const path = new URL(request.url, 'http://site').pathname;
+    const file = join(dist, normalize(path === '/' ? '/index.html' : path));
+    if (!file.startsWith(dist) || !existsSync(file)) {
+      response.writeHead(404).end();
+      return;
+    }
+    let body = readFileSync(file);
+    if (gateway && extname(file) === '.html')
+      body = body.toString().replace('<head>', `<head>${gatewayMark}`);
+    response.writeHead(200, {
+      'content-type': types[extname(file)] ?? 'application/octet-stream',
+    });
+    response.end(body);
+  }).listen(0, '127.0.0.1');
+  servers.push(server);
+  await new Promise((resolve) => server.once('listening', resolve));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+// Cleanup is registered before anything it cleans up exists, so a failed
+// build or browser launch still leaves nothing behind.
+let dist;
+let browser;
+const servers = [];
+test.after(async () => {
+  await browser?.close();
+  for (const server of servers) server.close();
+  if (dist) rmSync(dist, { recursive: true, force: true });
+});
+
+dist = mkdtempSync(join(tmpdir(), 'albedo-paired-startup-'));
 execFileSync(
   'npx',
   ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'],
@@ -34,37 +78,11 @@ execFileSync(
     },
   },
 );
-
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.svg': 'image/svg+xml',
-  '.wasm': 'application/wasm',
-};
-const server = createServer((request, response) => {
-  const path = new URL(request.url, 'http://site').pathname;
-  const file = join(dist, normalize(path === '/' ? '/index.html' : path));
-  if (!file.startsWith(dist) || !existsSync(file)) {
-    response.writeHead(404).end();
-    return;
-  }
-  response.writeHead(200, {
-    'content-type': types[extname(file)] ?? 'application/octet-stream',
-  });
-  response.end(readFileSync(file));
-}).listen(0, '127.0.0.1');
-await new Promise((resolve) => server.once('listening', resolve));
-const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await browsers.chromium.launch({
+const origin = await serve(false);
+const gatewayOrigin = await serve(true);
+browser = await browsers.chromium.launch({
   executablePath: process.env.CHROME || undefined,
   args: ['--no-sandbox'],
-});
-
-test.after(async () => {
-  await browser.close();
-  server.close();
-  rmSync(dist, { recursive: true, force: true });
 });
 
 const gate = (page) => page.locator('main.gate');
@@ -192,7 +210,12 @@ test('a stale-build reload carries only the invitation still open', async () => 
     sessionStorage.setItem('probe.addresses', JSON.stringify(seen));
   });
   async function reloadForStaleBuild() {
-    await page.evaluate(() => dispatchEvent(new Event('vite:preloadError')));
+    // Each reload stands for a new deploy. The guard that allows one reload
+    // clears only once the workspace loads, which this page never reaches.
+    await page.evaluate(() => {
+      sessionStorage.removeItem('albedo.reloaded');
+      dispatchEvent(new Event('vite:preloadError'));
+    });
     await page.waitForFunction(
       () => JSON.parse(sessionStorage.getItem('probe.addresses')).length > 0,
     );
@@ -234,5 +257,95 @@ test('a stale-build reload carries only the invitation still open', async () => 
   await page.getByRole('button', { name: 'pair this browser' }).click();
   await page.locator('main.gate[data-screen="success"]').waitFor();
   assert.deepEqual(await reloadForStaleBuild(), ['']);
+  await context.close();
+});
+
+// Each document this page starts, counted in session storage, which a reload
+// keeps.
+async function countStarts(page) {
+  await page.addInitScript(() => {
+    const starts = Number(sessionStorage.getItem('probe.starts') ?? 0);
+    sessionStorage.setItem('probe.starts', String(starts + 1));
+  });
+  return () =>
+    page.evaluate(() => Number(sessionStorage.getItem('probe.starts')));
+}
+
+// Answers 404 for a chunk until the returned function puts it back.
+async function missing(page, chunk) {
+  const pattern = new RegExp(`/assets/${chunk}-[^/]+\\.js$`);
+  const refuse = (route) => route.fulfill({ status: 404 });
+  await page.route(pattern, refuse);
+  return () => page.unroute(pattern, refuse);
+}
+
+const startupError = (page) =>
+  page.locator('main.startup[data-screen="startup-error"]');
+
+// After one reload the page shows the startup error and stays there. A page
+// that kept reloading would count more starts, and the wait shows a further
+// reload has time to begin: the first one followed the failure at once.
+async function settlesOnError(page, starts) {
+  await startupError(page).waitFor({ timeout: wait });
+  await page.waitForTimeout(1000);
+  assert.equal(await starts(), 2);
+  await startupError(page).waitFor({ timeout: wait });
+}
+
+async function retryLoads(page, workspace) {
+  await page.getByRole('button', { name: 'try again' }).click();
+  await workspace.waitFor({ timeout: wait });
+  assert.equal(await startupError(page).count(), 0);
+  // The workspace loaded, so a later stale build may reload again.
+  assert.equal(
+    await page.evaluate(() => sessionStorage.getItem('albedo.reloaded')),
+    null,
+  );
+}
+
+test('a paired page whose workspace keeps failing reloads once, then shows an error', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const starts = await countStarts(page);
+  const restore = await missing(page, 'App');
+  await page.goto(`${origin}/#pair=home`);
+  await page
+    .getByRole('button', { name: 'pair this browser' })
+    .click({ timeout: wait });
+  await page
+    .getByRole('button', { name: 'open albedo' })
+    .click({ timeout: wait });
+  await settlesOnError(page, starts);
+  // The pairing gate loaded after the reload; the workspace guard stayed.
+  assert.equal(
+    await page.evaluate(() => sessionStorage.getItem('albedo.reloaded')),
+    'app',
+  );
+  await restore();
+  await retryLoads(page, page.locator('[role="tab"]').first());
+  await context.close();
+});
+
+test('a gateway page whose workspace keeps failing reloads once, then shows an error', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const starts = await countStarts(page);
+  const restore = await missing(page, 'App');
+  await page.goto(gatewayOrigin);
+  await settlesOnError(page, starts);
+  await restore();
+  await retryLoads(page, page.locator('[role="tab"]').first());
+  await context.close();
+});
+
+test('a missing popout chunk leaves the gateway workspace alone', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const starts = await countStarts(page);
+  await missing(page, 'Popout');
+  await page.goto(gatewayOrigin);
+  await page.locator('[role="tab"]').first().waitFor({ timeout: wait });
+  assert.equal(await starts(), 1);
+  assert.equal(await startupError(page).count(), 0);
   await context.close();
 });

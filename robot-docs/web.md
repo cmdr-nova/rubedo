@@ -261,15 +261,31 @@ connects on its own.
 The workspace must not load before the tab holds the connection. Its boards read
 browser storage when their module loads and save changes after 250 ms, so a tab
 that loaded them while it waited would later save an old board over the first
-tab's work. [`main.ts`](../web/src/main.ts) therefore imports `App`, `Popout`,
-and `popouts.svelte` only inside its startup branches, and
+tab's work. [`main.ts`](../web/src/main.ts) therefore resolves the route from
+the page first and then imports only that route's component: the pairing gate on
+a paired page, `Popout` and `popouts.svelte` for a `?pop=` address, or `App`.
 [`PairedApp.svelte`](../web/src/PairedApp.svelte) imports `App` only when the
 gate shows the workspace. Do not import a module that reaches the boards from
-startup or from the pairing gate. A page restored from the back-forward cache
-gave up the connection when it was hidden, so a page that showed the workspace
-reloads instead of reconnecting. If the gate cannot read site storage, it shows
-its own screen before any other, an invitation's review included. It keeps the
-invitation in memory and opens it when the user tries again.
+startup or from the pairing gate.
+
+Startup must end in a screen when one of those imports fails.
+[`startup.ts`](../web/src/lib/startup.ts) owns the rule. Built files have hashed
+names, and a newer build removes the old ones, so the first failure reloads the
+tab once. The reload puts the open invitation back in the address. A guard in
+session storage names the stage that reloaded, and only a stage that loads
+clears its own guard. The gate never clears the workspace's guard, so a
+workspace file that stays missing reloads once and then shows the startup error
+instead of reloading every time the gate comes back. A failure in code the
+started page loads later counts as the workspace's. After the one reload a
+failed import shows the startup error, whose **try again** button reloads. The
+error screen and the workspace's loading line use only the styles in
+[`index.html`](../web/index.html), because the app's own stylesheet may be what
+failed. The optional input trace never stops startup. A page restored from the
+back-forward cache gave up the connection when it was hidden, so a page that
+showed the workspace reloads instead of reconnecting. If the gate cannot read
+site storage, it shows its own screen before any other, an invitation's review
+included. It keeps the invitation in memory and opens it when the user tries
+again.
 
 Browser popout windows stay off in a paired browser. Clearing site data removes
 the pairing. Pairing again with a new invitation replaces the saved key. The
@@ -524,9 +540,13 @@ The [paired startup probe](../test/manual/paired-startup/probe.mjs) builds the
 client with a fake pairing binding and drives headless Chrome with real site
 storage and Web Locks. It checks that a waiting tab writes no board keys and
 keeps the first tab's saved boards when it takes over. It checks the blocked
-storage screen and which invitation a stale-build reload carries. Run it from
-the repository root in the Nix development shell with
-`CHROME=$(command -v chrome-headless-shell)`. It needs no daemon and no network.
+storage screen and which invitation a stale-build reload carries. It serves the
+same build as `albedo web` does too, and checks that a workspace file that stays
+missing reloads once and then shows the startup error on either kind of page,
+that **try again** recovers once the file is back, and that a missing popout
+file leaves the ordinary page alone. Run it from the repository root in the Nix
+development shell with `CHROME=$(command -v chrome-headless-shell)`. It needs no
+daemon and no network.
 
 The [pairing probe](../test/manual/iroh-pairing/run.sh) is the only test that
 pairs a real browser. It starts a private snapshot daemon and a signed-in

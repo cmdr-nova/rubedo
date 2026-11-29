@@ -90,6 +90,85 @@
       html[data-theme='dark'] {
         background: var(--seed-bg, #241c26);
       }
+      /* The startup error and the workspace's loading line (lib/startup.ts).
+         They show when the app's own styles may have failed to load, so they
+         use only what this page sets. */
+      .startup,
+      .startup-loading {
+        --ink: var(--seed-fg, #584a5c);
+        --tint: var(--seed-accent, #6928bd);
+        color: var(--ink);
+        font: calc(14px * var(--ui-scale, 1)) / 1.5
+          var(
+            --sans,
+            ui-sans-serif,
+            system-ui,
+            -apple-system,
+            'Segoe UI',
+            sans-serif
+          );
+      }
+      html[data-theme='dark'] :is(.startup, .startup-loading) {
+        --ink: var(--seed-fg, #e1d1e7);
+        --tint: var(--seed-accent, #ddb3ff);
+        color-scheme: dark;
+      }
+      .startup {
+        box-sizing: border-box;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        padding: 24px 16px;
+        text-align: center;
+      }
+      /* Sizes and weights are steps of app.css's type scale. */
+      .startup h1 {
+        margin: 0;
+        font-size: calc(20px * var(--ui-scale, 1));
+        font-weight: 600;
+      }
+      .startup p {
+        margin: 0;
+        opacity: 0.75;
+      }
+      .startup .startup-face {
+        font-size: calc(24px * var(--ui-scale, 1));
+        opacity: 1;
+        margin-bottom: 8px;
+      }
+      .startup button {
+        margin-top: 16px;
+        padding: 6px 16px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--tint);
+        color: var(--seed-bg, #f6eff8);
+        font: inherit;
+        cursor: pointer;
+      }
+      html[data-theme='dark'] .startup button {
+        color: var(--seed-bg, #241c26);
+      }
+      .startup button:focus-visible {
+        outline: 2px solid var(--tint);
+        outline-offset: 2px;
+      }
+      /* Shown only when the workspace takes a moment to load. */
+      .startup-loading {
+        margin: 0;
+        padding: 24px 16px;
+        text-align: center;
+        opacity: 0;
+        animation: startup-appear 0.2s 0.4s forwards;
+      }
+      @keyframes startup-appear {
+        to {
+          opacity: 0.75;
+        }
+      }
     </style>
   </head>
   <body>

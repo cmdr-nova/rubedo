@@ -1,34 +1,13 @@
-import { mount } from 'svelte';
-import {
-  carriedInvitation,
-  carryInvitation,
-  takeInvitation,
-} from './lib/invitation';
+import { mount, type Component } from 'svelte';
+import { carryInvitation, takeInvitation } from './lib/invitation';
 import '@xyflow/svelte/dist/base.css';
 import './app.css';
 import { paired } from './lib/mode';
+import { load, optional, showStartupError } from './lib/startup';
 
 // Remove the one-time credential before loading the paired connection code.
 if (paired) carryInvitation(takeInvitation());
 
-// Code a page loads later is fetched by hashed name; after `albedo web` starts
-// serving a newer build those files are gone, and reloading picks up the new ones.
-// One reload per tab: a file that is still missing afterwards is not a stale
-// build, and reloading again would loop.
-const reloaded = 'albedo.reloaded';
-addEventListener('vite:preloadError', () => {
-  try {
-    if (sessionStorage.getItem(reloaded)) return;
-    sessionStorage.setItem(reloaded, '1');
-  } catch {
-    return;
-  }
-  // The invitation still open was taken out of the address bar. Put it back,
-  // or the reloaded page would not know about it.
-  const invitation = carriedInvitation();
-  if (invitation !== null) location.hash = 'pair=' + invitation;
-  location.reload();
-});
 // Missing a chat must never let a file drop navigate either app or popout away.
 function keepFileDrop(event: DragEvent) {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
@@ -36,12 +15,15 @@ function keepFileDrop(event: DragEvent) {
 window.addEventListener('dragover', keepFileDrop);
 window.addEventListener('drop', keepFileDrop);
 
-if (new URLSearchParams(location.search).has('input-trace')) {
-  const { traceSecondaryClick } = await import('./lib/menu-trace');
-  traceSecondaryClick(
-    new URL(import.meta.url).pathname.split('/').pop() ?? 'dev',
-  );
-}
+const params = new URLSearchParams(location.search);
+// The trace's listeners go first, to see what the ones below stop.
+if (params.has('input-trace'))
+  await optional(async () => {
+    const { traceSecondaryClick } = await import('./lib/menu-trace');
+    traceSecondaryClick(
+      new URL(import.meta.url).pathname.split('/').pop() ?? 'dev',
+    );
+  });
 
 // Reserve Ctrl + secondary click in the app and its popouts. Some platforms
 // request the menu after release, when Ctrl may already be up.
@@ -75,25 +57,37 @@ window.addEventListener(
   true,
 );
 
-// The workspace loads only in each branch. Its boards read and save browser
-// storage as soon as they load, and a paired browser loads them only after the
-// pairing gate gives this tab the connection (PairedApp.svelte).
+// Startup, in order (lib/startup.ts holds the reload guard and error screen):
+// 1. Resolve the route from the page alone: a paired page's pairing gate, a
+//    popout (`?pop=`), or the workspace. Nothing else is imported, so a
+//    missing file for another route cannot stop this one.
+// 2. Import that route's component and mount it. A failed import reloads the
+//    tab once for a stale build; after that reload it shows the startup error,
+//    whose button reloads again.
+// 3. A paired page imports the workspace later, once the gate gives this tab
+//    the connection (PairedApp.svelte). Its boards read and save browser
+//    storage as soon as they load. That import follows the same rule, and the
+//    guard set by its reload clears only when it loads, not when the gate does.
+// A failed input trace (?input-trace) is skipped and never stops startup.
 const target = document.getElementById('app')!;
-if (paired) {
-  const { default: PairedApp } = await import('./PairedApp.svelte');
-  mount(PairedApp, { target });
-} else {
-  const [{ popup }, { default: App }, { default: Popout }] = await Promise.all([
-    import('./lib/popouts.svelte'),
-    import('./App.svelte'),
-    import('./Popout.svelte'),
-  ]);
-  if (popup) mount(Popout, { target });
-  else mount(App, { target });
-}
-// The page started, so a later missing file is a new deploy and may reload.
-try {
-  sessionStorage.removeItem(reloaded);
-} catch {
-  // Without storage the guard above already declines to reload.
+const root = await (
+  paired
+    ? load('gate', () => import('./PairedApp.svelte')).then(
+        (module) => module.default,
+      )
+    : gatewayRoute()
+).catch(() => undefined);
+if (root) mount(root, { target });
+else showStartupError(target);
+
+async function gatewayRoute(): Promise<Component> {
+  if (params.has('pop')) {
+    const [{ popup }, { default: Popout }] = await load('app', () =>
+      Promise.all([import('./lib/popouts.svelte'), import('./Popout.svelte')]),
+    );
+    // An address that names no pane opens the workspace, as it always has.
+    if (popup) return Popout;
+  }
+  const { default: App } = await load('app', () => import('./App.svelte'));
+  return App;
 }
