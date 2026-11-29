@@ -1,6 +1,7 @@
 <script lang="ts">
   import SettingsEmpty from './SettingsEmpty.svelte';
   import SettingsPane from './SettingsPane.svelte';
+  import { hosted } from '../mode';
   import { tick } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import {
@@ -189,14 +190,14 @@
               data-control="up"
               aria-label={`Move ${provider.label} up`}
               title="Move up (Alt+↑)"
-              disabled={index === 0}
+              disabled={hosted || index === 0}
               onclick={() => change(provider.name, 'up', 'up')}>↑</button
             >
             <button
               data-control="down"
               aria-label={`Move ${provider.label} down`}
               title="Move down (Alt+↓)"
-              disabled={index === providers.length - 1}
+              disabled={hosted || index === providers.length - 1}
               onclick={() => change(provider.name, 'down', 'down')}>↓</button
             >
           </div>
@@ -206,12 +207,17 @@
             class:enabled={provider.enabled}
             aria-pressed={provider.enabled}
             aria-label={`${provider.enabled ? 'Turn off' : 'Turn on'} ${provider.label}`}
+            disabled={hosted}
             onclick={() => change(provider.name, 'toggle')}
             >{provider.enabled ? 'on' : 'off'}</button
           >
         </li>
       {/each}
     </ol>
+    {#if hosted}<p class="hint">
+        The search order applies to every session. Change it in Albedo on the
+        computer it runs on.
+      </p>{/if}
     <p class="hint">
       Use Alt+↑ or Alt+↓ to reorder. Choose search models in {#if onopen}<button
           class="link"

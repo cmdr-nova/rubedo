@@ -103,8 +103,8 @@
     {#if mcp.extensionOn === false && (servers.length || adding)}
       <div class="banner">
         <span
-          ><strong>The MCP extension is off.</strong> Servers stay saved, but no session
-          connects to them until it is on.</span
+          ><strong>the MCP extension is off.</strong> your servers are still saved.
+          turn on the extension to let sessions connect to them.</span
         >
         <button onclick={() => onopen?.('extensions')}>open extensions</button>
       </div>

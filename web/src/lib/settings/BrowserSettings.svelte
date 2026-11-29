@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hosted } from '../mode';
   import SettingsPanel from './SettingsPanel.svelte';
   import SettingsPane from './SettingsPane.svelte';
   import { copyText } from '../api';
@@ -128,7 +129,7 @@
       ].sort((a, b) => a.localeCompare(b));
       say(`found ${installed.length} font families`);
     } catch {
-      say('the browser did not share its fonts');
+      say("couldn't list fonts installed on this device");
     }
   }
 
@@ -159,7 +160,7 @@
       } else prefs.palettes[editing] = readPalette(given, editing);
       say('theme pasted ✧');
     } catch {
-      say("the clipboard isn't a theme (・_・;)");
+      say("couldn't paste the theme");
     }
   }
 
@@ -194,8 +195,9 @@
         <span>
           <span class="label">notify me when work finishes</span>
           <span class="note" id="notification-help"
-            >system notifications while this tab is hidden, for sessions on open
-            boards or pinned. agent mail alerts its recipient.</span
+            >while this tab is hidden, get system notifications for work that
+            finishes in pinned sessions or sessions on open boards. agent mail
+            alerts its recipient.</span
           >
         </span>
         <input
@@ -540,33 +542,36 @@
         />
       </label>
     </SettingsPanel>
-    <SettingsPanel>
-      <label class="field-heading" for={assistantNameId}>assistant name</label>
-      <input
-        id={assistantNameId}
-        class="text-field"
-        value={draftName ?? chatName.name}
-        disabled={!chatName.etag || chatName.saving}
-        oninput={(event) => {
-          if (draftName === null) editETag = chatName.etag;
-          draftName = event.currentTarget.value;
-        }}
-        onchange={saveName}
-        onkeydown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-        placeholder="albedo"
-        maxlength="80"
-      />
-      <small class="note">shared by all clients on this daemon</small>
-      {#if chatName.error}<p role="alert">
-          {chatName.error}
-          <button
-            onclick={draftName === null ? () => chatName.refresh() : saveName}
-            >retry</button
-          >
-        </p>{/if}
-    </SettingsPanel>
+    {#if !hosted}
+      <SettingsPanel>
+        <label class="field-heading" for={assistantNameId}>assistant name</label
+        >
+        <input
+          id={assistantNameId}
+          class="text-field"
+          value={draftName ?? chatName.name}
+          disabled={!chatName.etag || chatName.saving}
+          oninput={(event) => {
+            if (draftName === null) editETag = chatName.etag;
+            draftName = event.currentTarget.value;
+          }}
+          onchange={saveName}
+          onkeydown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
+          placeholder="albedo"
+          maxlength="80"
+        />
+        <small class="note">shared by all clients on this daemon</small>
+        {#if chatName.error}<p role="alert">
+            {chatName.error}
+            <button
+              onclick={draftName === null ? () => chatName.refresh() : saveName}
+              >retry</button
+            >
+          </p>{/if}
+      </SettingsPanel>
+    {/if}
   {/if}
   {#if section === 'layout'}
     <SettingsPanel summary="canvas and boards" open>
@@ -586,7 +591,8 @@
         <span>
           <span class="label" id="kept-boards-label">boards kept ready</span>
           <span class="note"
-            >switching back is instant, and each parked board costs memory.</span
+            >boards kept ready open faster and use memory while you're on
+            another board.</span
           >
         </span>
         <div
@@ -758,7 +764,7 @@
           <span class="label">compact composer</span>
           <span class="note"
             >a chat's model and context move up to its title bar. with compact
-            title bars too, the composer rests on one line until you click into
+            title bars too, the composer stays on one line until you click into
             it.</span
           >
         </span>

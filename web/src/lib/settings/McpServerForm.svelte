@@ -576,7 +576,8 @@
                 >A client id is saved. <button
                   class="link"
                   type="button"
-                  onclick={() => (draft.forgetClient = true)}>forget it</button
+                  onclick={() => (draft.forgetClient = true)}
+                  >remove saved client ID</button
                 ></span
               >
             {:else if draft.forgetClient}

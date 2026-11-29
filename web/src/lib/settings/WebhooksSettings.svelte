@@ -222,7 +222,7 @@
         if (copied === what) copied = '';
       }, 1500);
     } catch {
-      problem = 'The browser did not allow copying; select the text instead.';
+      problem = "couldn't copy. select and copy the text yourself.";
     }
   }
 

@@ -127,7 +127,11 @@ const saved = (definitions, etag, compositionChanged = true) => ({
   compositionChanged,
   validation: 'passed',
 });
-const stale = () => new api.ApiError(412, 'settings changed');
+const stale = () =>
+  new api.ApiError(
+    412,
+    'These settings changed since you loaded them. Reload this settings group before applying your edits again.',
+  );
 
 /** Puts the store at a known list and ETag, as if just read. */
 function start(definitions, etag = 'e1') {
@@ -260,7 +264,7 @@ test('a failed probe on save offers saving without checking', async () => {
   const base = { ...definition(), name: 's' };
   start({ s: definition() });
   api.replies.patches.push(
-    new api.ApiError(503, 'settings could not be published'),
+    new api.ApiError(503, 'Albedo could not complete the settings request.'),
   );
   assert.equal(await mcp.save(draftFor(base), base), false);
   assert.equal(mcp.problem.owner, 's');

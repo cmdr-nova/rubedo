@@ -637,8 +637,8 @@
           {#if removing?.name === name}
             <div class="confirm" role="group" aria-label="Confirm removal">
               <p>
-                Remove {named ? `the ${name} setup` : label}? Sessions on it
-                will need another provider. Its accounts stay.
+                remove {named ? `the ${name} setup` : label}? sessions using it
+                will need another provider. its accounts stay.
               </p>
               {#if settings.default_profile === name}
                 <label

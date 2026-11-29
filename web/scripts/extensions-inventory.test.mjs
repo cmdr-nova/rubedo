@@ -17,7 +17,7 @@ const typeless = async (path) =>
     { mode: 'transform' },
   );
 const api = await import(
-  `data:text/javascript;base64,${Buffer.from(await typeless('../src/lib/api.ts')).toString('base64')}`
+  `data:text/javascript;base64,${Buffer.from((await typeless('../src/lib/api.ts')).replace("'./transport'", JSON.stringify(import.meta.resolve('../src/lib/transport.ts')))).toString('base64')}`
 );
 
 const inventoryItem = {
