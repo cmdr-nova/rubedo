@@ -57,6 +57,21 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
 mkdir -p "$ALBEDO_PAIRING_EVIDENCE"
+# The first invitation measures the public relays for real. Later resets
+# measure through this stand-in, which answers with the relay the probe writes
+# to ALBEDO_PAIRING_NEAREST, so the probe can tell a new measurement from a
+# restored choice. Everything else goes to the real helper.
+export ALBEDO_PAIRING_NEAREST="$ALBEDO_HOME/nearest"
+helper=$ALBEDO_IROH_BIN
+export ALBEDO_IROH_BIN="$ALBEDO_HOME/albedo-iroh"
+cat >"$ALBEDO_IROH_BIN" <<STAND_IN
+#!/bin/sh
+if [ "\$1" = nearest ] && [ -s '$ALBEDO_PAIRING_NEAREST' ]; then
+  exec cat '$ALBEDO_PAIRING_NEAREST'
+fi
+exec '$helper' "\$@"
+STAND_IN
+chmod 700 "$ALBEDO_IROH_BIN"
 "$ALBEDO_CLI" web --local --foreground --bind-url http://127.0.0.1:0 --no-auth=false --no-open >"$ALBEDO_HOME/gateway.log" 2>&1 &
 gateway=$!
 ADMIN=

@@ -3,7 +3,7 @@
 // static site as the paired app. Run through run.sh.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browsers, chromiumOptions, launch } from '../browser.mjs';
 import { serveSite } from '../site.mjs';
@@ -12,15 +12,19 @@ const evidence = process.env.ALBEDO_PAIRING_EVIDENCE;
 const root = process.env.SITE_DIST;
 // The relay adds a few seconds to every connection.
 const relayWait = 45_000;
-// A second public relay for the relay move made from the paired page.
-const otherRelay =
-  process.env.ALBEDO_PAIRING_OTHER_RELAY ??
-  'https://euc1-1.relay.n0.iroh.link/';
-// A third public relay, which the probe hides from the paired browser so
-// that only the computer can reach it.
-const hiddenRelay =
-  process.env.ALBEDO_PAIRING_HIDDEN_RELAY ??
-  'https://aps1-1.relay.n0.iroh.link/';
+// n0's public relays, which the daemon measures for its automatic choice.
+// The first invitation chooses one for real, and the probe moves through the
+// other three, so it works whichever this machine reaches first.
+const publicRelays = [
+  'https://use1-1.relay.n0.iroh.link/',
+  'https://usw1-1.relay.n0.iroh.link/',
+  'https://euc1-1.relay.n0.iroh.link/',
+  'https://aps1-1.relay.n0.iroh.link/',
+];
+// Makes the daemon's next measurement answer `relay` (run.sh).
+function measureNext(relay) {
+  writeFileSync(process.env.ALBEDO_PAIRING_NEAREST, relay + '\n');
+}
 // A relay address nothing answers at, so the computer cannot come online.
 const deadRelay = 'https://relay.invalid/';
 
@@ -338,7 +342,16 @@ async function probe(origin) {
     // relays and saved the closest, which the invitation names.
     const chosen = await listing(admin);
     assert.equal(chosen.relay_source, 'automatic');
+    assert.equal(chosen.measures, false);
     assert.equal(invitedRelay(firstInvite), chosen.relay);
+    assert.ok(publicRelays.includes(chosen.relay), chosen.relay);
+    // The relay a move targets, the relay a reset measures, and the relay
+    // only the computer can reach: each differs from the others and from the
+    // relay in use when it is tried.
+    const firstRelay = chosen.relay;
+    const [otherRelay, resetRelay, hiddenRelay] = publicRelays.filter(
+      (relay) => relay !== firstRelay,
+    );
     step(`Chose ${chosen.relay} automatically for the first invitation.`);
     assert.equal((await listing(admin)).enabled, true);
     step('Gateway settings created an invitation for the static site.');
@@ -627,7 +640,7 @@ async function probe(origin) {
     // A relay move from the paired page: the computer reaches the new relay
     // beside the old one, the page proves it with its key and confirms, and
     // only then is the move saved, on the computer and in the browser.
-    const firstRelay = (await listing(admin)).relay;
+    assert.equal((await listing(admin)).relay, firstRelay);
     const relayField = paired.locator('#pairing-relay');
     await goSettings(paired, 'pairing');
     await relayField.fill(otherRelay);
@@ -658,25 +671,33 @@ async function probe(origin) {
     await connected(paired);
     step('A relay move from the paired page was proved, saved, and followed.');
 
-    // And back to the default relay.
+    // A reset measures again. This measurement answers a relay other than
+    // the first choice, so a daemon that restored that choice fails here.
     await goSettings(paired, 'pairing');
     await until(
       async () => (await relayField.inputValue()) === otherRelay,
       'the form to show the new relay',
     );
+    measureNext(resetRelay);
     await relayField.fill('');
     const back = await createInvitation(paired, '', 120_000);
     await moveNotice(paired, 'moved').waitFor();
-    assert.equal(invitedRelay(back), firstRelay);
-    assert.equal((await listing(admin)).relay, firstRelay);
+    const measured = await listing(admin);
+    assert.deepEqual(
+      [measured.relay, measured.relay_source],
+      [resetRelay, 'automatic'],
+    );
+    assert.equal(invitedRelay(back), resetRelay);
     assert.deepEqual(await savedPairing(paired), {
-      relay: firstRelay,
+      relay: resetRelay,
       moving: null,
     });
     assert.deepEqual(pairedIds(), [first]);
     step(
-      'Clearing the field measured again and moved back to the closest relay the same way.',
+      'Clearing the field measured again and moved to the measured relay the same way.',
     );
+    // The relay in use from here on.
+    const baseRelay = resetRelay;
 
     // A relay the computer cannot reach changes nothing, and the field keeps
     // what was typed.
@@ -687,8 +708,8 @@ async function probe(origin) {
     });
     await shots(paired, 'move-computer-unreachable');
     assert.equal(await relayField.inputValue(), deadRelay);
-    assert.equal((await listing(admin)).relay, firstRelay);
-    assert.equal((await savedPairing(paired)).relay, firstRelay);
+    assert.equal((await listing(admin)).relay, baseRelay);
+    assert.equal((await savedPairing(paired)).relay, baseRelay);
     step('A relay the computer could not reach changed nothing.');
 
     // A relay only the computer can reach: the browser cannot prove it, the
@@ -702,9 +723,9 @@ async function probe(origin) {
       timeout: 120_000,
     });
     await shots(paired, 'move-browser-unreachable');
-    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.equal((await listing(admin)).relay, baseRelay);
     assert.deepEqual(await savedPairing(paired), {
-      relay: firstRelay,
+      relay: baseRelay,
       moving: null,
     });
     // The old connection still answers: the listing reads through it.
@@ -719,22 +740,22 @@ async function probe(origin) {
     relays.show(hiddenRelay);
     await button(paired, 'create invitation').click();
     await moveNotice(paired, 'preparing').waitFor({ timeout: relayWait });
-    relays.hide(firstRelay);
-    relays.cut(firstRelay);
+    relays.hide(baseRelay);
+    relays.cut(baseRelay);
     await moveNotice(paired, 'unchanged', 'lost').waitFor({
       timeout: 120_000,
     });
     await shots(paired, 'move-lost');
-    relays.show(firstRelay);
+    relays.show(baseRelay);
     await refreshAdmin(paired).catch(() => {});
     await until(
       async () => (await banner(paired).count()) === 0,
       'the page to reconnect',
       90_000,
     );
-    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.equal((await listing(admin)).relay, baseRelay);
     assert.deepEqual(await savedPairing(paired), {
-      relay: firstRelay,
+      relay: baseRelay,
       moving: null,
     });
     step('A connection lost before the move started changed nothing.');
@@ -792,11 +813,15 @@ async function probe(origin) {
     step(
       `A confirmation cut off ended as ${ending}, and the browser settled on the relay in use (${inUse === otherRelay ? 'moved' : 'unchanged'}).`,
     );
-    if (inUse !== firstRelay) {
-      await relayField.fill('');
-      await createInvitation(paired, '', 120_000);
-      assert.equal((await listing(admin)).relay, firstRelay);
-    }
+    // A second reset measures again, and this time the measurement answers
+    // the first choice, which differs from the relay in use either way.
+    measureNext(firstRelay);
+    await relayField.fill('');
+    const again = await createInvitation(paired, '', 120_000);
+    assert.equal(invitedRelay(again), firstRelay);
+    assert.equal((await listing(admin)).relay, firstRelay);
+    assert.equal((await savedPairing(paired)).relay, firstRelay);
+    step('A second reset measured again and moved to that measurement.');
     await paired.keyboard.press('Escape');
     await connected(paired);
     await goSettings(paired, 'pairing');

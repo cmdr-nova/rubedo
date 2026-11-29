@@ -821,8 +821,11 @@ while paired, and removal. After removal the browser must forget its key, and
 its old invitation must fail. From the paired page's own settings, the probe
 moves the relay and back, and it turns pairing off. The page must get each
 answer, follow the relay, and reconnect once the computer turns pairing back on.
-`ALBEDO_PAIRING_OTHER_RELAY` names the second relay. Run the probe from the
-repository root in the Nix development shell.
+The first invitation measures n0's four public relays for real, and the moves
+use the other three, so the probe works whichever relay this machine reaches
+first. Each relay reset measures through a stand-in for `albedo-iroh nearest`
+that answers a relay other than the one a restored choice would give. Run the
+probe from the repository root in the Nix development shell.
 
 ```sh
 ALBEDO_CLI=/path/to/albedo ALBEDO_DAEMON=/path/to/albedo-daemon \
