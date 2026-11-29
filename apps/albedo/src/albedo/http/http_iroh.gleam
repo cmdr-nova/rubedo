@@ -283,10 +283,7 @@ pub fn handle(
       use addresses <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
-      Ok(
-        http_api.reply(200, json.object(addresses_json(addresses)))
-        |> response.set_header("etag", pairing.addresses_tag(addresses)),
-      )
+      Ok(addresses_reply(addresses))
     }
     PrepareMove -> {
       use _ <- result.try(paired_only(caller))
@@ -318,11 +315,7 @@ pub fn handle(
         |> result.map_error(refusal.failure),
       )
       case moving {
-        iroh.Moved(addresses) ->
-          Ok(
-            http_api.reply(200, json.object(addresses_json(addresses)))
-            |> response.set_header("etag", pairing.addresses_tag(addresses)),
-          )
+        iroh.Moved(addresses) -> Ok(addresses_reply(addresses))
         iroh.Prepared(token:, relay:, expires_in:) ->
           Ok(http_api.reply(
             202,
@@ -344,10 +337,7 @@ pub fn handle(
       use addresses <- result.try(
         call(owner, iroh.ConfirmMove(caller, token, _)),
       )
-      Ok(
-        http_api.reply(200, json.object(addresses_json(addresses)))
-        |> response.set_header("etag", pairing.addresses_tag(addresses)),
-      )
+      Ok(addresses_reply(addresses))
     }
     RenameBrowser(id) -> {
       use _ <- result.try(validate_id(id))
@@ -482,6 +472,12 @@ fn validate_id(id: String) -> Result(Nil, http_api.Failure) {
         "invalid browser ID; use the full ID from albedo pair list",
       ))
   }
+}
+
+/// The addresses in effect, tagged for the next change's `If-Match`.
+fn addresses_reply(addresses: pairing.Addresses) -> Response(ResponseData) {
+  http_api.reply(200, json.object(addresses_json(addresses)))
+  |> response.set_header("etag", pairing.addresses_tag(addresses))
 }
 
 fn addresses_json(addresses: pairing.Addresses) -> List(#(String, json.Json)) {
