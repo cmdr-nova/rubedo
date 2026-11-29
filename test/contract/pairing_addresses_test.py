@@ -262,19 +262,21 @@ class PairingAddressesTest(unittest.TestCase):
 
     def test_the_helper_accepts_the_default_addresses(self) -> None:
         """A helper that refuses everything would pass the properties above
-        only for want of an accepted case."""
-        for op, value in [
-            ("web_address_checked", "https://app.albedo.sh"),
-            ("relay_origin", "https://use1-1.relay.n0.iroh.link/"),
-        ]:
+        only for want of an accepted case. The defaults come from the daemon,
+        which is their only owner, so a changed default is checked too."""
+        web_url, relay = self.peer.call(
+            "pairing_addresses", "default", [{"value": "web_url"}, {"value": "relay"}]
+        )
+        self.assertIsInstance(web_url, str)
+        self.assertIsInstance(relay, str)
+        for op, value in [("web_address_checked", web_url), ("relay_origin", relay)]:
             [accepted] = self.peer.call("pairing_addresses", op, [{"value": value}])
             self.assertEqual(accepted, value)
         run = subprocess.run(
-            [self.helper, "relay", "https://use1-1.relay.n0.iroh.link/"],
-            capture_output=True,
-            text=True,
+            [self.helper, "relay", str(relay)], capture_output=True, text=True
         )
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), relay)
 
 
 if __name__ == "__main__":
