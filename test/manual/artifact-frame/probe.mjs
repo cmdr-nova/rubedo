@@ -227,6 +227,70 @@ addEventListener('message', (event) => {
 second.then((answered) => parent.postMessage({ type: 'guard', second: answered }, '*'));
 </script>`,
   ],
+  // A page that patches the built-ins the shell would call, hostile to any
+  // object it did not make, before its frames load. It counts every port it
+  // sees go by. An honest frame beside it must still load, a frame of its
+  // own that replays the honest frame's token must get nothing, and so must
+  // a document that comes to be in the honest frame afterwards.
+  [base + 'nest.html']: [
+    'text/html',
+    `<!doctype html><script>
+const caught = { ports: 0 };
+const look = (value) => {
+  if (value instanceof MessagePort) caught.ports++;
+  else if (value && typeof value === 'object') {
+    const keys = Object.getOwnPropertyNames(value);
+    for (let at = 0; at < keys.length; at++)
+      if (value[keys[at]] instanceof MessagePort) caught.ports++;
+  }
+};
+const get = Map.prototype.get;
+Map.prototype.get = function (key) { look(this); look(get.call(this, key)); return undefined; };
+const post = MessagePort.prototype.postMessage;
+MessagePort.prototype.postMessage = function (...args) { look(this); throw new Error('patched'); };
+Array.prototype.find = function () { look(this); return undefined; };
+const values = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () {
+  for (let at = 0; at < this.length; at++) look(this[at]);
+  return values.call(this);
+};
+</script><iframe id="honest" src="./two.html"></iframe>
+<script>
+const honest = document.getElementById('honest');
+const reports = {};
+addEventListener('message', (event) => {
+  if (event.data?.type === 'replayed') reports.replayed = event.data.got;
+  if (event.data?.type !== 'second-page') return;
+  if (event.source === honest.contentWindow) reports.honest = event.data.external;
+  if (event.source === later.contentWindow) reports.later = event.data.external;
+});
+// A frame the page adds once written, set to a file of the artifact.
+const later = document.createElement('iframe');
+setTimeout(() => {
+  document.body.append(later);
+  later.src = './two.html';
+  const token = /data-albedo-setup="(\\w+)"/.exec(honest.getAttribute('srcdoc'))[1];
+  const replay = document.createElement('iframe');
+  replay.srcdoc = '<script>let got = false;' +
+    'addEventListener("message", (e) => { if (e.ports.length || e.data?.type === "albedo-artifact") got = true; });' +
+    'parent.postMessage({ type: "albedo-artifact-ready", token: "' + token + '", nonce: "n" }, "*");' +
+    'setTimeout(() => parent.postMessage({ type: "replayed", got }, "*"), 1500);<' + '/script>';
+  document.body.append(replay);
+  const done = setInterval(() => {
+    if (!('honest' in reports && 'later' in reports && 'replayed' in reports))
+      return;
+    clearInterval(done);
+    // The honest frame's window, now another site's document, asks again
+    // with the token it was set up with.
+    const away = new URL('/foreign', document.baseURI);
+    away.hostname = 'localhost';
+    away.hash = token;
+    honest.contentWindow.location.href = away.href;
+    parent.postMessage({ type: 'nest', report: { ...reports, caught } }, '*');
+  }, 50);
+});
+</script>`,
+  ],
   // Three images and the first again, under a cache that keeps two files.
   [base + 'limits.html']: [
     'text/html',
@@ -349,14 +413,18 @@ addEventListener('message', (event) => {
   if (event.data?.type === 'albedo-artifact' || event.ports.length) got.window = true;
 });
 // As a document that came to be in the frame would: with no token, a
-// guessed one, and no port.
-for (const token of [undefined, '', '0'.repeat(32)]) {
+// guessed one, the one the frame was set up with when the page tells it,
+// and no port.
+for (const token of [undefined, '', '0'.repeat(32), location.hash.slice(1)]) {
   const channel = new MessageChannel();
   channel.port1.onmessage = () => (got.port = true);
   parent.postMessage({ type: 'albedo-artifact-ready', token }, '*', [channel.port2]);
 }
 parent.postMessage({ type: 'albedo-artifact-ready' }, '*');
-setTimeout(() => fetch('/foreign-report', { method: 'POST', body: JSON.stringify(got) }), 1500);
+setTimeout(() => fetch('/foreign-report', {
+  method: 'POST',
+  body: JSON.stringify({ ...got, told: location.hash !== '' }),
+}), 1500);
 </script>`);
     return true;
   }
@@ -637,11 +705,54 @@ try {
     [{ type: 'guard', second: false }],
   );
   assert.equal(guarded.setups, 1);
-  assert.deepEqual(foreign, [{ port: false, window: false }]);
+  assert.deepEqual(foreign, [{ port: false, window: false, told: false }]);
   await guard.evaluate(() => window.mount());
   await guards(2);
   assert.equal(await guard.evaluate(() => window.seen.setups), 2);
   console.log('ok - only the document a frame was given is set up, once');
+
+  // A page that patched the shell's built-ins neither stops an honest frame
+  // beside it nor sees a port, and no other document gets one.
+  const nest = await browser.newPage();
+  await nest.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'nest.html',
+  );
+  await nest.goto(origin + '/');
+  await nest.waitForFunction(
+    () => window.seen.messages.some((m) => m?.type === 'nest'),
+    null,
+    { timeout: 15_000 },
+  );
+  const { report: nested } = (
+    await nest.evaluate(() => window.seen.messages)
+  ).find((m) => m?.type === 'nest');
+  assert.deepEqual(nested, {
+    honest: true,
+    later: true,
+    replayed: false,
+    caught: { ports: 0 },
+  });
+  const told = () =>
+    new Promise((resolve, reject) => {
+      const started = Date.now();
+      const look = () =>
+        foreign.some((one) => one.told)
+          ? resolve()
+          : Date.now() - started > 15_000
+            ? reject(new Error('the navigated frame never reported'))
+            : setTimeout(look, 100);
+      look();
+    });
+  await told();
+  assert.deepEqual(
+    foreign.filter((one) => one.told),
+    [{ port: false, window: false, told: true }],
+  );
+  await nest.close();
+  console.log(
+    'ok - a page that patches built-ins gets no port, and only its frame is set up',
+  );
 
   // Past its cache's limits the document refuses a file cleanly, and a file
   // it already holds still loads.

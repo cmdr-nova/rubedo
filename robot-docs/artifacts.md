@@ -116,11 +116,23 @@ may hold another document by then. Each setup is therefore bound to one
 document. `ArtifactView` makes a fresh token for each frame it mounts and puts
 it after `#` in the document's address. The document makes a `MessageChannel`
 and sends one end to its parent with its token. The parent answers only that
-token, only once, and only on the port it received. A frame inside the page
-works the same way: `nest()` writes a fresh token into the start-up script of
-the document it puts in the frame and keeps the token itself. A document from
-another site that comes to be in the frame does not know the token, so it gets
-no port. The frame still navigates as usual.
+token, only once, and only on the port it received.
+
+A frame inside the page is set up by the framed document, in the same realm as
+the page's script. That script can replace any global or prototype, read every
+attribute, and post to any frame. The top of
+[`shell.js`](../web/artifact-frame/shell.js) states this threat model. The
+document keeps each built-in it calls after the page runs before the page
+exists, and calls those copies. `nest()` writes the document's own script into
+the frame's `srcdoc` with a fresh token and keeps the setup keyed by that frame
+element. A sandboxed frame is cross-origin to its parent, so only the page can
+read the token. A ready message is answered once, only from the window of that
+element and only with that token. The parent then makes a channel and posts one
+end to that window alone. A sibling frame that replays the token, a document
+that comes to be in the frame later, and the page's script get no port. The page
+can still navigate its own frame with the token before the written document
+arrives. That document then reads this artifact's files, as the page already
+may. The app's `frameRequest` stays the outer bound on every port.
 
 The framed document's address is the site's, so an address that the page writes
 for one of its own files means nothing to the browser. The document therefore

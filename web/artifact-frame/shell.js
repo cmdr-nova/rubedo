@@ -124,11 +124,12 @@ function only(item) {
 
 // This script's own text, which a frame inside the page runs as well.
 const SOURCE = document.currentScript?.textContent ?? '';
-// The one-use token this document shows its parent to be served: written on
-// the script by the shell that made a frame inside a page, or put after `#`
-// in the address by the app.
-const TOKEN =
-  document.currentScript?.dataset.albedoSetup ?? location.hash.slice(1);
+// The token on this script when the shell of a page wrote this document
+// into a frame inside that page, or undefined when the app loaded it.
+const NESTED = document.currentScript?.dataset.albedoSetup;
+// The one-use token this document shows its parent to be served: the one on
+// the script, or the one the app put after `#` in the address.
+const TOKEN = NESTED ?? location.hash.slice(1);
 
 const HEX = '0123456789abcdef';
 /** A token no other document can guess. */
@@ -497,31 +498,72 @@ function shell() {
     return written;
   }
 
-  /**
-   * The page each frame inside the page is to show, by the one-use token its
-   * document carries. A frame keeps its window when it navigates, so a
-   * document from anywhere can come to be in it. Only the document this
-   * shell wrote there knows its token. A frame in parsed markup is a new
-   * element once the page is written, so the token, not the element, is
-   * the key.
-   */
-  const nested = new SafeMap();
+  // Frames inside the page. A frame inside the page shows another file of
+  // the artifact with this same script, and this document answers its
+  // requests as the app answers this one. Each such frame gets one setup.
+  //
+  // The setup belongs to the frame element this script prepared, and to the
+  // document it wrote there. A frame keeps its window when it navigates, so
+  // the window alone does not name a document. The document is named by a
+  // token in its `srcdoc`, which documents in other frames cannot read: a
+  // sandboxed frame is cross-origin to this document and to its siblings.
+  // The page's own script can read the token, so the token only tells the
+  // documents this script wrote from the others. A ready message is
+  // answered only when it comes from the window of the element that holds
+  // the setup, carries that setup's token, and the setup has not been used.
+  // This document then makes a channel, keeps one end, and posts the other
+  // to that window alone, so the port never passes through the page's
+  // listeners. Any later ready message from that frame means another
+  // document is there, and its port is closed, not handed on.
+  //
+  // So a document in another frame that replays the token gets nothing: it
+  // is not that element's window. A document that comes to be in the frame
+  // after the one served gets nothing: the setup is used. The page's script
+  // cannot take the port from this script, which calls only the built-ins
+  // kept above. What the page can still do is navigate the frame itself,
+  // with the token, before the document this script wrote arrives there.
+  // That document then gets a port that reads this artifact's files, which
+  // the page can do already.
+  //
+  // Load events cannot mark a new document: a browser fires one for the
+  // first empty document of a frame and again when a document writes
+  // itself, as this one does.
 
-  /** A frame that shows another file of the artifact, as this document does. */
-  function nest(frame, path) {
-    // A token for the document the frame had is no longer needed.
-    const before = /data-albedo-setup="(\w+)"/.exec(
-      getAttribute(frame, 'srcdoc') ?? '',
-    );
-    if (before) mapDelete(nested, before[1]);
+  /** Each frame's setup: its token, its page, and its port once given. */
+  const setups = new SafeMap();
+  /**
+   * The page each frame in the page's markup is to show, by its token. That
+   * frame is a new element once the page is written, so its setup is bound
+   * when the written element appears.
+   */
+  const unbound = new SafeMap();
+  /** The attribute that marks such a frame, with its token. */
+  const LATER = 'data-albedo-setup';
+
+  /** Closes a frame's setup, and the port of the document it served. */
+  function retire(frame) {
+    const setup = mapGet(setups, frame);
+    if (!setup) return;
+    mapDelete(setups, frame);
+    if (setup.port) portClose(setup.port);
+  }
+
+  /** Writes this script into a frame, with a fresh token, which it returns. */
+  function write(frame) {
     const token = fresh();
-    mapSet(nested, token, path);
     removeAttribute(frame, 'src');
     setAttribute(
       frame,
       'srcdoc',
       `<!doctype html><script data-albedo-setup="${token}">${SOURCE}<\/script>`,
     );
+    return token;
+  }
+
+  /** A frame that shows another file of the artifact, as this document does. */
+  function nest(frame, path) {
+    retire(frame);
+    mapSet(setups, frame, { token: write(frame), path, port: null });
   }
 
   /** The newest assignment the page made to each element's attributes. */
@@ -602,6 +644,22 @@ function shell() {
       for (const name of NAMES)
         if (hasAttribute(element, name))
           point(element, name, getAttribute(element, name), false);
+    // A frame from the page's markup, now the element in place. Its
+    // document cannot have announced itself yet: that takes a task, and
+    // this runs before the task that wrote the frame ends.
+    const frames = [
+      ...(matches(scope, `[${LATER}]`) ? [scope] : []),
+      ...scope.querySelectorAll(`[${LATER}]`),
+    ];
+    for (const frame of frames) {
+      const token = getAttribute(frame, LATER);
+      removeAttribute(frame, LATER);
+      const path = mapGet(unbound, token);
+      if (path === undefined || windowOf(frame) === undefined) continue;
+      mapDelete(unbound, token);
+      retire(frame);
+      mapSet(setups, frame, { token, path, port: null });
+    }
   }
 
   // A page also names files after it loads: `image.src = './x.png'`.
@@ -760,28 +818,45 @@ function shell() {
   /** Answers a frame this page holds, the way the app answers this document. */
   function answer(event) {
     const source = eventSource(event);
-    const frames = document.querySelectorAll('iframe, frame');
+    if (!source || source === WINDOW) return;
     let frame;
-    for (let at = 0; at < frames.length; at++)
-      if (windowOf(frames[at]) === source) frame = frames[at];
+    mapEach(setups, (setup, element) => {
+      if (windowOf(element) === source) frame = element;
+      // A frame taken out of the page has no document to serve.
+      else if (setup.port && !isConnected(element)) retire(element);
+    });
     if (!frame) return;
+    const setup = mapGet(setups, frame);
     const data = eventData(event);
     if (data?.type === 'albedo-artifact-open') {
-      if (artifactPath(data.path)) nest(frame, data.path);
+      const path = artifactPath(data.path);
+      if (path) nest(frame, path);
       return;
     }
     if (data?.type !== 'albedo-artifact-ready') return;
-    const page = mapGet(nested, data.token);
-    const reply = eventPorts(event)[0];
-    if (page === undefined || !reply) return;
-    mapDelete(nested, data.token);
+    // A document announces itself once, as it starts. One that comes after
+    // the document served is another, so the port goes with the old one.
+    if (setup.port) return retire(frame);
+    if (typeof data.token !== 'string' || data.token !== setup.token) return;
+    const channel = new SafeChannel();
+    const reply = channelPort1(channel);
+    setup.port = reply;
     portOnMessage(reply, (asked) => {
       const one = eventData(asked);
       request(one.method, one.path, one.body, (answered) =>
         portPost(reply, { ...answered, id: one.id }, only(answered.body)),
       );
     });
-    portPost(reply, { type: 'albedo-artifact', page });
+    try {
+      source.postMessage(
+        { type: 'albedo-artifact-port', nonce: data.nonce },
+        '*',
+        only(channelPort2(channel)),
+      );
+    } catch {
+      return retire(frame);
+    }
+    portPost(reply, { type: 'albedo-artifact', page: setup.path });
   }
 
   /**
@@ -827,9 +902,15 @@ function shell() {
       for (const name of NAMES) {
         if (!hasAttribute(element, name)) continue;
         const value = getAttribute(element, name);
-        if (matches(element, 'iframe, frame')) {
+        if (windowOf(element) !== undefined) {
+          // Loads at once, and is set up once written, when it is the
+          // element in the page. A frame set up later does not load in
+          // every browser while the page is being written.
           const inner = artifactPath(value);
-          if (inner) nest(element, inner);
+          if (!inner) continue;
+          const token = write(element);
+          mapSet(unbound, token, inner);
+          setAttribute(element, LATER, token);
           continue;
         }
         if (name === 'srcset') {
@@ -905,12 +986,8 @@ function shell() {
     document.close();
   }
 
-  // This document makes the channel and hands one end to its parent with its
-  // token, so what answers on it is the parent that wrote this document.
-  const channel = new MessageChannel();
-  port = channel.port1;
   let page = null;
-  portOnMessage(port, (event) => {
+  function receive(event) {
     const data = eventData(event);
     if (page === null) {
       if (data?.type !== 'albedo-artifact') return;
@@ -923,10 +1000,43 @@ function shell() {
     const done = mapGet(calls, data.id);
     mapDelete(calls, data.id);
     done?.(data);
-  });
-  PARENT.postMessage({ type: 'albedo-artifact-ready', token: TOKEN }, '*', [
-    channel.port2,
-  ]);
+  }
+
+  if (NESTED === undefined) {
+    // The app's frame: this document makes the channel and hands one end to
+    // the app with its token, so what answers on it is the app that loaded
+    // this document. Nothing of the page exists yet.
+    const channel = new SafeChannel();
+    port = channelPort1(channel);
+    portOnMessage(port, receive);
+    PARENT.postMessage({ type: 'albedo-artifact-ready', token: TOKEN }, '*', [
+      channelPort2(channel),
+    ]);
+    return;
+  }
+  // A frame inside a page: the shell there makes the channel and posts one
+  // end here, in answer to this ready message. The page there may post to
+  // this window too, so only a port that echoes this document's own fresh
+  // nonce counts. The shell there sees the message first and answers first.
+  const nonce = fresh();
+  listen(
+    WINDOW,
+    'message',
+    (event) => {
+      if (port || eventSource(event) !== PARENT) return;
+      const data = eventData(event);
+      const ports = eventPorts(event);
+      if (data?.type !== 'albedo-artifact-port' || data.nonce !== nonce) return;
+      if (ports.length !== 1) return;
+      port = ports[0];
+      portOnMessage(port, receive);
+    },
+    true,
+  );
+  PARENT.postMessage(
+    { type: 'albedo-artifact-ready', token: TOKEN, nonce },
+    '*',
+  );
 }
 
 shell();
