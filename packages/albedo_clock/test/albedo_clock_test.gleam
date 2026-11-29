@@ -28,6 +28,7 @@ pub fn the_scale_divides_delays_until_it_is_reset_test() -> Nil {
 
 pub fn utc_text_and_rfc3339_round_trip_test() -> Nil {
   let assert "1970-01-01T00:00:00Z" = albedo_clock.utc_iso(0)
+  let assert "1970-01-01T00:00:00Z" = albedo_clock.utc_iso(-5)
   let assert "2024-02-29T23:59:59Z" = albedo_clock.utc_iso(1_709_251_199_000)
   let assert Ok(1_709_251_199_000) =
     albedo_clock.parse_rfc3339("2024-02-29T23:59:59Z")

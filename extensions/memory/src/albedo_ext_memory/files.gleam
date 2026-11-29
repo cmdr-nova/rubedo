@@ -7,6 +7,7 @@
 
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
 import albedo_sdk/settings
@@ -495,38 +496,7 @@ fn validate_snapshot(
 
 /// `YYYY-MM-DD` of a system time in seconds, in UTC.
 fn utc_date(seconds: Int) -> String {
-  // Days since 1970-01-01 to a proleptic Gregorian date (Hinnant's algorithm).
-  let days = int.floor_divide(seconds, 86_400) |> result.unwrap(0)
-  let z = days + 719_468
-  let era = int.floor_divide(z, 146_097) |> result.unwrap(0)
-  let day_of_era = z - era * 146_097
-  let year_of_era =
-    {
-      day_of_era
-      - day_of_era
-      / 1460
-      + day_of_era
-      / 36_524
-      - day_of_era
-      / 146_096
-    }
-    / 365
-  let day_of_year =
-    day_of_era - { 365 * year_of_era + year_of_era / 4 - year_of_era / 100 }
-  let month_index = { 5 * day_of_year + 2 } / 153
-  let day = day_of_year - { 153 * month_index + 2 } / 5 + 1
-  let month = case month_index < 10 {
-    True -> month_index + 3
-    False -> month_index - 9
-  }
-  let year =
-    year_of_era
-    + era
-    * 400
-    + case month <= 2 {
-      True -> 1
-      False -> 0
-    }
+  let #(#(year, month, day), _) = albedo_clock.utc_parts(seconds)
   pad(year, 4) <> "-" <> pad(month, 2) <> "-" <> pad(day, 2)
 }
 

@@ -9,7 +9,6 @@ import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
 import gleam/result
-import gleam/string
 
 type Unit {
   Microsecond
@@ -192,24 +191,9 @@ fn system_time_to_rfc3339(time: Int, options: List(TimeOption)) -> Charlist
 /// System timestamp in milliseconds formatted as UTC ISO-8601
 /// (`YYYY-MM-DDTHH:MM:SSZ`).
 pub fn utc_iso(milliseconds: Int) -> String {
-  let #(#(year, month, day), #(hour, minute, second)) =
-    utc_parts(int.max(0, milliseconds) / 1000)
-  pad(year, 4)
-  <> "-"
-  <> pad(month, 2)
-  <> "-"
-  <> pad(day, 2)
-  <> "T"
-  <> pad(hour, 2)
-  <> ":"
-  <> pad(minute, 2)
-  <> ":"
-  <> pad(second, 2)
-  <> "Z"
-}
-
-fn pad(value: Int, width: Int) -> String {
-  value
-  |> int.to_string
-  |> string.pad_start(to: width, with: "0")
+  system_time_to_rfc3339(int.max(0, milliseconds) / 1000, [
+    Unit(Second),
+    Offset(charlist.from_string("Z")),
+  ])
+  |> charlist.to_string
 }

@@ -154,7 +154,7 @@ fn canonical_value(value: String) -> String {
 
 /// The `x-amz-date` timestamp and the scope's date stamp.
 fn amz_date(seconds: Int) -> #(String, String) {
-  let #(#(year, month, day), #(hour, minute, second)) = utc(seconds)
+  let #(#(year, month, day), #(hour, minute, second)) = utc(seconds, Second)
   let date = pad(year, 4) <> pad(month, 2) <> pad(day, 2)
   #(
     date <> "T" <> pad(hour, 2) <> pad(minute, 2) <> pad(second, 2) <> "Z",
@@ -162,48 +162,12 @@ fn amz_date(seconds: Int) -> #(String, String) {
   )
 }
 
-/// The proleptic Gregorian UTC date and time `seconds` after the Unix epoch,
-/// by Howard Hinnant's `civil_from_days`.
-fn utc(seconds: Int) -> #(#(Int, Int, Int), #(Int, Int, Int)) {
-  let days = floor_divide(seconds, 86_400)
-  let time = seconds - days * 86_400
-  // Days since 0000-03-01, so a leap day ends its year.
-  let shifted = days + 719_468
-  let era = floor_divide(shifted, 146_097)
-  let day_of_era = shifted - era * 146_097
-  let year_of_era =
-    {
-      day_of_era
-      - day_of_era
-      / 1460
-      + day_of_era
-      / 36_524
-      - day_of_era
-      / 146_096
-    }
-    / 365
-  let day_of_year =
-    day_of_era - { 365 * year_of_era + year_of_era / 4 - year_of_era / 100 }
-  let march_month = { 5 * day_of_year + 2 } / 153
-  let day = day_of_year - { 153 * march_month + 2 } / 5 + 1
-  let month = case march_month < 10 {
-    True -> march_month + 3
-    False -> march_month - 9
-  }
-  let year = case month <= 2 {
-    True -> year_of_era + era * 400 + 1
-    False -> year_of_era + era * 400
-  }
-  #(#(year, month, day), #(time / 3600, time % 3600 / 60, time % 60))
+type Unit {
+  Second
 }
 
-/// Division rounding towards negative infinity, for a positive divisor.
-fn floor_divide(dividend: Int, divisor: Int) -> Int {
-  case dividend % divisor < 0 {
-    True -> dividend / divisor - 1
-    False -> dividend / divisor
-  }
-}
+@external(erlang, "calendar", "system_time_to_universal_time")
+fn utc(seconds: Int, unit: Unit) -> #(#(Int, Int, Int), #(Int, Int, Int))
 
 /// `n` in decimal, zero-padded on the left to `width` ASCII digits.
 fn pad(n: Int, width: Int) -> String {

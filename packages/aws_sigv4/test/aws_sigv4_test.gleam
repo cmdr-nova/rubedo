@@ -193,18 +193,40 @@ fn two_digits(n: Int) -> String {
   string.pad_start(int.to_string(n), to: 2, with: "0")
 }
 
-/// The signer computes its own UTC date instead of calling OTP's calendar, so
-/// the two must agree across leap days, centuries and the epoch.
+/// The signer formats UTC dates using OTP's calendar across leap days,
+/// centuries and the epoch.
 pub fn signing_date_agrees_with_the_otp_calendar_test() -> Nil {
   let boundaries = [
-    0, 59, 86_399, 86_400, 951_782_399, 951_782_400, 951_868_800, 1_709_164_800,
-    4_107_542_399, 4_107_542_400, 4_102_444_800, 253_402_300_799,
+    #(0, "19700101T000000Z"),
+    #(59, "19700101T000059Z"),
+    #(86_399, "19700101T235959Z"),
+    #(86_400, "19700102T000000Z"),
+    #(951_782_399, "20000228T235959Z"),
+    #(951_782_400, "20000229T000000Z"),
+    #(951_868_800, "20000301T000000Z"),
+    #(1_709_164_800, "20240229T000000Z"),
+    #(4_107_542_399, "21000228T235959Z"),
+    #(4_107_542_400, "21000301T000000Z"),
+    #(4_102_444_800, "21000101T000000Z"),
+    #(253_402_300_799, "99991231T235959Z"),
   ]
+  list.each(boundaries, fn(boundary) {
+    let #(seconds, expected) = boundary
+    let headers =
+      aws_sigv4.sign(
+        json_post("/", ""),
+        Credentials("ak", "sk", None),
+        region: "us-east-1",
+        service: "bedrock",
+        at: seconds,
+      )
+    assert header(headers, "x-amz-date") == expected
+  })
   let sweep =
     int.range(from: 0, to: 2000, with: [], run: fn(sweep, step) {
       [step * 7_777_777, ..sweep]
     })
-  list.each(list.append(boundaries, sweep), fn(seconds) {
+  list.each(sweep, fn(seconds) {
     let headers =
       aws_sigv4.sign(
         json_post("/", ""),
