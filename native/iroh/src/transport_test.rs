@@ -761,6 +761,9 @@ impl coding::Source for Wire<'_> {
             chunk
         }))
     }
+    fn canceled(&self) -> bool {
+        false
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

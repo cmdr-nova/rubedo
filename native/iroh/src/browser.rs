@@ -428,13 +428,21 @@ impl IrohRequest {
         };
         match body.read(&mut source).await {
             Ok(bytes) => Ok(bytes.map(|bytes| Uint8Array::from(&bytes[..]))),
+            Err(coding::Stop::Canceled) => Err(aborted()),
             Err(coding::Stop::Invalid) => Err(self.undecodable()),
             Err(coding::Stop::Source(error)) => Err(error),
+            Err(coding::Stop::Failed) => Err(transport_error(
+                "The Albedo response stream ended unexpectedly.",
+            )),
         }
     }
 
     pub fn cancel(&self) {
         self.exchange.close();
+        // A pending read drops the body's decoder when it observes the cancel.
+        if let Ok(mut body) = self.body.try_lock() {
+            body.take();
+        }
     }
 }
 
@@ -454,6 +462,10 @@ impl coding::Source for Received<'_> {
                 }))
             })
             .await
+    }
+
+    fn canceled(&self) -> bool {
+        *self.0.cancel.borrow()
     }
 }
 

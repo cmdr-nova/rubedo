@@ -151,42 +151,78 @@ pub trait Source {
     type Error;
     /// The next bytes as they crossed the connection, or `None` at its end.
     async fn receive(&mut self) -> Result<Option<Vec<u8>>, Self::Error>;
+    /// Whether the request was canceled.
+    fn canceled(&self) -> bool;
 }
 
 /// Why a body read stopped short of the body's end.
 #[derive(Debug)]
 pub enum Stop<E> {
+    /// The request was canceled.
+    Canceled,
     /// The coded body is not one the decoder accepts.
     Invalid,
     /// The stream beneath failed.
     Source(E),
+    /// An earlier read already stopped.
+    Failed,
 }
 
 /// A response body as the page reads it: the bytes as they arrive, or
 /// decoded when the response is zstd. The bindings read every paired body
 /// through this, and so do the helper's tests.
 pub struct Body {
-    decoder: Option<Box<Decoder>>,
+    state: State,
+}
+
+enum State {
+    Identity,
+    Zstd(Box<Decoder>),
+    Ended,
+    Failed,
 }
 
 impl Body {
     /// The body of a response with `headers`, which [`coded`] adjusts.
     pub fn new(headers: &mut Vec<(String, String)>) -> Self {
-        Self {
-            decoder: coded(headers).then(|| Box::new(Decoder::new())),
-        }
+        let state = if coded(headers) {
+            State::Zstd(Box::new(Decoder::new()))
+        } else {
+            State::Identity
+        };
+        Self { state }
     }
 
     /// The next bytes of the body, or `None` at its end. Decoded output is
-    /// never empty.
+    /// never empty. Once the request is canceled, every read fails. The
+    /// decoder is dropped as soon as the body ends, fails, or is canceled.
     pub async fn read<S: Source>(
         &mut self,
         source: &mut S,
     ) -> Result<Option<Vec<u8>>, Stop<S::Error>> {
-        let Some(decoder) = self.decoder.as_mut() else {
-            return source.receive().await.map_err(Stop::Source);
+        let result = self.next(source).await;
+        match &result {
+            Ok(Some(_)) => {}
+            Ok(None) => self.state = State::Ended,
+            Err(_) => self.state = State::Failed,
+        }
+        result
+    }
+
+    async fn next<S: Source>(&mut self, source: &mut S) -> Result<Option<Vec<u8>>, Stop<S::Error>> {
+        if source.canceled() {
+            return Err(Stop::Canceled);
+        }
+        let decoder = match &mut self.state {
+            State::Identity => return source.receive().await.map_err(Stop::Source),
+            State::Zstd(decoder) => decoder,
+            State::Ended => return Ok(None),
+            State::Failed => return Err(Stop::Failed),
         };
         loop {
+            if source.canceled() {
+                return Err(Stop::Canceled);
+            }
             match decoder.next() {
                 Ok(Some(bytes)) if !bytes.is_empty() => return Ok(Some(bytes)),
                 Ok(Some(_)) => continue,
@@ -413,7 +449,7 @@ impl Decoder {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, ask, coded};
+    use super::{Body, Decoder, Invalid, MAX_BLOCK, MAX_WINDOW, Source, State, Stop, ask, coded};
     use crate::testgen::{self, Rng};
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 
@@ -742,6 +778,97 @@ mod tests {
                 assert!(out == content, "decoded a corrupt stream to other bytes");
             }
         });
+    }
+
+    /// Chunks handed out one per receive, and a cancel switch.
+    struct Chunks {
+        chunks: std::collections::VecDeque<Vec<u8>>,
+        canceled: bool,
+    }
+
+    impl Source for Chunks {
+        type Error = ();
+
+        async fn receive(&mut self) -> Result<Option<Vec<u8>>, ()> {
+            Ok(self.chunks.pop_front())
+        }
+
+        fn canceled(&self) -> bool {
+            self.canceled
+        }
+    }
+
+    fn zstd_body() -> Body {
+        let mut headers = vec![("content-encoding".to_owned(), "zstd".to_owned())];
+        Body::new(&mut headers)
+    }
+
+    #[tokio::test]
+    async fn a_canceled_body_yields_nothing_more_and_drops_its_decoder() {
+        testgen::run_async(
+            "a_canceled_body_yields_nothing_more_and_drops_its_decoder",
+            100,
+            async |rng| {
+                // Many small blocks in one chunk, so the decoder holds
+                // complete blocks it has not decoded yet.
+                let length = 2000 + rng.below(20_000);
+                let content = rng.bytes(length);
+                let (frame, _) = flushed_frame(rng, &content, 0, None);
+                let mut source = Chunks {
+                    chunks: [frame].into(),
+                    canceled: false,
+                };
+                let mut body = zstd_body();
+                for _ in 0..rng.below(3) {
+                    let _ = body.read(&mut source).await;
+                }
+                source.canceled = true;
+                for _ in 0..3 {
+                    assert!(matches!(
+                        body.read(&mut source).await,
+                        Err(Stop::Canceled | Stop::Failed)
+                    ));
+                    assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
+                }
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_finished_or_failed_body_drops_its_decoder() {
+        testgen::run_async(
+            "a_finished_or_failed_body_drops_its_decoder",
+            100,
+            async |rng| {
+                let content = self::content(rng);
+                let mut stream = compress_to_vec(content.as_slice(), CompressionLevel::Fastest);
+                let corrupt = rng.chance(1, 2);
+                if corrupt {
+                    stream.truncate(rng.below(stream.len()));
+                }
+                let mut source = Chunks {
+                    chunks: stream
+                        .chunks(1 + rng.below(9000))
+                        .map(<[u8]>::to_vec)
+                        .collect(),
+                    canceled: false,
+                };
+                let mut body = zstd_body();
+                let mut out = Vec::new();
+                let end = loop {
+                    match body.read(&mut source).await {
+                        Ok(Some(bytes)) => out.extend_from_slice(&bytes),
+                        other => break other,
+                    }
+                };
+                assert_eq!(end.is_err(), corrupt);
+                assert!(!matches!(body.state, State::Zstd(_)), "kept the decoder");
+                // Later reads repeat the outcome.
+                assert_eq!(body.read(&mut source).await.is_err(), corrupt);
+            },
+        )
+        .await;
     }
 
     /// The quality a list of `(range, quality)` gives `text/event-stream`:

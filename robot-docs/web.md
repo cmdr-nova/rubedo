@@ -458,7 +458,9 @@ bindings. It is the pure-Rust `ruzstd` crate, and only the WebAssembly build and
 the helper's tests compile it. `IrohRequest` reads every body through `Body` in
 `coding.rs`. The helper's
 [transport tests](../native/iroh/src/transport_test.rs) read a real companion's
-replies through that same reader.
+replies through that same reader. After a cancel, a read returns nothing more,
+even when the decoder already holds whole blocks. The reader drops its decoder
+as soon as the body ends, fails, or is canceled.
 
 The decoder takes one block at a time. The format caps a block's output at 128
 KiB, but `ruzstd` checks that cap only while it runs a block's sequences. A
