@@ -10046,7 +10046,8 @@ components:
       pattern: '^https?://'
       description:
         The web client an invitation link opens. HTTPS, or HTTP on the loopback
-        interface, with a host every supported browser can open.
+        interface, with a host every supported browser can open. The daemon
+        writes the scheme and host in lower case.
     IrohAddresses:
       type: object
       additionalProperties: false

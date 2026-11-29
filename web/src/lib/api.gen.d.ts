@@ -2753,7 +2753,7 @@ export interface components {
             relay: components["schemas"]["IrohRelay"];
         };
         IrohRelay: string;
-        /** @description The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. */
+        /** @description The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. The daemon writes the scheme and host in lower case. */
         IrohWebUrl: string;
         IrohAddresses: {
             web_url: components["schemas"]["IrohWebUrl"];

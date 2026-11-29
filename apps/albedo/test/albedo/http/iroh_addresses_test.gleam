@@ -193,8 +193,19 @@ pub fn an_accepted_web_address_is_https_or_loopback_http_test() -> Nil {
     case pairing.web_address(value) {
       Error(Nil) -> Nil
       Ok(accepted) -> {
-        assert accepted == value
-        let assert Ok(parsed) = uri.parse(value) as value
+        // The scheme and host come back in lower case, as the API spells
+        // them, and nothing else changes.
+        assert string.lowercase(accepted) == string.lowercase(value) as value
+        let assert Ok(original) = uri.parse(value) as value
+        let assert Ok(parsed) = uri.parse(accepted) as value
+        assert parsed.path == original.path && parsed.query == original.query
+          as value
+        assert string.starts_with(accepted, "https://")
+          || string.starts_with(accepted, "http://")
+          as value
+        let assert Some(written) = parsed.host as value
+        assert written == string.lowercase(written) as value
+        assert pairing.web_address(accepted) == Ok(accepted) as value
         let assert Some(host) = parsed.host as value
         let loopback =
           list.contains(["localhost", "127.0.0.1", "::1", "[::1]"], host)

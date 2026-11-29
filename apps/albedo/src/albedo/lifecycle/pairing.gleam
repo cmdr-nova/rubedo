@@ -355,7 +355,8 @@ fn changed(change: Change, saved: Option(String)) -> Option(String) {
 /// URL on a `plain_host` or loopback host, or an HTTP URL on a loopback host,
 /// with no user information or fragment, a port from 1 to 65535 when one
 /// is given, and a `%` in the path only as the start of an escape such as
-/// `%2F`. An accepted value is returned unchanged.
+/// `%2F`. An accepted value is returned with its scheme and host in lower
+/// case, as browsers read them and as the API spells the scheme.
 pub fn web_address(value: String) -> Result(String, Nil) {
   case uri.parse(value) {
     Ok(uri.Uri(
@@ -379,7 +380,7 @@ pub fn web_address(value: String) -> Result(String, Nil) {
       }
       // A link reader that decodes the path, such as Go's, refuses a stray `%`.
       case reachable && in_range(port) && escaped(<<path:utf8>>) {
-        True -> Ok(value)
+        True -> Ok(lowercase_origin(value))
         False -> Error(Nil)
       }
     }
@@ -472,6 +473,25 @@ pub fn plain_host(host: String) -> Bool {
   case list.last(labels) {
     Ok(last) -> named && { !numeric(last) || address }
     Error(Nil) -> False
+  }
+}
+
+/// `value`, a URL with no user information, with its scheme and authority
+/// (host and port) in lower case. The path and query keep their case.
+fn lowercase_origin(value: String) -> String {
+  case string.split_once(value, "://") {
+    Ok(#(scheme, rest)) -> {
+      let #(before_path, path) = case string.split_once(rest, "/") {
+        Ok(#(before, after)) -> #(before, "/" <> after)
+        Error(Nil) -> #(rest, "")
+      }
+      let #(authority, tail) = case string.split_once(before_path, "?") {
+        Ok(#(authority, query)) -> #(authority, "?" <> query <> path)
+        Error(Nil) -> #(before_path, path)
+      }
+      string.lowercase(scheme) <> "://" <> string.lowercase(authority) <> tail
+    }
+    Error(Nil) -> value
   }
 }
 
