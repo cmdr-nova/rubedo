@@ -1,6 +1,6 @@
 // Custom font stacks. prefs.svelte.ts applies them as --sans and --mono, and
-// index.html's startup script writes the same stacks before the first paint,
-// so the pairing screens use them too (web/scripts/fonts.test.mjs).
+// first-paint.ts writes them before the first paint, so the pairing screens
+// use them too.
 
 const GENERIC = new Set([
   'serif',

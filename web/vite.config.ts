@@ -154,6 +154,55 @@ function trimBundle(): Plugin {
   };
 }
 
+/**
+ * `entry` and what it imports as one classic script, to write inside a script
+ * element.
+ */
+async function classicScript(entry: string): Promise<string> {
+  const built = (await build({
+    configFile: false,
+    root: fileURLToPath(new URL('.', import.meta.url)),
+    publicDir: false,
+    logLevel: 'warn',
+    build: {
+      write: false,
+      minify: false,
+      target: 'es2022',
+      rolldownOptions: {
+        input: entry,
+        output: { format: 'iife', entryFileNames: 'script.js' },
+      },
+    },
+  })) as Rolldown.RolldownOutput;
+  const script = built.output[0].code;
+  if (/<\/script|<!--/i.test(script))
+    throw new Error(`${entry} would end its script element`);
+  return script;
+}
+
+// The page's first script (src/first-paint.ts), written inline so it runs
+// before the first paint in `albedo web` and on a static host alike. The
+// static policy (scripts/site-policy.mjs) and `albedo web` allow it by the
+// hash of what is written here.
+function firstPaint(): Plugin {
+  const entry = fileURLToPath(new URL('./src/first-paint.ts', import.meta.url));
+  return {
+    name: 'albedo-first-paint',
+    transformIndexHtml: {
+      order: 'pre',
+      async handler(html) {
+        const empty = '<script></script>';
+        if (html.split(empty).length !== 2)
+          throw new Error('index.html needs one empty script for first paint');
+        return html.replace(
+          empty,
+          `<script>\n${await classicScript(entry)}</script>`,
+        );
+      },
+    },
+  };
+}
+
 // The document a paired browser shows an artifact's page in
 // (robot-docs/artifacts.md): artifact-frame/shell.js and its module lexer,
 // bundled into one classic script and written inline, at a folder's address.
@@ -164,25 +213,8 @@ function artifactFrame(): Plugin {
     new URL('./artifact-frame/shell.js', import.meta.url),
   );
   async function page(): Promise<string> {
-    const built = (await build({
-      configFile: false,
-      root: fileURLToPath(new URL('.', import.meta.url)),
-      publicDir: false,
-      logLevel: 'warn',
-      build: {
-        write: false,
-        minify: false,
-        target: 'es2022',
-        rolldownOptions: {
-          input: entry,
-          output: { format: 'iife', entryFileNames: 'shell.js' },
-        },
-      },
-    })) as Rolldown.RolldownOutput;
-    const script = built.output[0].code;
     // Written inside a script element, in this page and in a frame's srcdoc.
-    if (/<\/script|<!--/i.test(script))
-      throw new Error('artifact-frame/shell.js would end its script element');
+    const script = await classicScript(entry);
     // The lexer's license travels with its copy.
     const license = readFileSync(
       new URL('./node_modules/es-module-lexer/LICENSE', import.meta.url),
@@ -294,6 +326,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       trimBundle(),
       svelte(),
+      firstPaint(),
       artifactFrame(),
       sitePolicy(),
       ...(gateway ? [gatewayPage()] : []),

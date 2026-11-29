@@ -1148,13 +1148,17 @@ sizes and font families. **layout** groups controls by canvas and boards,
 sidebar, and chat windows.
 
 [`prefs.svelte.ts`](../web/src/lib/prefs.svelte.ts) keeps the appearance in step
-once the workspace loads. Before that, the startup script in
-[`index.html`](../web/index.html) applies the saved theme, colours, text sizes,
-and font stacks, so the pairing screens and the startup error use them. The
-script only reads storage, and it must not import boards. It keeps its own copy
-of `fontStack` from [`fonts.ts`](../web/src/lib/fonts.ts), and
-[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) checks that both write the
-same stacks. Change them together.
+once the workspace loads. Before that,
+[`first-paint.ts`](../web/src/first-paint.ts) applies the saved theme, colours,
+text sizes, and font stacks, so the pairing screens and the startup error use
+them. The Vite build bundles it into the inline script in
+[`index.html`](../web/index.html), which runs before the first paint, and the
+content policies allow that script by its hash. It reads the text sizes and font
+stacks with the workspace's own rules in [`type.ts`](../web/src/lib/type.ts) and
+[`fonts.ts`](../web/src/lib/fonts.ts). It only reads storage, and it must import
+nothing but such pure rules: never boards, the API client, or Svelte state.
+[`fonts.test.mjs`](../web/scripts/fonts.test.mjs) checks that it writes the
+stacks the workspace writes.
 
 In [all settings](../web/src/lib/settings/ConfigurationSettings.svelte), expand
 a category to edit its fields, or filter to see matching fields across
