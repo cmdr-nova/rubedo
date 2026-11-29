@@ -1559,7 +1559,9 @@ paths:
         change, so a change made from older addresses is refused. A relay is
         checked by the pairing helper's own parser and saved as the helper
         writes it: iroh_relay_refused when the helper refuses it, and
-        iroh_unavailable when the helper is missing.
+        iroh_unavailable when the helper is missing. A null relay is checked the
+        same way against default_relay, and refused with iroh_relay_refused when
+        the helper refuses ALBEDO_IROH_RELAY.
       tags:
         - server
       parameters:

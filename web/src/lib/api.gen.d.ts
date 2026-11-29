@@ -567,7 +567,7 @@ export interface paths {
         head?: never;
         /**
          * Choose the web address and relay used for pairing
-         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
+         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
          */
         patch: operations["configurePairing"];
         trace?: never;

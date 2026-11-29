@@ -81,9 +81,12 @@ The relay comes from the value you saved with
 pairing is on. With no saved relay, the daemon reads `ALBEDO_IROH_RELAY` from
 its environment when the process starts. Home Manager sets that variable from
 `services.albedo.irohRelay`. With neither value, the daemon uses the built-in
-relay. Each new invitation names the selected relay, and the browser connects to
-the relay its invitation names. A browser that saved the old relay needs a fresh
-invitation after a change.
+relay. The daemon does not check `ALBEDO_IROH_RELAY` when it starts. If
+`albedo-iroh` cannot use that relay, it exits, the daemon log names the relay,
+and the daemon tries again with a growing delay until you fix the value or save
+another relay. Each new invitation names the selected relay, and the browser
+connects to the relay its invitation names. A browser that saved the old relay
+needs a fresh invitation after a change.
 
 `albedo-iroh` keeps its endpoint key in `iroh/` under the daemon home. The
 daemon gives the process a bearer token for its loopback calls. That token lasts

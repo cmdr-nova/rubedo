@@ -272,7 +272,10 @@ pub fn handle(
         observed != pairing.addresses_tag(listing.addresses),
         Error(refusal.failure(refusal.IrohAddressesChanged)),
       )
-      use relay <- result.try(helper_checked(relay))
+      use relay <- result.try(helper_checked(
+        relay,
+        listing.addresses.default_relay,
+      ))
       use iroh.Configured(addresses:, acknowledge:) <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )
@@ -452,28 +455,44 @@ const web_address_problem =
   "The web address must use HTTPS, or HTTP on this computer such as http://localhost:8080."
 
 /// A relay the daemon accepts goes to the pairing helper's own parser before
-/// it is saved, in the spelling the helper writes it.
+/// it is saved, in the spelling the helper writes it. A reset is checked the
+/// same way against `reset_target`, the relay it moves to: a reset onto an
+/// `ALBEDO_IROH_RELAY` the helper refuses would drop a working relay and
+/// cancel the open invitation for a companion that cannot start.
 fn helper_checked(
   change: pairing.Change,
+  reset_target: String,
 ) -> Result(pairing.Change, http_api.Failure) {
   case change {
     pairing.Set(value) ->
-      case iroh_relay.check(value) {
-        Ok(relay) -> Ok(pairing.Set(relay))
-        Error(iroh_relay.Refused) ->
-          Error(http_api.Failure(
-            400,
-            "iroh_relay_refused",
-            "The pairing helper cannot use this relay. Check the host name.",
-          ))
-        Error(iroh_relay.Unavailable) ->
-          Error(http_api.Failure(
-            503,
-            "iroh_unavailable",
-            "albedo-iroh is not installed on the daemon host, or could not check the relay.",
-          ))
-      }
-    pairing.Keep | pairing.Reset -> Ok(change)
+      helper_relay(value, "this relay") |> result.map(pairing.Set)
+    // The built-in relay is the helper's own default.
+    pairing.Reset if reset_target == pairing.default_relay -> Ok(change)
+    pairing.Reset ->
+      helper_relay(reset_target, "the ALBEDO_IROH_RELAY setting")
+      |> result.replace(change)
+    pairing.Keep -> Ok(change)
+  }
+}
+
+fn helper_relay(
+  relay: String,
+  named: String,
+) -> Result(String, http_api.Failure) {
+  case iroh_relay.check(relay) {
+    Ok(relay) -> Ok(relay)
+    Error(iroh_relay.Refused) ->
+      Error(http_api.Failure(
+        400,
+        "iroh_relay_refused",
+        "The pairing helper cannot use " <> named <> ". Check the host name.",
+      ))
+    Error(iroh_relay.Unavailable) ->
+      Error(http_api.Failure(
+        503,
+        "iroh_unavailable",
+        "albedo-iroh is not installed on the daemon host, or could not check the relay.",
+      ))
   }
 }
 

@@ -372,8 +372,9 @@ pairing and reconnects through the new relay on its own.
 Clear a field in settings or pass `default` to `albedo pair config` to stop
 using a saved address. The web address returns to `https://app.albedo.sh`. The
 relay returns to the daemon's `ALBEDO_IROH_RELAY` value when that value is set.
-Otherwise it returns to the built-in relay. Run `albedo pair config` with no
-flags to print both addresses.
+Otherwise it returns to the built-in relay. The daemon refuses to clear the
+relay when `albedo-iroh` cannot use the `ALBEDO_IROH_RELAY` value, and keeps the
+relay in use. Run `albedo pair config` with no flags to print both addresses.
 
 ### Turn pairing off
 

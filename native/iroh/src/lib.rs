@@ -144,8 +144,14 @@ pub enum SocketMessage {
     Binary(Vec<u8>),
 }
 
+/// `value` as the relay `serve` registers with. A refusal names the relay,
+/// since the daemon logs it when the companion cannot start: an
+/// `ALBEDO_IROH_RELAY` the parser refuses otherwise shows only as pairing
+/// never becoming ready.
 pub fn parse_relay(value: &str) -> Result<RelayUrl> {
-    let relay: RelayUrl = value.parse()?;
+    let relay: RelayUrl = value
+        .parse()
+        .map_err(|error| format!("cannot use the relay {value:?}: {error}"))?;
     let url = &*relay;
     if url.scheme() != "https"
         || !url.has_host()
@@ -155,7 +161,7 @@ pub fn parse_relay(value: &str) -> Result<RelayUrl> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("expected an HTTPS relay origin".into());
+        return Err(format!("cannot use the relay {value:?}: expected an HTTPS origin").into());
     }
     Ok(relay)
 }

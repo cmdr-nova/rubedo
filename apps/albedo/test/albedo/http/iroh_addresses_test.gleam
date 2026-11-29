@@ -11,6 +11,7 @@
 
 import albedo/http/http_iroh
 import albedo/lifecycle/iroh
+import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing
 import albedo_property
 import gleam/bit_array
@@ -492,4 +493,57 @@ pub fn a_web_address_with_a_stray_percent_is_refused_test() -> Nil {
       assert pairing.web_address(value) == Ok(value) as value
     },
   )
+}
+
+// ---- A relay reset ----
+
+fn configure_request(body: String, tag: String) -> request.Request(BitArray) {
+  request.new()
+  |> request.set_method(http.Patch)
+  |> request.set_header("content-type", "application/merge-patch+json")
+  |> request.set_header("if-match", tag)
+  |> request.set_body(<<body:utf8>>)
+}
+
+/// A reset moves the relay to `ALBEDO_IROH_RELAY`, which nothing checked when
+/// it was set. One the pairing helper refuses is refused before the change
+/// reaches the pairing actor, so the working relay and the open invitation
+/// stay. `xn--0.example` passes `relay_origin` and only the helper's parser
+/// refuses it. Without a helper the reset cannot be checked and is refused
+/// too.
+pub fn a_reset_onto_a_relay_the_helper_refuses_changes_nothing_test() -> Nil {
+  let addresses =
+    pairing.Addresses(
+      web_url: pairing.default_web_url,
+      relay: "https://relay.example.org/",
+      default_relay: "https://xn--0.example/",
+    )
+  assert pairing.relay_origin(addresses.default_relay)
+    == Ok(addresses.default_relay)
+  let owner = process.new_subject()
+  let answered = process.new_subject()
+  let operation = http_iroh.operation(http.Patch, ["server", "iroh"])
+  process.spawn(fn() {
+    process.send(
+      answered,
+      http_iroh.handle(
+        operation,
+        owner,
+        iroh.Local,
+        configure_request("{\"relay\":null}", pairing.addresses_tag(addresses)),
+      ),
+    )
+  })
+  let assert Ok(iroh.ListBrowsers(_, reply)) = process.receive(owner, 5000)
+  process.send(reply, Ok(iroh.Listing(True, [], addresses)))
+  let assert Ok(reply) = process.receive(answered, 10_000)
+  let expected = case iroh_relay.executable() {
+    Ok(_) -> #(400, "iroh_relay_refused")
+    Error(Nil) -> #(503, "iroh_unavailable")
+  }
+  let assert Ok(code) =
+    json.parse(body_json(reply), decode.at(["code"], decode.string))
+  assert #(reply.status, code) == expected
+  // Long enough for a Configure the handler sent before answering.
+  assert process.receive(owner, 100) == Error(Nil)
 }
