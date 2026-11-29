@@ -3,6 +3,7 @@ package loginservice
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (s Service) Name() string { return s.name }
@@ -286,15 +288,22 @@ func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, err
 		return true, nil
 	}
 	for attempt := 0; ; attempt++ {
-		out, err := unit.manager(ctx, "show", unit.Name(), "--property=NeedDaemonReload,ExecStart")
+		out, err := unit.manager(ctx, "show", unit.Name(), "--property=NeedDaemonReload,LoadState")
 		if err != nil {
 			return false, err
 		}
-		stale, program := loadedProgram(out)
+		stale, loaded := loadedState(out)
 		if !stale {
 			// A unit the manager has not loaded is read from the file when it
 			// starts.
-			return program == "" || sameProgram(program, unit.program), nil
+			if !loaded {
+				return true, nil
+			}
+			program, err := unit.loadedProgram(ctx)
+			if err != nil {
+				return false, err
+			}
+			return program != "" && sameProgram(program, unit.program), nil
 		}
 		if attempt > 0 {
 			return false, nil
@@ -305,22 +314,79 @@ func (unit WebUnit) LoadedStartsThisInstallation(ctx context.Context) (bool, err
 	}
 }
 
-// loadedProgram reads systemctl show output for NeedDaemonReload and
-// ExecStart: whether the file changed since the manager loaded it, and the
-// program the loaded definition starts.
-func loadedProgram(out string) (stale bool, program string) {
+// loadedState reads systemctl show output for NeedDaemonReload and LoadState:
+// whether the file changed since the manager loaded it, and whether the
+// manager holds a loaded definition at all.
+func loadedState(out string) (stale, loaded bool) {
 	for line := range strings.SplitSeq(out, "\n") {
 		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch key {
 		case "NeedDaemonReload":
 			stale = value == "yes"
-		case "ExecStart":
-			if command, ok := strings.CutPrefix(value, "{ path="); ok {
-				program, _, _ = strings.Cut(command, " ;")
-			}
+		case "LoadState":
+			loaded = value == "loaded"
 		}
 	}
-	return stale, program
+	return stale, loaded
+}
+
+// loadedProgram returns the program of the one command in the unit's loaded
+// ExecStart, or nothing when the definition starts another number of
+// commands. systemctl show prints ExecStart as text that does not quote its
+// fields, so a path containing " ; argv[]=" reads as another program. This
+// reads the property as JSON through busctl, which needs systemd 240 or later
+// and the user's session bus. The package hook release/packages/restart-web.sh
+// reads it the same way.
+func (unit WebUnit) loadedProgram(ctx context.Context) (string, error) {
+	const manager = "org.freedesktop.systemd1"
+	var object struct {
+		Data []string `json:"data"`
+	}
+	out, err := busctl(ctx, "call", manager, "/org/freedesktop/systemd1", manager+".Manager", "GetUnit", "s", unit.Name())
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal([]byte(out), &object); err != nil || len(object.Data) != 1 {
+		return "", fmt.Errorf("busctl returned no object for %s", unit.Name())
+	}
+	out, err = busctl(ctx, "get-property", manager, object.Data[0], manager+".Service", "ExecStart")
+	if err != nil {
+		return "", err
+	}
+	var property struct {
+		Data [][]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &property); err != nil {
+		return "", fmt.Errorf("busctl returned an unreadable ExecStart for %s: %w", unit.Name(), err)
+	}
+	if len(property.Data) != 1 || len(property.Data[0]) == 0 {
+		return "", nil
+	}
+	var program string
+	if err := json.Unmarshal(property.Data[0][0], &program); err != nil {
+		return "", fmt.Errorf("busctl returned an unreadable ExecStart for %s: %w", unit.Name(), err)
+	}
+	return program, nil
+}
+
+// busctl runs one `busctl --user --json=short` command against the user's
+// session bus. ALBEDO_BUSCTL names another program for tests.
+func busctl(ctx context.Context, args ...string) (string, error) {
+	name := "busctl"
+	if value := os.Getenv("ALBEDO_BUSCTL"); value != "" {
+		name = value
+	}
+	args = append([]string{"--user", "--json=short"}, args...)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, name, args...)
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	output, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return string(output), nil
 }
 
 func sameProgram(a, b string) bool {

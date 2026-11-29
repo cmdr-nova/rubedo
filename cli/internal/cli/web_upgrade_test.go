@@ -16,6 +16,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -977,13 +978,13 @@ func serviceStub(t *testing.T) (calls, replacement, reloaded string) {
 echo "$*" >>"$CALLS"
 case "$*" in
 *UnitFileState*) echo enabled ;;
+*NeedDaemonReload*)
+  if [ -n "$STALE" ] && [ ! -f "$RELOADED" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi
+  echo LoadState=loaded ;;
 *LoadState*)
   echo LoadState=loaded
   echo "FragmentPath=$XDG_CONFIG_HOME/systemd/user/$3"
   echo "Environment=ALBEDO_HOME=${LOADED_HOME:-$ALBEDO_HOME}" ;;
-*NeedDaemonReload*)
-  if [ -n "$STALE" ] && [ ! -f "$RELOADED" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi
-  echo "ExecStart={ path=$PROGRAM ; argv[]=$PROGRAM web --foreground ; }" ;;
 *daemon-reload*) [ -n "$STALE" ] && touch "$RELOADED" ;;
 *" start "*) [ -f "$REPLACEMENT" ] && cp "$REPLACEMENT" "$ALBEDO_HOME/web.json" ;;
 esac
@@ -992,6 +993,21 @@ exit 0
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The bus answers with the loaded ExecStart as JSON. $LOADED_PROGRAM names
+	// the program of a definition that starts another one.
+	bus := filepath.Join(dir, "busctl")
+	answers := `#!/bin/sh
+case "$*" in
+*GetUnit*) echo '{"type":"o","data":["/org/freedesktop/systemd1/unit/web"]}' ;;
+*ExecStart*) printf '{"type":"a(sasbttttuii)","data":[["%s",["%s","web","--foreground"],false,0,0,0,0,0,0,0]]}\n' "${LOADED_PROGRAM:-$PROGRAM}" "${LOADED_PROGRAM:-$PROGRAM}" ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(bus, []byte(answers), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALBEDO_BUSCTL", bus)
+	t.Setenv("LOADED_PROGRAM", "")
 	program, err := loginservice.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1126,14 +1142,18 @@ func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
 		for _, test := range []struct {
 			recorded, comesBack string
 			staleDefinition     bool
+			otherProgram        bool
 			restarted, fails    bool
 		}{
+			// The loaded definition starts a program whose path only begins
+			// like this installation's.
+			{recorded: "older-build", comesBack: thisBuild, otherProgram: true},
 			{recorded: "", comesBack: thisBuild, restarted: true},
 			{recorded: "older-build", comesBack: thisBuild, staleDefinition: true, restarted: true},
 			{recorded: "older-build", comesBack: "older-build", restarted: true, fails: true},
 			{recorded: thisBuild, comesBack: thisBuild},
 		} {
-			t.Run(name+"/recorded "+test.recorded+"/comes back "+test.comesBack, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/recorded %s/comes back %s/other program %v", name, test.recorded, test.comesBack, test.otherProgram), func(t *testing.T) {
 				upgradeHome(t)
 				calls, replacement, _ := serviceStub(t)
 				unit, err := loginservice.FindWeb(config.HomeDir())
@@ -1146,6 +1166,12 @@ func TestAServiceGatewayFromAnotherBuildIsRestarted(t *testing.T) {
 				serviceCalls(t, calls)
 				if test.staleDefinition {
 					t.Setenv("STALE", "1")
+				}
+				if test.otherProgram {
+					if name == "install" {
+						t.Skip("install reloads the definition it just wrote")
+					}
+					t.Setenv("LOADED_PROGRAM", os.Getenv("PROGRAM")+" ; argv[]="+os.Getenv("PROGRAM"))
 				}
 				old := startFakeGateway(t)
 				record := old.record(webui.Options{Port: 4317}, test.recorded, "127.0.0.1")

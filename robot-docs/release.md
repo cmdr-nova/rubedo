@@ -47,7 +47,9 @@ package's executables, so service gateways run the new `albedo-web`. Those are
 the `/usr/bin` launchers and `/usr/lib/albedo/bin/albedo` and `albedo-web` from
 [nfpm.yaml](../release/packages/nfpm.yaml). The same rule decides whether a
 service starts this installation in
-[`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go). A Home
+[`LoadedStartsThisInstallation`](../cli/internal/loginservice/web.go). The CLI
+reads the loaded `ExecStart` through `busctl` in the same way. When `busctl`
+cannot answer for a loaded unit, the CLI does not restart the unit. A Home
 Manager unit runs its own Nix store path, and Home Manager restarts it on a
 switch. The hook leaves that unit, a unit from another installation, and a unit
 whose program it cannot read alone. It ignores every failure, so a package
