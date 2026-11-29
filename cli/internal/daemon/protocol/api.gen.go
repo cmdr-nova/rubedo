@@ -6867,12 +6867,14 @@ type ClientInterface interface {
 
 	// DisablePairing Turn pairing off and keep the paired browsers
 	//
+	// From a paired app, the companion that carries the request delivers this answer before it closes, so the app learns the outcome.
+	//
 	// Corresponds with DELETE /server/iroh (the `DisablePairing` operationId).
 	DisablePairing(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConfigurePairingWithBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6881,7 +6883,7 @@ type ClientInterface interface {
 
 	// ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -6921,6 +6923,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
 	RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfirmIrohDelivery Confirm that a retiring companion delivered its last answer
+	//
+	// A paired app's request to turn pairing off or move the relay retires the companion that carried it. The daemon then admits no new work under that companion's token. Its answer carries X-Albedo-Iroh-Acknowledge with the stream from the request's X-Albedo-Iroh-Stream header. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
+	//
+	// Corresponds with POST /server/iroh/delivered/{stream} (the `ConfirmIrohDelivery` operationId).
+	ConfirmIrohDelivery(ctx context.Context, stream string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 	//
@@ -10010,6 +10019,8 @@ func (c *Client) GetServer(ctx context.Context, params *GetServerParams, reqEdit
 
 // DisablePairing Turn pairing off and keep the paired browsers
 //
+// From a paired app, the companion that carries the request delivers this answer before it closes, so the app learns the outcome.
+//
 // Corresponds with DELETE /server/iroh (the `DisablePairing` operationId).
 func (c *Client) DisablePairing(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDisablePairingRequest(c.Server)
@@ -10025,7 +10036,7 @@ func (c *Client) DisablePairing(ctx context.Context, reqEditors ...RequestEditor
 
 // ConfigurePairingWithBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10044,7 +10055,7 @@ func (c *Client) ConfigurePairingWithBody(ctx context.Context, params *Configure
 
 // ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app that makes the change gets this answer through the old companion, and can then reconnect through the relay in the answer with its saved key. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
@@ -10145,6 +10156,23 @@ func (c *Client) RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx co
 // Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordPairedBrowserConnection` operationId).
 func (c *Client) RecordPairedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRecordPairedBrowserConnectionRequest(c.Server, signerID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfirmIrohDelivery Confirm that a retiring companion delivered its last answer
+//
+// A paired app's request to turn pairing off or move the relay retires the companion that carried it. The daemon then admits no new work under that companion's token. Its answer carries X-Albedo-Iroh-Acknowledge with the stream from the request's X-Albedo-Iroh-Stream header. The companion sends this once the app has received the answer, or once its wait for that ends, and the daemon then stops it. Only the retiring companion's token and that stream are accepted.
+//
+// Corresponds with POST /server/iroh/delivered/{stream} (the `ConfirmIrohDelivery` operationId).
+func (c *Client) ConfirmIrohDelivery(ctx context.Context, stream string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfirmIrohDeliveryRequest(c.Server, stream)
 	if err != nil {
 		return nil, err
 	}
@@ -17128,6 +17156,40 @@ func NewRecordPairedBrowserConnectionRequest(server string, signerID IrohSignerI
 	}
 
 	operationPath := fmt.Sprintf("/server/iroh/browsers/%s/connected", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewConfirmIrohDeliveryRequest constructs an http.Request for the ConfirmIrohDelivery method
+func NewConfirmIrohDeliveryRequest(server string, stream string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "stream", stream, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/delivered/%s", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

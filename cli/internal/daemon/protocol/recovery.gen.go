@@ -191,6 +191,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "recordPairedBrowserConnection":
 		return RecoveryPolicy("no-automatic-replay")
+	case "confirmIrohDelivery":
+		return RecoveryPolicy("no-automatic-replay")
 	case "createPairingInvitation":
 		return RecoveryPolicy("no-automatic-replay")
 	case "registerIrohCompanion":

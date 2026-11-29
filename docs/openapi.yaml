@@ -1523,6 +1523,9 @@ paths:
     delete:
       operationId: disablePairing
       summary: Turn pairing off and keep the paired browsers
+      description: >-
+        From a paired app, the companion that carries the request delivers this
+        answer before it closes, so the app learns the outcome.
       tags:
         - server
       responses:
@@ -1547,13 +1550,15 @@ paths:
       summary: Choose the web address and relay used for pairing
       description: >-
         A field left out keeps its value, and null restores the default. A new
-        relay restarts the companion and cancels the open invitation. Apps
-        paired through the old relay need a new invitation. If-Match carries the
-        ETag from the pairing listing or the last address change, so a change
-        made from older addresses is refused. A relay is checked by the pairing
-        helper's own parser and saved as the helper writes it:
-        iroh_relay_refused when the helper refuses it, and iroh_unavailable when
-        the helper is missing.
+        relay restarts the companion and cancels the open invitation. Other apps
+        paired through the old relay need a new invitation. A paired app that
+        makes the change gets this answer through the old companion, and can
+        then reconnect through the relay in the answer with its saved key.
+        If-Match carries the ETag from the pairing listing or the last address
+        change, so a change made from older addresses is refused. A relay is
+        checked by the pairing helper's own parser and saved as the helper
+        writes it: iroh_relay_refused when the helper refuses it, and
+        iroh_unavailable when the helper is missing.
       tags:
         - server
       parameters:
@@ -1598,6 +1603,45 @@ paths:
         - iroh_unavailable
         - precondition_failed
         - precondition_required
+  /server/iroh/delivered/{stream}:
+    post:
+      operationId: confirmIrohDelivery
+      summary: Confirm that a retiring companion delivered its last answer
+      description: >-
+        A paired app's request to turn pairing off or move the relay retires the
+        companion that carried it. The daemon then admits no new work under that
+        companion's token. Its answer carries X-Albedo-Iroh-Acknowledge with the
+        stream from the request's X-Albedo-Iroh-Stream header. The companion
+        sends this once the app has received the answer, or once its wait for
+        that ends, and the daemon then stops it. Only the retiring companion's
+        token and that stream are accepted.
+      tags:
+        - server
+      security:
+        - IrohCompanionBearer: []
+      parameters:
+        - name: stream
+          in: path
+          required: true
+          description: The stream that carried the retiring request.
+          schema:
+            type: string
+            pattern: ^[0-9]{1,20}$
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: internal-companion
+      x-albedo-recovery: no-automatic-replay
   /server/iroh/ready:
     post:
       operationId: registerIrohCompanion

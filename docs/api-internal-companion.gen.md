@@ -18,6 +18,12 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+## confirmIrohDelivery
+
+`POST /server/iroh/delivered/{stream}`
+
+Recovery: `no-automatic-replay`.
+
 ## registerIrohCompanion
 
 `POST /server/iroh/ready`
