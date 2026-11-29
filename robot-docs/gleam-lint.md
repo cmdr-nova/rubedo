@@ -468,20 +468,20 @@ The
 reads `.erl` and `.hrl` files.
 `albedo-lint --erlang-registrations --project DIR` runs it, and
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs it against the checkout before
-glinter in every profile. It is a text scan. It blanks comments, strings, and
-character literals, and reads a quoted atom such as `'global'` as its name. It
-then matches the same `M:F` calls, bare `register(`, `unregister(`, and
-`whereis(` calls, and bare `registered()`. `ets:new` counts only when
-`named_table` appears in its argument list. An OTP start counts only when its
-first argument is a `{local, _}`, `{global, _}`, or `{via, _, _}` name, so a
-supervisor child-spec id is not a registration. A process started through
-`proc_lib` registers itself with `register`, which the check matches.
-`apply(M, F, Args)`, `erlang:apply(M, F, Args)`, and an `{M, F, [Args]}` tuple
-such as a child spec's start count as the call they name when `M` and `F` are
-literal atoms. A macro or variable that hides the module, the function, the
-name, or the option is not matched. The check also fails on an `.erl` or `.hrl`
-allow-list entry that matches no call, so delete an entry with the use it
-covered.
+glinter in every profile. It tokenizes sources with OTP's `erl_scan`, so
+comments, strings, and character literals scan as non-atom tokens and quoted
+atoms such as `'global'` read as their atom names. It then matches the same
+`M:F` calls, bare `register(`, `unregister(`, and `whereis(` calls, and bare
+`registered()`. `ets:new` counts only when `named_table` appears in its argument
+list. An OTP start counts only when its first argument is a `{local, _}`,
+`{global, _}`, or `{via, _, _}` name, so a supervisor child-spec id is not a
+registration. A process started through `proc_lib` registers itself with
+`register`, which the check matches. `apply(M, F, Args)`,
+`erlang:apply(M, F, Args)`, and an `{M, F, [Args]}` tuple such as a child spec's
+start count as the call they name when `M` and `F` are literal atoms. A macro or
+variable that hides the module, the function, the name, or the option is not
+matched. The check also fails on an `.erl` or `.hrl` allow-list entry that
+matches no call, so delete an entry with the use it covered.
 
 Each allow-list entry names a file, a target, a reason, and a short note. A
 target is `module:function` for Erlang and `gleam/module.function` for Gleam

@@ -226,7 +226,7 @@ init(Parent) ->
 start() ->
     io:format(\"register(~p) persistent_term:get(x)\\\" global:trans(\", [x]),
     'global trans':register_name(x),
-    'glob\\al':register_name(x),
+    'glob\\\\al':register_name(x),
     '':register(x),
     gen_server:start(?MODULE, [], []),
     gen_server:start_link(?MODULE, [], []),
@@ -318,6 +318,11 @@ start() ->
         "registrations.gleam",
       )
     })
+  // In Erlang syntax, \\a inside a quoted atom evaluates to a, whereas \\\\
+  // evaluates to a literal backslash; scan errors return [].
+  let assert [#("global:register_name", 1)] =
+    erlang_registrations.calls("'glob\\al':register_name(x).")
+  let assert [] = erlang_registrations.calls("\"unterminated")
 }
 
 fn write(root: String, path: String, source: String) {

@@ -127,7 +127,7 @@ fn index_reads_packages(root: String) -> Nil {
   let assert Ok(package) = index.package(indexed, "packages/albedo_demo")
   let assert ["albedo_demo_ffi"] = package.natives
   let assert ["albedo_demo_fixture"] = package.test_natives
-  let assert ["gleam_stdlib", "albedo_other"] = package.dependencies
+  let assert ["albedo_other", "gleam_stdlib"] = package.dependencies
   let assert ["gleeunit"] = package.dev_dependencies
   let assert True = index.is_otp(indexed, "ets")
   let assert False = index.is_otp(indexed, "albedo_demo_ffi")

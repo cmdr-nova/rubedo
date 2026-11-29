@@ -2,13 +2,13 @@
 //// Gleam, so this scans the `.erl` and `.hrl` files under the extensions in
 //// each workspace package's `src/`, the SDK's included,
 //// for calls to the facilities in `albedo_lint/registrations`.
-//// It is a text scan. Comments, strings, and character literals are blanked
-//// first so they cannot match. A quoted atom reads as its name. `ets:new`
-//// counts only when `named_table` appears in its argument list, and an OTP
-//// start only when its first argument is a `{local, _}`, `{global, _}`, or
-//// `{via, _, _}` name. `apply/3`, `erlang:apply/3`, and a `{M, F, [Args]}`
-//// tuple such as a child spec's start count as the call they name when the
-//// module and function are literal atoms.
+//// It tokenizes sources with OTP's `erl_scan`. Comments, strings, and
+//// character literals scan as non-atom tokens so they cannot match, and quoted
+//// atoms read as their atom names. `ets:new` counts only when `named_table`
+//// appears in its argument list, and an OTP start only when its first argument
+//// is a `{local, _}`, `{global, _}`, or `{via, _, _}` name. `apply/3`,
+//// `erlang:apply/3`, and a `{M, F, [Args]}` tuple such as a child spec's start
+//// count as the call they name when the module and function are literal atoms.
 ////
 //// `albedo-lint --erlang-registrations --project DIR` runs it. It also fails
 //// on `.erl` and `.hrl` allow-list entries that match nothing, so a removed
@@ -16,6 +16,8 @@
 
 import albedo_lint/index
 import albedo_lint/registrations.{type Allowed}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/string
@@ -95,131 +97,64 @@ fn erlang_file(path: String) -> Bool {
   string.ends_with(path, ".erl") || string.ends_with(path, ".hrl")
 }
 
+type Charlist
+
+@external(erlang, "unicode", "characters_to_list")
+fn to_charlist(text: String) -> Charlist
+
+@external(erlang, "erl_scan", "string")
+fn erl_scan_string(source: Charlist, start_line: Int) -> Dynamic
+
+@external(erlang, "erlang", "is_atom")
+fn is_atom(data: Dynamic) -> Bool
+
+@external(erlang, "erlang", "atom_to_binary")
+fn atom_to_binary(atom: Dynamic) -> String
+
+type Token {
+  Atom(name: String, line: Int)
+  Mark(text: String, line: Int)
+  Other(line: Int)
+}
+
 /// Each registration call in an Erlang source, as `module:function` and the
 /// line it starts on.
 pub fn calls(source: String) -> List(#(String, Int)) {
-  source
-  |> string.replace("\r\n", "\n")
-  |> strip
-  |> tokens
-  |> scan([])
-}
-
-/// The source with comments, strings, and character literals blanked, and
-/// each quoted atom replaced by its name. A quoted atom whose name is not a
-/// plain word becomes `0`, which matches nothing. Line breaks stay so line
-/// numbers survive.
-fn strip(source: String) -> String {
-  string.to_graphemes(source)
-  |> code([])
-  |> list.reverse
-  |> string.concat
-}
-
-fn code(characters: List(String), kept: List(String)) -> List(String) {
-  case characters {
-    [] -> kept
-    ["%", ..rest] -> comment(rest, kept)
-    ["\"", ..rest] -> string_literal(rest, [" ", ..kept])
-    ["'", ..rest] -> quoted_atom(rest, [], kept)
-    ["$", "\\", _, ..rest] | ["$", _, ..rest] -> code(rest, ["0", ..kept])
-    [character, ..rest] -> code(rest, [character, ..kept])
+  case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
+    Ok(tokens) -> scan(tokens, [])
+    Error(_) -> []
   }
 }
 
-fn comment(characters: List(String), kept: List(String)) -> List(String) {
-  case characters {
-    [] -> kept
-    ["\n", ..rest] -> code(rest, ["\n", ..kept])
-    [_, ..rest] -> comment(rest, kept)
+fn scanned_decoder() -> decode.Decoder(List(Token)) {
+  use tag <- decode.subfield([0], atom_name_decoder())
+  case tag {
+    "ok" -> decode.at([1], decode.list(token_decoder()))
+    _ -> decode.failure([], expected: "ok")
   }
 }
 
-fn string_literal(
-  characters: List(String),
-  kept: List(String),
-) -> List(String) {
-  case characters {
-    [] -> kept
-    ["\\", "\n", ..rest] | ["\n", ..rest] ->
-      string_literal(rest, ["\n", ..kept])
-    ["\\", _, ..rest] -> string_literal(rest, kept)
-    ["\"", ..rest] -> code(rest, [" ", ..kept])
-    [_, ..rest] -> string_literal(rest, kept)
+fn token_decoder() -> decode.Decoder(Token) {
+  use tag <- decode.subfield([0], atom_name_decoder())
+  use line <- decode.subfield([1], decode.int)
+  case tag {
+    "atom" -> {
+      use name <- decode.subfield([2], atom_name_decoder())
+      decode.success(Atom(name, line))
+    }
+    "(" | ")" | "[" | "]" | "{" | "}" | ":" | "," ->
+      decode.success(Mark(tag, line))
+    _ -> decode.success(Other(line))
   }
 }
 
-/// Reads a quoted atom up to its closing quote. `name` holds its characters
-/// in reverse, with escapes kept so they disqualify the name.
-fn quoted_atom(
-  characters: List(String),
-  name: List(String),
-  kept: List(String),
-) -> List(String) {
-  case characters {
-    [] -> kept
-    ["\\", escaped, ..rest] -> quoted_atom(rest, [escaped, "\\", ..name], kept)
-    ["'", ..rest] -> code(rest, [atom_name(list.reverse(name)), ..kept])
-    [character, ..rest] -> quoted_atom(rest, [character, ..name], kept)
-  }
-}
-
-fn atom_name(name: List(String)) -> String {
-  case name != [] && list.all(name, word_character) {
-    True -> " " <> string.concat(name) <> " "
-    False ->
-      " 0"
-      <> string.concat(list.filter(name, fn(character) { character == "\n" }))
-      <> " "
-  }
-}
-
-type Token {
-  Word(text: String, line: Int)
-  Mark(text: String, line: Int)
-}
-
-fn tokens(stripped: String) -> List(Token) {
-  string.to_graphemes(stripped)
-  |> tokenize(1, "", [])
-  |> list.reverse
-}
-
-fn tokenize(
-  characters: List(String),
-  line: Int,
-  word: String,
-  found: List(Token),
-) -> List(Token) {
-  case characters {
-    [] -> flush(word, line, found)
-    [character, ..rest] ->
-      case word_character(character) {
-        True -> tokenize(rest, line, word <> character, found)
-        False -> {
-          let found = flush(word, line, found)
-          case character {
-            "\n" -> tokenize(rest, line + 1, "", found)
-            " " | "\t" -> tokenize(rest, line, "", found)
-            _ -> tokenize(rest, line, "", [Mark(character, line), ..found])
-          }
-        }
-      }
-  }
-}
-
-fn flush(word: String, line: Int, found: List(Token)) -> List(Token) {
-  case word {
-    "" -> found
-    _ -> [Word(word, line), ..found]
-  }
-}
-
-fn word_character(character: String) -> Bool {
-  string.contains(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@",
-    character,
-  )
+fn atom_name_decoder() -> decode.Decoder(String) {
+  decode.new_primitive_decoder("Atom", fn(data) {
+    case is_atom(data) {
+      True -> Ok(atom_to_binary(data))
+      False -> Error("")
+    }
+  })
 }
 
 fn scan(
@@ -231,46 +166,48 @@ fn scan(
     // apply/3 with literal atoms makes the call it names. Its arguments
     // follow as a list.
     [
-      Word("erlang", line),
+      Atom("erlang", line),
       Mark(":", _),
-      Word("apply", _),
+      Atom("apply", _),
       Mark("(", _),
-      Word(module, _),
+      Atom(module, _),
       Mark(",", _),
-      Word(function, _),
+      Atom(function, _),
       Mark(",", _),
       ..rest
     ]
     | [
-        Word("apply", line),
+        Atom("apply", line),
         Mark("(", _),
-        Word(module, _),
+        Atom(module, _),
         Mark(",", _),
-        Word(function, _),
+        Atom(function, _),
         Mark(",", _),
         ..rest
-      ] ->
-      scan(rest, list.append(literal_call(module, function, line, rest), found))
+      ] -> scan(rest, list.append(call(module, function, line, rest), found))
     // A `{Module, Function, Arguments}` tuple, such as a child spec's start,
     // makes the call it names.
     [
       Mark("{", _),
-      Word(module, line),
+      Atom(module, line),
       Mark(",", _),
-      Word(function, _),
+      Atom(function, _),
       Mark(",", _),
       Mark("[", _) as open,
       ..rest
     ] ->
       scan(
         rest,
-        list.append(literal_call(module, function, line, [open, ..rest]), found),
+        list.append(call(module, function, line, [open, ..rest]), found),
       )
-    [Word(module, line), Mark(":", _), Word(function, _), ..rest] ->
+    [Atom(module, line), Mark(":", _), Atom(function, _), ..rest] ->
       scan(rest, list.append(call(module, function, line, rest), found))
-    [Word("registered", line), Mark("(", _), Mark(")", _), ..rest] ->
+    // A remote call whose module is not a literal atom, such as
+    // `?MODULE:register(x)` or `Mod:register(x)`, does not call the bare BIF.
+    [Mark(":", _), Atom(_, _), ..rest] -> scan(rest, found)
+    [Atom("registered", line), Mark("(", _), Mark(")", _), ..rest] ->
       scan(rest, [#("erlang:registered", line), ..found])
-    [Word(function, line), Mark("(", _), ..rest] ->
+    [Atom(function, line), Mark("(", _), ..rest] ->
       case function {
         "register" | "unregister" | "whereis" ->
           scan(rest, [#("erlang:" <> function, line), ..found])
@@ -303,29 +240,11 @@ fn call(
   }
 }
 
-/// A call named by atoms in `apply/3` or an MFA tuple. A variable names no
-/// call, even when it is spelled like a facility's function.
-fn literal_call(
-  module: String,
-  function: String,
-  line: Int,
-  arguments: List(Token),
-) -> List(#(String, Int)) {
-  case atom(module) && atom(function) {
-    True -> call(module, function, line, arguments)
-    False -> []
-  }
-}
-
-fn atom(word: String) -> Bool {
-  string.contains("abcdefghijklmnopqrstuvwxyz", string.slice(word, 0, 1))
-}
-
 /// Whether the argument list that starts these tokens begins with a
 /// `{local, _}`, `{global, _}`, or `{via, _, _}` process name.
 fn names_process(arguments: List(Token)) -> Bool {
   case arguments {
-    [Mark(open, _), Mark("{", _), Word(scope, _), Mark(",", _), ..] ->
+    [Mark(open, _), Mark("{", _), Atom(scope, _), Mark(",", _), ..] ->
       { open == "(" || open == "[" }
       && { scope == "local" || scope == "global" || scope == "via" }
     _ -> False
@@ -344,7 +263,7 @@ fn names_table(arguments: List(Token)) -> Bool {
 fn contains_named_table(remaining: List(Token), depth: Int) -> Bool {
   case remaining {
     [] -> False
-    [Word("named_table", _), ..] -> True
+    [Atom("named_table", _), ..] -> True
     [Mark(open, _), ..rest] if open == "(" || open == "[" || open == "{" ->
       contains_named_table(rest, depth + 1)
     [Mark(close, _), ..]

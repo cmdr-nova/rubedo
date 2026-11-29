@@ -21,6 +21,7 @@ import gleam/result
 import gleam/set.{type Set}
 import gleam/string
 import simplifile
+import tom
 
 /// A handle to an index `build` made. Copying it copies no facts.
 pub opaque type Index {
@@ -840,31 +841,22 @@ fn packages(prefix: String) -> Dict(String, Package) {
   |> dict.from_list
 }
 
-/// The keys of a `gleam.toml`'s `[<table>]` sections, read line by line:
-/// the lint has no TOML parser, and these tables hold one `name = ...` per
-/// line.
+/// The sorted keys of a `gleam.toml`'s `[<table>]` sections.
 fn table_keys(config: String, tables: List(String)) -> List(String) {
-  string.split(config, "\n")
-  |> list.fold(#(False, []), fn(state, line) {
-    let #(inside, keys) = state
-    let line = string.trim(line)
-    case string.starts_with(line, "[") {
-      True -> #(
-        list.contains(tables, string.slice(line, 1, string.length(line) - 2)),
-        keys,
-      )
-      False ->
-        case inside, string.split_once(line, "=") {
-          True, Ok(#(key, _)) if key != "" ->
-            case string.starts_with(line, "#") {
-              True -> #(inside, keys)
-              False -> #(inside, [string.trim(key), ..keys])
+  case tom.parse(config) {
+    Ok(document) ->
+      list.flat_map(tables, fn(table) {
+        case dict.get(document, table) {
+          Ok(value) ->
+            case tom.as_table(value) {
+              Ok(entries) -> dict.keys(entries) |> list.sort(string.compare)
+              Error(_) -> []
             }
-          _, _ -> #(inside, keys)
+          Error(Nil) -> []
         }
-    }
-  })
-  |> fn(state) { list.reverse(state.1) }
+      })
+    Error(_) -> []
+  }
 }
 
 /// The modules of every application in OTP's library directory.
