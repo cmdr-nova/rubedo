@@ -775,9 +775,9 @@ function shell() {
     const reply = await new SafePromise((resolve) => {
       turn.id = request(method, path, body, resolve);
     });
-    // A reply to these has no body, whatever the bytes say.
+    // A reply to these has no body, whatever the bytes say: null.
     const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
-    return { ...reply, body: empty ? new ArrayBuffer(0) : reply.body };
+    return empty ? { ...reply, body: null } : reply;
   }
   /** Stops a request `forward` sent or is about to send. */
   function stop(turn) {
@@ -810,8 +810,7 @@ function shell() {
       forward(method, path, sent, turn),
       aborted,
     ]);
-    const empty = [204, 205, 304].includes(reply.status) || method === 'HEAD';
-    return new Response(empty ? null : reply.body, {
+    return new Response(reply.body, {
       status: reply.status,
       headers: { 'content-type': reply.type },
     });
@@ -908,7 +907,8 @@ function shell() {
       if (weakGet(waiting, this) !== turn) return;
       drop(this);
       // Let go once read, so it is not kept.
-      const url = createObjectURL(new Blob([reply.body], { type: reply.type }));
+      const bytes = reply.body === null ? [] : [reply.body];
+      const url = createObjectURL(new Blob(bytes, { type: reply.type }));
       open(this, 'GET', url, true);
       if (limit > 0)
         setTimeoutOf(this, Math.max(1, limit - (performance.now() - started)));
