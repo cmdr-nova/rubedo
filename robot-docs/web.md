@@ -267,6 +267,13 @@ denial stops retries, and so does a missing signing key. The user pairs again
 with a new invitation. See [`transport.ts`](../web/src/lib/transport.ts) for the
 shared request layer.
 
+Before a peer proves a grant, `albedo-iroh` admits at most eight connections at
+once, each within five seconds. Up to eight more arrivals wait in arrival order
+for up to six seconds, and each gets its own five seconds once admitted. A
+further arrival is refused at once. Slow strangers therefore cannot refuse a
+paired browser's reconnect, though sustained contention can still delay it by a
+few retries of the browser's backoff.
+
 The [wire module](../native/iroh/src/lib.rs) owns the message format. It defines
 length-prefixed JSON headers and length-prefixed text or binary socket messages.
 HTTP body bytes stream right after the headers.

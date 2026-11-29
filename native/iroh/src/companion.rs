@@ -5,6 +5,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -16,6 +17,7 @@ use albedo_iroh::{
     ALPN, DEFAULT_RELAY, Grant, Hello, Purpose, Request, Result, parse_relay, read_json,
     verify_proof, write_json,
 };
+use futures_util::FutureExt;
 use iroh::{
     Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey, Signature,
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
@@ -24,7 +26,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{Semaphore, oneshot},
+    sync::{AcquireError, OwnedSemaphorePermit, Semaphore, oneshot},
     time::{self, Instant},
 };
 
@@ -65,6 +67,17 @@ const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// Connections that have not yet proven a grant. This budget is separate from
 /// the authenticated one so neither kind of traffic can starve the other.
 const MAX_PENDING_CONNECTIONS: usize = 8;
+/// Arrivals that wait, in order, for one of those slots. A slot frees within
+/// `ADMISSION_TIMEOUT`, so with no more waiters than slots, each waiter gets
+/// one within that time, and `ADMISSION_QUEUE_WAIT` leaves it a second more.
+/// Waiting and then being admitted takes at most 11 seconds, inside the
+/// browser's 20-second connect attempt, so a paired browser that finds slow
+/// strangers ahead still connects on that attempt. An arrival that finds the
+/// line full is refused at once and retries on the browser's backoff, from
+/// half a second up to 15 seconds. Sustained contention can still delay a
+/// reconnect by a few of those retries.
+const MAX_WAITING_CONNECTIONS: usize = MAX_PENDING_CONNECTIONS;
+const ADMISSION_QUEUE_WAIT: Duration = Duration::from_secs(6);
 const MAX_CONNECTIONS: usize = 32;
 /// The web client keeps one connected tab per browser. The headroom covers
 /// reconnects that overlap a connection the companion has not yet dropped. A
@@ -255,20 +268,40 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
     daemon
         .ready(endpoint.id().to_string(), relay.to_string())
         .await?;
-    let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
+    let line = Line::new(
+        MAX_PENDING_CONNECTIONS,
+        MAX_WAITING_CONNECTIONS,
+        ADMISSION_QUEUE_WAIT,
+    );
     let slots = Slots::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_SIGNER);
     let pace = Arc::new(Pace::new(CALLBACK_INTERVAL, CALLBACK_BURST));
     while let Some(incoming) = endpoint.accept().await {
-        let deadline = Instant::now() + ADMISSION_TIMEOUT;
-        let Ok(pending) = pending.clone().try_acquire_owned() else {
-            incoming.refuse();
-            continue;
+        let arrival = match line.arrive() {
+            Arrival::Refused => {
+                incoming.refuse();
+                continue;
+            }
+            arrival => arrival,
         };
         let daemon = daemon.clone();
         let slots = slots.clone();
         let pace = pace.clone();
         let daemon_id = endpoint.id();
         tokio::spawn(async move {
+            let pending = match arrival {
+                Arrival::Admitted(permit) => permit,
+                Arrival::Waiting(waiting) => match waiting.admitted().await {
+                    Some(permit) => permit,
+                    None => {
+                        incoming.refuse();
+                        return;
+                    }
+                },
+                Arrival::Refused => return,
+            };
+            // The time to admit starts when the slot does, also for an
+            // arrival that waited for it.
+            let deadline = Instant::now() + ADMISSION_TIMEOUT;
             let Ok(Ok(connection)) = time::timeout_at(deadline, incoming).await else {
                 return;
             };
@@ -296,6 +329,72 @@ async fn serve(endpoint: &Endpoint, daemon: Arc<Daemon>, relay: RelayUrl) -> Res
 
 /// Numbers each stream this companion serves, across its connections.
 static NEXT_STREAM: AtomicU64 = AtomicU64::new(1);
+
+/// The slots for connections being admitted, and a bounded line of arrivals
+/// waiting for one, served in arrival order.
+struct Line {
+    active: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
+    wait: Duration,
+}
+
+type Acquire =
+    Pin<Box<dyn Future<Output = std::result::Result<OwnedSemaphorePermit, AcquireError>> + Send>>;
+
+/// Where an arrival stands.
+enum Arrival {
+    /// A slot was free. Dropping the permit frees it.
+    Admitted(OwnedSemaphorePermit),
+    /// The arrival holds a place in line.
+    Waiting(Waiting),
+    /// The slots and the line are full.
+    Refused,
+}
+
+/// A place in line. It holds its turn from the moment it arrived.
+struct Waiting {
+    acquire: Acquire,
+    _place: OwnedSemaphorePermit,
+    deadline: Instant,
+}
+
+impl Line {
+    fn new(active: usize, waiting: usize, wait: Duration) -> Self {
+        Self {
+            active: Arc::new(Semaphore::new(active)),
+            waiting: Arc::new(Semaphore::new(waiting)),
+            wait,
+        }
+    }
+
+    fn arrive(&self) -> Arrival {
+        // The semaphore serves its waiters in the order they first polled,
+        // so poll now to take this arrival's turn before any later one.
+        let mut acquire: Acquire = Box::pin(self.active.clone().acquire_owned());
+        if let Some(Ok(permit)) = (&mut acquire).now_or_never() {
+            return Arrival::Admitted(permit);
+        }
+        match self.waiting.clone().try_acquire_owned() {
+            Ok(place) => Arrival::Waiting(Waiting {
+                acquire,
+                _place: place,
+                deadline: Instant::now() + self.wait,
+            }),
+            Err(_) => Arrival::Refused,
+        }
+    }
+}
+
+impl Waiting {
+    /// The slot, once its turn comes, or `None` when the wait runs out. The
+    /// place in line is free again either way.
+    async fn admitted(self) -> Option<OwnedSemaphorePermit> {
+        time::timeout_at(self.deadline, self.acquire)
+            .await
+            .ok()?
+            .ok()
+    }
+}
 
 /// Why an admitted connection's serving loop ended.
 enum Ended {
@@ -774,8 +873,8 @@ fn grant_outcome(status: StatusCode, problem: Option<&[u8]>) -> Grant {
 #[cfg(test)]
 mod tests {
     use super::{
-        Grant, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace, Roster, Slot,
-        Slots, decide, grant_outcome, lock_within, read_limited,
+        Arrival, Grant, Line, MAX_PROBLEM_BODY, MEMBERSHIP_TOLERATED_UNAVAILABLE, Membership, Pace,
+        Roster, Slot, Slots, decide, grant_outcome, lock_within, read_limited,
     };
     use crate::testgen;
     use reqwest::StatusCode;
@@ -1093,6 +1192,58 @@ mod tests {
                 }
             },
         );
+    }
+
+    fn waiting(arrival: Arrival) -> super::Waiting {
+        match arrival {
+            Arrival::Waiting(waiting) => waiting,
+            Arrival::Admitted(_) => panic!("admitted"),
+            Arrival::Refused => panic!("refused"),
+        }
+    }
+
+    fn admitted(arrival: Arrival) -> tokio::sync::OwnedSemaphorePermit {
+        match arrival {
+            Arrival::Admitted(permit) => permit,
+            Arrival::Waiting(_) => panic!("waiting"),
+            Arrival::Refused => panic!("refused"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_admission_line_serves_in_order_refuses_overflow_and_expires() {
+        let line = Line::new(2, 2, Duration::from_secs(6));
+        let first = admitted(line.arrive());
+        let second = admitted(line.arrive());
+        let third = waiting(line.arrive());
+        let fourth = waiting(line.arrive());
+        // Slots and line are full: the next arrival is refused at once.
+        assert!(matches!(line.arrive(), Arrival::Refused));
+        // The fourth's task runs first, yet the third keeps its turn.
+        let fourth = tokio::spawn(fourth.admitted());
+        time::sleep(Duration::from_millis(10)).await;
+        let third = tokio::spawn(third.admitted());
+        time::sleep(Duration::from_secs(1)).await;
+        assert!(!third.is_finished() && !fourth.is_finished());
+        // A freed slot goes to the first in line, not the second.
+        drop(first);
+        let third = third.await.unwrap().expect("the first waiter's slot");
+        assert!(!fourth.is_finished());
+        // The line has room again, and a new arrival queues behind the fourth.
+        let fifth = tokio::spawn(waiting(line.arrive()).admitted());
+        // The fourth's wait runs out six seconds after it arrived.
+        time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(fourth.await.unwrap().map(|_| ()), None);
+        drop(second);
+        let fifth = fifth.await.unwrap().expect("the fifth waiter's slot");
+        // Finished admissions free their slots for arrivals that need no line.
+        drop(third);
+        drop(fifth);
+        let _a = admitted(line.arrive());
+        let _b = admitted(line.arrive());
+        let _c = waiting(line.arrive());
+        let _d = waiting(line.arrive());
+        assert!(matches!(line.arrive(), Arrival::Refused));
     }
 
     #[tokio::test(start_paused = true)]
