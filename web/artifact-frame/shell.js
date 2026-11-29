@@ -13,7 +13,114 @@
 // site's, not the artifact's. So every way a page names one of its files is
 // answered from the app instead: markup, attributes set later, stylesheets,
 // module imports, fetch and XMLHttpRequest.
+//
+// What the page can reach. The page's script runs in this document's realm,
+// after this script. It can read and replace every global and every
+// prototype, read and change the DOM, including a frame's `srcdoc` and other
+// attributes, and post messages to the app and to its own frames. A frame
+// inside the page is sandboxed, so its document is cross-origin to this one,
+// and the page cannot reach into it.
+//
+// What it must not gain: the port this document holds to the app, a port
+// that serves a document this script did not set up, or a way to make this
+// script act for it beyond reading this artifact's own files, which the page
+// may already do. The app's `frameRequest` (web/src/lib/artifact-frame.ts)
+// still limits every request on any port to the artifact's own files and
+// saves. That check is the outer bound. What this script guards is who holds
+// a port.
+//
+// So every built-in this script calls once the page may have run is kept
+// below, before the page exists, and called through `uncurry`, never through
+// a prototype or `call` the page can replace. Each call that hands a port or
+// decides who gets one uses only these. The rest, such as `URL` and the
+// string methods that resolve a page's references, only shapes requests that
+// the app checks, so a page that breaks them breaks its own preview.
 import { init as lexer, parse } from 'es-module-lexer/minimal/js';
+
+/** `uncurry(f)(self, ...args)` calls `f` on `self` with no lookup. */
+const uncurry = Function.prototype.bind.bind(Function.prototype.call);
+const own = Object.getOwnPropertyDescriptor;
+const getter = (prototype, name) => uncurry(own(prototype, name).get);
+const setter = (prototype, name) => uncurry(own(prototype, name).set);
+
+const SafeMap = Map;
+const SafeWeakMap = WeakMap;
+const SafeSet = Set;
+const SafePromise = Promise;
+const SafeChannel = MessageChannel;
+const Bytes = Uint8Array;
+const mapGet = uncurry(Map.prototype.get);
+const mapSet = uncurry(Map.prototype.set);
+const mapHas = uncurry(Map.prototype.has);
+const mapDelete = uncurry(Map.prototype.delete);
+const mapEach = uncurry(Map.prototype.forEach);
+const mapSize = getter(Map.prototype, 'size');
+const weakGet = uncurry(WeakMap.prototype.get);
+const weakSet = uncurry(WeakMap.prototype.set);
+const weakDelete = uncurry(WeakMap.prototype.delete);
+const setAdd = uncurry(Set.prototype.add);
+const setHas = uncurry(Set.prototype.has);
+const setDelete = uncurry(Set.prototype.delete);
+const setSize = getter(Set.prototype, 'size');
+const portPost = uncurry(MessagePort.prototype.postMessage);
+const portClose = uncurry(MessagePort.prototype.close);
+const portOnMessage = setter(MessagePort.prototype, 'onmessage');
+const channelPort1 = getter(MessageChannel.prototype, 'port1');
+const channelPort2 = getter(MessageChannel.prototype, 'port2');
+const eventData = getter(MessageEvent.prototype, 'data');
+const eventSource = getter(MessageEvent.prototype, 'source');
+const eventPorts = getter(MessageEvent.prototype, 'ports');
+const listen = uncurry(EventTarget.prototype.addEventListener);
+const setAttribute = uncurry(Element.prototype.setAttribute);
+const removeAttribute = uncurry(Element.prototype.removeAttribute);
+const getAttribute = uncurry(Element.prototype.getAttribute);
+const hasAttribute = uncurry(Element.prototype.hasAttribute);
+const matches = uncurry(Element.prototype.matches);
+const isConnected = getter(Node.prototype, 'isConnected');
+const randomValues = uncurry(Crypto.prototype.getRandomValues);
+const CRYPTO = crypto;
+const createObjectURL = URL.createObjectURL;
+const revokeObjectURL = URL.revokeObjectURL;
+const reflectApply = Reflect.apply;
+const defineProperty = Object.defineProperty;
+const ITERATOR = Symbol.iterator;
+const WINDOW = window;
+const PARENT = window.parent;
+/** The window inside a frame element, for each kind of frame. */
+const frameWindows = [HTMLIFrameElement, globalThis.HTMLFrameElement]
+  .filter(Boolean)
+  .map((kind) => getter(kind.prototype, 'contentWindow'));
+
+/**
+ * The window in a frame element, or undefined for any other element. The
+ * browser's own check of the element's kind decides, not a selector.
+ */
+function windowOf(element) {
+  for (let at = 0; at < frameWindows.length; at++) {
+    try {
+      return frameWindows[at](element);
+    } catch {
+      // Not this kind of frame.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A transfer list holding one port, read without the page's array or
+ * iterator methods, which would otherwise see the port go by.
+ */
+function only(item) {
+  let given = false;
+  return {
+    [ITERATOR]: () => ({
+      next: () =>
+        given
+          ? { done: true, value: undefined }
+          : ((given = true), { done: false, value: item }),
+    }),
+  };
+}
 
 // This script's own text, which a frame inside the page runs as well.
 const SOURCE = document.currentScript?.textContent ?? '';
@@ -23,19 +130,21 @@ const SOURCE = document.currentScript?.textContent ?? '';
 const TOKEN =
   document.currentScript?.dataset.albedoSetup ?? location.hash.slice(1);
 
+const HEX = '0123456789abcdef';
 /** A token no other document can guess. */
 function fresh() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    '',
-  );
+  const bytes = randomValues(CRYPTO, new Bytes(16));
+  let token = '';
+  for (let at = 0; at < 16; at++)
+    token += HEX[bytes[at] >> 4] + HEX[bytes[at] & 15];
+  return token;
 }
 
 function shell() {
   'use strict';
   // The sandbox gives this document an origin of its own. Without it the
   // artifact would run as the app, so do nothing.
-  if (window.origin !== 'null' || window.parent === window || !TOKEN) return;
+  if (window.origin !== 'null' || PARENT === WINDOW || !TOKEN) return;
 
   // A made-up origin to resolve the artifact's references against.
   const ORIGIN = 'https://artifact.invalid';
@@ -44,7 +153,7 @@ function shell() {
   /** The attributes that name a file to load. */
   const NAMES = ['src', 'href', 'poster', 'data', 'srcset'];
   const SELECTOR = NAMES.map((name) => `[${name}]`).join(',');
-  const calls = new Map();
+  const calls = new SafeMap();
   let port;
   let count = 0;
   /** `/frame/{id}.{key}/`: every file of this artifact is below it. */
@@ -52,13 +161,19 @@ function shell() {
   /** The folder of the page shown, which its relative references start from. */
   let folder = '';
 
-  function ask(method, path, body) {
-    return new Promise((resolve) => {
-      const id = ++count;
-      calls.set(id, resolve);
-      port.postMessage({ id, method, path, body });
-    });
+  /**
+   * Sends one request to the app and calls `done` with its reply. It takes
+   * no promise, so a page that breaks promises cannot stop a reply that a
+   * frame inside it waits for.
+   */
+  function request(method, path, body, done) {
+    const id = ++count;
+    mapSet(calls, id, done);
+    portPost(port, { id, method, path, body });
+    return id;
   }
+  const ask = (method, path, body) =>
+    new SafePromise((resolve) => request(method, path, body, resolve));
 
   /** The artifact file a reference names, or null for any other address. */
   function artifactPath(reference, from = folder) {
@@ -99,23 +214,23 @@ function shell() {
   // kept both as itself and rewritten as a stylesheet or module, so a page
   // that loads all of its files fits.
   const CACHE = { entries: 4096, bytes: 128 * 1024 * 1024 };
-  const loads = new Map();
+  const loads = new SafeMap();
   let kept = 0;
   const addresses = [];
   function once(kind, path, make) {
     const key = kind + ' ' + path;
-    if (!loads.has(key)) {
-      if (loads.size >= CACHE.entries) return Promise.resolve(null);
-      loads.set(key, make());
+    if (!mapHas(loads, key)) {
+      if (mapSize(loads) >= CACHE.entries) return SafePromise.resolve(null);
+      mapSet(loads, key, make());
     }
-    return loads.get(key);
+    return mapGet(loads, key);
   }
   /** A blob address for bytes this document keeps, or null past the limit. */
   function address(body, type) {
     const size = typeof body === 'string' ? body.length * 3 : body.byteLength;
     if (kept + size > CACHE.bytes) return null;
     kept += size;
-    const url = URL.createObjectURL(new Blob([body], { type }));
+    const url = createObjectURL(new Blob([body], { type }));
     addresses.push(url);
     return url;
   }
@@ -137,20 +252,20 @@ function shell() {
    * the files they import have theirs. An import that closes a cycle would
    * wait for itself, so `depend` refuses it.
    */
-  const waits = new Map();
-  function reaches(from, to, seen = new Set()) {
+  const waits = new SafeMap();
+  function reaches(from, to, seen = new SafeSet()) {
     if (from === to) return true;
-    if (seen.has(from)) return false;
-    seen.add(from);
-    for (const next of waits.get(from) ?? [])
+    if (setHas(seen, from)) return false;
+    setAdd(seen, from);
+    for (const next of mapGet(waits, from) ?? [])
       if (reaches(next, to, seen)) return true;
     return false;
   }
   /** Records that `file` waits for `on`, or false when that would be a cycle. */
   function depend(file, on) {
     if (reaches(on, file)) return false;
-    if (!waits.has(file)) waits.set(file, new Set());
-    waits.get(file).add(on);
+    if (!mapHas(waits, file)) mapSet(waits, file, new SafeSet());
+    setAdd(mapGet(waits, file), on);
     return true;
   }
 
@@ -211,11 +326,11 @@ function shell() {
   /** The made-up address a module is imported by. */
   const moduleKey = (path) => ORIGIN + path.replaceAll("'", '%27');
   /** Each module path the page's import map names, with its blob address. */
-  const mapped = new Map();
+  const mapped = new SafeMap();
   /** Whether the page and its import map are written. */
   let written = false;
   /** Modules loading before the page is written, which it waits for. */
-  const early = new Set();
+  const early = new SafeSet();
 
   /** A specifier that names a file rather than a name an import map gives. */
   const named = (specifier) =>
@@ -248,7 +363,7 @@ function shell() {
             source.slice(entry.a, entry.se),
           );
           target = await (css ? stylesheetUrl(path) : fileUrl(path));
-        } else if (!written || mapped.has(path)) {
+        } else if (!written || mapHas(mapped, path)) {
           void moduleUrl(path);
           target = moduleKey(path);
         } else {
@@ -277,8 +392,8 @@ function shell() {
         return address(source, 'text/javascript');
       })();
       if (!written) {
-        early.add(made);
-        made.finally(() => early.delete(made));
+        setAdd(early, made);
+        made.finally(() => setDelete(early, made));
       }
       return made;
     });
@@ -320,11 +435,11 @@ function shell() {
         if (!artifactPath(prefix)) scopes[prefix] = await targets(entries);
       Object.assign(integrity, own.integrity ?? {});
     }
-    while (early.size) await Promise.all([...early]);
+    while (setSize(early)) await SafePromise.all([...early]);
     for (const [key, made] of loads)
       if (key.startsWith('module ')) {
         const url = await made;
-        if (url) mapped.set(key.slice('module '.length), url);
+        if (url) mapSet(mapped, key.slice('module '.length), url);
       }
     for (const [path, url] of mapped) imports[moduleKey(path)] = url;
     if (!Object.keys(imports).length && !Object.keys(scopes).length) return;
@@ -382,9 +497,6 @@ function shell() {
     return written;
   }
 
-  // The browser's own setters, kept before the page can reach them.
-  const setAttribute = Element.prototype.setAttribute;
-
   /**
    * The page each frame inside the page is to show, by the one-use token its
    * document carries. A frame keeps its window when it navigates, so a
@@ -393,19 +505,19 @@ function shell() {
    * element once the page is written, so the token, not the element, is
    * the key.
    */
-  const nested = new Map();
+  const nested = new SafeMap();
 
   /** A frame that shows another file of the artifact, as this document does. */
   function nest(frame, path) {
     // A token for the document the frame had is no longer needed.
     const before = /data-albedo-setup="(\w+)"/.exec(
-      frame.getAttribute('srcdoc') ?? '',
+      getAttribute(frame, 'srcdoc') ?? '',
     );
-    if (before) nested.delete(before[1]);
+    if (before) mapDelete(nested, before[1]);
     const token = fresh();
-    nested.set(token, path);
-    frame.removeAttribute('src');
-    setAttribute.call(
+    mapSet(nested, token, path);
+    removeAttribute(frame, 'src');
+    setAttribute(
       frame,
       'srcdoc',
       `<!doctype html><script data-albedo-setup="${token}">${SOURCE}<\/script>`,
@@ -413,7 +525,7 @@ function shell() {
   }
 
   /** The newest assignment the page made to each element's attributes. */
-  const assigned = new WeakMap();
+  const assigned = new SafeWeakMap();
 
   /**
    * Loads the artifact file an attribute names and points the attribute at
@@ -430,7 +542,7 @@ function shell() {
   function point(element, name, value, explicit) {
     if (!NAMES.includes(name) || typeof value !== 'string') return false;
     // A link goes somewhere when followed. It loads nothing now.
-    if (element.matches('a, area')) return false;
+    if (matches(element, 'a, area')) return false;
     let result;
     if (name === 'srcset') {
       if (
@@ -443,23 +555,16 @@ function shell() {
     } else {
       const path = artifactPath(value);
       if (!path) return false;
-      if (element.matches('iframe, frame')) {
+      if (windowOf(element) !== undefined) {
         nest(element, path);
         return true;
       }
-      const load = element.matches('link[rel~="stylesheet" i]')
-        ? stylesheetUrl
-        : element.matches(
-              'script[type="module" i], link[rel~="modulepreload" i]',
-            )
-          ? moduleUrl
-          : fileUrl;
-      result = load(path);
+      result = loader(element)(path);
     }
-    const names = assigned.get(element) ?? new Map();
-    assigned.set(element, names);
+    const names = weakGet(assigned, element) ?? new SafeMap();
+    weakSet(assigned, element, names);
     const turn = {};
-    if (explicit) names.set(name, turn);
+    if (explicit) mapSet(names, name, turn);
     result.then((written) => {
       // A file that is missing or refused fails to load, as it would from a
       // server, so the page hears of it.
@@ -467,45 +572,55 @@ function shell() {
       if (written == null) return;
       if (explicit) {
         // A later assignment to the same attribute wins.
-        if (names.get(name) === turn) setAttribute.call(element, name, written);
+        if (mapGet(names, name) === turn) setAttribute(element, name, written);
         return;
       }
-      const now = element.getAttribute(name);
+      const now = getAttribute(element, name);
       if (now === value && written !== now)
-        setAttribute.call(element, name, written);
+        setAttribute(element, name, written);
     });
     return true;
+  }
+
+  /** How to load the file an element names, by what the element is. */
+  function loader(element) {
+    if (matches(element, 'link[rel~="stylesheet" i]')) return stylesheetUrl;
+    if (
+      matches(element, 'script[type="module" i], link[rel~="modulepreload" i]')
+    )
+      return moduleUrl;
+    return fileUrl;
   }
 
   /** Points every reference in a piece of markup at its file. */
   function pointAll(scope) {
     const elements = [
-      ...(scope.matches?.(SELECTOR) ? [scope] : []),
+      ...(matches(scope, SELECTOR) ? [scope] : []),
       ...scope.querySelectorAll(SELECTOR),
     ];
     for (const element of elements)
       for (const name of NAMES)
-        if (element.hasAttribute(name))
-          point(element, name, element.getAttribute(name), false);
+        if (hasAttribute(element, name))
+          point(element, name, getAttribute(element, name), false);
   }
 
   // A page also names files after it loads: `image.src = './x.png'`.
   Element.prototype.setAttribute = function (name, value) {
     if (point(this, String(name).toLowerCase(), String(value), true)) return;
-    return setAttribute.call(this, name, value);
+    return setAttribute(this, name, value);
   };
   for (const key of Object.getOwnPropertyNames(window)) {
     if (!/^(HTML|SVG)\w*Element$/.test(key)) continue;
     const prototype = window[key]?.prototype;
     if (!prototype) continue;
     for (const name of NAMES) {
-      const property = Object.getOwnPropertyDescriptor(prototype, name);
+      const property = own(prototype, name);
       if (!property?.set) continue;
-      Object.defineProperty(prototype, name, {
+      const set = uncurry(property.set);
+      defineProperty(prototype, name, {
         ...property,
         set(value) {
-          if (!point(this, name, String(value), true))
-            property.set.call(this, value);
+          if (!point(this, name, String(value), true)) set(this, value);
         },
       });
     }
@@ -550,70 +665,74 @@ function shell() {
   // request, so the page's response type, events, and progress behave as
   // usual. The reply's status and headers stand in for the blob's.
   const XHR = XMLHttpRequest.prototype;
-  const open = XHR.open;
-  const send = XHR.send;
-  const abort = XHR.abort;
-  const readyState = Object.getOwnPropertyDescriptor(XHR, 'readyState').get;
+  const open = uncurry(XHR.open);
+  const send = uncurry(XHR.send);
+  const abort = uncurry(XHR.abort);
+  const readyState = getter(XHR, 'readyState');
   /** The page's own method and file for a request it opened. */
-  const opened = new WeakMap();
+  const opened = new SafeWeakMap();
   /** Requests sent and not yet answered, which `abort` or `open` cancels. */
-  const waiting = new WeakMap();
+  const waiting = new SafeWeakMap();
   /** The reply each request is showing. */
-  const replied = new WeakMap();
+  const replied = new SafeWeakMap();
   XHR.open = function (method, url, ...rest) {
-    waiting.get(this)?.cancel();
-    replied.delete(this);
+    weakGet(waiting, this)?.cancel();
+    weakDelete(replied, this);
     // A synchronous request cannot wait for the app, so it is left alone.
     const path = rest[0] === false ? null : artifactPath(String(url));
-    opened.set(
+    weakSet(
+      opened,
       this,
       path ? { method: String(method).toUpperCase(), path } : null,
     );
     // Opened now, so the page can set a response type before it sends.
-    return open.call(this, method, path ? 'data:,' : url, ...rest);
+    return reflectApply(open, undefined, [
+      this,
+      method,
+      path ? 'data:,' : url,
+      ...rest,
+    ]);
   };
   XHR.send = function (body) {
-    const request = opened.get(this);
-    if (!request) return send.call(this, body);
+    const sent = weakGet(opened, this);
+    if (!sent) return send(this, body);
     let cancelled = false;
     const turn = { cancel: () => (cancelled = true) };
-    waiting.set(this, turn);
-    forward(request.method, request.path, body).then((reply) => {
+    weakSet(waiting, this, turn);
+    forward(sent.method, sent.path, body).then((reply) => {
       if (cancelled) return;
-      waiting.delete(this);
+      weakDelete(waiting, this);
       // Let go once read, so it is not kept.
-      const url = URL.createObjectURL(
-        new Blob([reply.body], { type: reply.type }),
-      );
-      open.call(this, 'GET', url, true);
-      replied.set(this, reply);
-      this.addEventListener('loadend', () => URL.revokeObjectURL(url), {
-        once: true,
-      });
-      send.call(this);
+      const url = createObjectURL(new Blob([reply.body], { type: reply.type }));
+      open(this, 'GET', url, true);
+      weakSet(replied, this, reply);
+      listen(this, 'loadend', () => revokeObjectURL(url), { once: true });
+      send(this);
     });
   };
   XHR.abort = function () {
-    const turn = waiting.get(this);
-    if (!turn) return abort.call(this);
+    const turn = weakGet(waiting, this);
+    if (!turn) return abort(this);
     // The browser never sent it, so it would report nothing.
     turn.cancel();
-    waiting.delete(this);
-    abort.call(this);
+    weakDelete(waiting, this);
+    abort(this);
     for (const type of ['abort', 'loadend'])
       this.dispatchEvent(new ProgressEvent(type));
   };
   /** Replaces a reading of the request with the reply's, once it shows. */
   function stand(name, read) {
-    const native = Object.getOwnPropertyDescriptor(XHR, name);
-    const own = native.get ? 'get' : 'value';
-    Object.defineProperty(XHR, name, {
+    const native = own(XHR, name);
+    const kind = native.get ? 'get' : 'value';
+    const original = native.get ?? native.value;
+    defineProperty(XHR, name, {
       ...native,
-      [own]: function (...args) {
-        const reply = replied.get(this);
-        const shown = reply && readyState.call(this) >= 2;
-        const original = native.get ?? native.value;
-        return shown ? read(reply, ...args) : original.apply(this, args);
+      [kind]: function (...args) {
+        const reply = weakGet(replied, this);
+        const shown = reply && readyState(this) >= 2;
+        return shown
+          ? read(reply, ...args)
+          : reflectApply(original, this, args);
       },
     });
   }
@@ -635,30 +754,34 @@ function shell() {
     const path = artifactPath(link.getAttribute('href'));
     if (!path) return;
     event.preventDefault();
-    window.parent.postMessage({ type: 'albedo-artifact-open', path }, '*');
+    PARENT.postMessage({ type: 'albedo-artifact-open', path }, '*');
   }
 
   /** Answers a frame this page holds, the way the app answers this document. */
   function answer(event) {
-    const frame = [...document.querySelectorAll('iframe, frame')].find(
-      (one) => one.contentWindow === event.source,
-    );
+    const source = eventSource(event);
+    const frames = document.querySelectorAll('iframe, frame');
+    let frame;
+    for (let at = 0; at < frames.length; at++)
+      if (windowOf(frames[at]) === source) frame = frames[at];
     if (!frame) return;
-    const data = event.data;
+    const data = eventData(event);
     if (data?.type === 'albedo-artifact-open') {
       if (artifactPath(data.path)) nest(frame, data.path);
       return;
     }
     if (data?.type !== 'albedo-artifact-ready') return;
-    const page = nested.get(data.token);
-    const reply = event.ports[0];
+    const page = mapGet(nested, data.token);
+    const reply = eventPorts(event)[0];
     if (page === undefined || !reply) return;
-    nested.delete(data.token);
-    reply.onmessage = async ({ data: request }) => {
-      const answered = await ask(request.method, request.path, request.body);
-      reply.postMessage({ ...answered, id: request.id }, [answered.body]);
-    };
-    reply.postMessage({ type: 'albedo-artifact', page });
+    mapDelete(nested, data.token);
+    portOnMessage(reply, (asked) => {
+      const one = eventData(asked);
+      request(one.method, one.path, one.body, (answered) =>
+        portPost(reply, { ...answered, id: one.id }, only(answered.body)),
+      );
+    });
+    portPost(reply, { type: 'albedo-artifact', page });
   }
 
   /**
@@ -700,35 +823,26 @@ function shell() {
     // Scripts and stylesheets are in place before the page is written, so
     // they run and apply in the page's own order.
     for (const element of parsed.querySelectorAll(SELECTOR)) {
-      if (element.matches('a, area')) continue;
+      if (matches(element, 'a, area')) continue;
       for (const name of NAMES) {
-        if (!element.hasAttribute(name)) continue;
-        const value = element.getAttribute(name);
-        if (element.matches('iframe, frame')) {
+        if (!hasAttribute(element, name)) continue;
+        const value = getAttribute(element, name);
+        if (matches(element, 'iframe, frame')) {
           const inner = artifactPath(value);
           if (inner) nest(element, inner);
           continue;
         }
         if (name === 'srcset') {
           jobs.push(
-            candidates(value).then((set) =>
-              setAttribute.call(element, name, set),
-            ),
+            candidates(value).then((set) => setAttribute(element, name, set)),
           );
           continue;
         }
         const path = artifactPath(value);
         if (!path) continue;
-        const load = element.matches('link[rel~="stylesheet" i]')
-          ? stylesheetUrl
-          : element.matches(
-                'script[type="module" i], link[rel~="modulepreload" i]',
-              )
-            ? moduleUrl
-            : fileUrl;
         jobs.push(
-          load(path).then((url) => {
-            if (url) setAttribute.call(element, name, url);
+          loader(element)(path).then((url) => {
+            if (url) setAttribute(element, name, url);
           }),
         );
       }
@@ -741,8 +855,8 @@ function shell() {
       );
     for (const element of parsed.querySelectorAll('[style*="url(" i]'))
       jobs.push(
-        styles(element.getAttribute('style'), folder).then((source) =>
-          setAttribute.call(element, 'style', source),
+        styles(getAttribute(element, 'style'), folder).then((source) =>
+          setAttribute(element, 'style', source),
         ),
       );
     for (const element of parsed.querySelectorAll(
@@ -763,10 +877,11 @@ function shell() {
     // load would. Opening the document drops its listeners, so they are
     // added after. What was set on the window above stays.
     document.open();
-    document.addEventListener('click', follow);
-    window.addEventListener('message', answer);
-    window.addEventListener('pagehide', () => {
-      for (const url of addresses.splice(0)) URL.revokeObjectURL(url);
+    listen(document, 'click', follow);
+    // Before the page's own listeners, which run after it.
+    listen(WINDOW, 'message', answer, true);
+    listen(WINDOW, 'pagehide', () => {
+      for (const url of addresses.splice(0)) revokeObjectURL(url);
     });
     new MutationObserver((records) => {
       for (const record of records) {
@@ -774,7 +889,7 @@ function shell() {
           point(
             record.target,
             record.attributeName,
-            record.target.getAttribute(record.attributeName) ?? undefined,
+            getAttribute(record.target, record.attributeName) ?? undefined,
             false,
           );
         for (const node of record.addedNodes)
@@ -795,7 +910,8 @@ function shell() {
   const channel = new MessageChannel();
   port = channel.port1;
   let page = null;
-  port.onmessage = ({ data }) => {
+  portOnMessage(port, (event) => {
+    const data = eventData(event);
     if (page === null) {
       if (data?.type !== 'albedo-artifact') return;
       page = String(data.page);
@@ -804,15 +920,13 @@ function shell() {
       void show(page);
       return;
     }
-    const done = calls.get(data.id);
-    calls.delete(data.id);
+    const done = mapGet(calls, data.id);
+    mapDelete(calls, data.id);
     done?.(data);
-  };
-  window.parent.postMessage(
-    { type: 'albedo-artifact-ready', token: TOKEN },
-    '*',
-    [channel.port2],
-  );
+  });
+  PARENT.postMessage({ type: 'albedo-artifact-ready', token: TOKEN }, '*', [
+    channel.port2,
+  ]);
 }
 
 shell();
