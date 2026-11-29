@@ -334,6 +334,12 @@ async function probe(origin) {
       new RegExp(`^invitation links open at\\s+${origin}/$`, 'm'),
     );
     await pairingStatus(admin, 'on').waitFor();
+    // With nothing saved or set, the first invitation measured the public
+    // relays and saved the closest, which the invitation names.
+    const chosen = await listing(admin);
+    assert.equal(chosen.relay_source, 'automatic');
+    assert.equal(invitedRelay(firstInvite), chosen.relay);
+    step(`Chose ${chosen.relay} automatically for the first invitation.`);
     assert.equal((await listing(admin)).enabled, true);
     step('Gateway settings created an invitation for the static site.');
 
@@ -668,7 +674,9 @@ async function probe(origin) {
       moving: null,
     });
     assert.deepEqual(pairedIds(), [first]);
-    step('It moved back to the default relay the same way.');
+    step(
+      'Clearing the field measured again and moved back to the closest relay the same way.',
+    );
 
     // A relay the computer cannot reach changes nothing, and the field keeps
     // what was typed.
