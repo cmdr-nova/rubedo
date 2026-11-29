@@ -79,10 +79,10 @@ func upgradeHome(t *testing.T) (executable string, key []byte) {
 // as production wires it (serveGateway) that answers the identity challenge
 // for that process. A stop request ends the process and closes the listener.
 type fakeGateway struct {
-	pid    int
 	exited <-chan struct{}
 	url    string
 	secret string
+	pid    int
 }
 
 func startFakeGateway(t *testing.T) fakeGateway {
@@ -229,10 +229,10 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 	keyless := true
 	// Each recorded listener and what its replacement must listen on.
 	listeners := map[string]struct {
-		listen         string
-		recorded, want webui.Options
+		listen string
 		// webTOML is the bind URL saved in web.toml, if any.
-		webTOML string
+		webTOML        string
+		recorded, want webui.Options
 	}{
 		"networks": {
 			listen:   "0.0.0.0",
@@ -256,8 +256,8 @@ func TestAGatewayFromAnotherBuildIsReplaced(t *testing.T) {
 	for name, run := range upgradeEntries {
 		for listenerName, listener := range listeners {
 			for _, test := range []struct {
-				name     string
 				record   func(fakeGateway, webui.Manifest) webui.Manifest
+				name     string
 				replaced bool
 			}{
 				{name: "older build", record: func(_ fakeGateway, m webui.Manifest) webui.Manifest { m.Build = "older-build"; return m }, replaced: true},
@@ -890,7 +890,7 @@ func TestAReplacementDoesNotWidenNoSignIn(t *testing.T) {
 			}
 			keyless := webWithoutAuth(widest, got)
 			explicit := recorded.NoAuthOverride != nil && *recorded.NoAuthOverride
-			if keyless && widest != "127.0.0.1" && !(served && explicit) {
+			if keyless && widest != "127.0.0.1" && (!served || !explicit) {
 				t.Fatalf("%s %+v of %+v reaches past loopback without sign-in", name, got, recorded)
 			}
 			if served && explicit && !keyless {
@@ -1097,7 +1097,7 @@ func TestAnotherHomesLoadedUnitIsNotControlled(t *testing.T) {
 func serviceCalls(t *testing.T, path string) []string {
 	t.Helper()
 	log, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	_ = os.Remove(path)

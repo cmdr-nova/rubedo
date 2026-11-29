@@ -8,7 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -134,7 +134,7 @@ func digestTree(appDir string) string {
 	if applications == 0 {
 		return ""
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	hasher := sha256.New()
 	// One buffer for every file: io.Copy from an *os.File allocates its own
 	// for each, and a build tree has hundreds.

@@ -80,7 +80,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	// A failed replacement left the gateway it stopped to be started again.
 	restore := !alive && manifestErr == nil && manifest.Restore
 	if stop && restore {
-		if err := os.Remove(webui.ManifestPath()); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(webui.ManifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -147,7 +147,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 	if rotate {
 		// Revoke the stored key even when no running gateway uses it, so an old
 		// link stays dead once sign-in returns.
-		if err := os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -356,14 +356,14 @@ type webLine struct {
 
 // webLinks is what printWebLinks prints, opens and draws.
 type webLinks struct {
-	lines []webLine
 	// direct is the signed link to the listener, printed when another
 	// link had to go without the key; empty otherwise.
 	direct string
 	// open is the link the browser opens.
 	open string
 	// qr is the link drawn as a QR code, empty for none.
-	qr string
+	qr    string
+	lines []webLine
 }
 
 // planWebLinks decides each link. A link carries the key only when its own

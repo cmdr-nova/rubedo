@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"go/format"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +19,7 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 	for name := range paths {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	views := map[string]*strings.Builder{}
 	for _, audience := range []string{"client", "extension", "internal-transfer", "internal-companion"} {
 		view := &strings.Builder{}
@@ -68,7 +68,7 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 	for name := range codes {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		var symbol strings.Builder
 		for part := range strings.SplitSeq(name, "_") {

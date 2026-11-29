@@ -41,16 +41,16 @@ type Upstream interface {
 
 type Server struct {
 	*Access
+	// Identity answers IdentityPath; nil answers nothing.
+	Identity *Identity
 	proxy    *httputil.ReverseProxy
 	frames   *httputil.ReverseProxy
-	messages guard
 	upstream Upstream
 	static   http.Handler
 	dist     string
 	key      string
+	messages guard
 	noAuth   bool
-	// Identity answers IdentityPath; nil answers nothing.
-	Identity *Identity
 }
 
 func KeyPath() string { return filepath.Join(config.HomeDir(), "web-key") }
@@ -154,7 +154,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" {
 		page, err := os.ReadFile(filepath.Join(s.dist, "index.html"))
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, os.ErrNotExist) {
 				http.NotFound(w, r)
 			} else {
 				http.Error(w, "could not read the web client", http.StatusInternalServerError)

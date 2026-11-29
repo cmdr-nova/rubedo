@@ -131,7 +131,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 		}
 	}
 	if rotate {
-		if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
+		if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -158,7 +158,7 @@ func managedWeb(cmd *cobra.Command, deps Dependencies, service loginservice.WebU
 // on-failure supervision leaves it stopped, including during key rotation.
 func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUnit, stop, rotate, noOpen bool) error {
 	manifest, err := webui.ReadManifest(webui.ManifestPath())
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	alive := err == nil && webui.ManifestAlive(manifest)
@@ -168,7 +168,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 			if err = provenKeyless(manifest); err != nil {
 				return err
 			}
-			if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
+			if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
@@ -190,7 +190,7 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 		if stop {
 			return nil
 		}
-		if err = os.Remove(webui.KeyPath()); err != nil && !os.IsNotExist(err) {
+		if err = os.Remove(webui.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

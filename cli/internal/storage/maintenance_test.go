@@ -105,7 +105,7 @@ func TestMaintenanceOwnershipAndRelease(t *testing.T) {
 			helper.close()
 			deleted := ending == "success" || ending == "vacuum failure" || ending == "no free pages"
 			_, statErr := os.Lstat(path)
-			if os.IsNotExist(statErr) != deleted {
+			if errors.Is(statErr, os.ErrNotExist) != deleted {
 				t.Fatalf("unexpected candidate state: %v", statErr)
 			}
 			next, err := testService(home).startMaintenance(t.Context(), nil)

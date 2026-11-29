@@ -2,6 +2,7 @@ package localdaemon
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,7 +23,7 @@ func openDaemonLog(home string) (*os.File, error) {
 	defer lock.Close()
 	path := filepath.Join(home, "daemon.log")
 	old, err := os.Open(path)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if err == nil {

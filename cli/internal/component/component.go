@@ -57,7 +57,7 @@ func Path(role string) (string, error) {
 	path := filepath.Join(filepath.Dir(self), "albedo-"+role)
 	if _, err = exec.LookPath(path); err != nil {
 		code := 126
-		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
 			code = 127
 			err = statErr
 		}

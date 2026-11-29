@@ -5,6 +5,7 @@ package storage
 import (
 	"albedo/cli/internal/daemon"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,7 +101,7 @@ c.close()`
 	}
 	helper.close()
 	for _, path := range []string{orphan, backup, breaking} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("should remove %s: %v", path, err)
 		}
 	}

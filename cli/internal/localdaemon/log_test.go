@@ -1,6 +1,7 @@
 package localdaemon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,7 +46,7 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 		if string(data) != string(kept) || !os.SameFile(before, after) {
 			t.Fatal("small log was rotated")
 		}
-		if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
+		if _, err := os.Stat(path + ".1"); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("small log created an archive: %v", err)
 		}
 	})
@@ -107,7 +108,7 @@ func TestRotationKeepsNewestLinesAndDoesNotTruncateOldAppenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	second.Close()
-	if _, err := os.Stat(path + ".2"); !os.IsNotExist(err) {
+	if _, err := os.Stat(path + ".2"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("extra log generation: %v", err)
 	}
 }

@@ -3,6 +3,7 @@
 package localdaemon
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -11,7 +12,7 @@ import (
 // PrepareDaemonLog rotates service output before exec, preserving terminal output.
 func PrepareDaemonLog(home string) error {
 	info, err := os.Stat(filepath.Join(home, "daemon.log"))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {

@@ -36,8 +36,8 @@ import (
 func TestServeArgsCarryTheOptions(t *testing.T) {
 	for _, test := range []struct {
 		name    string
-		options webui.Options
 		want    []string
+		options webui.Options
 	}{
 		{
 			name:    "loopback",
@@ -89,8 +89,8 @@ func TestServeArgsCarryTheOptions(t *testing.T) {
 // without the key, and the signed direct link is printed beside it.
 func TestBackgroundWebAttachesToTheRecordedOrigin(t *testing.T) {
 	for _, test := range []struct {
-		name   string
 		proxy  func(backend string) http.Handler
+		name   string
 		signed bool
 	}{
 		{name: "proxy to this gateway", signed: true, proxy: func(backend string) http.Handler {
@@ -115,7 +115,7 @@ func TestBackgroundWebAttachesToTheRecordedOrigin(t *testing.T) {
 			var opened []string
 			deps := Dependencies{Terminal: &terminal.Service{OpenBrowser: func(link string) { opened = append(opened, link) }}}
 			streams := Streams{In: strings.NewReader(""), Out: &out, Err: io.Discard}
-			if err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "4317"}, deps, streams); err != nil {
+			if err = ExecuteComponent(t.Context(), WebRoot, []string{"--port", "4317"}, deps, streams); err != nil {
 				t.Fatal(err)
 			}
 			key, err := os.ReadFile(webui.KeyPath())
@@ -179,13 +179,13 @@ func TestRelaunchKeepsTheCommandsSelections(t *testing.T) {
 	if !got.Local || len(got.Allow) != 0 || got.BindURL != "http://127.0.0.1:4317" || got.NoAuthOverride == nil || *got.NoAuthOverride {
 		t.Fatalf("relaunch options %+v", got)
 	}
-	if err := validateWebListener(got); err != nil {
+	if err = validateWebListener(got); err != nil {
 		t.Fatal(err)
 	}
 
 	// Without explicit selections the recorded gateway comes back as it was.
 	command = newWeb(Dependencies{})
-	if err := command.ParseFlags([]string{"--new-link"}); err != nil {
+	if err = command.ParseFlags([]string{"--new-link"}); err != nil {
 		t.Fatal(err)
 	}
 	if selection, err = webGatewaySelection(command, true); err != nil {
@@ -213,19 +213,19 @@ func TestAnInheritedNoAuthStaysOnLoopback(t *testing.T) {
 	}
 	given := webSelection{config.WebGateway{NoAuth: &keyless}}
 	for _, test := range []struct {
+		selection          webSelection
 		name               string
 		previous, options  webui.Options
-		selection          webSelection
 		keepsTheNoAuthMode bool
 	}{
-		{"refresh onto every address", loopback, widen(loopback, func(o *webui.Options) { o.BindURL = "http://0.0.0.0:4317" }), webSelection{}, false},
-		{"save with networks", installed, widen(installed, func(o *webui.Options) { o.Allow = []string{"10.0.0.0/8"} }), webSelection{}, false},
-		{"local gateway shared", local, widen(local, func(o *webui.Options) { o.Local, o.Allow = false, []string{"10.0.0.0/8"} }), webSelection{}, false},
-		{"local gateway published", local, widen(local, func(o *webui.Options) { o.Local, o.TailnetHTTPS = false, true }), webSelection{}, false},
-		{"explicit no-auth onto every address", loopback, widen(loopback, func(o *webui.Options) { o.BindURL = "http://0.0.0.0:4317" }), given, true},
-		{"loopback on another port", loopback, widen(loopback, func(o *webui.Options) { o.Port, o.BindURL = 5000, "http://127.0.0.1:5000" }), webSelection{}, true},
-		{"wide gateway unchanged", wide, wide, webSelection{}, true},
-		{"installed gateway on another port", installed, widen(installed, func(o *webui.Options) { o.Port = 5000 }), webSelection{}, true},
+		{name: "refresh onto every address", previous: loopback, options: widen(loopback, func(o *webui.Options) { o.BindURL = "http://0.0.0.0:4317" })},
+		{name: "save with networks", previous: installed, options: widen(installed, func(o *webui.Options) { o.Allow = []string{"10.0.0.0/8"} })},
+		{name: "local gateway shared", previous: local, options: widen(local, func(o *webui.Options) { o.Local, o.Allow = false, []string{"10.0.0.0/8"} })},
+		{name: "local gateway published", previous: local, options: widen(local, func(o *webui.Options) { o.Local, o.TailnetHTTPS = false, true })},
+		{name: "explicit no-auth onto every address", previous: loopback, options: widen(loopback, func(o *webui.Options) { o.BindURL = "http://0.0.0.0:4317" }), selection: given, keepsTheNoAuthMode: true},
+		{name: "loopback on another port", previous: loopback, options: widen(loopback, func(o *webui.Options) { o.Port, o.BindURL = 5000, "http://127.0.0.1:5000" }), keepsTheNoAuthMode: true},
+		{name: "wide gateway unchanged", previous: wide, options: wide, keepsTheNoAuthMode: true},
+		{name: "installed gateway on another port", previous: installed, options: widen(installed, func(o *webui.Options) { o.Port = 5000 }), keepsTheNoAuthMode: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := test.options
@@ -272,8 +272,8 @@ func TestARelaunchOffTheTailnetReleasesItsHandler(t *testing.T) {
 	t.Setenv("ALBEDO_HOME", t.TempDir())
 	recorded := webui.Options{Port: 4317, TailnetHTTPS: true, Public: "https://albedo.example.ts.net"}
 	for _, test := range []struct {
-		args          []string
 		public        string
+		args          []string
 		tailnet, stay bool
 	}{
 		{args: []string{"--new-link", "--local"}},
@@ -324,7 +324,7 @@ func TestNewLinkRevokesTheKeyBehindAKeylessGateway(t *testing.T) {
 			err := ExecuteComponent(t.Context(), WebRoot, []string{"--new-link", "--no-open"}, Dependencies{}, streams)
 			_, statErr := os.Stat(webui.KeyPath())
 			switch {
-			case proven && (err != nil || !os.IsNotExist(statErr)):
+			case proven && (err != nil || !errors.Is(statErr, os.ErrNotExist)):
 				t.Fatalf("a proven keyless gateway: %v, key %v", err, statErr)
 			case !proven && (!errors.Is(err, errUnprovenGateway) || statErr != nil):
 				t.Fatalf("an unproven keyless record: %v, key %v", err, statErr)
@@ -389,7 +389,8 @@ func TestPrintWebLinks(t *testing.T) {
 			proveDestination = func(webui.Manifest, *url.URL) bool { return true }
 			t.Cleanup(func() { proveDestination = previous })
 			manifest := webui.Manifest{
-				Options:   webui.Options{Port: 4317, Public: test.public},
+				Port:      4317,
+				Public:    test.public,
 				URL:       "http://127.0.0.1:4317",
 				Names:     []string{"albedo.example.ts.net", "albedo"},
 				Addresses: []string{"100.104.2.22", "10.0.0.5"},
@@ -417,10 +418,13 @@ func TestPrintWebLinks(t *testing.T) {
 // signed direct link is printed beside it.
 func TestOnlyAProvenAddressGetsTheKey(t *testing.T) {
 	property.Check(t, func(t *rapid.T) {
-		manifest := webui.Manifest{URL: "http://127.0.0.1:4317", Options: webui.Options{Port: 4317}}
-		manifest.Public = rapid.SampledFrom([]string{"", "https://public.example", "https://albedo.example.ts.net"}).Draw(t, "public")
-		manifest.Names = rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"albedo.example.ts.net", "albedo"}), 0, 2, rapid.ID).Draw(t, "names")
-		manifest.Addresses = rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"100.104.2.22", "10.0.0.5", "192.168.1.9"}), 0, 3, rapid.ID).Draw(t, "addresses")
+		manifest := webui.Manifest{
+			URL:       "http://127.0.0.1:4317",
+			Port:      4317,
+			Public:    rapid.SampledFrom([]string{"", "https://public.example", "https://albedo.example.ts.net"}).Draw(t, "public"),
+			Names:     rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"albedo.example.ts.net", "albedo"}), 0, 2, rapid.ID).Draw(t, "names"),
+			Addresses: rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"100.104.2.22", "10.0.0.5", "192.168.1.9"}), 0, 3, rapid.ID).Draw(t, "addresses"),
+		}
 		key := rapid.SampledFrom([]string{"", "secretkey"}).Draw(t, "key")
 		listener, destinations, err := webDestinations(manifest)
 		if err != nil {

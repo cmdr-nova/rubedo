@@ -42,7 +42,7 @@ func For(role, daemonHome string) (Service, error) {
 
 func (s Service) Installed() (bool, error) {
 	_, err := os.Stat(s.path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err
@@ -108,7 +108,7 @@ func (s Service) Remove(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if runtime.GOOS == "linux" {
