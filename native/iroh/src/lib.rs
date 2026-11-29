@@ -481,11 +481,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_frames_round_trip() {
-        let name = "json_frames_round_trip";
-        for index in 0..500 {
-            let seed = testgen::seed(name, index);
-            let _report = testgen::Report { name, seed };
-            let rng = &mut Rng::new(seed);
+        testgen::run_async("json_frames_round_trip", 500, async |rng| {
             let values: Vec<Request> = (0..rng.between(1, 4)).map(|_| request(rng)).collect();
             let mut stream = Vec::new();
             for value in &values {
@@ -496,7 +492,8 @@ mod tests {
                 assert_eq!(read_json::<Request>(&mut reader).await.unwrap(), *value);
             }
             assert!(reader.is_empty());
-        }
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -552,11 +549,7 @@ mod tests {
 
     #[tokio::test]
     async fn truncated_frames_are_errors() {
-        let name = "truncated_frames_are_errors";
-        for index in 0..100 {
-            let seed = testgen::seed(name, index);
-            let _report = testgen::Report { name, seed };
-            let rng = &mut Rng::new(seed);
+        testgen::run_async("truncated_frames_are_errors", 100, async |rng| {
             let json = encode_json(&request(rng)).await.unwrap();
             let mut socket = Vec::new();
             let payload = rng.text(30);
@@ -577,7 +570,8 @@ mod tests {
                 let result = timeout(READ_BOUND, read_socket_message(&mut reader)).await;
                 assert!(result.expect("hung").is_err(), "cut at {cut}");
             }
-        }
+        })
+        .await;
         // An empty stream has no frame, which only the socket reader accepts.
         assert!(read_json::<Value>(&mut [].as_slice()).await.is_err());
         assert_eq!(read_socket_message(&mut [].as_slice()).await.unwrap(), None);
@@ -586,10 +580,8 @@ mod tests {
     #[tokio::test]
     async fn socket_messages_round_trip_up_to_the_limit() {
         let name = "socket_messages_round_trip_up_to_the_limit";
-        for index in 0..300 {
-            let seed = testgen::seed(name, index);
-            let _report = testgen::Report { name, seed };
-            let rng = &mut Rng::new(seed);
+        let mut first = true;
+        testgen::run_async(name, 300, async |rng| {
             let mut messages = Vec::new();
             for _ in 0..rng.between(0, 4) {
                 messages.push(if rng.chance(1, 2) {
@@ -599,7 +591,7 @@ mod tests {
                     SocketMessage::Binary(rng.bytes(len))
                 });
             }
-            if index == 0 {
+            if std::mem::take(&mut first) {
                 messages.push(SocketMessage::Binary(vec![7; MAX_SOCKET_MESSAGE]));
                 messages.push(SocketMessage::Text("é".repeat(MAX_SOCKET_MESSAGE / 2)));
             }
@@ -621,7 +613,8 @@ mod tests {
                 );
             }
             assert_eq!(read_socket_message(&mut reader).await.unwrap(), None);
-        }
+        })
+        .await;
         let mut written = Vec::new();
         let over = vec![0; MAX_SOCKET_MESSAGE + 1];
         assert!(
@@ -635,10 +628,7 @@ mod tests {
     #[tokio::test]
     async fn random_streams_never_panic_or_exceed_the_limits() {
         let name = "random_streams_never_panic_or_exceed_the_limits";
-        for index in 0..3000 {
-            let seed = testgen::seed(name, index);
-            let _report = testgen::Report { name, seed };
-            let rng = &mut Rng::new(seed);
+        testgen::run_async(name, 3000, async |rng| {
             let mut stream = match rng.below(3) {
                 0 => {
                     let len = rng.below(64);
@@ -695,7 +685,8 @@ mod tests {
                 Ok(None) => assert!(stream.is_empty()),
                 Err(_) => (),
             }
-        }
+        })
+        .await;
     }
 
     /// A web address a browser would refuse is refused: Firefox checks each

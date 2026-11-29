@@ -141,9 +141,9 @@ pub fn seed(name: &str, index: u64) -> u64 {
 }
 
 /// Prints the test name and seed when dropped during a panic.
-pub struct Report<'a> {
-    pub name: &'a str,
-    pub seed: u64,
+struct Report<'a> {
+    name: &'a str,
+    seed: u64,
 }
 
 impl Drop for Report<'_> {
@@ -160,5 +160,14 @@ pub fn run(name: &str, count: u64, mut case: impl FnMut(&mut Rng)) {
         let seed = seed(name, index);
         let _report = Report { name, seed };
         case(&mut Rng::new(seed));
+    }
+}
+
+/// Runs `count` generated cases of async test `name`, one after another.
+pub async fn run_async(name: &str, count: u64, mut case: impl AsyncFnMut(&mut Rng)) {
+    for index in 0..count {
+        let seed = seed(name, index);
+        let _report = Report { name, seed };
+        case(&mut Rng::new(seed)).await;
     }
 }
