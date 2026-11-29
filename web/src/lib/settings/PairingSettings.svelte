@@ -265,7 +265,11 @@
         <div class="card">
           <div class="head">
             <strong>invitation ready</strong>
-            <span class="tag">expires {time(settings.invitation.expires)}</span>
+            {#if settings.invitation.expires}
+              <span class="tag"
+                >expires {time(settings.invitation.expires)}</span
+              >
+            {/if}
           </div>
           <div class="inline">
             <input

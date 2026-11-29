@@ -2744,7 +2744,7 @@ export interface components {
             name?: string;
             /**
              * Format: int64
-             * @description Unix timestamp in seconds.
+             * @description Unix timestamp in seconds, shown to the reader only. 0 means no expiry is shown, when the daemon's clock gives a time past 32 bits. The invitation still expires five minutes after it was issued.
              */
             expires_at: number;
         };

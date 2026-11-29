@@ -551,3 +551,28 @@ pub fn a_reset_onto_a_relay_the_helper_refuses_changes_nothing_test() -> Nil {
   // Long enough for a Configure the handler sent before answering.
   assert process.receive(owner, 100) == Error(Nil)
 }
+
+// ---- An invitation's expiry ----
+
+/// Both invitation writers pack the expiry in 32 bits, and a new invitation
+/// replaces the open one. A clock set far off reports no expiry, 0, rather
+/// than one no client can write.
+pub fn an_invitation_expiry_always_fits_32_bits_test() -> Nil {
+  let seconds =
+    qcheck.from_generators(qcheck.bounded_int(-10_000, 10_000_000_000), [
+      qcheck.bounded_int(-400, 400),
+      qcheck.bounded_int(pairing.max_expiry - 400, pairing.max_expiry + 400),
+    ])
+  albedo_property.run(4000, seconds, fn(now) {
+    let expires_at = pairing.wire_expiry(now)
+    let fits = now + pairing.invitation_seconds
+    case fits >= 1 && fits <= pairing.max_expiry {
+      True -> {
+        assert expires_at == fits as int.to_string(now)
+      }
+      False -> {
+        assert expires_at == 0 as int.to_string(now)
+      }
+    }
+  })
+}

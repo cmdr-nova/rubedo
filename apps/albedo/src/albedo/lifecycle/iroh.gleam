@@ -1051,7 +1051,7 @@ fn issue(
   let invite =
     Invitation(
       ids.random_url(32),
-      albedo_clock.system_seconds() + pairing.invitation_seconds,
+      pairing.wire_expiry(albedo_clock.system_seconds()),
       endpoint,
       web_url,
       computer_name(forwarding.hostname()),

@@ -10021,7 +10021,12 @@ components:
         expires_at:
           type: integer
           format: int64
-          description: Unix timestamp in seconds.
+          minimum: 0
+          maximum: 4294967295
+          description:
+            Unix timestamp in seconds, shown to the reader only. 0 means no
+            expiry is shown, when the daemon's clock gives a time past 32 bits.
+            The invitation still expires five minutes after it was issued.
     IrohEndpoint:
       type: object
       additionalProperties: false

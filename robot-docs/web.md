@@ -243,7 +243,9 @@ and its QR code stay short. The bytes are, in order:
 - 32 bytes, the daemon's endpoint ID;
 - 32 bytes, the one-time code, which the daemon spells as 43 base64url
   characters;
-- 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none;
+- 4 bytes, big-endian, the expiry in Unix seconds, or 0 for none. The daemon
+  sends 0 when its clock gives a time past 32 bits (`pairing.wire_expiry`), and
+  clients then show no expiry;
 - 2 bytes, big-endian, the relay's length, then the relay as UTF-8;
 - 1 byte, the computer name's length, 0 for none, then the name.
 

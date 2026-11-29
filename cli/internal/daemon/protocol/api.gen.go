@@ -1937,7 +1937,7 @@ type IrohInvitation struct {
 	Code       string         `json:"code"`
 	EndpointID IrohEndpointID `json:"endpoint_id"`
 
-	// ExpiresAt Unix timestamp in seconds.
+	// ExpiresAt Unix timestamp in seconds, shown to the reader only. 0 means no expiry is shown, when the daemon's clock gives a time past 32 bits. The invitation still expires five minutes after it was issued.
 	ExpiresAt int64 `json:"expires_at"`
 
 	// Name The daemon machine's short host name, for display in the invitation. Left out when the host name is not a plain label.

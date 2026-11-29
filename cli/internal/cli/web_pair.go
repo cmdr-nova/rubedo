@@ -76,7 +76,12 @@ to use a copy of the web client at another address, or pass --url for one invita
 			// Grouped in fours, as the web client shows it, to compare by eye.
 			id := invite.EndpointID
 			fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[min(4, len(id)):], id[min(8, len(id)):])
-			fmt.Fprintf(stderr, "  expires      %s\n\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
+			// 0 is no expiry: the daemon's clock gave a time the invitation
+			// cannot hold.
+			if invite.ExpiresAt > 0 {
+				fmt.Fprintf(stderr, "  expires      %s\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
+			}
+			fmt.Fprintln(stderr)
 			// Someone reading the link from a file or a pipe has no use for
 			// a code drawn on the terminal, so draw it only when both
 			// streams are terminals.

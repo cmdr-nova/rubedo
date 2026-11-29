@@ -38,7 +38,7 @@ pub type Endpoint {
 pub type Invitation {
   /// `name` labels this computer in the app that opens the invitation. It is
   /// empty when the host name is not a plain label. `expires_at` is wall-clock
-  /// seconds, shown to the reader only.
+  /// seconds from `wire_expiry`, shown to the reader only, or 0 for none.
   Invitation(
     code: String,
     expires_at: Int,
@@ -80,6 +80,23 @@ pub type Change {
   Keep
   Reset
   Set(String)
+}
+
+/// The largest expiry an invitation can carry: both writers pack it in 32
+/// bits.
+pub const max_expiry = 4_294_967_295
+
+/// The wall-clock expiry an invitation issued at `now_s` reports, or 0, the
+/// value for none, when it does not fit the invitation's 32 bits. A clock set
+/// far off must not issue an invitation that no client can write, since a
+/// new invitation replaces the open one. The expiry is shown to the reader
+/// only; the deadline that is enforced is monotonic.
+pub fn wire_expiry(now_s: Int) -> Int {
+  let expires_at = now_s + invitation_seconds
+  case expires_at >= 1 && expires_at <= max_expiry {
+    True -> expires_at
+    False -> 0
+  }
 }
 
 /// An invitation issued at monotonic time `now_ms`, redeemable until
