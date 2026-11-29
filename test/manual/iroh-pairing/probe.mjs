@@ -342,7 +342,7 @@ async function probe(origin) {
     // relays and saved the closest, which the invitation names.
     const chosen = await listing(admin);
     assert.equal(chosen.relay_source, 'automatic');
-    assert.equal(chosen.measures, false);
+    assert.equal(chosen.measures_relay, false);
     assert.equal(invitedRelay(firstInvite), chosen.relay);
     assert.ok(publicRelays.includes(chosen.relay), chosen.relay);
     // The relay a move targets, the relay a reset measures, and the relay
