@@ -836,6 +836,9 @@
   .stage {
     position: relative;
     display: grid;
+    /* Fixed tracks: a canvas's pixel size is its intrinsic size, so an auto
+       track would grow with every draw at the screen's density. */
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     flex: 1;
     min-height: 0;
     background: var(--well);
