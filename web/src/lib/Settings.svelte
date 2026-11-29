@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hosted } from './mode';
   import { onMount } from 'svelte';
   import {
     extensionChoices,
@@ -10,10 +11,13 @@
     readSettingsGroup,
   } from './api';
   import { settingsPanes, type Destination } from './settings/panes';
+  import SettingsEmpty from './settings/SettingsEmpty.svelte';
   import SettingsHeading from './settings/SettingsHeading.svelte';
   import SettingsIcon from './settings/SettingsIcon.svelte';
   import ExtensionIcon from './settings/ExtensionIcon.svelte';
   import ExtensionSwitch from './settings/ExtensionSwitch.svelte';
+  import { forgetHostedPairing } from './hosted-signers';
+  import PairingSettings from './settings/PairingSettings.svelte';
   import BrowserSettings from './settings/BrowserSettings.svelte';
   import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
@@ -27,6 +31,16 @@
     onclose,
     showHeader = false,
   }: { onclose: () => void; showHeader?: boolean } = $props();
+  let confirmDisconnect = $state(false);
+  let disconnectError = $state(false);
+  async function disconnectBrowser() {
+    disconnectError = false;
+    try {
+      await forgetHostedPairing();
+    } catch {
+      disconnectError = true;
+    }
+  }
   let auth = $state.raw<Auth | null>(null);
   let available = $state.raw<Destination[]>([]);
   // An inventory refresh can remove a service while its form is being edited.
@@ -94,6 +108,16 @@
           label: 'providers',
           description: 'Subscriptions, API keys, and account rotation.',
         },
+        ...(!hosted
+          ? [
+              {
+                id: 'pairing',
+                label: 'pairing',
+                description:
+                  'Invite apps to connect to this computer or remove a pairing.',
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -123,12 +147,24 @@
           label: 'notifications',
           description: 'Control desktop alerts for sessions and agent mail.',
         },
+        ...(hosted
+          ? [
+              {
+                id: 'hosted-connection',
+                label: 'connection',
+                description:
+                  'This browser connects to Albedo running on your computer.',
+              },
+            ]
+          : []),
       ],
     },
   ];
   const extensionTools = [
     { id: 'extensions', label: 'manage extensions', description: '' },
-    { id: 'configuration', label: 'all settings', description: '' },
+    ...(!hosted
+      ? [{ id: 'configuration', label: 'all settings', description: '' }]
+      : []),
   ];
   let query = $state('');
   const matches = $derived(
@@ -138,8 +174,9 @@
         .includes(query.trim().toLowerCase()),
     ),
   );
-  let selected = $state('accounts');
-  let visited = $state<string[]>(['accounts']);
+  const firstSection = hosted ? 'appearance' : 'accounts';
+  let selected = $state(firstSection);
+  let visited = $state<string[]>([firstSection]);
   let content = $state<HTMLElement>();
   let configurationSaving = $state(false);
   let extensionsSaving = $state(false);
@@ -157,7 +194,7 @@
   let confirmation = $state<HTMLElement>();
   const extension = $derived(contributed.find((pane) => pane.id === selected));
   const showFields = $derived(
-    selected === 'configuration' || !!extension?.hasFields,
+    !hosted && (selected === 'configuration' || !!extension?.hasFields),
   );
   // Keep one editor across panes so its drafts and ETag travel together.
   let editorOpened = $state(false);
@@ -331,10 +368,12 @@
       {/if}
       <SettingsHeading
         title={current.label}
-        scope={selected === 'appearance' ? 'browser + daemon' : group.scope}
+        scope={selected === 'appearance' && !hosted
+          ? 'browser + daemon'
+          : group.scope}
         description={extension ? undefined : current.description}
       />
-      {#if extension?.owner && choices}<ExtensionSwitch
+      {#if extension?.owner && choices && !hosted}<ExtensionSwitch
           owner={extension.owner}
           {choices}
           onchange={refreshPanes}
@@ -360,6 +399,28 @@
       {/if}
       {#if selected === 'appearance' || selected === 'layout' || selected === 'notifications'}
         <BrowserSettings section={selected} />
+      {/if}
+      {#if selected === 'hosted-connection'}
+        <p>
+          Forgetting this pairing makes this browser delete its key, so it stops
+          connecting. The computer running Albedo keeps this browser on its list
+          until you remove it there, under
+          <strong>pairing</strong>.
+        </p>
+        {#if confirmDisconnect}
+          <button onclick={disconnectBrowser}>forget pairing</button>
+          <button onclick={() => (confirmDisconnect = false)}>cancel</button>
+        {:else}
+          <button onclick={() => (confirmDisconnect = true)}
+            >forget this pairing</button
+          >
+        {/if}
+        {#if disconnectError}<p role="alert">
+            Couldn’t forget this browser’s pairing.
+          </p>{/if}
+      {/if}
+      {#if selected === 'pairing'}
+        <PairingSettings />
       {/if}
       {#if selected === 'extension-directory'}
         <div class="directory">
@@ -414,16 +475,28 @@
       {/if}
       {#if visited.includes('accounts')}
         <section hidden={selected !== 'accounts'} aria-label="providers">
-          <AccountsSettings active={selected === 'accounts'} />
+          {#if hosted}
+            <SettingsEmpty
+              title="provider setup is local"
+              description="Open the local Albedo web client to connect providers or manage accounts."
+            />
+          {:else}
+            <AccountsSettings active={selected === 'accounts'} />
+          {/if}
         </section>
       {/if}
       {#each contributed as pane (pane.id)}
         {#if visited.includes(pane.id)}
           <section hidden={selected !== pane.id} aria-label={pane.label}>
-            {#if pane.hasAccount && pane.owner && auth}
+            {#if hosted}
+              <SettingsEmpty
+                title="extension setup is local"
+                description="Open the local Albedo web client to configure this extension."
+              />
+            {:else if pane.hasAccount && pane.owner && auth}
               <ToolSignIns owner={pane.owner} {auth} onrefresh={refreshPanes} />
             {/if}
-            {#if pane.screen}<pane.screen
+            {#if !hosted && pane.screen}<pane.screen
                 active={selected === pane.id}
                 onopen={choose}
               />{/if}
