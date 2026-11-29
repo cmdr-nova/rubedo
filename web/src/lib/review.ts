@@ -1,3 +1,4 @@
+import { processFile } from '@pierre/diffs';
 import type { components } from './api.gen';
 import { readHistory, type HistoryEntry } from './api';
 import { hydrateAll } from './transcript.svelte';
@@ -102,47 +103,55 @@ export type DiffLine =
       new: number | null;
     };
 
+function lineText(line: string): string {
+  return line.endsWith('\n') ? line.slice(0, -1) : line;
+}
+
 /** A unified diff as rows with both line numbers, skipping its file headers. */
 export function parseDiff(diff: string): DiffLine[] {
+  const firstHunk = diff.startsWith('@@ ') ? 0 : diff.indexOf('\n@@ ');
+  if (firstHunk === -1) return [];
+  const prefix = diff.slice(0, firstHunk);
+  const patch = /^(?:diff |--- )/m.test(prefix)
+    ? diff
+    : `--- a/file\n+++ b/file\n${diff}`;
+  const file = processFile(patch, { disableLineMatching: true });
+  if (!file) return [];
+
   const lines: DiffLine[] = [];
-  let old = 0;
-  let next = 0;
-  for (const line of diff.split('\n')) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
-    if (hunk) {
-      old = Number(hunk[1]);
-      next = Number(hunk[2]);
-      lines.push({ kind: 'hunk', text: hunk[3].trim() });
-    } else if (
-      line.startsWith('---') ||
-      line.startsWith('+++') ||
-      line.startsWith('diff ') ||
-      line.startsWith('index ')
-    ) {
-      continue;
-    } else if (line.startsWith('+')) {
-      lines.push({ kind: 'add', text: line.slice(1), old: null, new: next++ });
-    } else if (line.startsWith('-')) {
-      lines.push({
-        kind: 'remove',
-        text: line.slice(1),
-        old: old++,
-        new: null,
-      });
-    } else if (line.startsWith(' ') || (line === '' && lines.length)) {
-      lines.push({
-        kind: 'context',
-        text: line.slice(1),
-        old: old++,
-        new: next++,
-      });
+  for (const hunk of file.hunks) {
+    lines.push({ kind: 'hunk', text: (hunk.hunkContext ?? '').trim() });
+    let old = hunk.deletionStart;
+    let next = hunk.additionStart;
+    for (const block of hunk.hunkContent) {
+      if (block.type === 'context') {
+        for (let i = 0; i < block.lines; i++) {
+          lines.push({
+            kind: 'context',
+            text: lineText(file.additionLines[block.additionLineIndex + i]),
+            old: old++,
+            new: next++,
+          });
+        }
+      } else {
+        for (let i = 0; i < block.deletions; i++) {
+          lines.push({
+            kind: 'remove',
+            text: lineText(file.deletionLines[block.deletionLineIndex + i]),
+            old: old++,
+            new: null,
+          });
+        }
+        for (let i = 0; i < block.additions; i++) {
+          lines.push({
+            kind: 'add',
+            text: lineText(file.additionLines[block.additionLineIndex + i]),
+            old: null,
+            new: next++,
+          });
+        }
+      }
     }
   }
-  // A diff's trailing newline leaves one empty context row.
-  if (
-    lines.at(-1)?.kind === 'context' &&
-    (lines.at(-1) as { text: string }).text === ''
-  )
-    lines.pop();
   return lines;
 }
