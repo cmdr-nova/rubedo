@@ -95,6 +95,14 @@ pub type Refusal {
   WorkspaceInvalid(detail: String)
   /// A workspace could not be checked right now.
   WorkspaceUnavailable(detail: String)
+  IrohAuthenticationRequired
+  IrohBrowserForbidden
+  /// The pairing addresses changed after the caller read them.
+  IrohAddressesChanged
+  IrohInvitationForbidden
+  /// The caller presented the live code of an invitation that already paired
+  /// a different app.
+  IrohInvitationUsed
   Unavailable(detail: String)
 }
 
@@ -478,6 +486,36 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(400, "workspace_invalid", detail)
     WorkspaceUnavailable(detail) ->
       sdk_http_api.Failure(503, "workspace_unavailable", detail)
+    IrohAuthenticationRequired ->
+      sdk_http_api.Failure(
+        401,
+        "authentication_required",
+        "companion authentication is required",
+      )
+    IrohBrowserForbidden ->
+      sdk_http_api.Failure(
+        403,
+        "iroh_browser_forbidden",
+        "This app is not paired with this computer, or pairing does not allow that request.",
+      )
+    IrohAddressesChanged ->
+      sdk_http_api.Failure(
+        412,
+        "precondition_failed",
+        "The pairing addresses changed since you loaded them. Reload them before applying your edits again.",
+      )
+    IrohInvitationForbidden ->
+      sdk_http_api.Failure(
+        403,
+        "iroh_invitation_forbidden",
+        "This invitation has expired, was already used, or was replaced.",
+      )
+    IrohInvitationUsed ->
+      sdk_http_api.Failure(
+        403,
+        "iroh_invitation_used",
+        "This invitation was already used to pair another app.",
+      )
     Unavailable(detail) ->
       sdk_http_api.Failure(
         503,

@@ -21,6 +21,10 @@ ERL_FLAGS="$vm_defaults ${ERL_FLAGS:-}"
 export ERL_FLAGS
 if [ "$#" -eq 0 ] || [ "$1" = storage ]; then
     source_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+    companion="$source_root/../../native/iroh/target/release/albedo-iroh"
+    if [ -z "${ALBEDO_IROH_BIN:-}" ] && [ -x "$companion" ]; then
+        export ALBEDO_IROH_BIN="$companion"
+    fi
     cd "$source_root"
     # `gleam run` alone would load a stale beam a moved module left behind.
     "$source_root/priv/bin/albedo-build"

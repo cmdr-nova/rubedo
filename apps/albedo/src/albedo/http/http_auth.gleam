@@ -639,7 +639,10 @@ fn resolve_global_capabilities(
   )
   use _ <- result.try(case catalog.revision == revision {
     True -> Ok(Nil)
-    False -> Error("catalog changed; refresh before changing a capability")
+    False ->
+      Error(
+        "The capability catalog changed. Refresh it before changing a capability.",
+      )
   })
   use resolved <- result.try(
     list.try_map(dict.to_list(choices), fn(choice) {
@@ -655,7 +658,8 @@ fn resolve_global_capabilities(
         capability_catalog.Skill -> Ok("skills")
         capability_catalog.Instruction -> Ok("instructions")
         capability_catalog.Mcp -> Ok("mcp")
-        _ -> Error("extension defaults belong to the extensions settings group")
+        _ ->
+          Error("Change extension defaults in the extensions settings group.")
       })
       use _ <- result.try(case choice.1 {
         Some(True) ->

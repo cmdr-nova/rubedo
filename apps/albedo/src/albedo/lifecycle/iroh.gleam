@@ -1,0 +1,818 @@
+//// Owns the hosted companion's port, ephemeral invitation, browser grants, and
+//// the pairing addresses. The decisions about them live in
+//// `albedo/lifecycle/pairing`; this actor supplies the clocks and the
+//// environment, saves what they return, and runs the companion.
+
+import albedo/kernel/environment
+import albedo/lifecycle/pairing.{
+  type Addresses, type Change, type Endpoint, type Invitation, Invitation,
+}
+import albedo/refusal.{type Refusal}
+import albedo/storage/iroh_grants.{type Browser, type Grants, Grants}
+import albedo/transfer/forwarding
+import albedo_bytes/digest
+import albedo_bytes/ids
+import albedo_clock
+import albedo_env
+import albedo_file
+import albedo_ports
+import albedo_process/actor_call
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
+import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
+import gleam/erlang/process.{type Name, type Selector, type Subject, type Timer}
+import gleam/erlang/reference.{type Reference}
+import gleam/int
+import gleam/io
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
+import gleam/otp/static_supervisor as supervisor
+import gleam/otp/supervision
+import gleam/result
+import gleam/string
+
+const connection_flush_ms = 60_000
+
+const initial_retry_ms = 2000
+
+// The child allows the relay 15 seconds, then has to reach our HTTP listener.
+const companion_start_ms = 18_000
+
+// Keep the operation and reply wait within the CLI's invitation deadline.
+const invitation_wait_ms = 18_500
+
+const invitation_reply_ms = 19_500
+
+pub type Listing {
+  Listing(enabled: Bool, browsers: List(Browser), addresses: Addresses)
+}
+
+pub type Message {
+  Invite(
+    deadline: Int,
+    name: Option(String),
+    reply: Subject(Result(Invitation, Refusal)),
+  )
+  Disable(Subject(Result(Nil, Refusal)))
+  ListBrowsers(Subject(Result(Listing, Refusal)))
+  /// `observed` is the `addresses_tag` the caller edited from. A change made
+  /// from older addresses is refused.
+  Configure(
+    observed: String,
+    web_url: Change,
+    relay: Change,
+    reply: Subject(Result(Addresses, Refusal)),
+  )
+  Rename(String, String, Subject(Result(Bool, Refusal)))
+  Connected(String, String, Subject(Result(Nil, Refusal)))
+  FlushConnections
+  Revoke(String, Subject(Result(Nil, Refusal)))
+  Authenticate(String, Subject(Result(Nil, Refusal)))
+  Ready(String, Endpoint, Subject(Result(Nil, Refusal)))
+  Redeem(String, String, String, String, Subject(Result(Nil, Refusal)))
+  Authorize(String, String, Subject(Result(Nil, Refusal)))
+  Boot
+  Retry(Reference)
+  Starting(Port)
+  InvitationExpired(Reference)
+  PortEvent(albedo_ports.Event)
+}
+
+type Companion {
+  Companion(port: Port, token: String, endpoint: Option(Endpoint))
+}
+
+type WaitingInvitation {
+  WaitingInvitation(
+    id: Reference,
+    timer: Timer,
+    name: Option(String),
+    deadline: Int,
+    reply: Subject(Result(Invitation, Refusal)),
+  )
+}
+
+type State {
+  State(
+    home: String,
+    port: Int,
+    owner: Subject(Message),
+    subject: Subject(Message),
+    grants: Result(Grants, Nil),
+    companion: Option(Companion),
+    invite: Option(pairing.Pending),
+    waiting: Option(WaitingInvitation),
+    retry: Option(Reference),
+    retry_ms: Int,
+    flush_scheduled: Bool,
+  )
+}
+
+pub fn supervise(home: String, port: Int, name: Name(Message)) -> Nil {
+  let daemon = process.self()
+  let _ =
+    process.spawn_unlinked(fn() {
+      process.trap_exits(True)
+      let daemon_down = process.monitor(daemon)
+      case
+        supervisor.new(supervisor.OneForOne)
+        |> supervisor.add(supervision.worker(fn() { start(home, port, name) }))
+        |> supervisor.start
+      {
+        Error(error) ->
+          io.println_error(
+            "pairing service could not start: " <> string.inspect(error),
+          )
+        Ok(started) -> {
+          let daemon_stopped =
+            process.new_selector()
+            |> process.select_specific_monitor(daemon_down, fn(_) { True })
+            |> process.select_trapped_exits(fn(_) { False })
+            |> process.selector_receive_forever
+          case daemon_stopped {
+            True ->
+              process.send_abnormal_exit(started.pid, atom.create("shutdown"))
+            False -> io.println_error("pairing service stopped")
+          }
+        }
+      }
+    })
+  Nil
+}
+
+fn start(
+  home: String,
+  port: Int,
+  name: Name(Message),
+) -> actor.StartResult(Nil) {
+  actor.new_with_initialiser(1000, fn(owner) {
+    let subject = process.new_subject()
+    let state =
+      State(
+        home:,
+        port:,
+        owner:,
+        subject:,
+        grants: iroh_grants.load(home),
+        companion: None,
+        invite: None,
+        waiting: None,
+        retry: None,
+        retry_ms: initial_retry_ms,
+        flush_scheduled: False,
+      )
+    process.send(subject, Boot)
+    Ok(actor.initialised(state) |> actor.selecting(selector(state)))
+  })
+  |> actor.named(name)
+  |> actor.on_message(handle)
+  |> actor.start
+}
+
+pub fn call(
+  owner: Subject(Message),
+  message: fn(Subject(Result(value, Refusal))) -> Message,
+) -> Result(value, Refusal) {
+  request(owner, 1500, message)
+}
+
+pub fn invite(
+  owner: Subject(Message),
+  name: Option(String),
+) -> Result(Invitation, Refusal) {
+  let deadline = albedo_clock.monotonic_ms() + invitation_wait_ms
+  request(owner, invitation_reply_ms, Invite(deadline, name, _))
+}
+
+fn request(
+  owner: Subject(Message),
+  timeout: Int,
+  message: fn(Subject(Result(value, Refusal))) -> Message,
+) -> Result(value, Refusal) {
+  actor_call.try_call(owner, timeout, message)
+  |> result.replace_error(refusal.Unavailable(
+    "Pairing is unavailable right now. Try again in a moment.",
+  ))
+  |> result.flatten
+}
+
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  let state = case message {
+    Invite(deadline, name, reply) ->
+      request_invitation(state, deadline, name, reply)
+    Disable(reply) -> {
+      let #(state, outcome) = disable(state)
+      process.send(reply, outcome)
+      state
+    }
+    ListBrowsers(reply) -> {
+      process.send(
+        reply,
+        grants(state)
+          |> result.map(fn(grants) {
+            let browsers =
+              dict.values(grants.browsers)
+              |> list.sort(fn(left, right) { string.compare(left.id, right.id) })
+            Listing(grants.enabled, browsers, addresses(grants))
+          }),
+      )
+      state
+    }
+    Configure(observed, web_url, relay, reply) -> {
+      let #(state, outcome) = configure(state, observed, web_url, relay)
+      process.send(reply, outcome)
+      state
+    }
+    Rename(id, name, reply) -> {
+      let #(state, outcome) = rename(state, id, name)
+      process.send(reply, outcome)
+      state
+    }
+    Connected(token, id, reply) -> {
+      let outcome = authorized_browser(state, token, id)
+      process.send(reply, result.replace(outcome, Nil))
+      case outcome {
+        Ok(grants) -> record_connection(state, grants, id)
+        Error(_) -> state
+      }
+    }
+    FlushConnections -> flush_connections(state)
+    Revoke(id, reply) -> {
+      let #(state, outcome) = revoke(state, id)
+      process.send(reply, outcome)
+      state
+    }
+    Authenticate(token, reply) -> {
+      process.send(reply, authenticate(state, token) |> result.replace(Nil))
+      state
+    }
+    Ready(token, endpoint, reply) ->
+      case authenticate(state, token) {
+        Ok(companion) -> {
+          process.send(reply, Ok(Nil))
+          let state =
+            State(
+              ..state,
+              companion: Some(Companion(..companion, endpoint: Some(endpoint))),
+              retry_ms: initial_retry_ms,
+            )
+          complete_invitation(state, endpoint)
+        }
+        Error(reason) -> {
+          process.send(reply, Error(reason))
+          state
+        }
+      }
+    Redeem(token, code, id, name, reply) -> {
+      let #(state, outcome) = redeem(state, token, code, id, name)
+      process.send(reply, outcome)
+      state
+    }
+    Authorize(token, id, reply) -> {
+      process.send(reply, authorize(state, token, id))
+      state
+    }
+    Boot ->
+      case state.grants, state.companion, state.retry {
+        Ok(Grants(enabled: True, ..)), None, None ->
+          start_companion(state, executable())
+        _, _, _ -> state
+      }
+    Retry(id) ->
+      case state.retry {
+        Some(active) if active == id -> start_companion(state, executable())
+        _ -> state
+      }
+    InvitationExpired(id) ->
+      case state.waiting {
+        Some(waiting) if waiting.id == id ->
+          cancel_waiting(state, companion_not_ready())
+        _ -> state
+      }
+    Starting(port) ->
+      case state.companion {
+        Some(Companion(port: active, endpoint: None, ..)) if active == port -> {
+          albedo_ports.close(port)
+          reconnect(state)
+        }
+        _ -> state
+      }
+    PortEvent(albedo_ports.Exited(_)) -> reconnect(state)
+    PortEvent(_) -> state
+  }
+  actor.continue(state) |> actor.with_selector(selector(state))
+}
+
+fn selector(state: State) -> Selector(Message) {
+  let selector =
+    process.new_selector()
+    |> process.select(state.owner)
+    |> process.select(state.subject)
+  case state.companion {
+    Some(companion) -> albedo_ports.select(selector, companion.port, PortEvent)
+    None -> selector
+  }
+}
+
+fn reconnect(state: State) -> State {
+  let retry = reference.new()
+  let _ = albedo_clock.send_after(state.subject, state.retry_ms, Retry(retry))
+  State(
+    ..state,
+    companion: None,
+    invite: None,
+    retry: Some(retry),
+    retry_ms: int.min(state.retry_ms * 2, 60_000),
+  )
+}
+
+fn start_companion(state: State, binary: Result(String, Nil)) -> State {
+  let relay = case state.grants {
+    Ok(grants) -> addresses(grants).relay
+    Error(Nil) -> pairing.default_relay
+  }
+  // A relay from the environment is not checked when it is set. Say so here,
+  // or an unusable one only ever shows as pairing never becoming ready.
+  case pairing.relay_origin(relay) {
+    Ok(_) -> Nil
+    Error(Nil) ->
+      io.println_error(
+        "pairing: the relay "
+        <> relay
+        <> " is not an HTTPS origin albedo can use. Check ALBEDO_IROH_RELAY or run albedo pair config --relay default.",
+      )
+  }
+  case result.try(binary, spawn(_, state.home, state.port, relay)) {
+    Ok(companion) -> {
+      let _ =
+        process.send_after(
+          state.subject,
+          companion_start_ms,
+          Starting(companion.port),
+        )
+      State(..state, companion: Some(companion), retry: None)
+    }
+    Error(_) -> reconnect(state)
+  }
+}
+
+fn executable() -> Result(String, Nil) {
+  let binary = case albedo_env.get("ALBEDO_IROH_BIN") {
+    "" -> "albedo-iroh"
+    path -> path
+  }
+  albedo_ports.find_executable(binary)
+}
+
+fn spawn(
+  executable: String,
+  home: String,
+  port: Int,
+  relay: String,
+) -> Result(Companion, Nil) {
+  let token = ids.random_url(32)
+  let env =
+    list.map(
+      [
+        #("ALBEDO_IROH_DAEMON_PORT", int.to_string(port)),
+        #("ALBEDO_IROH_TOKEN", token),
+      ],
+      fn(pair) {
+        #(
+          charlist.from_string(pair.0),
+          environment_value(charlist.from_string(pair.1)),
+        )
+      },
+    )
+  let inherited =
+    environment.clean()
+    |> list.filter(fn(entry) { !result.is_ok(list.key_find(env, entry.0)) })
+  let env = list.append(inherited, env)
+  let args = [
+    "serve",
+    "--state-dir",
+    albedo_file.join(home, "iroh"),
+    "--relay",
+    relay,
+  ]
+  case
+    albedo_ports.start(executable, [
+      albedo_ports.Args(args),
+      albedo_ports.Env(env),
+      albedo_ports.Binary,
+      albedo_ports.ExitStatus,
+      albedo_ports.UseStdio,
+    ])
+  {
+    Ok(port) -> Ok(Companion(port, token, None))
+    Error(_) -> {
+      io.println_error("could not start albedo-iroh")
+      Error(Nil)
+    }
+  }
+}
+
+fn grants(state: State) -> Result(Grants, Refusal) {
+  state.grants
+  |> result.replace_error(refusal.Unavailable(
+    "Albedo could not read iroh-grants.json in its home folder, so pairing is off. Fix or remove the file, then restart the daemon.",
+  ))
+}
+
+fn save(state: State, next: Grants) -> #(State, Result(Nil, Refusal)) {
+  case iroh_grants.save(state.home, next) {
+    Ok(_) -> #(State(..state, grants: Ok(next)), Ok(Nil))
+    Error(_) -> #(
+      state,
+      Error(refusal.Unavailable("Albedo could not save the pairing change.")),
+    )
+  }
+}
+
+fn addresses(grants: Grants) -> Addresses {
+  pairing.addresses(grants, albedo_env.get("ALBEDO_IROH_RELAY"))
+}
+
+/// The short host name, when the invitation's reader accepts it: 1 to 32
+/// ASCII letters, digits, and hyphens. An address or any other name is left
+/// out rather than shown altered.
+pub fn computer_name(host: String) -> String {
+  let plain =
+    string.to_utf_codepoints(host)
+    |> list.all(fn(point) {
+      let code = string.utf_codepoint_to_int(point)
+      code == 45
+      || { code >= 48 && code <= 57 }
+      || { code >= 65 && code <= 90 }
+      || { code >= 97 && code <= 122 }
+    })
+  case plain && host != "" && string.byte_size(host) <= 32 {
+    True -> host
+    False -> ""
+  }
+}
+
+fn configure(
+  state: State,
+  observed: String,
+  web_url: Change,
+  relay: Change,
+) -> #(State, Result(Addresses, Refusal)) {
+  let decided = {
+    use grants <- result.try(grants(state))
+    pairing.configure(
+      pairing.State(grants, state.invite),
+      albedo_env.get("ALBEDO_IROH_RELAY"),
+      observed,
+      web_url,
+      relay,
+    )
+  }
+  case decided {
+    Error(reason) -> #(state, Error(reason))
+    Ok(pairing.Reconfiguration(save: False, addresses:, ..)) -> #(
+      state,
+      Ok(addresses),
+    )
+    Ok(pairing.Reconfiguration(state: next, addresses:, restart:, ..)) ->
+      case save(state, next.grants) {
+        #(_, Error(reason)) -> #(state, Error(reason))
+        #(state, Ok(Nil)) ->
+          case restart {
+            False -> #(state, Ok(addresses))
+            True -> {
+              case state.companion {
+                Some(companion) -> albedo_ports.close(companion.port)
+                None -> Nil
+              }
+              let state =
+                cancel_waiting(
+                  state,
+                  refusal.Unavailable(
+                    "the pairing relay changed. Create the invitation again",
+                  ),
+                )
+              let state =
+                State(
+                  ..state,
+                  companion: None,
+                  invite: next.invitation,
+                  retry: None,
+                  retry_ms: initial_retry_ms,
+                )
+              #(start_companion(state, executable()), Ok(addresses))
+            }
+          }
+      }
+  }
+}
+
+fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
+  case result.map(grants(state), pairing.enable) {
+    Error(reason) -> #(state, Error(reason))
+    Ok(None) -> #(state, Ok(Nil))
+    Ok(Some(next)) ->
+      case executable() {
+        Error(Nil) -> #(
+          state,
+          Error(refusal.Unavailable(
+            "albedo-iroh is not installed on the daemon host",
+          )),
+        )
+        Ok(binary) -> {
+          let #(state, outcome) = save(state, next)
+          case outcome {
+            Ok(Nil) -> #(start_companion(state, Ok(binary)), outcome)
+            Error(_) -> #(state, outcome)
+          }
+        }
+      }
+  }
+}
+
+fn disable(state: State) -> #(State, Result(Nil, Refusal)) {
+  let decided =
+    grants(state)
+    |> result.map(fn(grants) {
+      pairing.disable(pairing.State(grants, state.invite))
+    })
+  case decided {
+    Error(reason) -> #(state, Error(reason))
+    Ok(None) -> #(state, Ok(Nil))
+    Ok(Some(next)) -> {
+      let #(state, outcome) = save(state, next.grants)
+      case outcome {
+        Error(_) -> #(state, outcome)
+        Ok(Nil) -> {
+          case state.companion {
+            Some(companion) -> albedo_ports.close(companion.port)
+            None -> Nil
+          }
+          let state =
+            cancel_waiting(
+              state,
+              refusal.Unavailable(
+                "Pairing was paused before the invitation was ready.",
+              ),
+            )
+          #(
+            State(
+              ..state,
+              companion: None,
+              invite: next.invitation,
+              retry: None,
+              retry_ms: initial_retry_ms,
+            ),
+            outcome,
+          )
+        }
+      }
+    }
+  }
+}
+
+fn companion_not_ready() -> Refusal {
+  refusal.Unavailable(
+    "Pairing isn't ready. Check that albedo-iroh is installed and that this computer can reach the relay.",
+  )
+}
+
+fn request_invitation(
+  state: State,
+  deadline: Int,
+  name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  case albedo_clock.monotonic_ms() >= deadline {
+    True -> {
+      process.send(reply, Error(companion_not_ready()))
+      state
+    }
+    False -> {
+      let #(state, outcome) = enable(state)
+      case outcome {
+        Error(reason) -> {
+          process.send(reply, Error(reason))
+          state
+        }
+        Ok(Nil) -> {
+          // Someone is waiting now, so do not sit out the rest of a backoff.
+          let state = case state.companion, state.retry {
+            None, Some(_) ->
+              start_companion(
+                State(..state, retry: None, retry_ms: initial_retry_ms),
+                executable(),
+              )
+            _, _ -> state
+          }
+          await_endpoint(state, deadline, name, reply)
+        }
+      }
+    }
+  }
+}
+
+fn await_endpoint(
+  state: State,
+  deadline: Int,
+  name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  let remaining = deadline - albedo_clock.monotonic_ms()
+  case remaining > 0 {
+    False -> {
+      process.send(reply, Error(companion_not_ready()))
+      state
+    }
+    True -> {
+      let state =
+        cancel_waiting(
+          state,
+          refusal.Unavailable("A newer invitation replaced this one."),
+        )
+      case state.companion {
+        Some(Companion(endpoint: Some(endpoint), ..)) ->
+          issue(state, endpoint, name, reply)
+        _ -> {
+          let id = reference.new()
+          let timer =
+            process.send_after(state.subject, remaining, InvitationExpired(id))
+          State(
+            ..state,
+            waiting: Some(WaitingInvitation(id, timer, name, deadline, reply)),
+          )
+        }
+      }
+    }
+  }
+}
+
+fn cancel_waiting(state: State, reason: Refusal) -> State {
+  case state.waiting {
+    None -> state
+    Some(waiting) -> {
+      let _ = process.cancel_timer(waiting.timer)
+      process.send(waiting.reply, Error(reason))
+      State(..state, waiting: None)
+    }
+  }
+}
+
+fn complete_invitation(state: State, endpoint: Endpoint) -> State {
+  case state.waiting {
+    None -> state
+    Some(waiting) ->
+      case albedo_clock.monotonic_ms() < waiting.deadline {
+        False -> cancel_waiting(state, companion_not_ready())
+        True -> {
+          let _ = process.cancel_timer(waiting.timer)
+          issue(
+            State(..state, waiting: None),
+            endpoint,
+            waiting.name,
+            waiting.reply,
+          )
+        }
+      }
+  }
+}
+
+fn issue(
+  state: State,
+  endpoint: Endpoint,
+  name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  let web_url = case state.grants {
+    Ok(grants) -> addresses(grants).web_url
+    Error(Nil) -> pairing.default_web_url
+  }
+  let invite =
+    Invitation(
+      ids.random_url(32),
+      albedo_clock.system_seconds() + pairing.invitation_seconds,
+      endpoint,
+      web_url,
+      computer_name(forwarding.hostname()),
+    )
+  let pending = pairing.pending(invite, name, albedo_clock.monotonic_ms())
+  process.send(reply, Ok(invite))
+  State(..state, invite: Some(pending))
+}
+
+fn authenticate(state: State, token: String) -> Result(Companion, Refusal) {
+  case state.companion {
+    Some(companion) ->
+      case digest.secure_equal(<<token:utf8>>, <<companion.token:utf8>>) {
+        True -> Ok(companion)
+        False -> Error(refusal.IrohAuthenticationRequired)
+      }
+    None -> Error(refusal.IrohAuthenticationRequired)
+  }
+}
+
+fn authorize(state: State, token: String, id: String) -> Result(Nil, Refusal) {
+  authorized_browser(state, token, id) |> result.replace(Nil)
+}
+
+fn authorized_browser(
+  state: State,
+  token: String,
+  id: String,
+) -> Result(Grants, Refusal) {
+  use _ <- result.try(authenticate(state, token))
+  use grants <- result.try(grants(state))
+  pairing.authorized(grants, id) |> result.replace(grants)
+}
+
+fn redeem(
+  state: State,
+  token: String,
+  code: String,
+  id: String,
+  name: String,
+) -> #(State, Result(Nil, Refusal)) {
+  let decided = {
+    use _ <- result.try(authenticate(state, token))
+    use grants <- result.try(grants(state))
+    pairing.redeem(
+      pairing.State(grants, state.invite),
+      code,
+      id,
+      name,
+      albedo_clock.monotonic_ms(),
+      albedo_clock.system_seconds(),
+    )
+  }
+  case decided {
+    Error(reason) -> #(state, Error(reason))
+    Ok(pairing.AlreadyGranted) -> #(state, Ok(Nil))
+    Ok(pairing.Granted(next)) ->
+      case save(state, next.grants) {
+        #(saved, Ok(Nil)) -> #(State(..saved, invite: next.invitation), Ok(Nil))
+        #(_, Error(reason)) -> #(state, Error(reason))
+      }
+  }
+}
+
+// Only a successful connection handshake reaches this path. Membership polls
+// and per-request authorization do not change the record.
+fn record_connection(state: State, grants: Grants, id: String) -> State {
+  case pairing.record_connection(grants, id, albedo_clock.system_seconds()) {
+    None -> state
+    Some(grants) -> schedule_flush(State(..state, grants: Ok(grants)))
+  }
+}
+
+fn schedule_flush(state: State) -> State {
+  case state.flush_scheduled {
+    True -> state
+    False -> {
+      let _ =
+        process.send_after(state.subject, connection_flush_ms, FlushConnections)
+      State(..state, flush_scheduled: True)
+    }
+  }
+}
+
+fn flush_connections(state: State) -> State {
+  let state = State(..state, flush_scheduled: False)
+  case state.grants {
+    Error(_) -> state
+    Ok(grants) ->
+      case save(state, grants) {
+        #(next, Ok(_)) -> next
+        #(_, Error(_)) -> schedule_flush(state)
+      }
+  }
+}
+
+fn rename(
+  state: State,
+  id: String,
+  name: String,
+) -> #(State, Result(Bool, Refusal)) {
+  case result.map(grants(state), pairing.rename(_, id, name)) {
+    Error(reason) -> #(state, Error(reason))
+    Ok(Error(Nil)) -> #(state, Ok(False))
+    Ok(Ok(None)) -> #(state, Ok(True))
+    Ok(Ok(Some(next))) -> {
+      let #(state, outcome) = save(state, next)
+      #(state, result.replace(outcome, True))
+    }
+  }
+}
+
+fn revoke(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
+  case result.map(grants(state), pairing.revoke(_, id)) {
+    Error(reason) -> #(state, Error(reason))
+    Ok(None) -> #(state, Ok(Nil))
+    Ok(Some(next)) -> save(state, next)
+  }
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn environment_value(value: Charlist) -> Dynamic

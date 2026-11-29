@@ -1,0 +1,126 @@
+//// The pairing grants, opt-in flag, and chosen addresses belong to one daemon
+//// home.
+//// The iroh lifecycle actor is the sole reader and writer of this file.
+
+import albedo_file
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+
+pub type Browser {
+  Browser(id: String, name: String, paired_at: Int, last_connected_at: Int)
+}
+
+pub type Grants {
+  /// `web_url` and `relay` are `None` until the user chooses an address.
+  Grants(
+    enabled: Bool,
+    browsers: Dict(String, Browser),
+    revoked: List(String),
+    web_url: Option(String),
+    relay: Option(String),
+  )
+}
+
+pub fn load(home: String) -> Result(Grants, Nil) {
+  use bytes <- result.try(albedo_file.read_optional(path(home)))
+  case bytes {
+    None -> Ok(Grants(False, dict.new(), [], None, None))
+    Some(bytes) -> {
+      use content <- result.try(bit_array.to_string(bytes))
+      decode(content)
+    }
+  }
+}
+
+pub fn save(home: String, grants: Grants) -> Result(Nil, Nil) {
+  encode(grants)
+  |> bit_array.from_string
+  |> albedo_file.write_private(path(home), _)
+  |> result.replace_error(Nil)
+}
+
+/// The file's text for `grants`. `decode` reads it back.
+pub fn encode(grants: Grants) -> String {
+  json.object(
+    list.flatten([
+      [
+        #("version", json.int(1)),
+        #("enabled", json.bool(grants.enabled)),
+        #("browsers", json.array(dict.values(grants.browsers), browser_json)),
+        #("revoked", json.array(grants.revoked, json.string)),
+      ],
+      chosen("web_url", grants.web_url),
+      chosen("relay", grants.relay),
+    ]),
+  )
+  |> json.to_string
+}
+
+/// Read the file's text. A version other than 1, or a missing or mistyped
+/// field, is refused. Unknown fields are ignored.
+pub fn decode(content: String) -> Result(Grants, Nil) {
+  json.parse(content, decoder()) |> result.replace_error(Nil)
+}
+
+fn chosen(key: String, value: Option(String)) -> List(#(String, json.Json)) {
+  case value {
+    Some(value) -> [#(key, json.string(value))]
+    None -> []
+  }
+}
+
+pub fn browser_json(browser: Browser) -> json.Json {
+  json.object([
+    #("id", json.string(browser.id)),
+    #("name", json.string(browser.name)),
+    #("paired_at", json.int(browser.paired_at)),
+    #("last_connected_at", json.int(browser.last_connected_at)),
+  ])
+}
+
+fn decoder() -> decode.Decoder(Grants) {
+  use version <- decode.field("version", decode.int)
+  use _ <- decode.then(case version {
+    1 -> decode.success(Nil)
+    _ -> decode.failure(Nil, "signer grant version 1")
+  })
+  use enabled <- decode.field("enabled", decode.bool)
+  use browsers <- decode.field("browsers", decode.list(browser_decoder()))
+  use revoked <- decode.field("revoked", decode.list(decode.string))
+  use web_url <- decode.optional_field(
+    "web_url",
+    None,
+    decode.map(decode.string, Some),
+  )
+  use relay <- decode.optional_field(
+    "relay",
+    None,
+    decode.map(decode.string, Some),
+  )
+  decode.success(Grants(
+    enabled,
+    browsers
+      |> list.map(fn(browser) { #(browser.id, browser) })
+      |> dict.from_list,
+    revoked,
+    web_url,
+    relay,
+  ))
+}
+
+fn browser_decoder() -> decode.Decoder(Browser) {
+  use id <- decode.field("id", decode.string)
+  use name <- decode.field("name", decode.string)
+  use paired_at <- decode.field("paired_at", decode.int)
+  use last_connected_at <- decode.field("last_connected_at", decode.int)
+  decode.success(Browser(id, name, paired_at, last_connected_at))
+}
+
+fn path(home: String) -> String {
+  albedo_file.join(home, "iroh-grants.json")
+}

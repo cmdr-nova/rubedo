@@ -1,5 +1,6 @@
 """One WebSocket must isolate subscriptions and preserve the SSE replay cursor."""
 
+from collections.abc import Mapping
 import base64
 import hashlib
 import http.client
@@ -9,6 +10,7 @@ import socket
 import struct
 import time
 import unittest
+import urllib.error
 import urllib.parse
 
 from harness import Albedo, Provider, text
@@ -383,3 +385,115 @@ class EventsTest(unittest.TestCase):
                         response.read()
                     finally:
                         connection.close()
+
+    def test_hosted_admission_checks_method_transport_and_companion_credentials(
+        self,
+    ) -> None:
+        with Albedo(self.provider) as app:
+            # The harness supplies the ordinary daemon bearer for each request.
+            peer = {"X-Albedo-Iroh-Signer": "a" * 64}
+            websocket_peer = peer | {
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Key": base64.b64encode(secrets.token_bytes(16)).decode(),
+                "Sec-WebSocket-Version": "13",
+            }
+            authenticate = (401, "authentication_required")
+            forbidden = (403, "iroh_browser_forbidden")
+            for method, path, headers, expected in [
+                ("GET", "/hosts", peer, authenticate),
+                ("GET", "/events", websocket_peer, authenticate),
+                ("GET", "/events", peer, forbidden),
+                ("GET", "/terminals/example", peer, forbidden),
+                ("GET", "/sessions", websocket_peer, forbidden),
+                ("POST", "/hosts/example/probe", peer, forbidden),
+                ("PATCH", "/settings/ui", peer, forbidden),
+                ("POST", "/server/iroh/ready", {}, authenticate),
+            ]:
+                with self.subTest(method=method, path=path, headers=headers.keys()):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        app.api(path, method=method, headers=headers).close()
+                    with caught.exception as response:
+                        self.assertEqual(
+                            (response.code, json.load(response)["code"]), expected
+                        )
+
+    def test_pairing_addresses_are_saved_validated_and_reset(self) -> None:
+        with Albedo(self.provider) as app:
+
+            def read() -> tuple[dict[str, str], str]:
+                with app.api("/server/iroh/browsers") as response:
+                    listing = json.load(response)
+                    etag = response.headers["ETag"]
+                return {key: listing[key] for key in ("web_url", "relay")}, etag
+
+            def addresses() -> dict[str, str]:
+                return read()[0]
+
+            def change(
+                fields: Mapping[str, str | None], etag: str | None = None
+            ) -> dict[str, str]:
+                observed = read()[1] if etag is None else etag
+                with app.api(
+                    "/server/iroh",
+                    fields,
+                    method="PATCH",
+                    headers={"If-Match": observed} if observed else {},
+                ) as response:
+                    return json.load(response)
+
+            # A change must name the addresses it was made from.
+            stale = read()[1]
+            for etag, status in [("", 428), ('"not-current"', 412)]:
+                with self.subTest(etag=etag):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        change({"web_url": "https://example.org"}, etag)
+                    with caught.exception as response:
+                        self.assertEqual(response.code, status)
+
+            defaults = addresses()
+            self.assertEqual(defaults["web_url"], "https://app.albedo.sh")
+            chosen = {
+                "web_url": "http://localhost:8080/albedo",
+                "relay": "https://relay.example.org/",
+            }
+            self.assertEqual(
+                change(chosen | {"relay": "https://relay.example.org"}), chosen
+            )
+            self.assertEqual(addresses(), chosen)
+            for fields in [
+                {"web_url": "http://example.org"},
+                {"web_url": "https://user@example.org"},
+                {"relay": "http://relay.example.org"},
+                {"relay": "https://relay.example.org/path"},
+                {"relay": "https://relay.example.org:99999"},
+                {"relay": "https://relay example.org"},
+                {"relay": "https://10.0.0.256"},
+                {"relay": "https://relay.1"},
+                {"web_url": "https://example.org:99999"},
+                {"web_url": "https://exa mple.org"},
+            ]:
+                with self.subTest(fields=fields):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        change(fields)
+                    with caught.exception as response:
+                        self.assertEqual(
+                            (response.code, json.load(response)["code"]),
+                            (400, "invalid_request"),
+                        )
+            # An address a companion can use is still accepted.
+            self.assertEqual(
+                change({"relay": "https://10.0.0.1:8443"})["relay"],
+                "https://10.0.0.1:8443/",
+            )
+            change({"relay": chosen["relay"]})
+            self.assertEqual(addresses(), chosen)
+            self.assertEqual(
+                change({"web_url": None}), chosen | {"web_url": defaults["web_url"]}
+            )
+            # The validator from before the first change no longer applies.
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                change({"web_url": "https://example.org"}, stale)
+            with caught.exception as response:
+                self.assertEqual(response.code, 412)
+            self.assertEqual(change({"relay": None}), defaults)

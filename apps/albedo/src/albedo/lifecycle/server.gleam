@@ -11,6 +11,7 @@ import albedo/http/http_catalog
 import albedo/http/http_coding
 import albedo/http/http_events
 import albedo/http/http_forwarding
+import albedo/http/http_iroh
 import albedo/http/http_moves
 import albedo/http/http_resources
 import albedo/http/http_session_collection
@@ -29,6 +30,7 @@ import albedo/kernel/jobs
 import albedo/lifecycle/boot_code
 import albedo/lifecycle/build_identity
 import albedo/lifecycle/host_memory
+import albedo/lifecycle/iroh
 import albedo/lifecycle/lifecycle
 import albedo/observation/bus
 import albedo/observation/inspection
@@ -82,7 +84,11 @@ import mist
 import sqlight
 
 type HttpBoundary {
-  HttpBoundary(instance_id: String, origins: List(String))
+  HttpBoundary(
+    instance_id: String,
+    origins: List(String),
+    iroh: Subject(iroh.Message),
+  )
 }
 
 /// Returns the daemon's port and the webhook intake's port.
@@ -174,8 +180,13 @@ pub fn start(
   }
   let registry = process.named_subject(name)
   let instance_id = http_api.instance_id()
+  let iroh_name = process.new_name("albedo_iroh")
   let boundary =
-    HttpBoundary(instance_id, configured_list("ALBEDO_HTTP_ORIGINS"))
+    HttpBoundary(
+      instance_id,
+      configured_list("ALBEDO_HTTP_ORIGINS"),
+      process.named_subject(iroh_name),
+    )
   // Load the listener's code before its start is timed: under load, finding
   // and committing each cold module can take hundreds of ms.
   boot_code.load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
@@ -208,6 +219,7 @@ pub fn start(
       intake_route(config, registry, boundary, _),
     ),
   )
+  iroh.supervise(config.home, port, iroh_name)
   startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
@@ -373,14 +385,46 @@ fn handle_request(
     list.filter(req.headers, fn(header) {
       string.lowercase(header.0) == "origin"
     })
-  case origin_headers {
-    [] -> route_trusted(config, registry, boundary.instance_id, req)
-    [#(_, origin)] ->
+  let path = request.path_segments(req)
+  let peer = request.get_header(req, http_iroh.signer_header)
+  let daemon_bearer =
+    request.get_header(req, "authorization") == Ok("Bearer " <> config.token)
+  case path, peer, origin_headers {
+    ["server", "iroh", ..], Ok(_), _
+    | ["server", "iroh", ..], _, [_, ..]
+    | _, Ok(_), [_, ..]
+    -> http_iroh.forbidden()
+    ["server", "iroh", ..], Error(_), [] ->
+      route_iroh(boundary.iroh, req, path, daemon_bearer)
+    _, Ok(peer), [] ->
+      case http_iroh.forwarded(boundary.iroh, req, path, peer) {
+        Ok(_) ->
+          route_trusted(config, registry, boundary.instance_id, req, path, True)
+        Error(reply) -> reply
+      }
+    _, Error(_), [] ->
+      route_trusted(
+        config,
+        registry,
+        boundary.instance_id,
+        req,
+        path,
+        daemon_bearer,
+      )
+    _, Error(_), [#(_, origin)] ->
       case list.contains(boundary.origins, origin) {
         True -> {
           let reply = case req.method {
             Options -> preflight(req)
-            _ -> route_trusted(config, registry, boundary.instance_id, req)
+            _ ->
+              route_trusted(
+                config,
+                registry,
+                boundary.instance_id,
+                req,
+                path,
+                daemon_bearer,
+              )
           }
           reply
           |> response.set_header("access-control-allow-origin", origin)
@@ -392,7 +436,7 @@ fn handle_request(
         }
         False -> ingress_error(403, "origin_forbidden", "origin is not allowed")
       }
-    _ ->
+    _, _, _ ->
       ingress_error(
         403,
         "request_authority_invalid",
@@ -401,13 +445,34 @@ fn handle_request(
   }
 }
 
+fn route_iroh(
+  owner: Subject(iroh.Message),
+  req: request.Request(mist.Connection),
+  path: List(String),
+  daemon_bearer: Bool,
+) -> response.Response(mist.ResponseData) {
+  let operation = http_iroh.operation(req.method, path)
+  case http_iroh.preauthorize(operation, owner, req, daemon_bearer) {
+    Ok(bearer_valid) ->
+      admitted(
+        bearer_valid,
+        extension.Admission(extension.DaemonToken, 4096),
+        req,
+        http_iroh.handle(operation, owner, _),
+      )
+    Error(reply) -> reply
+  }
+}
+
 fn route_trusted(
   config: Config,
   registry: Subject(Message),
   instance_id: String,
   req: request.Request(mist.Connection),
+  path: List(String),
+  bearer_valid: Bool,
 ) -> response.Response(mist.ResponseData) {
-  case request.path_segments(req) {
+  case path {
     ["extensions", name, ..rest] ->
       case registry.host(registry) {
         Error(_) ->
@@ -420,14 +485,15 @@ fn route_trusted(
           {
             Ok(service) -> {
               let admission = service.admission(rest, req.method)
-              admitted(config, admission, req, fn(read) {
+              admitted(bearer_valid, admission, req, fn(read) {
                 service.handle(daemon(config, registry, host), rest, read, req)
               })
             }
-            Error(_) -> routed(config, registry, instance_id, req)
+            Error(_) ->
+              routed(config, registry, instance_id, req, path, bearer_valid)
           }
       }
-    _ -> routed(config, registry, instance_id, req)
+    _ -> routed(config, registry, instance_id, req, path, bearer_valid)
   }
 }
 
@@ -495,8 +561,10 @@ fn routed(
   registry: Subject(Message),
   instance_id: String,
   req: request.Request(mist.Connection),
+  path: List(String),
+  bearer_valid: Bool,
 ) -> response.Response(mist.ResponseData) {
-  let limit = case req.method, request.path_segments(req) {
+  let limit = case req.method, path {
     Put, ["sessions", _, "inputs", _]
     | Post, ["sessions", _, "inputs", _, "edit"]
     -> http_api.input_body_limit
@@ -507,7 +575,7 @@ fn routed(
     _, _ -> http_api.ordinary_body_limit
   }
   admitted(
-    config,
+    bearer_valid,
     extension.Admission(extension.DaemonToken, limit),
     req,
     fn(read) { daemon_route(config, registry, instance_id, read, req) },
@@ -517,7 +585,7 @@ fn routed(
 /// Authenticate before touching body bytes. Every accepted route, including
 /// GET and unknown routes, consumes its known-length body at this boundary.
 fn admitted(
-  config: Config,
+  bearer_valid: Bool,
   admission: extension.Admission,
   req: request.Request(mist.Connection),
   next: fn(request.Request(BitArray)) -> response.Response(mist.ResponseData),
@@ -526,10 +594,7 @@ fn admitted(
     extension.Admission(..) -> ingress_error
     extension.RelayAdmission(..) -> relay_error
   }
-  case
-    admission.authorization == extension.DaemonToken
-    && request.get_header(req, "authorization") != Ok("Bearer " <> config.token)
-  {
+  case admission.authorization == extension.DaemonToken && !bearer_valid {
     True ->
       failure(
         401,
