@@ -21,7 +21,7 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 	}
 	sort.Strings(names)
 	views := map[string]*strings.Builder{}
-	for _, audience := range []string{"client", "extension", "internal-transfer"} {
+	for _, audience := range []string{"client", "extension", "internal-transfer", "internal-companion"} {
 		view := &strings.Builder{}
 		fmt.Fprintf(view, "# %s API reference\n\nGenerated from [OpenAPI](openapi.yaml) by\n`go -C cli generate ./internal/daemon`. Audience grouping does not grant or\nrestrict access.\n\nSee [API workflows](http-api-workflows.md) for conditional edits and recovery.\n", strings.ReplaceAll(audience, "-", " "))
 		views[audience] = view

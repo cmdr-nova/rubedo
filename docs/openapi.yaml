@@ -1340,6 +1340,321 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: client
       x-albedo-recovery: no-automatic-replay
+  /server/iroh/invitations:
+    post:
+      operationId: inviteHostedBrowser
+      summary: Enable hosted access and issue a five-minute invitation
+      tags:
+        - server
+      requestBody:
+        required: true
+        description: UTF-8 JSON, up to 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IrohInviteRequest'
+      responses:
+        '201':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohInvitation'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+  /server/iroh/browsers:
+    get:
+      operationId: listHostedBrowsers
+      summary: List paired hosted browsers
+      tags:
+        - server
+      responses:
+        '200':
+          description:
+            Successful result. The ETag validates the pairing addresses.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohBrowsers'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+  /server/iroh/browsers/{signer_id}:
+    get:
+      operationId: authorizeHostedBrowser
+      summary: Check a browser grant using the companion bearer
+      tags:
+        - server
+      security:
+        - IrohCompanionBearer: []
+      parameters:
+        - $ref: '#/components/parameters/IrohSignerId'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: internal-companion
+      x-albedo-recovery: safe-read
+    patch:
+      operationId: renameHostedBrowser
+      summary: Rename a hosted browser grant
+      tags:
+        - server
+      parameters:
+        - $ref: '#/components/parameters/IrohSignerId'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/IrohRenameRequest'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+    delete:
+      operationId: revokeHostedBrowser
+      summary: Revoke a hosted browser grant
+      tags:
+        - server
+      parameters:
+        - $ref: '#/components/parameters/IrohSignerId'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+  /server/iroh/browsers/{signer_id}/connected:
+    post:
+      operationId: recordHostedBrowserConnection
+      summary: Check a browser grant and record a completed iroh authentication
+      tags:
+        - server
+      security:
+        - IrohCompanionBearer: []
+      parameters:
+        - $ref: '#/components/parameters/IrohSignerId'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: internal-companion
+      x-albedo-recovery: no-automatic-replay
+  /server/iroh:
+    delete:
+      operationId: disableHostedWeb
+      summary: Disable hosted access and preserve paired browser grants
+      tags:
+        - server
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+    patch:
+      operationId: configurePairing
+      summary: Choose the web address and relay used for pairing
+      description: >-
+        A field left out keeps its value, and null restores the default. A new
+        relay restarts the companion and cancels the open invitation. Apps
+        paired through the old relay need a new invitation. If-Match carries the
+        ETag from the pairing listing or the last address change, so a change
+        made from older addresses is refused.
+      tags:
+        - server
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/IrohAddressChange'
+      responses:
+        '200':
+          description: The addresses now in effect.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IrohAddresses'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+  /server/iroh/ready:
+    post:
+      operationId: registerIrohCompanion
+      summary: Publish the running companion endpoint
+      tags:
+        - server
+      security:
+        - IrohCompanionBearer: []
+      requestBody:
+        required: true
+        description: UTF-8 JSON, up to 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IrohEndpoint'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: internal-companion
+      x-albedo-recovery: no-automatic-replay
+  /server/iroh/redeem:
+    post:
+      operationId: redeemHostedBrowserInvitation
+      summary:
+        Redeem the current invitation for the verified browser signing key
+      description:
+        A 403 problem has code iroh_invitation_used when the code is the live
+        invitation's, that invitation already paired a different signer, and
+        this signer was never removed. Every other refusal has code
+        iroh_invitation_forbidden.
+      tags:
+        - server
+      security:
+        - IrohCompanionBearer: []
+      requestBody:
+        required: true
+        description: UTF-8 JSON, up to 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IrohRedemption'
+      responses:
+        '204':
+          description: Accepted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: internal-companion
+      x-albedo-recovery: no-automatic-replay
   /settings:
     get:
       operationId: getSettings
@@ -9317,6 +9632,11 @@ components:
         Daemon operator token, supplied out of band. Browser clients use fetch
         for authenticated JSON and SSE. No query tokens or authentication
         cookies.
+    IrohCompanionBearer:
+      type: http
+      scheme: bearer
+      description:
+        Private lifetime token issued to the daemon-owned iroh companion.
     WebhookSignature:
       type: apiKey
       in: header
@@ -9325,6 +9645,13 @@ components:
         Default header only. Each hook may configure another header and prefix.
         HMAC-SHA256 over exact raw bytes; bearer is not an alternative.
   parameters:
+    IrohSignerId:
+      description: Ed25519 public signing key in lowercase hexadecimal.
+      name: signer_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/IrohEndpointId'
     AttachmentToken:
       name: Albedo-Attachment-Token
       in: header
@@ -9519,6 +9846,147 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    IrohEndpointId:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    IrohInviteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/IrohBrowserName'
+    IrohRenameRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          $ref: '#/components/schemas/IrohBrowserName'
+    IrohBrowserName:
+      type: string
+      minLength: 1
+      maxLength: 80
+      description:
+        Trimmed browser label, up to 80 UTF-8 bytes and free of control
+        characters.
+    IrohInvitation:
+      type: object
+      additionalProperties: false
+      required: [code, endpoint_id, relay, web_url, expires_at]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        endpoint_id:
+          $ref: '#/components/schemas/IrohEndpointId'
+        relay:
+          $ref: '#/components/schemas/IrohRelay'
+        web_url:
+          $ref: '#/components/schemas/IrohWebUrl'
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9-]{1,32}$'
+          description:
+            The daemon machine's short host name, for display in the invitation.
+            Left out when the host name is not a plain label.
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix timestamp in seconds.
+    IrohEndpoint:
+      type: object
+      additionalProperties: false
+      required: [endpoint_id, relay]
+      properties:
+        endpoint_id:
+          $ref: '#/components/schemas/IrohEndpointId'
+        relay:
+          $ref: '#/components/schemas/IrohRelay'
+    IrohRelay:
+      type: string
+      maxLength: 512
+      pattern: '^https://'
+    IrohWebUrl:
+      type: string
+      maxLength: 512
+      pattern: '^https?://'
+      description:
+        The web client an invitation link opens. HTTPS, or HTTP on the loopback
+        interface.
+    IrohAddresses:
+      type: object
+      additionalProperties: false
+      required: [web_url, relay]
+      properties:
+        web_url:
+          $ref: '#/components/schemas/IrohWebUrl'
+        relay:
+          $ref: '#/components/schemas/IrohRelay'
+    IrohAddressChange:
+      type: object
+      additionalProperties: false
+      properties:
+        web_url:
+          oneOf:
+            - $ref: '#/components/schemas/IrohWebUrl'
+            - type: 'null'
+        relay:
+          description: An HTTPS origin with no path, query, or fragment.
+          oneOf:
+            - $ref: '#/components/schemas/IrohRelay'
+            - type: 'null'
+    IrohRedemption:
+      type: object
+      additionalProperties: false
+      required: [code, signer_id, name]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        signer_id:
+          $ref: '#/components/schemas/IrohEndpointId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    IrohBrowser:
+      description: A grant keyed by the browser public signing key.
+      type: object
+      additionalProperties: false
+      required: [id, name, paired_at, last_connected_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/IrohEndpointId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        paired_at:
+          type: integer
+          format: int64
+          description: Unix timestamp in seconds.
+        last_connected_at:
+          type: integer
+          format: int64
+          description: Unix timestamp in seconds.
+    IrohBrowsers:
+      type: object
+      additionalProperties: false
+      required: [browsers, enabled, web_url, relay]
+      properties:
+        web_url:
+          $ref: '#/components/schemas/IrohWebUrl'
+        relay:
+          $ref: '#/components/schemas/IrohRelay'
+        enabled:
+          type: boolean
+          description:
+            Whether hosted access is enabled. The companion may still be
+            starting.
+        browsers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IrohBrowser'
     TransferPreflight:
       type: object
       additionalProperties: false

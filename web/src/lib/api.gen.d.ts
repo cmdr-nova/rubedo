@@ -475,6 +475,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/server/iroh/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable hosted access and issue a five-minute invitation */
+        post: operations["inviteHostedBrowser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/server/iroh/browsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List paired hosted browsers */
+        get: operations["listHostedBrowsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/server/iroh/browsers/{signer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check a browser grant using the companion bearer */
+        get: operations["authorizeHostedBrowser"];
+        put?: never;
+        post?: never;
+        /** Revoke a hosted browser grant */
+        delete: operations["revokeHostedBrowser"];
+        options?: never;
+        head?: never;
+        /** Rename a hosted browser grant */
+        patch: operations["renameHostedBrowser"];
+        trace?: never;
+    };
+    "/server/iroh/browsers/{signer_id}/connected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a browser grant and record a completed iroh authentication */
+        post: operations["recordHostedBrowserConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/server/iroh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disable hosted access and preserve paired browser grants */
+        delete: operations["disableHostedWeb"];
+        options?: never;
+        head?: never;
+        /**
+         * Choose the web address and relay used for pairing
+         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+         */
+        patch: operations["configurePairing"];
+        trace?: never;
+    };
+    "/server/iroh/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the running companion endpoint */
+        post: operations["registerIrohCompanion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/server/iroh/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem the current invitation for the verified browser signing key
+         * @description A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
+         */
+        post: operations["redeemHostedBrowserInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -2550,6 +2678,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        IrohEndpointId: string;
+        IrohInviteRequest: {
+            name?: components["schemas"]["IrohBrowserName"];
+        };
+        IrohRenameRequest: {
+            name: components["schemas"]["IrohBrowserName"];
+        };
+        /** @description Trimmed browser label, up to 80 UTF-8 bytes and free of control characters. */
+        IrohBrowserName: string;
+        IrohInvitation: {
+            code: string;
+            endpoint_id: components["schemas"]["IrohEndpointId"];
+            relay: components["schemas"]["IrohRelay"];
+            web_url: components["schemas"]["IrohWebUrl"];
+            /** @description The daemon machine's short host name, for display in the invitation. Left out when the host name is not a plain label. */
+            name?: string;
+            /**
+             * Format: int64
+             * @description Unix timestamp in seconds.
+             */
+            expires_at: number;
+        };
+        IrohEndpoint: {
+            endpoint_id: components["schemas"]["IrohEndpointId"];
+            relay: components["schemas"]["IrohRelay"];
+        };
+        IrohRelay: string;
+        /** @description The web client an invitation link opens. HTTPS, or HTTP on the loopback interface. */
+        IrohWebUrl: string;
+        IrohAddresses: {
+            web_url: components["schemas"]["IrohWebUrl"];
+            relay: components["schemas"]["IrohRelay"];
+        };
+        IrohAddressChange: {
+            web_url?: components["schemas"]["IrohWebUrl"] | null;
+            /** @description An HTTPS origin with no path, query, or fragment. */
+            relay?: components["schemas"]["IrohRelay"] | null;
+        };
+        IrohRedemption: {
+            code: string;
+            signer_id: components["schemas"]["IrohEndpointId"];
+            name: string;
+        };
+        /** @description A grant keyed by the browser public signing key. */
+        IrohBrowser: {
+            id: components["schemas"]["IrohEndpointId"];
+            name: string;
+            /**
+             * Format: int64
+             * @description Unix timestamp in seconds.
+             */
+            paired_at: number;
+            /**
+             * Format: int64
+             * @description Unix timestamp in seconds.
+             */
+            last_connected_at: number;
+        };
+        IrohBrowsers: {
+            web_url: components["schemas"]["IrohWebUrl"];
+            relay: components["schemas"]["IrohRelay"];
+            /** @description Whether hosted access is enabled. The companion may still be starting. */
+            enabled: boolean;
+            browsers: components["schemas"]["IrohBrowser"][];
+        };
         TransferPreflight: {
             available: boolean;
             /** @description Why the move is unavailable, in words for a person. */
@@ -7215,6 +7408,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Ed25519 public signing key in lowercase hexadecimal. */
+        IrohSignerId: components["schemas"]["IrohEndpointId"];
         /** @description Per-connection ACP attachment capability, generated by the client. Separate from the daemon bearer token; the daemon keeps only a digest in memory and never returns or logs it. */
         AttachmentToken: components["schemas"]["AttachmentToken"];
         /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
@@ -8044,6 +8239,295 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    inviteHostedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON, up to 4096 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrohInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohInvitation"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listHostedBrowsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. The ETag validates the pairing addresses. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohBrowsers"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    authorizeHostedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ed25519 public signing key in lowercase hexadecimal. */
+                signer_id: components["parameters"]["IrohSignerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    revokeHostedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ed25519 public signing key in lowercase hexadecimal. */
+                signer_id: components["parameters"]["IrohSignerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    renameHostedBrowser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ed25519 public signing key in lowercase hexadecimal. */
+                signer_id: components["parameters"]["IrohSignerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": components["schemas"]["IrohRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    recordHostedBrowserConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ed25519 public signing key in lowercase hexadecimal. */
+                signer_id: components["parameters"]["IrohSignerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    disableHostedWeb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    configurePairing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": components["schemas"]["IrohAddressChange"];
+            };
+        };
+        responses: {
+            /** @description The addresses now in effect. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrohAddresses"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            412: components["responses"]["Problem412"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    registerIrohCompanion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON, up to 4096 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrohEndpoint"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    redeemHostedBrowserInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON, up to 4096 bytes. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrohRedemption"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];

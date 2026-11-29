@@ -72,6 +72,11 @@ const pages = [
     group: 'api',
     label: 'transfer reference',
   },
+  {
+    file: 'api-internal-companion.gen.md',
+    group: 'api',
+    label: 'companion reference',
+  },
 ].map((page) => ({
   ...page,
   out: page.out ?? page.file.replace(/\.md$/, '.html'),

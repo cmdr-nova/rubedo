@@ -1878,6 +1878,98 @@ type Interruption struct {
 	Warnings          Warnings `json:"warnings"`
 }
 
+// IrohAddressChange defines model for IrohAddressChange.
+type IrohAddressChange struct {
+	// Relay An HTTPS origin with no path, query, or fragment.
+	Relay  *IrohRelay  `json:"relay,omitempty" nullable:"true"`
+	WebURL *IrohWebURL `json:"web_url,omitempty" nullable:"true"`
+}
+
+// IrohAddresses defines model for IrohAddresses.
+type IrohAddresses struct {
+	Relay IrohRelay `json:"relay"`
+
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	WebURL IrohWebURL `json:"web_url"`
+}
+
+// IrohBrowser A grant keyed by the browser public signing key.
+type IrohBrowser struct {
+	ID IrohEndpointID `json:"id"`
+
+	// LastConnectedAt Unix timestamp in seconds.
+	LastConnectedAt int64  `json:"last_connected_at"`
+	Name            string `json:"name"`
+
+	// PairedAt Unix timestamp in seconds.
+	PairedAt int64 `json:"paired_at"`
+}
+
+// IrohBrowserName Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
+type IrohBrowserName = string
+
+// IrohBrowsers defines model for IrohBrowsers.
+type IrohBrowsers struct {
+	Browsers []IrohBrowser `json:"browsers"`
+
+	// Enabled Whether hosted access is enabled. The companion may still be starting.
+	Enabled bool      `json:"enabled"`
+	Relay   IrohRelay `json:"relay"`
+
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	WebURL IrohWebURL `json:"web_url"`
+}
+
+// IrohEndpoint defines model for IrohEndpoint.
+type IrohEndpoint struct {
+	EndpointID IrohEndpointID `json:"endpoint_id"`
+	Relay      IrohRelay      `json:"relay"`
+}
+
+// IrohEndpointID defines model for IrohEndpointId.
+type IrohEndpointID = string
+
+// IrohInvitation defines model for IrohInvitation.
+type IrohInvitation struct {
+	Code       string         `json:"code"`
+	EndpointID IrohEndpointID `json:"endpoint_id"`
+
+	// ExpiresAt Unix timestamp in seconds.
+	ExpiresAt int64 `json:"expires_at"`
+
+	// Name The daemon machine's short host name, for display in the invitation. Left out when the host name is not a plain label.
+	Name  *string   `json:"name,omitempty"`
+	Relay IrohRelay `json:"relay"`
+
+	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+	WebURL IrohWebURL `json:"web_url"`
+}
+
+// IrohInviteRequest defines model for IrohInviteRequest.
+type IrohInviteRequest struct {
+	// Name Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
+	Name *IrohBrowserName `json:"name,omitempty"`
+}
+
+// IrohRedemption defines model for IrohRedemption.
+type IrohRedemption struct {
+	Code     string         `json:"code"`
+	Name     string         `json:"name"`
+	SignerID IrohEndpointID `json:"signer_id"`
+}
+
+// IrohRelay defines model for IrohRelay.
+type IrohRelay = string
+
+// IrohRenameRequest defines model for IrohRenameRequest.
+type IrohRenameRequest struct {
+	// Name Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
+	Name IrohBrowserName `json:"name"`
+}
+
+// IrohWebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface.
+type IrohWebURL = string
+
 // JJFacts defines model for JJFacts.
 type JJFacts struct {
 	Bookmark *struct {
@@ -4848,6 +4940,9 @@ type IfMatch = ETag
 // IfNoneMatch defines model for IfNoneMatch.
 type IfNoneMatch = string
 
+// IrohSignerID defines model for IrohSignerId.
+type IrohSignerID = IrohEndpointID
+
 // Limit defines model for Limit.
 type Limit = int64
 
@@ -5182,6 +5277,12 @@ type GetServerParams struct {
 
 	// QuotaSince Filter quota history to observations at or after this RFC 3339 UTC timestamp. Requires include=quota_history and the limit filter trio.
 	QuotaSince *Timestamp `form:"quota_since,omitempty" json:"quota_since,omitempty"`
+}
+
+// ConfigurePairingParams defines parameters for ConfigurePairing.
+type ConfigurePairingParams struct {
+	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
+	IfMatch IfMatch `json:"If-Match"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -5634,6 +5735,21 @@ type AdmitForwardedMailJSONRequestBody AdmitForwardedMailJSONBody
 
 // CollectForwardedMailJSONRequestBody defines body for CollectForwardedMail for application/json ContentType.
 type CollectForwardedMailJSONRequestBody CollectForwardedMailJSONBody
+
+// ConfigurePairingApplicationMergePatchPlusJSONRequestBody defines body for ConfigurePairing for application/merge-patch+json ContentType.
+type ConfigurePairingApplicationMergePatchPlusJSONRequestBody = IrohAddressChange
+
+// RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody defines body for RenameHostedBrowser for application/merge-patch+json ContentType.
+type RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody = IrohRenameRequest
+
+// InviteHostedBrowserJSONRequestBody defines body for InviteHostedBrowser for application/json ContentType.
+type InviteHostedBrowserJSONRequestBody = IrohInviteRequest
+
+// RegisterIrohCompanionJSONRequestBody defines body for RegisterIrohCompanion for application/json ContentType.
+type RegisterIrohCompanionJSONRequestBody = IrohEndpoint
+
+// RedeemHostedBrowserInvitationJSONRequestBody defines body for RedeemHostedBrowserInvitation for application/json ContentType.
+type RedeemHostedBrowserInvitationJSONRequestBody = IrohRedemption
 
 // ShutdownServerJSONRequestBody defines body for ShutdownServer for application/json ContentType.
 type ShutdownServerJSONRequestBody = ShutdownRequest
@@ -6729,6 +6845,109 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /server (the `GetServer` operationId).
 	GetServer(ctx context.Context, params *GetServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DisableHostedWeb Disable hosted access and preserve paired browser grants
+	//
+	// Corresponds with DELETE /server/iroh (the `DisableHostedWeb` operationId).
+	DisableHostedWeb(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfigurePairingWithBody Choose the web address and relay used for pairing
+	//
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /server/iroh (the `ConfigurePairing` operationId).
+	ConfigurePairingWithBody(ctx context.Context, params *ConfigurePairingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
+	//
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+	//
+	// Takes a body of the `application/merge-patch+json` content type.
+	//
+	// Corresponds with PATCH /server/iroh (the `ConfigurePairing` operationId).
+	ConfigurePairingWithApplicationMergePatchPlusJSONBody(ctx context.Context, params *ConfigurePairingParams, body ConfigurePairingApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListHostedBrowsers List paired hosted browsers
+	//
+	// Corresponds with GET /server/iroh/browsers (the `ListHostedBrowsers` operationId).
+	ListHostedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeHostedBrowser Revoke a hosted browser grant
+	//
+	// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokeHostedBrowser` operationId).
+	RevokeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AuthorizeHostedBrowser Check a browser grant using the companion bearer
+	//
+	// Corresponds with GET /server/iroh/browsers/{signer_id} (the `AuthorizeHostedBrowser` operationId).
+	AuthorizeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenameHostedBrowserWithBody Rename a hosted browser grant
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
+	RenameHostedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenameHostedBrowserWithApplicationMergePatchPlusJSONBody Rename a hosted browser grant
+	//
+	// Takes a body of the `application/merge-patch+json` content type.
+	//
+	// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
+	RenameHostedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RecordHostedBrowserConnection Check a browser grant and record a completed iroh authentication
+	//
+	// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordHostedBrowserConnection` operationId).
+	RecordHostedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InviteHostedBrowserWithBody Enable hosted access and issue a five-minute invitation
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
+	InviteHostedBrowserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InviteHostedBrowser Enable hosted access and issue a five-minute invitation
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
+	InviteHostedBrowser(ctx context.Context, body InviteHostedBrowserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterIrohCompanionWithBody Publish the running companion endpoint
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
+	RegisterIrohCompanionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterIrohCompanion Publish the running companion endpoint
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
+	RegisterIrohCompanion(ctx context.Context, body RegisterIrohCompanionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemHostedBrowserInvitationWithBody Redeem the current invitation for the verified browser signing key
+	//
+	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
+	RedeemHostedBrowserInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemHostedBrowserInvitation Redeem the current invitation for the verified browser signing key
+	//
+	// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
+	RedeemHostedBrowserInvitation(ctx context.Context, body RedeemHostedBrowserInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShutdownServerWithBody Drain the identified daemon
 	//
@@ -9739,6 +9958,259 @@ func (c *Client) ListModels(ctx context.Context, params *ListModelsParams, reqEd
 // Corresponds with GET /server (the `GetServer` operationId).
 func (c *Client) GetServer(ctx context.Context, params *GetServerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetServerRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DisableHostedWeb Disable hosted access and preserve paired browser grants
+//
+// Corresponds with DELETE /server/iroh (the `DisableHostedWeb` operationId).
+func (c *Client) DisableHostedWeb(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDisableHostedWebRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfigurePairingWithBody Choose the web address and relay used for pairing
+//
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /server/iroh (the `ConfigurePairing` operationId).
+func (c *Client) ConfigurePairingWithBody(ctx context.Context, params *ConfigurePairingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfigurePairingRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
+//
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Apps paired through the old relay need a new invitation. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused.
+//
+// Takes a body of the `application/merge-patch+json` content type.
+//
+// Corresponds with PATCH /server/iroh (the `ConfigurePairing` operationId).
+func (c *Client) ConfigurePairingWithApplicationMergePatchPlusJSONBody(ctx context.Context, params *ConfigurePairingParams, body ConfigurePairingApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfigurePairingRequestWithApplicationMergePatchPlusJSONBody(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListHostedBrowsers List paired hosted browsers
+//
+// Corresponds with GET /server/iroh/browsers (the `ListHostedBrowsers` operationId).
+func (c *Client) ListHostedBrowsers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListHostedBrowsersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeHostedBrowser Revoke a hosted browser grant
+//
+// Corresponds with DELETE /server/iroh/browsers/{signer_id} (the `RevokeHostedBrowser` operationId).
+func (c *Client) RevokeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeHostedBrowserRequest(c.Server, signerID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AuthorizeHostedBrowser Check a browser grant using the companion bearer
+//
+// Corresponds with GET /server/iroh/browsers/{signer_id} (the `AuthorizeHostedBrowser` operationId).
+func (c *Client) AuthorizeHostedBrowser(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAuthorizeHostedBrowserRequest(c.Server, signerID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenameHostedBrowserWithBody Rename a hosted browser grant
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
+func (c *Client) RenameHostedBrowserWithBody(ctx context.Context, signerID IrohSignerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameHostedBrowserRequestWithBody(c.Server, signerID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenameHostedBrowserWithApplicationMergePatchPlusJSONBody Rename a hosted browser grant
+//
+// Takes a body of the `application/merge-patch+json` content type.
+//
+// Corresponds with PATCH /server/iroh/browsers/{signer_id} (the `RenameHostedBrowser` operationId).
+func (c *Client) RenameHostedBrowserWithApplicationMergePatchPlusJSONBody(ctx context.Context, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody(c.Server, signerID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RecordHostedBrowserConnection Check a browser grant and record a completed iroh authentication
+//
+// Corresponds with POST /server/iroh/browsers/{signer_id}/connected (the `RecordHostedBrowserConnection` operationId).
+func (c *Client) RecordHostedBrowserConnection(ctx context.Context, signerID IrohSignerID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRecordHostedBrowserConnectionRequest(c.Server, signerID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InviteHostedBrowserWithBody Enable hosted access and issue a five-minute invitation
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
+func (c *Client) InviteHostedBrowserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInviteHostedBrowserRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InviteHostedBrowser Enable hosted access and issue a five-minute invitation
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /server/iroh/invitations (the `InviteHostedBrowser` operationId).
+func (c *Client) InviteHostedBrowser(ctx context.Context, body InviteHostedBrowserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInviteHostedBrowserRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterIrohCompanionWithBody Publish the running companion endpoint
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
+func (c *Client) RegisterIrohCompanionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterIrohCompanionRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterIrohCompanion Publish the running companion endpoint
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /server/iroh/ready (the `RegisterIrohCompanion` operationId).
+func (c *Client) RegisterIrohCompanion(ctx context.Context, body RegisterIrohCompanionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterIrohCompanionRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemHostedBrowserInvitationWithBody Redeem the current invitation for the verified browser signing key
+//
+// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
+func (c *Client) RedeemHostedBrowserInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemHostedBrowserInvitationRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemHostedBrowserInvitation Redeem the current invitation for the verified browser signing key
+//
+// A 403 problem has code iroh_invitation_used when the code is the live invitation's, that invitation already paired a different signer, and this signer was never removed. Every other refusal has code iroh_invitation_forbidden.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /server/iroh/redeem (the `RedeemHostedBrowserInvitation` operationId).
+func (c *Client) RedeemHostedBrowserInvitation(ctx context.Context, body RedeemHostedBrowserInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemHostedBrowserInvitationRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16305,6 +16777,382 @@ func NewGetServerRequest(server string, params *GetServerParams) (*http.Request,
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewDisableHostedWebRequest constructs an http.Request for the DisableHostedWeb method
+func NewDisableHostedWebRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewConfigurePairingRequestWithApplicationMergePatchPlusJSONBody calls the generic ConfigurePairing builder with application/merge-patch+json body
+func NewConfigurePairingRequestWithApplicationMergePatchPlusJSONBody(server string, params *ConfigurePairingParams, body ConfigurePairingApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConfigurePairingRequestWithBody(server, params, "application/merge-patch+json", bodyReader)
+}
+
+// NewConfigurePairingRequestWithBody constructs an http.Request for the ConfigurePairing method, with any body, and a specified content type
+func NewConfigurePairingRequestWithBody(server string, params *ConfigurePairingParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListHostedBrowsersRequest constructs an http.Request for the ListHostedBrowsers method
+func NewListHostedBrowsersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/browsers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeHostedBrowserRequest constructs an http.Request for the RevokeHostedBrowser method
+func NewRevokeHostedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/browsers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAuthorizeHostedBrowserRequest constructs an http.Request for the AuthorizeHostedBrowser method
+func NewAuthorizeHostedBrowserRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/browsers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody calls the generic RenameHostedBrowser builder with application/merge-patch+json body
+func NewRenameHostedBrowserRequestWithApplicationMergePatchPlusJSONBody(server string, signerID IrohSignerID, body RenameHostedBrowserApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenameHostedBrowserRequestWithBody(server, signerID, "application/merge-patch+json", bodyReader)
+}
+
+// NewRenameHostedBrowserRequestWithBody constructs an http.Request for the RenameHostedBrowser method, with any body, and a specified content type
+func NewRenameHostedBrowserRequestWithBody(server string, signerID IrohSignerID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/browsers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRecordHostedBrowserConnectionRequest constructs an http.Request for the RecordHostedBrowserConnection method
+func NewRecordHostedBrowserConnectionRequest(server string, signerID IrohSignerID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signer_id", signerID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/browsers/%s/connected", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewInviteHostedBrowserRequest calls the generic InviteHostedBrowser builder with application/json body
+func NewInviteHostedBrowserRequest(server string, body InviteHostedBrowserJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInviteHostedBrowserRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewInviteHostedBrowserRequestWithBody constructs an http.Request for the InviteHostedBrowser method, with any body, and a specified content type
+func NewInviteHostedBrowserRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/invitations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRegisterIrohCompanionRequest calls the generic RegisterIrohCompanion builder with application/json body
+func NewRegisterIrohCompanionRequest(server string, body RegisterIrohCompanionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRegisterIrohCompanionRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewRegisterIrohCompanionRequestWithBody constructs an http.Request for the RegisterIrohCompanion method, with any body, and a specified content type
+func NewRegisterIrohCompanionRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/ready")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRedeemHostedBrowserInvitationRequest calls the generic RedeemHostedBrowserInvitation builder with application/json body
+func NewRedeemHostedBrowserInvitationRequest(server string, body RedeemHostedBrowserInvitationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRedeemHostedBrowserInvitationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewRedeemHostedBrowserInvitationRequestWithBody constructs an http.Request for the RedeemHostedBrowserInvitation method, with any body, and a specified content type
+func NewRedeemHostedBrowserInvitationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/server/iroh/redeem")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
