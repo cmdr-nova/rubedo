@@ -1,0 +1,5 @@
+{
+  "about": "How many messages one artifact page may send to the chat within a rolling window before the rest are held or refused. The in-app host (web/src/lib/artifacts.svelte.ts) holds them for review and the tab gateway (cli/internal/webui/message.go) refuses them. Each side's test reads this file, so a change to one guard fails the other's test until both agree.",
+  "messages": 5,
+  "window_ms": 60000
+}

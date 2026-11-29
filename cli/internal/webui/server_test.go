@@ -765,7 +765,8 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 		t.Errorf("an empty message answered %d", response.Code)
 	}
 	// The first message counts too, though it claimed a click.
-	for i := range messagesPerMinute - 1 {
+	limit := readMessageLimit(t)
+	for i := range limit.Messages - 1 {
 		if response := post("art.right", `{"text":"tick"}`); response.Code != http.StatusNoContent {
 			t.Fatalf("unprompted message %d answered %d", i, response.Code)
 		}
@@ -777,14 +778,54 @@ func TestATabPostsItsMessagesToTheArtifactsChat(t *testing.T) {
 	if response := post("art.right", `{"text":"a click","gesture":true}`); response.Code != http.StatusTooManyRequests {
 		t.Errorf("a message that claims a click past the guard answered %d", response.Code)
 	}
-	if got := len(inputs); got != messagesPerMinute {
-		t.Errorf("posted %d messages, want %d", got, messagesPerMinute)
+	if got := len(inputs); got != limit.Messages {
+		t.Errorf("posted %d messages, want %d", got, limit.Messages)
 	}
 	for _, header := range []string{"Content-Security-Policy", "Access-Control-Allow-Origin"} {
 		if held.Header().Get(header) == "" {
 			t.Errorf("a refused message lacks %s", header)
 		}
 	}
+}
+
+// The guard admits the fixture's count of messages and holds the next until
+// the first is a window old.
+func TestTheMessageGuardOpensAfterItsWindow(t *testing.T) {
+	limit := readMessageLimit(t)
+	window := time.Duration(limit.WindowMS) * time.Millisecond
+	var messages guard
+	start := time.Unix(1_000_000, 0)
+	for i := range limit.Messages {
+		if reason := messages.admit("art", start); reason != "" {
+			t.Fatalf("message %d was held", i)
+		}
+	}
+	if messages.admit("art", start.Add(window-time.Millisecond)) == "" {
+		t.Error("a message inside the window was admitted")
+	}
+	if reason := messages.admit("art", start.Add(window)); reason != "" {
+		t.Error("a message a window later was held")
+	}
+}
+
+// messageGuardLimit is test/fixtures/artifact-message-limit.json, which the
+// in-app host's test reads too.
+type messageGuardLimit struct {
+	Messages int   `json:"messages"`
+	WindowMS int64 `json:"window_ms"`
+}
+
+func readMessageLimit(t *testing.T) messageGuardLimit {
+	t.Helper()
+	data, err := os.ReadFile("../../../test/fixtures/artifact-message-limit.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var limit messageGuardLimit
+	if err := json.Unmarshal(data, &limit); err != nil || limit.Messages <= 0 || limit.WindowMS <= 0 {
+		t.Fatalf("read the message limit %+v: %v", limit, err)
+	}
+	return limit
 }
 
 func TestWebSocketUpgradeKeepsTokenBehindProxy(t *testing.T) {

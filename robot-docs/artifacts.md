@@ -58,6 +58,9 @@ one page and holds the rest until the person sends or discards them. In a tab of
 its own, the page posts to the gateway's `.albedo/message` route, and
 [`message.go`](../cli/internal/webui/message.go) refuses past the same five. A
 page can claim that a click is behind any message, so neither trusts that claim.
+Both guards' tests read the count and window from
+[`artifact-message-limit.json`](../test/fixtures/artifact-message-limit.json),
+so changing one guard fails the other's test until both agree.
 
 The page that `albedo web` serves loads an artifact from the gateway's `/frame/`
 route. [`Server.ServeHTTP`](../cli/internal/webui/server.go) sends a sandbox

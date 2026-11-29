@@ -32,6 +32,13 @@ code = code.replace(/from (['"])(.*?)\1/g, (_, _quote, path) => {
   return `from ${JSON.stringify(stub ?? import.meta.resolve(path))}`;
 });
 const { PageHost } = await import(moduleURL(code));
+// The gateway's test reads the same limit (cli/internal/webui/server_test.go).
+const limit = JSON.parse(
+  await readFile(
+    new URL('../../test/fixtures/artifact-message-limit.json', import.meta.url),
+    'utf8',
+  ),
+);
 
 test('every message a page sends counts against the guard', async () => {
   let now = 1_000_000;
@@ -57,27 +64,30 @@ test('every message a page sends counts against the guard', async () => {
           },
         },
       });
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= limit.messages + 1; id++) {
       say(id);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    assert.equal(api.sent.length, 5);
+    assert.equal(api.sent.length, limit.messages);
     assert.deepEqual(
       answers
         .filter((answer) => answer.error)
         .map((answer) => [answer.id, answer.error.code]),
-      [[6, -32001]],
+      [[limit.messages + 1, -32001]],
     );
     assert.equal(host.held.length, 1);
     await host.release();
-    assert.equal(api.sent.length, 6);
-    assert.match(api.sent[5].text, /m6$/);
+    assert.equal(api.sent.length, limit.messages + 1);
+    assert.match(
+      api.sent[limit.messages].text,
+      new RegExp(`m${limit.messages + 1}$`),
+    );
     assert.equal(host.held.length, 0);
-    // A minute on, the page may send again.
-    now += 60_000;
-    say(7);
+    // A window on, the page may send again.
+    now += limit.window_ms;
+    say(limit.messages + 2);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(api.sent.length, 7);
+    assert.equal(api.sent.length, limit.messages + 2);
   } finally {
     Date.now = realNow;
   }
