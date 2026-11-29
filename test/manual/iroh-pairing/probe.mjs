@@ -764,12 +764,18 @@ async function probe(origin) {
     // until the page reconnects, and then the browser settles on the relay
     // the computer uses. The probe cuts the connection through the new relay
     // as soon as the page shows it is confirming, which can lose the race to
-    // the answer; then the move simply finishes. Settings are still open.
+    // the answer; then the move simply finishes. A near relay can confirm
+    // before the probe sees the step at all. Settings are still open.
     await relayField.fill(otherRelay);
     await button(paired, 'create invitation').click();
-    await moveNotice(paired, 'confirming').waitFor({ timeout: 120_000 });
-    relays.hide(otherRelay);
-    relays.cut(otherRelay);
+    const reached = paired
+      .locator('[data-move="confirming"], [data-move="moved"]')
+      .first();
+    await reached.waitFor({ timeout: 120_000 });
+    if ((await reached.getAttribute('data-move')) === 'confirming') {
+      relays.hide(otherRelay);
+      relays.cut(otherRelay);
+    }
     const ending = await until(
       async () =>
         ((await settingsPhase(paired, 'unknown').count()) && 'unknown') ||
