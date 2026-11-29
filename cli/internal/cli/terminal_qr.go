@@ -28,18 +28,15 @@ func terminalSize(output io.Writer) (width, height int, ok bool) {
 	return windowSize(output)
 }
 
-// terminalQR is the QR code for link when output is a terminal it fits.
+// terminalQR is the QR code for link when output is a terminal. A window too
+// small for the code still gets it: the user can make the window larger and
+// scroll back, and cannot ask for a code that was left out.
 func terminalQR(output io.Writer, link string) string {
-	width, height, ok := terminalSize(output)
-	if !ok {
+	if _, _, ok := terminalSize(output); !ok {
 		return ""
 	}
 	code, err := qr.Encode(link)
 	if err != nil {
-		return ""
-	}
-	columns, rows := code.RenderSize()
-	if columns > width || rows > height {
 		return ""
 	}
 	return code.Render()

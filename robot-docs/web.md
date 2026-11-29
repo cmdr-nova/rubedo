@@ -132,8 +132,9 @@ and `wss:` in `connect-src`. Allow `'wasm-unsafe-eval'` in `script-src`. Allow
 Run `albedo pair` on the daemon's computer to create an invitation link. The CLI
 in [`web_pair.go`](../cli/internal/cli/web_pair.go) writes the link as the only
 line on stdout and its notes on stderr. It draws a QR code on stderr only when
-stdout and stderr are both terminals and the code fits, so `albedo pair > file`
-draws none. `terminalQR` decides the fit, and `albedo web` uses it too.
+stdout and stderr are both terminals, so `albedo pair > file` draws none.
+`terminalQR` draws the code whatever the window's size, and `albedo web` uses it
+too.
 
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
 the pairing addresses. It saves them with the grants in `iroh-grants.json`. The
