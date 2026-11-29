@@ -1564,10 +1564,11 @@ iOS 26 and later blur the top of an installed web app under the status bar.
 WebKit skips the blur when the topmost box at the middle of the top edge is
 fixed or sticky, nearly full width, more than 10px tall, and has a background
 colour. `.top-edge` in [index.html](../web/index.html) and
-[app.css](../web/src/app.css) is that box, and it paints nothing. Do not add
-`apple-mobile-web-app-status-bar-style` with `black-translucent`, which keeps
-the blur. Do not put a narrow fixed element over the top centre of the page
-above `--z-top-edge`.
+[app.css](../web/src/app.css) is that box, and it paints nothing. The status bar
+takes the colour the strip declares, so the strip names the colour of the bar
+under it in each layout. Do not add `apple-mobile-web-app-status-bar-style` with
+`black-translucent`, which keeps the blur. Do not put a narrow fixed element
+over the top centre of the page above `--z-top-edge`.
 
 ## Manual web review
 

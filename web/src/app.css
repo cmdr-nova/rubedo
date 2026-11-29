@@ -425,7 +425,10 @@ input:focus-visible,
    background colour. This strip is that box. It declares the surface colour
    and clips it to text it does not have, so it paints nothing over the page,
    and it takes no pointer events. Keep it above every other layer, or the box
-   WebKit finds there decides instead. */
+   WebKit finds there decides instead. The status bar takes the strip's
+   colour, so the strip declares the colour of the bar under it: the rail on
+   the wide layout, the surface on the phone layout (layout.svelte.ts's
+   width). */
 .top-edge {
   position: fixed;
   top: 0;
@@ -433,10 +436,15 @@ input:focus-visible,
   right: 0;
   z-index: var(--z-top-edge);
   height: 11px;
-  background-color: var(--surface);
+  background-color: var(--rail);
   -webkit-background-clip: text;
   background-clip: text;
   pointer-events: none;
+}
+@media (max-width: 760px) {
+  .top-edge {
+    background-color: var(--surface);
+  }
 }
 
 /* A pane hanging under a top-bar button (About.svelte, UsageMenu.svelte), on the side the
