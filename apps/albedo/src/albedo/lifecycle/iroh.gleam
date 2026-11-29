@@ -408,6 +408,8 @@ pub type Effects {
     /// it could not. The actor runs it in a process of its own, so it may
     /// wait on the network; it must end within `timing.nearest_ms`.
     nearest: fn() -> Option(String),
+    /// Reports a new automatic relay once it is saved. The daemon logs it.
+    chose: fn(String) -> Nil,
     timing: Timing,
     ingress: Ingress,
   )
@@ -462,6 +464,11 @@ pub fn supervise(
       delivery_ms:,
       move_ms: #(online_ms, move_confirm_ms),
       nearest: fn() { option.from_result(iroh_relay.nearest()) },
+      chose: fn(relay) {
+        io.println_error(
+          "pairing: chose the relay " <> relay <> " automatically",
+        )
+      },
       timing: timing(),
       ingress:,
     )
@@ -1025,13 +1032,22 @@ fn grants(state: State) -> Result(Grants, Refusal) {
 /// into a refusal for the caller.
 fn save(state: State, next: Grants) -> #(State, Result(Nil, Refusal)) {
   case state.effects.save(next) {
-    Ok(_) -> #(State(..state, grants: Ok(next), unsynced: False), Ok(Nil))
-    Error(iroh_grants.NotDurable) -> #(
-      State(..state, grants: Ok(next), unsynced: True),
-      Ok(Nil),
-    )
+    Ok(_) -> #(saved(state, next, False), Ok(Nil))
+    Error(iroh_grants.NotDurable) -> #(saved(state, next, True), Ok(Nil))
     Error(iroh_grants.NotSaved) -> #(state, Error(not_saved()))
   }
+}
+
+/// `next` in force. A new automatic choice is reported here, where it takes
+/// effect, since it decides which relay every paired app uses.
+fn saved(state: State, next: Grants, unsynced: Bool) -> State {
+  case next.automatic_relay, state.grants {
+    Some(relay), Ok(Grants(automatic_relay: before, ..))
+      if before != next.automatic_relay
+    -> state.effects.chose(relay)
+    _, _ -> Nil
+  }
+  State(..state, grants: Ok(next), unsynced:)
 }
 
 fn not_saved() -> Refusal {

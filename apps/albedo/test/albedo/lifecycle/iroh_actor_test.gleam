@@ -47,6 +47,7 @@ import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
@@ -77,6 +78,8 @@ type Harness {
     /// One subject for each measurement of the candidate relays. A held
     /// measurement answers what the test sends to it.
     probes: Subject(Subject(Option(String))),
+    /// Each automatic relay the actor reported saving.
+    chosen: Subject(String),
   )
 }
 
@@ -218,6 +221,7 @@ fn harness_timed(
   let started = process.new_subject()
   let commands = process.new_subject()
   let probes = process.new_subject()
+  let chosen = process.new_subject()
   let disk = disk()
   let effects =
     iroh.Effects(
@@ -248,6 +252,7 @@ fn harness_timed(
           Held -> process.receive(answer, 10 * wait_ms) |> result.unwrap(None)
         }
       },
+      chose: fn(relay) { process.send(chosen, relay) },
       timing:,
       ingress:,
     )
@@ -261,6 +266,7 @@ fn harness_timed(
     disk,
     commands,
     probes,
+    chosen,
   )
 }
 
@@ -1025,6 +1031,19 @@ fn count_probes(harness: Harness, seen: Int) -> Int {
   }
 }
 
+/// The automatic relays the actor reported saving since the last call.
+fn reported_choices(harness: Harness) -> List(String) {
+  settle(harness)
+  drain(harness.chosen, [])
+}
+
+fn drain(subject: Subject(a), seen: List(a)) -> List(a) {
+  case process.receive(subject, 0) {
+    Ok(item) -> drain(subject, [item, ..seen])
+    Error(Nil) -> list.reverse(seen)
+  }
+}
+
 /// The next held measurement, once it has started.
 fn held(harness: Harness) -> Subject(Option(String)) {
   let assert Ok(probe) = process.receive(harness.probes, wait_ms)
@@ -1068,6 +1087,8 @@ pub fn the_first_invitation_saves_the_measured_relay_once_test() -> Nil {
   assert started(harness).relay == euc1
   assert saved_choice(harness) == Some(euc1)
   assert measurements(harness) == 1
+  // The choice is reported once, when it was saved.
+  assert reported_choices(harness) == [euc1]
 }
 
 pub fn a_failed_measurement_saves_the_built_in_relay_test() -> Nil {
@@ -1123,9 +1144,12 @@ pub fn a_paired_reset_onto_another_relay_must_be_a_staged_move_test() -> Nil {
   use harness <- with(harness())
   let #(helper, _) = paired(harness, phone)
   let before = saved_choice(harness)
+  let _ = reported_choices(harness)
   assert code(reset_measured(harness, phone_via(helper, relay), Some(aps1)))
     == Some("iroh_move_required")
   assert saved_choice(harness) == before
+  // A refused reset reports no choice.
+  assert reported_choices(harness) == []
   assert running(helper.port)
   // Through a staged move, the helper comes online on the measured relay
   // first, and the choice is saved only once the app proves it.
@@ -1147,6 +1171,7 @@ pub fn a_paired_reset_onto_another_relay_must_be_a_staged_move_test() -> Nil {
   let assert Ok(addresses) = confirm(harness, phone_via(helper, aps1), token)
   assert addresses.relay == aps1
   assert saved_choice(harness) == Some(aps1)
+  assert reported_choices(harness) == [aps1]
 }
 
 pub fn a_disable_during_the_first_measurement_leaves_pairing_off_test() -> Nil {
@@ -1161,6 +1186,7 @@ pub fn a_disable_during_the_first_measurement_leaves_pairing_off_test() -> Nil {
   assert !enabled(harness)
   assert process.receive(harness.started, 100) == Error(Nil)
   assert saved_choice(harness) == None
+  assert reported_choices(harness) == []
   // Nothing was chosen, so the next invitation measures again.
   assert listing(harness).measures
   let _ = send_invite(harness, Local)

@@ -91,18 +91,16 @@ pub fn check_with(
 
 /// The candidate relay this computer reaches fastest, as the helper measures
 /// it, when the helper answers with one of `pairing.candidate_relays`. The
-/// outcome is written to the daemon's log, since it decides which relay every
-/// paired app uses.
+/// result is written to the daemon's log. It is only a measurement: the
+/// pairing actor may still keep another relay, and logs the choice it saves.
 pub fn nearest() -> Result(String, Problem) {
   let outcome = case executable() {
     Error(Nil) -> Error(Unavailable)
     Ok(binary) -> nearest_with(binary, pairing.candidate_relays, nearest_ms)
   }
   io.println_error(case outcome {
-    Ok(relay) -> "pairing: chose the relay " <> relay <> ", the closest one"
-    Error(_) ->
-      "pairing: could not measure the public relays, so pairing uses "
-      <> pairing.default_relay
+    Ok(relay) -> "pairing: measured the public relays; the closest is " <> relay
+    Error(_) -> "pairing: could not measure the public relays"
   })
   outcome
 }
