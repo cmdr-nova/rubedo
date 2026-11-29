@@ -2,6 +2,7 @@
 //// instead of raising: a POSIX error's name, such as `enospc`, `missing` for
 //// a file that is not there, or the Erlang term of any other reason.
 
+import albedo_file
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -179,10 +180,8 @@ fn ensure_directory(directory: String) -> Result(Nil, String) {
 }
 
 fn sync_directory(directory: String) -> Result(Nil, String) {
-  use device <- result.try(open(directory, [Read, Raw, Directory]))
-  let synced = checked(sync_device(device))
-  let _ = close(device)
-  synced
+  albedo_file.sync_directory(directory)
+  |> result.map_error(fn(failed) { atom.to_string(failed.error.reason) })
 }
 
 fn open(path: String, modes: List(Mode)) -> Result(Device, String) {
@@ -234,7 +233,6 @@ type Mode {
   Write
   Raw
   Binary
-  Directory
 }
 
 @external(erlang, "file", "open")

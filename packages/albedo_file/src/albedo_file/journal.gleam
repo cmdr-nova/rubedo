@@ -194,13 +194,13 @@ pub fn commit(
 }
 
 fn sync_directory(directory: String) -> Result(Nil, #(Step, Atom)) {
-  use device <- result.try(
-    open(directory, [Read, Raw, Directory])
-    |> result.map_error(fn(reason) { #(OpenDirectory, atom_reason(reason)) }),
-  )
-  let synced = posix(sync(device))
-  let _ = close(device)
-  synced |> result.map_error(fn(reason) { #(SyncDirectory, reason) })
+  albedo_file.sync_directory(directory)
+  |> result.map_error(fn(failed) {
+    case failed {
+      albedo_file.OpenFailed(error) -> #(OpenDirectory, error.reason)
+      albedo_file.SyncFailed(error) -> #(SyncDirectory, error.reason)
+    }
+  })
 }
 
 /// `ok` as `Ok(Nil)`, and `{error, Reason}` as its reason.
@@ -227,15 +227,6 @@ type TermOption {
   Safe
 }
 
-/// `file:open` modes, which these constructors spell as Erlang atoms.
-type Mode {
-  Read
-  Raw
-  Directory
-}
-
-type Device
-
 @external(erlang, "erlang", "term_to_binary")
 fn term_to_binary(term: #(Atom, Int, Dict(String, BitArray))) -> BitArray
 
@@ -247,12 +238,3 @@ fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "file", "delete")
 fn delete(path: String) -> Dynamic
-
-@external(erlang, "file", "open")
-fn open(path: String, modes: List(Mode)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "sync")
-fn sync(device: Device) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close(device: Device) -> Dynamic

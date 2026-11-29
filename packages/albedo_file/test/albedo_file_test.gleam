@@ -60,6 +60,18 @@ pub fn failed_replacement_preserves_the_destination_test() -> Nil {
     == "no such file or directory"
 }
 
+/// A directory sync names the step that failed, which the journal reports.
+pub fn a_directory_sync_names_the_failed_step_test() -> Nil {
+  use home <- scratch
+  assert albedo_file.sync_directory(home) == Ok(Nil)
+  assert albedo_file.sync_directory(home <> "/missing")
+    == Error(
+      albedo_file.OpenFailed(albedo_file.WriteError(atom.create("enoent"))),
+    )
+  assert albedo_file.sync_parent(home <> "/missing/file")
+    == Error(albedo_file.WriteError(atom.create("enoent")))
+}
+
 pub fn bounded_reads_count_bytes_test() -> Nil {
   use home <- scratch
   let path = home <> "/bytes"

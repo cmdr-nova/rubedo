@@ -30,7 +30,7 @@ import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -1459,12 +1459,9 @@ fn intent_digest(home: String, intent: String) -> Result(String, Failure) {
   use key <- result.map(case private_file(path) {
     Ok(None) -> {
       let key = crypto.strong_random_bytes(32)
-      case
-        albedo_file.write_private(path, key) == Ok(Nil) && sync_directory(home)
-      {
-        True -> Ok(key)
-        False -> Error(storage_unavailable)
-      }
+      albedo_file.write_private_durable(path, key)
+      |> result.replace(key)
+      |> result.replace_error(storage_unavailable)
     }
     Ok(Some(32)) -> read_file(path) |> result.replace_error(storage_unavailable)
     _ -> Error(storage_unavailable)
@@ -1500,22 +1497,6 @@ fn private_file(path: String) -> Result(Option(Int), Nil) {
         Error(_) -> Error(Nil)
       }
     }
-  }
-}
-
-fn sync_directory(home: String) -> Bool {
-  let modes = [
-    atom.create("read"),
-    atom.create("raw"),
-    atom.create("directory"),
-  ]
-  case open_file(home, modes) {
-    Ok(device) -> {
-      let synced = sync_file(device) == atom.create("ok")
-      let _ = close_file(device)
-      synced
-    }
-    Error(_) -> False
   }
 }
 
@@ -1582,17 +1563,6 @@ fn read_link_info(path: String) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-type Device
-
-@external(erlang, "file", "open")
-fn open_file(path: String, modes: List(Atom)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "sync")
-fn sync_file(device: Device) -> Atom
-
-@external(erlang, "file", "close")
-fn close_file(device: Device) -> Dynamic
 
 @external(erlang, "logger", "warning")
 fn log_warning(format: String, arguments: List(String)) -> Nil

@@ -115,10 +115,23 @@ pub fn write_private_durable(
 /// Sync the directory that holds `path`, so a rename into it survives a
 /// crash.
 pub fn sync_parent(path: String) -> Result(Nil, WriteError) {
-  case open_file(dirname(path), [Read, Raw, Directory]) {
-    Error(reason) -> Error(write_error(reason))
+  sync_directory(dirname(path)) |> result.map_error(fn(failed) { failed.error })
+}
+
+/// Which step of a directory sync failed.
+pub type DirectoryError {
+  /// The directory could not be opened.
+  OpenFailed(error: WriteError)
+  /// The directory was opened, but syncing it failed.
+  SyncFailed(error: WriteError)
+}
+
+/// Sync `directory`, so a rename or a new entry in it survives a crash.
+pub fn sync_directory(directory: String) -> Result(Nil, DirectoryError) {
+  case open_file(directory, [Read, Raw, Directory]) {
+    Error(reason) -> Error(OpenFailed(write_error(reason)))
     Ok(device) -> {
-      let synced = posix(sync_file(device))
+      let synced = posix(sync_file(device)) |> result.map_error(SyncFailed)
       let _ = close_file(device)
       synced
     }
