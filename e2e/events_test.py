@@ -234,7 +234,10 @@ class EventsTest(unittest.TestCase):
                 ["ready", "reset"],
             )
             connection.send(key="unknown", type="sessions", scope="everything")
+            # The list follow may deliver more batches before the refusal.
             refused = connection.receive()
+            while refused.get("key") == "tab-1" and "failure" not in refused:
+                refused = connection.receive()
             self.assertEqual(refused["key"], "unknown")
             self.assertEqual(refused["failure"]["code"], "invalid_request")
 
