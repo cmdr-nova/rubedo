@@ -19,7 +19,7 @@ for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
 }
 
 /** The response headers the site sends for a path. */
-export function headersFor(pathname) {
+function headersFor(pathname) {
   const merged = new Map();
   for (const { path, headers } of rules) {
     const matches = path.endsWith('*')
