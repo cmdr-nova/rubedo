@@ -11,6 +11,7 @@ import {
   type ProxyOptions,
   type Rolldown,
 } from 'vite';
+import { writeSitePolicy } from './scripts/site-policy.mjs';
 
 // In development the page talks to the running daemon through Vite: the proxy
 // reads the daemon's port and token the way the CLI does, so the browser never
@@ -220,6 +221,23 @@ function artifactFrame(): Plugin {
   };
 }
 
+// Every build carries its content policy and _headers (scripts/site-policy.mjs),
+// written into the directory this build wrote.
+function sitePolicy(): Plugin {
+  let directory = '';
+  return {
+    name: 'albedo-site-policy',
+    apply: 'build',
+    configResolved(config) {
+      directory = resolve(config.root, config.build.outDir);
+    },
+    async closeBundle(error) {
+      // A failed build wrote no page to add the policy to.
+      if (!error) await writeSitePolicy(directory);
+    },
+  };
+}
+
 // The dev server stands in for `albedo web`, which marks the page it serves
 // (web/src/lib/mode.ts).
 function gatewayPage(): Plugin {
@@ -277,6 +295,7 @@ export default defineConfig(({ command, mode }) => {
       trimBundle(),
       svelte(),
       artifactFrame(),
+      sitePolicy(),
       ...(gateway ? [gatewayPage()] : []),
     ],
     resolve: {
