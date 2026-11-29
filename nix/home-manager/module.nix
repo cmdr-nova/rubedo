@@ -224,7 +224,7 @@ in {
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "https://relay.example.org";
-      description = "HTTPS relay origin for paired browsers, used until a relay is saved with albedo pair config. Null selects the bundled default.";
+      description = "HTTPS relay origin for paired browsers, used until a relay is saved with albedo pair config. Null lets the daemon choose the closest of n0's public relays when pairing first turns on, and keep it.";
     };
     enable = lib.mkEnableOption "the albedo daemon as a login user service";
     enableMcpIntegration = lib.mkOption {

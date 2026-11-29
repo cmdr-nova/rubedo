@@ -128,8 +128,15 @@ const invitation_wait_ms = 18_500
 
 const invitation_reply_ms = 19_500
 
+/// `measures` says whether an invitation now would first measure the
+/// candidate relays, as `pairing.measures` decides.
 pub type Listing {
-  Listing(enabled: Bool, browsers: List(Browser), addresses: Addresses)
+  Listing(
+    enabled: Bool,
+    browsers: List(Browser),
+    addresses: Addresses,
+    measures: Bool,
+  )
 }
 
 /// Who asked for a pairing management operation.
@@ -157,10 +164,14 @@ pub type Moving {
 }
 
 pub type Message {
+  /// `measured` is the closest candidate relay, which the caller measured
+  /// when the listing said an invitation would, or `None`. See
+  /// `pairing.enable`.
   Invite(
     caller: Caller,
     deadline: Int,
     name: Option(String),
+    measured: Option(String),
     reply: Subject(Result(Invitation, Refusal)),
   )
   /// A paired caller's own connection runs through the companion this
@@ -477,13 +488,27 @@ pub fn prepare_move(
   request(owner, invitation_reply_ms, PrepareMove(caller, observed, relay, _))
 }
 
+/// The monotonic time by which an invitation requested now must be issued.
+/// The caller takes it before it measures the relays, so the measurement
+/// counts against the same wait.
+pub fn invitation_deadline() -> Int {
+  albedo_clock.monotonic_ms() + invitation_wait_ms
+}
+
+/// Asks for an invitation by `deadline`, from `invitation_deadline`.
 pub fn invite(
   owner: Subject(Message),
   caller: Caller,
   name: Option(String),
+  measured: Option(String),
+  deadline: Int,
 ) -> Result(Invitation, Refusal) {
-  let deadline = albedo_clock.monotonic_ms() + invitation_wait_ms
-  request(owner, invitation_reply_ms, Invite(caller, deadline, name, _))
+  let wait =
+    deadline
+    - albedo_clock.monotonic_ms()
+    + invitation_reply_ms
+    - invitation_wait_ms
+  request(owner, int.max(wait, 1), Invite(caller, deadline, name, measured, _))
 }
 
 fn request(
@@ -500,9 +525,10 @@ fn request(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let state = case message {
-    Invite(caller, deadline, name, reply) ->
+    Invite(caller, deadline, name, measured, reply) ->
       case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
-        Ok(state) -> request_invitation(state, caller, deadline, name, reply)
+        Ok(state) ->
+          request_invitation(state, caller, deadline, name, measured, reply)
         Error(reason) -> {
           process.send(reply, Error(reason))
           state
@@ -530,7 +556,12 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
             let browsers =
               dict.values(grants.browsers)
               |> list.sort(fn(left, right) { string.compare(left.id, right.id) })
-            Listing(grants.enabled, browsers, addresses(grants))
+            Listing(
+              grants.enabled,
+              browsers,
+              addresses(grants),
+              pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY")),
+            )
           }),
       )
       state
@@ -1059,8 +1090,14 @@ fn configure(
   }
 }
 
-fn enable(state: State) -> #(State, Result(Nil, Refusal)) {
-  case result.map(grants(state), pairing.enable) {
+fn enable(
+  state: State,
+  measured: Option(String),
+) -> #(State, Result(Nil, Refusal)) {
+  let environment_relay = albedo_env.get("ALBEDO_IROH_RELAY")
+  case
+    result.map(grants(state), pairing.enable(_, environment_relay, measured))
+  {
     Error(reason) -> #(state, Error(reason))
     Ok(None) -> #(state, Ok(Nil))
     Ok(Some(next)) ->
@@ -1142,6 +1179,7 @@ fn request_invitation(
   caller: Caller,
   deadline: Int,
   name: Option(String),
+  measured: Option(String),
   reply: Subject(Result(Invitation, Refusal)),
 ) -> State {
   case albedo_clock.monotonic_ms() >= deadline {
@@ -1150,7 +1188,7 @@ fn request_invitation(
       state
     }
     False -> {
-      let #(state, outcome) = enable(state)
+      let #(state, outcome) = enable(state, measured)
       case acknowledged(state, outcome) {
         Error(reason) -> {
           process.send(reply, Error(reason))

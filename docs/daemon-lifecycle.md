@@ -79,12 +79,28 @@ The relay comes from the value you saved with
 `albedo pair config --relay <origin>` or with the **relay** field in **settings
 → pairing**. With no saved relay, the daemon reads `ALBEDO_IROH_RELAY` from its
 environment when the process starts. Home Manager sets that variable from
-`services.albedo.irohRelay`. With neither value, the daemon uses the built-in
-relay. The daemon does not check `ALBEDO_IROH_RELAY` when it starts. If
-`albedo-iroh` cannot use that relay, it exits, the daemon log names the relay,
-and the daemon tries again with a growing delay until you fix the value or save
-another relay. Each new invitation names the selected relay, and the browser
-connects to the relay its invitation names.
+`services.albedo.irohRelay`. With neither value, the daemon uses the relay it
+chose automatically, and before it has chosen one, the built-in US East relay.
+
+The daemon chooses automatically when the first invitation turns pairing on,
+with no saved relay, no `ALBEDO_IROH_RELAY`, and no app paired. It runs
+`albedo-iroh nearest`, which measures n0's four public relays from this computer
+and names the one with the lowest latency, within about eight seconds. The
+daemon saves that relay in `iroh-grants.json` before it starts `albedo-iroh`. If
+the measurement fails, it saves the built-in relay instead. The daemon log names
+the relay it chose, or says the measurement failed. n0 runs these relays and
+rate-limits them, so save your own relay if you need more.
+
+The saved choice does not change by itself. A paired app can reach the daemon
+only through the relay it paired with, so a choice that moved after a network
+change or a restart would cut off every paired app. Only clearing the relay
+measures again. A home whose `iroh-grants.json` predates the automatic choice
+keeps the US East relay, which its paired apps use, without measuring. The
+daemon does not check `ALBEDO_IROH_RELAY` when it starts. If `albedo-iroh`
+cannot use that relay, it exits, the daemon log names the relay, and the daemon
+tries again with a growing delay until you fix the value or save another relay.
+Each new invitation names the selected relay, and the browser connects to the
+relay its invitation names.
 
 `albedo-iroh` keeps its endpoint key in `iroh/` under the daemon home. The
 daemon gives the process a bearer token for its loopback calls. That token lasts
@@ -123,9 +139,11 @@ and every paired app needs a new invitation.
 
 The daemon saves the pairing on/off state and the list of paired apps in
 `iroh-grants.json`. The file is private. Version 1 stores the on/off state, the
-grants, and the public keys you revoked. The daemon flushes the file and its
-folder to disk before it reports a change as done, so a revoke or a disable it
-reported survives a power loss. If the folder cannot be flushed, the change
+grants, the public keys you revoked, the saved addresses, and `automatic_relay`,
+the relay the daemon chose. That field is null before the daemon chooses. A file
+without the field reads as the US East relay. The daemon flushes the file and
+its folder to disk before it reports a change as done, so a revoke or a disable
+it reported survives a power loss. If the folder cannot be flushed, the change
 still takes effect at once, but the daemon reports an error. It reports later
 pairing changes as failed until a flush succeeds. After a restart the daemon
 flushes the folder once more before it reports any pairing change, because the

@@ -19,6 +19,12 @@
 //// A revoke or a disable must also survive a crash once it is acknowledged.
 //// A stand-in grants file lets a test fail the directory sync after the new
 //// file is in place.
+////
+//// The relay chosen automatically is measured by the request that needs it,
+//// before it reaches the actor. The actor saves the measured relay when
+//// pairing first turns on, the built-in relay when measuring failed, and a
+//// new measurement only on a relay reset, which restarts the helper like any
+//// other relay change. Nothing else replaces the choice.
 
 import albedo/http/http_iroh
 import albedo/lifecycle/iroh.{type Caller, type Message, Local, Paired}
@@ -97,7 +103,7 @@ type File {
 fn disk() -> Subject(Disk) {
   let assert Ok(started) =
     actor.new(File(
-      Grants(False, dict.new(), [], None, None),
+      Grants(False, dict.new(), [], None, None, None),
       False,
       False,
       None,
@@ -160,7 +166,7 @@ fn harness_with(delivery_ms: Int) -> Harness {
 }
 
 fn empty() -> iroh_grants.Loaded {
-  iroh_grants.Loaded(Grants(False, dict.new(), [], None, None), True)
+  iroh_grants.Loaded(Grants(False, dict.new(), [], None, None, None), True)
 }
 
 fn harness_loading(delivery_ms: Int, loaded: iroh_grants.Loaded) -> Harness {
@@ -251,7 +257,10 @@ fn send_invite(
   caller: Caller,
 ) -> Subject(Result(pairing.Invitation, Refusal)) {
   let reply = process.new_subject()
-  process.send(harness.owner, iroh.Invite(caller, deadline(), None, reply))
+  process.send(
+    harness.owner,
+    iroh.Invite(caller, deadline(), None, None, reply),
+  )
   reply
 }
 
@@ -408,7 +417,10 @@ pub fn a_revoke_whose_directory_sync_fails_stays_in_force_test() -> Nil {
 /// A grants file from before a restart, which already records `phone` as
 /// removed. The save that wrote it may never have synced its directory.
 fn loaded_after_a_revoke() -> iroh_grants.Loaded {
-  iroh_grants.Loaded(Grants(True, dict.new(), [phone], None, None), False)
+  iroh_grants.Loaded(
+    Grants(True, dict.new(), [phone], None, None, Some(pairing.default_relay)),
+    False,
+  )
 }
 
 pub fn a_retried_revoke_after_a_restart_waits_for_the_directory_sync_test() -> Nil {
@@ -944,4 +956,139 @@ pub fn a_restart_during_a_move_keeps_the_old_relay_test() -> Nil {
   assert dict.has_key(visible.browsers, phone)
   use harness <- with(harness_loading(5000, iroh_grants.Loaded(visible, True)))
   assert listing(harness).addresses == before
+}
+
+// ---- The automatic relay ----
+
+const euc1 = "https://euc1-1.relay.n0.iroh.link/"
+
+const aps1 = "https://aps1-1.relay.n0.iroh.link/"
+
+fn invite_measured(
+  harness: Harness,
+  measured: Option(String),
+) -> Subject(Result(pairing.Invitation, Refusal)) {
+  let reply = process.new_subject()
+  process.send(
+    harness.owner,
+    iroh.Invite(Local, deadline(), None, measured, reply),
+  )
+  reply
+}
+
+fn saved_choice(harness: Harness) -> Option(String) {
+  process.call(harness.disk, 1000, Visible).automatic_relay
+}
+
+fn reset_measured(
+  harness: Harness,
+  caller: Caller,
+  measured: Option(String),
+) -> Result(pairing.Addresses, Refusal) {
+  iroh.call(harness.owner, iroh.Configure(
+    caller,
+    tag(harness),
+    pairing.Keep,
+    pairing.Remeasured(measured),
+    _,
+  ))
+}
+
+pub fn the_first_invitation_saves_the_measured_relay_once_test() -> Nil {
+  use harness <- with(harness())
+  assert listing(harness).measures
+  let _ = invite_measured(harness, Some(euc1))
+  let helper = started(harness)
+  // The helper starts on the measured relay, which is saved with pairing on.
+  assert helper.relay == euc1
+  assert saved_choice(harness) == Some(euc1)
+  let now = listing(harness)
+  assert !now.measures
+  assert now.addresses.relay == euc1
+  assert now.addresses.source == pairing.AutomaticRelay
+  // Turning pairing off and on again keeps the choice: a later measurement
+  // that reaches the actor is ignored.
+  let assert Ok(Nil) = iroh.call(harness.owner, iroh.Disable(Local, _))
+  assert !listing(harness).measures
+  let _ = invite_measured(harness, Some(aps1))
+  assert started(harness).relay == euc1
+  assert saved_choice(harness) == Some(euc1)
+}
+
+pub fn a_failed_measurement_saves_the_built_in_relay_test() -> Nil {
+  use harness <- with(harness())
+  let _ = invite_measured(harness, None)
+  assert started(harness).relay == pairing.default_relay
+  assert saved_choice(harness) == Some(pairing.default_relay)
+  assert listing(harness).addresses.source == pairing.AutomaticRelay
+}
+
+pub fn a_home_from_before_the_automatic_choice_keeps_its_relay_test() -> Nil {
+  let assert Ok(earlier) =
+    iroh_grants.decode(
+      "{\"version\":1,\"enabled\":true,\"browsers\":[],\"revoked\":[]}",
+    )
+  use harness <- with(harness_loading(5000, iroh_grants.Loaded(earlier, True)))
+  assert started(harness).relay == "https://use1-1.relay.n0.iroh.link/"
+  assert !listing(harness).measures
+  // An invitation carrying a measurement does not move it.
+  let _ = invite_measured(harness, Some(euc1))
+  settle(harness)
+  assert process.receive(harness.started, 0) == Error(Nil)
+  assert listing(harness).addresses.relay
+    == "https://use1-1.relay.n0.iroh.link/"
+  assert saved_choice(harness) == None
+}
+
+pub fn a_local_reset_saves_a_new_measurement_and_restarts_the_helper_test() -> Nil {
+  use harness <- with(harness())
+  let _ = invite_measured(harness, Some(euc1))
+  let first = started(harness)
+  // The same relay measured again changes nothing that runs.
+  let assert Ok(same) = reset_measured(harness, Local, Some(euc1))
+  assert same.relay == euc1
+  settle(harness)
+  assert process.receive(harness.started, 0) == Error(Nil)
+  assert running(first.port)
+  // Another relay is a relay change: saved, and the helper restarts there.
+  let assert Ok(moved_to) = reset_measured(harness, Local, Some(aps1))
+  assert moved_to.relay == aps1
+  assert moved_to.source == pairing.AutomaticRelay
+  assert saved_choice(harness) == Some(aps1)
+  assert started(harness).relay == aps1
+  assert !running(first.port)
+  // A reset whose measurement failed falls back to the built-in relay.
+  let assert Ok(fallback) = reset_measured(harness, Local, None)
+  assert fallback.relay == pairing.default_relay
+  assert saved_choice(harness) == Some(pairing.default_relay)
+}
+
+pub fn a_paired_reset_onto_another_relay_must_be_a_staged_move_test() -> Nil {
+  use harness <- with(harness())
+  let #(helper, _) = paired(harness, phone)
+  let before = saved_choice(harness)
+  assert code(reset_measured(harness, phone_via(helper, relay), Some(aps1)))
+    == Some("iroh_move_required")
+  assert saved_choice(harness) == before
+  assert running(helper.port)
+  // Through a staged move, the helper comes online on the measured relay
+  // first, and the choice is saved only once the app proves it.
+  let reply = process.new_subject()
+  process.send(
+    harness.owner,
+    iroh.PrepareMove(
+      phone_via(helper, relay),
+      tag(harness),
+      pairing.Remeasured(Some(aps1)),
+      reply,
+    ),
+  )
+  assert command(harness) == "move 1 " <> aps1
+  report(harness, helper, "online 1")
+  let assert Ok(iroh.Prepared(token:, relay: target, ..)) = moving(reply)
+  assert target == aps1
+  assert saved_choice(harness) == before
+  let assert Ok(addresses) = confirm(harness, phone_via(helper, aps1), token)
+  assert addresses.relay == aps1
+  assert saved_choice(harness) == Some(aps1)
 }

@@ -86,3 +86,28 @@ pub fn a_helper_answer_decides_the_check_test() -> Nil {
     == Error(iroh_relay.Refused)
   scratch.cleanup(root)
 }
+
+/// The measurement runs the same way: a helper that never answers is ended at
+/// the deadline, and only one of the candidates the daemon named counts as an
+/// answer, so a stray line never becomes the relay every app uses.
+pub fn only_a_named_candidate_is_the_nearest_relay_test() -> Nil {
+  let root = scratch.directory("albedo-relay-nearest-")
+  let candidates = ["https://a.example.org/", "https://b.example.org/"]
+  // The helper answers with its last argument, as the real one answers with
+  // whichever candidate is closest.
+  let last = helper(root, "last", "for relay; do :; done; echo \"$relay\"")
+  let other = helper(root, "other", "echo https://c.example.org/")
+  let fails = helper(root, "fails", "exit 1")
+  let silent = helper(root, "silent", "exec sleep 600")
+  assert iroh_relay.nearest_with(last, candidates, 5000)
+    == Ok("https://b.example.org/")
+  assert iroh_relay.nearest_with(other, candidates, 5000)
+    == Error(iroh_relay.Unavailable)
+  assert iroh_relay.nearest_with(fails, candidates, 5000)
+    == Error(iroh_relay.Unavailable)
+  let began = albedo_clock.monotonic_ms()
+  assert iroh_relay.nearest_with(silent, candidates, deadline_ms)
+    == Error(iroh_relay.Unavailable)
+  assert albedo_clock.monotonic_ms() - began < deadline_ms + 2000
+  scratch.cleanup(root)
+}

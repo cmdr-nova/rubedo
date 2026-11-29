@@ -11,7 +11,7 @@ const source = stripTypeScriptTypes(
     'utf8',
   ),
 );
-const { addressChange, nameFits, relayWouldChange } = await import(
+const { addressChange, nameFits, relayChange, shownRelay } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
@@ -55,8 +55,10 @@ test('a change names only edited fields and applying it twice changes nothing mo
 });
 
 // The daemon's relay is the saved one, else the environment's, else the
-// built-in one; clearing the field resets it to the environment's or the
-// built-in one. Each relay is one of a few, typed in any of its spellings.
+// automatic choice, else the built-in one. Clearing the field resets it to
+// the environment's, or, with none, measures the public relays again, which
+// the form cannot predict. Each relay is one of a few, typed in any of its
+// spellings.
 const relays = [
   builtin,
   'https://relay.example.org/',
@@ -79,19 +81,46 @@ test('the relay warning fires exactly when saving would move the relay', () => {
     fc.property(
       fc.option(relay),
       fc.option(relay),
+      fc.option(relay),
+      fc.boolean(),
       fc.option(fc.tuple(relay, fc.nat())),
-      (saved, environment, typed) => {
-        const reset = environment ?? builtin;
-        const current = saved ?? reset;
-        const destination = typed ? typed[0] : reset;
+      (saved, environment, chosen, enabled, typed) => {
+        const source = saved
+          ? 'saved'
+          : environment
+            ? 'environment'
+            : chosen
+              ? 'automatic'
+              : 'unchosen';
+        const current = saved ?? environment ?? chosen ?? builtin;
+        const listing = { relay: current, relay_source: source, enabled };
+        const shown = shownRelay(listing);
+        // Only before the daemon chose anything, with pairing off, is the
+        // field empty, so an untouched empty field changes nothing.
+        assert.equal(shown === '', source === 'unchosen' && !enabled);
         const draft = typed
           ? spellings[typed[0]][typed[1] % spellings[typed[0]].length]
           : '';
-        assert.equal(
-          relayWouldChange(current, draft, reset),
-          destination !== current,
+        const sent = addressChange(
+          { web_url: base.web_url, relay: shown },
+          {
+            relay: draft,
+          },
         );
-        assert.equal(relayWouldChange(current, undefined, reset), false);
+        const reset = environment ?? undefined;
+        const expected = !('relay' in sent)
+          ? 'none'
+          : typed
+            ? typed[0] === current
+              ? 'none'
+              : 'move'
+            : reset === undefined
+              ? 'measure'
+              : reset === current
+                ? 'none'
+                : 'move';
+        assert.equal(relayChange(current, shown, draft, reset), expected);
+        assert.equal(relayChange(current, shown, undefined, reset), 'none');
       },
     ),
     500,

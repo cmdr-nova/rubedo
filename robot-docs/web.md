@@ -173,8 +173,9 @@ too.
 The [iroh lifecycle actor](../apps/albedo/src/albedo/lifecycle/iroh.gleam) owns
 the pairing addresses. It saves them with the grants in `iroh-grants.json`. The
 addresses are the relay and the web address that invitations open. The web
-address defaults to `https://app.albedo.sh`. These addresses do not belong to a
-[persisted settings](settings.md) group.
+address defaults to `https://app.albedo.sh`. The relay defaults to one the
+daemon chooses; see [The automatic relay](#the-automatic-relay). These addresses
+do not belong to a [persisted settings](settings.md) group.
 
 `PATCH /server/iroh` changes the addresses for `albedo pair config` and for the
 pairing settings form. The request needs `If-Match` with the ETag from the
@@ -225,10 +226,11 @@ Address rules need care in two places:
   daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The
   ready callback stores the helper's reported relay the same way. ETags and the
   restart decision use that value. `pairing.Addresses` also carries
-  `default_relay`, the relay a reset goes to. A reset to anything but the
+  `default_relay`, the `ALBEDO_IROH_RELAY` a reset goes to, or none when a reset
+  measures again, and `source`. A reset onto an environment relay other than the
   built-in relay goes through the same helper check before anything is saved or
   the invitation is cancelled. The listing, the ETag, and the reset check all
-  read that one field. A browser that reviewed one reset target therefore cannot
+  read those fields. A browser that reviewed one reset target therefore cannot
   reset onto another after a restart changed `ALBEDO_IROH_RELAY`. An environment
   relay `relay_origin` refuses stays as written, and the companion's start logs
   it.
@@ -534,6 +536,47 @@ the paste box by default when `paired` is true. The user pastes the code, or the
 address the provider's page ended on. Read [authentication](auth.md) for the
 sign-in flows.
 
+### The automatic relay
+
+[`pairing`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) owns the relay
+order and the candidates. The relay in effect is the saved one, else
+`ALBEDO_IROH_RELAY`, else `automatic_relay` in the grants, else
+`pairing.default_relay` (US East). `pairing.candidate_relays` lists n0's four
+public relays. n0 runs and rate-limits them; user docs point people who need
+more to their own relay. The listing and every address reply name the source in
+`relay_source`: `saved`, `environment`, `automatic`, or `unchosen`.
+
+The choice is measured only in two cases. `pairing.measures` holds when pairing
+is off, nothing is saved or set, no choice is saved, and no app is paired; the
+invitation that turns pairing on then measures. A relay reset with no
+`ALBEDO_IROH_RELAY` measures again and reaches the actor as
+`pairing.Remeasured`. The HTTP handler runs the measurement in the request's own
+process, before it calls the actor, as it does for the other helper checks:
+[`iroh_relay.nearest`](../apps/albedo/src/albedo/lifecycle/iroh_relay.gleam)
+runs `albedo-iroh nearest <candidates>` with an 8-second deadline, and the
+helper's [`nearest`](../native/iroh/src/nearest.rs) reads iroh's own home relay
+choice from a throwaway endpoint. The actor never waits for the network. It
+decides again with `pairing.enable` or `pairing.configure` against its current
+state, so a measurement that raced another change is ignored or refused by the
+ETag. An invitation's deadline starts before the measurement, so the CLI's
+20-second wait still covers it.
+
+A failed measurement saves the built-in relay. Only a candidate is ever saved.
+The choice never changes on its own: a paired browser reaches the helper only
+through the relay it paired with. Do not measure at boot, on a timer, or after a
+network change. A grants file without `automatic_relay`, written before the
+automatic choice, reads as the US East relay, so existing pairings keep working.
+The encoder always writes the field, as null before a choice.
+
+A reset from the computer is a relay change like any other when the measured
+relay differs: the helper restarts and the open invitation is cancelled. A reset
+from a paired browser goes through the staged move with the measured relay, and
+a plain `PATCH` from it that would move is refused with `iroh_move_required`.
+`default_relay` appears in the listing only when `ALBEDO_IROH_RELAY` is set. The
+settings form shows `closest public relay` as the cleared field's placeholder
+without it, and warns that the relay is measured again rather than that it
+moves.
+
 ### Deploy the static site
 
 The repository builds a container image of the site from
@@ -663,11 +706,13 @@ end-to-end scenarios for them.
   callbacks for `albedo-iroh`. Change this test together with `paired_route`.
 - [`iroh_addresses_test`](../apps/albedo/test/albedo/http/iroh_addresses_test.gleam)
   fuzzes relay, web address, host, and name checks. It also checks that an
-  invitation's web address is refused before the pairing actor is asked.
+  invitation's web address is refused before the pairing actor is asked, and
+  that the handler measures the relays exactly when a choice is due.
 - The `pairing_addresses` contract
   ([pairing_addresses_test.py](../test/contract/pairing_addresses_test.py))
   checks that the CLI builds a link from every web address the daemon accepts,
-  and that the helper reads every accepted relay in the daemon's spelling.
+  and that the helper reads every accepted relay and every candidate relay in
+  the daemon's spelling.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)
   checks the `iroh-grants.json` codec.
 - [`iroh_actor_test`](../apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam)

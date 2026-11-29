@@ -9,7 +9,8 @@
 //// `web_address` is the daemon's policy alone. `web_address_checked` is
 //// what the daemon accepts: the policy, then the pairing helper's parser,
 //// which the peer finds through `ALBEDO_IROH_BIN`. `default` gives the
-//// daemon's built-in web address (`web_url`) or relay (`relay`), so the test
+//// daemon's built-in web address (`web_url`) or relay (`relay`), and
+//// `candidate_relays` the relays it measures to choose one, so the test
 //// checks the values the daemon ships instead of copies of them.
 
 import albedo/contract/peer
@@ -48,6 +49,10 @@ pub fn ops() -> List(peer.Op) {
         }
       }),
     ),
+    peer.Op(contract:, op: "candidate_relays", run: fn(cases) {
+      use _ <- list.map(cases)
+      json.array(pairing.candidate_relays, json.string)
+    }),
   ]
 }
 

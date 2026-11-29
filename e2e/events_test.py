@@ -5,6 +5,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import secrets
 import socket
 import struct
@@ -515,7 +516,8 @@ class EventsTest(unittest.TestCase):
                     method="PATCH",
                     headers={"If-Match": observed} if observed else {},
                 ) as response:
-                    return json.load(response)
+                    changed = json.load(response)
+                    return {key: changed[key] for key in ("web_url", "relay")}
 
             # A change must name the addresses it was made from.
             stale = read()[1]
@@ -585,8 +587,29 @@ class EventsTest(unittest.TestCase):
                 change({"web_url": "https://example.org"}, stale)
             with caught.exception as response:
                 self.assertEqual(response.code, 412)
-            # The listing names where a reset relay goes, for the settings form.
+            # With no ALBEDO_IROH_RELAY, a reset has no fixed target: it
+            # measures the public relays again and saves the closest. A
+            # stand-in answers the helper's measurement, so the test reaches
+            # no network, and passes everything else to the real helper.
             with app.api("/server/iroh/browsers") as response:
-                reset_to = json.load(response)["default_relay"]
-            self.assertEqual(change({"relay": None}), defaults)
-            self.assertEqual(addresses()["relay"], reset_to)
+                self.assertNotIn("default_relay", json.load(response))
+            nearest = "https://euc1-1.relay.n0.iroh.link/"
+            helper = os.environ["ALBEDO_IROH_BIN"]
+
+            def measuring(app: Albedo) -> None:
+                stand_in = app.root / "albedo-iroh-nearest"
+                stand_in.write_text(
+                    "#!/bin/sh\n"
+                    f'[ "$1" = nearest ] && {{ echo {nearest}; exit 0; }}\n'
+                    f'exec "{helper}" "$@"\n'
+                )
+                stand_in.chmod(0o755)
+                app.env["ALBEDO_IROH_BIN"] = str(stand_in)
+
+            app.restart(prepare=measuring)
+            self.assertEqual(change({"relay": None}), defaults | {"relay": nearest})
+            with app.api("/server/iroh/browsers") as response:
+                listing = json.load(response)
+            self.assertEqual(
+                (listing["relay"], listing["relay_source"]), (nearest, "automatic")
+            )

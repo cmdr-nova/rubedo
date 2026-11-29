@@ -14,6 +14,7 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/qr"
 	"albedo/cli/internal/testwire"
 )
@@ -35,7 +36,7 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 		case r.Method == http.MethodGet && r.URL.Path == "/server/iroh/browsers":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"observed"`)
-			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"web_url":"https://app.albedo.sh","relay":"` + relay + `","default_relay":"https://use1-1.relay.n0.iroh.link/"}`))
+			_, _ = w.Write([]byte(`{"browsers":[],"enabled":true,"web_url":"https://app.albedo.sh","relay":"` + relay + `","relay_source":"saved"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/server/iroh":
 			// A change is made from the addresses the command just read.
 			if got := r.Header.Get("If-Match"); got != `"observed"` {
@@ -49,7 +50,7 @@ func pairingDaemon(t *testing.T, relay, changed string, sent *[]string) Dependen
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("ETag", `"changed"`)
-			_, _ = w.Write([]byte(`{"web_url":"https://app.albedo.sh","relay":"` + changed + `"}`))
+			_, _ = w.Write([]byte(`{"web_url":"https://app.albedo.sh","relay":"` + changed + `","relay_source":"saved"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/server/iroh/invitations":
 			// The daemon answers with the address the invitation opens, which
 			// the command must use. This fake writes a given one in lowercase.
@@ -103,6 +104,35 @@ func TestPairConfigSendsOnlyNamedAddressesAndResetsDefault(t *testing.T) {
 		if !strings.Contains(output.String(), address) {
 			t.Errorf("output %q does not show %s", output.String(), address)
 		}
+	}
+}
+
+// pair config says where the relay came from, so a user can tell a relay the
+// daemon chose from one they saved. Each source reads differently, and every
+// relay in effect is named; before the first pairing none is yet.
+func TestPairConfigShowsWhereTheRelayCameFrom(t *testing.T) {
+	const relay = "https://euc1-1.relay.n0.iroh.link/"
+	seen := map[string]string{}
+	for _, test := range []struct {
+		source  string
+		enabled bool
+		named   bool
+	}{
+		{source: "saved", enabled: true, named: true},
+		{source: "environment", enabled: true, named: true},
+		{source: "automatic", enabled: true, named: true},
+		{source: "automatic", enabled: false, named: true},
+		{source: "unchosen", enabled: true, named: true},
+		{source: "unchosen", enabled: false},
+	} {
+		line := relayInUse(protocol.IrohAddresses{Relay: relay, RelaySource: test.source}, test.enabled)
+		if strings.Contains(line, relay) != test.named {
+			t.Errorf("%s (enabled %v): %q names the relay: %v", test.source, test.enabled, line, !test.named)
+		}
+		if other, ok := seen[line]; ok && other != test.source {
+			t.Errorf("%s and %s both read %q", test.source, other, line)
+		}
+		seen[line] = test.source
 	}
 }
 

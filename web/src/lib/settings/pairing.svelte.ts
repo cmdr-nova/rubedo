@@ -17,7 +17,7 @@ import {
   type PairingMove,
 } from '../api';
 import { encodeInvitation, InvitationError } from '../invitation';
-import { addressChange } from './pairing-addresses';
+import { addressChange, shownRelay } from './pairing-addresses';
 
 type Listing = Awaited<ReturnType<typeof pairingSettings>>;
 
@@ -61,7 +61,8 @@ export type PairedLink = {
  * says what it waits for: the computer reaching the new relay, this browser
  * connecting through it, or the computer's confirmation. Afterwards it says
  * whether the relay moved; a move that did not happen names why, and the old
- * relay stays in use.
+ * relay stays in use. `relay` is empty while the computer measures the public
+ * relays for a reset, before it knows which is closest.
  */
 type Move =
   | { step: 'preparing' | 'connecting' | 'confirming'; relay: string }
@@ -187,7 +188,10 @@ export class PairingStore {
       const saved = this.listing;
       if (!saved) return;
       const base = from ?? saved;
-      const { relay, ...others } = addressChange(base, edits);
+      const { relay, ...others } = addressChange(
+        { web_url: base.web_url, relay: shownRelay(base) },
+        edits,
+      );
       const stale = (failure: unknown) => {
         if (failure instanceof ApiError && failure.status === 412)
           callbacks.onStale();
@@ -209,7 +213,10 @@ export class PairingStore {
       }
       if (this.link && relay !== undefined) {
         this.phase = 'moving';
-        this.move = { step: 'preparing', relay: relay ?? saved.default_relay };
+        this.move = {
+          step: 'preparing',
+          relay: relay ?? saved.default_relay ?? '',
+        };
         let prepared: PairingMove | { relay: string };
         try {
           prepared = await preparePairingMove(etag, relay);
@@ -222,7 +229,7 @@ export class PairingStore {
           ) {
             this.move = {
               step: 'unchanged',
-              relay: relay ?? saved.default_relay,
+              relay: relay ?? saved.default_relay ?? '',
               why: 'computer',
             };
             return;
@@ -232,7 +239,7 @@ export class PairingStore {
             // confirms, so the relay stays as it was.
             this.move = {
               step: 'unchanged',
-              relay: relay ?? saved.default_relay,
+              relay: relay ?? saved.default_relay ?? '',
               why: 'lost',
             };
             return false;

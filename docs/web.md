@@ -364,10 +364,25 @@ invitations from settings and from the CLI use that address. Run
 `albedo pair --url <address>` to change the address for one invitation only.
 
 The **relay** field and `albedo pair config --relay <origin>` choose the relay
-that paired apps connect through. Change the relay and every paired app
-disconnects. Each app needs a new invitation after the change. A paired browser
-that changes the relay in its own settings is the exception: it keeps its
-pairing and moves to the new relay on its own.
+that paired apps connect through. Unless you choose one, your computer picks the
+closest of four public relays the first time you create an invitation, which
+adds a few seconds to that invitation. The relays are in US East, US West, the
+EU, and Asia Pacific. They belong to n0, the company that makes iroh, and n0
+limits how much traffic each user sends through them. If you need more, run your
+own relay and save it here. Settings shows **(chosen automatically)** next to a
+relay your computer picked, and `albedo pair config` prints the same.
+
+Your computer keeps that relay. It does not pick again on its own, even after
+you move to another place, because every paired app finds your computer only
+through the relay it paired with. A relay that changed by itself would cut off
+every paired app. To pick again, clear the relay field or run
+`albedo pair config --relay default`. If your computer cannot reach any of the
+public relays when it picks, it uses the US East relay and keeps that one.
+
+Change the relay and every paired app disconnects. Each app needs a new
+invitation after the change. A paired browser that changes the relay in its own
+settings is the exception: it keeps its pairing and moves to the new relay on
+its own.
 
 That move happens in steps, and the settings screen shows each one. Your
 computer first connects to the new relay as well, while the old relay keeps
@@ -382,9 +397,13 @@ both relays until it reconnects, and then uses the one your computer kept.
 Clear a field in settings or pass `default` to `albedo pair config` to stop
 using a saved address. The web address returns to `https://app.albedo.sh`. The
 relay returns to the daemon's `ALBEDO_IROH_RELAY` value when that value is set.
-Otherwise it returns to the built-in relay. The daemon refuses to clear the
-relay when `albedo-iroh` cannot use the `ALBEDO_IROH_RELAY` value, and keeps the
-relay in use. Run `albedo pair config` with no flags to print both addresses.
+Otherwise your computer measures the public relays again and uses the closest.
+When that relay differs from the one in use, it is a relay change like any
+other: every paired app needs a new invitation, and a paired browser moves in
+steps as described above. The daemon refuses to clear the relay when
+`albedo-iroh` cannot use the `ALBEDO_IROH_RELAY` value, and keeps the relay in
+use. Run `albedo pair config` with no flags to print both addresses and where
+the relay came from.
 
 ### Turn pairing off
 

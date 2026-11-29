@@ -278,6 +278,29 @@ class PairingAddressesTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), relay)
 
+    def test_the_helper_accepts_every_candidate_relay(self) -> None:
+        """The daemon saves whichever candidate the helper measures closest,
+        in the daemon's spelling, and starts the helper on it. A candidate the
+        helper reads differently would read as a relay move, and one it
+        refuses would stop pairing."""
+        [candidates] = self.peer.call("pairing_addresses", "candidate_relays", [{}])
+        [relay] = self.peer.call("pairing_addresses", "default", [{"value": "relay"}])
+        assert isinstance(candidates, list) and isinstance(relay, str)
+        self.assertIn(relay, candidates)
+        for candidate in candidates:
+            with self.subTest(candidate=candidate):
+                [accepted] = self.peer.call(
+                    "pairing_addresses", "relay_origin", [{"value": candidate}]
+                )
+                self.assertEqual(accepted, candidate)
+                run = subprocess.run(
+                    [self.helper, "relay", str(candidate)],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.strip(), candidate)
+
 
 if __name__ == "__main__":
     unittest.main()

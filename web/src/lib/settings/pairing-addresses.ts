@@ -30,18 +30,42 @@ function spelled(relay: string): string {
   }
 }
 
+/** Where the daemon's relay came from, as the pairing listing names it. */
+export type RelaySource = 'saved' | 'environment' | 'automatic' | 'unchosen';
+
 /**
- * Whether saving `draft` would move paired apps to another relay. An emptied
- * field goes back to `reset`, the relay the daemon uses with none saved.
+ * The relay the form shows: the relay in effect, or nothing before pairing
+ * first turns on with none chosen, since the daemon picks one then.
  */
-export function relayWouldChange(
+export function shownRelay(listing: {
+  relay: string;
+  relay_source: RelaySource;
+  enabled: boolean;
+}): string {
+  return listing.relay_source === 'unchosen' && !listing.enabled
+    ? ''
+    : listing.relay;
+}
+
+/**
+ * What saving `draft` does to the relay paired apps use. `current` is the
+ * relay in effect and `shown` what the field showed. An emptied field goes
+ * back to `reset`, the relay from the daemon's environment. With no `reset`,
+ * the daemon measures the public relays again, so the relay may or may not
+ * move: `measure`.
+ */
+export function relayChange(
   current: string,
+  shown: string,
   draft: string | undefined,
-  reset: string,
-): boolean {
-  if (draft === undefined) return false;
+  reset: string | undefined,
+): 'none' | 'move' | 'measure' {
+  if (draft === undefined) return 'none';
   const typed = draft.trim();
-  return spelled(typed || reset) !== spelled(current);
+  if (typed === shown) return 'none';
+  const destination = typed || reset;
+  if (destination === undefined) return 'measure';
+  return spelled(destination) === spelled(current) ? 'none' : 'move';
 }
 
 /** The most UTF-8 bytes the daemon takes in a paired app's name. */

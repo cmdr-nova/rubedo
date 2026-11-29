@@ -1889,6 +1889,9 @@ type IrohAddressPatch struct {
 type IrohAddresses struct {
 	Relay IrohRelay `json:"relay"`
 
+	// RelaySource Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect; the next invitation that turns pairing on with no app paired measures and chooses.
+	RelaySource IrohRelaySource `json:"relay_source"`
+
 	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. The daemon writes the scheme and host in lower case.
 	WebURL IrohWebURL `json:"web_url"`
 }
@@ -1914,12 +1917,15 @@ type IrohBrowserName = string
 type IrohBrowsers struct {
 	Browsers []IrohBrowser `json:"browsers"`
 
-	// DefaultRelay The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay.
-	DefaultRelay IrohRelay `json:"default_relay"`
+	// DefaultRelay The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY, when the daemon has it. Left out otherwise, and a reset then measures n0's public relays and chooses the closest.
+	DefaultRelay *IrohRelay `json:"default_relay,omitempty"`
 
 	// Enabled Whether pairing is on. The companion may still be starting.
 	Enabled bool      `json:"enabled"`
 	Relay   IrohRelay `json:"relay"`
+
+	// RelaySource Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect; the next invitation that turns pairing on with no app paired measures and chooses.
+	RelaySource IrohRelaySource `json:"relay_source"`
 
 	// WebURL The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. The daemon writes the scheme and host in lower case.
 	WebURL IrohWebURL `json:"web_url"`
@@ -1971,7 +1977,7 @@ type IrohMove struct {
 
 // IrohMoveRequest defines model for IrohMoveRequest.
 type IrohMoveRequest struct {
-	// Relay An HTTPS origin with no path, query, or fragment, or null for the default relay.
+	// Relay An HTTPS origin with no path, query, or fragment, or null for the default relay. A null relay with no default_relay measures n0's public relays first, and moves to the closest.
 	Relay *IrohRelay `json:"relay" nullable:"true"`
 }
 
@@ -1986,6 +1992,9 @@ type IrohRedemption struct {
 
 // IrohRelay defines model for IrohRelay.
 type IrohRelay = string
+
+// IrohRelaySource Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect; the next invitation that turns pairing on with no app paired measures and chooses.
+type IrohRelaySource = string
 
 // IrohRenameRequest defines model for IrohRenameRequest.
 type IrohRenameRequest struct {
@@ -6875,7 +6884,7 @@ type ClientInterface interface {
 
 	// ConfigurePairingWithBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay goes back to default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is checked the same way, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's public relays again and saves the closest as the automatic relay, or the built-in relay when measuring fails. That takes a few seconds, and is a relay change like any other when the closest relay differs.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6884,7 +6893,7 @@ type ClientInterface interface {
 
 	// ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 	//
-	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+	// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay goes back to default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is checked the same way, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's public relays again and saves the closest as the automatic relay, or the built-in relay when measuring fails. That takes a few seconds, and is a relay change like any other when the closest relay differs.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -6917,7 +6926,7 @@ type ClientInterface interface {
 
 	// CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 	//
-	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6926,7 +6935,7 @@ type ClientInterface interface {
 
 	// CreatePairingInvitation Turn pairing on and issue a five-minute invitation
 	//
-	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+	// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9971,7 +9980,7 @@ func (c *Client) DisablePairing(ctx context.Context, reqEditors ...RequestEditor
 
 // ConfigurePairingWithBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay goes back to default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is checked the same way, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's public relays again and saves the closest as the automatic relay, or the built-in relay when measuring fails. That takes a few seconds, and is a relay change like any other when the closest relay differs.
 //
 // Takes any type of body and a specified content type.
 //
@@ -9990,7 +9999,7 @@ func (c *Client) ConfigurePairingWithBody(ctx context.Context, params *Configure
 
 // ConfigurePairingWithApplicationMergePatchPlusJSONBody Choose the web address and relay used for pairing
 //
-// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+// A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay goes back to default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is checked the same way, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's public relays again and saves the closest as the automatic relay, or the built-in relay when measuring fails. That takes a few seconds, and is a relay change like any other when the closest relay differs.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
@@ -10073,7 +10082,7 @@ func (c *Client) RenamePairedBrowserWithApplicationMergePatchPlusJSONBody(ctx co
 
 // CreatePairingInvitationWithBody Turn pairing on and issue a five-minute invitation
 //
-// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10092,7 +10101,7 @@ func (c *Client) CreatePairingInvitationWithBody(ctx context.Context, contentTyp
 
 // CreatePairingInvitation Turn pairing on and issue a five-minute invitation
 //
-// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+// A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
 //
 // Takes a body of the `application/json` content type.
 //

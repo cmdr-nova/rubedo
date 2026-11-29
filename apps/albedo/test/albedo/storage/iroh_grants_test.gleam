@@ -4,8 +4,9 @@
 //// and read by the pure `encode` and `decode`, so this checks them directly:
 //// every generated value reads back equal; a document of another version is
 //// refused; unknown fields, which a newer daemon may add, are ignored without
-//// disturbing known ones; and arbitrary or truncated text never crashes the
-//// reader.
+//// disturbing known ones; a file from before the automatic relay choice,
+//// which has no `automatic_relay` field, keeps the relay those daemons used;
+//// and arbitrary or truncated text never crashes the reader.
 
 import albedo/storage/iroh_grants.{type Browser, type Grants, Browser, Grants}
 import albedo_property
@@ -58,7 +59,8 @@ fn grants() -> qcheck.Generator(Grants) {
     ),
     qcheck.generic_list(id(), qcheck.bounded_int(0, 4)),
   ))
-  use #(web_url, relay) <- qcheck.map(qcheck.tuple2(
+  use #(web_url, relay, automatic_relay) <- qcheck.map(qcheck.tuple3(
+    qcheck.option_from(text()),
     qcheck.option_from(text()),
     qcheck.option_from(text()),
   ))
@@ -69,6 +71,7 @@ fn grants() -> qcheck.Generator(Grants) {
     revoked:,
     web_url:,
     relay:,
+    automatic_relay:,
   )
 }
 
@@ -114,11 +117,14 @@ fn optional(key: String, value: Option(String)) -> List(#(String, Json)) {
   }
 }
 
+/// `grants` as a daemon would write them. With `earlier`, as a daemon from
+/// before the automatic relay choice wrote them, with no `automatic_relay`.
 fn document(
   version: Int,
   grants: Grants,
   extra: List(#(String, Json)),
   browser_extra: List(#(String, Json)),
+  earlier: Bool,
 ) -> String {
   let browsers =
     dict.values(grants.browsers)
@@ -135,6 +141,15 @@ fn document(
   json.object(
     list.flatten([
       extra,
+      case earlier {
+        True -> []
+        False -> [
+          #(
+            "automatic_relay",
+            json.nullable(grants.automatic_relay, json.string),
+          ),
+        ]
+      },
       optional("relay", grants.relay),
       optional("web_url", grants.web_url),
       [
@@ -150,21 +165,37 @@ fn document(
 
 pub fn unknown_fields_are_ignored_and_other_versions_refused_test() -> Nil {
   let generator =
-    qcheck.tuple4(
+    qcheck.tuple5(
       grants(),
       qcheck.from_weighted_generators(#(3, qcheck.return(1)), [
         #(1, qcheck.bounded_int(-2, 3)),
       ]),
       extras(),
       extras(),
+      qcheck.bool(),
     )
   albedo_property.run(800, generator, fn(input) {
-    let #(grants, version, extra, browser_extra) = input
+    let #(grants, version, extra, browser_extra, earlier) = input
     let read =
-      iroh_grants.decode(document(version, grants, extra, browser_extra))
-    let expected = case version {
-      1 -> Ok(grants)
-      _ -> Error(Nil)
+      iroh_grants.decode(document(
+        version,
+        grants,
+        extra,
+        browser_extra,
+        earlier,
+      ))
+    let expected = case version, earlier {
+      // Those daemons used this relay with none saved, and apps paired
+      // through it must keep reaching the helper.
+      1, True ->
+        Ok(
+          Grants(
+            ..grants,
+            automatic_relay: Some("https://use1-1.relay.n0.iroh.link/"),
+          ),
+        )
+      1, False -> Ok(grants)
+      _, _ -> Error(Nil)
     }
     assert read == expected as string.inspect(input)
   })

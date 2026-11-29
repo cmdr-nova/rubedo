@@ -281,7 +281,7 @@ fn system_step(world: World, op: Op) -> #(pairing.State, Outcome) {
   let grants = state.grants
   case op {
     Issue(name) -> {
-      let grants = option.unwrap(pairing.enable(grants), grants)
+      let grants = option.unwrap(pairing.enable(grants, "", None), grants)
       let pending =
         pairing.pending(code_for(world.issued + 1), name, world.monotonic)
       #(pairing.State(grants, Some(pending)), Done)
@@ -405,7 +405,10 @@ fn check(world: World, before: Grants, op: Op) -> Nil {
 fn replay(ops: List(Op), wall: Int) -> Nil {
   let world =
     World(
-      state: pairing.State(Grants(False, dict.new(), [], None, None), None),
+      state: pairing.State(
+        Grants(False, dict.new(), [], None, None, None),
+        None,
+      ),
       model: Model(False, dict.new(), dict.new(), [], None, None),
       // The VM's monotonic clock is often negative.
       monotonic: -576_460_000_000,
@@ -462,7 +465,7 @@ const y = "bbbbbbbb11111111111111111111111111111111111111111111111111111111"
 
 fn issued() -> pairing.State {
   pairing.State(
-    Grants(True, dict.new(), [], None, None),
+    Grants(True, dict.new(), [], None, None, None),
     Some(pairing.pending("live", None, 0)),
   )
 }

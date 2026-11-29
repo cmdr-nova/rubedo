@@ -1347,7 +1347,11 @@ paths:
       summary: Turn pairing on and issue a five-minute invitation
       description: >-
         A new invitation replaces the open one. A request with an invalid
-        web_url is refused before that, so the open invitation stays usable.
+        web_url is refused before that, so the open invitation stays usable. The
+        first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no
+        app paired, first measures n0's public relays and saves the closest as
+        the automatic relay, which takes a few seconds. When measuring fails,
+        the built-in relay is saved instead.
       tags:
         - server
       requestBody:
@@ -1388,7 +1392,7 @@ paths:
         '200':
           description:
             Successful result. The ETag validates the pairing addresses,
-            default_relay included.
+            relay_source and default_relay included.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -1561,9 +1565,13 @@ paths:
         change, so a change made from older addresses is refused. A relay is
         checked by the pairing helper's own parser and saved as the helper
         writes it: iroh_relay_refused when the helper refuses it, and
-        iroh_unavailable when the helper is missing. A null relay is checked the
-        same way against default_relay, and refused with iroh_relay_refused when
-        the helper refuses ALBEDO_IROH_RELAY.
+        iroh_unavailable when the helper is missing. A null relay goes back to
+        default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is
+        checked the same way, and refused with iroh_relay_refused when the
+        helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's
+        public relays again and saves the closest as the automatic relay, or the
+        built-in relay when measuring fails. That takes a few seconds, and is a
+        relay change like any other when the closest relay differs.
       tags:
         - server
       parameters:
@@ -10186,15 +10194,28 @@ components:
         The web client an invitation link opens. HTTPS, or HTTP on the loopback
         interface, with a host every supported browser can open. The daemon
         writes the scheme and host in lower case.
+    IrohRelaySource:
+      type: string
+      enum: [saved, environment, automatic, unchosen]
+      description: >-
+        Where the relay in effect comes from. saved: the user saved it.
+        environment: no relay is saved, and ALBEDO_IROH_RELAY names it.
+        automatic: the daemon chose it as the closest of n0's public relays, or
+        took the built-in relay when it could not measure; it stays until the
+        relay is reset. unchosen: nothing chose a relay yet, so the built-in
+        relay is in effect; the next invitation that turns pairing on with no
+        app paired measures and chooses.
     IrohAddresses:
       type: object
       additionalProperties: false
-      required: [web_url, relay]
+      required: [web_url, relay, relay_source]
       properties:
         web_url:
           $ref: '#/components/schemas/IrohWebUrl'
         relay:
           $ref: '#/components/schemas/IrohRelay'
+        relay_source:
+          $ref: '#/components/schemas/IrohRelaySource'
     IrohMoveRequest:
       type: object
       additionalProperties: false
@@ -10203,7 +10224,8 @@ components:
         relay:
           description: >-
             An HTTPS origin with no path, query, or fragment, or null for the
-            default relay.
+            default relay. A null relay with no default_relay measures n0's
+            public relays first, and moves to the closest.
           oneOf:
             - $ref: '#/components/schemas/IrohRelay'
             - type: 'null'
@@ -10269,16 +10291,19 @@ components:
     IrohBrowsers:
       type: object
       additionalProperties: false
-      required: [browsers, enabled, web_url, relay, default_relay]
+      required: [browsers, enabled, web_url, relay, relay_source]
       properties:
         web_url:
           $ref: '#/components/schemas/IrohWebUrl'
         relay:
           $ref: '#/components/schemas/IrohRelay'
+        relay_source:
+          $ref: '#/components/schemas/IrohRelaySource'
         default_relay:
           description:
             The relay in effect after the saved relay is reset to its default,
-            ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay.
+            ALBEDO_IROH_RELAY, when the daemon has it. Left out otherwise, and a
+            reset then measures n0's public relays and chooses the closest.
           allOf:
             - $ref: '#/components/schemas/IrohRelay'
         enabled:

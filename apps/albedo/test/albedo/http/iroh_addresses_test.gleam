@@ -403,6 +403,39 @@ fn invite_request(web_url: String) -> request.Request(BitArray) {
   >>)
 }
 
+/// What the handler did next, after answering the listing it reads before an
+/// invitation with one that measures nothing.
+fn next_outcome(
+  owner: process.Subject(iroh.Message),
+  answered: process.Subject(response.Response(mist.ResponseData)),
+) -> Outcome {
+  let outcome =
+    process.new_selector()
+    |> process.select_map(owner, Asked)
+    |> process.select_map(answered, Answered)
+    |> process.selector_receive_forever
+  case outcome {
+    Asked(iroh.ListBrowsers(_, reply)) -> {
+      process.send(reply, Ok(listing(unchosen(), False)))
+      next_outcome(owner, answered)
+    }
+    _ -> outcome
+  }
+}
+
+fn unchosen() -> pairing.Addresses {
+  pairing.Addresses(
+    web_url: pairing.default_web_url,
+    relay: pairing.default_relay,
+    source: pairing.UnchosenRelay,
+    default_relay: None,
+  )
+}
+
+fn listing(addresses: pairing.Addresses, measures: Bool) -> iroh.Listing {
+  iroh.Listing(True, [], addresses, measures)
+}
+
 fn body_json(reply: response.Response(mist.ResponseData)) -> String {
   let assert mist.Bytes(tree) = reply.body
   let assert Ok(text) = bit_array.to_string(bytes_tree.to_bit_array(tree))
@@ -427,11 +460,7 @@ pub fn an_invitation_web_address_is_checked_before_the_invitation_test() -> Nil 
           http_iroh.handle(operation, owner, iroh.Local, invite_request(value)),
         )
       })
-    let outcome =
-      process.new_selector()
-      |> process.select_map(owner, Asked)
-      |> process.select_map(answered, Answered)
-      |> process.selector_receive_forever
+    let outcome = next_outcome(owner, answered)
     let checked = case pairing.web_address(string.trim(value)) {
       Error(Nil) -> Error(iroh_relay.Refused)
       Ok(accepted) -> iroh_relay.check_web(accepted) |> result.replace(accepted)
@@ -516,10 +545,11 @@ pub fn a_reset_onto_a_relay_the_helper_refuses_changes_nothing_test() -> Nil {
     pairing.Addresses(
       web_url: pairing.default_web_url,
       relay: "https://relay.example.org/",
-      default_relay: "https://xn--0.example/",
+      source: pairing.SavedRelay,
+      default_relay: Some("https://xn--0.example/"),
     )
-  assert pairing.relay_origin(addresses.default_relay)
-    == Ok(addresses.default_relay)
+  assert pairing.relay_origin("https://xn--0.example/")
+    == Ok("https://xn--0.example/")
   let owner = process.new_subject()
   let answered = process.new_subject()
   let operation = http_iroh.operation(http.Patch, ["server", "iroh"])
@@ -535,7 +565,7 @@ pub fn a_reset_onto_a_relay_the_helper_refuses_changes_nothing_test() -> Nil {
     )
   })
   let assert Ok(iroh.ListBrowsers(_, reply)) = process.receive(owner, 5000)
-  process.send(reply, Ok(iroh.Listing(True, [], addresses)))
+  process.send(reply, Ok(listing(addresses, False)))
   let assert Ok(reply) = process.receive(answered, 10_000)
   let expected = case iroh_relay.executable() {
     Ok(_) -> #(400, "iroh_relay_refused")
@@ -546,6 +576,120 @@ pub fn a_reset_onto_a_relay_the_helper_refuses_changes_nothing_test() -> Nil {
   assert #(reply.status, code) == expected
   // Long enough for a Configure the handler sent before answering.
   assert process.receive(owner, 100) == Error(Nil)
+}
+
+// ---- When the relays are measured ----
+
+type Asks {
+  /// An invitation request, with the listing's `measures`.
+  Invites(measures: Bool)
+  /// An address change, made from these addresses.
+  Configures(body: String, from: pairing.Addresses, tag: String)
+}
+
+/// What reached the pairing actor after the listing, and how often the
+/// handler measured.
+type Measured {
+  Measured(message: iroh.Message, measurements: Int)
+  Refused(status: Int, measurements: Int)
+}
+
+fn measured_by(asks: Asks, answer: option.Option(String)) -> Measured {
+  let owner = process.new_subject()
+  let answered = process.new_subject()
+  let measurements = process.new_subject()
+  let nearest = fn() {
+    process.send(measurements, Nil)
+    answer
+  }
+  let #(operation, req, addresses, measures) = case asks {
+    Invites(measures) -> #(
+      http_iroh.operation(http.Post, ["server", "iroh", "invitations"]),
+      request.new()
+        |> request.set_method(http.Post)
+        |> request.set_header("content-type", "application/json")
+        |> request.set_body(<<"{}":utf8>>),
+      unchosen(),
+      measures,
+    )
+    Configures(body, from, tag) -> #(
+      http_iroh.operation(http.Patch, ["server", "iroh"]),
+      configure_request(body, tag),
+      from,
+      False,
+    )
+  }
+  let handler =
+    process.spawn_unlinked(fn() {
+      process.send(
+        answered,
+        http_iroh.handle_measuring(operation, owner, iroh.Local, req, nearest),
+      )
+    })
+  let assert Ok(iroh.ListBrowsers(_, reply)) = process.receive(owner, 5000)
+  process.send(reply, Ok(listing(addresses, measures)))
+  let outcome =
+    process.new_selector()
+    |> process.select_map(owner, Asked)
+    |> process.select_map(answered, Answered)
+    |> process.selector_receive(5000)
+  process.kill(handler)
+  let count = count(measurements, 0)
+  case outcome {
+    Ok(Asked(message)) -> Measured(message, count)
+    Ok(Answered(reply)) -> Refused(reply.status, count)
+    Error(Nil) -> panic as "the handler neither asked nor answered"
+  }
+}
+
+fn count(subject: process.Subject(Nil), seen: Int) -> Int {
+  case process.receive(subject, 0) {
+    Ok(Nil) -> count(subject, seen + 1)
+    Error(Nil) -> seen
+  }
+}
+
+/// The relays are measured, once, exactly when the daemon is about to choose
+/// one: an invitation that would turn pairing on with nothing chosen, or a
+/// relay reset with no `ALBEDO_IROH_RELAY` to reset to. The measured relay,
+/// or `None` when measuring failed, goes to the pairing actor with the
+/// request. A reset to the environment's relay, an invitation with a choice
+/// made, a web address change, and a stale change measure nothing.
+pub fn the_relays_are_measured_only_when_a_choice_is_due_test() -> Nil {
+  let euc1 = Some("https://euc1-1.relay.n0.iroh.link/")
+  let environment =
+    pairing.Addresses(
+      ..unchosen(),
+      source: pairing.EnvironmentRelay,
+      default_relay: Some(pairing.default_relay),
+    )
+  let current = pairing.addresses_tag(unchosen())
+  let assert Measured(iroh.Invite(measured: Some(relay), ..), 1) =
+    measured_by(Invites(True), euc1)
+  assert Some(relay) == euc1
+  let assert Measured(iroh.Invite(measured: None, ..), 1) =
+    measured_by(Invites(True), None)
+  let assert Measured(iroh.Invite(measured: None, ..), 0) =
+    measured_by(Invites(False), euc1)
+  let assert Measured(iroh.Configure(relay: pairing.Remeasured(chosen), ..), 1) =
+    measured_by(Configures("{\"relay\":null}", unchosen(), current), euc1)
+  assert chosen == euc1
+  let assert Measured(iroh.Configure(relay: pairing.Remeasured(None), ..), 1) =
+    measured_by(Configures("{\"relay\":null}", unchosen(), current), None)
+  let assert Measured(iroh.Configure(relay: pairing.Reset, ..), 0) =
+    measured_by(
+      Configures(
+        "{\"relay\":null}",
+        environment,
+        pairing.addresses_tag(environment),
+      ),
+      euc1,
+    )
+  let assert Measured(iroh.Configure(relay: pairing.Keep, ..), 0) =
+    measured_by(Configures("{\"web_url\":null}", unchosen(), current), euc1)
+  let assert Refused(412, 0) =
+    measured_by(Configures("{\"relay\":null}", unchosen(), "\"stale\""), euc1)
+  Nil
 }
 
 // ---- An invitation's expiry ----

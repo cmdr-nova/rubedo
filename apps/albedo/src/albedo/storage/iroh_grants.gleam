@@ -17,14 +17,22 @@ pub type Browser {
 
 pub type Grants {
   /// `web_url` and `relay` are `None` until the user chooses an address.
+  /// `automatic_relay` is the relay the daemon chose itself, `None` until it
+  /// chooses one. See `albedo/lifecycle/pairing.addresses`.
   Grants(
     enabled: Bool,
     browsers: Dict(String, Browser),
     revoked: List(String),
     web_url: Option(String),
     relay: Option(String),
+    automatic_relay: Option(String),
   )
 }
+
+/// The automatic choice a file without the `automatic_relay` field holds.
+/// Daemons before the automatic choice wrote no such field and always used
+/// this relay when none was saved, so their paired apps keep it.
+pub const earlier_automatic_relay = "https://use1-1.relay.n0.iroh.link/"
 
 /// What `load` read.
 pub type Loaded {
@@ -38,7 +46,7 @@ pub type Loaded {
 pub fn load(home: String) -> Result(Loaded, Nil) {
   use bytes <- result.try(albedo_file.read_optional(path(home)))
   case bytes {
-    None -> Ok(Loaded(Grants(False, dict.new(), [], None, None), True))
+    None -> Ok(Loaded(Grants(False, dict.new(), [], None, None, None), True))
     Some(bytes) -> {
       use content <- result.try(bit_array.to_string(bytes))
       decode(content) |> result.map(Loaded(_, False))
@@ -87,13 +95,20 @@ pub fn encode(grants: Grants) -> String {
       ],
       chosen("web_url", grants.web_url),
       chosen("relay", grants.relay),
+      // Always written, as null before a choice, because a file without
+      // the field reads as `earlier_automatic_relay`.
+      [
+        #("automatic_relay", json.nullable(grants.automatic_relay, json.string)),
+      ],
     ]),
   )
   |> json.to_string
 }
 
 /// Read the file's text. A version other than 1, or a missing or mistyped
-/// field, is refused. Unknown fields are ignored.
+/// field, is refused. Unknown fields are ignored. A missing
+/// `automatic_relay` reads as `earlier_automatic_relay`, and null as no
+/// choice yet.
 pub fn decode(content: String) -> Result(Grants, Nil) {
   json.parse(content, decoder()) |> result.replace_error(Nil)
 }
@@ -133,6 +148,11 @@ fn decoder() -> decode.Decoder(Grants) {
     None,
     decode.map(decode.string, Some),
   )
+  use automatic_relay <- decode.optional_field(
+    "automatic_relay",
+    Some(earlier_automatic_relay),
+    decode.optional(decode.string),
+  )
   decode.success(Grants(
     enabled,
     browsers
@@ -141,6 +161,7 @@ fn decoder() -> decode.Decoder(Grants) {
     revoked,
     web_url,
     relay,
+    automatic_relay,
   ))
 }
 

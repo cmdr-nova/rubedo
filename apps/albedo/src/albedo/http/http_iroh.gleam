@@ -182,6 +182,22 @@ pub fn handle(
   caller: Caller,
   req: Request(BitArray),
 ) -> Response(ResponseData) {
+  handle_measuring(operation, owner, caller, req, fn() {
+    option.from_result(iroh_relay.nearest())
+  })
+}
+
+/// `handle`, with `nearest` measuring the candidate relays. It runs in the
+/// request's own process, only when an invitation would turn pairing on with
+/// no relay chosen, or a relay reset chooses again. It returns the closest
+/// candidate, or `None` when it could not measure.
+pub fn handle_measuring(
+  operation: Operation,
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+  nearest: fn() -> option.Option(String),
+) -> Response(ResponseData) {
   let outcome = case operation {
     Invite -> {
       use #(name, web_url) <- result.try(
@@ -208,8 +224,16 @@ pub fn handle(
           |> result.try(helper_web_address)
           |> result.map(Some)
       })
+      // Measuring the relays counts against the invitation's own wait.
+      let deadline = iroh.invitation_deadline()
+      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
+      let measured = case listing.measures {
+        True -> nearest()
+        False -> None
+      }
       use invite <- result.try(
-        iroh.invite(owner, caller, name) |> result.map_error(refusal.failure),
+        iroh.invite(owner, caller, name, measured, deadline)
+        |> result.map_error(refusal.failure),
       )
       Ok(http_api.reply(
         201,
@@ -242,8 +266,13 @@ pub fn handle(
               "browsers",
               json.array(listing.browsers, iroh_grants.browser_json),
             ),
-            #("default_relay", json.string(listing.addresses.default_relay)),
-            ..addresses_json(listing.addresses)
+            ..list.append(
+              addresses_json(listing.addresses),
+              case listing.addresses.default_relay {
+                Some(relay) -> [#("default_relay", json.string(relay))]
+                None -> []
+              },
+            )
           ]),
         )
         |> response.set_header("etag", pairing.addresses_tag(listing.addresses)),
@@ -263,18 +292,19 @@ pub fn handle(
       )
       use web_url <- result.try(case web_url {
         pairing.Set(value) -> web_policy(value) |> result.map(pairing.Set)
-        pairing.Keep | pairing.Reset -> Ok(web_url)
+        pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
       })
       use #(observed, relay) <- result.try(relay_request(
         owner,
         caller,
         req,
         relay,
+        nearest,
       ))
       use web_url <- result.try(case web_url {
         pairing.Set(value) ->
           helper_web_address(value) |> result.map(pairing.Set)
-        pairing.Keep | pairing.Reset -> Ok(web_url)
+        pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
       })
       use addresses <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
@@ -294,6 +324,7 @@ pub fn handle(
         caller,
         req,
         relay,
+        nearest,
       ))
       use moving <- result.try(
         iroh.prepare_move(owner, caller, observed, relay)
@@ -469,6 +500,7 @@ fn addresses_json(addresses: pairing.Addresses) -> List(#(String, json.Json)) {
   [
     #("web_url", json.string(addresses.web_url)),
     #("relay", json.string(addresses.relay)),
+    #("relay_source", json.string(pairing.source_name(addresses.source))),
   ]
 }
 
@@ -485,14 +517,16 @@ fn change() -> decode.Decoder(pairing.Change) {
 
 /// The `If-Match` tag of a request that changes the relay, and the change
 /// as the helper writes it. A stale request is refused before the helper is
-/// asked about the relay, and a reset is checked against its target. The
-/// actor compares the tag again when it applies the change, because another
-/// change can land while the helper answers.
+/// asked about the relay, and a reset is checked against its target. A reset
+/// with no `ALBEDO_IROH_RELAY` measures the candidate relays here, and becomes
+/// `Remeasured`. The actor compares the tag again when it applies the change,
+/// because another change can land while the helper answers.
 fn relay_request(
   owner: Subject(Message),
   caller: Caller,
   req: Request(body),
   relay: pairing.Change,
+  nearest: fn() -> option.Option(String),
 ) -> Result(#(String, pairing.Change), http_api.Failure) {
   use relay <- result.try(case relay {
     pairing.Set(value) ->
@@ -501,7 +535,7 @@ fn relay_request(
       |> result.replace_error(http_api.invalid(
         "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
       ))
-    pairing.Keep | pairing.Reset -> Ok(relay)
+    pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(relay)
   })
   use observed <- result.try(if_match(req))
   use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
@@ -509,7 +543,7 @@ fn relay_request(
     observed != pairing.addresses_tag(listing.addresses),
     Error(refusal.failure(refusal.IrohAddressesChanged)),
   )
-  helper_checked(relay, listing.addresses.default_relay)
+  helper_checked(relay, listing.addresses.default_relay, nearest)
   |> result.map(fn(relay) { #(observed, relay) })
 }
 
@@ -518,24 +552,29 @@ const web_address_problem =
 
 /// A relay the daemon accepts goes to the pairing helper's own parser before
 /// it is saved, in the spelling the helper writes it. A reset is checked the
-/// same way against `reset_target`, the relay it moves to: a reset onto an
-/// `ALBEDO_IROH_RELAY` the helper refuses would drop a working relay and
-/// cancel the open invitation for a companion that cannot start.
+/// same way against `reset_target`, the `ALBEDO_IROH_RELAY` it moves to: a
+/// reset onto one the helper refuses would drop a working relay and cancel
+/// the open invitation for a companion that cannot start. With no
+/// `reset_target`, a reset measures the candidate relays, which the pairing
+/// address contract checks the helper accepts. A failed measurement still
+/// resets, onto `pairing.default_relay`.
 fn helper_checked(
   change: pairing.Change,
-  reset_target: String,
+  reset_target: option.Option(String),
+  nearest: fn() -> option.Option(String),
 ) -> Result(pairing.Change, http_api.Failure) {
-  case change {
-    pairing.Set(value) ->
+  case change, reset_target {
+    pairing.Set(value), _ ->
       helper_relay(value, "this relay") |> result.map(pairing.Set)
+    pairing.Reset, None -> Ok(pairing.Remeasured(nearest()))
     // The built-in relay ships with the daemon rather than coming from a
     // user, and the pairing address contract checks that the helper accepts
     // it.
-    pairing.Reset if reset_target == pairing.default_relay -> Ok(change)
-    pairing.Reset ->
-      helper_relay(reset_target, "the ALBEDO_IROH_RELAY setting")
+    pairing.Reset, Some(target) if target == pairing.default_relay -> Ok(change)
+    pairing.Reset, Some(target) ->
+      helper_relay(target, "the ALBEDO_IROH_RELAY setting")
       |> result.replace(change)
-    pairing.Keep -> Ok(change)
+    pairing.Keep, _ | pairing.Remeasured(_), _ -> Ok(change)
   }
 }
 

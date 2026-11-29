@@ -14,6 +14,10 @@
 //// much or little it writes. Its output is cut at a small cap, since a usable
 //// answer is one relay. The checking process waits for the answer, so a check
 //// never outlives its request by more than the deadline.
+////
+//// `nearest` runs the same way: the request that needs the automatic relay
+//// asks the helper to measure the candidates before it calls the pairing
+//// actor, so the actor never waits for the network.
 
 import albedo/lifecycle/pairing
 import albedo_env
@@ -21,6 +25,8 @@ import albedo_ports
 import albedo_ports/subprocess
 import albedo_protect
 import gleam/bit_array
+import gleam/io
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 
@@ -31,6 +37,11 @@ const refused_status = 65
 /// How long a check may take, from launch to exit. The helper answers from
 /// its parser alone, in milliseconds.
 const check_ms = 5000
+
+/// How long measuring the candidate relays may take, from launch to exit.
+/// The helper allows its measurement six seconds and its endpoint one more to
+/// close.
+const nearest_ms = 8000
 
 /// The most output a check keeps. A relay the daemon accepts is at most 512
 /// bytes, so a longer answer is not one.
@@ -69,6 +80,46 @@ pub fn check_with(
 ) -> Result(String, Problem) {
   case probe(binary, ["relay", relay], deadline_ms) {
     Ok(#(0, output)) -> canonical(output)
+    Ok(#(status, _)) if status == refused_status -> Error(Refused)
+    _ -> Error(Unavailable)
+  }
+}
+
+/// The candidate relay this computer reaches fastest, as the helper measures
+/// it, when the helper answers with one of `pairing.candidate_relays`. The
+/// outcome is written to the daemon's log, since it decides which relay every
+/// paired app uses.
+pub fn nearest() -> Result(String, Problem) {
+  let outcome = case executable() {
+    Error(Nil) -> Error(Unavailable)
+    Ok(binary) -> nearest_with(binary, pairing.candidate_relays, nearest_ms)
+  }
+  io.println_error(case outcome {
+    Ok(relay) -> "pairing: chose the relay " <> relay <> ", the closest one"
+    Error(_) ->
+      "pairing: could not measure the public relays, so pairing uses "
+      <> pairing.default_relay
+  })
+  outcome
+}
+
+/// `nearest` with the helper at `binary`, the candidates `candidates`, and a
+/// deadline of `deadline_ms`.
+pub fn nearest_with(
+  binary: String,
+  candidates: List(String),
+  deadline_ms: Int,
+) -> Result(String, Problem) {
+  case probe(binary, ["nearest", ..candidates], deadline_ms) {
+    Ok(#(0, output)) ->
+      case canonical(output) {
+        Ok(relay) ->
+          case list.contains(candidates, relay) {
+            True -> Ok(relay)
+            False -> Error(Unavailable)
+          }
+        Error(_) -> Error(Unavailable)
+      }
     Ok(#(status, _)) if status == refused_status -> Error(Refused)
     _ -> Error(Unavailable)
   }

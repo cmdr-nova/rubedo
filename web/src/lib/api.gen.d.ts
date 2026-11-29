@@ -486,7 +486,7 @@ export interface paths {
         put?: never;
         /**
          * Turn pairing on and issue a five-minute invitation
-         * @description A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable.
+         * @description A new invitation replaces the open one. A request with an invalid web_url is refused before that, so the open invitation stays usable. The first invitation with no relay saved or set by ALBEDO_IROH_RELAY, and no app paired, first measures n0's public relays and saves the closest as the automatic relay, which takes a few seconds. When measuring fails, the built-in relay is saved instead.
          */
         post: operations["createPairingInvitation"];
         delete?: never;
@@ -567,7 +567,7 @@ export interface paths {
         head?: never;
         /**
          * Choose the web address and relay used for pairing
-         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay is checked the same way against default_relay, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY.
+         * @description A field left out keeps its value, and null restores the default. A new relay restarts the companion and cancels the open invitation. Other apps paired through the old relay need a new invitation. A paired app moves the relay with preparePairingRelayMove instead, and a change from a paired app that would move the relay is refused with iroh_move_required. If-Match carries the ETag from the pairing listing or the last address change, so a change made from older addresses is refused. A relay is checked by the pairing helper's own parser and saved as the helper writes it: iroh_relay_refused when the helper refuses it, and iroh_unavailable when the helper is missing. A null relay goes back to default_relay, ALBEDO_IROH_RELAY, when the listing names one; it is checked the same way, and refused with iroh_relay_refused when the helper refuses ALBEDO_IROH_RELAY. Otherwise a null relay measures n0's public relays again and saves the closest as the automatic relay, or the built-in relay when measuring fails. That takes a few seconds, and is a relay change like any other when the closest relay differs.
          */
         patch: operations["configurePairing"];
         trace?: never;
@@ -2795,12 +2795,18 @@ export interface components {
         IrohRelay: string;
         /** @description The web client an invitation link opens. HTTPS, or HTTP on the loopback interface, with a host every supported browser can open. The daemon writes the scheme and host in lower case. */
         IrohWebUrl: string;
+        /**
+         * @description Where the relay in effect comes from. saved: the user saved it. environment: no relay is saved, and ALBEDO_IROH_RELAY names it. automatic: the daemon chose it as the closest of n0's public relays, or took the built-in relay when it could not measure; it stays until the relay is reset. unchosen: nothing chose a relay yet, so the built-in relay is in effect; the next invitation that turns pairing on with no app paired measures and chooses.
+         * @enum {string}
+         */
+        IrohRelaySource: "saved" | "environment" | "automatic" | "unchosen";
         IrohAddresses: {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
+            relay_source: components["schemas"]["IrohRelaySource"];
         };
         IrohMoveRequest: {
-            /** @description An HTTPS origin with no path, query, or fragment, or null for the default relay. */
+            /** @description An HTTPS origin with no path, query, or fragment, or null for the default relay. A null relay with no default_relay measures n0's public relays first, and moves to the closest. */
             relay: components["schemas"]["IrohRelay"] | null;
         };
         IrohMove: {
@@ -2838,8 +2844,9 @@ export interface components {
         IrohBrowsers: {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
-            /** @description The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY when the daemon has it, else the built-in relay. */
-            default_relay: components["schemas"]["IrohRelay"];
+            relay_source: components["schemas"]["IrohRelaySource"];
+            /** @description The relay in effect after the saved relay is reset to its default, ALBEDO_IROH_RELAY, when the daemon has it. Left out otherwise, and a reset then measures n0's public relays and chooses the closest. */
+            default_relay?: components["schemas"]["IrohRelay"];
             /** @description Whether pairing is on. The companion may still be starting. */
             enabled: boolean;
             browsers: components["schemas"]["IrohBrowser"][];
@@ -8385,7 +8392,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful result. The ETag validates the pairing addresses, default_relay included. */
+            /** @description Successful result. The ETag validates the pairing addresses, relay_source and default_relay included. */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];

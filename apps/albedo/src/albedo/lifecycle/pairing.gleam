@@ -27,10 +27,20 @@ pub const invitation_seconds = 300
 /// The site an invitation link opens unless the user saved another.
 pub const default_web_url = "https://app.albedo.sh"
 
-/// The relay used when none is saved and `ALBEDO_IROH_RELAY` is empty. The
-/// daemon owns this default and always names the relay when it starts the
-/// helper. A saved relay comes first, then `ALBEDO_IROH_RELAY`, then this.
+/// The relay used when nothing else chose one, and when measuring the
+/// candidates fails. The daemon owns this default and always names the relay
+/// when it starts the helper. See `addresses` for the order.
 pub const default_relay = "https://use1-1.relay.n0.iroh.link/"
+
+/// The relays the daemon measures to choose one automatically: n0's four
+/// public relays, in the spelling `relay_origin` writes. n0 runs and
+/// rate-limits them; a user who needs more saves or sets their own relay.
+pub const candidate_relays = [
+  default_relay,
+  "https://usw1-1.relay.n0.iroh.link/",
+  "https://euc1-1.relay.n0.iroh.link/",
+  "https://aps1-1.relay.n0.iroh.link/",
+]
 
 pub type Endpoint {
   Endpoint(id: String, relay: String)
@@ -69,18 +79,44 @@ pub type State {
 }
 
 /// The addresses in effect: the web client an invitation opens and the relay
-/// the companion registers with. `default_relay` is where a reset relay goes,
-/// `default_relay_for` of the environment, so the listing, the ETag, and the
-/// check of a reset all read one value.
+/// the companion registers with, with where that relay came from.
+/// `default_relay` is where a reset relay goes when that is known: the
+/// `ALBEDO_IROH_RELAY` value. It is `None` when a reset measures the
+/// candidates again. The listing, the ETag, and the check of a reset all read
+/// these values.
 pub type Addresses {
-  Addresses(web_url: String, relay: String, default_relay: String)
+  Addresses(
+    web_url: String,
+    relay: String,
+    source: RelaySource,
+    default_relay: Option(String),
+  )
+}
+
+/// Where the relay in effect came from, in the order `addresses` reads them.
+pub type RelaySource {
+  /// The user saved it.
+  SavedRelay
+  /// `ALBEDO_IROH_RELAY` names it.
+  EnvironmentRelay
+  /// The daemon chose it: the closest candidate, or `default_relay` when
+  /// measuring failed. It stays until the relay is reset, because a relay
+  /// that moved would cut off every paired app.
+  AutomaticRelay
+  /// Nothing chose a relay yet, so `default_relay` is in effect. Turning
+  /// pairing on with no app paired measures the candidates.
+  UnchosenRelay
 }
 
 /// One address in a configure request. `Reset` returns it to the default.
+/// `Remeasured` resets the relay to the automatic choice and saves the closest
+/// candidate as that choice: `measured`, or `default_relay` when measuring
+/// failed. A `Reset` of the relay keeps the saved automatic choice.
 pub type Change {
   Keep
   Reset
   Set(String)
+  Remeasured(measured: Option(String))
 }
 
 /// The largest expiry an invitation can carry: both writers pack it in 32
@@ -239,12 +275,55 @@ pub fn rename(
   }
 }
 
+/// Whether turning pairing on now measures the candidate relays: pairing is
+/// off, no relay is saved or set by `environment_relay`, no automatic choice
+/// is saved yet, and no app is paired. A paired app reaches the relay in
+/// effect, so a choice made with one paired keeps that relay.
+pub fn measures(grants: Grants, environment_relay: String) -> Bool {
+  !grants.enabled
+  && grants.relay == None
+  && environment_relay == ""
+  && grants.automatic_relay == None
+  && dict.is_empty(grants.browsers)
+}
+
 /// The grants to save when an invitation is requested, or `None` when
-/// pairing is already on.
-pub fn enable(grants: Grants) -> Option(Grants) {
-  case grants.enabled {
-    True -> None
-    False -> Some(Grants(..grants, enabled: True))
+/// pairing is already on. When the automatic relay is about to come into
+/// effect with no choice saved, the choice is saved with it: `measured`, the
+/// closest candidate, when `measures` holds, and otherwise the relay in effect
+/// now, `default_relay`. The caller measures only when `measures` holds, and
+/// passes `None` when measuring failed.
+pub fn enable(
+  grants: Grants,
+  environment_relay: String,
+  measured: Option(String),
+) -> Option(Grants) {
+  use <- bool.guard(grants.enabled, None)
+  let automatic_relay = case
+    grants.automatic_relay,
+    grants.relay,
+    environment_relay
+  {
+    None, None, "" ->
+      Some(case measures(grants, environment_relay) {
+        True -> choice(measured)
+        False -> default_relay
+      })
+    _, _, _ -> grants.automatic_relay
+  }
+  Some(Grants(..grants, enabled: True, automatic_relay:))
+}
+
+/// The automatic choice to save for a measurement: the measured relay when
+/// it is a candidate, else `default_relay`.
+pub fn choice(measured: Option(String)) -> String {
+  case measured {
+    Some(relay) ->
+      case list.contains(candidate_relays, relay) {
+        True -> relay
+        False -> default_relay
+      }
+    None -> default_relay
   }
 }
 
@@ -258,28 +337,41 @@ pub fn disable(state: State) -> Option(State) {
 }
 
 /// The addresses in effect for `grants`. `environment_relay` is the value of
-/// `ALBEDO_IROH_RELAY`, or empty. A saved or environment relay is read in the
-/// spelling `relay_origin` writes, as the companion reports it, so two
-/// spellings of one relay never read as a move. A relay `relay_origin`
-/// refuses is kept as written, so the companion's start can name it.
+/// `ALBEDO_IROH_RELAY`, or empty. The relay in effect is the saved one, else
+/// the environment's, else the saved automatic choice, else `default_relay`.
+/// A relay is read in the spelling `relay_origin` writes, as the companion
+/// reports it, so two spellings of one relay never read as a move. A relay
+/// `relay_origin` refuses is kept as written, so the companion's start can
+/// name it.
 pub fn addresses(grants: Grants, environment_relay: String) -> Addresses {
-  let reset = default_relay_for(environment_relay)
+  let #(relay, source) = case
+    grants.relay,
+    environment_relay,
+    grants.automatic_relay
+  {
+    Some(saved), _, _ -> #(canonical_relay(saved), SavedRelay)
+    None, "", Some(chosen) -> #(canonical_relay(chosen), AutomaticRelay)
+    None, "", None -> #(default_relay, UnchosenRelay)
+    None, environment, _ -> #(canonical_relay(environment), EnvironmentRelay)
+  }
   Addresses(
     web_url: option.unwrap(grants.web_url, default_web_url),
-    relay: case grants.relay {
-      Some(saved) -> canonical_relay(saved)
-      None -> reset
+    relay:,
+    source:,
+    default_relay: case environment_relay {
+      "" -> None
+      environment -> Some(canonical_relay(environment))
     },
-    default_relay: reset,
   )
 }
 
-/// The relay in effect once the saved one is reset: `environment_relay`,
-/// the value of `ALBEDO_IROH_RELAY`, or the default when that is empty.
-pub fn default_relay_for(environment_relay: String) -> String {
-  case environment_relay {
-    "" -> default_relay
-    relay -> canonical_relay(relay)
+/// The name of `source` in the API and in the ETag.
+pub fn source_name(source: RelaySource) -> String {
+  case source {
+    SavedRelay -> "saved"
+    EnvironmentRelay -> "environment"
+    AutomaticRelay -> "automatic"
+    UnchosenRelay -> "unchosen"
   }
 }
 
@@ -289,15 +381,18 @@ pub fn canonical_relay(relay: String) -> String {
 }
 
 /// The validator a client sends back to change the addresses it read. It
-/// covers where a reset relay goes, so a client that reviewed one reset target
-/// cannot reset onto another after the environment changed.
+/// covers where the relay came from and where a reset relay goes, so a client
+/// that reviewed one reset target cannot reset onto another after the
+/// environment changed.
 pub fn addresses_tag(addresses: Addresses) -> String {
   etag.strong(
     addresses.web_url
     <> "\n"
     <> addresses.relay
     <> "\n"
-    <> addresses.default_relay,
+    <> source_name(addresses.source)
+    <> "\n"
+    <> option.unwrap(addresses.default_relay, ""),
   )
 }
 
@@ -329,6 +424,10 @@ pub fn configure(
       ..grants,
       web_url: changed(web_url, grants.web_url),
       relay: changed(relay, grants.relay),
+      automatic_relay: case relay {
+        Remeasured(measured) -> Some(choice(measured))
+        Keep | Reset | Set(_) -> grants.automatic_relay
+      },
     )
   let chosen = addresses(next, environment_relay)
   let save = next != grants
@@ -343,7 +442,7 @@ pub fn configure(
 fn changed(change: Change, saved: Option(String)) -> Option(String) {
   case change {
     Keep -> saved
-    Reset -> None
+    Reset | Remeasured(_) -> None
     Set(value) -> Some(value)
   }
 }

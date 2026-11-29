@@ -16,7 +16,7 @@
     type Proof,
   } from '../iroh-transport';
   import { onApiReconnect } from '../transport';
-  import { nameFits, relayWouldChange } from './pairing-addresses';
+  import { nameFits, relayChange, shownRelay } from './pairing-addresses';
   import { PairingStore, type PairedLink } from './pairing.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
 
@@ -83,7 +83,8 @@
         now &&
         editingFrom &&
         editingFrom.etag !== now.etag &&
-        !relayWouldChange(now.relay, relay, now.default_relay) &&
+        relayChange(now.relay, shownRelay(now), relay, now.default_relay) !==
+          'move' &&
         (webUrl === undefined || webUrl.trim() === now.web_url)
       )
         forget();
@@ -151,6 +152,10 @@
   }
 </script>
 
+{#snippet where(relay: string)}
+  {#if relay}<code>{relay}</code>{:else}the closest public relay{/if}
+{/snippet}
+
 {#snippet confirmation(action: string)}
   <div class="actions">
     <button disabled={settings.busy} onclick={() => (confirming = undefined)}
@@ -198,6 +203,12 @@
 {:else if settings.listing}
   {@const listing = settings.listing}
   {@const move = settings.move}
+  {@const change = relayChange(
+    listing.relay,
+    shownRelay(listing),
+    relay,
+    listing.default_relay,
+  )}
   <div class="panels">
     {#if move}
       <div
@@ -222,7 +233,7 @@
         </p>
         <p class="sub">
           {#if move.step === 'preparing'}
-            waiting for your computer to reach <code>{move.relay}</code>. the
+            waiting for your computer to reach {@render where(move.relay)}. the
             old relay stays in use meanwhile.
           {:else if move.step === 'connecting'}
             connecting this browser through <code>{move.relay}</code>. the old
@@ -235,9 +246,9 @@
             paired apps need a new invitation.
           {:else if move.step === 'unchanged'}
             {#if move.why === 'computer'}
-              your computer couldn’t reach <code>{move.relay}</code>.
+              your computer couldn’t reach {@render where(move.relay)}.
             {:else if move.why === 'browser'}
-              this browser couldn’t reach <code>{move.relay}</code>.
+              this browser couldn’t reach {@render where(move.relay)}.
             {:else if move.why === 'expired'}
               the move wasn’t confirmed in time.
             {:else}
@@ -307,20 +318,31 @@
             /></label
           >
           <label
-            ><span>relay</span><input
+            ><span
+              >relay {#if listing.relay_source === 'automatic'}<em
+                  >(chosen automatically)</em
+                >{:else if listing.relay_source === 'environment'}<em
+                  >(from ALBEDO_IROH_RELAY)</em
+                >{:else if listing.relay_source === 'unchosen'}<em
+                  >{listing.enabled
+                    ? '(built-in)'
+                    : '(chosen when you pair)'}</em
+                >{/if}</span
+            ><input
               id="pairing-relay"
               type="url"
               maxlength={512}
-              placeholder={listing.default_relay}
+              placeholder={listing.default_relay ?? 'closest public relay'}
               aria-describedby="relay-note"
-              value={relay ?? listing.relay}
+              value={relay ?? shownRelay(listing)}
               disabled={settings.busy}
+              data-source={listing.relay_source}
               oninput={(event) => edit('relay', event.currentTarget.value)}
             /></label
           >
         </div>
-        {#if relayWouldChange(listing.relay, relay, listing.default_relay)}
-          <p class="warn" id="relay-note">
+        {#if change === 'move'}
+          <p class="warn" id="relay-note" data-change="move">
             {#if link}
               a new relay disconnects every other paired app. each one needs a
               new invitation. this browser checks it can connect through the new
@@ -329,6 +351,11 @@
               a new relay disconnects every paired app. each one needs a new
               invitation.
             {/if}
+          </p>
+        {:else if change === 'measure'}
+          <p class="warn" id="relay-note" data-change="measure">
+            your computer picks the closest public relay again. if it differs,
+            {link ? 'every other paired app' : 'every paired app'} needs a new invitation.
           </p>
         {/if}
         <div class="inline">

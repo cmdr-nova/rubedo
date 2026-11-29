@@ -75,6 +75,7 @@ const listing = (fields = {}) => ({
   browsers: [],
   web_url: 'https://app.albedo.sh',
   relay: oldRelay,
+  relay_source: 'saved',
   etag: '"e1"',
   ...fields,
 });
@@ -526,4 +527,32 @@ test('a stale read that fails does not report over a newer one', async () => {
   await focus;
   assert.equal(store.error, '');
   assert.equal(store.listing.etag, '"e2"');
+});
+
+test('a reset from a paired browser with no fixed target names no relay until the computer measures', async () => {
+  const link = pairedLink();
+  const store = await started(link);
+  reply('prepare', new api.ApiError(503, 'iroh_relay_unreachable', 'no relay'));
+  reply('read', listing());
+  await store.create('tablet', { relay: '' }, undefined, callbacks());
+  // The reset goes to the computer as a staged move, never as a plain change.
+  assert.deepEqual(names(), ['prepare', 'read']);
+  assert.equal(api.calls[0][2], null);
+  assert.deepEqual(store.move, {
+    step: 'unchanged',
+    relay: '',
+    why: 'computer',
+  });
+});
+
+test('an empty relay field before the first pairing changes nothing', async () => {
+  const store = await started(undefined);
+  api.reset();
+  reply('read', listing({ enabled: false, relay_source: 'unchosen' }));
+  await store.refresh();
+  api.calls.length = 0;
+  reply('invite', invitation());
+  reply('read', listing());
+  await store.create('', { relay: '' }, undefined, callbacks());
+  assert.deepEqual(names(), ['invite', 'read']);
 });

@@ -117,9 +117,14 @@ through a relay. This shows which web client and relay are in use. They only
 need changing if you host your own: pass --url or --relay to save a different
 one.
 
+Unless you choose one, the daemon picks the closest of n0's public relays when
+you first pair, and keeps it. n0 runs these relays and limits how much each
+user sends through them, so save your own relay if you need more.
+
 The word default clears the saved value. The web client goes back to the
 built-in one. The relay goes back to the daemon's ALBEDO_IROH_RELAY setting if
-it has one, and otherwise to the built-in relay.
+it has one. Otherwise the daemon measures the public relays again and picks
+the closest.
 
 A new relay disconnects paired apps. Each one needs a new invitation.`,
 		Args: cobra.NoArgs,
@@ -139,13 +144,13 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 			if err != nil {
 				return err
 			}
-			addresses := protocol.IrohAddresses{WebURL: listing.WebURL, Relay: listing.Relay}
+			addresses := protocol.IrohAddresses{WebURL: listing.WebURL, Relay: listing.Relay, RelaySource: listing.RelaySource}
 			if cmd.Flags().Changed("url") || cmd.Flags().Changed("relay") {
 				if addresses, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
 					return err
 				}
 			}
-			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", addresses.WebURL, addresses.Relay); err != nil {
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", addresses.WebURL, relayInUse(addresses, listing.Enabled)); err != nil {
 				return err
 			}
 			if addresses.Relay != listing.Relay {
@@ -157,6 +162,24 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 	command.Flags().StringVar(&webURL, "url", "", "address of the web client that invitation links open")
 	command.Flags().StringVar(&relay, "relay", "", "HTTPS origin of the relay paired apps connect through")
 	return command
+}
+
+// relayInUse names the relay paired apps use and where it came from. Before
+// pairing first turns on with nothing chosen, there is no relay yet: the
+// daemon measures when you pair.
+func relayInUse(addresses protocol.IrohAddresses, enabled bool) string {
+	switch addresses.RelaySource {
+	case "automatic":
+		return addresses.Relay + " (closest public relay, chosen automatically)"
+	case "environment":
+		return addresses.Relay + " (from ALBEDO_IROH_RELAY)"
+	case "unchosen":
+		if !enabled {
+			return "the closest public relay, chosen when you pair"
+		}
+		return addresses.Relay + " (built-in)"
+	}
+	return addresses.Relay
 }
 
 // addressChange is the patch field for one address flag. The word default
