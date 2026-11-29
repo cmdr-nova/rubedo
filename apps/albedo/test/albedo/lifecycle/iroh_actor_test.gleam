@@ -43,6 +43,11 @@ const endpoint_id =
 
 const relay = "https://relay.example/"
 
+/// How long a test waits for something the actor is expected to do. The wait
+/// ends as soon as it happens. Starting the stand-in helper took more than a
+/// second once, while the full gate loaded every core.
+const wait_ms = 15_000
+
 type Harness {
   Harness(
     name: process.Name(Message),
@@ -140,7 +145,7 @@ fn harness_with(delivery_ms: Int) -> Harness {
       },
       load: fn() { Ok(Grants(False, dict.new(), [], None, None)) },
       save: fn(grants) { process.call(disk, 15_000, Save(grants, _)) },
-      sync: fn() { process.call(disk, 1000, Sync) },
+      sync: fn() { process.call(disk, wait_ms, Sync) },
       delivery_ms:,
       ingress:,
     )
@@ -155,7 +160,7 @@ fn next_helper(harness: Harness) -> String {
 }
 
 fn started(harness: Harness) -> Helper {
-  let assert Ok(helper) = process.receive(harness.started, 1000)
+  let assert Ok(helper) = process.receive(harness.started, wait_ms)
   helper
 }
 
@@ -194,7 +199,7 @@ fn ready(harness: Harness, credential: String) -> Nil {
 fn answer(
   reply: Subject(Result(pairing.Invitation, Refusal)),
 ) -> Result(pairing.Invitation, Refusal) {
-  let assert Ok(outcome) = process.receive(reply, 2000)
+  let assert Ok(outcome) = process.receive(reply, wait_ms)
   outcome
 }
 
@@ -458,7 +463,7 @@ pub fn a_wrong_credential_is_refused_without_waiting_for_a_busy_actor_test() -> 
   assert process.receive(answered, 50) == Error(Nil)
   process.send(release, Nil)
   let assert Ok(Ok(Paired(signer: signer, ..))) =
-    process.receive(answered, 2000)
+    process.receive(answered, wait_ms)
   assert signer == phone
   // A relay move replaces the helper, and the old credential stops at once.
   let _ = move_relay(harness, Local)
