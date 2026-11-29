@@ -36,20 +36,31 @@ pub fn ask(headers: &mut Vec<(String, String)>) {
     headers.push(("accept-encoding".into(), "zstd".into()));
 }
 
-/// Whether a response's body is zstd. When it is, drops `content-encoding`
-/// and the `content-length` of the coded bytes, so the headers describe the
-/// body the decoder yields.
+/// Whether a response's body is zstd, which is when its `content-encoding`
+/// fields, read in order as one list, name zstd and nothing else. When it is,
+/// drops `content-encoding` and the `content-length` of the coded bytes, so
+/// the headers describe the body the decoder yields. Any other coding list
+/// leaves the body and every header as they arrived, as `fetch` does with a
+/// coding it cannot decode, so the page never sees partly decoded bytes
+/// labeled as decoded.
 pub fn coded(headers: &mut Vec<(String, String)>) -> bool {
-    let coded = headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("content-encoding") && value.trim().eq_ignore_ascii_case("zstd")
-    });
-    if coded {
+    let mut codings = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+        .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .filter(|coding| !coding.is_empty());
+    let zstd = codings
+        .next()
+        .is_some_and(|coding| coding.eq_ignore_ascii_case("zstd"))
+        && codings.next().is_none();
+    if zstd {
         headers.retain(|(name, _)| {
             !name.eq_ignore_ascii_case("content-encoding")
                 && !name.eq_ignore_ascii_case("content-length")
         });
     }
-    coded
+    zstd
 }
 
 /// A coded body that is not a zstd stream this decoder accepts: corrupt,
@@ -555,16 +566,61 @@ mod tests {
         let mut events = vec![header("accept", "Text/Event-Stream")];
         ask(&mut events);
         assert_eq!(events.len(), 1);
+    }
 
-        let mut response = vec![
-            header("content-type", "application/json"),
-            header("Content-Encoding", "zstd"),
-            header("content-length", "12"),
-        ];
-        assert!(coded(&mut response));
-        assert_eq!(response, vec![header("content-type", "application/json")]);
-        let mut identity = vec![header("content-length", "12")];
-        assert!(!coded(&mut identity));
-        assert_eq!(identity.len(), 1);
+    #[test]
+    fn only_a_sole_zstd_coding_is_decoded() {
+        testgen::run("only_a_sole_zstd_coding_is_decoded", 500, |rng| {
+            // A coding list, split over fields at arbitrary commas, with
+            // arbitrary case, spacing, and empty elements.
+            let codings: Vec<&str> = (0..rng.below(4))
+                .map(|_| *rng.pick(&["zstd", "gzip", "br", "identity", "zstd"]))
+                .collect();
+            let mut headers = vec![
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("Content-Length".to_owned(), "12".to_owned()),
+            ];
+            let mut field = String::new();
+            for (n, coding) in codings.iter().enumerate() {
+                let coding: String = coding
+                    .chars()
+                    .map(|c| {
+                        if rng.chance(1, 2) {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                field.push_str(rng.pick(&["", " ", "\t"]));
+                field.push_str(&coding);
+                field.push_str(rng.pick(&["", " "]));
+                if rng.chance(1, 5) {
+                    field.push_str(", ");
+                }
+                if n + 1 < codings.len() {
+                    if rng.chance(1, 2) {
+                        let name = *rng.pick(&["content-encoding", "Content-Encoding"]);
+                        headers.push((name.to_owned(), std::mem::take(&mut field)));
+                    } else {
+                        field.push(',');
+                    }
+                }
+            }
+            if !codings.is_empty() {
+                headers.push(("content-encoding".to_owned(), field));
+            }
+            let before = headers.clone();
+            let sole = codings == ["zstd"];
+            assert_eq!(coded(&mut headers), sole, "{before:?}");
+            if sole {
+                assert_eq!(
+                    headers,
+                    vec![("content-type".to_owned(), "application/json".to_owned())]
+                );
+            } else {
+                assert_eq!(headers, before);
+            }
+        });
     }
 }
