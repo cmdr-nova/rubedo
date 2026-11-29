@@ -255,10 +255,12 @@ Nothing follows the name. `read_invitation` in
 missing or extra bytes, an endpoint ID that is not a valid key, a relay that is
 not an HTTPS origin, and a name that is not 1 to 32 ASCII letters, digits, and
 hyphens. Both writers refuse fields the layout cannot hold, such as a code that
-is not the canonical spelling of 32 bytes. The writers and the reader all test
-against [`pairing-invitations.json`](../test/fixtures/pairing-invitations.json),
-so change all three and the fixture together. The `albedo-iroh` Nix package
-lists the fixture in its sources, because its check runs the reader's tests.
+is not the canonical spelling of 32 bytes. They also refuse, as a `relay`
+problem, an invitation longer than the reader's 4,096 characters, since only a
+long relay reaches that length. The writers and the reader all test against
+[`pairing-invitations.json`](../test/fixtures/pairing-invitations.json), so
+change all three and the fixture together. The `albedo-iroh` Nix package lists
+the fixture in its sources, because its check runs the reader's tests.
 [Startup](../web/src/main.ts) removes the fragment before it loads the pairing
 screen. An invitation opened in the same tab during an attempt waits for that
 attempt to finish before it shows its own review screen.

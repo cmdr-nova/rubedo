@@ -51,7 +51,9 @@ function base64url(bytes: Uint8Array): string {
  * The invitation in a `#pair=` link: base64url without padding of the version
  * byte, the 32 bytes of the endpoint ID, the 32 bytes of the code, the expiry
  * as 4 big-endian bytes (0 for none), the relay after its 2-byte big-endian
- * length, and the name after its 1-byte length (0 for none). `albedo pair`
+ * length, and the name after its 1-byte length (0 for none). An invitation
+ * longer than `invitationBytes`, which the reader refuses, is not written.
+ * `albedo pair`
  * writes the same bytes (cli/internal/cli/web_pair.go), and the pairing
  * binding reads them (native/iroh/src/pairing.rs).
  */
@@ -94,7 +96,10 @@ export function encodeInvitation(fields: InvitationFields): string {
   bytes.set(relay, 71);
   bytes[71 + relay.length] = name.length;
   bytes.set(name, 72 + relay.length);
-  return base64url(bytes);
+  const invitation = base64url(bytes);
+  // The relay is the only field long enough to pass the reader's limit.
+  if (invitation.length > invitationBytes) throw new InvitationError('relay');
+  return invitation;
 }
 
 /** The longest invitation the pairing bindings read (`MAX_INVITATION`). */

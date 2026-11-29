@@ -189,6 +189,10 @@ func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error
 // invitationVersion is the first byte of every invitation.
 const invitationVersion = 2
 
+// invitationChars is the longest invitation the browser binding reads
+// (MAX_INVITATION in native/iroh/src/pairing.rs).
+const invitationChars = 4096
+
 // invitationField names the field of an invitation that cannot be written.
 type invitationField string
 
@@ -199,7 +203,7 @@ func (field invitationField) Error() string {
 	case "code":
 		return "the daemon returned an invitation code that is not 32 bytes in base64url"
 	case "relay":
-		return "the relay address is longer than 65,535 bytes"
+		return "the relay address is too long for an invitation"
 	case "name":
 		return "the computer name is longer than 32 bytes"
 	default:
@@ -211,7 +215,7 @@ func (field invitationField) Error() string {
 // padding of the version byte, the 32 bytes of the endpoint id, the 32 bytes
 // of the code, the expiry as 4 big-endian bytes (0 for none), the relay after
 // its 2-byte big-endian length, and the name after its 1-byte length (0 for
-// none). The browser binding reads it (native/iroh/src/pairing.rs), and the
+// none). An invitation longer than the reader's invitationChars is refused. The browser binding reads it (native/iroh/src/pairing.rs), and the
 // settings screen writes the same bytes (web/src/lib/invitation.ts).
 func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	if !hexID(invite.EndpointID) {
@@ -247,6 +251,10 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	payload = append(payload, relay...)
 	payload = append(payload, byte(len(name)))
 	payload = append(payload, name...)
+	// The relay is the only field long enough to pass the reader's limit.
+	if base64.RawURLEncoding.EncodedLen(len(payload)) > invitationChars {
+		return "", invitationField("relay")
+	}
 	return base64.RawURLEncoding.EncodeToString(payload), nil
 }
 

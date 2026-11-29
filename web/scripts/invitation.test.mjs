@@ -201,8 +201,14 @@ test('invitations are written as the shared fixture says', () => {
     assert.equal(refused(fields), reason, about);
   }
   // Each limit counts bytes, so a two-byte character stands at the edge.
-  const { relay_bytes, name_bytes, expires_at } = invitations.limits;
+  // The relay's edge is where the invitation reaches the reader's length:
+  // 72 bytes of other fields and the name, in base64 without padding.
+  const { invitation_chars, name_bytes, expires_at } = invitations.limits;
   const base = invitations.valid[0];
+  const relay_bytes =
+    (invitation_chars * 3) / 4 -
+    72 -
+    new TextEncoder().encode(base.name).length;
   const filled = (bytes, extra) =>
     'é'.repeat(Math.floor(bytes / 2)) + 'a'.repeat((bytes % 2) + extra);
   for (const extra of [0, 1]) {

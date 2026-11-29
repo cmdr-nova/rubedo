@@ -343,7 +343,9 @@ mod tests {
                 case["endpoint_id"].as_str().unwrap()
             );
             assert_eq!(invite.code, case["code"].as_str().unwrap());
-            assert_eq!(invite.relay.to_string(), case["relay"].as_str().unwrap());
+            // An internationalized relay reads back as its A-label spelling.
+            let relay = case["relay"].as_str().unwrap();
+            assert_eq!(invite.relay, parse_relay(relay).unwrap(), "{case}");
             assert_eq!(invite.name.as_deref(), case["name"].as_str(), "{case}");
             assert_eq!(invite.expires_at, case["expires_at"].as_u64(), "{case}");
             assert_well_formed(&invite, input);

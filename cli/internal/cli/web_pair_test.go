@@ -22,9 +22,9 @@ import (
 // browser binding's and the settings screen's tests read too.
 type pairingInvitations struct {
 	Limits struct {
-		RelayBytes int   `json:"relay_bytes"`
-		NameBytes  int   `json:"name_bytes"`
-		ExpiresAt  int64 `json:"expires_at"`
+		InvitationChars int   `json:"invitation_chars"`
+		NameBytes       int   `json:"name_bytes"`
+		ExpiresAt       int64 `json:"expires_at"`
 	} `json:"limits"`
 	Valid []struct {
 		invitationFields
@@ -92,16 +92,19 @@ func TestInvitationsAreWrittenAsTheSharedFixtureSays(t *testing.T) {
 		}
 	}
 	// Each limit counts bytes, so a two-byte character stands at the edge.
+	// The relay's edge is where the invitation reaches the reader's length:
+	// 72 bytes of other fields and the name, in base64 without padding.
 	base := fixture.Valid[0].invite()
 	limits := fixture.Limits
+	relayBytes := limits.InvitationChars*3/4 - 72 - len(*base.Name)
 	for _, test := range []struct {
 		field string
 		at    func(*protocol.IrohInvitation, int)
 		limit int
 	}{
 		{"relay", func(invite *protocol.IrohInvitation, extra int) {
-			invite.Relay = "https://" + strings.Repeat("é", (limits.RelayBytes-8)/2) + strings.Repeat("a", (limits.RelayBytes-8)%2+extra)
-		}, limits.RelayBytes},
+			invite.Relay = "https://" + strings.Repeat("é", (relayBytes-8)/2) + strings.Repeat("a", (relayBytes-8)%2+extra)
+		}, relayBytes},
 		{"name", func(invite *protocol.IrohInvitation, extra int) {
 			name := strings.Repeat("é", limits.NameBytes/2) + strings.Repeat("a", limits.NameBytes%2+extra)
 			invite.Name = &name
