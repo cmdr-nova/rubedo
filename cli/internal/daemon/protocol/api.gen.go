@@ -6053,7 +6053,7 @@ type ClientInterface interface {
 	// WebSocket upgrade endpoint, authenticated by the same bearer token and origin
 	// policy as other daemon routes. A socket owns at most 64 keyed follows.
 	// Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
-	// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+	// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or "all"},
 	// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
 	// Session replay and tail validation match GET /sessions/{session_id} SSE.
 	// Subscribing an existing key releases that follow first, so a refused
@@ -8159,7 +8159,7 @@ func (c *Client) CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLog
 // WebSocket upgrade endpoint, authenticated by the same bearer token and origin
 // policy as other daemon routes. A socket owns at most 64 keyed follows.
 // Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
-// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or "all"},
 // {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
 // Session replay and tail validation match GET /sessions/{session_id} SSE.
 // Subscribing an existing key releases that follow first, so a refused

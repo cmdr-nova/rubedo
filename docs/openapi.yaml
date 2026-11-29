@@ -1147,7 +1147,8 @@ paths:
         Client text frames are JSON objects:
         {key,type:"session",session_id,tail:0,
 
-        after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
+        after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or
+        "all"},
 
         {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
 
