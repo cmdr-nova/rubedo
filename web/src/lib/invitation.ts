@@ -18,11 +18,42 @@ export function carriedInvitation(): string | null {
   return carried;
 }
 
+/** The longest invitation the pairing bindings read (`MAX_INVITATION`). */
+export const invitationBytes = 4096;
+/**
+ * Room for a page address, `#pair=`, and the longest invitation. Longer text
+ * cannot hold a usable invitation, so it is never trimmed or parsed whole.
+ */
+export const linkLength = 2048 + '#pair='.length + invitationBytes;
+
+/**
+ * An empty code stands for an invitation that cannot be one: an empty
+ * `pair=`, or a link or code past the limits above. Opening it shows the
+ * invalid-link screen.
+ */
+function usable(code: string): string {
+  return code.length > invitationBytes ||
+    new TextEncoder().encode(code).length > invitationBytes
+    ? ''
+    : code;
+}
+
+/** Whether the address names an invitation. */
+export function invitationInAddress(): boolean {
+  // A key past the limit cannot start a usable invitation.
+  return new URLSearchParams(location.hash.slice(1, linkLength)).has('pair');
+}
+
+/**
+ * Removes the invitation from the address and returns it. The address loses
+ * an oversized invitation too, which comes back as an empty code.
+ */
 export function takeInvitation(): string | null {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  if (!fragment.has('pair')) return null;
+  if (!invitationInAddress()) return null;
+  const hash = location.hash;
   history.replaceState(history.state, '', location.pathname + location.search);
-  return fragment.get('pair');
+  if (hash.length > linkLength) return '';
+  return usable(new URLSearchParams(hash.slice(1)).get('pair') ?? '');
 }
 
 /**
@@ -35,11 +66,14 @@ export function computerID(endpointID: string): string {
 
 /** The invitation in pasted text: a whole link, or the part after `#`. */
 export function pastedInvitation(text: string): string | null {
+  // Leave room for the spaces a copy can carry around the link.
+  if (text.length > linkLength + 64) return '';
   const pasted = text.trim();
   const fragment = pasted.includes('#')
     ? pasted.slice(pasted.indexOf('#') + 1)
     : pasted;
-  return new URLSearchParams(fragment).get('pair') || null;
+  const code = new URLSearchParams(fragment).get('pair');
+  return code ? usable(code) : null;
 }
 
 // These display labels identify a browser and OS without retaining its raw user agent.

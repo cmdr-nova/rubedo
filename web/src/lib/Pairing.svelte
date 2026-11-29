@@ -5,6 +5,7 @@
     carriedInvitation,
     carryInvitation,
     computerID,
+    invitationInAddress,
     pastedInvitation,
     takeInvitation,
     type InvitationTarget,
@@ -341,11 +342,7 @@
   function reviewHash() {
     // The workspace owns document-lifetime subscriptions and daemon state.
     // Open an invitation in a fresh document once it has been mounted.
-    if (
-      hasConnected &&
-      !completion &&
-      new URLSearchParams(location.hash.slice(1)).has('pair')
-    ) {
+    if (hasConnected && !completion && invitationInAddress()) {
       location.reload();
       return;
     }
@@ -365,6 +362,11 @@
     problem = pasteProblem = '';
     replaces = undefined;
     review = { step: 'inspecting' };
+    if (code === '') {
+      review = { step: 'invalid' };
+      carryInvitation(null);
+      return;
+    }
     try {
       const module = await loadIroh();
       if (invitation !== code) return;

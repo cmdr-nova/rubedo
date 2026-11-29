@@ -51,7 +51,7 @@ test('any link carrying a pair fragment yields exactly its code', () => {
   );
 });
 
-test('arbitrary pasted text never throws and never yields an empty code', () => {
+test('short pasted text never throws and never yields an empty code', () => {
   check(
     fc.property(fc.string({ unit: 'grapheme', maxLength: 200 }), (text) => {
       const found = pastedInvitation(text);
@@ -72,5 +72,66 @@ test('a computer ID shows its first twelve characters in groups of four', () => 
       );
     }),
     300,
+  );
+});
+
+const { invitationBytes, linkLength, takeInvitation } = await import(
+  `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+);
+// Invitations around the bindings' limit, and filler that makes the link
+// around its own limit.
+const sized = fc
+  .integer({ min: 1, max: 3 })
+  .chain((step) =>
+    fc.constantFrom(
+      1,
+      invitationBytes - 1,
+      invitationBytes,
+      invitationBytes + 1,
+      invitationBytes + step * 1000,
+    ),
+  );
+const filler = fc.oneof(
+  fc.integer({ min: 0, max: 100 }),
+  fc.integer({ min: linkLength - invitationBytes - 100, max: linkLength }),
+  fc.constant(1_000_000),
+);
+
+test('a pasted invitation past either limit is never read', () => {
+  check(
+    fc.property(sized, filler, (size, padding) => {
+      const invitation = 'a'.repeat(size);
+      const link = `https://app.albedo.sh/${'p'.repeat(padding)}#pair=${invitation}`;
+      const expected =
+        link.length > linkLength + 64 || size > invitationBytes
+          ? ''
+          : invitation;
+      assert.equal(pastedInvitation(link), expected);
+    }),
+    200,
+  );
+});
+
+test('the address loses an invitation of any size', () => {
+  check(
+    fc.property(sized, filler, (size, padding) => {
+      const invitation = 'a'.repeat(size);
+      const hash = `#pair=${invitation}&x=${'p'.repeat(padding)}`;
+      const replaced = [];
+      globalThis.location = { pathname: '/', search: '?q', hash };
+      globalThis.history = {
+        state: null,
+        replaceState(_state, _title, url) {
+          replaced.push(url);
+          location.hash = '';
+        },
+      };
+      const expected =
+        hash.length > linkLength || size > invitationBytes ? '' : invitation;
+      assert.equal(takeInvitation(), expected);
+      assert.deepEqual(replaced, ['/?q']);
+      assert.equal(location.hash, '');
+    }),
+    200,
   );
 });
