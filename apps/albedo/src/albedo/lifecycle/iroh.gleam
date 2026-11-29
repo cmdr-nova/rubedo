@@ -1518,21 +1518,27 @@ fn confirm_move(
   let named = fn(expected: String) {
     signer != "" && digest.secure_equal(<<token:utf8>>, <<expected:utf8>>)
   }
-  case state.moving, state.committed {
-    Some(Move(phase: Proving, ..) as move), _
+  // A move is pending only while the ready companion that staged it runs:
+  // every path that stops that companion drops the move first.
+  case state.moving, state.committed, state.companion {
+    Some(Move(phase: Proving, ..) as move), _, _
       if move.signer == signer && via != move.relay
     -> #(state, Error(refusal.IrohMoveUnproven))
-    Some(Move(phase: Proving, ..) as move), _ if move.signer == signer ->
+    Some(Move(phase: Proving, ..) as move),
+      _,
+      Some(Companion(endpoint: Some(endpoint), ..) as companion)
+      if move.signer == signer
+    ->
       case named(move.token) {
-        True -> commit_move(state, move)
+        True -> commit_move(state, move, companion, endpoint)
         False -> #(state, Error(refusal.IrohMoveNotFound))
       }
-    _, Some(#(committed, by)) if by == signer ->
+    _, Some(#(committed, by)), _ if by == signer ->
       case named(committed), grants(state) {
         True, Ok(grants) -> #(state, Ok(addresses(grants)))
         _, _ -> #(state, Error(refusal.IrohMoveNotFound))
       }
-    _, _ -> #(state, Error(refusal.IrohMoveNotFound))
+    _, _, _ -> #(state, Error(refusal.IrohMoveNotFound))
   }
 }
 
@@ -1541,6 +1547,8 @@ fn confirm_move(
 fn commit_move(
   state: State,
   move: Move,
+  companion: Companion,
+  endpoint: Endpoint,
 ) -> #(State, Result(Addresses, Refusal)) {
   // The relay may have changed since the move was prepared, so the change
   // is planned again against the addresses in effect now.
@@ -1567,24 +1575,15 @@ fn commit_move(
                 "the pairing relay changed. Create the invitation again",
               ),
             )
-          let companion = case state.companion {
-            Some(companion) -> {
-              state.effects.command(
-                companion.port,
-                "commit " <> int.to_string(move.tag),
-              )
-              let endpoint =
-                option.map(companion.endpoint, fn(endpoint) {
-                  pairing.Endpoint(..endpoint, relay: move.relay)
-                })
-              Some(Companion(..companion, endpoint:))
-            }
-            None -> None
-          }
+          state.effects.command(
+            companion.port,
+            "commit " <> int.to_string(move.tag),
+          )
+          let endpoint = pairing.Endpoint(..endpoint, relay: move.relay)
           #(
             State(
               ..state,
-              companion:,
+              companion: Some(Companion(..companion, endpoint: Some(endpoint))),
               invite: next.invitation,
               moving: None,
               committed: Some(#(move.token, move.signer)),
