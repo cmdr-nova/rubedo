@@ -1556,7 +1556,7 @@ paths:
         content:
           application/merge-patch+json:
             schema:
-              $ref: '#/components/schemas/IrohAddressChange'
+              $ref: '#/components/schemas/IrohAddressPatch'
       responses:
         '200':
           description: The addresses now in effect.
@@ -9922,7 +9922,7 @@ components:
           $ref: '#/components/schemas/IrohWebUrl'
         relay:
           $ref: '#/components/schemas/IrohRelay'
-    IrohAddressChange:
+    IrohAddressPatch:
       type: object
       additionalProperties: false
       properties:

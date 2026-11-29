@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -71,8 +72,9 @@ func TestPairConfigSendsOnlyNamedAddressesAndResetsDefault(t *testing.T) {
 	if err := Execute(t.Context(), args, deps, Streams{Out: &output, Err: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
-	if want := `PATCH /server/iroh {"relay":"https://relay.example.org","web_url":null}`; len(sent) == 0 || sent[len(sent)-1] != want {
-		t.Fatalf("sent %q, want last %s", sent, want)
+	want := map[string]any{"relay": "https://relay.example.org", "web_url": nil}
+	if change := lastAddressChange(t, sent); !reflect.DeepEqual(change, want) {
+		t.Fatalf("sent change %v, want %v", change, want)
 	}
 	// The command reports both addresses the daemon now uses.
 	for _, address := range []string{"https://app.albedo.sh", "https://relay.example.org/"} {
@@ -143,6 +145,16 @@ func TestPairConfigWithOnlyAURLLeavesTheRelay(t *testing.T) {
 	if err := Execute(t.Context(), args, deps, Streams{Out: io.Discard, Err: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
+	want := map[string]any{"web_url": "https://albedo.example.org"}
+	if change := lastAddressChange(t, sent); !reflect.DeepEqual(change, want) {
+		t.Fatalf("sent change %v, want %v", change, want)
+	}
+}
+
+// lastAddressChange decodes the body of the last request, which must be an
+// address change.
+func lastAddressChange(t *testing.T, sent []string) map[string]any {
+	t.Helper()
 	if len(sent) == 0 {
 		t.Fatal("no change was sent")
 	}
@@ -151,9 +163,7 @@ func TestPairConfigWithOnlyAURLLeavesTheRelay(t *testing.T) {
 	if !found || json.Unmarshal([]byte(body), &change) != nil {
 		t.Fatalf("last request %q is not a change", sent[len(sent)-1])
 	}
-	if _, ok := change["relay"]; ok || change["web_url"] != "https://albedo.example.org" {
-		t.Fatalf("sent change %v, want only web_url", change)
-	}
+	return change
 }
 
 // A change refused as stale was not made, so the command must fail rather

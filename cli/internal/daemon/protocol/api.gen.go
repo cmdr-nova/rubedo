@@ -1878,11 +1878,11 @@ type Interruption struct {
 	Warnings          Warnings `json:"warnings"`
 }
 
-// IrohAddressChange defines model for IrohAddressChange.
-type IrohAddressChange struct {
+// IrohAddressPatch defines model for IrohAddressPatch.
+type IrohAddressPatch struct {
 	// Relay An HTTPS origin with no path, query, or fragment.
-	Relay  *IrohRelay  `json:"relay,omitempty" nullable:"true"`
-	WebURL *IrohWebURL `json:"web_url,omitempty" nullable:"true"`
+	Relay  NullablePatchField[IrohRelay]  `json:"relay,omitempty" nullable:"true"`
+	WebURL NullablePatchField[IrohWebURL] `json:"web_url,omitempty" nullable:"true"`
 }
 
 // IrohAddresses defines model for IrohAddresses.
@@ -5737,7 +5737,7 @@ type AdmitForwardedMailJSONRequestBody AdmitForwardedMailJSONBody
 type CollectForwardedMailJSONRequestBody CollectForwardedMailJSONBody
 
 // ConfigurePairingApplicationMergePatchPlusJSONRequestBody defines body for ConfigurePairing for application/merge-patch+json ContentType.
-type ConfigurePairingApplicationMergePatchPlusJSONRequestBody = IrohAddressChange
+type ConfigurePairingApplicationMergePatchPlusJSONRequestBody = IrohAddressPatch
 
 // RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody defines body for RenamePairedBrowser for application/merge-patch+json ContentType.
 type RenamePairedBrowserApplicationMergePatchPlusJSONRequestBody = IrohRenameRequest

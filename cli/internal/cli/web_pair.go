@@ -110,18 +110,13 @@ it has one, and otherwise to the built-in relay.
 A new relay disconnects paired apps. Each one needs a new invitation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			change := map[string]*string{}
-			choose := func(flag, field string, value *string) {
-				if !cmd.Flags().Changed(flag) {
-					return
-				}
-				if *value == "default" {
-					value = nil
-				}
-				change[field] = value
+			var change protocol.IrohAddressPatch
+			if cmd.Flags().Changed("url") {
+				change.WebURL = addressChange[protocol.IrohWebURL](webURL)
 			}
-			choose("url", "web_url", &webURL)
-			choose("relay", "relay", &relay)
+			if cmd.Flags().Changed("relay") {
+				change.Relay = addressChange[protocol.IrohRelay](relay)
+			}
 			conn, err := deps.Application.Connect(cmd.Context())
 			if err != nil {
 				return err
@@ -131,7 +126,7 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 				return err
 			}
 			addresses := protocol.IrohAddresses{WebURL: listing.WebURL, Relay: listing.Relay}
-			if len(change) > 0 {
+			if cmd.Flags().Changed("url") || cmd.Flags().Changed("relay") {
 				if addresses, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
 					return err
 				}
@@ -148,6 +143,15 @@ A new relay disconnects paired apps. Each one needs a new invitation.`,
 	command.Flags().StringVar(&webURL, "url", "", "address of the web client that invitation links open")
 	command.Flags().StringVar(&relay, "relay", "", "HTTPS origin of the relay paired apps connect through")
 	return command
+}
+
+// addressChange is the patch field for one address flag. The word default
+// clears the saved value.
+func addressChange[T ~string](value string) protocol.NullablePatchField[T] {
+	if value == "default" {
+		return protocol.ClearPatch[T]()
+	}
+	return protocol.SetNullablePatch(T(value))
 }
 
 func invitationLink(page url.URL, invite protocol.IrohInvitation) (string, error) {

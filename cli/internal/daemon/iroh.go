@@ -64,10 +64,10 @@ func DisablePairing(ctx context.Context, conn *Connection) error {
 	}, []int{http.StatusNoContent}, func([]byte, int) error { return nil })
 }
 
-// ConfigurePairing saves the pairing addresses named in change. A nil value
-// restores that address's default. The daemon refuses the change when the
+// ConfigurePairing saves the pairing addresses present in change. A cleared
+// field restores that address's default. The daemon refuses the change when the
 // addresses no longer match etag, the validator from ListPairedBrowsers.
-func ConfigurePairing(ctx context.Context, conn *Connection, etag string, change map[string]*string) (protocol.IrohAddresses, error) {
+func ConfigurePairing(ctx context.Context, conn *Connection, etag string, change protocol.IrohAddressPatch) (protocol.IrohAddresses, error) {
 	var addresses protocol.IrohAddresses
 	err := executeMutation(ctx, conn, operation{
 		Name: "change the pairing addresses",

@@ -96,6 +96,16 @@ func (p HookPermissionPatch) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(fields)
 }
+func (p IrohAddressPatch) MarshalJSON() ([]byte, error) {
+	fields := map[string]any{}
+	if p.Relay.present {
+		fields["relay"] = p.Relay
+	}
+	if p.WebURL.present {
+		fields["web_url"] = p.WebURL
+	}
+	return json.Marshal(fields)
+}
 func (p LoginPatch) MarshalJSON() ([]byte, error) {
 	fields := map[string]any{}
 	if p.Response.present {

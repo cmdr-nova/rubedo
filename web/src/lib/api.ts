@@ -148,7 +148,7 @@ export function changePairedBrowser(id: string, name?: string) {
  */
 export function changePairingAddresses(
   etag: string,
-  change: components['schemas']['IrohAddressChange'],
+  change: components['schemas']['IrohAddressPatch'],
 ) {
   return request<components['schemas']['IrohAddresses']>(
     'PATCH',

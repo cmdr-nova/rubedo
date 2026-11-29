@@ -2711,7 +2711,7 @@ export interface components {
             web_url: components["schemas"]["IrohWebUrl"];
             relay: components["schemas"]["IrohRelay"];
         };
-        IrohAddressChange: {
+        IrohAddressPatch: {
             web_url?: components["schemas"]["IrohWebUrl"] | null;
             /** @description An HTTPS origin with no path, query, or fragment. */
             relay?: components["schemas"]["IrohRelay"] | null;
@@ -8451,7 +8451,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/merge-patch+json": components["schemas"]["IrohAddressChange"];
+                "application/merge-patch+json": components["schemas"]["IrohAddressPatch"];
             };
         };
         responses: {
