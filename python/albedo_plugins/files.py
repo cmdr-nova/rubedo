@@ -14,11 +14,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
 from io import BufferedReader
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from collections.abc import Awaitable, Callable, Generator, Iterator
 from typing import Generic, Iterable, NoReturn, Sequence, TypeVar, cast
 
@@ -503,7 +504,7 @@ class Files:
         targets = _targets(path)
         _require_roots(targets)
         _refuse_secrets(targets)
-        if not _which("rg"):
+        if not shutil.which("rg"):
             return _fallback_find(
                 pattern,
                 targets,
@@ -611,7 +612,7 @@ class Files:
     ) -> Rows:
         targets = _targets(path)
         globs = _globs(glob)
-        if not _which("rg"):
+        if not shutil.which("rg"):
             return _fallback_paths(pattern, targets, globs, max_results, hidden)
         flags = ["--files", "--color=never"]
         if hidden:
@@ -732,14 +733,6 @@ def _replace_one(
         )
     chosen = _choose(content, old_str, found, line_hint, path)
     return content[: chosen.index] + new_str + content[chosen.index + len(old_str) :]
-
-
-def _which(name: str) -> str | None:
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(directory) / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
 
 
 def _secret(path: str | Path) -> bool:
@@ -884,10 +877,32 @@ def _globs(glob: str | Sequence[str] | None) -> list[str]:
 
 def _globbed(file: Path, globs: list[str]) -> bool:
     """True when there is no glob, or one matches the path or the file name."""
-    return not globs or any(
-        fnmatch.fnmatch(str(file), value) or fnmatch.fnmatch(file.name, value)
-        for value in globs
-    )
+    if not globs:
+        return True
+    candidates = [file]
+    if file.is_absolute():
+        try:
+            cwd = Path.cwd()
+        except OSError:
+            cwd = None
+        if cwd is not None and file.is_relative_to(cwd):
+            candidates.append(file.relative_to(cwd))
+    for value in globs:
+        pattern = value.removeprefix("./")
+        if "/" not in pattern:
+            if PurePosixPath(file.name).full_match(pattern):
+                return True
+            continue
+        for candidate in candidates:
+            posix = candidate.as_posix().removeprefix("./")
+            subject = (
+                f"/{posix}"
+                if pattern.startswith("/") and not candidate.is_absolute()
+                else posix
+            )
+            if PurePosixPath(subject).full_match(pattern):
+                return True
+    return False
 
 
 def _name_matcher(pattern: str | None) -> Callable[[str], bool]:

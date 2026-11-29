@@ -8,12 +8,16 @@ result, or reads a ripgrep colour config. The plugin runs in a kernel
 process with its jobs, which is all of it a daemon would add.
 """
 
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from albedo_plugins import files as files_plugin  # noqa: E402
 from job_wake_test import Owner  # noqa: E402
 
 
@@ -360,6 +364,70 @@ class FilesPluginTests(unittest.TestCase):
             "print('range and path errors preserved')"
         )
         self.assertEqual(output.strip(), "range and path errors preserved")
+
+
+class GlobbedTests(unittest.TestCase):
+    def test_globbed_matches_ripgrep_relative_and_slashless_patterns(self) -> None:
+        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["src/**/*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("src/a/b.py"), ["src/**/*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["src/*.py"]))
+        self.assertFalse(files_plugin._globbed(Path("src/a/b.py"), ["src/*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("src/a/b.py"), ["*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("a.py"), ["*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["./src/*.py"]))
+        self.assertFalse(files_plugin._globbed(Path("src/a/b.py"), ["./src/*.py"]))
+        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["/src/*.py"]))
+        self.assertFalse(
+            files_plugin._globbed(Path("other/src/main.py"), ["/src/*.py"])
+        )
+        self.assertTrue(files_plugin._globbed(Path("main.py"), ["/*.py"]))
+        self.assertFalse(files_plugin._globbed(Path("src/main.py"), ["/*.py"]))
+
+    def test_fallback_search_globs_relative_and_absolute_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "src" / "a").mkdir(parents=True)
+            main_py = root / "src" / "main.py"
+            nested_py = root / "src" / "a" / "b.py"
+            main_py.write_text("needle\n")
+            nested_py.write_text("needle\n")
+            previous = Path.cwd()
+            os.chdir(root)
+            try:
+                for target, prefix in ((Path("."), "src"), (root, f"{root}/src")):
+                    self.assertEqual(
+                        sorted(
+                            files_plugin._fallback_paths(
+                                None, [target], ["src/*.py"], 100, False
+                            )
+                        ),
+                        [f"{prefix}/main.py"],
+                    )
+                    self.assertEqual(
+                        sorted(
+                            files_plugin._fallback_paths(
+                                None, [target], ["src/**/*.py"], 100, False
+                            )
+                        ),
+                        sorted([f"{prefix}/main.py", f"{prefix}/a/b.py"]),
+                    )
+                    rows, _ = files_plugin._fallback_scan(
+                        "needle", [target], "src/*.py", 0, 50, True, True, False, False
+                    )
+                    self.assertEqual(
+                        [row.path for row in rows],
+                        [f"{prefix}/main.py"],
+                    )
+                self.assertEqual(
+                    list(
+                        files_plugin._fallback_paths(
+                            None, [root], [f"{root}/src/*.py"], 100, False
+                        )
+                    ),
+                    [f"{root}/src/main.py"],
+                )
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":

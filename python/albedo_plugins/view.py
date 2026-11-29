@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 from albedo_api import PythonApi, Text
-from albedo_plugins.files import Search, _missing, _run, _which
+from albedo_plugins.files import Search, _missing, _run
 
 # Built by native/render/install.sh next to the kernel's own files.
 RENDERER = Path(__file__).resolve().parents[2] / "bin" / "albedo-render"
@@ -198,7 +199,7 @@ def _renderer(
     if require_images is not None:
         require_images()
     renderer = (
-        str(RENDERER) if os.access(RENDERER, os.X_OK) else _which("albedo-render")
+        str(RENDERER) if os.access(RENDERER, os.X_OK) else shutil.which("albedo-render")
     )
     if renderer is None:
         raise RuntimeError(
