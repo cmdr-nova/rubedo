@@ -27,8 +27,9 @@ pub const invitation_seconds = 300
 /// The site an invitation link opens unless the user saved another.
 pub const default_web_url = "https://app.albedo.sh"
 
-/// Matches `DEFAULT_RELAY` in the companion. A saved relay comes first, then
-/// `ALBEDO_IROH_RELAY`, then this.
+/// The relay used when none is saved and `ALBEDO_IROH_RELAY` is empty. The
+/// daemon owns this default and always names the relay when it starts the
+/// helper. A saved relay comes first, then `ALBEDO_IROH_RELAY`, then this.
 pub const default_relay = "https://use1-1.relay.n0.iroh.link/"
 
 pub type Endpoint {

@@ -528,7 +528,9 @@ fn helper_checked(
   case change {
     pairing.Set(value) ->
       helper_relay(value, "this relay") |> result.map(pairing.Set)
-    // The built-in relay is the helper's own default.
+    // The built-in relay ships with the daemon rather than coming from a
+    // user, and the pairing address contract checks that the helper accepts
+    // it.
     pairing.Reset if reset_target == pairing.default_relay -> Ok(change)
     pairing.Reset ->
       helper_relay(reset_target, "the ALBEDO_IROH_RELAY setting")
