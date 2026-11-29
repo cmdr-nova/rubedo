@@ -132,6 +132,7 @@ Promise.all(Object.entries(tasks).map(async ([name, task]) => {
   report.external = window.external_ran === true;
   report.styled = getComputedStyle(document.body).backgroundImage.startsWith('url("blob:');
   report.imported = getComputedStyle(document.documentElement).getPropertyValue('--imported').trim();
+  report.upper = getComputedStyle(document.documentElement).getPropertyValue('--upper').trim();
   report.deep = getComputedStyle(document.documentElement).backgroundImage.startsWith('url("blob:');
   localStorage.setItem('saved', 'yes');
   parent.postMessage({ type: 'report', report }, '*');
@@ -154,6 +155,8 @@ import named from 'named';
 // import './missing.js';
 const literal = "import './other.js'";
 const lazy = await import('./lib/lazy.js');
+// A browser without CSS modules fails this import, and only this one.
+import('./sheet.js').catch(() => {});
 dispatchEvent(new CustomEvent('module-ran', { detail: {
   sum: value + lazy.default,
   literal,
@@ -187,9 +190,23 @@ dispatchEvent(new CustomEvent('module-ran', { detail: {
   [base + 'other.js']: ['text/javascript', 'export const six = 6;'],
   [base + 'style.css']: [
     'text/css',
-    '@import "more.css";\n@import url("sub/deep.css");\nbody { background-image: url(img/dot.png); }',
+    '@import "more.css";\n@import url("sub/deep.css");\n@IMPORT URL("upper.css");\nbody { background-image: url(img/dot.png); }',
   ],
   [base + 'more.css']: ['text/css', ':root { --imported: yes; }'],
+  [base + 'upper.css']: ['text/css', ':root { --upper: yes; }'],
+  // A CSS module imported with a quoted attribute key. Its stylesheet's own
+  // image is loaded only when the document reads it as a stylesheet, which
+  // the app's requests show in every browser, whether it runs CSS modules
+  // or not.
+  [base + 'sheet.js']: [
+    'text/javascript',
+    `import sheet from './sheet.css' with { 'type': 'css' };\ndocument.adoptedStyleSheets = [sheet];`,
+  ],
+  [base + 'sheet.css']: [
+    'text/css',
+    'p { background-image: url(img/sheet.png); }',
+  ],
+  [base + 'img/sheet.png']: ['image/png', png],
   [base + 'sub/deep.css']: [
     'text/css',
     ':root { background-image: url(pic.png); }',
@@ -645,6 +662,7 @@ try {
       external: report.external,
       styled: report.styled,
       imported: report.imported,
+      upper: report.upper,
       deep: report.deep,
       data: report.data,
       built: report.built,
@@ -669,6 +687,8 @@ try {
       external: true,
       styled: true,
       imported: 'yes',
+      // An @import written in capitals.
+      upper: 'yes',
       // @import url() of a sheet in a folder, whose own image is relative to
       // that folder.
       deep: true,
@@ -710,6 +730,10 @@ try {
       // A module loaded later: 6 + 1.
       late: 7,
     },
+  );
+  assert.ok(
+    seen.asks.includes('GET ' + base + 'img/sheet.png'),
+    "a CSS module's stylesheet loaded its image",
   );
   assert.ok(
     seen.messages.some((message) => message?.method === 'ui/initialize'),

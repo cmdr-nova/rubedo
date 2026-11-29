@@ -252,9 +252,9 @@ function shell() {
   }
 
   // An @import of a quoted address or of url(), and any other url() around
-  // a quoted or bare address.
+  // a quoted or bare address, in any letter case, as CSS reads them.
   const STYLE_REFERENCES =
-    /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)|"([^"]*)"|'([^']*)')|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/g;
+    /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)|"([^"]*)"|'([^']*)')|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/gi;
 
   /**
    * Which file waits for which, for files that get their address only once
@@ -368,7 +368,8 @@ function shell() {
         if (entry.a !== -1) {
           // An import with attributes reads a file that imports nothing:
           // a stylesheet for `type: 'css'`, the file itself otherwise.
-          const css = /\btype\s*:\s*(['"])css\1/.test(
+          // The key may be written bare or quoted: `type`, 'type', "type".
+          const css = /(?:\btype|(['"])type\1)\s*:\s*(['"])css\2/.test(
             source.slice(entry.a, entry.se),
           );
           target = await (css ? stylesheetUrl(path) : fileUrl(path));
