@@ -45,7 +45,6 @@ _: {
           lld
           llvmPackages.clang-unwrapped
           llvmPackages.llvm
-          wasm-bindgen-cli
           nodejs
           ripgrep
           direnv
@@ -61,6 +60,7 @@ _: {
           config.packages.albedo-photon
           config.packages.chrome-headless-shell
           config.packages.tg
+          (pkgs.callPackage ./packages/wasm-bindgen-cli.nix {})
         ]
         ++ lib.attrValues config.treefmt.build.programs;
       # gleam fetches git dependencies under build/packages. A git command there

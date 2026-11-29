@@ -7,18 +7,16 @@
 #
 # Serve it at the root of an HTTPS origin; TLS ends in front of the container.
 
-# The pairing bindings: native/iroh compiled to WebAssembly. wasm-bindgen's CLI
-# has to be the version the crate locks.
+# The pairing bindings: native/iroh compiled to WebAssembly. The wasm-bindgen
+# CLI layer depends only on the lockfile, so source changes reuse it.
 FROM docker.io/library/rust:1.96.0-bookworm AS bindings
 RUN apt-get update \
   && apt-get install -y --no-install-recommends clang llvm \
   && rm -rf /var/lib/apt/lists/* \
   && rustup target add wasm32-unknown-unknown
 WORKDIR /src/native/iroh
-COPY native/iroh/Cargo.lock ./
-RUN cargo install --locked --version \
-  "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" \
-  wasm-bindgen-cli
+COPY native/iroh/Cargo.lock native/iroh/install-wasm-bindgen.sh ./
+RUN ./install-wasm-bindgen.sh
 COPY native/iroh ./
 RUN ./build-web.sh /bindings
 

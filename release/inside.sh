@@ -157,15 +157,10 @@ install -m 755 "/cache/iroh-target/$IROH_TARGET/release/albedo-iroh" "$tree/bin/
 
 CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
 
-# The web client's pairing bindings. wasm-bindgen's CLI must be the version
-# Cargo.lock pins for the crate, so it is read from there. Naming the output in
-# ALBEDO_IROH_WEB makes the web build fail without the bindings instead of
-# shipping a client that cannot pair from a static host.
-WASM_BINDGEN_VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' native/iroh/Cargo.lock)"
-test -n "$WASM_BINDGEN_VERSION"
-if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $WASM_BINDGEN_VERSION" ]; then
-  cargo +"$RUST_VERSION" install --locked --force --version "$WASM_BINDGEN_VERSION" wasm-bindgen-cli
-fi
+# The web client's pairing bindings. Naming the output in ALBEDO_IROH_WEB makes
+# the web build fail without the bindings instead of shipping a client that
+# cannot pair from a static host.
+RUSTUP_TOOLCHAIN="$RUST_VERSION" bash native/iroh/install-wasm-bindgen.sh
 rm -rf /tmp/iroh-web
 RUSTUP_TOOLCHAIN="$RUST_VERSION" CARGO_TARGET_DIR=/cache/iroh-target bash native/iroh/build-web.sh /tmp/iroh-web
 export ALBEDO_IROH_WEB=/tmp/iroh-web
