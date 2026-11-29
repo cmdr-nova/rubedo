@@ -119,7 +119,8 @@ syntax, such as `1.2.3.08`, `a.1.`, or `a.0x1`, as an IPv4 address.
 [`plain_host`](../apps/albedo/src/albedo/lifecycle/pairing.gleam) therefore
 accepts such a host only as four decimal octets without leading zeros.
 
-Follow the [pairing walkthrough](../docs/web.md#pair-a-hosted-browser).
+Follow the
+[pairing walkthrough](../docs/web.md#pair-a-browser-on-another-device).
 [The CLI](../cli/internal/cli/web_pair.go) puts the invitation in a URL
 fragment. Version 1 links can include a short local machine name and expiry for
 display. The [browser binding](../native/iroh/src/browser.rs) also accepts
@@ -175,16 +176,22 @@ headers after the upload. It reports the two timeouts as distinct HTTP problems.
 
 A page served by the gateway and a paired page use the same application views.
 The daemon's [hosted admission](../apps/albedo/src/albedo/http/http_iroh.gleam)
-checks the browser's grant and allows specific combinations of method, path, and
-transport. The event and terminal attachments use WebSockets. The companion
+checks the browser's grant and then handles the request like one from the
+gateway, so a paired page can call every route that the gateway's page can.
+Under `/server/iroh`, a paired page reaches the pairing management operations
+and never the companion's callbacks (`paired_route`). Do not add a route
+allowlist or hide a view on a paired page to limit what a paired app can do. A
+paired app can run commands as the daemon's user, so such a limit protects
+nothing. The event and terminal attachments use WebSockets. The companion
 [validates paths](../native/iroh/src/routes.rs) before forwarding so route
 separators and dot segments have the same meaning at both hops. Artifact
 previews and browser-tab artifact links require the local gateway's sandboxed
 frame routes. Hosted transcript attachments load through iroh and stay in the
 page as object URLs. Visible attachments that failed to load can retry on
-reconnect. Use the local client to manage provider accounts, edit shared daemon
-settings, or change extension defaults for all sessions. Browser preferences and
-per-session extension choices are available in a paired page.
+reconnect. Provider sign-in works from a paired page on another device. The
+daemon listens for an OAuth redirect on its own loopback address, which that
+browser cannot reach, so the user pastes the address that the provider's page
+ended on, or uses a device code. See [authentication](auth.md).
 
 ### Deploy the hosted client
 
@@ -224,11 +231,11 @@ apps, reverse proxies, and analytics or tag-manager scripts on other origins.
 The script policy trusts files on the application's origin and the exact inline
 bootstrap in the built document. It allows WASM compilation and blocks general
 JavaScript evaluation. `connect-src` allows any HTTPS or WSS host, because each
-daemon [chooses its relay](../docs/daemon-lifecycle.md#hosted-browser-companion)
-and the invitation names it, so one site serves every relay. A script that ran
-on this origin could therefore send page data to any host, and the script policy
-is the only control that prevents it. Do not loosen `script-src`. Test pairing
-with the deployed headers.
+daemon [chooses its relay](../docs/daemon-lifecycle.md#pairing-process) and the
+invitation names it, so one site serves every relay. A script that ran on this
+origin could therefore send page data to any host, and the script policy is the
+only control that prevents it. Do not loosen `script-src`. Test pairing with the
+deployed headers.
 
 [Transcript Markdown](../web/src/lib/markdown.ts) renders raw tags as text,
 filters links, and converts remote images to links. A paired page fetches daemon
@@ -277,7 +284,8 @@ end-to-end scenarios:
 - [`pairing_configure_test`](../apps/albedo/test/albedo/lifecycle/pairing_configure_test.gleam)
   covers address changes, tags, and companion restarts.
 - [`iroh_routes_test`](../apps/albedo/test/albedo/http/iroh_routes_test.gleam)
-  holds the paired-app route table. Change it together with `browser_route`.
+  checks that a paired app reaches pairing management and never the companion's
+  callbacks. Change it together with `paired_route`.
 - [`iroh_addresses_test`](../apps/albedo/test/albedo/http/iroh_addresses_test.gleam)
   fuzzes relay, web address, host, and name validation.
 - [`iroh_grants_test`](../apps/albedo/test/albedo/storage/iroh_grants_test.gleam)

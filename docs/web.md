@@ -205,11 +205,11 @@ override. For a CLI-installed gateway, set these options with
 settings. Home Manager uses its own
 [declared options](home-manager.md#run-the-web-gateway-at-login).
 
-## Pair a hosted browser
+## Pair a browser on another device
 
 Pairing lets a browser on another device use Albedo on your computer. The
-browser opens the hosted web client, which is the same web client served from a
-website, and connects to your computer through a relay. The default website is
+browser opens the same web client from a website instead of from `albedo web`,
+and connects to your computer through a relay. The default website is
 `https://app.albedo.sh`.
 
 1. On your computer, run `albedo pair --name 'work laptop'`. You can also open
@@ -217,8 +217,8 @@ website, and connects to your computer through a relay. The default website is
    name, and choose **create invitation**. Both print an invitation link. The
    CLI also prints a QR code when the code fits the terminal.
 2. Open the link in the browser that you want to pair. If you cannot open the
-   link directly, open the hosted web client in that browser, paste the link
-   into the **paste an invitation link** field, and choose **continue**.
+   link directly, open the website in that browser, paste the link into the
+   **paste an invitation link** field, and choose **continue**.
 3. Compare the computer ID in the browser with the computer ID that the CLI
    printed or that settings shows beside the invitation. If they differ, stop.
 4. Choose **pair this browser**.
@@ -228,12 +228,11 @@ The invitation link is private. It lasts five minutes and pairs one browser. A
 new invitation replaces the outstanding one.
 
 The name identifies the browser in the list of paired apps, so pick one that you
-will recognize later. If you leave the name blank, the hosted web client
-supplies a browser and platform label when it recognizes them. Otherwise the
-name is `Browser` followed by the first eight characters of the pairing ID.
+will recognize later. If you leave the name blank, the web client supplies a
+browser and platform label when it recognizes them. Otherwise the name is
+`Browser` followed by the first eight characters of the pairing ID.
 
-The same browser profile can reopen the hosted web client later without a new
-invitation.
+The same browser profile can reopen the website later without a new invitation.
 
 ### Know what a paired app can do
 
@@ -242,13 +241,14 @@ your sessions and files, and can start work that runs commands on your computer
 as the daemon's user. Pair only with browser profiles that you trust with that
 user's privileges.
 
-A paired app cannot create invitations, manage paired apps, or change settings.
-That restriction limits accidents. It is not a security boundary, because an app
-that can run commands as your user can make those changes another way.
+A paired app can do everything that the web client from `albedo web` can do. It
+can change settings, connect provider accounts, create invitations, and manage
+other paired apps.
 
 The following callers can create invitations, list, rename, and remove paired
 apps, and disable pairing:
 
+- Any paired app.
 - Anyone who can open the web client that `albedo web` serves. If that gateway
   requires sign-in, pairing requires it too.
 - The `albedo` CLI running as your user on your computer.
@@ -272,10 +272,10 @@ the name, pairing date, last connection, and pairing ID of each app.
   until you stop them.
 
 To make a browser forget your computer, open **settings → connection** in the
-hosted web client and choose **forget this pairing**, then **forget pairing**.
-The browser deletes its signing key. Your computer still lists the app until you
-remove it. A browser that pairs with another computer also stays on the list of
-the previous computer.
+web client on that browser and choose **forget this pairing**, then **forget
+pairing**. The browser deletes its signing key. Your computer still lists the
+app until you remove it. A browser that pairs with another computer also stays
+on the list of the previous computer.
 
 ### Change the web address or the relay
 
@@ -319,9 +319,9 @@ every paired app, create an invitation.
 that.
 
 To host the website yourself, see the
-[hosted client deployment](../robot-docs/web.md#deploy-the-hosted-client). For
-the companion process that the daemon runs for pairing, see the
-[companion lifecycle](daemon-lifecycle.md#hosted-browser-companion).
+[deployment notes](../robot-docs/web.md#deploy-the-hosted-client). For the
+`albedo-iroh` process that the daemon runs for pairing, see
+[the pairing process](daemon-lifecycle.md#pairing-process).
 
 ## Find your way around
 

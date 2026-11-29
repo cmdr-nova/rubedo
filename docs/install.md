@@ -1,8 +1,8 @@
 # Install
 
 Albedo is pre-alpha and runs on Linux and macOS. The Nix package includes the
-daemon, clients, hosted pairing companion, Python for the kernel, and headless
-Chrome for the agent's browser tools.
+daemon, the clients, Python for the kernel, and headless Chrome for the agent's
+browser tools.
 
 ## With Nix
 
@@ -38,7 +38,7 @@ To build from a checkout, you need:
 - [Gleam](https://gleam.run) 1.19 or newer, with Erlang/OTP 29
 - [Go](https://go.dev) 1.27.3 or newer
 - Python 3.14 or newer and `uv`
-- Rust 1.96 or newer and Cargo for the daemon's hosted pairing companion
+- Rust 1.96 or newer and Cargo
 - Node.js for the [web client](web.md) or [Photon iMessage](photon.md)
 
 ```sh
@@ -61,10 +61,9 @@ when an update changes the kernel lockfile. If you use the web client, also
 rebuild it and restart the gateway after an update. See
 [Updating the web client](web.md#updating).
 
-The checkout daemon finds its companion under `native/iroh/target/release`.
-Repeat the Cargo build when updating Albedo. Run
-[`albedo pair`](web.md#pair-a-hosted-browser) to connect a browser on another
-device.
+Repeat the Cargo build when you update Albedo. Run
+[`albedo pair`](web.md#pair-a-browser-on-another-device) to connect a browser on
+another device.
 
 ## First run
 

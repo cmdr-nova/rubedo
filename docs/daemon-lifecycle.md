@@ -61,13 +61,13 @@ It preserves the record and does not authorize attachment, shutdown, or launch.
 Stop that daemon with its matching client, then launch the protocol 4 client.
 The current client does not call older API routes.
 
-## Hosted browser companion
+## Pairing process
 
 The daemon starts `albedo-iroh` when you first create a
-[hosted browser invitation](web.md#pair-a-hosted-browser), and at daemon startup
-while pairing is on. The packaged and checkout launchers select their bundled
-executable. Set `ALBEDO_IROH_BIN` to override that path. A daemon with neither a
-bundled path nor an override searches its own `PATH`.
+[pairing invitation](web.md#pair-a-browser-on-another-device), and at daemon
+startup while pairing is on. The packaged and checkout launchers select their
+bundled executable. Set `ALBEDO_IROH_BIN` to override that path. A daemon with
+neither a bundled path nor an override searches its own `PATH`.
 
 The companion registers with the relay saved by
 `albedo pair config --relay <origin>` or the **relay** field in **settings →

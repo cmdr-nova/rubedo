@@ -24,8 +24,7 @@ links API contracts and operator guides.
 
 ## Build and install
 
-Follow the [install guide](docs/install.md) to install Albedo with its daemon
-and hosted pairing companion.
+Follow the [install guide](docs/install.md) to install Albedo.
 
 To build or install the Go clients separately:
 
@@ -52,9 +51,9 @@ or embed the root at install time:
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
 ```
 
-The default Nix package includes the clients, daemon, hosted pairing companion,
-Python runtime, and Chrome Headless Shell for browser automation. The
-development shell also includes the browser:
+The default Nix package includes the clients, the daemon, the Python runtime,
+and Chrome Headless Shell for browser automation. The development shell also
+includes the browser:
 
 ```sh
 nix build .#albedo
@@ -72,7 +71,7 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
-To build the daemon and hosted pairing companion from the checkout:
+To build the daemon from the checkout:
 
 ```sh
 (cd apps/albedo && gleam build)
@@ -108,7 +107,7 @@ Session IDs can be shortened to any unique prefix. Run `albedo --help` or
 `albedo COMMAND --help` for command options.
 
 Run `albedo pair` to
-[connect a hosted browser](docs/web.md#pair-a-hosted-browser).
+[connect a browser on another device](docs/web.md#pair-a-browser-on-another-device).
 
 To inspect disk usage without starting the daemon, run `albedo storage --json`
 or `albedo storage --sessions`. Offline database inspection and cleanup use the

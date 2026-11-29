@@ -15,15 +15,15 @@ The build exports the locked [kernel project](../python/pyproject.toml) and
 installs its dependencies into the bundled CPython before sealing the shipment.
 It packages the [Photon transport](photon.md) with Node and the dependencies
 from its [npm lockfile](../tools/photon/package-lock.json). It builds the Rust
-[hosted pairing companion](../docs/daemon-lifecycle.md#hosted-browser-companion)
-for musl and installs it alongside the daemon launcher. It builds the web
-client's pairing bindings with [build-web.sh](../native/iroh/build-web.sh)
-before the web build. That script uses the `wasm32-unknown-unknown` target of
-the same Rust toolchain, clang and `llvm-ar` from the container, and a
-`wasm-bindgen-cli` installed with `cargo install` at the `wasm-bindgen` version
-pinned in the crate's `Cargo.lock`. The web build runs with `ALBEDO_IROH_WEB`
-set, so [Vite](../web/vite.config.ts) fails instead of falling back to the stub
-that cannot pair, and the build checks that the pairing WebAssembly reached the
+[pairing companion](../docs/daemon-lifecycle.md#pairing-process) for musl and
+installs it alongside the daemon launcher. It builds the web client's pairing
+bindings with [build-web.sh](../native/iroh/build-web.sh) before the web build.
+That script uses the `wasm32-unknown-unknown` target of the same Rust toolchain,
+clang and `llvm-ar` from the container, and a `wasm-bindgen-cli` installed with
+`cargo install` at the `wasm-bindgen` version pinned in the crate's
+`Cargo.lock`. The web build runs with `ALBEDO_IROH_WEB` set, so
+[Vite](../web/vite.config.ts) fails instead of falling back to the stub that
+cannot pair, and the build checks that the pairing WebAssembly reached the
 shipped `web/assets`.
 
 The build produces an AppImage and deb, rpm, and Arch packages.
@@ -49,7 +49,7 @@ Python tree and selects the interpreter built by [uv2nix](../python/package.nix)
 from the [kernel lockfile](../python/uv.lock). It installs renderer and usage
 helpers, adds the [Photon executable](../nix/packages/photon.nix) to the
 daemon's search path, and seals the shipment after fixup. The shipment includes
-the native pairing companion under `libexec/albedo`. The
+the pairing companion under `libexec/albedo`. The
 [Home Manager](../nix/home-manager/module.nix) web unit and agent run
 `albedo-web` by its store path, so a switch to another package changes them and
 the activation restarts the gateway.
