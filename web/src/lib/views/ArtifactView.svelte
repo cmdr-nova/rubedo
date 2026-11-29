@@ -70,19 +70,38 @@
   const page = $derived(followed ?? url);
   const root = $derived(detail ? frameRoot(detail) : null);
   let served: MessagePort | undefined;
+  /**
+   * The one-use token the document now in the frame must show to be served.
+   * The frame keeps its window when it navigates, so only the document this
+   * view loaded there, which carries the token in its address, is answered.
+   */
+  let expected: string | null = null;
 
-  function serve(data: unknown) {
-    const message = data as { type?: unknown; path?: unknown } | null;
-    if (!root || !page || !frame?.contentWindow) return;
+  /** Loads the static document into a frame made for a new page or reload. */
+  function loadShell(node: HTMLIFrameElement) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    expected = Array.from(bytes, (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    node.src = `${FRAME_SHELL}#${expected}`;
+  }
+
+  function serve(event: MessageEvent) {
+    const message = event.data as {
+      type?: unknown;
+      path?: unknown;
+      token?: unknown;
+    } | null;
+    if (!root || !page) return;
     if (message?.type === 'albedo-artifact-ready') {
+      // The document made the channel and sent one end with its token.
+      const port = event.ports[0];
+      if (!expected || message.token !== expected || !port) return;
+      expected = null;
       served?.close();
-      const channel = new MessageChannel();
-      served = channel.port1;
-      serveFrame(channel.port1, root);
-      // The sandboxed document has no origin to name.
-      frame.contentWindow.postMessage({ type: 'albedo-artifact', page }, '*', [
-        channel.port2,
-      ]);
+      served = port;
+      serveFrame(port, root);
+      port.postMessage({ type: 'albedo-artifact', page });
       started();
     } else if (
       message?.type === 'albedo-artifact-open' &&
@@ -124,8 +143,7 @@
 
   $effect(() => {
     const receive = (event: MessageEvent) => {
-      if (paired && frame && event.source === frame.contentWindow)
-        serve(event.data);
+      if (paired && frame && event.source === frame.contentWindow) serve(event);
       host.receive(event);
     };
     window.addEventListener('message', receive);
@@ -221,7 +239,8 @@
       {#key `${page}#${reloads}`}
         <iframe
           bind:this={frame}
-          src={paired ? FRAME_SHELL : page}
+          src={paired ? undefined : page}
+          {@attach paired ? loadShell : undefined}
           title={detail?.title}
           sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock"
           allow="fullscreen; clipboard-write"

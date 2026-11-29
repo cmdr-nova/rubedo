@@ -84,6 +84,17 @@ message port, fetches the file through the paired connection, and posts the
 bytes back. The framed document then writes the artifact's page into itself, so
 the page's scripts run in order as they do on a load.
 
+A frame keeps its window when it navigates, so the window that asks to be set up
+may hold another document by then. Each setup is therefore bound to one
+document. `ArtifactView` makes a fresh token for each frame it mounts and puts
+it after `#` in the document's address. The document makes a `MessageChannel`
+and sends one end to its parent with its token. The parent answers only that
+token, only once, and only on the port it received. A frame inside the page
+works the same way: `nest()` writes a fresh token into the start-up script of
+the document it puts in the frame and keeps the token itself. A document from
+another site that comes to be in the frame does not know the token, so it gets
+no port. The frame still navigates as usual.
+
 The framed document's address is the site's, so an address that the page writes
 for one of its own files means nothing to the browser. The document therefore
 answers each way a page names a file. It gives each file a blob URL and points

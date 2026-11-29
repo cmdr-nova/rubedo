@@ -203,6 +203,30 @@ addEventListener('load', () => {
 });
 </script>`,
   ],
+  // A page that tries to be set up twice, and whose inner frame leaves for
+  // another site, where a document tries to be set up in its place.
+  [base + 'guard.html']: [
+    'text/html',
+    `<!doctype html><iframe id="inner" src="./two.html"></iframe>
+<script>
+const second = new Promise((done) => {
+  const channel = new MessageChannel();
+  let answered = false;
+  channel.port1.onmessage = () => (answered = true);
+  parent.postMessage({ type: 'albedo-artifact-ready', token: location.hash.slice(1) }, '*', [channel.port2]);
+  channel.port1.postMessage({ id: 1, method: 'GET', path: '${base}data.json' });
+  setTimeout(() => done(answered), 1500);
+});
+addEventListener('message', (event) => {
+  if (event.data?.type !== 'second-page') return;
+  // The same server under another name: another site.
+  const away = new URL('/foreign', document.baseURI);
+  away.hostname = 'localhost';
+  document.getElementById('inner').contentWindow.location.href = away.href;
+});
+second.then((answered) => parent.postMessage({ type: 'guard', second: answered }, '*'));
+</script>`,
+  ],
   [base + 'a.css']: ['text/css', '@import "b.css";\n#paint { width: 7px; }'],
   [base + 'b.css']: [
     'text/css',
@@ -222,26 +246,33 @@ const app = `<!doctype html><meta charset="utf-8"><title>app</title>
 const appScript = `
 import { frameRoot, serveFrame } from '/artifact-frame.js';
 localStorage.setItem('secret', 'APP-SECRET');
-window.seen = { asks: [], messages: [] };
+window.seen = { asks: [], messages: [], setups: 0 };
 const root = frameRoot({ id: 'art1', key: 'k3y' });
-// Made here, after the listener, so no message comes before it.
-const frame = document.createElement('iframe');
-frame.id = 'frame';
-frame.sandbox = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+let frame;
+let expected = null;
 addEventListener('message', (event) => {
-  if (event.source !== frame.contentWindow) return;
+  if (!frame || event.source !== frame.contentWindow) return;
   seen.messages.push(event.data);
   if (event.data?.type !== 'albedo-artifact-ready') return;
-  const channel = new MessageChannel();
-  serveFrame(channel.port1, root);
-  frame.contentWindow.postMessage(
-    { type: 'albedo-artifact', page: window.page ?? ${JSON.stringify(base + 'index.html')} },
-    '*',
-    [channel.port2],
-  );
+  // As ArtifactView: only the document loaded with this mount's token, once.
+  const port = event.ports[0];
+  if (!expected || event.data.token !== expected || !port) return;
+  expected = null;
+  seen.setups++;
+  serveFrame(port, root);
+  port.postMessage({ type: 'albedo-artifact', page: window.page ?? ${JSON.stringify(base + 'index.html')} });
 });
-frame.src = ${JSON.stringify(shell)};
-document.body.append(frame);`;
+// A new frame with a fresh token, as a new page or a reload makes.
+window.mount = () => {
+  frame?.remove();
+  frame = document.createElement('iframe');
+  frame.id = 'frame';
+  frame.sandbox = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock';
+  expected = crypto.getRandomValues(new Uint32Array(4)).join('');
+  frame.src = ${JSON.stringify(shell)} + '#' + expected;
+  document.body.append(frame);
+};
+mount();`;
 const frameModule = stripTypeScriptTypes(
   readFileSync(
     join(import.meta.dirname, '../../../web/src/lib/artifact-frame.ts'),
@@ -257,6 +288,8 @@ const frameModule = stripTypeScriptTypes(
 );
 
 const posted = [];
+/** What each foreign document in a frame inside the page got. */
+const foreign = [];
 /** Answers the app's page and the daemon's files; the site serves the rest. */
 function stand(req, res, pathname) {
   if (pathname.startsWith('/daemon/')) {
@@ -283,6 +316,37 @@ function stand(req, res, pathname) {
   // The app's own page keeps the static site's policy.
   if (pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' }).end(app);
+    return true;
+  }
+  // Another site's document, which takes over a frame inside the page.
+  if (pathname === '/foreign') {
+    res.removeHeader('content-security-policy');
+    res.removeHeader('x-frame-options');
+    res.writeHead(200, { 'content-type': 'text/html' })
+      .end(`<!doctype html><script>
+const got = { port: false, window: false };
+addEventListener('message', (event) => {
+  if (event.data?.type === 'albedo-artifact' || event.ports.length) got.window = true;
+});
+// As a document that came to be in the frame would: with no token, a
+// guessed one, and no port.
+for (const token of [undefined, '', '0'.repeat(32)]) {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => (got.port = true);
+  parent.postMessage({ type: 'albedo-artifact-ready', token }, '*', [channel.port2]);
+}
+parent.postMessage({ type: 'albedo-artifact-ready' }, '*');
+setTimeout(() => fetch('/foreign-report', { method: 'POST', body: JSON.stringify(got) }), 1500);
+</script>`);
+    return true;
+  }
+  if (pathname === '/foreign-report') {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      foreign.push(JSON.parse(Buffer.concat(chunks).toString()));
+      res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
+    });
     return true;
   }
   if (pathname === '/artifact-frame.js') {
@@ -508,6 +572,47 @@ try {
     { width: '7px', height: '9px' },
   );
   console.log('ok - stylesheets that import each other still load');
+
+  // The document a frame inside the page was given is set up once. A
+  // document that takes the frame over gets nothing, and neither does a
+  // second setup of the top document. Remounting sets up a new one.
+  const guard = await browser.newPage();
+  await guard.addInitScript(
+    (entry) => (window.page = entry),
+    base + 'guard.html',
+  );
+  await guard.goto(origin + '/');
+  const guards = (count) =>
+    guard.waitForFunction(
+      (count) =>
+        window.seen.messages.filter((m) => m?.type === 'guard').length >= count,
+      count,
+      { timeout: 15_000 },
+    );
+  await guards(1);
+  const reports = () =>
+    new Promise((resolve, reject) => {
+      const started = Date.now();
+      const look = () =>
+        foreign.length >= 1
+          ? resolve()
+          : Date.now() - started > 15_000
+            ? reject(new Error('the foreign document never loaded'))
+            : setTimeout(look, 100);
+      look();
+    });
+  await reports();
+  const guarded = await guard.evaluate(() => window.seen);
+  assert.deepEqual(
+    guarded.messages.filter((m) => m?.type === 'guard'),
+    [{ type: 'guard', second: false }],
+  );
+  assert.equal(guarded.setups, 1);
+  assert.deepEqual(foreign, [{ port: false, window: false }]);
+  await guard.evaluate(() => window.mount());
+  await guards(2);
+  assert.equal(await guard.evaluate(() => window.seen.setups), 2);
+  console.log('ok - only the document a frame was given is set up, once');
 
   // Opened outside a sandboxed frame, the document must do nothing.
   const alone = await browser.newPage();

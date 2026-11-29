@@ -17,12 +17,25 @@ import { init as lexer, parse } from 'es-module-lexer/minimal/js';
 
 // This script's own text, which a frame inside the page runs as well.
 const SOURCE = document.currentScript?.textContent ?? '';
+// The one-use token this document shows its parent to be served: written on
+// the script by the shell that made a frame inside a page, or put after `#`
+// in the address by the app.
+const TOKEN =
+  document.currentScript?.dataset.albedoSetup ?? location.hash.slice(1);
+
+/** A token no other document can guess. */
+function fresh() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
+}
 
 function shell() {
   'use strict';
   // The sandbox gives this document an origin of its own. Without it the
   // artifact would run as the app, so do nothing.
-  if (window.origin !== 'null' || window.parent === window) return;
+  if (window.origin !== 'null' || window.parent === window || !TOKEN) return;
 
   // A made-up origin to resolve the artifact's references against.
   const ORIGIN = 'https://artifact.invalid';
@@ -354,15 +367,30 @@ function shell() {
   // The browser's own setters, kept before the page can reach them.
   const setAttribute = Element.prototype.setAttribute;
 
+  /**
+   * The page each frame inside the page is to show, by the one-use token its
+   * document carries. A frame keeps its window when it navigates, so a
+   * document from anywhere can come to be in it. Only the document this
+   * shell wrote there knows its token. A frame in parsed markup is a new
+   * element once the page is written, so the token, not the element, is
+   * the key.
+   */
+  const nested = new Map();
+
   /** A frame that shows another file of the artifact, as this document does. */
   function nest(frame, path) {
+    // A token for the document the frame had is no longer needed.
+    const before = /data-albedo-setup="(\w+)"/.exec(
+      frame.getAttribute('srcdoc') ?? '',
+    );
+    if (before) nested.delete(before[1]);
+    const token = fresh();
+    nested.set(token, path);
     frame.removeAttribute('src');
-    // Kept on the element, which a frame in parsed markup carries into the page.
-    setAttribute.call(frame, 'data-albedo-page', path);
     setAttribute.call(
       frame,
       'srcdoc',
-      `<!doctype html><script>${SOURCE}<\/script>`,
+      `<!doctype html><script data-albedo-setup="${token}">${SOURCE}<\/script>`,
     );
   }
 
@@ -588,25 +616,25 @@ function shell() {
 
   /** Answers a frame this page holds, the way the app answers this document. */
   function answer(event) {
-    const frame = [...document.querySelectorAll('[data-albedo-page]')].find(
+    const frame = [...document.querySelectorAll('iframe, frame')].find(
       (one) => one.contentWindow === event.source,
     );
     if (!frame) return;
     const data = event.data;
     if (data?.type === 'albedo-artifact-open') {
       if (artifactPath(data.path)) nest(frame, data.path);
-    } else if (data?.type === 'albedo-artifact-ready') {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = async ({ data: request }) => {
-        const reply = await ask(request.method, request.path, request.body);
-        channel.port1.postMessage({ ...reply, id: request.id }, [reply.body]);
-      };
-      event.source.postMessage(
-        { type: 'albedo-artifact', page: frame.dataset.albedoPage },
-        '*',
-        [channel.port2],
-      );
+      return;
     }
+    if (data?.type !== 'albedo-artifact-ready') return;
+    const page = nested.get(data.token);
+    const reply = event.ports[0];
+    if (page === undefined || !reply) return;
+    nested.delete(data.token);
+    reply.onmessage = async ({ data: request }) => {
+      const answered = await ask(request.method, request.path, request.body);
+      reply.postMessage({ ...answered, id: request.id }, [answered.body]);
+    };
+    reply.postMessage({ type: 'albedo-artifact', page });
   }
 
   /**
@@ -731,22 +759,29 @@ function shell() {
     document.close();
   }
 
-  window.addEventListener('message', (event) => {
-    if (port || event.source !== window.parent) return;
-    const data = event.data;
-    if (data?.type !== 'albedo-artifact' || !event.ports[0]) return;
-    const page = String(data.page);
-    root = page.split('/').slice(0, 3).join('/') + '/';
-    folder = folderOf(page);
-    port = event.ports[0];
-    port.onmessage = ({ data: reply }) => {
-      const done = calls.get(reply.id);
-      calls.delete(reply.id);
-      done?.(reply);
-    };
-    void show(page);
-  });
-  window.parent.postMessage({ type: 'albedo-artifact-ready' }, '*');
+  // This document makes the channel and hands one end to its parent with its
+  // token, so what answers on it is the parent that wrote this document.
+  const channel = new MessageChannel();
+  port = channel.port1;
+  let page = null;
+  port.onmessage = ({ data }) => {
+    if (page === null) {
+      if (data?.type !== 'albedo-artifact') return;
+      page = String(data.page);
+      root = page.split('/').slice(0, 3).join('/') + '/';
+      folder = folderOf(page);
+      void show(page);
+      return;
+    }
+    const done = calls.get(data.id);
+    calls.delete(data.id);
+    done?.(data);
+  };
+  window.parent.postMessage(
+    { type: 'albedo-artifact-ready', token: TOKEN },
+    '*',
+    [channel.port2],
+  );
 }
 
 shell();
