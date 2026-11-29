@@ -47,6 +47,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Sends an `/api` request; `apiFetch` sends it over the page's connection. */
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
 async function request<T>(
   method: string,
   path: string,
@@ -56,10 +59,11 @@ async function request<T>(
     headers?: Record<string, string>;
     /** Receives the response's ETag, for a later conditional change. */
     etag?: (value: string) => void;
+    fetch?: Fetch;
   } = {},
 ): Promise<T> {
   const raw = init.body instanceof Blob;
-  const response = await apiFetch(`/api${path}`, {
+  const response = await (init.fetch ?? apiFetch)(`/api${path}`, {
     method,
     signal: init.signal,
     headers: {
@@ -107,14 +111,18 @@ export type PairedBrowser = components['schemas']['IrohBrowser'];
 export type PairedBrowsers = components['schemas']['IrohBrowsers'];
 export type PairingInvitation = components['schemas']['IrohInvitation'];
 
-/** The listing, with the validator `changePairingAddresses` sends back. */
-export async function pairingSettings(signal?: AbortSignal) {
+/**
+ * The listing, with the validator `changePairingAddresses` sends back.
+ * `fetch` sends it over another connection than the page's.
+ */
+export async function pairingSettings(signal?: AbortSignal, fetch?: Fetch) {
   let etag = '';
   const listing = await request<PairedBrowsers>(
     'GET',
     '/server/iroh/browsers',
     {
       signal,
+      fetch,
       headers: { 'X-Albedo-Pairing': '1' },
       etag: (value) => (etag = value),
     },
@@ -178,6 +186,22 @@ export function preparePairingMove(etag: string, relay: string | null) {
       body: { relay },
       headers: { 'X-Albedo-Pairing': '1', 'If-Match': etag },
     },
+  );
+}
+
+/**
+ * Confirms the staged relay move `move`. Only a request sent with `fetch`
+ * over a connection through the new relay commits it.
+ */
+export function confirmPairingMove(
+  move: string,
+  fetch: Fetch,
+  signal?: AbortSignal,
+) {
+  return request<components['schemas']['IrohAddresses']>(
+    'POST',
+    `/server/iroh/moves/${encodeURIComponent(move)}`,
+    { signal, fetch, headers: { 'X-Albedo-Pairing': '1' } },
   );
 }
 

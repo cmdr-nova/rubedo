@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { check, fc } from './property.mjs';
 
 test('a paired exchange can fail or be canceled without closing the peer', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -64,7 +65,8 @@ test('a paired exchange can fail or be canceled without closing the peer', async
     .replace(
       /import [^;]* from '.\/transport';/,
       'const notifyApiConnected = () => {};',
-    );
+    )
+    .replace(/import [^;]* from '.\/api';/, '');
   const make = new Function(
     'binding',
     source.replaceAll('export ', '') + '\nreturn IrohTransport;',
@@ -142,7 +144,8 @@ test('a request body is sent where Request has no body property', async (t) => {
     .replace(
       /import [^;]* from '.\/transport';/,
       'const notifyApiConnected = () => {};',
-    );
+    )
+    .replace(/import [^;]* from '.\/api';/, '');
   const IrohTransport = new Function(
     'binding',
     source.replaceAll('export ', '') + '\nreturn IrohTransport;',
@@ -166,4 +169,133 @@ test('a request body is sent where Request has no body property', async (t) => {
     },
     { method: 'GET', path: '/sessions', body: '' },
   ]);
+});
+
+// Settling a staged relay move, through the real API client. The
+// confirmation goes over the connection through the new relay, never the
+// page's own. A refusal decides the outcome by its code; with no answer, or
+// one that does not say, the listing over that connection names the relay in
+// effect.
+test('a staged move settles over its own connection', async () => {
+  globalThis.window = new EventTarget();
+  globalThis.location = new URL('https://site.test');
+  const moduleURL = (code) =>
+    `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+  const strip = async (file) =>
+    stripTypeScriptTypes(
+      await readFile(new URL(`../src/lib/${file}`, import.meta.url), 'utf8'),
+      { mode: 'transform' },
+    );
+  const transportURL = moduleURL(`
+    export const apiFetch = () => { throw new Error('sent over the page'); };
+    export const notifyApiConnected = () => {};
+  `);
+  const settled = [];
+  globalThis.settled = settled;
+  const keyURL = moduleURL(`
+    export const readSigner = async () => ({});
+    export const hostOn = (host) => host;
+    export const settleSignerRelay = async (id, move, moved) =>
+      globalThis.settled.push(moved);
+  `);
+  const apiURL = moduleURL(
+    (await strip('api.ts')).replace("'./transport'", `'${transportURL}'`),
+  );
+  const { settleMove } = await import(
+    moduleURL(
+      (await strip('iroh-transport.ts'))
+        .replace("'./api'", `'${apiURL}'`)
+        .replace("'./pairing-key'", `'${keyURL}'`)
+        .replace("'./transport'", `'${transportURL}'`),
+    )
+  );
+  const move = { relay: 'https://new.example/', move: 'm/1' };
+  const codes = [
+    'iroh_move_not_found',
+    'iroh_browser_forbidden',
+    'iroh_move_unproven',
+    'iroh_unavailable',
+  ];
+  // An answer: undefined when none comes, else its status and code.
+  const answer = fc.option(
+    fc.record({
+      status: fc.constantFrom(200, 403, 404, 409, 500, 503),
+      code: fc.option(fc.constantFrom(...codes), { nil: undefined }),
+    }),
+    { nil: undefined },
+  );
+  const reply = (sent, status, body) => ({
+    response: async () =>
+      JSON.stringify({
+        status,
+        headers: [['content-type', 'application/json']],
+      }),
+    read: async () => {
+      if (sent.read) return undefined;
+      sent.read = true;
+      return new TextEncoder().encode(JSON.stringify(body));
+    },
+    cancel() {},
+  });
+  await check(
+    fc.asyncProperty(
+      answer,
+      answer,
+      fc.boolean(),
+      async (confirmed, listed, inEffect) => {
+        settled.length = 0;
+        const requests = [];
+        const client = {
+          request(method, path) {
+            requests.push(`${method} ${path}`);
+            const given = requests.length === 1 ? confirmed : listed;
+            const sent = {};
+            if (!given)
+              return {
+                response: async () => {
+                  throw new Error('stream reset');
+                },
+                cancel() {},
+              };
+            const ok = given.status === 200;
+            return reply(
+              sent,
+              given.status,
+              ok
+                ? { relay: inEffect ? move.relay : 'https://old.example/' }
+                : { code: given.code },
+            );
+          },
+        };
+        const outcome = await settleMove('signer', client, move);
+
+        const refused = confirmed && confirmed.status !== 200;
+        const code = refused ? confirmed.code : undefined;
+        let expected;
+        if (confirmed?.status === 200) expected = 'moved';
+        else if (
+          code === 'iroh_move_not_found' ||
+          code === 'iroh_browser_forbidden'
+        )
+          expected = 'unchanged';
+        else if (code === 'iroh_move_unproven') expected = 'pending';
+        else
+          expected = listed?.status === 200 && inEffect ? 'moved' : 'unknown';
+        assert.equal(outcome, expected);
+        assert.equal(requests[0], 'POST /server/iroh/moves/m%2F1');
+        const asked = expected === 'unknown' || requests.length > 1;
+        if (asked)
+          assert.deepEqual(requests.slice(1), ['GET /server/iroh/browsers']);
+        assert.deepEqual(
+          settled,
+          expected === 'moved'
+            ? [true]
+            : expected === 'unchanged'
+              ? [false]
+              : [],
+        );
+      },
+    ),
+    200,
+  );
 });

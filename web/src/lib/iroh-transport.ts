@@ -1,5 +1,11 @@
 import type { IrohClient, IrohRequest, IrohSocket } from '#albedo-iroh-web';
 import {
+  ApiError,
+  confirmPairingMove,
+  pairingSettings,
+  type Fetch,
+} from './api';
+import {
   hostOn,
   readSigner,
   settleSignerRelay,
@@ -60,61 +66,40 @@ export async function settleMove(
   client: IrohClient,
   move: StagedMove,
 ): Promise<MoveOutcome> {
-  const confirmed = await call(
-    client,
-    'POST',
-    `/server/iroh/moves/${encodeURIComponent(move.move)}`,
+  const fetch: Fetch = (url, init) =>
+    requestOver(() => client, url.slice('/api'.length), init);
+  const refusal = await confirmPairingMove(
+    move.move,
+    fetch,
+    AbortSignal.timeout(confirmMs),
+  ).then(
+    () => undefined,
+    // No answer leaves no code.
+    (error: unknown) => (error instanceof ApiError ? error.code : ''),
   );
-  if (confirmed?.status === 200) {
+  if (refusal === undefined) {
     await settleSignerRelay(id, move, true);
     return 'moved';
   }
   if (
-    confirmed?.code === 'iroh_move_not_found' ||
-    confirmed?.code === 'iroh_browser_forbidden'
+    refusal === 'iroh_move_not_found' ||
+    refusal === 'iroh_browser_forbidden'
   ) {
     await settleSignerRelay(id, move, false);
     return 'unchanged';
   }
-  if (confirmed?.code === 'iroh_move_unproven') return 'pending';
+  if (refusal === 'iroh_move_unproven') return 'pending';
   // No answer, or one that does not say, such as a save that is in place but
   // not yet durable: the relay in effect is the one the listing names.
-  const listing = await call(client, 'GET', '/server/iroh/browsers');
-  if (listing?.status === 200 && listing.body?.relay === move.relay) {
+  const listing = await pairingSettings(
+    AbortSignal.timeout(confirmMs),
+    fetch,
+  ).catch(() => undefined);
+  if (listing?.relay === move.relay) {
     await settleSignerRelay(id, move, true);
     return 'moved';
   }
   return 'unknown';
-}
-
-/** One request over `client`, or undefined when no answer came. */
-async function call(
-  client: IrohClient,
-  method: string,
-  path: string,
-): Promise<
-  { status: number; code?: string; body?: { relay?: string } } | undefined
-> {
-  try {
-    const input = new Request(new URL('/api', location.origin), {
-      method,
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(confirmMs),
-    });
-    const response = await fetchResponse(
-      client.request(
-        method,
-        path,
-        JSON.stringify([...input.headers]),
-        new Uint8Array(),
-      ),
-      input,
-    );
-    const body = await response.json().catch(() => undefined);
-    return { status: response.status, code: body?.code, body };
-  } catch {
-    return undefined;
-  }
 }
 
 /** How long a move's confirmation or listing read may take. */
@@ -360,26 +345,34 @@ export class IrohTransport implements ApiTransport {
     return this.#client;
   }
 
-  async fetch(path: string, init: RequestInit): Promise<Response> {
-    // Request normalizes headers and preserves the content type of a Blob.
-    const input = new Request(new URL('/api', location.origin), init);
-    // Read the bytes without looking at `Request.body` first. Firefox does
-    // not have that property, so a check on it would drop every body there.
-    const body = new Uint8Array(await input.arrayBuffer());
-    input.signal.throwIfAborted();
-    const client = this.#available();
-    const request = client.request(
-      input.method,
-      path,
-      JSON.stringify([...input.headers]),
-      body,
-    );
-    return fetchResponse(request, input);
+  fetch(path: string, init: RequestInit): Promise<Response> {
+    return requestOver(() => this.#available(), path, init);
   }
 
   socket(path: string): ApiSocket {
     return new PairedSocket(() => this.#available().socket(path));
   }
+}
+
+/** One request over the connection `client` gives once the body is read. */
+async function requestOver(
+  client: () => IrohClient,
+  path: string,
+  init: RequestInit,
+): Promise<Response> {
+  // Request normalizes headers and preserves the content type of a Blob.
+  const input = new Request(new URL('/api', location.origin), init);
+  // Read the bytes without looking at `Request.body` first. Firefox does
+  // not have that property, so a check on it would drop every body there.
+  const body = new Uint8Array(await input.arrayBuffer());
+  input.signal.throwIfAborted();
+  const request = client().request(
+    input.method,
+    path,
+    JSON.stringify([...input.headers]),
+    body,
+  );
+  return fetchResponse(request, input);
 }
 
 async function fetchResponse(
