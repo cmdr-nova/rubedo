@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon/protocol"
+
+	"github.com/google/uuid"
 )
 
 // OperationHandle freezes the chosen resource ID and exact admission payload.
@@ -36,18 +37,11 @@ func (handle *OperationHandle) ID() string       { return handle.id }
 func (handle *OperationHandle) IsCreation() bool { return handle.kind == "creation" }
 
 func operationID() (string, error) {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
+	id, err := uuid.NewV7()
+	if err != nil {
 		return "", fmt.Errorf("create resource ID: %w", err)
 	}
-	stamp := uint64(time.Now().UnixMilli())
-	for i := 5; i >= 0; i-- {
-		id[i] = byte(stamp)
-		stamp >>= 8
-	}
-	id[6] = id[6]&0x0f | 0x70
-	id[8] = id[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+	return id.String(), nil
 }
 
 // a clip can be 20 MiB, which a remote daemon takes a while to receive.

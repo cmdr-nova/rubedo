@@ -3,7 +3,6 @@ package webui
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // A page opened in a tab of its own has no window to post its messages, so
@@ -28,8 +29,8 @@ const (
 
 // guard counts each artifact's messages over the last minute.
 type guard struct {
-	mu   sync.Mutex
 	sent map[string][]time.Time
+	mu   sync.Mutex
 }
 
 // admit records a message unless the artifact is over the limit, and says
@@ -71,7 +72,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, messageLimit)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
+	if err = json.NewDecoder(io.LimitReader(r.Body, messageLimit)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
 		writeError(w, http.StatusBadRequest, "invalid", "a message is JSON with text")
 		return
 	}
@@ -156,16 +157,9 @@ func (s *Server) call(ctx context.Context, method, path string, body, result any
 // inputID is a fresh UUIDv7, which the daemon's input route takes as the
 // message's identity.
 func inputID() (string, error) {
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
+	id, err := uuid.NewV7()
+	if err != nil {
 		return "", err
 	}
-	stamp := uint64(time.Now().UnixMilli())
-	for i := 5; i >= 0; i-- {
-		id[i] = byte(stamp)
-		stamp >>= 8
-	}
-	id[6] = id[6]&0x0f | 0x70
-	id[8] = id[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+	return id.String(), nil
 }
