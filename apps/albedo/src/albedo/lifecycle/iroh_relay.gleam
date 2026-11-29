@@ -3,18 +3,34 @@
 //// helper's parser knows every host it refuses, such as a malformed
 //// internationalized name. A saved relay the helper refuses would stop
 //// pairing until someone changed it.
+////
+//// Each check runs the helper as a child process through
+//// `albedo_ports/subprocess`, which ends it on every path: the helper exits on
+//// its own with its answer, or it is killed at an absolute deadline, however
+//// much or little it writes. Its output is cut at a small cap, since a usable
+//// answer is one relay. The checking process waits for the answer, so a check
+//// never outlives its request by more than the deadline.
 
 import albedo/lifecycle/pairing
 import albedo_env
 import albedo_ports
+import albedo_ports/subprocess
+import albedo_protect
 import gleam/bit_array
+import gleam/option.{None, Some}
 import gleam/string
 
 /// The status `albedo-iroh relay` exits with when its parser refuses the
 /// relay. Any other failure exits with another status.
 const refused_status = 65
 
+/// How long a check may take, from launch to exit. The helper answers from
+/// its parser alone, in milliseconds.
 const check_ms = 5000
+
+/// The most output a check keeps. A relay the daemon accepts is at most 512
+/// bytes, so a longer answer is not one.
+const output_cap = 1024
 
 pub type Problem {
   /// The helper's parser refuses the relay.
@@ -42,36 +58,51 @@ pub fn executable() -> Result(String, Nil) {
 pub fn check(relay: String) -> Result(String, Problem) {
   case executable() {
     Error(Nil) -> Error(Unavailable)
-    Ok(binary) ->
-      case
-        albedo_ports.start(binary, [
-          albedo_ports.Args(["relay", relay]),
-          albedo_ports.Binary,
-          albedo_ports.ExitStatus,
-          albedo_ports.StderrToStdout,
-          albedo_ports.Hide,
-        ])
-      {
-        Error(_) -> Error(Unavailable)
-        Ok(port) ->
-          case albedo_ports.collect(port, check_ms) {
-            Ok(#(0, output)) -> canonical(output)
-            Ok(#(status, _)) if status == refused_status -> Error(Refused)
-            _ -> Error(Unavailable)
-          }
-      }
+    Ok(binary) -> check_with(binary, relay, check_ms)
   }
 }
 
-fn canonical(output: BitArray) -> Result(String, Problem) {
-  case bit_array.to_string(output) {
-    Ok(text) -> {
+/// `check` with the helper at `binary` and a deadline of `deadline_ms`.
+pub fn check_with(
+  binary: String,
+  relay: String,
+  deadline_ms: Int,
+) -> Result(String, Problem) {
+  case probe(binary, ["relay", relay], deadline_ms) {
+    Ok(#(0, output)) -> canonical(output)
+    Ok(#(status, _)) if status == refused_status -> Error(Refused)
+    _ -> Error(Unavailable)
+  }
+}
+
+/// The helper's exit status and output, or `Error` when it could not start
+/// or was killed at the deadline.
+fn probe(
+  binary: String,
+  args: List(String),
+  deadline_ms: Int,
+) -> Result(#(Int, String), Nil) {
+  let run =
+    albedo_protect.rescue(fn() {
+      subprocess.run(binary, args, None, [], deadline_ms, Some(output_cap))
+    })
+  case run {
+    Ok(subprocess.Exited(status, output)) -> Ok(#(status, output))
+    Ok(subprocess.TimedOut) | Error(_) -> Error(Nil)
+  }
+}
+
+/// The helper's answer, which `subprocess` passes on as unchecked bytes.
+fn canonical(output: String) -> Result(String, Problem) {
+  let bytes = bit_array.from_string(output)
+  case bit_array.byte_size(bytes) < output_cap, bit_array.to_string(bytes) {
+    True, Ok(text) -> {
       let relay = string.trim_end(text)
       case pairing.relay_origin(relay) {
         Ok(origin) if origin == relay -> Ok(relay)
         _ -> Error(Refused)
       }
     }
-    Error(Nil) -> Error(Unavailable)
+    _, _ -> Error(Unavailable)
   }
 }

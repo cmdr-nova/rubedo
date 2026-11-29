@@ -2,6 +2,7 @@
 //// deadline, and does not pass a variable outside the allowlist to the
 //// command.
 
+import albedo_clock
 import albedo_ports/subprocess
 import gleam/erlang/charlist.{type Charlist}
 import gleam/option.{None, Some}
@@ -35,6 +36,16 @@ pub fn a_command_past_its_deadline_is_killed_test() -> Nil {
   let assert #(126, "the command timed out") =
     subprocess.execute("sh", ["-c", "sleep 30"], None, Some(50))
   Nil
+}
+
+/// A command that never stops writing always has output waiting, and is
+/// still killed at its deadline rather than read for as long as it writes.
+pub fn a_command_writing_past_its_deadline_is_killed_test() -> Nil {
+  let began = albedo_clock.monotonic_ms()
+  let assert subprocess.TimedOut =
+    subprocess.run("/bin/sh", ["-c", "exec yes"], None, [], 100, Some(16))
+  // Far under eunit's five-second limit, which an unbounded read can reach.
+  assert albedo_clock.monotonic_ms() - began < 3000
 }
 
 pub fn a_variable_outside_the_allowlist_is_removed_test() -> Nil {

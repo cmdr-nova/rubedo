@@ -202,7 +202,13 @@ Address rules need care in two places:
   helper prints the relay as it would register with it, and the daemon saves
   that spelling. It answers `iroh_relay_refused` when the helper refuses the
   relay and `iroh_unavailable` when the helper is missing. `test.sh` builds the
-  helper and exports `ALBEDO_IROH_BIN` for the end-to-end suites.
+  helper and exports `ALBEDO_IROH_BIN` for the end-to-end suites. The check runs
+  through `albedo_ports/subprocess`: the helper is killed at a 5-second deadline
+  counted from launch, however much it writes, and its answer is cut at 1 KiB.
+  The handler compares `If-Match` with the current addresses before it starts
+  the helper, so a stale change launches nothing. Do not run the helper through
+  a port read without a deadline, or a stuck helper keeps running after the
+  request ends.
 - Clients compare relays as strings, so each relay has one spelling.
   `pairing.addresses` reads a saved relay, including one saved by an older
   daemon, and `ALBEDO_IROH_RELAY` in the spelling `relay_origin` writes. The

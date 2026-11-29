@@ -260,7 +260,6 @@ pub fn handle(
         pairing.relay_origin,
         "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
       ))
-      use relay <- result.try(helper_checked(relay))
       use observed <- result.try(
         request.get_header(req, "if-match")
         |> result.replace_error(http_api.Failure(
@@ -269,6 +268,14 @@ pub fn handle(
           "If-Match is required. Read the pairing addresses and send their ETag with the change.",
         )),
       )
+      // A stale change is refused before the helper is asked about its
+      // relay. The actor compares the tag again when it applies the change.
+      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
+      use <- bool.guard(
+        observed != pairing.addresses_tag(listing.addresses),
+        Error(refusal.failure(refusal.IrohAddressesChanged)),
+      )
+      use relay <- result.try(helper_checked(relay))
       use iroh.Configured(addresses:, acknowledge:) <- result.try(
         call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
       )

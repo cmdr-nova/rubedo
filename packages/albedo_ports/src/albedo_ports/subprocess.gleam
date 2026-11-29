@@ -184,7 +184,13 @@ fn drain(
   cap: Option(Int),
   deadline: Int,
 ) -> Exit {
-  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+  // A child that writes without pause always has a message waiting, so the
+  // receive alone would never time out: the deadline is checked first.
+  let next = case albedo_ports.remaining(deadline) {
+    0 -> Error(Nil)
+    left -> albedo_ports.next(port, left)
+  }
+  case next {
     Ok(albedo_ports.Data(data)) -> {
       let #(data, size) = capped(size, cap, data)
       let kept = case data {
