@@ -302,8 +302,18 @@ pub fn handle(
         pairing.relay_origin,
         "The relay must be an HTTPS origin such as https://relay.example.org, with nothing after the host and port.",
       ))
-      use relay <- result.try(helper_checked(relay))
       use observed <- result.try(if_match(req))
+      // As for a direct change: a stale request is refused before the helper
+      // is asked about the relay, and a reset is checked against its target.
+      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
+      use <- bool.guard(
+        observed != pairing.addresses_tag(listing.addresses),
+        Error(refusal.failure(refusal.IrohAddressesChanged)),
+      )
+      use relay <- result.try(helper_checked(
+        relay,
+        listing.addresses.default_relay,
+      ))
       use moving <- result.try(
         iroh.prepare_move(owner, caller, observed, relay)
         |> result.map_error(refusal.failure),
