@@ -21,6 +21,14 @@ import gleam/result
 import gleam/string
 import mist.{type ResponseData}
 
+/// The most characters a web address or relay may have, as `IrohWebUrl` and
+/// `IrohRelay` in the OpenAPI document state.
+const address_chars = 512
+
+/// The most UTF-8 bytes a paired app's name may have, as `IrohBrowserName` in
+/// the OpenAPI document states.
+const name_bytes = 80
+
 pub const signer_header = "x-albedo-iroh-signer"
 
 /// Names the companion's stream that carries a forwarded request.
@@ -186,7 +194,7 @@ pub fn handle(
           use web_url <- decode.optional_field(
             "web_url",
             None,
-            decode.map(http_api.bounded_string(512, True), Some),
+            decode.map(http_api.bounded_string(address_chars, True), Some),
           )
           decode.success(#(name, web_url))
         }),
@@ -466,7 +474,7 @@ fn addresses_json(addresses: pairing.Addresses) -> List(#(String, json.Json)) {
 
 /// JSON null returns an address to its default.
 fn change() -> decode.Decoder(pairing.Change) {
-  decode.optional(http_api.bounded_string(512, True))
+  decode.optional(http_api.bounded_string(address_chars, True))
   |> decode.map(fn(value) {
     case value {
       Some(value) -> pairing.Set(string.trim(value))
@@ -580,7 +588,10 @@ fn helper_unavailable(checked: String) -> http_api.Failure {
 
 fn endpoint_decoder() -> decode.Decoder(pairing.Endpoint) {
   use id <- decode.field("endpoint_id", http_api.bounded_string(64, True))
-  use relay <- decode.field("relay", http_api.bounded_string(512, True))
+  use relay <- decode.field(
+    "relay",
+    http_api.bounded_string(address_chars, True),
+  )
   // The relay goes into invitations, whose reader accepts only an origin,
   // in the spelling the pairing addresses use, which clients compare with.
   case pairing.relay_origin(relay) {
@@ -591,14 +602,14 @@ fn endpoint_decoder() -> decode.Decoder(pairing.Endpoint) {
 }
 
 /// The name a paired app is shown under: `raw` without surrounding
-/// whitespace, accepted when that is 1 to 80 UTF-8 bytes with no C0 control,
-/// DEL, or C1 control character. Other characters, such as bidirectional
+/// whitespace, accepted when that is 1 to `name_bytes` UTF-8 bytes with no
+/// C0 control, DEL, or C1 control character. Other characters, such as bidirectional
 /// formatting marks, are accepted.
 pub fn browser_name(raw: String) -> Result(String, Nil) {
   let name = string.trim(raw)
   case
     name != ""
-    && string.byte_size(name) <= 80
+    && string.byte_size(name) <= name_bytes
     && list.all(string.to_utf_codepoints(name), fn(point) {
       let value = string.utf_codepoint_to_int(point)
       value >= 32 && !{ value >= 127 && value <= 159 }
@@ -613,11 +624,7 @@ fn browser_name_decoder() -> decode.Decoder(String) {
   use raw <- decode.then(decode.string)
   case browser_name(raw) {
     Ok(name) -> decode.success(name)
-    Error(Nil) ->
-      decode.failure(
-        raw,
-        "browser name of 1 to 80 UTF-8 bytes without control characters",
-      )
+    Error(Nil) -> decode.failure(raw, "browser name")
   }
 }
 

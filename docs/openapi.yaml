@@ -10239,9 +10239,7 @@ components:
         signer_id:
           $ref: '#/components/schemas/IrohEndpointId'
         name:
-          type: string
-          minLength: 1
-          maxLength: 80
+          $ref: '#/components/schemas/IrohBrowserName'
     IrohBrowser:
       description: A grant keyed by the browser public signing key.
       type: object

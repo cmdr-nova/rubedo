@@ -1975,9 +1975,11 @@ type IrohMoveRequest struct {
 
 // IrohRedemption defines model for IrohRedemption.
 type IrohRedemption struct {
-	Code     string         `json:"code"`
-	Name     string         `json:"name"`
-	SignerID IrohEndpointID `json:"signer_id"`
+	Code string `json:"code"`
+
+	// Name Trimmed browser label, up to 80 UTF-8 bytes and free of control characters.
+	Name     IrohBrowserName `json:"name"`
+	SignerID IrohEndpointID  `json:"signer_id"`
 }
 
 // IrohRelay defines model for IrohRelay.

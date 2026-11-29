@@ -2818,7 +2818,7 @@ export interface components {
         IrohRedemption: {
             code: string;
             signer_id: components["schemas"]["IrohEndpointId"];
-            name: string;
+            name: components["schemas"]["IrohBrowserName"];
         };
         /** @description A grant keyed by the browser public signing key. */
         IrohBrowser: {
