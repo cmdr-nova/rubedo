@@ -547,11 +547,7 @@ fn helper_web_address(accepted: String) -> Result(String, http_api.Failure) {
         "A browser cannot open this web address. Check the host name.",
       ))
     Error(iroh_relay.Unavailable) ->
-      Error(http_api.Failure(
-        503,
-        "iroh_unavailable",
-        "albedo-iroh is not installed on the daemon host, or could not check the web address.",
-      ))
+      Error(helper_unavailable("the web address"))
   }
 }
 
@@ -567,13 +563,19 @@ fn helper_relay(
         "iroh_relay_refused",
         "The pairing helper cannot use " <> named <> ". Check the host name.",
       ))
-    Error(iroh_relay.Unavailable) ->
-      Error(http_api.Failure(
-        503,
-        "iroh_unavailable",
-        "albedo-iroh is not installed on the daemon host, or could not check the relay.",
-      ))
+    Error(iroh_relay.Unavailable) -> Error(helper_unavailable("the relay"))
   }
+}
+
+/// The helper could not check `checked`, so nothing is changed.
+fn helper_unavailable(checked: String) -> http_api.Failure {
+  http_api.Failure(
+    503,
+    "iroh_unavailable",
+    "albedo-iroh is not installed on the daemon host, or could not check "
+      <> checked
+      <> ".",
+  )
 }
 
 fn endpoint_decoder() -> decode.Decoder(pairing.Endpoint) {
