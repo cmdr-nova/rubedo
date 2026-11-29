@@ -98,6 +98,7 @@ class SkillMentionsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.peer = GleamPeer()
+        cls.addClassCleanup(cls.peer.close)
         binary = Path(tempfile.mkdtemp(prefix="mentioncheck-")) / "mentioncheck"
         subprocess.run(
             ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
@@ -106,13 +107,9 @@ class SkillMentionsTest(unittest.TestCase):
             env=dict(os.environ, CGO_ENABLED="0"),
         )
         cls.tui = LinePeer([str(binary)], ROOT)
+        cls.addClassCleanup(cls.tui.close)
         cls.web = LinePeer(["node", "web/scripts/skill-mentions-check.mjs"], ROOT)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.peer.close()
-        cls.tui.close()
-        cls.web.close()
+        cls.addClassCleanup(cls.web.close)
 
     @settings(max_examples=hypothesis_profiles.cases(200))
     @given(st.lists(drafts, min_size=1, max_size=40))

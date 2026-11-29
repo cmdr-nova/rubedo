@@ -108,7 +108,8 @@ class LinePeer:
     started, is read with `line` before the first `call`.
     """
 
-    def __init__(self, args: list[str], cwd: Path) -> None:
+    def __init__(self, args: list[str], cwd: Path, exit_seconds: float = 30) -> None:
+        self._exit_seconds = exit_seconds
         self._process = subprocess.Popen(
             args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
@@ -126,10 +127,23 @@ class LinePeer:
         return answer
 
     def close(self) -> None:
-        assert self._process.stdin is not None
+        """Closes the peer's input and waits for it to exit.
+
+        A peer still running after `exit_seconds` is killed and reaped, and
+        then fails the test that owns it: a peer that ignores its input
+        closing would otherwise hang or leak in every run. Register each
+        peer's close as its own cleanup, so one failure still closes the rest.
+        """
+        assert self._process.stdin is not None and self._process.stdout is not None
         self._process.stdin.close()
         try:
-            self._process.wait(timeout=30)
+            self._process.wait(timeout=self._exit_seconds)
         except subprocess.TimeoutExpired:
             self._process.kill()
             self._process.wait()
+            raise AssertionError(
+                f"peer {self._process.args!r} did not exit within "
+                f"{self._exit_seconds}s of its input closing"
+            ) from None
+        finally:
+            self._process.stdout.close()
