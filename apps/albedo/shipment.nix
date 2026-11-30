@@ -53,9 +53,13 @@
       inherit dependencies;
       erlang = (project.erlang or {}) // {extra_applications = modules;};
     });
+  packageRequirements = p:
+    if p.source == "local"
+    then builtins.attrNames ((builtins.fromTOML (builtins.readFile (../.. + "/${lib.removePrefix "../../" p.path}/gleam.toml"))).dependencies or {})
+    else p.requirements;
   runtime = builtins.genericClosure {
     startSet = map (key: {inherit key;}) (builtins.attrNames dependencies);
-    operator = p: map (key: {inherit key;}) locked.${p.key}.requirements;
+    operator = p: map (key: {inherit key;}) (packageRequirements locked.${p.key});
   };
   appName = p: p.otp_app or p.name;
   artifact = p:
@@ -160,10 +164,11 @@ in
         runHook postInstall
       '';
       # Sealed last: fixup rewrites shebangs and strips files under priv.
+      # Starting albedo checks that every runtime OTP application is shipped.
       postFixup = ''
         ALBEDO_BUILD_APP="$out/lib/albedo/albedo" ${erlang}/bin/erl +S 2:2 \
           -pa "$out/lib/albedo"/*/ebin -noshell \
-          -eval 'application:ensure_all_started(crypto), {ok, nil} = albedo@lifecycle@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
+          -eval '{ok, _} = application:ensure_all_started(albedo), {ok, nil} = albedo@lifecycle@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
       '';
       meta = {
         description = "coding agent daemon with its runtime and native helpers";

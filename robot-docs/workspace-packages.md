@@ -706,9 +706,12 @@ The [daemon shipment](../apps/albedo/shipment.nix) compiles the daemon against
 the production library outputs of the selected extension packages. The
 `extensions` package argument defaults to the bundled extensions. The selected
 extensions and the daemon's runtime dependencies supply the shipment's compiled
-applications and resources. See the
-[package override](../docs/home-manager.md#build-with-extra-extensions). The
-workspace package checks and
+applications and resources. For local path dependencies, the shipment resolves
+runtime requirements from each dependency's `gleam.toml` instead of the stale
+`requirements` list in the root manifest, and `postFixup` starts the `albedo`
+OTP application before sealing so missing runtime applications fail the build.
+See the [package override](../docs/home-manager.md#build-with-extra-extensions).
+The workspace package checks and
 [the lint and Marmot shipments](../nix/lib/gleam-tool-shipment.nix) use
 [gleam-deps.nix](../nix/packages/gleam-deps.nix) to stage locked Hex packages
 for offline builds. Each tool shipment builds from its package manifest, project
