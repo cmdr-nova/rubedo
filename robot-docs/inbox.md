@@ -149,7 +149,11 @@ is read:
 A producer may choose another delivery: a Discord channel set to wait for the
 turn posts `event` rows that `wait`. A resting session starts a turn for
 `steer`, `wait`, and `alone` rows. A scheduled prompt is a `chat` row from
-`schedule`, so it steers like a typed message. A heartbeat skips a busy session.
+`schedule`, so it steers like a typed message and its final text stays in the
+session transcript instead of delivering automatically to external channels. The
+posted prompt text tells the model to call a channel's send API explicitly when
+it needs to notify externally, while the transcript display keeps the short
+`[scheduled <kind> #<id>]` prefix. A heartbeat skips a busy session.
 
 The registry's dispatcher delivers scheduled prompts on its tick. It asks the
 `due` callback of every declared extension's `SchedulePlugin`, quarantined ones

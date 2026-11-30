@@ -583,6 +583,186 @@ class PhotonTests(unittest.TestCase):
                 ["fixture-photo"],
             )
 
+    def test_scheduled_turn_and_unsolicited_send(self):
+        """A scheduled turn warns that final text stays local, never auto-sends
+        to iMessage, and can notify via photon.send without any inbound text."""
+        seen_prompts = []
+
+        def respond(request):
+            last = request["input"][-1]
+            if last.get("type") == "function_call_output":
+                return text("scheduled turn finished locally")
+            prompt = json.dumps(last)
+            seen_prompts.append(prompt)
+            if "check mail and notify" in prompt:
+                return python(
+                    "try:\n"
+                    "    await photon.send('+15550101111', 'wrong arg order')\n"
+                    "except TypeError:\n"
+                    "    pass\n"
+                    "else:\n"
+                    "    raise AssertionError('positional key was accepted')\n"
+                    "receipt = await photon.send('**Alert:** new login', key='alert-1')\n"
+                    "assert receipt == 'sent-guid', receipt\n"
+                    "assert await photon.send('**Alert:** new login', key='alert-1') == receipt\n"
+                    "try:\n"
+                    "    await photon.send('different text', key='alert-1')\n"
+                    "except PhotonError:\n"
+                    "    pass\n"
+                    "else:\n"
+                    "    raise AssertionError('conflicting key was accepted')\n"
+                    "assert await photon.send('follow-up without key') == 'sent-guid'\n"
+                    "from pathlib import Path\n"
+                    "Path('scheduled-sent').write_text(receipt)\n"
+                    "await end_turn()"
+                )
+            if "check quietly" in prompt:
+                return text("nothing urgent; transcript only")
+            if "replay keyed alert" in prompt:
+                return python(
+                    "assert await photon.send('**Alert:** new login', key='alert-1') == 'sent-guid'\n"
+                    "from pathlib import Path\n"
+                    "Path('replayed').write_text('ok')\n"
+                    "await end_turn()"
+                )
+            if "test duplicate reply" in prompt:
+                return python(
+                    "assert await photon.reply('dup-msg', 'first reply') == 'sent-guid'\n"
+                    "try:\n"
+                    "    await photon.reply('dup-msg', 'second reply')\n"
+                    "except PhotonError as exc:\n"
+                    "    assert 'photon.send' in str(exc), str(exc)\n"
+                    "else:\n"
+                    "    raise AssertionError('second different reply was accepted')\n"
+                    "assert await photon.send('extra follow-up') == 'sent-guid'\n"
+                    "from pathlib import Path\n"
+                    "Path('dup-checked').write_text('ok')\n"
+                    "await end_turn()"
+                )
+            return text("ok")
+
+        def prepare(app):
+            self.app = app
+            self.events = []
+            self.publish()
+            address, cloud = self.start_provider_fixture(app)
+            app.env.update(
+                PHOTON_DASHBOARD_HOST=cloud,
+                PHOTON_SPECTRUM_HOST=cloud,
+                SPECTRUM_IMESSAGE_ADDRESS=address,
+                PHOTON_PROJECT_ID="fixture-project",
+                PHOTON_PROJECT_SECRET="fixture-secret",
+            )
+
+        provider = Provider(respond)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses", prepare=prepare):
+            session = self.app.session()
+            self.app.cli("photon", "setup", "--phone", RECIPIENT, "--session", session)
+            self.wait_typing(0, [False])
+
+            # 1. Scheduled turn with NO preceding inbound message calls photon.send.
+            mark = len(self.calls())
+            with self.app.api(
+                "/extensions/schedule/jobs",
+                {
+                    "session_id": session,
+                    "kind": "once",
+                    "prompt": "check mail and notify",
+                    "delay_seconds": 0,
+                },
+            ) as response:
+                response.read()
+            wait_until(
+                lambda: (self.app.workspace / "scheduled-sent").exists(),
+                30,
+                "scheduled turn did not call photon.send",
+            )
+            self.app.idle(session)
+            self.assertEqual(self.typing_since(mark), [])
+
+            # The model saw the non-delivery warning in the scheduled prompt,
+            # while the transcript display stays compact.
+            scheduled_prompt = next(
+                p for p in seen_prompts if "check mail and notify" in p
+            )
+            self.assertIn("not delivered to external channels", scheduled_prompt)
+            with self.app.api(f"/sessions/{session}/history") as response:
+                history_items = json.load(response)["items"]
+            scheduled_displays = [
+                part["text"]
+                for item in history_items
+                if item["kind"] == "user"
+                for part in item["content"]
+                if part.get("kind") == "text"
+                and "check mail and notify" in part["text"]
+            ]
+            self.assertEqual(len(scheduled_displays), 1)
+            self.assertNotIn(
+                "not delivered to external channels", scheduled_displays[0]
+            )
+
+            # 2. A scheduled turn that produces final text without photon.send
+            # stays in the transcript and sends no iMessage.
+            before_quiet_sends = len([c for c in self.calls() if c["kind"] == "send"])
+            with self.app.api(
+                "/extensions/schedule/jobs",
+                {
+                    "session_id": session,
+                    "kind": "once",
+                    "prompt": "check quietly",
+                    "delay_seconds": 0,
+                },
+            ) as response:
+                response.read()
+            wait_until(
+                lambda: any("check quietly" in p for p in seen_prompts),
+                30,
+                "quiet scheduled turn did not run",
+            )
+            self.app.idle(session)
+            self.assertEqual(
+                len([c for c in self.calls() if c["kind"] == "send"]),
+                before_quiet_sends,
+            )
+
+            # 3. Restart the daemon and replay the same keyed photon.send:
+            # ledger keeps it idempotent across restarts.
+            self.app.restart()
+            self.app.prompt(session, "replay keyed alert").close()
+            wait_until(
+                lambda: (self.app.workspace / "replayed").exists(),
+                30,
+                "keyed replay turn did not finish",
+            )
+            self.app.idle(session)
+
+            # 4. Duplicate photon.reply with different text names photon.send,
+            # and photon.send succeeds as the follow-up.
+            self.publish({"guid": "dup-msg", "text": "test duplicate reply"})
+            wait_until(
+                lambda: (self.app.workspace / "dup-checked").exists(),
+                30,
+                "duplicate reply turn did not finish",
+            )
+            self.app.idle(session)
+
+            sends = [c for c in self.calls() if c["kind"] == "send"]
+            self.assertEqual(
+                [c["text"] for c in sends],
+                [
+                    "Alert: new login",
+                    "follow-up without key",
+                    "first reply",
+                    "extra follow-up",
+                ],
+            )
+            self.assertTrue(all(not c.get("replyTo") for c in sends))
+            self.assertEqual(
+                [{"start": 0, **part} for part in sends[0].get("formatting", [])],
+                [{"type": "bold", "start": 0, "length": 6}],
+            )
+
     def photon_captions(self, session):
         with self.app.api(f"/sessions/{session}/history") as response:
             items = json.load(response)["items"]

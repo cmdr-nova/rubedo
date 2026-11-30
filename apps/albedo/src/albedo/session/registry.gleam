@@ -1164,7 +1164,14 @@ fn store_occurrence(
   job: extension.Due,
   id: String,
 ) -> Result(Bool, String) {
-  let text = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
+  let display = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
+  let text =
+    "[scheduled "
+    <> job.kind
+    <> " #"
+    <> id
+    <> " — final text stays in this session's transcript and is not delivered to external channels; call a channel's send API explicitly to notify] "
+    <> job.prompt
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use advanced <- result.try(job.advance(
@@ -1179,7 +1186,7 @@ fn store_occurrence(
           input.Daemon("schedule"),
           mail_value.Input(mail_value.Typed),
           text,
-          text,
+          display,
           mail_value.Steer,
           input.Unkeyed,
         ),

@@ -87,7 +87,7 @@ fn due(db: storage.Storage, time: Int) -> Result(List(extension.Due), String) {
 fn command() -> command.Command(command.Invocation) {
   Command(
     "/schedule",
-    "List or manage scheduled prompts in this session: add <in:seconds|every:seconds> <prompt>, heartbeat <every:seconds> <prompt>, edit <id> <in:seconds|every:seconds> <prompt>, delete <id>. Intervals are 60–31536000 seconds. Heartbeats skip busy sessions. Once and recurring prompts steer ordinary running turns at their next step; exclusive turns finish first.",
+    "List or manage scheduled prompts in this session: add <in:seconds|every:seconds> <prompt>, heartbeat <every:seconds> <prompt>, edit <id> <in:seconds|every:seconds> <prompt>, delete <id>. Intervals are 60–31536000 seconds. Heartbeats skip busy sessions. Once and recurring prompts steer ordinary running turns at their next step; exclusive turns finish first. Scheduled turns keep their final text in this session's transcript and do not deliver it to external channels (such as iMessage or Discord); prompts that should notify externally must call the channel's send API explicitly.",
     [
       Argument("action", "list, add, heartbeat, edit, delete", False, []),
       Argument("details", "schedule or id and prompt", False, []),
