@@ -300,6 +300,10 @@ pub type Startup {
     /// The store scoped to the extension whose startup runs. `install` sets
     /// it for each extension.
     storage: storage.Storage,
+    /// Post an unsolicited event frame to a session's attached kernel
+    /// (`sdk/kernel.Events`). Its `post` names any session, so the capability
+    /// needs `Sessions` beside `KernelEvents`.
+    kernel_events: kernel.Events,
   )
 }
 
@@ -1642,8 +1646,8 @@ pub fn gate_invocation(
   )
 }
 
-/// `startup` with its inbox, `invalidate`, `selection`, and `peers` denied unless
-/// `extension` declares them.
+/// `startup` with its inbox, `invalidate`, `selection`, `peers`, and
+/// `kernel_events` denied unless `extension` declares them.
 pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
   Startup(
     ..startup,
@@ -1651,12 +1655,25 @@ pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
     invalidate: gated_invalidate(extension, startup.invalidate),
     selection: gated_selection(extension, startup.selection),
     peers: gated_peers(extension, startup.peers),
+    kernel_events: gated_events(extension, startup.kernel_events),
   )
 }
 
 fn gated_peers(extension: Extension, value: peers.Peers) -> peers.Peers {
   use refusal <- gate(extension, capability.Providers, value)
   peers.denied(refusal)
+}
+
+/// `events` unless `extension` declares both `KernelEvents` and `Sessions`,
+/// as `capability.fields` lists: `post` names any session's kernel. Otherwise
+/// every post answers the refusal.
+fn gated_events(extension: Extension, events: kernel.Events) -> kernel.Events {
+  let sessions = {
+    use refusal <- gate(extension, capability.Sessions, events)
+    kernel.Events(post: fn(_, _, _) { Error(refusal()) })
+  }
+  use refusal <- gate(extension, capability.KernelEvents, sessions)
+  kernel.Events(post: fn(_, _, _) { Error(refusal()) })
 }
 
 /// `selection` unless `extension` declares `Selection`: then

@@ -264,10 +264,11 @@ provider contracts:
 - [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam) defines the
   `Kernel` handle carried by a tool context and `command.KernelRead`, the live
   background `Job` projected by `command.KernelJobs`, the job book's records,
-  pages, and failures, and the `Jobs` and `Resources` records of the
-  `kernel_jobs` and `kernel_resources` capabilities. The kernel runtime behind
-  the handle stays in core, which builds those records (`kernel/jobs.capability`
-  and `kernel/resources.capability`).
+  pages, and failures, and the `Jobs`, `Resources`, and `Events` records of the
+  `kernel_jobs`, `kernel_resources`, and `kernel_events` capabilities. The
+  kernel runtime behind the handle stays in core, which builds those records
+  (`kernel/jobs.capability`, `kernel/resources.capability`, and
+  `kernel/events.capability`).
 - [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
   owns the python tool's replay repair. It detects whether cell source shows
   token-stream corruption, and `replay_item` elides that source from python
@@ -1102,6 +1103,7 @@ constructor. A record update such as
 | `Selection`       | `selection` on `command.Invocation` and `Startup`                                                                                    |
 | `KernelJobs`      | `Daemon.kernel_jobs`                                                                                                                 |
 | `KernelResources` | `host.Context.kernel_resources`, with `Sessions`                                                                                     |
+| `KernelEvents`    | `Startup.kernel_events`, with `Sessions`                                                                                             |
 | `CellMedia`       | `host.Context.stage_media` for the calling session's cell                                                                            |
 | `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                                                                |
 

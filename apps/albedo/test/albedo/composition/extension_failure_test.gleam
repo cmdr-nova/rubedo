@@ -32,6 +32,7 @@ import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/hook
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -1372,6 +1373,7 @@ fn startup(ledger: store.Store) -> extension.Startup {
     selection.capability([], []),
     peers.empty(),
     extension.unscoped(ledger),
+    sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
   )
 }
 

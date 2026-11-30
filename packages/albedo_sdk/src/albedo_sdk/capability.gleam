@@ -85,6 +85,10 @@ pub type Capability {
   /// `Daemon.kernel_jobs`: read a session's job book and pages of its jobs'
   /// output, live or saved (`sdk/kernel.Jobs`).
   KernelJobs
+  /// `extension.Startup.kernel_events`: post an unsolicited event frame to a
+  /// session's attached kernel (`sdk/kernel.Events`). It reaches any session's
+  /// kernel, so it needs `Sessions` too.
+  KernelEvents
   /// `host.Context.kernel_resources`: read where every session's kernel and
   /// job processes run (`sdk/kernel.Resources`). It answers other sessions'
   /// IDs, which also needs `Sessions`.
@@ -144,6 +148,9 @@ pub const fields = [
   #("extension.Startup", "invalidate", Invalidate),
   #("extension.Startup", "selection", Selection),
   #("extension.Startup", "peers", Providers),
+  #("extension.Startup", "kernel_events", KernelEvents),
+  // `post` names any session's kernel, whose actor answers for it.
+  #("extension.Startup", "kernel_events", Sessions),
   #("extension.Setup", "inbox", Inbox),
   #("transfer.BindingsContext", "intake_url", Intake),
   #("transfer.Activation", "inbox", Inbox),
@@ -380,6 +387,7 @@ pub fn name(capability: Capability) -> String {
     Selection -> "selection"
     KernelJobs -> "kernel_jobs"
     KernelResources -> "kernel_resources"
+    KernelEvents -> "kernel_events"
   }
 }
 

@@ -1,5 +1,7 @@
 //// Durable poll subscriptions. A poll's inbox letter and cursor commit together;
-//// removing a subscription wins over every later reply from its old worker.
+//// removing a subscription wins over every later reply from its old worker. A
+//// filtered subscription's batch goes to the session's kernel instead, so the
+//// cursor waits there for the filter's decision.
 
 import albedo_bytes/digest
 import albedo_bytes/ids
@@ -63,7 +65,22 @@ pub type Subscription {
     detail: Option(String),
     truncated: Bool,
     created_at: Int,
+    /// New occurrences go to the session kernel's filter as a frame, and only
+    /// the events it keeps reach the inbox.
+    filtered: Bool,
+    /// The filter source the kernel installed, kept for display and reinstall.
+    /// Its absence does not stop a filter running.
+    filter: Option(String),
+    /// The batch frame held for a decision: its nonce and events.
+    pending: Option(String),
   )
+}
+
+/// What a poll did: delivered it, or handed it to the session kernel's filter.
+pub type Acceptance {
+  Handled
+  /// The `mcp_event_batch` payload to post, whose decision returns `decide`.
+  Dispatch(payload: String)
 }
 
 const recent_count = 128
@@ -73,6 +90,12 @@ const recent_bytes = 16_384
 const argument_bytes = 16_384
 
 const minimum_poll_ms = 1000
+
+/// How long a held batch waits for its filter's decision.
+const pending_horizon_ms = 600_000
+
+/// The largest filter source a subscription keeps for display.
+const filter_bytes = 16_384
 
 const maximum_retry_ms = 300_000
 
@@ -107,6 +130,9 @@ fn subscription(
     row.detail,
     row.truncated == 1,
     row.created_at,
+    row.filtered == 1,
+    row.filter,
+    row.pending,
   ))
 }
 
@@ -339,6 +365,17 @@ pub fn resume(
   })
 }
 
+/// Reads a subscription after an update that returns only its id.
+fn reread(
+  connection: sqlight.Connection,
+  id: String,
+  session: String,
+) -> Result(Subscription, String) {
+  events_sql.owned(db: connection, id: id, session: session)
+  |> albedo_sqlite.first(missing: "MCP subscription was removed")
+  |> result.try(subscription)
+}
+
 fn current(
   connection: sqlight.Connection,
   observed: Subscription,
@@ -479,6 +516,12 @@ fn posted(
   )
 }
 
+/// The subscription's stored dedup history, newest last.
+fn seen_of(row: events_sql.SubscriptionRow) -> Result(List(String), String) {
+  json.parse(row.seen, decode.list(decode.string))
+  |> result.replace_error("invalid stored MCP dedup history")
+}
+
 /// Whether a session still takes MCP events. The extension that runs the
 /// poll supplies it, so this module reads no capability of its own. It runs
 /// inside the acceptance transaction, on its connection, so it must read only
@@ -491,29 +534,220 @@ pub type Deliverable =
 /// A session that stopped taking MCP events while the poll ran, whether its
 /// choice or the daemon default changed, gets nothing: its inbox and cursor
 /// stay as they were, so the events arrive if it opts in again.
+/// A filtered subscription holds its cursor and posts the batch to its
+/// kernel instead; `decide` then commits what the filter kept.
 pub fn accept(
   scope: storage.Storage,
   inbox: input.Inbox,
   deliverable: Deliverable,
   observed: Subscription,
   batch: events_wire.Batch,
-) -> Result(Nil, String) {
+) -> Result(Acceptance, String) {
   use _ <- result.try(names_match(batch.events, observed.name))
   storage.writing(scope, fn(connection) {
     storage.transaction(connection, fn() {
       use row <- result.try(current(connection, observed))
       use _ <- result.try(live(scope, connection, observed.session))
-      use <- bool.guard(!deliverable(connection, observed.session), Ok(Nil))
-      use seen <- result.try(
-        json.parse(row.seen, decode.list(decode.string))
-        |> result.replace_error("invalid stored MCP dedup history"),
+      use <- bool.guard(
+        !deliverable(connection, observed.session),
+        Ok(Handled),
       )
+      use seen <- result.try(seen_of(row))
       let #(events, seen) = fresh(batch.events, list.reverse(seen))
       let gap = observed.truncated || gap(batch)
-      use posted <- result.try(case events {
+      case events, observed.filtered {
+        [], _ -> {
+          let seen = encoded_ids(seen)
+          events_sql.advance(
+            db: connection,
+            cursor: batch.cursor,
+            next_at: next_at(albedo_clock.system_ms(), batch),
+            truncated: flag(gap),
+            seen: seen,
+            seen_bytes: string.byte_size(seen),
+            id: observed.id,
+            session: observed.session,
+          )
+          |> albedo_sqlite.first(missing: "MCP subscription was removed")
+          |> result.replace(Handled)
+        }
+        _, False ->
+          deliver(connection, inbox, observed, batch, events, seen, gap)
+        _, True -> {
+          let payload = frame(observed, batch, events, gap)
+          events_sql.hold_pending(
+            db: connection,
+            pending: Some(payload),
+            next_at: albedo_clock.system_ms() + pending_horizon_ms,
+            truncated: flag(gap),
+            id: observed.id,
+            session: observed.session,
+          )
+          |> albedo_sqlite.first(missing: "MCP subscription was removed")
+          |> result.replace(Dispatch(payload))
+        }
+      }
+    })
+  })
+}
+
+/// Posts the batch's letter and advances past it, as an unfiltered poll does.
+fn deliver(
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  observed: Subscription,
+  batch: events_wire.Batch,
+  events: List(events_wire.Occurrence),
+  seen: List(String),
+  gap: Bool,
+) -> Result(Acceptance, String) {
+  use posted <- result.try(
+    inbox.post_in(connection, posted(observed, batch, events, gap))
+    |> result.map_error(input.refused_text),
+  )
+  let seen = encoded_ids(seen)
+  events_sql.advance(
+    db: connection,
+    cursor: batch.cursor,
+    next_at: next_at(albedo_clock.system_ms(), batch),
+    truncated: flag(gap && !posted),
+    seen: seen,
+    seen_bytes: string.byte_size(seen),
+    id: observed.id,
+    session: observed.session,
+  )
+  |> albedo_sqlite.first(missing: "MCP subscription was removed")
+  |> result.replace(Handled)
+}
+
+/// A batch the kernel's filter is deciding on, as its frame carried it.
+type Pending {
+  Pending(
+    nonce: String,
+    cursor: Option(String),
+    truncated: Bool,
+    has_more: Bool,
+    next_poll_ms: Int,
+    events: List(events_wire.Occurrence),
+  )
+}
+
+/// One occurrence as a held frame carries it: the delivery letter's fields.
+fn pending_event() -> decode.Decoder(events_wire.Occurrence) {
+  use event_id <- decode.field("eventId", decode.string)
+  use name <- decode.field("name", decode.string)
+  use timestamp <- decode.field("timestamp", decode.string)
+  use data <- decode.field("data", decode.dynamic)
+  decode.success(events_wire.Occurrence(event_id, name, timestamp, data))
+}
+
+/// The batch a subscription holds for its filter's decision.
+fn pending(text: Option(String)) -> Result(Pending, String) {
+  use payload <- result.try(option.to_result(
+    text,
+    "no MCP event batch is waiting for a decision",
+  ))
+  let decoder = {
+    use nonce <- decode.field("nonce", decode.string)
+    use cursor <- decode.field("cursor", decode.optional(decode.string))
+    use truncated <- decode.field("truncated", decode.bool)
+    use has_more <- decode.field("hasMore", decode.bool)
+    use next_poll_ms <- decode.field("nextPollMs", decode.int)
+    use events <- decode.field("events", decode.list(pending_event()))
+    decode.success(Pending(
+      nonce,
+      cursor,
+      truncated,
+      has_more,
+      next_poll_ms,
+      events,
+    ))
+  }
+  json.parse(payload, decoder)
+  |> result.replace_error("the held MCP event batch is invalid")
+}
+
+/// The frame's identity: the subscription, the batch cursor, and the batch's
+/// event IDs. A decision returns it, so a batch a later poll replaced cannot
+/// be decided.
+fn nonce(
+  id: String,
+  cursor: Option(String),
+  events: List(events_wire.Occurrence),
+) -> String {
+  let ids = list.map(events, fn(event) { event.event_id })
+  let text = string.join([id, option.unwrap(cursor, ""), ..ids], "\n")
+  digest.hex(digest.sha256(<<text:utf8>>))
+}
+
+/// The `mcp_event_batch` payload the session kernel's filter decides on.
+fn frame(
+  observed: Subscription,
+  batch: events_wire.Batch,
+  events: List(events_wire.Occurrence),
+  truncated: Bool,
+) -> String {
+  json.object([
+    #("id", json.string(observed.id)),
+    #("nonce", json.string(nonce(observed.id, batch.cursor, events))),
+    #("server", json.string(observed.server)),
+    #("name", json.string(observed.name)),
+    #("cursor", json.nullable(batch.cursor, json.string)),
+    #("nextPollMs", json.int(batch.next_poll_ms)),
+    #("hasMore", json.bool(batch.has_more)),
+    #("truncated", json.bool(truncated)),
+    #("events", json.array(events, occurrence_json)),
+  ])
+  |> json.to_string
+}
+
+/// Delivers the events a filter kept and commits the held batch, so events the
+/// filter dropped stay consumed. One decision commits the batch: the nonce of
+/// another, or of a batch a later poll replaced, is refused.
+pub fn decide(
+  scope: storage.Storage,
+  inbox: input.Inbox,
+  session: String,
+  id: String,
+  nonce: String,
+  keep: List(String),
+) -> Result(Subscription, String) {
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use row <- result.try(
+        events_sql.owned(db: connection, id: id, session: session)
+        |> albedo_sqlite.first(missing: "unknown MCP subscription"),
+      )
+      use stored <- result.try(subscription(row))
+      use _ <- result.try(case stored.status {
+        Active -> Ok(Nil)
+        Paused -> Error("the MCP subscription is paused")
+      })
+      use held <- result.try(pending(stored.pending))
+      use _ <- result.try(case held.nonce == nonce {
+        True -> Ok(Nil)
+        False -> Error("stale decision")
+      })
+      use _ <- result.try(live(scope, connection, session))
+      use seen <- result.try(seen_of(row))
+      let #(events, seen) = fresh(held.events, list.reverse(seen))
+      let kept =
+        list.filter(events, fn(event) { list.contains(keep, event.event_id) })
+      // A replaced batch carries its gap forward, so the flag reaches a
+      // decision the same way an unfiltered letter does.
+      let gap = held.truncated || stored.truncated
+      let batch =
+        events_wire.Batch(
+          held.events,
+          held.cursor,
+          held.truncated,
+          held.has_more,
+          held.next_poll_ms,
+        )
+      use posted <- result.try(case kept {
         [] -> Ok(False)
         _ ->
-          inbox.post_in(connection, posted(observed, batch, events, gap))
+          inbox.post_in(connection, posted(stored, batch, kept, gap))
           |> result.map_error(input.refused_text)
       })
       let seen = encoded_ids(seen)
@@ -524,11 +758,146 @@ pub fn accept(
         truncated: flag(gap && !posted),
         seen: seen,
         seen_bytes: string.byte_size(seen),
-        id: observed.id,
-        session: observed.session,
+        id: id,
+        session: session,
       )
       |> albedo_sqlite.first(missing: "MCP subscription was removed")
       |> result.replace(Nil)
+      |> result.try(fn(_) { reread(connection, id, session) })
+    })
+  })
+}
+
+/// Sends a subscription's occurrences to its kernel's filter first. `source`
+/// is the code the kernel installed, kept for display and reinstall; None
+/// when the caller keeps none.
+pub fn set_filter(
+  scope: storage.Storage,
+  session: String,
+  id: String,
+  source: Option(String),
+) -> Result(Subscription, String) {
+  let size = case source {
+    Some(text) -> string.byte_size(text)
+    None -> 0
+  }
+  use _ <- result.try(case size > filter_bytes {
+    True -> Error("MCP event filter source exceeds 16 KiB")
+    False -> Ok(Nil)
+  })
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use _ <- result.try(live(scope, connection, session))
+      events_sql.set_filter(
+        db: connection,
+        filter: source,
+        id: id,
+        session: session,
+      )
+      |> albedo_sqlite.first(missing: "unknown MCP subscription")
+      |> result.try(subscription)
+    })
+  })
+}
+
+/// Sends a subscription's occurrences to its inbox again. A held batch stays
+/// decidable, so a filter the caller dropped does not lose what it held.
+pub fn clear_filter(
+  scope: storage.Storage,
+  session: String,
+  id: String,
+) -> Result(Subscription, String) {
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use _ <- result.try(live(scope, connection, session))
+      // A batch held for the filter is dropped with it, and the subscription
+      // is polled again now: its cursor never moved, so the next poll brings
+      // the same occurrences back, unfiltered.
+      events_sql.clear_filter(
+        db: connection,
+        now: albedo_clock.system_ms(),
+        id: id,
+        session: session,
+      )
+      |> albedo_sqlite.first(missing: "unknown MCP subscription")
+      |> result.try(subscription)
+    })
+  })
+}
+
+/// What the session is told when its subscription's filter is gone.
+fn lost(observed: Subscription, reason: String, at_ms: Int) -> input.Input {
+  // One letter per pause: a later loss, after the filter was installed and
+  // the subscription resumed, is a new pause and must reach the session too.
+  let key =
+    "mcp-event-filter-lost:" <> observed.id <> ":" <> int.to_string(at_ms)
+  let body =
+    "MCP Events: subscription "
+    <> observed.id
+    <> " to "
+    <> observed.server
+    <> "/"
+    <> observed.name
+    <> " is paused: "
+    <> reason
+    <> ". Occurrences are waiting at its saved cursor. Install the filter again with await mcp.events.set_filter(id, filter), then poll from the saved cursor with await mcp.events.resume(id)."
+  input.Input(
+    to: observed.session,
+    from: input.Outside("mcp:" <> observed.server),
+    kind: letter.Event,
+    text: body,
+    display: "MCP Events: filter lost on " <> observed.server,
+    delivery: letter.AfterTurn,
+    key: input.Filed(
+      digest.hex(digest.sha256(<<key:utf8>>)),
+      "mcp:" <> observed.id,
+    ),
+  )
+}
+
+/// Pauses a subscription whose filter the kernel no longer holds, and tells
+/// the session why and how to install it again. A paused subscription is
+/// answered as it is, so a loss reported twice for one pause posts one letter.
+pub fn filter_lost(
+  scope: storage.Storage,
+  inbox: input.Inbox,
+  session: String,
+  id: String,
+  reason: String,
+) -> Result(Subscription, String) {
+  storage.writing(scope, fn(connection) {
+    storage.transaction(connection, fn() {
+      use row <- result.try(
+        events_sql.owned(db: connection, id: id, session: session)
+        |> albedo_sqlite.first(missing: "unknown MCP subscription"),
+      )
+      use stored <- result.try(subscription(row))
+      case stored.status, stored.filtered {
+        Paused, _ -> Ok(stored)
+        // The filter was cleared while this batch was out: nothing is lost.
+        Active, False -> Ok(stored)
+        Active, True -> {
+          let failures = int.min(row.failures + 1, 1_000_000)
+          let reason = scalars.take(reason, 500)
+          let detail = Some("event filter lost: " <> reason)
+          let now = albedo_clock.system_ms()
+          use _ <- result.try(
+            inbox.post_in(connection, lost(stored, reason, now))
+            |> result.map_error(input.refused_text),
+          )
+          events_sql.pause(
+            db: connection,
+            failures: failures,
+            next_at: now + retry_ms(failures),
+            detail: detail,
+            id: id,
+            session: session,
+          )
+          |> albedo_sqlite.first(missing: "MCP subscription was removed")
+          |> result.replace(Nil)
+          |> result.try(fn(_) { reread(connection, id, session) })
+        }
+      }
     })
   })
 }

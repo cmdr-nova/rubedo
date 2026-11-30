@@ -152,6 +152,19 @@ class CellClaim(TypedDict):
     cell: str
 
 
+class Event(TypedDict):
+    """A daemon event a plugin registered a handler for; nothing answers it.
+
+    `name` selects the handlers (`PythonApi.on_event`) and `payload` is the
+    event's own object, which the frame carries spliced as JSON.
+    """
+
+    type: Literal["event"]
+    id: str
+    name: str
+    payload: dict[str, object]
+
+
 Incoming = (
     Execute
     | Reply
@@ -166,6 +179,7 @@ Incoming = (
     | HookScope
     | JobRead
     | CellClaim
+    | Event
 )
 
 
@@ -540,6 +554,8 @@ def parse_incoming(value: object) -> Incoming:
         )
     elif kind == "cell_claim":
         _fields(message, kind, {"id": "str", "cell": "str"})
+    elif kind == "event":
+        _fields(message, kind, {"id": "str", "name": "str", "payload": "dict"})
     else:
         raise ValueError("message.type: unknown message type")
     return cast(Incoming, message)

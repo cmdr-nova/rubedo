@@ -15,7 +15,10 @@ CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (
  truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),
  seen TEXT NOT NULL DEFAULT '[]',
  seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),
- created_at INTEGER NOT NULL
+ created_at INTEGER NOT NULL,
+ filtered INTEGER NOT NULL DEFAULT 0 CHECK(filtered IN (0,1)),
+ filter TEXT,
+ pending TEXT
 );
 CREATE INDEX IF NOT EXISTS mcp_event_subscriptions_session ON mcp_event_subscriptions(session);
 CREATE INDEX IF NOT EXISTS mcp_event_subscriptions_due ON mcp_event_subscriptions(status,next_at);

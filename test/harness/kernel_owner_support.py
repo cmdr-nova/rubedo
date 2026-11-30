@@ -124,9 +124,10 @@ class OwnerChannel:
 class Kernel(OwnerChannel):
     """A ready kernel that runs cells and answers their host calls.
 
-    `host(method, args)` answers each host call a cell makes; it returns the
-    reply's value, or raises `HostError` for a failure reply. The default
-    answers every call with None, as a daemon with nothing to add does.
+    `host(method, args)` answers each host call a cell makes, and the ones a
+    plugin makes as it boots; it returns the reply's value, or raises
+    `HostError` for a failure reply. The default answers every call with None,
+    as a daemon with nothing to add does.
     """
 
     def __init__(
@@ -138,8 +139,14 @@ class Kernel(OwnerChannel):
         super().__init__(list(modules), env)
         self.host = host or (lambda method, args: None)
         self.cells = 0
-        ready = self.recv()
-        assert ready["type"] == "ready", ready
+        while True:
+            ready = self.recv()
+            if ready["type"] == "ready":
+                break
+            # A plugin asks the host as it boots, before the kernel can run a
+            # cell: the mcp binding reads the catalogue there.
+            assert ready["type"] == "call", ready
+            self.answer(ready)
         self.pid = ready["pid"]
 
     def execute(self, code: str, timeout: float = 30.0, **fields) -> Frame:

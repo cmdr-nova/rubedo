@@ -13,6 +13,7 @@ import albedo_ext_discord/extension as discord
 import albedo_ext_webhooks/extension as webhooks
 import albedo_sdk/extension
 import albedo_sdk/migration
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
 import albedo_sdk/store
 import albedo_sqlite
@@ -81,6 +82,7 @@ pub fn a_build_without_credential_references_refuses_the_home_test() -> Nil {
         selection.capability([], []),
         peers.empty(),
         extension.unscoped(ledger),
+        sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
       ),
     )
   assert store.close(ledger) == Ok(Nil)

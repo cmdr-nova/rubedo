@@ -153,8 +153,15 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
   [`kernel/resources`](../apps/albedo/src/albedo/kernel/resources.gleam) serve
   job observation and recorded process ownership to the run and agents
   extensions, through the `kernel_jobs` and `kernel_resources`
-  [capabilities](extensions.md#extension-capabilities) they build. The types
-  those capabilities carry are in
+  [capabilities](extensions.md#extension-capabilities) they build.
+  [`kernel/events`](../apps/albedo/src/albedo/kernel/events.gleam) builds the
+  `kernel_events` capability: posting an unsolicited `event` frame
+  ([`kernel/wire`](../apps/albedo/src/albedo/kernel/wire.gleam)) to a session's
+  attached kernel, reached through the session actor's `KernelRead`. The frame
+  is persisted in the kernel's outbox like any other, so a reattach resends it
+  and the kernel's sequence dedup drops the repeat; a handler that must report
+  something does so with an ordinary host call, whose call ledger makes it
+  exactly-once. The types those capabilities carry are in
   [`sdk/kernel`](../packages/albedo_sdk/src/albedo_sdk/kernel.gleam).
 - [`kernel/cell_codec`](../apps/albedo/src/albedo/kernel/cell_codec.gleam)
   encodes the stored form of a cell's outcome and trace. It reads every shape

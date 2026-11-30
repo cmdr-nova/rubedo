@@ -11,6 +11,7 @@ import albedo/support/store_fixture
 import albedo/workspace/worktree
 import albedo_file
 import albedo_sdk/extension
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/migration
 import albedo_sdk/peers
 import albedo_sdk/storage
@@ -116,6 +117,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
         selection.capability([], []),
         peers.empty(),
         extension.unscoped(ledger),
+        sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
       ),
     )
   let assert Ok([2]) =
@@ -268,6 +270,7 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
         selection.capability([], []),
         peers.empty(),
         extension.unscoped(ledger),
+        sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
       ),
     )
   let assert Error(_) =

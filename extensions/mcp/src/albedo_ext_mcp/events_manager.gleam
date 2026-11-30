@@ -13,6 +13,7 @@ import albedo_ext_mcp/events_wire
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/input
+import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -62,6 +63,7 @@ pub type Host {
     storage: storage.Storage,
     inbox: input.Inbox,
     deliverable: events_ledger.Deliverable,
+    events: sdk_kernel.Events,
   )
 }
 
@@ -79,6 +81,9 @@ pub type Seams {
   Seams(
     config: fn(String) -> Result(events_config.Config, String),
     standing: fn(String) -> Standing,
+    /// Post an event frame to a session's kernel, given the session, the
+    /// frame's name, and its payload: `sdk_kernel.Events.post`.
+    post: fn(String, String, String) -> Result(Nil, String),
   )
 }
 
@@ -132,10 +137,11 @@ pub fn start(
   host: Host,
   standing: fn(String) -> Standing,
 ) -> Result(actor.Started(Nil), actor.StartError) {
-  start_with(host, Seams(events_config.read, standing))
+  start_with(host, Seams(events_config.read, standing, host.events.post))
 }
 
-/// Replace settings/selection reads, not the poll or inbox, in in-process tests.
+/// Replace settings/selection reads and the kernel's frame posting, not the
+/// poll or inbox, in in-process tests.
 pub fn start_with(
   host: Host,
   seams: Seams,
@@ -566,10 +572,41 @@ fn settle(
               batch,
             )
           {
-            Ok(_) -> Nil
+            Ok(events_ledger.Handled) -> Nil
+            Ok(events_ledger.Dispatch(payload)) ->
+              dispatch(context, sub, payload)
             Error(reason) -> fail(host, [sub], client.Lost(reason))
           }
       }
+  }
+}
+
+/// Hand a filtered subscription's batch to the session's kernel, which runs
+/// the filter and answers with `decide`. A session with no kernel to run it
+/// pauses the subscription and is told how to install the filter again.
+fn dispatch(
+  context: Context,
+  sub: events_ledger.Subscription,
+  payload: String,
+) -> Nil {
+  let host = context.host
+  case context.seams.post(sub.session, "mcp_event_batch", payload) {
+    Ok(Nil) -> Nil
+    Error(reason) -> {
+      let lost =
+        events_ledger.filter_lost(
+          host.storage,
+          host.inbox,
+          sub.session,
+          sub.id,
+          "no kernel to run the filter: " <> reason,
+        )
+      case lost {
+        Ok(_) -> Nil
+        // The notice and the pause rolled back together; retry the poll.
+        Error(reason) -> fail(host, [sub], client.Lost(reason))
+      }
+    }
   }
 }
 

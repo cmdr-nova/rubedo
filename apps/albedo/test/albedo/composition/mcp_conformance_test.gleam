@@ -17,20 +17,30 @@
 //// stays in mcp_test.py.
 
 import albedo/history/conversation
+import albedo/kernel/resources
+import albedo/session/command_state
+import albedo/session/family as daemon_family
 import albedo/session/inbox
+import albedo/session/session_control
 import albedo/storage/core_store
+import albedo/storage/mail
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
+import albedo/workspace/worktree
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_manager
+import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
 import albedo_model
 import albedo_ports
+import albedo_sdk/host
+import albedo_sdk/kernel as sdk_kernel
+import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -1089,11 +1099,20 @@ pub fn events_manager_resumes_an_idle_subscription_after_restart_test() -> Nil {
       "fingerprint",
     )
   let host =
-    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
-    })
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
   let seams =
-    events_manager.Seams(fn(_) { Ok(config) }, fn(_) { events_manager.Polling })
+    events_manager.Seams(
+      fn(_) { Ok(config) },
+      fn(_) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
   let assert Ok(first) = events_manager.start_with(host, seams)
 
   // The first background poll is empty. It must not create any model input.
@@ -1279,11 +1298,17 @@ pub fn events_manager_ends_a_closed_session_and_leaves_idle_ones_alone_test() ->
           _ -> events_manager.Polling
         }
       },
+      fn(_, _, _) { Ok(Nil) },
     )
   let host =
-    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
-    })
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
   let assert Ok(manager) = events_manager.start_with(host, seams)
   await(
     fn() { events_ledger.list(scope, "closed") == Ok([]) },
@@ -1318,13 +1343,20 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
     set_next_at(db, owner, 0)
   })
   let host =
-    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
-    })
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
   let seams =
-    events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
-      events_manager.Polling
-    })
+    events_manager.Seams(
+      fn(_) { Ok(events_config_for(fake.url)) },
+      fn(_) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
   let assert Ok(manager) = events_manager.start_with(host, seams)
   await(
     fn() { list.length(requests(fake, "events/poll")) >= 27 },
@@ -1361,13 +1393,20 @@ pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -
       ]),
     )
   let host =
-    events_manager.Host(scope, inbox.extension_inbox(), fn(connection, session) {
-      selection.deliverable_in(scope, connection, session, "mcp")
-    })
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
   let seams =
-    events_manager.Seams(fn(_) { Ok(events_config_for(fake.url)) }, fn(_) {
-      events_manager.Polling
-    })
+    events_manager.Seams(
+      fn(_) { Ok(events_config_for(fake.url)) },
+      fn(_) { events_manager.Polling },
+      fn(_, _, _) { Ok(Nil) },
+    )
   let assert Ok(manager) = events_manager.start_with(host, seams)
   await(
     fn() { list.length(requests(fake, "events/poll")) >= 2 },
@@ -1502,4 +1541,258 @@ pub fn event_list_change_bursts_are_coalesced_until_rearmed_test() -> Nil {
   burst("events-after-rearm")
   client.close(opened)
   stop(fake)
+}
+
+// --- Filter routes and the daemon's frame posting ---------------------------
+
+/// The context the daemon hands an extension's routes, with everything this
+/// test does not exercise left inert.
+fn route_context(
+  ledger: store.Store,
+  scope: storage.Storage,
+  owner: String,
+) -> host.Context {
+  host.Context(
+    inbox.extension_inbox(),
+    mail.letters(),
+    owner,
+    "/tmp",
+    [],
+    worktree.capability([], []),
+    [],
+    fn(_) { Nil },
+    fn(_, _, _) { Error("no shell output") },
+    fn(_, _, _) { Error("no mail") },
+    fn(_, _, _) { Ok(None) },
+    daemon_family.correspondents(ledger),
+    command_state.context(owner),
+    session_control.call,
+    fn(_, _) { Error("no cell media") },
+    resources.capability(),
+    worktree.origins(),
+    peers.empty(),
+    fn(_, _, _) { Nil },
+    scope,
+    fn() { Error(Nil) },
+  )
+}
+
+/// A route's arguments, as the kernel sends them.
+fn args(value: json.Json) -> Dynamic {
+  json_input(json.to_string(value))
+}
+
+/// The frame's nonce, as the kernel reads it.
+fn frame_nonce(payload: String) -> String {
+  let assert Ok(nonce) =
+    decode.run(json_input(payload), decode.at(["nonce"], decode.string))
+  nonce
+}
+
+/// The `mcp_event_batch` payload the kernel would receive for `payload`.
+fn frame_events(payload: String) -> List(String) {
+  let assert Ok(ids) =
+    decode.run(
+      json_input(payload),
+      decode.at(["events"], decode.list(decode.at(["eventId"], decode.string))),
+    )
+  ids
+}
+
+/// The filter routes save and clear a source, refuse a decision with nothing
+/// held, and report the held batch's state.
+pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Nil {
+  let #(db, scope) = events_store(["route-owner"])
+  let sub = events_subscribe(scope, "route-owner", "route")
+  let context = route_context(db, scope, "route-owner")
+  let route = events_rpc.handler(inbox.extension_inbox())
+  let answer = fn(method: String, fields: List(#(String, json.Json))) {
+    let assert Ok(value) = route(context, method, args(json.object(fields)))
+    args(value)
+  }
+  let decide = fn(nonce: String, keep: List(String)) {
+    [
+      #("id", json.string(sub.id)),
+      #("nonce", json.string(nonce)),
+      #("keep", json.array(keep, json.string)),
+    ]
+  }
+  // A decision needs a held batch, so it fails before any poll is filtered.
+  assert result.is_error(route(
+    context,
+    "mcp_events.decide",
+    args(json.object(decide("none", []))),
+  ))
+  let filtered =
+    answer("mcp_events.set_filter", [
+      #("id", json.string(sub.id)),
+      #("source", json.string("def keep(event): return True")),
+    ])
+  assert field(filtered, "filtered", decode.bool)
+  assert field(filtered, "filter", decode.optional(decode.string))
+    == Some("def keep(event): return True")
+  assert field(filtered, "status", decode.string) == "active"
+  let assert Ok(Some(subscription)) =
+    events_ledger.get(scope, "route-owner", sub.id)
+  let assert Ok(events_ledger.Dispatch(payload)) =
+    events_ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      subscription,
+      events_wire.Batch(
+        [
+          events_wire.Occurrence(
+            "kept",
+            "email.received",
+            "2026-11-25T12:00:00Z",
+            args(json.object([#("subject", json.string("hi"))])),
+          ),
+          events_wire.Occurrence(
+            "dropped",
+            "email.received",
+            "2026-11-25T12:01:00Z",
+            args(json.object([#("subject", json.string("no"))])),
+          ),
+        ],
+        Some("next"),
+        False,
+        False,
+        10_000,
+      ),
+    )
+  assert frame_events(payload) == ["kept", "dropped"]
+  // The nonce of another batch is refused, the held one is kept.
+  assert result.is_error(route(
+    context,
+    "mcp_events.decide",
+    args(json.object(decide("another", []))),
+  ))
+  let decided =
+    answer("mcp_events.decide", decide(frame_nonce(payload), ["kept"]))
+  assert field(decided, "cursor", decode.optional(decode.string))
+    == Some("next")
+  let cleared =
+    answer("mcp_events.clear_filter", [#("id", json.string(sub.id))])
+  assert !field(cleared, "filtered", decode.bool)
+  assert is_null(field(cleared, "filter", decode.dynamic))
+  // A loss reported after the clear is a late answer: nothing pauses.
+  let late =
+    answer("mcp_events.filter_lost", [
+      #("id", json.string(sub.id)),
+      #("reason", json.string("no filter installed in this kernel")),
+    ])
+  assert field(late, "status", decode.string) == "active"
+  // Losing an installed filter pauses the subscription and says why.
+  let _ =
+    answer("mcp_events.set_filter", [
+      #("id", json.string(sub.id)),
+      #("source", json.string("def keep(event): return True")),
+    ])
+  let lost =
+    answer("mcp_events.filter_lost", [
+      #("id", json.string(sub.id)),
+      #("reason", json.string("kernel restarted")),
+    ])
+  assert field(lost, "status", decode.string) == "paused"
+  assert field(lost, "detail", decode.optional(decode.string))
+    == Some("event filter lost: kernel restarted")
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A filtered poll posts its frame instead of a letter, and a session whose
+/// kernel cannot take the frame has its subscription paused with one notice.
+pub fn events_manager_posts_a_filtered_batch_and_pauses_a_kernelless_one_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let #(db, scope) = events_store(["filtered", "kernelless"])
+  let filtered = events_subscribe(scope, "filtered", "filtered")
+  let kernelless = events_subscribe(scope, "kernelless", "kernelless")
+  list.each([filtered, kernelless], fn(sub) {
+    let assert Ok(_) =
+      events_ledger.set_filter(scope, sub.session, sub.id, Some("filter"))
+    set_next_at(db, sub.session, 0)
+  })
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "emit_event",
+          event_json(
+            "{\"eventId\":\"first\",\"name\":\"email.received\",\"timestamp\":\"2026-11-25T15:00:00Z\",\"data\":{\"subject\":\"review posted\"}}",
+          ),
+        ),
+      ]),
+    )
+  let frames = process.new_subject()
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { Ok(events_config_for(fake.url)) },
+      fn(_) { events_manager.Polling },
+      fn(owner, name, payload) {
+        process.send(frames, #(owner, name, payload))
+        case owner {
+          "filtered" -> Ok(Nil)
+          _ -> Error("the session has no kernel")
+        }
+      },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  let assert Ok(#("filtered", name, payload)) = process.receive(frames, 20_000)
+  assert name == "mcp_event_batch"
+  assert frame_events(payload) == ["first"]
+  // The held batch keeps its cursor until the kernel decides.
+  let assert Ok([held]) = events_ledger.list(scope, "filtered")
+  assert held.cursor == Some("cursor-0")
+  assert held.pending == Some(payload)
+  await(
+    fn() {
+      case events_ledger.list(scope, "kernelless") {
+        Ok([sub]) -> sub.status == events_ledger.Paused
+        _ -> False
+      }
+    },
+    "a subscription whose kernel could not take the frame was not paused",
+    10_000,
+  )
+  let assert Ok([paused]) = events_ledger.list(scope, "kernelless")
+  assert paused.detail
+    == Some(
+      "event filter lost: no kernel to run the filter: the session has no kernel",
+    )
+  // Only the paused subscription is told; the other waits for its decision.
+  assert list.map(notices(db, "kernelless"), fn(notice) { notice.0 })
+    == ["MCP Events: filter lost on fake"]
+  assert notices(db, "filtered") == []
+  end_manager(manager.pid)
+  store.close(db)
+  stop(fake)
+}
+
+/// One session's notice letters: their display line and body.
+fn notices(db: store.Store, owner: String) -> List(#(String, String)) {
+  let decoder = {
+    use display <- decode.field(0, decode.optional(decode.string))
+    use body <- decode.field(1, decode.string)
+    decode.success(#(option.unwrap(display, ""), body))
+  }
+  let assert Ok(rows) =
+    store_fixture.read(
+      db,
+      "SELECT display,body FROM mail WHERE recipient=? AND kind='event' ORDER BY position",
+      [sqlight.text(owner)],
+      decoder,
+    )
+  rows
 }

@@ -369,6 +369,9 @@ fn outgoing() -> Generator(wire.Outgoing) {
     qcheck.map2(text(), question(), fn(id, question) {
       wire.Ask(id:, question:)
     }),
+    qcheck.map3(text(), text(), json_object(2), fn(id, name, payload) {
+      wire.Event(id:, name:, payload: json.to_string(payload))
+    }),
     qcheck.map2(text(), text(), fn(id, path) { wire.Snapshot(id:, path:) }),
     qcheck.map3(text(), text(), qcheck.option_from(text()), fn(id, path, o) {
       wire.Restore(id:, path:, originals: o)
@@ -437,6 +440,12 @@ fn host_reply() -> Generator(String) {
       }),
     ],
   )
+}
+
+fn json_object(depth: Int) -> Generator(Json) {
+  qcheck.map2(text(), json_value(depth), fn(key, value) {
+    json.object([#(key, value)])
+  })
 }
 
 fn json_value(depth: Int) -> Generator(Json) {
@@ -555,6 +564,7 @@ fn required_fields(frame: wire.Outgoing) -> List(String) {
     wire.Ask(question: wire.JobList, ..) -> ["id"]
     wire.Ask(question: wire.JobRead(..), ..) -> ["id", "job", "limit"]
     wire.Ask(question: wire.CellClaim(..), ..) -> ["id", "cell"]
+    wire.Event(..) -> ["id", "name", "payload"]
     wire.Snapshot(..) | wire.Restore(..) -> ["id", "path"]
   }
 }

@@ -6,6 +6,7 @@ import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
 import albedo_model as types
 import albedo_sdk/host
+import albedo_sdk/input
 import albedo_sdk/rpc
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -15,8 +16,18 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub fn handle(
+/// The routes of a composition whose daemon inbox is `inbox`. A filter
+/// decision posts its letter with it, so the inbox comes from the extension
+/// that declared `Inbox` rather than from the calling context.
+pub fn handler(
+  inbox: input.Inbox,
+) -> fn(host.Context, String, Dynamic) -> Result(json.Json, #(String, String)) {
+  fn(context, method, args) { handle(context, inbox, method, args) }
+}
+
+fn handle(
   context: host.Context,
+  inbox: input.Inbox,
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -24,7 +35,7 @@ pub fn handle(
     method,
     args,
     fn(method, args) {
-      route(context, method, args)
+      route(context, inbox, method, args)
       |> result.map_error(fn(detail) { #("mcp", detail) })
     },
     fn(failure) { failure },
@@ -33,6 +44,7 @@ pub fn handle(
 
 fn route(
   context: host.Context,
+  inbox: input.Inbox,
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, String) {
@@ -97,9 +109,86 @@ fn route(
         |> result.map_error(events_wire.failure_text)
       })
     }
+    Ok(#(_, "set_filter")) -> set_filter(context, args)
+    Ok(#(_, "clear_filter")) -> {
+      use id <- result.try(
+        decode.run(args, decode.field("id", decode.string, decode.success))
+        |> result.replace_error("clear_filter needs a subscription id"),
+      )
+      events_ledger.clear_filter(context.storage, context.session, id)
+      |> result.map(encode_subscription)
+    }
+    Ok(#(_, "decide")) -> decide(context, inbox, args)
+    Ok(#(_, "filter_lost")) -> filter_lost(context, inbox, args)
     Ok(#(_, "subscribe")) -> subscribe(context, args)
     _ -> Error("unknown MCP Events operation")
   }
+}
+
+/// The kernel installed a filter, or reports that it kept none: `source` is
+/// what the subscription saves for display and reinstall.
+fn set_filter(
+  context: host.Context,
+  args: Dynamic,
+) -> Result(json.Json, String) {
+  let decoder = {
+    use id <- decode.field("id", decode.string)
+    use source <- decode.optional_field(
+      "source",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(#(id, source))
+  }
+  use #(id, source) <- result.try(
+    decode.run(args, decoder)
+    |> result.replace_error("set_filter needs a subscription id"),
+  )
+  events_ledger.set_filter(context.storage, context.session, id, source)
+  |> result.map(encode_subscription)
+}
+
+/// The kernel's filter kept some of the held events, and the call commits
+/// that decision.
+fn decide(
+  context: host.Context,
+  inbox: input.Inbox,
+  args: Dynamic,
+) -> Result(json.Json, String) {
+  let decoder = {
+    use id <- decode.field("id", decode.string)
+    use nonce <- decode.field("nonce", decode.string)
+    use keep <- decode.field("keep", decode.list(decode.string))
+    decode.success(#(id, nonce, keep))
+  }
+  use #(id, nonce, keep) <- result.try(
+    decode.run(args, decoder)
+    |> result.replace_error(
+      "decide needs an id, a nonce, and the kept event ids",
+    ),
+  )
+  events_ledger.decide(context.storage, inbox, context.session, id, nonce, keep)
+  |> result.map(encode_subscription)
+}
+
+/// The kernel no longer holds a subscription's filter, so it is paused and
+/// the session is told how to install it again.
+fn filter_lost(
+  context: host.Context,
+  inbox: input.Inbox,
+  args: Dynamic,
+) -> Result(json.Json, String) {
+  let decoder = {
+    use id <- decode.field("id", decode.string)
+    use reason <- decode.field("reason", decode.string)
+    decode.success(#(id, reason))
+  }
+  use #(id, reason) <- result.try(
+    decode.run(args, decoder)
+    |> result.replace_error("filter_lost needs an id and a reason"),
+  )
+  events_ledger.filter_lost(context.storage, inbox, context.session, id, reason)
+  |> result.map(encode_subscription)
 }
 
 fn subscribe(
@@ -209,5 +298,7 @@ fn encode_subscription(sub: events_ledger.Subscription) -> json.Json {
     #("status", json.string(events_ledger.status_name(sub.status))),
     #("detail", json.nullable(sub.detail, json.string)),
     #("truncated", json.bool(sub.truncated)),
+    #("filtered", json.bool(sub.filtered)),
+    #("filter", json.nullable(sub.filter, json.string)),
   ])
 }

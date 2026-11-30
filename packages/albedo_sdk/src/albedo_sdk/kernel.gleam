@@ -166,6 +166,17 @@ pub type RecordedKernel {
   RecordedKernel(pid: Option(Int), pgid: Option(Int), groups: String)
 }
 
+/// The `kernel_events` capability: post an unsolicited event frame to a
+/// session's attached kernel. The frame is persisted in the kernel's outbox
+/// and resent on reattach; a handler that must report something does so with
+/// an ordinary host call of its own, never an answer frame. `post` takes the
+/// session, the event name, and the payload as JSON text; it fails when the
+/// session has no actor or no attached kernel here, or the frame could not
+/// be written. Answers other sessions' IDs, so it needs `Sessions` too.
+pub type Events {
+  Events(post: fn(String, String, String) -> Result(Nil, String))
+}
+
 /// The `kernel_resources` capability: where sessions' processes run, as the
 /// daemon last recorded them.
 pub type Resources {

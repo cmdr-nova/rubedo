@@ -499,6 +499,15 @@ pub type Request {
     reply: Subject(Result(String, String)),
     names: Option(List(String)),
   )
+  /// Post an unsolicited event frame. The reply says the frame was persisted
+  /// and queued, not that a plugin handled it: handlers report through host
+  /// calls of their own.
+  Event(
+    reply: Subject(Result(Nil, String)),
+    id: String,
+    name: String,
+    payload: String,
+  )
   Rebind(reply: Subject(Nil), host: fn(String, Dynamic) -> String)
   Events(reply: Subject(List(String)))
   GetStale(reply: Subject(Option(Stale)))
@@ -735,6 +744,19 @@ pub fn open_claims(kernel: Kernel) -> Nil {
 /// backgrounding it if it still runs, as the kernel's own JSON reply.
 pub fn cell_claim(kernel: Kernel, id: String) -> Result(String, String) {
   ask(kernel, wire.CellClaim(cell: id), Claims)
+}
+
+/// Post an unsolicited `event` frame to the kernel, persisted in its outbox.
+pub fn event(
+  kernel: Kernel,
+  id: String,
+  name: String,
+  payload: String,
+) -> Result(Nil, String) {
+  case call(kernel, Event(_, id, name, payload)) {
+    Ok(result) -> result
+    Error(Nil) -> Error("lost")
+  }
 }
 
 fn ask(
@@ -1818,6 +1840,21 @@ fn requested(request: Request, state: State) -> Next {
       Continue(state)
     }
     StopJob(reply, id) -> stop_one_job(reply, id, state)
+    Event(reply, id, name, payload) -> {
+      // Unlike an ask, an event is worth persisting while the kernel is
+      // unreachable: deliver() holds it until the hello, and the outbox
+      // resends it after a reattach.
+      case send(wire.Event(id:, name:, payload:), state) {
+        Ok(sent) -> {
+          process.send(reply, Ok(Nil))
+          Continue(sent)
+        }
+        Error(#(reason, kept)) -> {
+          process.send(reply, Error(persistence_error(reason)))
+          Continue(kept)
+        }
+      }
+    }
     Ask(reply, _, _) if state.conn == None -> {
       process.send(reply, Error("kernel is unreachable"))
       Continue(state)

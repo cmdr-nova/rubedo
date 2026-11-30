@@ -112,6 +112,7 @@ const every = [
   capability.EditorOverlay,
   capability.Selection,
   capability.KernelJobs,
+  capability.KernelEvents,
   capability.KernelResources,
   capability.CellMedia,
 ]
@@ -139,8 +140,9 @@ fn position(capability: Capability) -> Int {
     capability.EditorOverlay -> 16
     capability.Selection -> 17
     capability.KernelJobs -> 18
-    capability.KernelResources -> 19
-    capability.CellMedia -> 20
+    capability.KernelEvents -> 19
+    capability.KernelResources -> 20
+    capability.CellMedia -> 21
   }
 }
 
@@ -582,6 +584,7 @@ fn startup(world: World) -> extension.Startup {
     selection_answering(),
     world.peers,
     storage.host(world.ledger),
+    sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
   )
 }
 
@@ -672,7 +675,7 @@ fn contexts(
     ),
     #(
       "extension.Startup",
-      ["inbox", "invalidate", "selection", "peers", "storage"],
+      ["inbox", "invalidate", "selection", "peers", "storage", "kernel_events"],
       record_values(startup(world)),
       fn(fixture) {
         record_values(extension.gate_startup(startup(world), fixture))
@@ -947,6 +950,11 @@ fn field_calls(world: World) -> List(Call) {
         )
       register_discord_gateway(extension.gate_startup(context, discord).peers)
     }),
+    on_startup(
+      "kernel_events",
+      [capability.KernelEvents, capability.Sessions],
+      fn(s) { outcome(s.kernel_events.post(own, "probe", "{}")) },
+    ),
     field("extension.Setup", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_setup(setup(world), fixture).inbox)
     }),
@@ -1792,6 +1800,7 @@ pub fn every_entry_point_gates_its_extension_test() -> Nil {
         selection.capability([], []),
         peers.empty(),
         extension.unscoped(ledger),
+        sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
       ),
     )
   assert process.receive(invalidated, 10_000) == Ok(["open"])

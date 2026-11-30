@@ -1,4 +1,4 @@
-"""The `mcp.events` binding: reserved mint name, host mapping, and defaults.
+"""The `mcp.events` binding: reserved mint name, host mapping, defaults, filters.
 
 `mcp.events` reads the daemon's `mcp_events` routes and never polls itself:
 `list`, `subscribe`, `unsubscribe`, and `subscriptions` each map to one route
@@ -12,6 +12,13 @@ the in-process conformance test
 (apps/albedo/test/albedo/composition/mcp_conformance_test.gleam) and the
 ledger's model tests
 (apps/albedo/test/albedo/composition/mcp_events_ledger_test.gleam).
+
+Filters reach the daemon the same way: `set_filter` and `clear_filter` map to
+their routes and install or drop the callable only once the daemon has
+answered, and the kernel's `mcp_event_batch` handler runs the installed filter
+over a batch and answers `decide` or `filter_lost`. A defect installs a filter
+the daemon never saved, decides a batch twice, or notifies the agent about
+occurrences a filter rejected.
 """
 
 import asyncio
@@ -19,6 +26,7 @@ import sys
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -51,6 +59,10 @@ class Api:
 
     host: Stub
     HostError: type[Exception] = HostError
+    on_event: Callable[[str, Callable[[dict[str, object]], Awaitable[None]]], None] | (
+        None
+    ) = None
+    owns_resources: Callable[[Callable[[], bool]], None] | None = None
 
 
 def api(stub: Stub) -> PythonApi:
@@ -166,6 +178,253 @@ class EventsTest(unittest.TestCase):
         # setup() hands the daemon's error type to the binding as McpError.
         exports = run(binding.setup(api(self.stub)))
         self.assertIs(exports["McpError"], binding.McpError)
+
+
+def only_specs(event: object) -> bool:
+    """A synchronous filter: notify only about the specs folder."""
+    data = getattr(event, "data", None)
+    return isinstance(data, dict) and data.get("folder") == "specs"
+
+
+async def only_documents(event: object) -> bool:
+    """An asynchronous filter, as one that awaits a tool would be."""
+    await asyncio.sleep(0)
+    return getattr(event, "name", None) == "documents/changed"
+
+
+OCCURRENCES: list[dict[str, object]] = [
+    {
+        "eventId": "e1",
+        "name": "documents/changed",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "data": {"folder": "specs"},
+    },
+    {
+        "eventId": "e2",
+        "name": "documents/changed",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "data": {"folder": "drafts"},
+    },
+]
+
+
+def batch(nonce: str = "n-1", events: list[dict[str, object]] | None = None) -> dict:
+    """One `mcp_event_batch` event frame, as the daemon posts it."""
+    return {
+        "type": "event",
+        "id": "frame-1",
+        "name": "mcp_event_batch",
+        "payload": {
+            "id": "sub-1",
+            "nonce": nonce,
+            "server": "docs",
+            "name": "documents/changed",
+            "cursor": "c-2",
+            "nextPollMs": 5000,
+            "hasMore": False,
+            "truncated": False,
+            "events": OCCURRENCES if events is None else events,
+        },
+    }
+
+
+class FilterTest(unittest.TestCase):
+    """The routes that install and drop a subscription's filter."""
+
+    def setUp(self):
+        binding._FILTERS.clear()
+        self.stub = Stub()
+
+    def tearDown(self):
+        binding._FILTERS.clear()
+        binding._HOST = None
+
+    def events(self):
+        return binding.Events(self.stub)
+
+    def test_set_filter_saves_the_source_and_then_installs_it(self):
+        self.stub.answers["mcp_events.set_filter"] = SUBSCRIPTION
+
+        def pick(event: object) -> bool:
+            return getattr(event, "name", None) == "documents/changed"
+
+        record = run(self.events().set_filter("sub-1", pick))
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.set_filter")
+        self.assertEqual(args["id"], "sub-1")
+        # The source is dedented, so a filter written inside a cell or a test
+        # reinstalls from the text the daemon saved.
+        self.assertTrue(cast(str, args["source"]).startswith("def pick("), args)
+        self.assertIn("return getattr(event", cast(str, args["source"]))
+        self.assertIs(binding._FILTERS["sub-1"], pick)
+        self.assertEqual(record.id, "sub-1")
+
+    def test_a_filter_python_cannot_quote_saves_no_source(self):
+        # A builtin has no source: the daemon still filters, and the record it
+        # shows has nothing to reinstall from.
+        run(self.events().set_filter("sub-1", len))
+        self.assertIsNone(self.stub.calls[0][1]["source"])
+        self.assertIs(binding._FILTERS["sub-1"], len)
+
+    def test_a_refused_filter_installs_nothing(self):
+        self.stub.failing = "mcp_events.set_filter"
+        with self.assertRaises(HostError):
+            run(self.events().set_filter("sub-1", only_specs))
+        self.assertEqual(binding._FILTERS, {})
+
+    def test_a_filter_that_is_not_callable_is_refused_before_the_daemon(self):
+        with self.assertRaises(TypeError):
+            run(self.events().set_filter("sub-1", cast(Callable, "specs")))
+        self.assertEqual(self.stub.calls, [])
+        self.assertEqual(binding._FILTERS, {})
+
+    def test_clear_filter_drops_it_once_the_daemon_answers(self):
+        self.stub.answers["mcp_events.clear_filter"] = SUBSCRIPTION
+        binding._FILTERS["sub-1"] = only_specs
+        record = run(self.events().clear_filter("sub-1"))
+        self.assertEqual(
+            self.stub.calls, [("mcp_events.clear_filter", {"id": "sub-1"})]
+        )
+        self.assertNotIn("sub-1", binding._FILTERS)
+        self.assertEqual(record.status, "active")
+
+    def test_a_refused_clear_keeps_the_filter_installed(self):
+        binding._FILTERS["sub-1"] = only_specs
+        self.stub.failing = "mcp_events.clear_filter"
+        with self.assertRaises(HostError):
+            run(self.events().clear_filter("sub-1"))
+        self.assertIs(binding._FILTERS["sub-1"], only_specs)
+
+    def test_setup_registers_the_batch_handler_that_setup_gave_a_host(self):
+        registered: dict[str, Callable[[dict], Awaitable[None]]] = {}
+        self.stub.answers["mcp.list"] = []
+        self.stub.answers["editor_mcp.list"] = []
+        api = Api(
+            self.stub,
+            on_event=lambda name, handler: registered.update({name: handler}),
+        )
+        run(binding.setup(cast(PythonApi, api)))
+        self.assertIs(registered["mcp_event_batch"], binding._handle_batch)
+        # The handler runs the filter against the host setup() was given.
+        binding._FILTERS["sub-1"] = only_specs
+        run(registered["mcp_event_batch"](batch()))
+        self.assertEqual(self.stub.calls[-1][0], "mcp_events.decide")
+
+    def test_an_installed_filter_keeps_the_kernel_from_idling_out(self):
+        # A filter lives only in this kernel, so the kernel must not be
+        # released as idle while one is installed.
+        owners: list[Callable[[], bool]] = []
+        self.stub.answers["mcp.list"] = []
+        self.stub.answers["editor_mcp.list"] = []
+        api = Api(self.stub, owns_resources=owners.append)
+        run(binding.setup(cast(PythonApi, api)))
+        [owns] = owners
+        binding._FILTERS.clear()
+        self.assertFalse(owns())
+        binding._FILTERS["sub-1"] = only_specs
+        try:
+            self.assertTrue(owns())
+        finally:
+            binding._FILTERS.clear()
+
+
+class BatchTest(unittest.TestCase):
+    """The kernel's side of one `mcp_event_batch`: decide, or report it lost."""
+
+    def setUp(self):
+        binding._FILTERS.clear()
+        binding._INFLIGHT.clear()
+        self.stub = Stub()
+        binding._HOST = self.stub
+
+    def tearDown(self):
+        binding._FILTERS.clear()
+        binding._INFLIGHT.clear()
+        binding._HOST = None
+
+    def decided(self) -> dict[str, object]:
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.decide")
+        return args
+
+    def test_a_synchronous_filter_keeps_only_what_it_accepts(self):
+        binding._FILTERS["sub-1"] = only_specs
+        run(binding._handle_batch(batch()))
+        self.assertEqual(
+            self.decided(),
+            {"id": "sub-1", "nonce": "n-1", "keep": ["e1"]},
+        )
+
+    def test_an_async_filter_is_awaited(self):
+        binding._FILTERS["sub-1"] = only_documents
+        run(binding._handle_batch(batch()))
+        self.assertEqual(self.decided()["keep"], ["e1", "e2"])
+
+    def test_a_batch_without_its_filter_is_reported_lost(self):
+        # What a kernel restart leaves: the daemon keeps polling a subscription
+        # whose filter is gone, so it has to pause it and tell the agent.
+        run(binding._handle_batch(batch()))
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.filter_lost")
+        self.assertEqual(args["id"], "sub-1")
+        self.assertIn("restart", cast(str, args["reason"]))
+        self.assertEqual(binding._INFLIGHT, set())
+
+    def test_a_failing_filter_is_reported_lost(self):
+        def broken(event: object) -> bool:
+            raise ValueError("no route matches /specs")
+
+        binding._FILTERS["sub-1"] = broken
+        run(binding._handle_batch(batch()))
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.filter_lost")
+        self.assertEqual(args["reason"], "filter failed: no route matches /specs")
+        # The batch is no longer in flight, so a later poll can decide.
+        self.assertEqual(binding._INFLIGHT, set())
+
+    def test_a_filter_slower_than_the_deadline_is_reported_lost(self):
+        async def stuck(event: object) -> bool:
+            await asyncio.sleep(3600)
+            return True
+
+        binding._FILTERS["sub-1"] = stuck
+        original = binding.FILTER_TIMEOUT_S
+        binding.FILTER_TIMEOUT_S = 0.01
+        try:
+            run(binding._handle_batch(batch()))
+        finally:
+            binding.FILTER_TIMEOUT_S = original
+        [(route, args)] = self.stub.calls
+        self.assertEqual(route, "mcp_events.filter_lost")
+        self.assertEqual(args["reason"], "filter failed: TimeoutError")
+        self.assertEqual(binding._INFLIGHT, set())
+
+    def test_a_resent_batch_is_decided_once(self):
+        # The daemon resends a batch it has not been answered for. Running the
+        # filter twice would notify the agent twice about one occurrence.
+        started, release = asyncio.Event(), asyncio.Event()
+        runs: list[object] = []
+
+        async def slow(event: object) -> bool:
+            runs.append(getattr(event, "eventId", ""))
+            started.set()
+            await release.wait()
+            return True
+
+        binding._FILTERS["sub-1"] = slow
+
+        async def scenario() -> None:
+            first = asyncio.get_running_loop().create_task(
+                binding._handle_batch(batch())
+            )
+            await started.wait()
+            release.set()
+            await binding._handle_batch(batch())  # the resend, still in flight
+            await first
+
+        run(scenario())
+        self.assertEqual(runs, ["e1", "e2"])
+        self.assertEqual([route for route, _ in self.stub.calls], ["mcp_events.decide"])
 
 
 CATALOGUE = [

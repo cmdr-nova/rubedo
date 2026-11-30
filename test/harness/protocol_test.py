@@ -67,6 +67,12 @@ VALID_INCOMING: list[dict[str, object]] = [
     {"type": "job_read", "id": "j1", "job": "job1", "limit": 4000},
     {"type": "job_read", "id": "j1", "job": "job1", "limit": 4000, "offset": 0},
     {"type": "cell_claim", "id": "k1", "cell": "cell1"},
+    {
+        "type": "event",
+        "id": "e1",
+        "name": "mcp_event_batch",
+        "payload": {"id": "sub-1", "nonce": "n1", "events": []},
+    },
 ]
 
 VALID_REMOTE: list[dict[str, object]] = [
@@ -160,6 +166,10 @@ class ParseIncomingTest(unittest.TestCase):
             {"type": "invoke", "id": "i1", "args": {"not": "a list"}},
             {"type": "invoke", "id": "i1", "kwargs": {1: "x"}},
             {"type": "job_read", "id": "j1", "job": "job1", "limit": True},
+            {"type": "event", "id": "e1", "name": "mcp_event_batch", "payload": []},
+            {"type": "event", "id": "e1", "name": "mcp_event_batch"},
+            {"type": "event", "id": "e1", "payload": {}},
+            {"type": "event", "name": "mcp_event_batch", "payload": {}},
             {"type": "unknown", "id": "x"},
             {
                 "type": "execute",

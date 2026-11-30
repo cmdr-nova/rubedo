@@ -7,6 +7,7 @@ import albedo/generated/sql/runtime_sql
 import albedo/generated/sql/workspace/worktree_sql
 import albedo/kernel as python
 import albedo/kernel/base
+import albedo/kernel/events as kernel_events
 import albedo/kernel/journal
 import albedo/kernel/link
 import albedo/kernel/tool as cell_tool
@@ -338,6 +339,7 @@ pub fn start_with_options(
             selection.capability(installed, default_enabled),
             peer_registry,
             extension.unscoped(ledger),
+            kernel_events.capability(),
           ),
         )
       })

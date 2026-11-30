@@ -25,6 +25,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
@@ -307,6 +308,7 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
         sub,
         batch([], "advanced", False),
       )
+      |> result.replace(Nil)
   }
   assert result.is_error(ledger.accept(
     scope,
@@ -761,5 +763,344 @@ pub fn a_type_without_replay_reports_no_gap_test() -> Nil {
     )
   assert bodies(db) == [#(["a"], False)]
   assert !current(scope).truncated
+  assert store.close(db) == Ok(Nil)
+}
+
+// --- Filters: the kernel decides which occurrences wake the model -----------
+
+/// The frame's subscription, nonce, and event IDs.
+fn frame(payload: String) -> #(String, String, List(String)) {
+  let decoder = {
+    use id <- decode.field("id", decode.string)
+    use nonce <- decode.field("nonce", decode.string)
+    use ids <- decode.field(
+      "events",
+      decode.list(decode.field("eventId", decode.string, decode.success)),
+    )
+    decode.success(#(id, nonce, ids))
+  }
+  let assert Ok(value) = json.parse(payload, decoder)
+  value
+}
+
+fn nonce_of(payload: String) -> String {
+  let #(_, nonce, _) = frame(payload)
+  nonce
+}
+
+/// Every letter the session has: its display, the grouping it is filed under,
+/// and its body. A lost-filter notice is one of these.
+fn letters(db: store.Store) -> List(#(String, String, String)) {
+  let decoder = {
+    use display <- decode.field(0, decode.optional(decode.string))
+    use filed <- decode.field(1, decode.optional(decode.string))
+    use body <- decode.field(2, decode.string)
+    decode.success(#(option.unwrap(display, ""), option.unwrap(filed, ""), body))
+  }
+  let assert Ok(rows) =
+    store_fixture.read(
+      db,
+      "SELECT display,key,body FROM mail WHERE recipient=? ORDER BY position",
+      [sqlight.text(session)],
+      decoder,
+    )
+  rows
+}
+
+fn filter_source() -> String {
+  "async def keep(event):\n    return event.data['urgent']\n"
+}
+
+/// A filtered subscription holds its cursor and its batch until the kernel
+/// decides, and posts only the events the filter kept. A decision that
+/// arrives for a batch a later poll replaced is refused.
+pub fn a_filter_holds_the_batch_until_the_kernel_decides_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(filtered) =
+    ledger.set_filter(scope, session, sub.id, Some(filter_source()))
+  assert filtered.filtered
+  assert filtered.filter == Some(filter_source())
+  let before = albedo_clock.system_ms()
+  let assert Ok(ledger.Dispatch(payload)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      batch([occurrence("a"), occurrence("b")], "first", False),
+    )
+  assert bodies(db) == []
+  let held = current(scope)
+  assert held.pending == Some(payload)
+  assert held.cursor == Some("start")
+  assert held.next_at >= before + 600_000
+  let #(id, nonce, ids) = frame(payload)
+  assert id == sub.id
+  assert ids == ["a", "b"]
+  let assert Ok(decided) =
+    ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, ["a"])
+  assert decided.cursor == Some("first")
+  assert decided.pending == None
+  assert bodies(db) == [#(["a"], False)]
+  // The batch is committed, so a second decision finds nothing waiting.
+  assert ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, [
+      "a",
+    ])
+    == Error("no MCP event batch is waiting for a decision")
+  assert bodies(db) == [#(["a"], False)]
+  // A later batch needs its own nonce.
+  let assert Ok(ledger.Dispatch(second)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      decided,
+      batch([occurrence("c")], "second", True),
+    )
+  assert ledger.decide(scope, inbox.extension_inbox(), session, sub.id, nonce, [
+      "c",
+    ])
+    == Error("stale decision")
+  assert current(scope).pending == Some(second)
+  assert bodies(db) == [#(["a"], False)]
+  let assert Ok(settled) =
+    ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      nonce_of(second),
+      ["c"],
+    )
+  assert settled.cursor == Some("second")
+  assert !settled.truncated
+  assert bodies(db) == [#(["a"], False), #(["c"], True)]
+  // Keeping nothing consumes the batch silently.
+  let assert Ok(ledger.Dispatch(third)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      settled,
+      batch([occurrence("d")], "third", False),
+    )
+  let assert Ok(consumed) =
+    ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      nonce_of(third),
+      [],
+    )
+  assert consumed.cursor == Some("third")
+  assert consumed.pending == None
+  assert bodies(db) == [#(["a"], False), #(["c"], True)]
+  assert store.close(db) == Ok(Nil)
+}
+
+/// An empty filtered poll advances the cursor without holding anything, the
+/// saved source is optional, and clearing the filter delivers again.
+pub fn a_filtered_subscription_can_be_cleared_and_stays_bounded_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(filtered) = ledger.set_filter(scope, session, sub.id, None)
+  assert filtered.filtered
+  assert filtered.filter == None
+  let assert Ok(ledger.Handled) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      batch([], "quiet", True),
+    )
+  let quiet = current(scope)
+  assert quiet.cursor == Some("quiet")
+  assert quiet.pending == None
+  assert quiet.truncated
+  assert result.is_error(ledger.set_filter(
+    scope,
+    session,
+    sub.id,
+    Some(string.repeat("x", 16_385)),
+  ))
+  assert result.is_error(ledger.set_filter(scope, session, "missing", None))
+  assert result.is_error(ledger.clear_filter(scope, session, "missing"))
+  let assert Ok(cleared) = ledger.clear_filter(scope, session, sub.id)
+  assert !cleared.filtered
+  assert cleared.filter == None
+  assert cleared.cursor == Some("quiet")
+  let assert Ok(ledger.Handled) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      cleared,
+      batch([occurrence("a")], "next", False),
+    )
+  assert bodies(db) == [#(["a"], True)]
+  assert store.close(db) == Ok(Nil)
+}
+
+/// Clearing a filter while a batch waits for it drops the batch and polls again
+/// at once from the unmoved cursor; the kernel's late answer for that batch
+/// neither pauses the now-unfiltered subscription nor delivers twice.
+pub fn clearing_a_filter_while_a_batch_is_held_polls_again_now_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(filtered) = ledger.set_filter(scope, session, sub.id, None)
+  let assert Ok(ledger.Dispatch(held)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      batch([occurrence("a")], "after-a", False),
+    )
+  let assert Ok(cleared) = ledger.clear_filter(scope, session, sub.id)
+  assert cleared.pending == None
+  assert cleared.cursor == sub.cursor
+  assert cleared.next_at <= albedo_clock.system_ms()
+  // The kernel answers for the dropped batch after the clear.
+  let assert Ok(still) =
+    ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      "no filter installed in this kernel",
+    )
+  assert still.status == ledger.Active
+  assert result.is_error(
+    ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      nonce_of(held),
+      ["a"],
+    ),
+  )
+  assert letters(db) == []
+  // The next poll brings the occurrence back, unfiltered.
+  let assert Ok(ledger.Handled) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      current(scope),
+      batch([occurrence("a")], "after-a", False),
+    )
+  assert bodies(db) == [#(["a"], False)]
+  assert store.close(db) == Ok(Nil)
+}
+
+/// Each pause is its own notice: a filter lost again after the session
+/// reinstalled it and resumed must still reach the session, with the reason.
+pub fn a_filter_lost_again_after_resume_posts_a_new_notice_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(_) = ledger.set_filter(scope, session, sub.id, Some("filter"))
+  let assert Ok(_) =
+    ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      "no filter installed in this kernel",
+    )
+  let assert Ok(_) = ledger.resume(scope, session, sub.id, "fingerprint")
+  // The clock decides the notice's key; make sure the second pause is later.
+  process.sleep(2)
+  let assert Ok(paused) =
+    ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      "filter failed: boom",
+    )
+  assert paused.status == ledger.Paused
+  let assert [#(_, _, first), #(_, _, second)] = letters(db)
+  assert string.contains(first, "no filter installed in this kernel")
+  assert string.contains(second, "filter failed: boom")
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A subscription whose filter the kernel lost pauses and says so once, and
+/// a paused filter subscription takes no poll.
+pub fn a_lost_filter_pauses_once_and_posts_one_notice_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let assert Ok(sub) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(_) = ledger.set_filter(scope, session, sub.id, Some("filter"))
+  let before = albedo_clock.system_ms()
+  let assert Ok(paused) =
+    ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      "kernel restarted",
+    )
+  assert paused.status == ledger.Paused
+  assert paused.detail == Some("event filter lost: kernel restarted")
+  assert paused.failures == 1
+  assert paused.next_at > before
+  let assert [#(display, filed, body)] = letters(db)
+  assert display == "MCP Events: filter lost on server"
+  assert filed == "mcp:" <> sub.id
+  assert string.contains(body, "mcp.events.set_filter")
+  assert string.contains(body, "mcp.events.resume")
+  let assert Ok(again) =
+    ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      sub.id,
+      "kernel restarted",
+    )
+  assert again == paused
+  assert list.length(letters(db)) == 1
+  assert result.is_error(ledger.accept(
+    scope,
+    inbox.extension_inbox(),
+    deliverable(scope),
+    current(scope),
+    batch([occurrence("a")], "next", False),
+  ))
+  assert list.length(letters(db)) == 1
+  // A full inbox rolls the pause and the notice back together, so a later
+  // attempt can still tell the session.
+  let assert Ok(_) =
+    store_fixture.write(
+      db,
+      "WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v+1 FROM n WHERE v<1000) INSERT INTO mail(id,recipient,sender_name,kind,body,position,deliver,created_at) SELECT 'full-'||v,?,'outside','event','queued',v,'wait',0 FROM n",
+      [sqlight.text(session)],
+    )
+  let assert Ok(_) = ledger.remove(scope, session, sub.id)
+  let assert Ok(restored) =
+    subscribe(scope, session, "server", "{}", ledger.default_limits())
+  let assert Ok(_) = ledger.set_filter(scope, session, restored.id, None)
+  assert ledger.filter_lost(
+      scope,
+      inbox.extension_inbox(),
+      session,
+      restored.id,
+      "kernel restarted",
+    )
+    == Error("the session's inbox is full")
+  assert current(scope).status == ledger.Active
   assert store.close(db) == Ok(Nil)
 }

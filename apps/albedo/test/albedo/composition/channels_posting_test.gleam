@@ -51,6 +51,8 @@ fn start() -> #(store.Store, storage.Storage) {
         None,
         False,
         None,
+        None,
+        None,
       ),
     )
   let scope = storage.new(db, "mcp", [])

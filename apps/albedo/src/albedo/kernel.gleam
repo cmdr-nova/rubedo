@@ -579,6 +579,20 @@ pub fn events(kernel: Kernel) -> List(String) {
   driver.events(kernel)
 }
 
+/// Post an unsolicited event frame to the kernel. The frame is persisted in
+/// the kernel's outbox, so a kernel that is not greeted yet receives it on
+/// attach and a reattach resends it; the kernel's sequence dedup drops the
+/// repeat. `payload` is JSON text. Fails when the kernel is out of reach or
+/// the frame could not be persisted. A handler that must report something
+/// does so with an ordinary host call, never an answer frame.
+pub fn post_event(
+  kernel: Kernel,
+  name: String,
+  payload: String,
+) -> Result(Nil, String) {
+  driver.event(kernel, "event-" <> ids.random_hex(8), name, payload)
+}
+
 /// Run `notify` when this kernel's job facts change. The closure runs in the
 /// port owner, which sees every job frame: it says a job started or ended, and
 /// the caller re-observes rather than trusting a payload it did not measure.

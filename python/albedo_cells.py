@@ -14,6 +14,7 @@ import importlib
 import inspect
 import io
 import json
+import linecache
 import os
 import pathlib
 import re
@@ -31,7 +32,7 @@ import warnings
 import weakref
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from types import CodeType, FrameType, ModuleType
-from typing import NamedTuple, cast
+from typing import NamedTuple, TypeVar, cast
 
 import albedo_alarms
 import albedo_api
@@ -115,7 +116,11 @@ EXECUTING: set[str] = set()
 # Interrupts that arrived while their cell was still queued, by cell id.
 INTERRUPTS: dict[str, str] = {}
 QUIESCENCE: albedo_quiescence.Quiescence | None = None
+_T = TypeVar("_T")
 RESOURCE_OWNERS: list[Callable[[], bool]] = []
+# Tasks whose bounded() deadline passed: SIGINT interrupts the one holding the
+# loop, as it interrupts a cell.
+EXPIRED_TASKS: set[asyncio.Task[object]] = set()
 # Plugins naming the jobs a cell started that still run, for cells.cancel.
 CELL_JOBS: list[Callable[[str], list[tuple[str, str]]]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
@@ -136,7 +141,9 @@ class SavedSnapshot(NamedTuple):
 
 
 SAVED: SavedSnapshot | None = None
-UNCHANGING = frozenset({"snapshot", "interrupt", "introspect", "job_list", "job_read"})
+UNCHANGING = frozenset(
+    {"snapshot", "interrupt", "introspect", "job_list", "job_read", "event"}
+)
 READY = threading.Event()
 
 
@@ -211,6 +218,8 @@ DEFINITION_ALIASES: dict[str, set[str]] = {}
 CLEANUP: list[albedo_api.Cleanup] = []
 STOP_HANDLERS: list[Callable[[str], Awaitable[dict[str, object] | None]]] = []
 JOB_VIEWS: list[Callable[[dict[str, object]], Awaitable[dict[str, object] | None]]] = []
+# Plugins' handlers for daemon events, by the event name they registered for.
+EVENT_HANDLERS: dict[str, list[Callable[[dict[str, object]], Awaitable[None]]]] = {}
 HANDLES: list[type[object]] = [asyncio.Task]
 REPR = reprlib.Repr()
 REPR.maxstring = REPR.maxother = 4000
@@ -480,6 +489,8 @@ def deliver(message: albedo_api.Incoming) -> None:
         _ = LOOP.create_task(serve_job_stop(message["id"]))
     elif message["type"] in ("job_list", "job_read"):
         _ = LOOP.create_task(serve_job_view(cast(dict[str, object], message)))
+    elif message["type"] == "event":
+        _ = LOOP.create_task(serve_event(cast(dict[str, object], message)))
     elif message["type"] == "snapshot" and (bool(CELL_TASKS) or not QUEUE.empty()):
         # A namespace mid-cell is no state to carry: the owner tries again later.
         send(state_reply(message, {"error": "a cell is still running"}))
@@ -917,6 +928,9 @@ def signal_if_active(capture: Capture) -> None:
 
 
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
+    with contextlib.suppress(RuntimeError):  # no running loop: not a bounded task
+        if asyncio.current_task() in EXPIRED_TASKS:
+            raise KeyboardInterrupt()
     # A job's supervising task inherits the cell's context; the interrupt is
     # for the cell, which the queued cancellation reaches either way.
     if albedo_proc.SUPERVISING.get():
@@ -956,6 +970,39 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
                     break
                 cur = cur.f_back
             raise KeyboardInterrupt()
+
+
+async def bounded(call: Callable[[], Awaitable[_T]], timeout: float) -> _T:
+    """`await call()`, ended with TimeoutError after `timeout` seconds even
+    while it holds the loop. The deadline fires on the alarm thread that ends
+    cells: an awaiting call is cancelled, and synchronous code is interrupted
+    with SIGINT the way a cell's is, raised only in this task."""
+    me = asyncio.current_task()
+    assert me is not None
+
+    def expire() -> None:
+        if not me.done():
+            EXPIRED_TASKS.add(me)
+            os.kill(os.getpid(), signal.SIGINT)
+            _ = LOOP.call_soon_threadsafe(me.cancel)
+
+    alarm = albedo_alarms.deadlines.after(timeout, expire)
+    expired = False
+    try:
+        try:
+            return await call()
+        finally:
+            alarm.cancel()
+            expired = me in EXPIRED_TASKS
+            EXPIRED_TASKS.discard(me)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        # The outer handler also covers a SIGINT landing in the finally above.
+        if expired or me in EXPIRED_TASKS:
+            EXPIRED_TASKS.discard(me)
+            if me.cancelling():
+                _ = me.uncancel()
+            raise TimeoutError(f"timed out after {timeout:g} s") from None
+        raise
 
 
 KERNEL_DIRS = {
@@ -1372,6 +1419,21 @@ def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
         walk_module(statement)
 
 
+# Cells whose source linecache holds, oldest first; see remember_source.
+CELL_SOURCES: collections.deque[str] = collections.deque()
+CELL_SOURCES_LIMIT = 256
+
+
+def remember_source(source: str, filename: str) -> None:
+    """Lets inspect.getsource read what a cell defined, as for a file: a filter
+    or a callback saves its own source that way. linecache keeps an entry with
+    no mtime through checkcache; the oldest cells' entries are dropped."""
+    linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+    CELL_SOURCES.append(filename)
+    while len(CELL_SOURCES) > CELL_SOURCES_LIMIT:
+        _ = linecache.cache.pop(CELL_SOURCES.popleft(), None)
+
+
 def compile_cell(
     source: str, filename: str
 ) -> tuple[CodeType, CodeType | None, ast.Module]:
@@ -1537,6 +1599,7 @@ async def evaluate(
     ACTIVE_CAPTURES.add(cell_id)
     try:
         prefix, suffix, tree = compile_cell(source, "<albedo:" + cell_id + ">")
+        remember_source(source, "<albedo:" + cell_id + ">")
         if durable:
             _ = await host("cells.started", {"id": cell_id})
         if on_started is not None:
@@ -2573,6 +2636,31 @@ async def serve_job_view(message: dict[str, object]) -> None:
     send({**answer, "type": message["type"], "id": message["id"]})
 
 
+async def serve_event(message: dict[str, object]) -> None:
+    """Run every handler a plugin registered for one daemon event, each in its
+    own task: a handler that fails or hangs never holds up another, and the
+    daemon gets no answer at all, since a handler reports back by host route."""
+    for handler in list(EVENT_HANDLERS.get(cast(str, message["name"]), ())):
+        _ = LOOP.create_task(serve_event_handler(handler, message))
+
+
+async def serve_event_handler(
+    handler: Callable[[dict[str, object]], Awaitable[None]],
+    message: dict[str, object],
+) -> None:
+    """One event handler; its failure is logged here, off the loop and off the
+    other handlers, which keeps an event frame's mistake from ending a cell."""
+    try:
+        await handler(message)
+    except Exception as error:
+        name = getattr(handler, "__qualname__", repr(handler))
+        print(
+            f"[event {message.get('name')!r} handler {name} failed: "
+            f"{type(error).__name__}: {error}]",
+            file=sys.stderr,
+        )
+
+
 def called_bindings(source: str) -> list[str]:
     """The injected bindings a cell's code calls, as dotted names such as
     `files.find` or `run`, sorted; the loop compares them across steps."""
@@ -3360,7 +3448,12 @@ def main() -> None:
         cell=current_cell,
         on_cell_jobs=CELL_JOBS.append,
         on_job_view=JOB_VIEWS.append,
+        on_event=lambda name, handler: EVENT_HANDLERS.setdefault(name, []).append(
+            handler
+        ),
         owns_resources=RESOURCE_OWNERS.append,
+        bounded=bounded,
+        namespace=NAMESPACE,
         on_state=lambda name, save, restore: STATE_HOOKS.update(
             {name: (save, restore)}
         ),

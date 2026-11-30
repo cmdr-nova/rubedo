@@ -323,7 +323,10 @@ CREATE TABLE mcp_event_subscriptions (
  truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0,1)),
  seen TEXT NOT NULL DEFAULT '[]',
  seen_bytes INTEGER NOT NULL DEFAULT 2 CHECK(seen_bytes >= 0),
- created_at INTEGER NOT NULL
+ created_at INTEGER NOT NULL,
+ filtered INTEGER NOT NULL DEFAULT 0 CHECK(filtered IN (0,1)),
+ filter TEXT,
+ pending TEXT
 );
 CREATE TABLE migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);
 CREATE TABLE move_occurrences(move TEXT NOT NULL,kind TEXT NOT NULL,origin TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(move,kind,origin,key)) WITHOUT ROWID;

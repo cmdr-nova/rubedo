@@ -17,6 +17,9 @@ from albedo_protocol import (
     Chained as Chained,
 )
 from albedo_protocol import (
+    Event as Event,
+)
+from albedo_protocol import (
     Execute as Execute,
 )
 from albedo_protocol import (
@@ -301,6 +304,14 @@ class PythonApi:
     # Registers one handler naming the jobs a cell started that still run, as
     # (id, command) pairs, so cells.cancel can say what outlives the cell.
     on_cell_jobs: Callable[[Callable[[str], list[tuple[str, str]]]], None] | None = None
+    # Registers one async handler for the daemon events of one name, each
+    # given the whole event message and answered by nothing: the daemon posts
+    # an event frame and moves on, so a handler reports back through a host
+    # route. A handler runs in its own task; one that fails is logged and the
+    # loop keeps going. Absent when the host pre-dates the hook.
+    on_event: (
+        Callable[[str, Callable[[dict[str, object]], Awaitable[None]]], None] | None
+    ) = None
     # Registers one handler for the daemon's `job_list` and `job_read` requests.
     # It is given the request and returns the reply's fields, or None when the
     # request names no job of its own; a listing answers {"ok": True, "jobs": [...]}.
@@ -312,6 +323,15 @@ class PythonApi:
     ) = None
     # A resource that cannot survive a namespace save keeps this kernel alive.
     owns_resources: Callable[[Callable[[], bool]], None] | None = None
+    # The session's namespace, where a plugin may re-run source the session
+    # itself wrote (an event filter saved before a kernel restart).
+    namespace: dict[str, object] | None = None
+    # `await bounded(call, seconds)` awaits call() and raises TimeoutError once
+    # the seconds pass, interrupting synchronous code that holds the loop, as a
+    # cell's deadline does. For plugin work that runs user code outside a cell.
+    bounded: Callable[[Callable[[], Awaitable[Any]], float], Awaitable[Any]] | None = (
+        None
+    )
     # Registers a plugin's own state under its name: save(state_path) returns
     # a picklable value, and a kernel restored from that state calls
     # restore(value, captures) before unpickling the namespace; captures are
