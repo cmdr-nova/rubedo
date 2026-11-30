@@ -268,10 +268,13 @@ keeps the command's output and its attachment and delivery state.
 ## Ending a turn without user-facing output
 
 A letter, a notice, or an event often needs no user-facing output once the model
-finishes handling it. `end_turn(reason="")`, a core kernel name in
-[`albedo_cells.py`](../python/albedo_cells.py) (`no_reply(reason="")` remains as
-an alias), ends such a turn without user-facing output once its step's tool
-calls finish. It calls `cells.end_turn`
+finishes handling it. `end_turn(reason="", *, force=False)`, a core kernel name
+in [`albedo_cells.py`](../python/albedo_cells.py) (`no_reply()` is an alias),
+ends such a turn without user-facing output once its step's tool calls finish.
+It refuses if the current cell has written to stdout or stderr or attached
+media. The cell returns its output and media with the error. Call `end_turn()`
+in a separate silent cell after reviewing that result, or pass `force=True` to
+end the turn without seeing it. On success it calls `cells.end_turn`
 ([`kernel/cells`](../apps/albedo/src/albedo/kernel/cells.gleam)), which raises
 the running turn's quiet slot (`turn.quiet`, through `command.QuietTurn`).
 `cells.no_reply` stays accepted on the host route for kernels started before the

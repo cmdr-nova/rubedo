@@ -740,10 +740,17 @@ async def _awaited(item: Awaitable[object]) -> object:
     return await item
 
 
-async def end_turn(reason: str = "") -> None:
-    """End this turn cleanly without user-facing output and without returning
-    this cell's output or media to the model. `reason` is yours alone; it is not
-    sent anywhere."""
+async def end_turn(reason: str = "", *, force: bool = False) -> None:
+    """End this turn without user-facing output. Refuses if the current cell
+    has stdout/stderr output or attached media, unless `force=True`.
+    `reason` is not sent anywhere."""
+    if not force and (capture := CELL.get()) is not None:
+        _ = drain(final=True)
+        if capture.seen or capture.images:
+            raise RuntimeError(
+                "end_turn cannot run when the cell has stdout/stderr output or "
+                "attached media; use a separate silent cell or pass force=True"
+            )
     try:
         await host("cells.end_turn", {})
     except WorkError as error:
@@ -752,9 +759,9 @@ async def end_turn(reason: str = "") -> None:
         await host("cells.no_reply", {})
 
 
-async def no_reply(reason: str = "") -> None:
+async def no_reply(reason: str = "", *, force: bool = False) -> None:
     """Backwards-compatible alias for `end_turn`."""
-    await end_turn(reason)
+    await end_turn(reason, force=force)
 
 
 NATIVE = Capture("native", "native")
@@ -869,28 +876,30 @@ class Stream(io.TextIOBase):
         return 1
 
 
-def drain() -> bool:
+def drain(*, final: bool = False) -> bool:
     """Fold whatever fd 1/2 already holds into the running cell; False once the pipe closes.
 
     Subprocesses and C extensions cannot be attributed through contextvars, so
     they are credited to the cell that is running, the way a terminal does.
     Both the pump thread and Python-level writes drain, so the two surfaces
-    interleave in the order the bytes were produced.
+    interleave in the order the bytes were produced. At a capture boundary,
+    `final` hands over any unfinished UTF-8 sequence as a replacement character.
     """
     with NATIVE_LOCK:
         while True:
             try:
                 data = os.read(NATIVE_FD, 65536)
+                pipe_open = bool(data)
             except BlockingIOError:
-                return True
+                data, pipe_open = b"", True
             except OSError:
-                return False
-            if not data:
-                return False
-            text = DECODER.decode(data)
+                data, pipe_open = b"", False
+            text = DECODER.decode(data, final=not data and (final or not pipe_open))
             if text:
                 sinks = list(NATIVE_SINKS.values())
                 (sinks[0] if len(sinks) == 1 else NATIVE).write(text)
+            if not data:
+                return pipe_open
 
 
 def native_output(fd: int) -> None:
@@ -1716,7 +1725,6 @@ class Cells:
             capture.write(cell_traceback(failure))
             text = ""
         finally:
-            _ = drain()
             _ = swap_sink(outer_sink)
             CELL.reset(token)
             if outer is not None:
@@ -1763,6 +1771,7 @@ INJECTED: set[str] = {"__name__", "__builtins__", "_"}
 def swap_sink(capture: Capture | None) -> Capture | None:
     task = cast(asyncio.Task[object], asyncio.current_task())
     with NATIVE_LOCK:
+        _ = drain(final=True)
         previous = NATIVE_SINKS.pop(task, None)
         if capture is not None:
             NATIVE_SINKS[task] = capture
@@ -2767,7 +2776,6 @@ async def execute_cell(
                     "or files.edit(path, old, new).]\n"
                 )
     finally:
-        _ = drain()
         _ = swap_sink(None)
         CELL.reset(token)
     try:
