@@ -152,6 +152,20 @@ function act(client, chatGuid, command) {
     });
 }
 
+async function sendText(client, chatGuid, command, replyTo) {
+  try {
+    const { text, formatting } = formatMessage(command.text);
+    const sent = await client.messages.sendText(chatGuid, text, {
+      formatting,
+      clientMessageId: command.idempotencyKey,
+      ...(replyTo && { replyTo }),
+    });
+    return { ok: true, result: sent.guid };
+  } catch (error) {
+    return sendFailure(error);
+  }
+}
+
 async function handleCommands(commands, client, chatGuid) {
   for await (const line of commands) {
     const command = JSON.parse(line);
@@ -175,18 +189,20 @@ async function handleCommands(commands, client, chatGuid) {
       command.text?.trim() &&
       command.guid
     ) {
-      let response;
-      try {
-        const { text, formatting } = formatMessage(command.text);
-        const sent = await client.messages.sendText(chatGuid, text, {
-          formatting,
-          clientMessageId: command.idempotencyKey,
-          ...(command.thread === true && { replyTo: command.guid }),
-        });
-        response = { ok: true, result: sent.guid };
-      } catch (error) {
-        response = sendFailure(error);
-      }
+      const response = await sendText(
+        client,
+        chatGuid,
+        command,
+        command.thread === true ? command.guid : undefined,
+      );
+      writeFrame({ type: 'reply', id: command.id, ...response });
+    } else if (
+      command.op === 'send' &&
+      Number.isSafeInteger(command.id) &&
+      command.idempotencyKey &&
+      command.text?.trim()
+    ) {
+      const response = await sendText(client, chatGuid, command, undefined);
       writeFrame({ type: 'reply', id: command.id, ...response });
     } else {
       throw new BridgeError('Invalid daemon command');

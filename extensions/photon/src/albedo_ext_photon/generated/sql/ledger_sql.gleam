@@ -152,6 +152,18 @@ pub fn delete_replies(
   )
 }
 
+/// Generated from src/albedo_ext_photon/ledger/sql/delete_sends.sql
+pub fn delete_sends(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_sends WHERE session=@session",
+    on: db,
+    with: [sqlight.text(session)],
+  )
+}
+
 /// Generated from src/albedo_ext_photon/ledger/sql/enqueue_answer.sql
 pub fn enqueue_answer(
   db db: sqlight.Connection,
@@ -179,7 +191,7 @@ pub fn initialise_schema(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo_ext_photon/ledger/sql/initialise_schema.sql",
-      "CREATE TABLE IF NOT EXISTS photon_checkpoints (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, sequence INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_messages (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_replies (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_reactions (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      attempted_at INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE INDEX IF NOT EXISTS photon_reactions_recent\n      ON photon_reactions(session, server, recipient, attempted_at);\n    CREATE TABLE IF NOT EXISTS photon_pending_reads (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_outbox (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));",
+      "CREATE TABLE IF NOT EXISTS photon_checkpoints (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, sequence INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_messages (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_replies (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_reactions (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      attempted_at INTEGER NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE INDEX IF NOT EXISTS photon_reactions_recent\n      ON photon_reactions(session, server, recipient, attempted_at);\n    CREATE TABLE IF NOT EXISTS photon_pending_reads (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient));\n    CREATE TABLE IF NOT EXISTS photon_outbox (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,\n      text TEXT NOT NULL,\n      PRIMARY KEY (session, server, recipient, guid));\n    CREATE TABLE IF NOT EXISTS photon_sends (\n      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n      server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,\n      client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,\n      PRIMARY KEY (session, server, recipient, send_key));",
     ),
     on: db,
   )
@@ -236,6 +248,36 @@ pub fn previous_reply(
   )
 }
 
+/// Generated from src/albedo_ext_photon/ledger/sql/previous_send.sql
+pub type PreviousSendRow {
+  PreviousSendRow(text: String, sent_guid: Option(String))
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/previous_send.sql
+pub fn previous_send(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  send_key send_key: String,
+) -> Result(List(PreviousSendRow), String) {
+  albedo_sqlite.rows(
+    "SELECT text,sent_guid FROM photon_sends WHERE session=@session AND server=@server AND recipient=@recipient AND send_key=@send_key",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(send_key),
+    ],
+    expecting: {
+      use text <- decode.field(0, decode.string)
+      use sent_guid <- decode.field(1, decode.optional(decode.string))
+      decode.success(PreviousSendRow(text:, sent_guid:))
+    },
+  )
+}
+
 /// Generated from src/albedo_ext_photon/ledger/sql/queued_in.sql
 pub type QueuedInRow {
   QueuedInRow(guid: String, text: String)
@@ -272,6 +314,28 @@ pub fn read_pending_letter(
     on: db,
     with: [sqlight.text(session), sqlight.text(server), sqlight.text(recipient)],
     expecting: decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/record_send_sent.sql
+pub fn record_send_sent(
+  db db: sqlight.Connection,
+  sent sent: Option(String),
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  send_key send_key: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "UPDATE photon_sends SET sent_guid=@sent WHERE session=@session AND server=@server AND recipient=@recipient AND send_key=@send_key",
+    on: db,
+    with: [
+      sqlight.nullable(sqlight.text, sent),
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(send_key),
+    ],
   )
 }
 
@@ -313,6 +377,26 @@ pub fn release_refused(
       sqlight.text(server),
       sqlight.text(recipient),
       sqlight.text(guid),
+    ],
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/release_refused_send.sql
+pub fn release_refused_send(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  send_key send_key: String,
+) -> Result(Nil, String) {
+  albedo_sqlite.run(
+    "DELETE FROM photon_sends WHERE session=@session AND server=@server AND recipient=@recipient AND send_key=@send_key AND sent_guid IS NULL",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(send_key),
     ],
   )
 }
@@ -386,6 +470,31 @@ pub fn reserve_reply(
       sqlight.text(server),
       sqlight.text(recipient),
       sqlight.text(guid),
+    ],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// Generated from src/albedo_ext_photon/ledger/sql/reserve_send.sql
+pub fn reserve_send(
+  db db: sqlight.Connection,
+  session session: String,
+  server server: String,
+  recipient recipient: String,
+  send_key send_key: String,
+  client_id client_id: String,
+  text text: String,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "INSERT INTO photon_sends(session,server,recipient,send_key,client_id,text) VALUES(@session,@server,@recipient,@send_key,@client_id,@text) ON CONFLICT DO NOTHING RETURNING CAST(1 AS INTEGER) AS present",
+    on: db,
+    with: [
+      sqlight.text(session),
+      sqlight.text(server),
+      sqlight.text(recipient),
+      sqlight.text(send_key),
+      sqlight.text(client_id),
+      sqlight.text(text),
     ],
     expecting: decode.field(0, decode.int, decode.success),
   )

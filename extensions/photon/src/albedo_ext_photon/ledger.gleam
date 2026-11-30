@@ -1,5 +1,6 @@
 //// The checkpoint and the corresponding session input commit together.
 
+import albedo_bytes/ids
 import albedo_ext_photon/generated/sql/ledger_sql
 import albedo_sdk/image
 import albedo_sdk/input
@@ -29,7 +30,7 @@ pub type Text {
 
 pub const tables = [
   "photon_checkpoints", "photon_messages", "photon_replies", "photon_outbox",
-  "photon_pending_reads", "photon_reactions",
+  "photon_pending_reads", "photon_reactions", "photon_sends",
 ]
 
 pub fn initialise(
@@ -49,6 +50,7 @@ pub fn forget(db: sqlight.Connection, session: String) -> Result(Nil, String) {
       ledger_sql.delete_outbox,
       ledger_sql.delete_pending_reads,
       ledger_sql.delete_reactions,
+      ledger_sql.delete_sends,
     ],
     fn(delete) { delete(db, session) },
   )
@@ -397,7 +399,10 @@ fn previous_reply(
   let prior = previous.text
   let sent = previous.sent_guid
   case prior == text, sent {
-    False, _ -> Error("another reply was already reserved for this message")
+    False, _ ->
+      Error(
+        "another reply was already reserved for this message; use photon.send(text) to send another message to the paired chat",
+      )
     True, Some(sent) -> Ok(sent)
     True, None ->
       Error(
@@ -472,4 +477,123 @@ pub fn reserve_reaction(
       )
     _ -> Ok(Nil)
   }
+}
+
+pub type SendReservation {
+  SendMessage(send_key: String, client_id: String)
+  SendAlreadySent(String)
+}
+
+fn keyed_send(key: String) -> String {
+  "key:" <> key
+}
+
+/// Reserve an unsolicited outbound send before calling Photon. When `key` is
+/// `Some`, repeating the same key and text returns its stored receipt, while
+/// a different text or an uncertain prior send is refused. When `key` is
+/// `None`, a fresh reservation is created.
+pub fn reserve_send(
+  db: storage.Storage,
+  pair: Pair,
+  key: Option(String),
+  text: String,
+) -> Result(SendReservation, String) {
+  let send_key = case key {
+    Some(value) -> keyed_send(value)
+    None -> "auto:" <> ids.random_hex(16)
+  }
+  let client_id = "albedo-photon-send-" <> ids.random_hex(16)
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(require_active(db, conn, pair))
+  use rows <- result.try(ledger_sql.reserve_send(
+    db: conn,
+    session: pair.session,
+    server: pair.server,
+    recipient: pair.recipient,
+    send_key: send_key,
+    client_id: client_id,
+    text: text,
+  ))
+  case rows {
+    [_, ..] -> Ok(SendMessage(send_key, client_id))
+    [] ->
+      previous_send(
+        conn,
+        pair,
+        send_key,
+        text,
+        "could not reserve outbound iMessage",
+      )
+      |> result.map(SendAlreadySent)
+  }
+}
+
+fn previous_send(
+  conn: sqlight.Connection,
+  pair: Pair,
+  send_key: String,
+  text: String,
+  missing: String,
+) -> Result(String, String) {
+  use previous <- result.try(
+    ledger_sql.previous_send(
+      db: conn,
+      session: pair.session,
+      server: pair.server,
+      recipient: pair.recipient,
+      send_key: send_key,
+    )
+    |> albedo_sqlite.first(missing: missing),
+  )
+  case previous.text == text, previous.sent_guid {
+    False, _ -> Error("another message was already reserved for this key")
+    True, Some(sent) -> Ok(sent)
+    True, None ->
+      Error(
+        "the previous message is in progress or its delivery is uncertain; check Messages",
+      )
+  }
+}
+
+pub fn offline_send_receipt(
+  db: storage.Storage,
+  pair: Pair,
+  key: String,
+  text: String,
+  offline: String,
+) -> Result(String, String) {
+  use conn <- storage.reading(db)
+  previous_send(conn, pair, keyed_send(key), text, offline)
+}
+
+pub fn release_refused_send(
+  db: storage.Storage,
+  pair: Pair,
+  send_key: String,
+) -> Result(Nil, String) {
+  storage.writing(db, ledger_sql.release_refused_send(
+    db: _,
+    session: pair.session,
+    server: pair.server,
+    recipient: pair.recipient,
+    send_key: send_key,
+  ))
+}
+
+pub fn record_send_sent(
+  db: storage.Storage,
+  pair: Pair,
+  send_key: String,
+  sent: String,
+) -> Result(String, String) {
+  storage.writing(db, ledger_sql.record_send_sent(
+    db: _,
+    sent: Some(sent),
+    session: pair.session,
+    server: pair.server,
+    recipient: pair.recipient,
+    send_key: send_key,
+  ))
+  |> result.replace(sent)
 }

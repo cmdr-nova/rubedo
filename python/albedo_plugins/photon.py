@@ -8,6 +8,17 @@ host: Host
 
 
 class Photon:
+    async def send(self, text: str, *, key: str | None = None) -> str:
+        """Send an iMessage to the paired chat without an incoming message reference.
+
+        Pass a stable key to make retries idempotent: repeating the same key
+        and text returns the stored message GUID without sending again.
+        """
+        args: dict[str, object] = {"text": text}
+        if key is not None:
+            args["key"] = key
+        return cast(str, await host("photon.send", args))
+
     async def reply(self, message_ref: str, text: str, thread: bool = False) -> str:
         """Reply to an incoming iMessage in the paired chat; return the sent GUID.
 

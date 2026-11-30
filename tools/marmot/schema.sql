@@ -365,6 +365,11 @@ CREATE TABLE photon_replies (
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
       text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, guid));
+CREATE TABLE photon_sends (
+      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      server TEXT NOT NULL, recipient TEXT NOT NULL, send_key TEXT NOT NULL,
+      client_id TEXT NOT NULL, text TEXT NOT NULL, sent_guid TEXT,
+      PRIMARY KEY (session, server, recipient, send_key));
 CREATE TABLE provider_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER,kind TEXT NOT NULL,profile TEXT NOT NULL,provider TEXT NOT NULL,account TEXT,model TEXT NOT NULL,started_ms INTEGER NOT NULL,finished_ms INTEGER NOT NULL,outcome TEXT NOT NULL,status INTEGER,error TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_creation_tokens INTEGER,cache_write_5m_tokens INTEGER,cache_write_1h_tokens INTEGER,output_tokens INTEGER,reasoning_tokens INTEGER,head_hash TEXT NOT NULL,inputs INTEGER NOT NULL,replaced INTEGER,projection_hash TEXT,strategy TEXT,cache_marks TEXT NOT NULL DEFAULT '[]',cost TEXT, run_id TEXT, input_chain TEXT, first_event_ms INTEGER, streamed_events INTEGER, streamed_thinking_bytes INTEGER, streamed_output_bytes INTEGER, first_byte_ms INTEGER, total_tokens INTEGER, response_id TEXT, model_version TEXT, trace_id TEXT, effort TEXT);
 CREATE TABLE quota_sample (
  id INTEGER PRIMARY KEY AUTOINCREMENT,

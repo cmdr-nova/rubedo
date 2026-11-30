@@ -115,22 +115,24 @@ At successful turn completion the session records its visible final answer in
 the same transaction that finishes the turn. The extension matches the
 daemon-issued inbox letter ID to its received message and queues the answer. The
 manager drains this queue when the paired transport is ready. Text from ordinary
-UI turns does not have this origin. By default the helper sends a regular chat
-message with a stable client message ID. Both automatic and explicit replies
-render inline Markdown bold, italic, and strikethrough as native iMessage
+UI turns or scheduled prompts does not have this origin and stays in the
+transcript. By default the helper sends a regular chat message with a stable
+client message ID. Automatic answers, explicit replies, and unsolicited sends
+all render inline Markdown bold, italic, and strikethrough as native iMessage
 formatting. The [formatter](../tools/photon/markdown.mjs) preserves code and
 leaves other Markdown constructs as text.
 
 An agent can also call `await photon.reply(message_ref, text)` with the GUID
-included in the model input. The transcript shows the sender’s caption. The
+included in the model input. The transcript shows the sender's caption. The
 daemon checks the calling session and the saved message reference. The helper
 sends the reply to the paired chat and returns the sent message GUID. The agent
 can then call `await end_turn()`. The ledger reserves one reply per incoming
-message before sending. Repeating the same reply returns its stored receipt. The
-automatic and explicit paths share the reservation. A definite authentication or
-input refusal releases the reservation for a corrected reply. If the daemon
-loses the outcome of a send, it reports uncertain delivery and leaves the
-reservation in place to prevent a second text.
+message before sending. Repeating the same reply returns its stored receipt. A
+different reply for the same message is refused and points the caller to
+`photon.send(text)`. The automatic and explicit paths share the reservation. A
+definite authentication or input refusal releases the reservation for a
+corrected reply. If the daemon loses the outcome of a send, it reports uncertain
+delivery and leaves the reservation in place to prevent a second text.
 
 `photon.reply(message_ref, text, thread=True)` sends the reply with Photon's
 `replyTo` set to the incoming message, so Messages shows it under that text. The
@@ -139,18 +141,30 @@ ignore it, so repeating a reply with a different flag returns the first receipt.
 Set `photon.replyStyle` to `thread` to thread automatic answers under the
 incoming text. The default is `message`.
 
+To send an unsolicited or follow-up text without an incoming message reference,
+such as from a scheduled turn, an agent can call
+`await photon.send(text, key=None)`. The daemon checks the pairing, calling
+session, active session state, selection, and direct network route before
+sending through the paired helper. Each send is reserved in `photon_sends` with
+a generated client message ID before calling Photon. Passing a nonempty `key`
+makes retries idempotent: repeating the same key and text returns the stored
+receipt even while disconnected, while different text or an uncertain prior send
+under that key is refused. Omitting `key` reserves a fresh outbound row each
+time. A definite authentication or input refusal releases the reservation, and
+an uncertain send leaves it in place.
+
 An agent can use `await photon.react(message_ref, emoji)` to add a Tapback that
 fits the conversation. The
 [ledger](../extensions/photon/src/albedo_ext_photon/ledger.gleam) permits one
 attempt per received message and one attempt per paired chat per minute.
 Reservations survive restarts and uncertain delivery. A Tapback does not consume
-the message's reply reservation. Incoming Tapbacks do not start turns. Reply and
-Tapback calls raise `PhotonError` on failure.
+the message's reply reservation. Incoming Tapbacks do not start turns. Send,
+reply, and Tapback calls raise `PhotonError` on failure.
 
-A session move leaves its pairing, checkpoint, reply receipts, and Tapback
-reservations on the source. After the move, the source stops the helper and
-refuses new inputs and reply reservations. Pair the target daemon explicitly to
-start a new checkpoint. See the
+A session move leaves its pairing, checkpoint, outbound send receipts, reply
+receipts, and Tapback reservations on the source. After the move, the source
+stops the helper and refuses new inputs and reservations. Pair the target daemon
+explicitly to start a new checkpoint. See the
 [transfer adapter](../extensions/photon/src/albedo_ext_photon/transfer.gleam).
 
 See also [Discord](discord.md) for the shared helper-process pattern and

@@ -68,6 +68,7 @@ checkpoint. Older messages are skipped on the first pairing. After a restart,
 the daemon catches up from its checkpoint using events still retained by Photon.
 
 Only direct texts from the paired number reach the session. A prompt you enter
-in the terminal or web client stays there. For workings and the older hosted
-server configuration, see the
+in the terminal or web client, or a scheduled prompt, stays in the session
+transcript unless the assistant sends to Messages explicitly with `photon.send`.
+For workings and the older hosted server configuration, see the
 [Photon extension reference](../robot-docs/photon.md).

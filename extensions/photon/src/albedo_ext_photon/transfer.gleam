@@ -26,5 +26,9 @@ pub fn adapter() -> transfer.Adapter {
       "photon_replies",
       "Reply reservations and provider receipts belong to the source daemon that submitted each send.",
     ),
+    Excluded(
+      "photon_sends",
+      "Outbound send reservations and provider receipts belong to the source daemon that submitted each send.",
+    ),
   ])
 }
