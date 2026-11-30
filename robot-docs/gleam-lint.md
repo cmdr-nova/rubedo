@@ -175,12 +175,12 @@ bind its `test/` ones. A Hex dependency's Erlang module is allowed only when the
 rule's `hex_natives` list names it with its reason, and the package names that
 Hex package in its own `gleam.toml`, under `[dev-dependencies]` for a test. The
 list holds `gleam_stdlib`'s FFI module, `esqlite3`, the driver under sqlight,
-and `yamerl_constr`, the YAML parser the SDK's skills catalog reads frontmatter
-with. A compiled Gleam module name such as `albedo_process@registry` is always
-refused, since an import does the same through the compiler's dependency check.
-The rule reads only `@external` attributes, so it does not see the `ets:new`
-that `albedo_process/registry` keeps as a reviewed `Facility` registration; that
-is OTP and passes.
+and `yamerl_constr` and `yamerl_parser`, the YAML parser and tokenizer the SDK
+reads frontmatter with. A compiled Gleam module name such as
+`albedo_process@registry` is always refused, since an import does the same
+through the compiler's dependency check. The rule reads only `@external`
+attributes, so it does not see the `ets:new` that `albedo_process/registry`
+keeps as a reviewed `Facility` registration; that is OTP and passes.
 
 The rule is separate from `albedo_extension_external`, which also applies to an
 extension package and refuses OTP too.

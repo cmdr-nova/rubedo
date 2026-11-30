@@ -92,9 +92,9 @@ package's name, so the module `albedo_process/memo` is the atom
   optional and byte-bounded reads by path; `replace`, an atomic replacement
   through an exclusive temporary file whose mode is set before any byte, and
   `write_private`, the synced 0600 one; `with_lock`, a lock per absolute path
-  that waits `Forever` or `Within` a limit; and `join`. A failed write is a
-  typed `WriteError`, and `describe` words its reason, or an `albedo_file/info`
-  error's, as OTP does.
+  that waits `Forever` or `Within` a limit; and `join`, `dirname`, and
+  `absolute`. A failed write is a typed `WriteError`, and `describe` words its
+  reason, or an `albedo_file/info` error's, as OTP does.
   - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam):
     Each metadata read makes one OTP lookup, with or without following symbolic
     links. A

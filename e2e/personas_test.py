@@ -328,6 +328,83 @@ class PersonasTest(unittest.TestCase):
         self.assertEqual(current["instructions"], "Kept instruction.")
         self.assertEqual(current_etag, etag)
 
+    def test_large_persona_creates_reconfigures_and_roundtrips_export_over_http(self):
+        blocks = self.app.workspace / ".albedo" / "persona-blocks"
+        blocks.mkdir(parents=True, exist_ok=True)
+        (blocks / "part-one.md").write_text("PART_ONE " + "a" * 150_000)
+        (blocks / "part-two.md").write_text("PART_TWO " + "b" * 150_000)
+        source = (
+            "---\n"
+            "name: Large Guide\n"
+            "includes:\n"
+            "  - ../persona-blocks/part-one.md\n"
+            "  - ../persona-blocks/part-two.md\n"
+            "---\n"
+            "LARGE_TAIL_MARKER"
+        )
+        imported, _ = self.import_persona("large-guide", source)
+        self.assertGreater(len(imported["instructions"].encode()), 300_000)
+
+        # Exporting a multi-file persona over 256 KiB produces a standalone file
+        # that imports back cleanly.
+        query = urllib.parse.urlencode({"workspace": self.workspace})
+        exported = self.api(f"/extensions/personas/items/large-guide/export?{query}")
+        self.assertGreater(len(exported["content"].encode()), 262_144)
+        reimported, _ = self.import_persona("large-guide-copy", exported["content"])
+        self.assertEqual(reimported["instructions"], imported["instructions"])
+
+        prompt_value = {
+            "system": imported["instructions"],
+            "compaction": None,
+            "sources": [
+                {
+                    "name": imported["name"],
+                    "path": imported["source"],
+                    "workspace": self.workspace,
+                    "id": imported["id"],
+                    "revision": imported["revision"],
+                }
+            ],
+        }
+        # Both PUT /sessions/:id and PATCH /sessions/:id/configuration accept a
+        # prompt body well above the 64 KiB ordinary HTTP limit.
+        created_id, created = self.create(
+            prompts=prompt_value, assistant_name=imported["name"]
+        )
+        self.assertEqual(created["assistant_name"], "Large Guide")
+        self.assertEqual(created["prompts"]["sources"][0]["id"], "large-guide")
+
+        plain_id, _ = self.create()
+        route = f"/sessions/{plain_id}/configuration"
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        patched = self.api(
+            route,
+            {"prompts": prompt_value, "assistant_name": imported["name"]},
+            method="PATCH",
+            headers={"If-Match": etag},
+        )["resource"]["value"]
+        self.assertEqual(patched["assistant_name"], "Large Guide")
+        self.assertEqual(patched["prompts"]["sources"][0]["id"], "large-guide")
+        self.assertNotEqual(created_id, plain_id)
+
+        # Bodies above the session HTTP allowance are still refused at admission.
+        oversized_id = operation_id()
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.api(
+                f"/sessions/{oversized_id}",
+                {
+                    "kind": "new",
+                    "workspace": self.workspace,
+                    "provider_profile": self.app.profile,
+                    "prompts": {"system": "x" * 1_120_000, "sources": []},
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            )
+        self.assertEqual(rejected.exception.code, 413)
+
     def test_yaml_aliases_and_non_file_import_paths_are_rejected(self):
         with self.assertRaises(urllib.error.HTTPError):
             self.import_persona(

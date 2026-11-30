@@ -6,6 +6,7 @@ import unittest
 from harness import (
     Albedo,
     Provider,
+    exclusive,
     operation_id,
     peer_daemon,
     text,
@@ -178,6 +179,8 @@ class PromptValueSwitchTest(unittest.TestCase):
         self.assertIn("LEGACY_MAIN_FILE", main)
         self.assertNotIn("SUMMARY_ONLY_MARKER", main)
 
+    # exclusive: restarts the daemon to verify persisted prompt snapshots survive.
+    @exclusive
     def test_prompt_snapshots_survive_restart_and_historical_forks(self):
         first = self.prompt_set("PINNED_FIRST_MARKER")
         session, _ = self.create(first, "Guide")

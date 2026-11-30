@@ -5,13 +5,19 @@ import albedo_sdk/http_api as api
 import albedo_sdk/personas as ledger
 import gleam/json
 import gleam/result
+import gleam/string
 
 pub fn validate(definition: ledger.Definition) -> Result(Nil, String) {
+  let exported = parser.export(definition)
+  use _ <- result.try(case string.byte_size(exported) <= parser.max_file_bytes {
+    True -> Ok(Nil)
+    False -> Error("exported persona exceeds byte limit")
+  })
   use _ <- result.try(budget(ledger.encode(definition)))
   budget(
     json.object([
       #("filename", json.string(definition.id <> ".md")),
-      #("content", json.string(parser.export(definition))),
+      #("content", json.string(exported)),
     ]),
   )
 }

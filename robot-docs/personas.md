@@ -51,15 +51,16 @@ See
 for mode behavior, pinning, and standalone-request costs.
 
 Imports accept regular UTF-8 files (including symlinks to regular files), at
-most 256 KiB each; frontmatter is at most 208 KiB to allow escaped compaction
-instructions; there are at most 32 includes; composed instructions are at most 1
-MiB. Name and description are at most 128 and 1024 UTF-8 bytes, model 256,
-effort 64; metadata cannot contain controls. Compaction instructions are at most
-32768 UTF-8 bytes and cannot be whitespace-only. Their authored text is not
-composed with the persona body or includes. Workspace and source path are at
-most 4096 bytes. Import checks the complete JSON encoding of both detail and
-flattened export before writing, with a small revision growth reserve below the
-HTTP response budget. Failed imports write nothing.
+most 1 MiB each, matching the flattened export and composed instruction limits;
+frontmatter is at most 208 KiB to allow escaped compaction instructions; there
+are at most 32 includes; composed instructions are at most 1 MiB. Name and
+description are at most 128 and 1024 UTF-8 bytes, model 256, effort 64; metadata
+cannot contain controls. Compaction instructions are at most 32768 UTF-8 bytes
+and cannot be whitespace-only. Their authored text is not composed with the
+persona body or includes. Workspace and source path are at most 4096 bytes.
+Import checks the complete JSON encoding of both detail and flattened export
+before writing, with a small revision growth reserve below the HTTP response
+budget. Failed imports write nothing.
 
 ## Catalog and revisions
 

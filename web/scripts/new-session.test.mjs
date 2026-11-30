@@ -26,6 +26,24 @@ function apiModuleUrl(
 const { createSession, defaultsForPersona, promptsForPersona, ApiError } =
   await import(apiModuleUrl());
 
+const personaHelperSource = stripTypeScriptTypes(
+  (
+    await readFile(
+      new URL('../src/lib/newSessionPersona.ts', import.meta.url),
+      'utf8',
+    )
+  ).replace(/^import type .*;\n/gm, ''),
+  { mode: 'transform' },
+);
+const {
+  isPersonaSelectionBlocked,
+  resolvedPersonaEffort,
+  resolvedPersonaModel,
+  syncResolvedPersonaRow,
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(personaHelperSource).toString('base64')}`
+);
+
 test('catalog prompt values retain exact scope and authored content without preset defaults', () => {
   check(
     fc.property(
@@ -463,5 +481,115 @@ test('persona catalog calls retain the installed transport, scope, validator and
       },
     ),
     40,
+  );
+});
+
+test('launcher persona defaults come solely from resolved detail and block while resolving', () => {
+  const modelArb = fc.option(
+    fc.constantFrom('codex/model-a', 'codex/model-b', 'claude/sonnet'),
+    { nil: null },
+  );
+  const effortArb = fc.option(fc.constantFrom('low', 'medium', 'high'), {
+    nil: null,
+  });
+  check(
+    fc.property(
+      modelArb,
+      effortArb,
+      modelArb,
+      effortArb,
+      fc.boolean(),
+      fc.boolean(),
+      (
+        staleModel,
+        staleEffort,
+        freshModel,
+        freshEffort,
+        loading,
+        resolving,
+      ) => {
+        const staleRow = {
+          id: 'reviewer',
+          revision: 1,
+          name: 'Reviewer v1',
+          description: 'old',
+          workspace: '/project',
+          model: staleModel,
+          effort: staleEffort,
+          source: '/project/.albedo/personas/reviewer.md',
+        };
+        const freshDetail = {
+          ...staleRow,
+          revision: 2,
+          name: 'Reviewer v2',
+          description: 'new',
+          model: freshModel,
+          effort: freshEffort,
+          instructions: 'V2 instructions',
+          body: 'V2 instructions',
+          includes: [],
+          compaction: null,
+          archived: false,
+        };
+
+        // Before detail arrives, no stale default leaks through.
+        assert.equal(resolvedPersonaModel(null), null);
+        assert.equal(resolvedPersonaEffort(null), 'inherit');
+
+        // Once detail resolves, defaults match revision 2 regardless of revision 1.
+        assert.equal(resolvedPersonaModel(freshDetail), freshModel);
+        assert.equal(
+          resolvedPersonaEffort(freshDetail),
+          freshEffort ?? 'inherit',
+        );
+
+        // Model/effort selection is blocked while loading, resolving, or missing detail.
+        assert.equal(
+          isPersonaSelectionBlocked({
+            loading,
+            resolving,
+            personaId: 'reviewer',
+            detail: null,
+          }),
+          true,
+        );
+        assert.equal(
+          isPersonaSelectionBlocked({
+            loading: false,
+            resolving: true,
+            personaId: 'reviewer',
+            detail: freshDetail,
+          }),
+          true,
+        );
+        assert.equal(
+          isPersonaSelectionBlocked({
+            loading: false,
+            resolving: false,
+            personaId: 'reviewer',
+            detail: freshDetail,
+          }),
+          false,
+        );
+        assert.equal(
+          isPersonaSelectionBlocked({
+            loading: false,
+            resolving: false,
+            personaId: '',
+            detail: null,
+          }),
+          false,
+        );
+
+        // Syncing updates the dropdown row to revision 2 while leaving other rows intact.
+        const other = { ...staleRow, id: 'other', name: 'Other' };
+        const synced = syncResolvedPersonaRow([staleRow, other], freshDetail);
+        assert.equal(synced[0].revision, 2);
+        assert.equal(synced[0].name, 'Reviewer v2');
+        assert.equal(synced[0].model, freshModel);
+        assert.equal(synced[0].effort, freshEffort);
+        assert.deepEqual(synced[1], other);
+      },
+    ),
   );
 });

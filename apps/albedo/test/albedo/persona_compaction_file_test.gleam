@@ -1,4 +1,5 @@
 import albedo/support/scratch
+import albedo_ext_personas/catalog
 import albedo_ext_personas/parser
 import albedo_property
 import albedo_sdk/compaction_prompt
@@ -77,5 +78,38 @@ pub fn malformed_policy_headers_reject_instead_of_overwriting_test() -> Nil {
       Nil
     },
   )
+  scratch.cleanup(root)
+}
+
+pub fn multi_file_export_above_256k_roundtrips_through_import_test() -> Nil {
+  let root = scratch.directory("persona-multifile-roundtrip-")
+  let part_one = string.repeat("a", 150_000)
+  let part_two = string.repeat("b", 150_000)
+  let _ = scratch.write(root, "part-one.md", part_one)
+  let _ = scratch.write(root, "part-two.md", part_two)
+  let source =
+    scratch.write(
+      root,
+      "combined.md",
+      "---\nname: Combined\nincludes:\n  - part-one.md\n  - part-two.md\n---\nTail.",
+    )
+  let assert Ok(definition) = parser.load(root, source)
+  assert catalog.validate(definition) == Ok(Nil)
+  let exported = parser.export(definition)
+  assert string.byte_size(exported) > 262_144
+  assert string.byte_size(exported) <= parser.max_file_bytes
+  let copy = scratch.write(root, "reimported.md", exported)
+  let assert Ok(reimported) = parser.load(root, copy)
+  assert reimported.name == definition.name
+  assert reimported.instructions == definition.instructions
+  assert reimported.includes == []
+
+  let oversized =
+    scratch.write(
+      root,
+      "oversized.md",
+      string.repeat("x", parser.max_file_bytes + 1),
+    )
+  let assert Error(_) = parser.load(root, oversized)
   scratch.cleanup(root)
 }

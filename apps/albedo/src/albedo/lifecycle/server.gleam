@@ -570,15 +570,10 @@ fn preflight(
   }
 }
 
-fn routed(
-  config: Config,
-  registry: Subject(Message),
-  instance_id: String,
-  req: request.Request(mist.Connection),
-  path: List(String),
-  bearer_valid: Bool,
-) -> response.Response(mist.ResponseData) {
-  let limit = case req.method, path {
+pub fn route_body_limit(method: http.Method, path: List(String)) -> Int {
+  case method, path {
+    Put, ["sessions", _] | Patch, ["sessions", _, "configuration"] ->
+      http_api.session_body_limit
     Put, ["sessions", _, "inputs", _]
     | Post, ["sessions", _, "inputs", _, "edit"]
     -> http_api.input_body_limit
@@ -588,6 +583,17 @@ fn routed(
     Put, ["sessions", _, "uploads", _] -> http_uploads.body_limit
     _, _ -> http_api.ordinary_body_limit
   }
+}
+
+fn routed(
+  config: Config,
+  registry: Subject(Message),
+  instance_id: String,
+  req: request.Request(mist.Connection),
+  path: List(String),
+  bearer_valid: Bool,
+) -> response.Response(mist.ResponseData) {
+  let limit = route_body_limit(req.method, path)
   admitted(
     bearer_valid,
     extension.Admission(extension.DaemonToken, limit),

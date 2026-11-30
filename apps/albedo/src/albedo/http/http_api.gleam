@@ -36,6 +36,10 @@ import mist
 
 pub const ordinary_body_limit = 65_536
 
+/// Room for a full 1 MiB encoded prompt value plus the enclosing session
+/// request fields.
+pub const session_body_limit = 1_114_112
+
 /// Room for message text, ten 5 MiB images and 20 MiB of files, base64 encoded.
 pub const input_body_limit = 100_200_000
 

@@ -3,8 +3,11 @@
 //// refused it as an unsupported transfer encoding. A field value also
 //// excludes the whitespace around it, which Erlang's parser keeps.
 
+import albedo/http/http_api
 import albedo/lifecycle/server
 import albedo_property
+import albedo_sdk/http_api as sdk_http_api
+import gleam/http.{Get, Patch, Post, Put}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -130,4 +133,45 @@ pub fn framing_follows_rfc_9112_or_refuses_test() -> Nil {
     })
     == reference(headers)
     as string.inspect(headers)
+}
+
+pub fn session_prompt_routes_admit_full_prompt_plus_envelope_test() -> Nil {
+  assert http_api.session_body_limit
+    >= sdk_http_api.response_limit + http_api.ordinary_body_limit
+  list.each(
+    [
+      #(Put, ["sessions", "sess-1"]),
+      #(Patch, ["sessions", "sess-1", "configuration"]),
+    ],
+    fn(route) {
+      let route_limit = server.route_body_limit(route.0, route.1)
+      assert route_limit == http_api.session_body_limit
+      assert server.body_length(
+          [#("content-length", int.to_string(80_000))],
+          route_limit,
+          fn(status, code, _) { #(status, code) },
+        )
+        == Ok(Some(80_000))
+      assert server.body_length(
+          [#("content-length", int.to_string(route_limit))],
+          route_limit,
+          fn(status, code, _) { #(status, code) },
+        )
+        == Ok(Some(route_limit))
+      assert server.body_length(
+          [#("content-length", int.to_string(route_limit + 1))],
+          route_limit,
+          fn(status, code, _) { #(status, code) },
+        )
+        == Error(#(413, "request_body_too_large"))
+    },
+  )
+  assert server.route_body_limit(Get, ["sessions", "sess-1"])
+    == http_api.ordinary_body_limit
+  assert server.route_body_limit(Post, [
+      "sessions",
+      "sess-1",
+      "title-generation",
+    ])
+    == http_api.ordinary_body_limit
 }

@@ -45,6 +45,7 @@ packages = [
 
 [requirements]
 albedo_bytes = { path = "../../packages/albedo_bytes" }
+albedo_file = { path = "../../packages/albedo_file" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_web = { path = "../../packages/albedo_web" }
@@ -53,4 +54,3 @@ gleam_json = { version = ">= 3.1.0 and < 4.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
 mist = { path = "../../vendor/mist" }
 sqlight = { version = ">= 1.2.0 and < 2.0.0" }
-yamerl = { version = ">= 0.10.0 and < 1.0.0" }

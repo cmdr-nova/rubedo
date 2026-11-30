@@ -36,7 +36,12 @@ pub const hex_natives = [
   #(
     "yamerl_constr",
     "yamerl",
-    "the YAML parser the SDK's skills catalog reads SKILL.md frontmatter with; yamerl has no Gleam API",
+    "the YAML parser the SDK reads frontmatter with; yamerl has no Gleam API",
+  ),
+  #(
+    "yamerl_parser",
+    "yamerl",
+    "yamerl's tokenizer, used by the SDK to reject YAML anchors and aliases before construction",
   ),
 ]
 

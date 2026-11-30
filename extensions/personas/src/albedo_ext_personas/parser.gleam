@@ -1,40 +1,22 @@
+import albedo_file
+import albedo_file/info
 import albedo_sdk/compaction_prompt
 import albedo_sdk/location
 import albedo_sdk/personas as ledger
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
+import albedo_sdk/yaml
+import gleam/bit_array
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-@external(erlang, "albedo_ext_personas_ffi", "list_directory")
-fn list_directory(path: String) -> Result(List(String), String)
+/// Maximum byte size of a single persona Markdown file on import or export,
+/// and of composed persona instructions.
+pub const max_file_bytes = 1_048_576
 
-@external(erlang, "albedo_ext_personas_ffi", "read_file")
-fn read_file(path: String) -> Result(String, String)
-
-@external(erlang, "albedo_ext_personas_ffi", "parse_yaml")
-fn parse_yaml(text: String) -> Result(Dynamic, String)
-
-@external(erlang, "albedo_ext_personas_ffi", "absolute")
-fn absolute(path: String) -> String
-
-@external(erlang, "albedo_ext_personas_ffi", "path_type")
-fn is_absolute(path: String) -> Bool
-
-@external(erlang, "albedo_ext_personas_ffi", "extension")
-fn extension(path: String) -> String
-
-@external(erlang, "albedo_ext_personas_ffi", "basename")
-fn basename(path: String) -> String
-
-@external(erlang, "albedo_ext_personas_ffi", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "albedo_ext_personas_ffi", "join")
-fn join_path(dir: String, path: String) -> String
+/// A 32 KiB compaction policy can need six-byte escapes when exported as YAML.
+const max_frontmatter_bytes = 212_992
 
 type Fields {
   Fields(
@@ -70,13 +52,13 @@ pub fn validate_workspace(workspace: String) -> Result(Nil, String) {
 
 pub fn directory(home: String, workspace: String) -> String {
   case workspace {
-    "" -> absolute(join_path(home, "personas"))
-    _ -> join_path(workspace, ".albedo/personas")
+    "" -> albedo_file.absolute(albedo_file.join(home, "personas"))
+    _ -> albedo_file.join(workspace, ".albedo/personas")
   }
 }
 
 pub fn source(home: String, workspace: String, id: String) -> String {
-  absolute(join_path(directory(home, workspace), id <> ".md"))
+  albedo_file.absolute(albedo_file.join(directory(home, workspace), id <> ".md"))
 }
 
 pub type Candidate {
@@ -107,7 +89,7 @@ pub fn scan(
         let names = list.sort(names, string.compare)
         Ok(list.append(
           files,
-          list.map(names, fn(name) { File(scope, join_path(dir, name)) }),
+          list.map(names, fn(name) { File(scope, albedo_file.join(dir, name)) }),
         ))
       }
     }
@@ -124,13 +106,13 @@ pub fn load(
     is_absolute(path),
     "persona import path must be absolute",
   ))
-  let path = absolute(path)
+  let path = albedo_file.absolute(path)
   use _ <- result.try(check(
     extension(path) == ".md",
     "persona must be a .md file",
   ))
   use id <- result.try(file_id(path))
-  use data <- result.try(read_file(path))
+  use data <- result.try(read_file(path, max_file_bytes))
   use #(fields, body) <- result.try(frontmatter(data))
   edit(
     workspace,
@@ -173,21 +155,32 @@ pub fn edit(
     "model must be provider/model",
   ))
   use _ <- result.try(check(
-    string.byte_size(input.body) <= 1_048_576,
+    string.byte_size(input.body) <= max_file_bytes,
     "persona body exceeds 1048576 bytes",
   ))
   use _ <- result.try(check(
     list.length(input.includes) <= 32,
     "includes must be a list of at most 32 paths",
   ))
-  use parts <- result.try(
-    list.try_map(input.includes, fn(include) {
-      read_include(dirname(path), include)
+  let dir = albedo_file.dirname(path)
+  let initial_remaining = max_file_bytes - string.byte_size(input.body)
+  use #(parts_rev, _) <- result.try(
+    list.try_fold(input.includes, #([], initial_remaining), fn(state, include) {
+      let #(parts, remaining) = state
+      // Each include adds a "\n\n" separator before the next part or body.
+      let allowed = remaining - 2
+      use _ <- result.try(check(
+        allowed >= 0,
+        "composed persona exceeds 1048576 bytes",
+      ))
+      use part <- result.try(read_include(dir, include, allowed))
+      Ok(#([part, ..parts], allowed - string.byte_size(part)))
     }),
   )
+  let parts = list.reverse(parts_rev)
   let instructions = string.join(list.append(parts, [input.body]), "\n\n")
   use _ <- result.try(check(
-    string.byte_size(instructions) <= 1_048_576,
+    string.byte_size(instructions) <= max_file_bytes,
     "composed persona exceeds 1048576 bytes",
   ))
   use _ <- result.try(check(
@@ -218,8 +211,77 @@ fn check(ok: Bool, message: String) -> Result(Nil, String) {
   }
 }
 
+fn list_directory(dir: String) -> Result(List(String), String) {
+  case info.list(dir) {
+    Ok(names) -> Ok(names)
+    Error(info.Missing) -> Ok([])
+    Error(info.Unreadable(reason)) -> Error(albedo_file.describe(reason))
+  }
+}
+
+fn read_file(path: String, limit: Int) -> Result(String, String) {
+  use file_info <- result.try(
+    info.read(path)
+    |> result.replace_error("persona source must be a regular file"),
+  )
+  use _ <- result.try(check(
+    file_info.kind == info.Regular,
+    "persona source must be a regular file",
+  ))
+  use bytes <- result.try(
+    albedo_file.read_prefix(path, limit + 1)
+    |> result.replace_error("cannot read persona file"),
+  )
+  use _ <- result.try(check(
+    bit_array.byte_size(bytes) <= limit,
+    "persona file exceeds byte limit",
+  ))
+  bit_array.to_string(bytes)
+  |> result.replace_error("persona must be UTF-8")
+}
+
+fn is_absolute(path: String) -> Bool {
+  string.starts_with(path, "/")
+}
+
+fn path_name(path: String) -> String {
+  path
+  |> string.split("/")
+  |> list.filter(fn(segment) { segment != "" })
+  |> list.last
+  |> result.unwrap("")
+}
+
+fn extension(path: String) -> String {
+  let name = path_name(path)
+  case string.split(name, ".") {
+    // Leading dot only (such as `.md`) or no dot has no extension.
+    [_] | ["", _] -> ""
+    parts ->
+      case list.last(parts) {
+        Ok(ext) -> "." <> ext
+        Error(_) -> ""
+      }
+  }
+}
+
+fn basename_without_md(path: String) -> String {
+  let name = path_name(path)
+  case string.ends_with(name, ".md") {
+    True -> {
+      let bytes = <<name:utf8>>
+      let prefix_bytes = bit_array.byte_size(bytes) - 3
+      case bit_array.slice(bytes, 0, prefix_bytes) {
+        Ok(prefix) -> result.unwrap(bit_array.to_string(prefix), name)
+        Error(_) -> name
+      }
+    }
+    False -> name
+  }
+}
+
 pub fn file_id(path: String) -> Result(String, String) {
-  let id = basename(path)
+  let id = basename_without_md(path)
   use _ <- result.try(check(valid_id(id), "invalid persona filename"))
   Ok(id)
 }
@@ -282,7 +344,11 @@ fn valid_model(model: Option(String)) -> Bool {
   }
 }
 
-fn read_include(dir: String, path: String) -> Result(String, String) {
+fn read_include(
+  dir: String,
+  path: String,
+  remaining: Int,
+) -> Result(String, String) {
   use _ <- result.try(validate_text(path, 4096))
   use _ <- result.try(check(
     !is_absolute(path),
@@ -293,7 +359,10 @@ fn read_include(dir: String, path: String) -> Result(String, String) {
     "includes must be .md files",
   ))
   use data <- result.try(
-    read_file(location.normalise_absolute_path(join_path(dir, path)))
+    read_file(
+      location.normalise_absolute_path(albedo_file.join(dir, path)),
+      remaining,
+    )
     |> result.map_error(fn(reason) { "include " <> path <> ": " <> reason }),
   )
   let first = case string.split_once(data, "\n") {
@@ -325,15 +394,14 @@ fn split_front(
   case lines {
     [] -> Error("unclosed YAML frontmatter")
     [line, ..rest] -> {
-      // A 32 KiB policy can need six-byte escapes when exported as YAML.
       use _ <- result.try(check(
-        size + string.byte_size(line) <= 212_992,
+        size + string.byte_size(line) <= max_frontmatter_bytes,
         "frontmatter exceeds 212992 bytes",
       ))
       case line == "---" || line == "---\r" {
         True -> {
-          let yaml = string.join(list.reverse(acc), "\n")
-          use fields <- result.try(decode_fields(yaml, empty))
+          let yaml_text = string.join(list.reverse(acc), "\n")
+          use fields <- result.try(decode_fields(yaml_text, empty))
           Ok(#(fields, string.join(rest, "\n")))
         }
         False ->
@@ -348,37 +416,66 @@ fn split_front(
   }
 }
 
-fn decode_fields(yaml: String, empty: Fields) -> Result(Fields, String) {
-  case string.trim(yaml) {
+fn decode_fields(yaml_text: String, empty: Fields) -> Result(Fields, String) {
+  case string.trim(yaml_text) {
     "" -> Ok(empty)
     _ -> {
-      use dynamic <- result.try(parse_yaml(yaml))
-      use pairs <- result.try(
-        decode.run(dynamic, mapping_decoder())
-        |> result.replace_error("frontmatter must be a mapping"),
-      )
+      use document <- result.try(parse_yaml(yaml_text))
+      use pairs <- result.try(mapping_pairs(
+        document,
+        "frontmatter must be a mapping",
+      ))
       list.try_fold(pairs, empty, apply_field)
     }
   }
 }
 
-fn mapping_decoder() -> decode.Decoder(List(#(String, Dynamic))) {
-  decode.list({
-    use entry <- decode.then(decode.dynamic)
-    case dynamic.classify(entry) {
-      "Array" -> {
-        use key <- decode.field(0, decode.string)
-        use value <- decode.field(1, decode.dynamic)
-        decode.success(#(key, value))
-      }
-      _ -> decode.failure(#("", entry), "mapping entry")
+fn parse_yaml(text: String) -> Result(yaml.Node, String) {
+  yaml.parse_document(text)
+  |> result.map_error(fn(error) {
+    case error {
+      yaml.AliasesUnsupported -> "YAML aliases are not supported"
+      yaml.AnchorsUnsupported -> "YAML anchors are not supported"
+      yaml.Invalid -> "invalid persona file or YAML frontmatter"
     }
   })
 }
 
+fn mapping_pairs(
+  node: yaml.Node,
+  invalid: String,
+) -> Result(List(#(String, yaml.Node)), String) {
+  case node {
+    yaml.Items(entries) ->
+      list.try_map(entries, fn(entry) {
+        case entry {
+          yaml.Pair(yaml.Text(key), value) -> Ok(#(key, value))
+          _ -> Error(invalid)
+        }
+      })
+    _ -> Error(invalid)
+  }
+}
+
+fn decode_string_list(
+  node: yaml.Node,
+  invalid: String,
+) -> Result(List(String), String) {
+  case node {
+    yaml.Items(entries) ->
+      list.try_map(entries, fn(entry) {
+        case entry {
+          yaml.Text(text) -> Ok(text)
+          _ -> Error(invalid)
+        }
+      })
+    _ -> Error(invalid)
+  }
+}
+
 fn apply_field(
   fields: Fields,
-  pair: #(String, Dynamic),
+  pair: #(String, yaml.Node),
 ) -> Result(Fields, String) {
   let #(key, value) = pair
   case key {
@@ -400,10 +497,10 @@ fn apply_field(
         fields.includes == None,
         "duplicate frontmatter field",
       ))
-      use paths <- result.try(
-        decode.run(value, decode.list(decode.string))
-        |> result.replace_error("includes must be a list of at most 32 paths"),
-      )
+      use paths <- result.try(decode_string_list(
+        value,
+        "includes must be a list of at most 32 paths",
+      ))
       Ok(Fields(..fields, includes: Some(paths)))
     }
     _ -> Error("unknown frontmatter field")
@@ -419,23 +516,24 @@ fn validate_compaction(
   }
 }
 
-fn set_compaction(fields: Fields, value: Dynamic) -> Result(Fields, String) {
+fn set_compaction(fields: Fields, value: yaml.Node) -> Result(Fields, String) {
   use _ <- result.try(check(
     fields.compaction == None,
     "duplicate frontmatter field",
   ))
-  case decode.run(value, decode.optional(decode.string)) {
-    Ok(None) | Ok(Some("null")) -> Ok(Fields(..fields, compaction: Some(None)))
-    Ok(Some(_)) -> Error("compaction must be a mapping or null")
-    Error(_) -> decode_compaction(fields, value)
+  case value {
+    yaml.Null | yaml.Text("null") ->
+      Ok(Fields(..fields, compaction: Some(None)))
+    yaml.Text(_) -> Error("compaction must be a mapping or null")
+    _ -> decode_compaction(fields, value)
   }
 }
 
-fn decode_compaction(fields: Fields, value: Dynamic) -> Result(Fields, String) {
-  use pairs <- result.try(
-    decode.run(value, mapping_decoder())
-    |> result.replace_error("compaction must be a mapping"),
-  )
+fn decode_compaction(
+  fields: Fields,
+  value: yaml.Node,
+) -> Result(Fields, String) {
+  use pairs <- result.try(mapping_pairs(value, "compaction must be a mapping"))
   let parsed =
     list.try_fold(pairs, #(None, None), fn(acc, pair) {
       let #(mode, instructions) = acc
@@ -469,12 +567,14 @@ fn decode_compaction(fields: Fields, value: Dynamic) -> Result(Fields, String) {
 
 fn decode_text_once(
   existing: Option(String),
-  value: Dynamic,
+  value: yaml.Node,
   label: String,
 ) -> Result(String, String) {
   use _ <- result.try(check(existing == None, "duplicate " <> label))
-  decode.run(value, decode.string)
-  |> result.replace_error(label <> " must be a string")
+  case value {
+    yaml.Text(text) -> Ok(text)
+    _ -> Error(label <> " must be a string")
+  }
 }
 
 fn export_compaction(value: Option(compaction_prompt.Policy)) -> String {
@@ -502,11 +602,13 @@ fn compaction_mode(mode: compaction_prompt.Mode) -> String {
 
 fn set_text(
   existing: Option(String),
-  value: Dynamic,
+  value: yaml.Node,
 ) -> Result(String, String) {
   use _ <- result.try(check(existing == None, "duplicate frontmatter field"))
-  decode.run(value, decode.string)
-  |> result.replace_error("metadata must be a string")
+  case value {
+    yaml.Text(text) -> Ok(text)
+    _ -> Error("metadata must be a string")
+  }
 }
 
 pub fn export(definition: ledger.Definition) -> String {

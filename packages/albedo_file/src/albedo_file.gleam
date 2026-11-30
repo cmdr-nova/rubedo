@@ -199,6 +199,14 @@ pub fn ensure_parent(path: String) -> Nil {
 @external(erlang, "filename", "join")
 pub fn join(directory: String, name: String) -> String
 
+/// The directory portion of `path`.
+@external(erlang, "filename", "dirname")
+pub fn dirname(path: String) -> String
+
+/// `path` resolved to an absolute path against the working directory.
+@external(erlang, "filename", "absname")
+pub fn absolute(path: String) -> String
+
 /// Whether a path names a regular file.
 @external(erlang, "filelib", "is_regular")
 pub fn is_regular(path: String) -> Bool
@@ -223,7 +231,7 @@ pub fn with_lock(path: String, wait: Wait, run: fn() -> a) -> Result(a, Nil) {
     Forever -> lock.Forever
     Within(milliseconds) -> lock.Within(milliseconds)
   }
-  lock.hold(AlbedoFile(absname(path)), wait, run)
+  lock.hold(AlbedoFile(absolute(path)), wait, run)
 }
 
 /// The lock key, `{albedo_file, AbsolutePath}`.
@@ -282,12 +290,6 @@ fn format_error(reason: Atom) -> Charlist
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(characters: Charlist) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
 
 @external(erlang, "filelib", "ensure_dir")
 fn ensure_dir(path: String) -> Dynamic

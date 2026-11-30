@@ -43,6 +43,12 @@
     modelName,
     startingEffort,
   } from './modelEffort';
+  import {
+    isPersonaSelectionBlocked,
+    resolvedPersonaEffort,
+    resolvedPersonaModel,
+    syncResolvedPersonaRow,
+  } from './newSessionPersona';
   import { dismissal, fitted, keepFocus } from './popover';
   import { sessions } from './sessions.svelte';
 
@@ -471,10 +477,15 @@
     ];
   }
 
-  const selectedPersona = $derived(
-    personaRows.find((item) => item.id === personaId),
+  const personaModel = $derived(resolvedPersonaModel(selectedPersonaDetail));
+  const personaBlocked = $derived(
+    isPersonaSelectionBlocked({
+      loading: personaLoading,
+      resolving: personaResolving,
+      personaId,
+      detail: selectedPersonaDetail,
+    }),
   );
-  const personaModel = $derived(selectedPersona?.model ?? null);
 
   // Keep the imported default available when its known profile omits it.
   const everyModel = $derived.by(() => {
@@ -499,20 +510,25 @@
   });
 
   function choosePersona(id: string) {
+    const generation = ++personaDiscovery;
     personaId = id;
     personaProblem = '';
     personaResolving = false;
     selectedPersonaDetail = null;
     picked = null;
     highlighted = null;
-    effort = personaRows.find((item) => item.id === id)?.effort ?? 'inherit';
+    effort = 'inherit';
     if (!id || !folder) return;
-    const generation = ++personaDiscovery;
     personaResolving = true;
     personaWithEtag(folder, id)
       .then(({ value }) => {
-        if (generation === personaDiscovery && personaId === id)
-          selectedPersonaDetail = value;
+        if (generation !== personaDiscovery || personaId !== id) return;
+        selectedPersonaDetail = value;
+        effort = resolvedPersonaEffort(value);
+        picked = null;
+        highlighted = null;
+        personaRows = syncResolvedPersonaRow(personaRows, value);
+        revealHighlight();
       })
       .catch((error) => {
         if (generation === personaDiscovery)
@@ -590,7 +606,7 @@
   const shownEffort = $derived(lockedModel ? effort : null);
 
   function lockModel(row: ModelRow | undefined) {
-    if (!row || choiceLocked || personaLoading) return;
+    if (!row || choiceLocked || personaBlocked) return;
     picked = row;
     highlighted = row.key;
     if (row.efforts)
@@ -605,13 +621,13 @@
   }
 
   function pickEffort(next: string) {
-    if (!lockedModel || choiceLocked || personaLoading) return;
+    if (!lockedModel || choiceLocked || personaBlocked) return;
     picked = lockedModel;
     effort = next;
   }
 
   function modelKey(event: KeyboardEvent) {
-    if (personaLoading || choiceLocked) return;
+    if (personaBlocked || choiceLocked) return;
     const move = moveOf(event);
     const profileEffort = lockedModel
       ? profileOf(lockedModel.profile)?.effort
@@ -1139,7 +1155,7 @@
               class="row"
               class:hi={i === mhi}
               class:selected={picked?.key === row.key}
-              disabled={personaLoading || choiceLocked}
+              disabled={personaBlocked || choiceLocked}
               class:reason={!!row.blueReason}
               title={[
                 row.model,
@@ -1172,7 +1188,7 @@
       <div
         class="effort"
         class:bare={!lockedModel}
-        inert={personaLoading || choiceLocked}
+        inert={personaBlocked || choiceLocked}
       >
         {#if lockedModel}
           <EffortBar
