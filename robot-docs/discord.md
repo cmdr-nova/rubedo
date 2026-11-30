@@ -88,11 +88,13 @@ it. A deleted attachment or a channel the bot can no longer read fails the call.
 Custom emote previews use Discord's public CDN.
 
 Images and supported audio or video follow
-[Albedo's media limits](media.md#formats-and-limits). Pass `fps` for a video on
-a model that supports sampling at a requested rate. Custom emotes and PNG or
-APNG stickers preview as stills. GIF and Lottie stickers are not supported.
-Unicode emoji stay text. The bot only downloads media when asked. The bytes stay
-in the [daemon until the cell returns](kernel.md#daemon-held-cell-media).
+[Albedo's media limits](media.md#formats-and-limits), except that a PNG, JPEG,
+or WebP over the image limit is scaled down until it fits instead of refused.
+Pass `fps` for a video on a model that supports sampling at a requested rate.
+Custom emotes and PNG or APNG stickers preview as stills. GIF and Lottie
+stickers are not supported. Unicode emoji stay text. The bot only downloads
+media when asked. The bytes stay in the
+[daemon until the cell returns](kernel.md#daemon-held-cell-media).
 
 ## Outbound routing
 

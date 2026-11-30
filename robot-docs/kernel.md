@@ -494,11 +494,12 @@ The driver resolves it for that cell beside the ordinary image and clip entries,
 before the result goes through media validation and provider fitting.
 
 [`cell_media`](../apps/albedo/src/albedo/kernel/cell_media.gleam) bounds pending
-bytes per session and checks the cell on every stage and read. The journal
-clears pending bytes when it commits the final result. Unclaimed receipts expire
-after two hours and stay on the source daemon during a session move. Finished
-cell media moves with the result. A missing or expired receipt costs that
-attachment, not the rest of the cell output. See
+bytes per session and checks the cell on every stage and read. An image over the
+image limit is scaled down with `albedo-render` first; any other file over its
+limit is refused. The journal clears pending bytes when it commits the final
+result. Unclaimed receipts expire after two hours and stay on the source daemon
+during a session move. Finished cell media moves with the result. A missing or
+expired receipt costs that attachment, not the rest of the cell output. See
 [Discord media](discord.md#media-previews).
 
 ## Checked messages

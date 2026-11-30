@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 import json
 import re
 import sqlite3
+import struct
 import threading
 import time
 import unittest
@@ -370,6 +371,53 @@ class DiscordTests(unittest.TestCase):
         self.wait_state("online")
         with self.app.api(self.route + "/guilds") as response:
             self.assertEqual(json.load(response)["guilds"][0]["id"], GUILD)
+
+    def test_an_oversized_image_attachment_is_scaled_to_fit_the_image_limit(self):
+        self.create_bot()
+        self.put_channel(TOOL, "tool")
+        image = png(1800, 1200, noise=True)
+        limit = 5 * 1024 * 1024
+        self.assertGreater(len(image), limit)
+        url = self.fake.add_asset("/attachments/big.png", image)
+        called = "inspect the oversized attachment"
+
+        def script(request):
+            latest = visible(request["input"][-1])
+            if called in latest:
+                ref = re.search(
+                    r"attachment: big\.png \((discord-media\.[^)]+)\)", latest
+                )
+                assert ref, latest
+                return python(f"print(await discord.show_media({ref[1]!r}))")
+            return text("seen")
+
+        self.provider.script = script
+        self.post(
+            TOOL,
+            called,
+            attachments=[
+                {
+                    "id": "420000000000000002",
+                    "filename": "big.png",
+                    "content_type": "image/png",
+                    "url": url,
+                    "size": len(image),
+                }
+            ],
+        )
+        self.wait_seen(called)
+        self.app.idle(self.session, timeout=60)
+        sent = re.search(
+            r"data:image/png;base64,([A-Za-z0-9+/=]+)",
+            visible(self.requests()[-1]["input"]),
+        )
+        if sent is None:
+            self.fail("the scaled image never reached the model")
+        shown = base64.b64decode(sent[1])
+        self.assertLessEqual(len(shown), limit)
+        width, height = struct.unpack(">II", shown[16:24])
+        self.assertLess(width, 1800)
+        self.assertLessEqual(abs(width * 2 - height * 3), 3)
 
     def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self):
         self.create_bot()
