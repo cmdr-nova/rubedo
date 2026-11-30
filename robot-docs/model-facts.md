@@ -125,7 +125,8 @@ Run `/compact-at` without an argument to inspect the effective window. In the
 [TUI model picker](../cli/internal/tui/model_picker.go), Ctrl+E sets a
 compaction window across profiles using that model ID. It also works when the
 model has no known window. An empty field clears the saved choice. A numeric
-`/compact-at` overrides the window for just the current session.
+`/compact-at` overrides the window for just the current session; the model may
+set it too, mid-turn, with the same parsing and bounds.
 
 ## Related pages
 

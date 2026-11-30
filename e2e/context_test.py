@@ -39,20 +39,29 @@ CATALOG = {
 @exclusive
 class ContextTest(unittest.TestCase):
     def setUp(self):
+        self.tool_outputs = []
+
         def reply(request):
             messages = request.get("input", [])
             if messages and messages[-1].get("type") == "function_call_output":
+                self.tool_outputs.append(json.dumps(messages[-1]))
                 return text("done", usage={"input_tokens": 20, "output_tokens": 1})
             if "probe compact-at via python" in json.dumps(request):
                 return python(
                     "state = await commands.compact_at()\n"
                     "assert state['context_window'] == 50000, state\n"
                     "assert state['effective_context_tokens'] == 50000, state\n"
+                    "set = await commands.compact_at('100k')\n"
+                    "assert set['context_window'] == 100000, set\n"
                     "try:\n"
-                    "    await commands.compact_at('100k')\n"
-                    "    assert False, 'compact_at mutation must refuse from the model'\n"
+                    "    await commands.compact_at('nope')\n"
+                    "    assert False, 'an unreadable window must refuse'\n"
                     "except CommandsError:\n"
                     "    pass\n"
+                    "await commands.compact_at('default')\n"
+                    "state = await commands.compact_at()\n"
+                    "assert state['context_window'] is None, state\n"
+                    "await commands.compact_at('50000')\n"
                     "print('COMPACT_AT_PROBE_OK')"
                 )
             if "without provider usage" in json.dumps(request):
@@ -198,7 +207,6 @@ class ContextTest(unittest.TestCase):
         configuration = f"/sessions/{session}/configuration"
         with self.app.api(configuration) as response:
             self.assertEqual(json.load(response)["context_window"], 50000)
-            etag = response.headers["ETag"]
         window = self.read(f"/sessions/{session}/context-window")
         self.assertEqual(window["context_window"], 50000)
         self.assertEqual(window["effective_context_tokens"], 50000)
@@ -207,11 +215,19 @@ class ContextTest(unittest.TestCase):
         self.assertIn("50000-token window", window["message"])
         self.app.prompt(session, "probe compact-at via python").close()
         self.app.idle(session)
+        self.assertTrue(
+            any("COMPACT_AT_PROBE_OK" in output for output in self.tool_outputs),
+            self.tool_outputs,
+        )
         snapshot = self.read(f"/sessions/{session}/context")
         self.assertEqual(snapshot["context_window_tokens"], 50000)
         self.assertEqual(snapshot["compaction"]["input_limit_tokens"], 50000)
         self.assertIn("this session's context window", snapshot["compaction"]["source"])
 
+        # The probe saved the window three times, so the revision moved on.
+        with self.app.api(configuration) as response:
+            response.read()
+            etag = response.headers["ETag"]
         with self.app.api(
             configuration,
             {"context_window": None},

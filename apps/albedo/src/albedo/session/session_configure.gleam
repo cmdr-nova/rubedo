@@ -447,13 +447,6 @@ fn request_patch(
     }
     SelectName(name) -> Ok(#(expected, config.Patch(..empty, name: Some(name))))
     SelectContextWindow(tokens) -> {
-      use _ <- result.try(case busy {
-        True ->
-          Error(refusal.Unavailable(
-            "changing the context window requires an idle session",
-          ))
-        False -> Ok(Nil)
-      })
       use _ <- result.try(case option.map(tokens, context_limits.is_window) {
         Some(False) ->
           Error(refusal.Unavailable(

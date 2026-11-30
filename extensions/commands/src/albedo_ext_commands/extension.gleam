@@ -296,10 +296,10 @@ fn catalogs_reload(ctx: Invocation) -> Result(#(String, json.Json), String) {
   #(notice, value)
 }
 
-fn compact_at() -> Command(Invocation) {
+pub fn compact_at() -> Command(Invocation) {
   Command(
     "/compact-at",
-    "Show this session's effective context window, or set the token window this session compacts against (user only; e.g. 100k, 250000, or default).",
+    "Show this session's effective context window, or set the token window this session compacts against (e.g. 100k, 250000, or default).",
     [
       Argument(
         "window",
@@ -312,11 +312,10 @@ fn compact_at() -> Command(Invocation) {
     False,
     False,
     None,
-    fn(ctx: Invocation, caller, args) {
-      use value <- result.try(case caller, dict.get(args, "window") {
-        ModelCall, Ok(_) -> Error(user_action("/compact-at"))
-        _, Error(_) -> state(ctx, CompactAtGet)
-        UserCall, Ok(raw) -> {
+    fn(ctx: Invocation, _caller, args) {
+      use value <- result.try(case dict.get(args, "window") {
+        Error(_) -> state(ctx, CompactAtGet)
+        Ok(raw) -> {
           use tokens <- result.try(case string.lowercase(string.trim(raw)) {
             "default" | "reset" | "off" -> Ok(None)
             _ -> context_limits.parse_tokens(raw) |> result.map(Some)

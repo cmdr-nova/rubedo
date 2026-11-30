@@ -202,3 +202,29 @@ pub fn commands_refuse_even_unchanged_values_during_a_turn_test_() -> albedo_pro
   h.idle(harness, 30_000)
   h.stop(harness)
 }
+
+/// The context window is no model change, so the model can set it from inside
+/// the turn that runs its cell; an invalid window still leaves it alone.
+pub fn the_context_window_changes_during_a_turn_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
+  let reached = process.new_subject()
+  let harness =
+    h.start_with_catalog(
+      [h.Reply([], h.Waits(reached, h.text_turn("done")))],
+      [],
+      catalog(),
+    )
+  let _ = h.say(harness, "hold the turn")
+  let assert Ok(release) = process.receive(reached, 20_000)
+  let assert Ok(set) = state(harness, command.CompactAtSet(Some(80_000)))
+  assert string.contains(set, "\"context_window\":80000")
+  assert configuration(harness).context_window == Some(80_000)
+  assert state(harness, command.CompactAtSet(Some(0)))
+    == Error("context window must be a positive token count")
+  assert configuration(harness).context_window == Some(80_000)
+  let assert Ok(_) = state(harness, command.CompactAtSet(None))
+  assert configuration(harness).context_window == None
+  process.send(release, Nil)
+  h.idle(harness, 30_000)
+  h.stop(harness)
+}
