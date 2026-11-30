@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,26 +123,51 @@ func TestSessionUnknownEventsAdvanceCursorAndCancellationClearsIt(t *testing.T) 
 	}
 }
 
-func TestResetProgressPrecedesLaterTerminalEvent(t *testing.T) {
+func TestSessionResetPrecedesLiveUpdates(t *testing.T) {
+	status := func(detail string) map[string]any {
+		return map[string]any{
+			"phase": "idle", "run_id": nil, "interrupt_requested": false,
+			"blocking_reason": map[string]any{"code": "inputs_blocked", "detail": detail},
+		}
+	}
 	snapshot := canonicalSession("test", generationA, 0)
+	snapshot["status"] = status("provider disabled")
 	snapshot["current_progress"] = []any{canonicalProgress("progress-a")}
 	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		writeBatch(w, map[string]any{"generation": generationA, "cursor": 1, "snapshot": snapshot, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, canonicalEvent("tool_progress", 1, map[string]any{"progress": nil})}})
+		writeBatch(w, map[string]any{"generation": generationA, "cursor": 2, "snapshot": snapshot, "events": []any{
+			map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}},
+			canonicalEvent("tool_progress", 1, map[string]any{"progress": nil}),
+			canonicalEvent("status", 2, status("workspace unavailable")),
+		}})
 	})
 	var progress []bool
+	var blockers []string
 	var reason ResetReason
 	err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {
 		switch event.Type {
 		case EventReset:
 			reason = event.Reset
+			if event.Snapshot != nil {
+				blockers = append(blockers, event.Snapshot.Status.BlockingReason)
+			}
 		case EventToolProgress:
 			progress = append(progress, event.Progress != nil)
+		case "status":
+			if event.Status != nil {
+				blockers = append(blockers, event.Status.BlockingReason)
+			}
 		}
 		return nil
 	})
-	if err != nil || fmt.Sprint(progress) != "[true false]" {
-		t.Fatalf("reset restored stale progress: %v %v", progress, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(progress, []bool{true, false}) {
+		t.Fatalf("reset restored stale progress: %v", progress)
+	}
+	if !slices.Equal(blockers, []string{"provider disabled", "workspace unavailable"}) {
+		t.Fatalf("block reasons out of order or lost: %q", blockers)
 	}
 	// the chat keeps its notices across a subscription's first reset
 	if reason != "initial" {

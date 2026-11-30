@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
-import { compileModule } from 'svelte/compiler';
+import { compile, compileModule } from 'svelte/compiler';
+import { render } from 'svelte/server';
 
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
@@ -30,6 +31,9 @@ const apiURL = moduleURL(`
   }
   export async function readRequests() { return { items: [], next: null }; }
   export async function readQueue() { return { items: [], total: 0, limit: 1000 }; }
+  export function arrangeQueue() {}
+  export function clearQueue() {}
+  export function moveQueuedFirst() {}
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
   export async function uploadMedia(session, id, bytes, mime) { uploads.push({ session, id, mime, bytes: [...new Uint8Array(await bytes.arrayBuffer())] }); }
@@ -94,6 +98,7 @@ const burstURL = moduleURL(
 );
 const imports = new Map([
   ['./api', apiURL],
+  ['../api', apiURL],
   ['./stream', streamURL],
   ['./moods', moodsURL],
   ['./burst', burstURL],
@@ -101,34 +106,34 @@ const imports = new Map([
   ['./chat/attachments', attachmentsURL],
   ['./queueEdit', queueEditURL],
 ]);
+function resolveImports(code) {
+  return code.replace(
+    /from (['"])(.*?)\1/g,
+    (_, _quote, path) =>
+      `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
+  );
+}
 const source = await readFile(
   new URL('../src/lib/transcript.svelte.ts', import.meta.url),
   'utf8',
 );
-let code = compileModule(stripTypeScriptTypes(source, { mode: 'transform' }), {
-  filename: 'transcript.svelte.js',
-  generate: 'client',
-}).js.code;
-code = code.replace(
-  /from (['"])(.*?)\1/g,
-  (_, _quote, path) =>
-    `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
+const { js } = compileModule(
+  stripTypeScriptTypes(source, { mode: 'transform' }),
+  {
+    filename: 'transcript.svelte.js',
+    generate: 'client',
+  },
 );
 const { Transcript, displayedIn, thumbnailSource } = await import(
-  moduleURL(code)
+  moduleURL(resolveImports(js.code))
 );
 const { summarize } = await import(burstURL);
 const displaySource = await readFile(
   new URL('../src/lib/display.ts', import.meta.url),
   'utf8',
 );
-let displayCode = stripTypeScriptTypes(displaySource, { mode: 'transform' });
-displayCode = displayCode.replace(
-  /from (['"])(.*?)\1/g,
-  (_, _quote, path) =>
-    `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
-);
-const { parseDisplay } = await import(moduleURL(displayCode));
+const displayCode = stripTypeScriptTypes(displaySource, { mode: 'transform' });
+const { parseDisplay } = await import(moduleURL(resolveImports(displayCode)));
 
 function entry(kind, position, seconds, turn = 'model-one', content = []) {
   return {
@@ -525,6 +530,44 @@ test('delivery events overlay stale history without losing preview or accepting 
     assert.equal(blocks[0].command.status, 'completed');
     assert.equal(blocks[0].command.output, command.output);
     assert.equal(blocks[0].command.history_seq, 3);
+  } finally {
+    transcript.detach();
+  }
+});
+
+test('the queue shows the block reason on open and clears it on recovery', async () => {
+  const filename = 'QueuePanel.svelte';
+  const source = await readFile(
+    new URL(`../src/lib/chat/${filename}`, import.meta.url),
+    'utf8',
+  );
+  const { js } = compile(source, { filename, generate: 'server' });
+  const { default: QueuePanel } = await import(
+    moduleURL(resolveImports(js.code))
+  );
+  api.reset([]);
+  const transcript = new Transcript('session');
+  const detail = 'provider disabled';
+  const status = {
+    phase: 'idle',
+    blocking_reason: { code: 'inputs_blocked', detail },
+  };
+  const visible = () =>
+    render(QueuePanel, {
+      props: { sessionId: 'session', transcript },
+    }).body.includes(detail);
+  transcript.attach();
+  try {
+    stream.emit({ kind: 'reset', snapshot: { status }, events: [] });
+    assert.equal(visible(), true);
+    stream.emit({
+      events: [
+        { type: 'status', data: { phase: 'preparing', blocking_reason: null } },
+      ],
+    });
+    assert.equal(visible(), false);
+    stream.emit({ events: [{ type: 'status', data: status }] });
+    assert.equal(visible(), true);
   } finally {
     transcript.detach();
   }

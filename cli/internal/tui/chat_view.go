@@ -435,16 +435,25 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 // hold a command to paste, such as /link add with a path. A blank row follows
 // them. The layout counts these rows (noticeChromeRows).
 func (m ChatModel) noticeRows(width int) []string {
-	if len(m.Notices) == 0 {
-		return nil
-	}
+	width = max(1, width)
 	var rows []string
+	wrap := func(text string) []string {
+		return strings.Split(ansi.Hardwrap(ansi.Wrap(text, width, ""), width, true), "\n")
+	}
+	if reason := m.Status.BlockingReason; reason != "" {
+		for _, line := range wrap("can't start a turn · " + oneLine(reason)) {
+			rows = append(rows, chrome.DefaultStyles.Warning.Render(line))
+		}
+	}
 	for _, n := range m.Notices {
 		text := chrome.DefaultStyles.Faint.Render(n.Message)
 		if n.Error {
 			text = m.Renderer.errorRow(n.Message)
 		}
-		rows = append(rows, strings.Split(ansi.Hardwrap(ansi.Wrap(text, max(1, width), ""), max(1, width), true), "\n")...)
+		rows = append(rows, wrap(text)...)
+	}
+	if len(rows) == 0 {
+		return nil
 	}
 	return append(rows, "")
 }

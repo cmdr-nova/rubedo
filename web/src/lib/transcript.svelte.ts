@@ -595,6 +595,7 @@ export class Transcript {
   running = $state(false);
   /** The phase the stream last reported, fresher than the session list's. */
   phase = $state<Phase | null>(null);
+  blockingReason = $state<string | null>(null);
   /** Live compaction progress the stream last reported, fresher than the session list's. */
   compaction = $state<CompactionProgress | null>(null);
   streaming = $state(false);
@@ -885,9 +886,14 @@ export class Transcript {
     }
   }
 
+  #applyStatus(status?: components['schemas']['SessionStatus']) {
+    this.phase = status?.phase ?? null;
+    this.compaction = status?.compaction ?? null;
+    this.blockingReason = status?.blocking_reason?.detail ?? null;
+  }
+
   #applyReset(snapshot: Extract<SessionBatch, { kind: 'reset' }>['snapshot']) {
-    this.phase = snapshot.status?.phase ?? null;
-    this.compaction = snapshot.status?.compaction ?? null;
+    this.#applyStatus(snapshot.status);
     // A usage object with no measurement and no spend is not usage. A
     // spend alone still shows the cost of the session.
     if (snapshot.usage)
@@ -933,8 +939,7 @@ export class Transcript {
             void this.refreshQueue();
           break;
         case 'status':
-          this.phase = event.data.phase ?? null;
-          this.compaction = event.data.compaction ?? null;
+          this.#applyStatus(event.data);
           if (this.phase === 'idle') this.#commit(null);
           break;
         case 'usage':

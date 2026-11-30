@@ -12,6 +12,7 @@
     $props();
   const items = $derived(transcript.queue);
   const total = $derived(transcript.queueTotal);
+  const blocker = $derived(transcript.blockingReason);
   // The newest few sit by the composer; the rest open above them on request.
   const FOLDED = 3;
   let unfolded = $state(false);
@@ -101,7 +102,7 @@
   }
 </script>
 
-{#if items.length || error}
+{#if items.length || blocker || error}
   <section class="queue" aria-label="waiting inputs">
     <header>
       <span class="title">waiting <span class="count">{total}</span></span>
@@ -117,6 +118,9 @@
           onclick={clear}>clear all</button
         >{/if}
     </header>
+    {#if blocker}
+      <p class="error" role="status">can't start a turn · {blocker}</p>
+    {/if}
     {#if error}<p class="error" role="alert">
         couldn't update the queue. {error}
       </p>{/if}
@@ -371,6 +375,7 @@
   }
   .error {
     margin: 0 6px 4px;
+    overflow-wrap: anywhere;
   }
   @media (hover: hover) {
     .actions {

@@ -112,7 +112,8 @@ boundaries so its duration and copy action cover the whole reply. Older pages
 and stream resets use each
 [replayed row's position](../cli/internal/daemon/history.go) to stamp transcript
 entries, including signoffs. Live commit events carry their own stamp and retire
-provisional output.
+provisional output. If a turn can't start, the reason appears above the
+transcript.
 
 [`chat_shell.go`](../cli/internal/tui/chat_shell.go) parses shell input, submits
 commands through the daemon client, and updates their output in chat. Shell

@@ -22,6 +22,7 @@ const (
 )
 
 type AgentStatus struct {
+	BlockingReason                string
 	Compaction                    *protocol.CompactionProgress
 	Phase                         *AgentPhase
 	RunID                         *string
@@ -55,6 +56,9 @@ func statusValue(status protocol.SessionStatus, kernel protocol.Kernel) AgentSta
 		phase = PhaseCompacting
 	}
 	result := AgentStatus{Phase: &phase, Running: status.Phase != "idle", Idle: status.Phase == "idle", RunID: status.RunID, Compaction: status.Compaction}
+	if status.BlockingReason != nil {
+		result.BlockingReason = status.BlockingReason.Detail
+	}
 	result.ApplyKernel(kernel)
 	return result
 }
