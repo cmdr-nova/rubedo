@@ -4916,8 +4916,10 @@ fn run_parked(state: State, parked: List(Message)) -> State {
 }
 
 /// What waits in the inbox could not start a turn: its people's inputs say
-/// why, and the session tries again in 15 s.
+/// why, the agents that wrote to it hear once, and the session tries again in
+/// 15 s.
 fn failed_queued(state: State, error: String) -> State {
+  let told = state.blocked_until != 0 && state.blocking == Some(error)
   let state = session_state.State(..state, active_submissions: [])
   let waiting =
     queued(state)
@@ -4925,15 +4927,57 @@ fn failed_queued(state: State, error: String) -> State {
     |> result.unwrap([])
   let _ = operations.block(runtime.ledger(state.host), waiting, error)
   let _ = albedo_clock.send_after(state.self, 15_000, StartQueued)
-  session_state.emit(
-    session_state.State(
-      ..state,
-      blocked_until: albedo_clock.monotonic_ms() + 15_000,
-      blocking: Some(error),
-    ),
-    view.error("waiting inputs are blocked: " <> error),
-  )
-  |> session_submission.refresh_ids(waiting)
+  let state =
+    session_state.emit(
+      session_state.State(
+        ..state,
+        blocked_until: albedo_clock.monotonic_ms() + 15_000,
+        blocking: Some(error),
+      ),
+      view.error("waiting inputs are blocked: " <> error),
+    )
+    |> session_submission.refresh_ids(waiting)
+  case told {
+    True -> state
+    False -> report_unstarted(state, waiting, error)
+  }
+}
+
+/// A child or peer that cannot start a turn would leave whoever wrote to it
+/// waiting in silence, where a turn that failed on its provider says why: each
+/// agent with a waiting task, request or message hears the reason.
+fn report_unstarted(
+  state: State,
+  waiting: List(String),
+  error: String,
+) -> State {
+  let db = runtime.ledger(state.host)
+  let session = state.info.id
+  let name = families.name_of(storage.host(db), session)
+  let reason = child_failure.not_started(error)
+  let body = child_failure.format(reason, None)
+  mail.queued_rows(db, session, waiting)
+  |> result.unwrap([])
+  |> list.filter_map(fn(row) {
+    case row.letter.kind, row.letter.sender {
+      mail_value.Task, Some(sender)
+      | mail_value.RequestLetter, Some(sender)
+      | mail_value.Message, Some(sender)
+      -> Ok(sender)
+      _, _ -> Error(Nil)
+    }
+  })
+  |> list.unique
+  |> list.map(mail.post(
+    db,
+    mail.new_id(),
+    _,
+    Some(session),
+    name,
+    mail_value.Stopped(name, reason),
+    body,
+  ))
+  |> answered(state, _)
 }
 
 /// A session that ends still owing replies sends each requester the last words

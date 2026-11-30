@@ -46,6 +46,12 @@ pub fn reason(failure: loop.Failure) -> StopReason {
   }
 }
 
+/// Why a session whose inputs could not start a turn is not running, as the
+/// requesters waiting on it read it.
+pub fn not_started(error: String) -> StopReason {
+  Errored(clean("could not start a turn: " <> error))
+}
+
 /// What the parent reads when one child stops for `reason`; `words` is the
 /// child's last message, when it wrote one.
 pub fn format(reason: StopReason, words: Option(String)) -> String {

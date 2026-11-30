@@ -223,7 +223,11 @@ person's input and the daemon's notes.
    (`mail.receive`).
 
 Children that fail together land in one turn: a resting parent holds for 400 ms
-after a child's failure letter arrives, so its siblings' join it.
+after a child's failure letter arrives, so its siblings' join it. A child or
+peer that cannot start a turn at all, such as one whose provider account needs
+sign-in, sends the same kind of letter to each agent with a task, request or
+message waiting in its inbox, once per distinct reason while it keeps retrying
+every 15 s (`failed_queued`).
 
 Store before telling, and tell only after the commit. Do not hand a session a
 submission directly: an input that skips the inbox is lost on restart and

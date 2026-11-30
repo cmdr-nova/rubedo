@@ -82,6 +82,16 @@ class AgentsTests(unittest.TestCase):
             == "test_switch_late_projection_failure_keeps_the_old_model_and_mails_parent"
         ):
             providers[self.alpha]["protocol"] = "responses"
+        self.signed_out = f"signed-out-{self.provider.route}"
+        if (
+            self._testMethodName
+            == "test_a_child_or_peer_that_needs_sign_in_tells_its_starter"
+        ):
+            providers[self.signed_out] = {
+                "extension": "claude",
+                "model": "claude-fixture",
+                "protocol": "chat_completions",
+            }
         if self._testMethodName == "test_a_stalled_endpoint_never_stalls_the_daemon":
             # Accepts connections and never answers, like a gateway whose host
             # is up and whose server is wedged.
@@ -536,6 +546,48 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         ):
             self.assertNotIn(raw, reports)
         self.app.idle(parent)
+
+    def test_a_child_or_peer_that_needs_sign_in_tells_its_starter(self):
+        # Every Claude account of the profile asks to be signed in again, so
+        # no turn can begin and no provider ever answers.
+        creds = self.app.home / "creds.json"
+        saved = json.loads(creds.read_text()) if creds.exists() else {}
+        saved.setdefault("accounts", {})["anthropic"] = [
+            {
+                "type": "oauth",
+                "access": "access",
+                "refresh": "refresh",
+                "expires": 0,
+                "accountId": "signed-out",
+                "_albedo_account_id": "signed-out",
+                "needsSignIn": True,
+            }
+        ]
+        creds.write_text(json.dumps(saved))
+        creds.chmod(0o600)
+        model = f"{self.signed_out}/claude-fixture"
+        parent = self.app.session()
+        # The peer's first: a letter back from the child would wake the parent
+        # in the middle of the cell that starts it.
+        self.execute(
+            parent,
+            f"await agents.start('peer task', name='needy-peer', model={model!r})",
+        )
+        self.spawn(parent, "needy-child", task="child task", model=model)
+
+        def letters():
+            return "\n".join(set(self.asked('kind="unreviewed"')))
+
+        wait_for(
+            lambda: all(name in letters() for name in ("needy-child", "needy-peer"))
+        )
+        self.app.idle(parent)
+        delivered = letters()
+        self.assertIn("run /login", delivered)
+        # Told once: the session retries every 15 s but has nothing new to say.
+        time.sleep(17)
+        self.app.idle(parent)
+        self.assertEqual(letters(), delivered)
 
     def test_a_parent_holding_a_child_failure_does_not_read_idle(self):
         answer = self.provider.script

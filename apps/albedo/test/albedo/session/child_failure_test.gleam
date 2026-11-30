@@ -62,6 +62,18 @@ pub fn an_unknown_error_is_one_short_line_test() -> Nil {
   string.contains(long, "\n") |> should.be_false
 }
 
+pub fn a_session_that_could_not_start_says_why_in_one_line_test() -> Nil {
+  child_failure.not_started("Claude is not authenticated;\nrun /login")
+  |> child_failure.format(None)
+  |> should.equal(
+    "agent stopped due to an error (could not start a turn: Claude is not authenticated; run /login).",
+  )
+  let long =
+    child_failure.not_started(string.repeat("word ", 100))
+    |> child_failure.format(None)
+  { string.length(long) < 200 } |> should.be_true
+}
+
 pub fn last_words_follow_the_reason_test() -> Nil {
   let reason = child_failure.format(mail_value.RateLimited, None)
   let with_words =
