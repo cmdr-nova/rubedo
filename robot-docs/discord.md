@@ -29,6 +29,15 @@ filters messages that do not mention the bot. The owner and allowed users can
 send DMs. Other DM senders create requests rather than inbox inputs. Reactions
 use the same delivery choices and additional filtering.
 
+Message text reaches the model with readable names beside mention ids: user
+mentions `<@123>` and the nickname form `<@!123>` render as `<@username:123>`,
+channel mentions as `<#name:123>`, and role mentions as `<@&name:123>`. The
+helper rewrites them once in the normalized view behind every delivered event
+and every `history` row, using the message's `mentions` array, the bot's own
+user, and its cached guilds and channels; an id it cannot resolve stays as
+Discord wrote it. Recall routing still reads the raw text, and `send` and `dm`
+take raw `<@id>` mentions as Discord expects.
+
 With Honcho enabled, a participant can send `!recall <question>` to ask about
 their own messages in the current DM, channel, or thread. The bot replies
 directly to that message. The sending user and channel determine which memories

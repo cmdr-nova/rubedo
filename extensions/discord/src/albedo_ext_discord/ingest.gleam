@@ -675,15 +675,15 @@ pub fn recall_question(
   let text = string.trim(content)
   let text = case self_id {
     None -> text
-    Some(id) -> {
-      let mention = "<@" <> id
-      let nickname_mention = "<@!" <> id
+    Some(id) ->
       case string.split_once(text, ">") {
-        Ok(#(prefix, rest)) if prefix == mention || prefix == nickname_mention ->
-          string.trim_start(rest)
-        _ -> text
+        Ok(#(prefix, rest)) ->
+          case own_mention(prefix, id) {
+            True -> string.trim_start(rest)
+            False -> text
+          }
+        Error(_) -> text
       }
-    }
   }
   case string.split_once(text, "!recall") {
     Ok(#("", "")) -> Some("")
@@ -693,6 +693,19 @@ pub fn recall_question(
         False -> Some(string.trim(rest))
       }
     _ -> None
+  }
+}
+
+/// The mention forms the bot answers to: raw and nickname mentions, plus the
+/// named display form `<@username:id>` the helper rewrites content into.
+/// A role mention never addresses the bot, even one naming its id.
+fn own_mention(prefix: String, id: String) -> Bool {
+  prefix == "<@" <> id
+  || prefix == "<@!" <> id
+  || {
+    string.starts_with(prefix, "<@")
+    && !string.starts_with(prefix, "<@&")
+    && string.ends_with(prefix, ":" <> id)
   }
 }
 

@@ -206,6 +206,7 @@ class DiscordGatewayTest(unittest.TestCase):
                 {"id": "301", "name": "Text", "type": 4, "position": 0},
             ],
             threads=[{"id": "310", "name": "a-thread", "parent_id": "300"}],
+            roles=[{"id": "500", "name": "Mod"}],
         )
         self.bot: BotProcess | None = None
 
@@ -269,6 +270,69 @@ class DiscordGatewayTest(unittest.TestCase):
         self.assertEqual(message["sticker_items"], [sticker])
         history = bot.ask("history", channel_id="300", limit=1)["result"]
         self.assertEqual(history[0]["sticker_items"], [sticker])
+
+    def test_mention_ids_render_readable_names(self):
+        bot = self.start()
+        bot.online()
+        bot.ask("guilds")
+        self.fake.post(
+            "300",
+            "hi <@100000000000000001> <@!100000000000000002>"
+            " <@100000000000000001> <@999999999999999999>"
+            " <@&500> <@&600> <#300> <#400>",
+            author=OTHER_BOT,
+            guild_id="200",
+            mentions=[ALICE, OTHER_BOT],
+        )
+        message = bot.message()
+        self.assertEqual(
+            message["content"],
+            "hi <@alice:100000000000000001> <@otherbot:100000000000000002>"
+            " <@alice:100000000000000001> <@999999999999999999>"
+            " <@&Mod:500> <@&600> <#general:300> <#400>",
+        )
+
+    def test_the_bots_own_id_renders_even_without_a_mention(self):
+        bot = self.start()
+        bot.online()
+        self.fake.post("300", "<@900000000000000001> typed, not pinged", author=ALICE)
+        message = bot.message()
+        self.assertEqual(
+            message["content"],
+            "<@albedo-bot:900000000000000001> typed, not pinged",
+        )
+
+    def test_history_renders_mentions_the_same_way(self):
+        bot = self.start()
+        bot.online()
+        bot.ask("guilds")
+        self.fake.post(
+            "300", "earlier <@100000000000000001>", author=ALICE, mentions=[ALICE]
+        )
+        self.fake.post(
+            "300", "again <@!100000000000000001>", author=ALICE, mentions=[ALICE]
+        )
+        rows = bot.ask("history", channel_id="300", limit=10)["result"]
+        self.assertEqual(
+            [row["content"] for row in rows],
+            [
+                "earlier <@alice:100000000000000001>",
+                "again <@alice:100000000000000001>",
+            ],
+        )
+
+    def test_role_events_keep_role_mentions_current(self):
+        bot = self.start()
+        bot.online()
+        bot.ask("guilds")
+        self.fake.post("300", "who is <@&700>", author=ALICE)
+        self.assertEqual(bot.message()["content"], "who is <@&700>")
+        self.fake.add_role("200", {"id": "700", "name": "Fresh"})
+        self.fake.post("300", "who is <@&700>", author=ALICE)
+        self.assertEqual(bot.message()["content"], "who is <@&Fresh:700>")
+        self.fake.drop_role("200", "700")
+        self.fake.post("300", "who is <@&700>", author=ALICE)
+        self.assertEqual(bot.message()["content"], "who is <@&700>")
 
     def test_thread_message_has_the_parent_channel(self):
         bot = self.start()

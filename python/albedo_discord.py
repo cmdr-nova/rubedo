@@ -107,6 +107,7 @@ def split_content(text: str, limit: int = MAX_CONTENT) -> list[str]:
 
 MEMORY_REPLY = "**Honcho recall**\n"
 RECALL_COMMAND = re.compile(r"^(?:<@!?(\d+)>\s*)?!recall(?:\s|$)")
+MENTION_RE = re.compile(r"<(@!?|@&|#)(\d+)>")
 
 
 def recall_address(content: str) -> str | None:
@@ -333,7 +334,7 @@ class Rest:
 
 
 class Cache:
-    """Guild names and channels (including active threads) from gateway events."""
+    """Guild names, roles, and channels (threads included) from gateway events."""
 
     def __init__(self) -> None:
         self.guilds: dict[str, dict[str, Any]] = {}
@@ -356,11 +357,25 @@ class Cache:
 
     def guild_create(self, guild: dict[str, Any]) -> None:
         gid = str(guild["id"])
-        self.guilds[gid] = {"id": gid, "name": guild.get("name")}
+        self.guilds[gid] = {
+            "id": gid,
+            "name": guild.get("name"),
+            "roles": {str(r["id"]): r.get("name") for r in guild.get("roles") or []},
+        }
         for channel in guild.get("channels") or []:
             self.put_channel(gid, channel)
         for thread in guild.get("threads") or []:
             self.put_channel(gid, thread)
+
+    def put_role(self, guild_id: str, role: dict[str, Any]) -> None:
+        guild = self.guilds.get(guild_id)
+        if guild is not None:
+            guild.setdefault("roles", {})[str(role["id"])] = role.get("name")
+
+    def drop_role(self, guild_id: str, role_id: str) -> None:
+        guild = self.guilds.get(guild_id)
+        if guild is not None:
+            guild.get("roles", {}).pop(role_id, None)
 
     def guild_delete(self, guild_id: str) -> None:
         self.guilds.pop(guild_id, None)
@@ -586,6 +601,12 @@ class Bot:
         elif name == "THREAD_LIST_SYNC":
             for thread in data.get("threads") or []:
                 cache.put_channel(str(data["guild_id"]), thread)
+        elif name in ("GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE"):
+            if data.get("guild_id") and data.get("role"):
+                cache.put_role(str(data["guild_id"]), data["role"])
+        elif name == "GUILD_ROLE_DELETE":
+            if data.get("guild_id") and data.get("role_id"):
+                cache.drop_role(str(data["guild_id"]), str(data["role_id"]))
         elif name == "MESSAGE_CREATE":
             if self.gateway_message(data):
                 message = self.normalize(data)
@@ -687,6 +708,13 @@ class Bot:
             }
             for m in raw.get("mentions") or []
         ]
+        users = {
+            str(m["id"]): str(m["username"])
+            for m in raw.get("mentions") or []
+            if m.get("username")
+        }
+        if self.user and self.user.get("username"):
+            users.setdefault(str(self.user["id"]), str(self.user["username"]))
         me = str(self.user["id"]) if self.user else None
         reference = raw.get("message_reference") or {}
         reply_to = reference.get("message_id")
@@ -698,7 +726,7 @@ class Bot:
             "channel_name": cached["name"] if cached else None,
             "parent_id": parent_id,
             "is_dm": guild_id is None,
-            "content": raw.get("content") or "",
+            "content": self.format_mentions(raw.get("content") or "", users, guild_id),
             "timestamp": raw.get("timestamp"),
             "author": user_view(author),
             "nick": (raw.get("member") or {}).get("nick"),
@@ -724,6 +752,29 @@ class Bot:
                 for item in raw.get("sticker_items") or []
             ],
         }
+
+    def format_mentions(
+        self, content: str, users: dict[str, str], guild_id: str | None
+    ) -> str:
+        """Readable names beside mention ids for the model to read back."""
+        if "<@" not in content and "<#" not in content:
+            return content
+        roles = (self.cache.guilds.get(guild_id) or {}).get("roles") or {}
+
+        def render(match: re.Match[str]) -> str:
+            kind, snowflake = match.groups()
+            if kind == "#":
+                name = (self.cache.channels.get(snowflake) or {}).get("name")
+            elif kind == "@&":
+                name = roles.get(snowflake)
+            else:
+                name = users.get(snowflake)
+            if not name:
+                return match.group(0)
+            marker = "#" if kind == "#" else ("@&" if kind == "@&" else "@")
+            return f"<{marker}{name}:{snowflake}>"
+
+        return MENTION_RE.sub(render, content)
 
     async def know_channel(self, channel_id: str) -> None:
         """REST messages carry no guild_id, so look an unseen channel up once."""

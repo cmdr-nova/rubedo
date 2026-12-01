@@ -271,11 +271,16 @@ class FakeDiscord:
         name: str,
         channels: list[dict[str, Any]] | None = None,
         threads: list[dict[str, Any]] | None = None,
+        roles: list[dict[str, Any]] | None = None,
     ) -> None:
         """Seed a guild; a live socket is sent GUILD_CREATE."""
 
         def add() -> None:
-            self.guilds[guild_id] = {"id": guild_id, "name": name}
+            self.guilds[guild_id] = {
+                "id": guild_id,
+                "name": name,
+                "roles": roles or [],
+            }
             for position, channel in enumerate(channels or []):
                 self._store_channel(guild_id, channel, position)
             for thread in threads or []:
@@ -284,6 +289,24 @@ class FakeDiscord:
                 self._dispatch("GUILD_CREATE", self._guild_payload(guild_id))
 
         self._call(add)
+
+    def add_role(self, guild_id: str, role: dict[str, Any]) -> None:
+        """Store a role; a live socket is sent GUILD_ROLE_CREATE."""
+
+        self._call(
+            lambda: self._dispatch(
+                "GUILD_ROLE_CREATE", {"guild_id": guild_id, "role": dict(role)}
+            )
+        )
+
+    def drop_role(self, guild_id: str, role_id: str) -> None:
+        """Store a role deletion; a live socket is sent GUILD_ROLE_DELETE."""
+
+        self._call(
+            lambda: self._dispatch(
+                "GUILD_ROLE_DELETE", {"guild_id": guild_id, "role_id": role_id}
+            )
+        )
 
     def _store_channel(
         self, guild_id: str, channel: dict[str, Any], position: int
