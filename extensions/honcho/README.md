@@ -125,11 +125,22 @@ its authorization, before calling `reply`:
 When attached to a Discord bot, each channel, DM, and thread uses a separate
 Honcho peer per `(bot, epoch, channel, user_id)` (where `epoch` rotates on bot
 attach, detach, or token change, and remote sessions also key by `grant_token`)
-and supports `!recall <question>` directly in Discord. While a bot is attached,
-ordinary transcript export, operator recall, and `honcho.ask` pause so operator
-memory does not leak into shared channels. Attaching keeps the session's
-existing transcript and notes. Run `/honcho bind` after detaching a bot to
-resume.
+and supports `!recall <question>` directly in Discord. By default, ordinary
+transcript export, operator recall, and `honcho.ask` pause while a bot is
+attached. Attaching keeps the session's existing transcript and notes.
+
+For a trusted audience, turn on **owner memory on Discord** in Honcho's
+extension settings (`honcho.allowDiscordOwnerMemory` in `extensions.json`). This
+daemon-wide opt-in allows Honcho-enabled Discord sessions to export eligible
+transcript entries and recall the operator's private memories. Anyone who can
+read bot replies may receive those memories. Discord's scoped sync and `!recall`
+continue independently.
+
+Run `/honcho bind` after an attachment change to start ordinary sync at a new
+transcript boundary. Turning the setting off pauses owner sync and recall.
+Requests already sent may complete. Turning it back on resumes pending export
+for an unchanged attachment and grant. Disable Honcho for the session to revoke
+its grant and discard pending work.
 
 See [Discord extension](../discord/README.md).
 

@@ -27,7 +27,11 @@ pub type Destination {
   )
 }
 
-fn section() -> settings.Section(Destination) {
+type Config {
+  Config(destination: Destination, allow_discord_owner_memory: Bool)
+}
+
+fn section() -> settings.Section(Config) {
   let endpoint =
     settings.text(
       "endpoint",
@@ -50,17 +54,28 @@ fn section() -> settings.Section(Destination) {
       "Peer that authors Albedo replies.",
       "albedo",
     )
+  let allow_discord_owner_memory =
+    settings.toggle(
+      "allowDiscordOwnerMemory",
+      "owner memory on Discord",
+      "Discord readers may receive private operator memories. Enables owner recall and transcript export for all Honcho-enabled attached sessions. Run /honcho bind after attachment. Turning this back on resumes pending export.",
+      False,
+    )
   let decoder = {
     use endpoint <- settings.value(endpoint)
     use workspace <- settings.value(workspace)
     use human <- settings.value(human)
     use assistant <- settings.value(assistant)
-    decode.success(Destination(
-      string.remove_suffix(string.trim(endpoint), "/"),
-      option.unwrap(workspace, ""),
-      option.unwrap(human, ""),
-      assistant,
-      Operator,
+    use allow_discord_owner_memory <- settings.value(allow_discord_owner_memory)
+    decode.success(Config(
+      Destination(
+        string.remove_suffix(string.trim(endpoint), "/"),
+        option.unwrap(workspace, ""),
+        option.unwrap(human, ""),
+        assistant,
+        Operator,
+      ),
+      allow_discord_owner_memory,
     ))
   }
   settings.section(
@@ -72,9 +87,13 @@ fn section() -> settings.Section(Destination) {
       settings.field(workspace),
       settings.field(human),
       settings.field(assistant),
+      settings.field(allow_discord_owner_memory),
     ],
     decoder,
-    validate,
+    fn(config) {
+      use destination <- result.map(validate(config.destination))
+      Config(..config, destination:)
+    },
   )
 }
 
@@ -84,7 +103,8 @@ pub fn declaration() -> settings.Declaration {
 
 /// Discord derives both peers from the authorized conversation.
 pub fn discord() -> Result(Destination, String) {
-  use dest <- result.try(settings.load_section(section()))
+  use config <- result.try(settings.load_section(section()))
+  let dest = config.destination
   case dest.workspace {
     "" -> Error("Set honcho.workspace to enroll Discord")
     _ -> Ok(dest)
@@ -95,13 +115,23 @@ pub fn discord() -> Result(Destination, String) {
 /// read. Sign-in starts from this before a destination is configured.
 pub fn endpoint() -> String {
   case settings.load_section(section()) {
-    Ok(dest) -> dest.endpoint
+    Ok(config) -> config.destination.endpoint
     Error(_) -> "https://api.honcho.dev"
   }
 }
 
+pub fn owner_memory_allowed(discord_attached: Bool) -> Result(Bool, String) {
+  case discord_attached {
+    False -> Ok(True)
+    True ->
+      settings.load_section(section())
+      |> result.map(fn(config) { config.allow_discord_owner_memory })
+  }
+}
+
 pub fn load() -> Result(Destination, String) {
-  use dest <- result.try(settings.load_section(section()))
+  use config <- result.try(settings.load_section(section()))
+  let dest = config.destination
   case dest.workspace, dest.human {
     "", _ | _, "" ->
       Error("Set honcho.workspace and honcho.humanPeer to enroll a session")

@@ -300,6 +300,101 @@ class HonchoTests(unittest.TestCase):
                 ["Before opt-out.", "Understood.", "After opt-in.", "Understood."],
             )
 
+    def test_discord_owner_memory_requires_opt_in_and_current_attachment_binding(self):
+        discord = FakeDiscord()
+        self.addCleanup(discord.stop)
+        owner = discord.add_user("100000000000000010", "owner")
+        with Albedo(
+            self.provider,
+            prepare=lambda app: self.configure(app, discord=discord),
+            protocol="responses",
+        ) as app:
+            session = app.session()
+            route = f"/extensions/honcho/sessions/{session}"
+            app.prompt(session, "I prefer narrow diffs.").close()
+            app.idle(session)
+            wait_until(
+                lambda: len(self.honcho.messages) == 2, 30, "operator memory sync"
+            )
+            with app.api(
+                "/extensions/discord/bots",
+                {
+                    "session_id": session,
+                    "name": "persistent",
+                    "token": discord.token,
+                    "owner_id": owner["id"],
+                },
+            ) as response:
+                json.load(response)
+
+            def status():
+                with app.api(route) as response:
+                    return json.load(response)["status"]
+
+            def setting(value):
+                path = "/settings/extension_settings"
+                with app.api(path) as response:
+                    json.load(response)
+                    etag = response.headers["ETag"]
+                with app.api(
+                    path,
+                    {"values": {"honcho": {"allowDiscordOwnerMemory": value}}},
+                    method="PATCH",
+                    headers={"If-Match": etag},
+                ) as response:
+                    json.load(response)
+
+            def ask(query):
+                self.replies.append(
+                    python(f'print("OwnerAnswer", await honcho.ask({query!r}))')
+                )
+                app.prompt(session, "Run the explicit owner-memory probe.").close()
+                app.idle(session)
+                results = [
+                    entry
+                    for entry in app.history(session)["items"]
+                    if entry["kind"] == "tool_result"
+                ]
+                return json.dumps(results[-1])
+
+            self.assertIn("disabled", status()["paused"])
+            self.assertIn("disabled", ask("default-denied"))
+            self.assertFalse(
+                any(query == "default-denied" for _, query, _ in self.honcho.chats)
+            )
+            setting(True)
+            self.assertIn("bind", status()["paused"])
+            app.api(route, {"action": "bind"}).close()
+            self.assertIsNone(status()["paused"])
+            self.assertIn("Prefers narrow diffs.", ask("explicit-opt-in"))
+            self.assertTrue(
+                any(
+                    peer == "person" and query == "explicit-opt-in" and remote
+                    for peer, query, remote in self.honcho.chats
+                )
+            )
+            app.prompt(session, "Opted-in operator transcript.").close()
+            app.idle(session)
+            wait_until(
+                lambda: any(
+                    row["peer_id"] == "person"
+                    and row["content"] == "Opted-in operator transcript."
+                    for row in self.honcho.messages
+                ),
+                30,
+                "opted-in transcript export",
+            )
+            app.restart()
+            self.assertIn("Prefers narrow diffs.", ask("persisted-opt-in"))
+            setting(False)
+            self.assertIn("disabled", status()["paused"])
+            self.assertIn("disabled", ask("live-opt-out"))
+            self.assertFalse(
+                any(query == "live-opt-out" for _, query, _ in self.honcho.chats)
+            )
+            setting(None)
+            self.assertIn("disabled", status()["paused"])
+
     def test_discord_recall_is_scoped_to_its_sender_and_reply_channel(self):
         discord = FakeDiscord()
         self.addCleanup(discord.stop)

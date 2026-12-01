@@ -91,9 +91,10 @@ pub type Access {
 
 fn owner_epoch(access: Access, session: String) -> Result(String, String) {
   use #(bot, epoch) <- result.try(access.attachment(session))
-  case bot {
-    Some(_) -> Error("Owner memory is disabled while a Discord bot is attached")
-    None -> Ok(epoch)
+  use allowed <- result.try(config.owner_memory_allowed(bot != None))
+  case allowed {
+    False -> Error("Owner memory is disabled while a Discord bot is attached")
+    True -> Ok(epoch)
   }
 }
 
@@ -230,7 +231,7 @@ pub fn bind(
   use <- bool.lazy_guard(previous != epoch, fn() {
     use <- bool.guard(
       !explicit,
-      Error("Use /honcho bind to enroll after detaching Discord"),
+      Error("Use /honcho bind to enroll for the current Discord attachment"),
     )
     use _ <- result.try(sql.forget(conn, session))
     use _ <- result.try(sql.forget_fork(conn, session))
@@ -341,14 +342,17 @@ fn inspect_in(
     Error(reason) -> Ok(Inactive(reason))
     Ok(config) -> {
       use #(bot, epoch) <- result.try(access.attachment(session))
+      use allowed <- result.try(config.owner_memory_allowed(bot != None))
       use <- bool.guard(
-        bot != None,
+        !allowed,
         Ok(Inactive("Owner memory is disabled while a Discord bot is attached")),
       )
       use previous <- result.try(bound_epoch(conn, session))
       use <- bool.guard(
         previous != epoch,
-        Ok(Inactive("Use /honcho bind to enroll after detaching Discord")),
+        Ok(Inactive(
+          "Use /honcho bind to enroll for the current Discord attachment",
+        )),
       )
       use rows <- result.try(sql.binding(conn, session))
       case rows {
