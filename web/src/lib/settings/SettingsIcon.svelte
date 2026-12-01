@@ -4,6 +4,8 @@
   import palette from './navigation-icons/palette.svg?url';
   import panelsTopLeft from './navigation-icons/panels-top-left.svg?url';
   import bell from './navigation-icons/bell.svg?url';
+  import drama from './navigation-icons/drama.svg?url';
+  import link from './navigation-icons/link.svg?url';
 
   const icons: Record<string, string> = {
     accounts: layers2,
@@ -11,6 +13,8 @@
     appearance: palette,
     layout: panelsTopLeft,
     notifications: bell,
+    personas: drama,
+    pairing: link,
   };
   let { name }: { name: keyof typeof icons } = $props();
 </script>
