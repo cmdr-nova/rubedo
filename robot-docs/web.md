@@ -1832,8 +1832,17 @@ the focused chat opens on its desk
 browser's `id`, `owned` and `registered_at`, never its endpoint. A window with
 no browser to show reads that list again every 2 seconds. It asks only while it
 is on screen: a hidden tab and a parked board do not poll. The newest
-registration is shown unless the window names another one, and a picker appears
-once the session has more than one.
+registration is shown unless the window names another one. The window itself has
+no browser or tab picker.
+
+[`BrowsersButton.svelte`](../web/src/lib/BrowsersButton.svelte) chooses before a
+window opens. It sits in the session's title bar and the chat composer, shows
+only while the session holds a browser, and opens a list like the jobs button's.
+Each time the list opens it reads `listBrowsers`, then asks every browser for
+its tabs with `probeTabs` in
+[`browsers.svelte.ts`](../web/src/lib/browsers.svelte.ts): a view socket held
+only until its `ready` message, or 4 seconds. A row picks a browser and tab, or
+a browser alone when it lists no tabs, and opens the browser window on it.
 
 [`BrowserClient`](../web/src/lib/browsers.svelte.ts) connects one socket per
 shown browser to `/api/extensions/browser/view/{session_id}/{browser_id}`. The
@@ -1876,9 +1885,12 @@ off. It is not a permission boundary. The agent keeps driving the page, and the
 daemon authorizes the route, not the lock.
 
 The board keeps one browser window per session, opened by `Board.openBrowser`,
-and stores `browserId` and `locked` in the window's data so a reload puts the
-window back as it was (`Board.setBrowserWindow`). Asking again brings the same
-window forward. Null `browserId` follows the newest registration.
+and stores `browserId`, `targetId` and `locked` in the window's data so a reload
+puts the window back as it was (`Board.setBrowserWindow`). Asking again brings
+the same window forward and moves it to the browser and tab picked from the
+list. The view switches to `targetId` once per connection, when the browser
+lists that tab and the window is unlocked, so the agent or the person can move
+on from it. Null `browserId` follows the newest registration.
 
 `browser-view.test.mjs` in [`web/scripts`](../web/scripts) checks the frame
 header, the letterbox mapping, the modifier bits, printable text, and which

@@ -136,7 +136,7 @@
   import SkillsButton from '../SkillsButton.svelte';
   import JobsButton from '../JobsButton.svelte';
   import { headline } from '../jobs.svelte';
-  import { browserPresence } from '../browsers.svelte';
+  import BrowsersButton from '../BrowsersButton.svelte';
   import MenuButton from '../MenuButton.svelte';
   import ContextChip from './ContextChip.svelte';
   import ModelPicker from './ModelPicker.svelte';
@@ -161,8 +161,6 @@
   const displayView = lazy(() => import('../views/DisplayView.svelte'));
   const diffClient = lazy(() => import('../views/DiffClient.svelte'));
   const terminalView = lazy(() => import('../views/TerminalView.svelte'));
-  // The browser button shows only while the agent has a browser to watch.
-  $effect(() => browserPresence.watch());
   const shellCommandView = lazy(
     () => import('../views/ShellCommandView.svelte'),
   );
@@ -2333,39 +2331,12 @@
         title: found.title,
       })}
   />
-  {#if browserPresence.has(sessionId)}
-    <button
-      type="button"
-      class="shell"
-      aria-label="open the agent's browser"
-      title="open the agent's browser"
-      onclick={() => onopen?.({ kind: 'browser' })}
-    >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"
-        ><circle
-          cx="8"
-          cy="8"
-          r="6"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><circle
-          cx="8"
-          cy="8"
-          r="2.4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-        /><path
-          d="M8 5.6h5.4M10.08 9.2 7.4 13.9M5.92 9.2 3.2 4.55"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-        /></svg
-      >
-    </button>
-  {/if}
+  <BrowsersButton
+    {sessionId}
+    up
+    onopen={({ browserId, targetId }) =>
+      onopen?.({ kind: 'browser', browserId, targetId })}
+  />
   <JobsButton {sessionId} up onopen={(job) => onopen?.({ kind: 'job', job })} />
   <button
     type="button"

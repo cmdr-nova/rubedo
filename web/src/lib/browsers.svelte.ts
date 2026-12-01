@@ -223,6 +223,66 @@ export class BrowserClient {
   }
 }
 
+/** How long a tab listing waits for a browser to answer before leaving it out. */
+const PROBE_WAIT = 4000;
+
+/**
+ * The tabs one browser has open, and the one it shows: a view socket opened
+ * only for its first `ready`, then closed, for the list a session's browser
+ * button opens before any window does. Empty when the browser does not
+ * answer in time.
+ */
+export function probeTabs(
+  sessionId: string,
+  browserId: string,
+  signal?: AbortSignal,
+): Promise<{ targets: Target[]; active: string | null }> {
+  const none = { targets: [], active: null };
+  return new Promise((resolve) => {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(
+        `${protocol}//${location.host}/api/extensions/browser/view/${encodeURIComponent(sessionId)}/${encodeURIComponent(browserId)}`,
+      );
+    } catch {
+      resolve(none);
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    const finish = (found: { targets: Target[]; active: string | null }) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      ws.onmessage = ws.onclose = ws.onerror = null;
+      ws.close();
+      resolve(found);
+    };
+    const abort = () => finish(none);
+    const timer = setTimeout(abort, PROBE_WAIT);
+    signal?.addEventListener('abort', abort);
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return;
+      let message: any;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (message?.type === 'closed') return finish(none);
+      if (message?.type !== 'ready') return;
+      finish({
+        targets: Array.isArray(message.targets)
+          ? message.targets.filter(
+              (target: any) => target && typeof target.id === 'string',
+            )
+          : [],
+        active: typeof message.active === 'string' ? message.active : null,
+      });
+    };
+    ws.onclose = ws.onerror = abort;
+  });
+}
+
 /** How often the sessions with a browser are asked for while a window wants to know. */
 const PRESENCE_EVERY = 3000;
 

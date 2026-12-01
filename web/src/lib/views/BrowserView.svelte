@@ -9,14 +9,11 @@
     newest,
     pagePoint,
     printable,
-    startedAt,
-    targetLabel,
     type BrowserHandle,
     type Bytes,
     type FrameMeta,
     type Placement,
   } from '../browser-view';
-  import { ago } from '../format';
 
   // The agent's own browser, relayed from the session's kernel (see the
   // browser extension and the view relay it opens): the body of a browser
@@ -27,6 +24,7 @@
   let {
     sessionId,
     browserId = null,
+    targetId = null,
     locked = false,
     onbrowser,
     onlock,
@@ -34,6 +32,8 @@
     sessionId: string;
     /** The browser this view shows; null picks the newest the session registered. */
     browserId?: string | null;
+    /** The tab picked from the session's browser list, switched to once the browser lists it. */
+    targetId?: string | null;
     locked?: boolean;
     onbrowser?: (id: string | null) => void;
     onlock?: (locked: boolean) => void;
@@ -82,13 +82,6 @@
   const target = $derived(
     client?.targets.find((tab) => tab.id === client?.active) ?? null,
   );
-  const status = $derived.by(() => {
-    if (!chosen) return ended ? 'closed' : listed ? '' : 'looking';
-    if (client?.state === 'live') return 'live';
-    if (client?.state === 'closed') return 'closed';
-    if (client?.state === 'failed') return 'offline';
-    return 'connecting';
-  });
   const note = $derived(client?.detail || problem);
 
   /** Whether this window says anything: a parked board keeps its windows mounted but out of sight. */
@@ -175,6 +168,19 @@
   $effect(() => {
     if (!live) return;
     client?.resize(stage?.clientWidth ?? 0, stage?.clientHeight ?? 0);
+  });
+
+  // A tab picked from the session's list is shown once this browser lists it,
+  // and only once, so the agent or the person can move on from it.
+  let applied: { client: BrowserClient; tab: string } | null = null;
+  $effect(() => {
+    const open = client;
+    const tab = targetId;
+    if (!open || !tab || !live || locked) return;
+    if (applied?.client === open && applied.tab === tab) return;
+    if (!open.targets.some((item) => item.id === tab)) return;
+    applied = { client: open, tab };
+    if (open.active !== tab) open.send({ type: 'target', id: tab });
   });
 
   // The address follows the page, but a person typing in the field keeps it.
@@ -449,19 +455,6 @@
   function reload() {
     if (!locked) client?.send({ type: 'reload' });
   }
-
-  function pick(event: Event) {
-    const id = (event.currentTarget as HTMLSelectElement).value;
-    if (id) onbrowser?.(id);
-  }
-
-  /** What the picker calls a browser: who started it, and how long ago. */
-  function label(browser: BrowserHandle): string {
-    const at = startedAt(browser.registered_at);
-    const when = at ? ago(new Date(at).toISOString()) : '';
-    const kind = browser.owned ? 'agent' : 'attached';
-    return when ? `${kind} · ${when}` : kind;
-  }
 </script>
 
 <div class="browser-view" class:holds-wheel={!locked} bind:this={root}>
@@ -534,44 +527,6 @@
         title={locked ? 'locked: this view sends nothing' : url}
       />
     </form>
-
-    {#if browsers.length > 1}
-      <select
-        class="pick"
-        aria-label="which browser"
-        title="which browser"
-        value={chosen ?? ''}
-        onchange={pick}
-      >
-        {#each browsers as browser (browser.id)}
-          <option value={browser.id}>{label(browser)}</option>
-        {/each}
-      </select>
-    {/if}
-
-    {#if (client?.targets.length ?? 0) > 1}
-      <select
-        class="pick tabs"
-        aria-label="which tab"
-        title="which tab"
-        value={client?.active ?? ''}
-        disabled={locked}
-        onchange={(event) => {
-          const id = (event.currentTarget as HTMLSelectElement).value;
-          if (id && !locked) client?.send({ type: 'target', id });
-        }}
-      >
-        {#each client?.targets ?? [] as tab (tab.id)}
-          <option value={tab.id}>{targetLabel(tab)}</option>
-        {/each}
-      </select>
-    {/if}
-
-    {#if status}
-      <span class="state" class:live data-state={status} title={note || status}
-        >{status}</span
-      >
-    {/if}
 
     <button
       class="lock"
@@ -757,55 +712,6 @@
     cursor: default;
   }
 
-  .pick {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 160px;
-    height: 22px;
-    padding: 0 20px 0 8px;
-    overflow: hidden;
-    font: inherit;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    color: var(--muted);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    /* The native arrow sits over the text instead of beside it, so the
-       select draws its own chevron in the padding it leaves. */
-    appearance: none;
-    background-color: var(--well);
-    background-image:
-      linear-gradient(45deg, transparent 50%, currentColor 50%),
-      linear-gradient(135deg, currentColor 50%, transparent 50%);
-    background-position:
-      right 11px center,
-      right 7px center;
-    background-size: 4px 4px;
-    background-repeat: no-repeat;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    /* The open list follows the page's light or dark theme. */
-    color-scheme: light dark;
-    cursor: pointer;
-  }
-  .pick:hover:not(:disabled) {
-    color: var(--text);
-  }
-  .pick:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-
-  .state {
-    flex: none;
-    font-size: calc(var(--type-xs) * var(--canvas-scale));
-    font-variant-numeric: tabular-nums;
-    opacity: 0.75;
-  }
-
-  .state.live {
-    color: var(--added);
-  }
-
   .lock {
     display: inline-flex;
     flex: none;
@@ -897,13 +803,5 @@
     border-radius: 6px;
     cursor: pointer;
     pointer-events: auto;
-  }
-
-  /* A narrow window (a phone, or a window dragged small) keeps the address and
-     the lock, and lets the status go. */
-  @container (max-width: 380px) {
-    .state {
-      display: none;
-    }
   }
 </style>

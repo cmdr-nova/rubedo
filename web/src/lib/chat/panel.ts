@@ -22,4 +22,10 @@ export type Panel =
     }
   | { kind: 'terminal' }
   /** The agent's browser, as the board's browser window shows it. */
-  | { kind: 'browser'; browserId?: string | null; locked?: boolean };
+  | {
+      kind: 'browser';
+      browserId?: string | null;
+      /** The tab picked from the session's browser list, shown once the view connects. */
+      targetId?: string | null;
+      locked?: boolean;
+    };

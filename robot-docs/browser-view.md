@@ -41,7 +41,7 @@ serves the routes below and relays one view per WebSocket connection.
 | `GET /extensions/browser/view/{session_id}/{browser_id}` | WebSocket upgrade                                  |
 
 `GET /extensions/browser/sessions` lists every session holding a browser, so the
-web client shows a session window's browser button only where there is one, with
+web client shows a session window's browser list only where there is one, with
 one request for all of its windows. All require the `browser` extension enabled
 and the daemon token, like other extension services. `albedo web` reaches them
 under `/api/extensions/browser/`. An unregistered browser answers 404.

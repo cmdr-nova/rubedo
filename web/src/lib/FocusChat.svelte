@@ -386,6 +386,7 @@
               <BrowserView
                 {sessionId}
                 browserId={browser.browserId ?? null}
+                targetId={browser.targetId ?? null}
                 locked={browser.locked ?? false}
                 onbrowser={(browserId) => open({ ...browser, browserId })}
                 onlock={(locked) => open({ ...browser, locked })}

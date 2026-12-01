@@ -19,6 +19,7 @@
   <BrowserView
     sessionId={data.sessionId}
     browserId={data.browserId}
+    targetId={data.targetId ?? null}
     locked={data.locked}
     onbrowser={(browserId) => board?.setBrowserWindow(id, { browserId })}
     onlock={(locked) => board?.setBrowserWindow(id, { locked })}

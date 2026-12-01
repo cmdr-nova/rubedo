@@ -113,6 +113,8 @@ export type BrowserWindow = Of<
   {
     sessionId: string;
     browserId: string | null;
+    /** The tab last picked from the session's browser list; the view switches to it once. */
+    targetId?: string | null;
     locked: boolean;
     parent?: string;
     zoom?: number;
@@ -1296,14 +1298,22 @@ export class Board {
    * window per session: asking again brings the same one forward, with
    * whatever it was showing, and how it was locked.
    */
-  openBrowser(sessionId: string, parent?: string) {
+  openBrowser(
+    sessionId: string,
+    parent?: string,
+    browserId: string | null = null,
+    targetId: string | null = null,
+  ) {
     const id = `browser:${sessionId}`;
-    if (this.windows[id]) return this.focus(id);
+    if (this.windows[id]) {
+      if (browserId) this.setBrowserWindow(id, { browserId, targetId });
+      return this.focus(id);
+    }
     this.#open(
       {
         id,
         type: 'browser',
-        data: { sessionId, browserId: null, locked: false, parent },
+        data: { sessionId, browserId, targetId, locked: false, parent },
       },
       BROWSER.width,
     );
@@ -1312,7 +1322,11 @@ export class Board {
   /** Keeps which browser a window shows, and whether it takes input, across reloads. */
   setBrowserWindow(
     id: string,
-    change: { browserId?: string | null; locked?: boolean },
+    change: {
+      browserId?: string | null;
+      targetId?: string | null;
+      locked?: boolean;
+    },
   ) {
     this.#patchData(id, 'browser', () => change);
   }
