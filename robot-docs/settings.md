@@ -50,13 +50,16 @@ fall into these classes:
 [`settings.projection`](../apps/albedo/src/albedo/settings/projection.gleam)
 builds read projections, including secret-presence information.
 [`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
-handles declared extension settings across the six `settings.Kind` variants in
+handles declared extension settings across the seven `settings.Kind` variants in
 [`settings.gleam`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam):
 
 - `Info` computes a read-only value when the pane opens.
 - `Whole` accepts an integer in bounds, optionally unset.
 - `Text` accepts a non-blank string up to `text_limit` bytes, optionally unset.
 - `Capped` accepts a bounded integer or `no_limit`.
+- `Toggle` (`settings.toggle`) accepts JSON booleans and requires a default.
+  Missing or null values use the default. A null patch clears the override. The
+  wire kind is `boolean`.
 - `Pairs` (`settings.map`) accepts a string map up to `map_entries`.
 - `Choices` (`settings.choices`) maps rows to `fixed` options or to keys from a
   `Pairs` field.

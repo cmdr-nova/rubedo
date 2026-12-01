@@ -5,7 +5,8 @@
 //// resulting section.
 
 import albedo_sdk/settings.{
-  type Declaration, type Field, Capped, Choices, Info, Pairs, Text, Whole,
+  type Declaration, type Field, Capped, Choices, Info, Pairs, Text, Toggle,
+  Whole,
 }
 import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
@@ -85,6 +86,13 @@ fn field_value(field: Field, values: Dict(String, Dynamic)) -> Dynamic {
   let saved = dict.get(values, field.key)
   let #(kind, default, minimum, maximum, value) = case field.kind {
     Info(read) -> #("info", null(), null(), null(), dynamic.string(read()))
+    Toggle(default) -> #(
+      "boolean",
+      dynamic.bool(default),
+      null(),
+      null(),
+      saved_as(saved, decode.bool, dynamic.bool),
+    )
     Whole(default, minimum, maximum) -> #(
       "integer",
       optional(default, dynamic.int),

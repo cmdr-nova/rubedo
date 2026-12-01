@@ -190,6 +190,9 @@ func configRule(setting daemon.ExtensionSetting) string {
 	if setting.Kind == daemon.SettingMap {
 		return fmt.Sprintf("up to %d names, each with a value", daemon.SettingMapEntries)
 	}
+	if setting.Kind == daemon.SettingBoolean {
+		return "true or false"
+	}
 	if setting.Kind == daemon.SettingText {
 		return fmt.Sprintf("text of at most %d bytes", daemon.SettingTextLimit)
 	}

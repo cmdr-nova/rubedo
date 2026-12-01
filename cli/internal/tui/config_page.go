@@ -258,6 +258,9 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 	kind := place.setting.Kind
 	switch key := msg.String(); {
 	case key == "enter" || key == "ctrl+e":
+		if ok && kind == daemon.SettingBoolean {
+			return m.toggleBoolean(place)
+		}
 		if row, selected := m.highlighted(); selected {
 			switch row.key {
 			case "account":
@@ -274,6 +277,8 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 		if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
 			return m.save(place.section.Name, place.setting.Key, nil)
 		}
+	case (key == "left" || key == "right") && ok && kind == daemon.SettingBoolean:
+		return m.toggleBoolean(place)
 	case key == "ctrl+d":
 		if ok && kind == daemon.SettingMap && place.entry != "" {
 			m.Error = ""
@@ -305,6 +310,22 @@ func (m ConfigPageModel) confirmKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.C
 	entries := maps.Clone(place.setting.Saved.Map)
 	delete(entries, entry)
 	return m.save(place.section.Name, place.setting.Key, configObject(entries))
+}
+
+// toggleBoolean saves the opposite of the current effective value. An unset
+// setting uses its declared default, or false when it has none.
+func (m ConfigPageModel) toggleBoolean(place configPlace) (ConfigPageModel, tea.Cmd) {
+	next := nextBooleanValue(place.setting)
+	value, _ := json.Marshal(next)
+	return m.save(place.section.Name, place.setting.Key, value)
+}
+
+func nextBooleanValue(setting daemon.ExtensionSetting) bool {
+	current := setting.Default.Boolean
+	if setting.Saved.Boolean != nil {
+		current = setting.Saved.Boolean
+	}
+	return current == nil || !*current
 }
 
 // pick steps a choices row through unset, the fixed options and the names in
@@ -609,6 +630,8 @@ func (m ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
 	case kind == daemon.SettingChoices && place.entry != "":
 		hints = append(hints, chrome.Hint{Key: chrome.HorizontalKeys, Does: "pick"})
+	case kind == daemon.SettingBoolean:
+		hints = append(hints, chrome.Hint{Key: "enter", Does: "toggle"})
 	case kind != daemon.SettingInfo && !place.inline():
 		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"})
 	}

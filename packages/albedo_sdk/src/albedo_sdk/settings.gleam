@@ -45,6 +45,8 @@ pub type Kind {
   Info(read: fn() -> String)
   /// A whole number from `minimum` to `maximum`.
   Whole(default: Option(Int), minimum: Int, maximum: Int)
+  /// A boolean with an explicit default.
+  Toggle(default: Bool)
   /// Text that is not blank, at most `text_limit` bytes.
   Text(default: Option(String))
   /// A whole number from `minimum` to `maximum`, or `no_limit`.
@@ -93,6 +95,16 @@ pub fn whole(
     decode.int,
     default,
   )
+}
+
+/// A boolean with an explicit default.
+pub fn toggle(
+  key: String,
+  label: String,
+  description: String,
+  default: Bool,
+) -> Setting(Bool) {
+  Setting(Field(key, label, description, Toggle(default)), decode.bool, default)
 }
 
 /// A whole number from `minimum` to `maximum`, or `no_limit` for no cap.
@@ -296,6 +308,7 @@ pub fn sound(declaration: Declaration) -> Result(Nil, String) {
     list.filter_map(declaration.fields, fn(field) {
       case field.kind {
         Whole(Some(default), _, _) -> Ok(#(field.key, dynamic.int(default)))
+        Toggle(default) -> Ok(#(field.key, dynamic.bool(default)))
         Text(Some(default)) -> Ok(#(field.key, dynamic.string(default)))
         Capped(default, _, _) ->
           Ok(#(field.key, dynamic.int(limit_value(default))))
@@ -484,6 +497,7 @@ fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
   case kind {
     Info(_) -> False
     Whole(_, minimum, maximum) -> within(saved, minimum, maximum)
+    Toggle(_) -> decode.run(saved, decode.bool) |> result.is_ok
     Text(_) ->
       case decode.run(saved, decode.string) {
         Ok(text) ->
@@ -568,6 +582,7 @@ pub fn rule(kind: Kind) -> String {
       <> int.to_string(minimum)
       <> " to "
       <> int.to_string(maximum)
+    Toggle(_) -> "a boolean"
     Text(_) ->
       "text that is not blank, at most "
       <> int.to_string(text_limit)

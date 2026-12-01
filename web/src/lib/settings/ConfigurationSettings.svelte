@@ -1,5 +1,6 @@
 <script lang="ts">
   import SettingsPanel from './SettingsPanel.svelte';
+  import { effectiveBoolean } from './configuration.js';
   import SettingsPane from './SettingsPane.svelte';
   import { onMount } from 'svelte';
   import {
@@ -38,6 +39,7 @@
   let base = $state<{ etag: string; value: DeclaredSettings } | null>(null);
   let loadError = $state('');
   let drafts = $state<Record<string, string>>({});
+  let booleanDrafts = $state<Record<string, boolean | null>>({});
   let pairDrafts = $state<Record<string, Pair[]>>({});
   let saving = $state(false);
   $effect(() => onbusy?.(saving));
@@ -159,6 +161,13 @@
     }[] = [];
     for (const section of base?.value.sections ?? []) {
       for (const field of section.fields) {
+        if (field.kind === 'boolean') {
+          if (Object.hasOwn(booleanDrafts, id(section, field))) {
+            const value = booleanDrafts[id(section, field)];
+            if (value !== field.value) out.push({ section, field, value });
+          }
+          continue;
+        }
         if (field.kind === 'map' || field.kind === 'choices') {
           const rows = pairDrafts[id(section, field)];
           if (!rows) continue;
@@ -193,7 +202,17 @@
   function adopt(next: { etag: string; value: DeclaredSettings }) {
     base = next;
     drafts = {};
+    booleanDrafts = {};
     pairDrafts = {};
+  }
+
+  function booleanValue(field: DeclaredSetting, key: string): boolean {
+    return effectiveBoolean(
+      field.value,
+      field.default,
+      Object.hasOwn(booleanDrafts, key),
+      booleanDrafts[key],
+    );
   }
 
   async function load() {
@@ -322,7 +341,36 @@
               {#each section.fields as field (field.key)}
                 {@const key = id(section, field)}
                 {@const text = drafts[key] ?? saved(field)}
-                {#if field.kind === 'info'}
+                {#if field.kind === 'boolean'}
+                  <div class="boolean">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={booleanValue(field, key)}
+                        aria-describedby={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
+                        onchange={(event) =>
+                          (booleanDrafts[key] = event.currentTarget.checked)}
+                      />
+                      <span>{field.label}</span>
+                    </label>
+                    {#if field.value !== null || (Object.hasOwn(booleanDrafts, key) && booleanDrafts[key] !== null)}
+                      <button
+                        class="reset"
+                        onclick={() => (booleanDrafts[key] = null)}
+                        aria-label={`Reset ${field.label} to its default`}
+                        title="Use the default">reset</button
+                      >
+                    {/if}
+                    <p
+                      class="hint"
+                      id={`hint-${encodeURIComponent(section.name)}-${encodeURIComponent(field.key)}`}
+                    >
+                      {field.description} (default {field.default === null
+                        ? 'unset'
+                        : String(field.default)})
+                    </p>
+                  </div>
+                {:else if field.kind === 'info'}
                   <div>
                     <span class="label">{field.label}</span>
                     <p>{field.value}</p>
@@ -484,6 +532,7 @@
         <button
           onclick={() => {
             drafts = {};
+            booleanDrafts = {};
             pairDrafts = {};
             notice = [];
           }}
@@ -597,6 +646,28 @@
     border: 0;
     padding-inline: 3px;
     font-size: var(--type-sm);
+  }
+  .boolean {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px 8px;
+  }
+  .boolean label {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .boolean input {
+    accent-color: var(--accent);
+    width: 1em;
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+  .boolean .hint {
+    grid-column: 1 / -1;
   }
   .pairs {
     display: flex;
