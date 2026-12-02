@@ -83,9 +83,10 @@ file between them. The temporary file is synced and retains the original mode.
 `files.find` searches contents and `files.paths` searches names. Both return
 work that must be awaited. The plugin uses ripgrep when available and has a
 Python fallback. `find` excludes hidden and ignored files by default, accepts
-literal or regular-expression searches, and returns bounded results. External
-search commands run as supervised [jobs](kernel.md) with a 30-second timeout.
-See
+literal or regular-expression searches, and returns bounded results. When the
+kernel reads only the first page of search output, it marks the rows as
+truncated. External search commands run as supervised [jobs](kernel.md) with a
+30-second timeout. See
 [`Files.find`, `Files.paths`, and `_run`](../python/albedo_plugins/files.py).
 
 ## Credential boundary

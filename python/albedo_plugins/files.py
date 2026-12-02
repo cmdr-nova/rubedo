@@ -145,9 +145,12 @@ async def _run(command: str) -> tuple[int | None, str, bool]:
     job = jobs.start(["/bin/sh", "-c", command], SEARCH_TIMEOUT, traced=False)
     try:
         await job
-        clipped = job.capture.seen > job.capture.retained
         limit = min(jobs.preview_limit, job.capture.retained)
-        return job.exit_code, str(job.read(offset=0, limit=limit)), clipped
+        return (
+            job.exit_code,
+            str(job.read(offset=0, limit=limit)),
+            job.capture.seen > limit,
+        )
     except asyncio.CancelledError:
         await job.stop()
         raise

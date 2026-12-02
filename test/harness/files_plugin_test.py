@@ -46,16 +46,16 @@ class FilesPluginTests(unittest.TestCase):
         return done["output"]
 
     def test_a_clipped_search_returns_truncated_rows(self):
-        """A search whose output passes the capture limit answers the rows
+        """A search whose output exceeds one preview page returns the rows
         it kept and says it was truncated, instead of raising."""
-        output = self.execute(
-            "from pathlib import Path\n"
-            "root = Path('search-fixture'); root.mkdir()\n"
-            "for i in range(20): (root / f'file-{i}').write_text('pinned ' + 'x' * 100000)\n"
-            "rows = await files.find(r'pinned|Pinned', str(root), max_results=30)\n"
-            "print(len(rows), rows.truncated)"
+        (self.workspace / "note.txt").write_text(
+            "pinned short\n" + "pinned " + "x" * 100_000
         )
-        self.assertRegex(output, r"^\d+ (True|False)$")
+        output = self.execute(
+            "rows = await files.find('pinned', 'note.txt')\n"
+            "print([row.line for row in rows], rows.truncated)"
+        )
+        self.assertEqual(output.strip(), "[1] True")
 
     def test_ambiguous_edit_requires_a_hint_and_preserves_other_matches(self):
         note = self.workspace / "note.txt"
