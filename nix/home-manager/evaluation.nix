@@ -210,6 +210,25 @@
         )
       ];
     };
+    webTailnetHTTPS = {
+      module.services.albedo.web = {
+        enable = true;
+        bindURL = "http://127.0.0.1:4317";
+        tailnetHttps = true;
+      };
+      checks = evaluated: let
+        c = evaluated.config;
+        # The flag is what albedo web acts on; neither unit would reach the
+        # tailnet without it.
+        args =
+          if isLinux
+          then lib.concatStringsSep " " c.systemd.user.services.albedo-web.Service.ExecStart
+          else lib.concatStringsSep " " c.launchd.agents.albedo-web.config.ProgramArguments;
+      in [
+        (lib.hasInfix "--tailnet-https" args)
+        (lib.hasInfix "http://127.0.0.1:4317" args)
+      ];
+    };
     disabled = {
       module = {};
       checks = samePackage;
@@ -388,6 +407,14 @@
     !result.success;
   rejectsSettings = declarations:
     !(builtins.tryEval (builtins.deepSeq (settingsCase declarations).activationPackage.drvPath true)).success;
+  # Whether the module accepts these web settings. It asserts on what albedo
+  # web refuses, so a refused declaration fails to evaluate.
+  webDeclarationAccepted = settings:
+    (builtins.tryEval (builtins.deepSeq
+      (evaluate {services.albedo.web = {enable = true;} // settings;})
+      .activationPackage.drvPath
+      true))
+    .success;
   invalidHomes = ["/tmp/invalid\nhome"] ++ lib.optional (!isLinux) "/tmp/invalid{home}";
   pathOverrideWorks = let
     pathOverride = evaluate (lib.mkMerge [
@@ -446,6 +473,31 @@ in
   assert lib.assertMsg pathOverrideWorks "Native service PATH override was ignored";
   assert lib.assertMsg daemonProgramWorks "The daemon did not run its application bundle";
   assert lib.assertMsg (lib.all importHasNoEffect [{integration = {};} {sharedEnabled = false;} {servers = {};}]) "An inactive MCP import changed settings";
+  assert lib.assertMsg (lib.all webDeclarationAccepted [
+    {tailnetHttps = true;}
+    {
+      tailnetHttps = true;
+      bindURL = "http://127.0.0.1:4317";
+    }
+    {
+      tailnetHttps = true;
+      bindURL = "http://0.0.0.0:4317";
+    }
+  ]) "A --tailnet-https declaration albedo web accepts was refused";
+  assert lib.assertMsg (lib.all (settings: !webDeclarationAccepted settings) [
+    {
+      tailnetHttps = true;
+      bindURL = "http://192.168.1.5:4317";
+    }
+    {
+      tailnetHttps = true;
+      bindURL = "http://localhost:4317";
+    }
+    {
+      tailnetHttps = true;
+      allowedNetworks = [];
+    }
+  ]) "A --tailnet-https declaration albedo web refuses was accepted";
   assert lib.assertMsg (lib.all rejectsMcpServers [
     {"bad name".command = "server";}
     {

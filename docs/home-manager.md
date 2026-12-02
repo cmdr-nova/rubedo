@@ -112,6 +112,29 @@ can reach the gateway and pass its network checks can control the daemon. Home
 Manager sets `bindURL` and `noAuth` for this service on its own, so CLI
 configuration and environment variables do not change them.
 
+`services.albedo.web.tailnetHttps` defaults to `false`. Set it to publish the
+gateway through `tailscale serve` on this machine's MagicDNS name, as
+`albedo web --tailnet-https` does. Browsers then reach the page over https, which
+notifications and the clipboard require. HTTPS certificates must be enabled for
+the tailnet, and the https:443 root must be free or already proxy this listener.
+
+```nix
+services.albedo.web = {
+  enable = true;
+  bindURL = "http://127.0.0.1:4317";
+  tailnetHttps = true;
+};
+```
+
+`bindURL` stays optional. Without one the gateway listens on `0.0.0.0` and admits
+only tailnet addresses, so the tailnet address answers over plain http as well.
+With `"http://127.0.0.1:4317"` it listens on loopback alone and tailscaled is the
+only way in. Sign-in is required either way, and a `bindURL` on any other host
+fails the evaluation.
+
+`allowedNetworks = [];` serves loopback only and leaves the gateway nothing to
+publish, so the module refuses it together with `tailnetHttps`.
+
 The package defaults to `services.albedo.package`. The gateway uses the same
 home and writes to `web.log`. Run `albedo web status --json` to inspect the
 gateway, and run `albedo web` to open its link. Read

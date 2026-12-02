@@ -23,7 +23,14 @@
       if web.allowedNetworks == []
       then ["--local"]
       else lib.concatMap (network: ["--allow" network]) web.allowedNetworks
-    );
+    )
+    ++ lib.optional web.tailnetHttps "--tailnet-https";
+  bindHost = url: let
+    parsed = builtins.match "http://([^:/]+)(:[0-9]+)?/?" url;
+  in
+    if parsed == null
+    then null
+    else builtins.head parsed;
   client = config.programs.albedo;
   service = config.services.albedo;
   jsonFormat = pkgs.formats.json {};
@@ -360,6 +367,23 @@ in {
         serves the available tailnet.
       '';
     };
+    tailnetHttps = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Serve the gateway through `tailscale serve` on this machine's MagicDNS
+        name, so the browser gets an https origin, which notifications and the
+        clipboard require. Albedo claims the tailnet's https:443 root at start
+        and releases it when the gateway stops, so the root must be free or
+        already point at this listener, and Funnel must be off. HTTPS
+        certificates must be enabled for the tailnet. A `bindURL`, when set,
+        must name 127.0.0.1 or 0.0.0.0, as `albedo web --tailnet-https`
+        requires. Leaving it unset works too: the gateway then listens on
+        0.0.0.0 and admits tailnet addresses, so the tailnet address also
+        answers over plain http. An empty `allowedNetworks` serves loopback
+        only, which leaves nothing to publish, so the module refuses that pair.
+      '';
+    };
   };
 
   config = lib.mkMerge [
@@ -395,6 +419,20 @@ in {
         {
           assertion = mcpImportProblems == [];
           message = lib.concatStringsSep "\n" mcpImportProblems;
+        }
+        {
+          # albedo web refuses the flag for any other host.
+          assertion =
+            !web.tailnetHttps
+            || web.bindURL == null
+            || lib.elem (bindHost web.bindURL) ["127.0.0.1" "0.0.0.0"];
+          message = "services.albedo.web.tailnetHttps requires a listener on 127.0.0.1 or 0.0.0.0, or no bindURL at all, as albedo web --tailnet-https does.";
+        }
+        {
+          # An empty list is albedo web's --local, which skips the tailnet
+          # lookup its claim needs.
+          assertion = !(web.tailnetHttps && web.allowedNetworks == []);
+          message = "services.albedo.web.tailnetHttps needs the tailnet, but allowedNetworks = [] serves loopback only. Drop one of them.";
         }
       ];
       home.activation.checkAlbedoHome = lib.hm.dag.entryBefore ["writeBoundary"] ''
