@@ -480,6 +480,14 @@ pub fn encode(value: Account) -> json.Json {
   ])
 }
 
+/// The backend ids of the saved ChatGPT accounts, which the model catalog
+/// keeps each account's list under.
+pub fn signed_in(home: String) -> List(String) {
+  credentials.accounts(home, "openai-codex", decoder())
+  |> result.unwrap([])
+  |> list.map(fn(stored) { account_id(credentials.value(stored)) })
+}
+
 pub fn quota(home: String) -> List(#(String, json.Json)) {
   let entries =
     credentials.accounts(home, "openai-codex", decoder())

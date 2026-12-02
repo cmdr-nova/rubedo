@@ -82,8 +82,9 @@ fn lookup(
 }
 
 /// The models the ChatGPT backend offers the selected account. Each fetch also
-/// rewrites the facts lookups read. Without a sign-in, the last list stays;
-/// with neither, the picker shows only the profile's own model.
+/// rewrites the facts lookups read. While no account can be selected, the
+/// last lists of the saved accounts stay; with no saved account, the picker
+/// shows only the profile's own model.
 fn list_models(
   provider: String,
   _endpoint: Option(String),
@@ -98,15 +99,21 @@ fn list_models(
             a.account_id,
             fn() {
               catalog.reload(home, a.token, a.account_id)
-              |> result.map(fn(_) { catalog.listed(home) })
+              |> result.map(fn(_) { listed(home) })
             },
-            catalog.listed(home),
+            listed(home),
           )
-        Error(_) -> extension.Local(catalog.listed(home))
+        Error(_) -> extension.Local(listed(home))
       }
     }
     _ -> extension.Unlisted
   }
+}
+
+/// The models the signed-in accounts list. An account that signed out leaves
+/// its list in the cache, and offers none of it.
+fn listed(home: String) -> List(String) {
+  catalog.listed(home, accounts.signed_in(home))
 }
 
 /// `query` searched by the session's ChatGPT account, with the model the
@@ -126,7 +133,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 fn search_model(home: String, access: Access) -> Result(String, String) {
   use <- option.lazy_unwrap(imagegen_config.search_model() |> option.map(Ok))
   let _ = catalog.refresh(home, access.token, access.account_id)
-  catalog.listed(home)
+  listed(home)
   |> list.first
   |> result.replace_error("ChatGPT lists no models for this account")
 }

@@ -302,6 +302,12 @@ path. An unreadable canonical file does not trigger the fallback. The
 [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam) owns
 this migration.
 
+The file keeps one list per ChatGPT account, by the backend's account id, and
+keeps the list of an account that signed out. Codex offers the models of the
+accounts saved in `creds.json` only, so signing the last one out empties the
+list. A lookup still reads every cached list, for a session already on one of
+those models.
+
 ## Related pages
 
 - [All topics](README.md)

@@ -160,9 +160,12 @@ pub fn refresh_later(home: String, access: String, account: String) -> Nil {
   Nil
 }
 
-/// Every model the backend lists for any signed-in account, by its priority.
-pub fn listed(home: String) -> List(String) {
-  models(home)
+/// Every model the backend lists for any of `accounts`, the signed-in ones
+/// by their backend id, by its priority. The cache keeps the list of an
+/// account that signed out, which `lookup` still answers from for a session
+/// already on one of its models; none of it is offered to pick.
+pub fn listed(home: String, accounts: List(String)) -> List(String) {
+  models(home, accounts)
   |> list.filter(fn(model) { model.visible })
   |> list.sort(fn(a, b) {
     order.break_tie(
@@ -474,9 +477,10 @@ pub fn access_hash(access: String) -> String {
 }
 
 /// Every account's models, the first account's first, each slug once.
-fn models(home: String) -> List(Model) {
+fn models(home: String, signed_in: List(String)) -> List(Model) {
   case cache(home) {
-    Ok(Cache(_, accounts)) -> unique_models(dict.values(accounts))
+    Ok(Cache(_, accounts)) ->
+      dict.take(accounts, signed_in) |> dict.values |> unique_models
     Error(_) -> []
   }
 }

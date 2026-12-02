@@ -293,7 +293,7 @@ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
     script([response(200, "{\"version\":\"1.2.3\"}"), response(200, upstream)])
   let assert Ok(Nil) =
     catalog.refresh_at(home, "access", "account", 1000, 10_000, get(http))
-  let assert ["reasoner"] = catalog.listed(home)
+  let assert ["reasoner"] = catalog.listed(home, ["account"])
   let assert Some(info) = catalog.lookup(home, "endpoint", "reasoner")
   let assert Some(200_000) = info.context_tokens
   let assert [types.Low, types.High] = info.efforts
@@ -325,7 +325,7 @@ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
     catalog.refresh_at(home, "access", "account", 0, 10_002, get(http))
   let assert [_, #(_, headers)] = calls(http)
   let assert True = list.contains(headers, #("if-none-match", "one"))
-  let assert ["reasoner"] = catalog.listed(home)
+  let assert ["reasoner"] = catalog.listed(home, ["account"])
   let http =
     script([response(200, "{\"version\":\"2.0.0\"}"), response(304, "")])
   let assert Ok(Nil) =
@@ -347,7 +347,7 @@ pub fn untouched_malformed_accounts_survive_and_presentation_stays_strict_test()
     script([response(200, "{\"version\":\"1.2.3\"}"), response(200, upstream)])
   let assert Ok(Nil) =
     catalog.refresh_at(home, "access", "account", 0, 10_000, get(http))
-  let assert [] = catalog.listed(home)
+  let assert [] = catalog.listed(home, ["account"])
   let assert Ok([42]) =
     json.parse_bits(
       read(home),
@@ -372,7 +372,7 @@ pub fn failed_models_save_version_but_preserve_models_and_error_precedence_test(
     script([response(200, "{\"version\":\"2.0.0\"}"), response(503, "")])
   let assert Error("Codex model list returned HTTP 503") =
     catalog.refresh_at(home, "access", "account", 0, 10_000, get(http))
-  let assert ["old"] = catalog.listed(home)
+  let assert ["old"] = catalog.listed(home, ["account"])
   let assert Ok("2.0.0") =
     json.parse_bits(read(home), decode.at(["clientVersion"], decode.string))
   let http = script([Error(Nil), response(304, "")])
@@ -384,7 +384,7 @@ pub fn failed_models_save_version_but_preserve_models_and_error_precedence_test(
     script([response(200, "{\"version\":\"3.0.0\"}"), response(200, "{")])
   let assert Error("Codex model list is not valid") =
     catalog.refresh_at(home, "access", "account", 0, 10_002, get(http))
-  let assert ["old"] = catalog.listed(home)
+  let assert ["old"] = catalog.listed(home, ["account"])
   let assert Ok("3.0.0") =
     json.parse_bits(read(home), decode.at(["clientVersion"], decode.string))
   cleanup(home)
@@ -424,7 +424,7 @@ pub fn version_check_precedes_fresh_entry_and_same_version_returns_without_write
     catalog.refresh_at(home, "access", "account", 1000, 2000, get(http))
   let assert [_, #(_, headers)] = calls(http)
   let assert False = list.contains(headers, #("if-none-match", "old"))
-  let assert [] = catalog.listed(home)
+  let assert [] = catalog.listed(home, ["account"])
   cleanup(home)
 }
 
@@ -448,7 +448,7 @@ pub fn not_modified_retains_models_and_updates_metadata_before_replacement_test(
       read(home),
       decode.at(["accounts", "account", "clientVersion"], decode.string),
     )
-  let assert [] = catalog.listed(home)
+  let assert [] = catalog.listed(home, ["account"])
   let assert Some(info) = catalog.lookup(home, "endpoint", "hidden")
   let assert "hidden" = info.model
   let http =
@@ -697,5 +697,20 @@ pub fn blue_metadata_absence_is_unknown_not_confirmed_unsupported_test() -> Nil 
   let assert [_, _, #(_, headers)] = calls(http)
   let assert False =
     list.any(headers, fn(header) { header.0 == "if-none-match" })
+  cleanup(home)
+}
+
+/// Signing an account out keeps its cached list, which the picker then
+/// offered though no account could serve it.
+pub fn a_signed_out_accounts_cached_models_are_not_listed_test() -> Nil {
+  let home = temporary_home()
+  seed(
+    home,
+    "{\"accounts\":{\"gone\":{\"models\":[{\"slug\":\"left-behind\"}]},\"here\":{\"models\":[{\"slug\":\"served\"}]}}}",
+  )
+  assert catalog.listed(home, ["here"]) == ["served"]
+  assert catalog.listed(home, []) == []
+  // A session already on the model still reads its facts.
+  let assert Some(_) = catalog.lookup(home, "endpoint", "left-behind")
   cleanup(home)
 }

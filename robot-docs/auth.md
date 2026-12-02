@@ -85,7 +85,9 @@ bytes.
 `remove_account` signs an account out and never refuses a saved one: a profile
 pinned to it by `accountId` goes back to automatic selection, and it leaves
 every `accountIds` list, which is removed when it empties. Only environment
-accounts are refused (`account_external`).
+accounts are refused (`account_external`). The profile stays for the next
+sign-in. The ChatGPT model list cached for the account stays too, and
+[is no longer offered](models.md#model-lists).
 
 `put_key` checks the provider, UUIDv7 identity, endpoint, key, and label before
 saving a key account. The endpoint must be an HTTP or HTTPS URL with a host and

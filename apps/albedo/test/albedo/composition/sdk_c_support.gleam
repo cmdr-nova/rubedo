@@ -88,7 +88,7 @@ pub fn codex_legacy(home: String) -> Nil {
   let saved = <<"{\"clientVersion\":\"fixture\",\"accounts\":{}}">>
   albedo_file.ensure_parent(legacy <> "/" <> name)
   let assert Ok(Nil) = albedo_file.write_private(legacy <> "/" <> name, saved)
-  assert catalog.listed(canonical) == []
+  assert catalog.listed(canonical, []) == []
   assert albedo_file.read(canonical <> "/" <> name) == Ok(saved)
 }
 
