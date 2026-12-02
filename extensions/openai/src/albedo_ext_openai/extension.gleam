@@ -114,7 +114,7 @@ fn fetch_models(
       model_lists.fetch(
         endpoint,
         accounts.discovery_key(home, endpoint, keys),
-        "albedo",
+        user_agent,
         45_000,
       )
   }
@@ -355,17 +355,50 @@ fn pool_mode(
         request,
         fast_enabled,
       ))
-      albedo_openai.stream_encoded(
+      use exchange <- result.try(albedo_openai.encode_request(
         client,
         request,
-        network_context.transport(),
         encoder(client),
+      ))
+      albedo_openai.exchange(
+        albedo_openai.Exchange(
+          ..exchange,
+          headers: list.append(exchange.headers, identity_headers(session)),
+        ),
+        network_context.transport(),
         reducer.reducer_with(client.protocol, cost.gateway),
         on_event,
       )
     },
   )
 }
+
+/// What a model request says about its sender: albedo's user agent, as the
+/// endpoint's `/models` request names it, and the session in `session-id`,
+/// which a gateway keeps a conversation on one upstream account and prompt
+/// cache by. An empty id, or one that is not plain header text, sends no
+/// session.
+pub fn identity_headers(session: String) -> List(#(String, String)) {
+  let plain =
+    session != ""
+    && string.to_utf_codepoints(session)
+    |> list.all(fn(codepoint) {
+      let value = string.utf_codepoint_to_int(codepoint)
+      { value >= 48 && value <= 57 }
+      || { value >= 65 && value <= 90 }
+      || { value >= 97 && value <= 122 }
+      || value == 45
+      || value == 46
+      || value == 95
+    })
+  case plain {
+    True -> [#("user-agent", user_agent), #("session-id", session)]
+    False -> [#("user-agent", user_agent)]
+  }
+}
+
+/// The user agent of every request this extension sends.
+const user_agent = "albedo"
 
 /// The request encoder, sending zstd bodies where OpenAI documents them:
 /// Responses on its own API.

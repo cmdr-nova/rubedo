@@ -211,6 +211,16 @@ is the streaming client, and exposes both ordinary receive and deadline-based
 receive functions. Do not assume every stream wait has a timeout. See
 [workspace packages](workspace-packages.md) for its interface.
 
+The
+[openai extension](../extensions/openai/src/albedo_ext_openai/extension.gleam)
+tells an OpenAI-compatible endpoint who sent a turn or title request:
+`user-agent: albedo`, as its `/models` request already says, and the session in
+`session-id`. A gateway in front of several upstream accounts keeps a
+conversation on one account and prompt cache by that header. A session id that
+is not plain header text (letters, digits, `-`, `.`, `_`) sends no `session-id`.
+The request body gains no field: a strict compatible server refuses fields it
+does not know.
+
 A caller opens a connection with `albedo_http.Options`: the route, the trusted
 roots, and an optional admission check. The client reads no settings,
 environment, or process state of its own. Provider requests and other albedo
