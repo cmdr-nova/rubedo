@@ -63,7 +63,7 @@
     onpopout?: (text: string) => void;
     onstop?: () => Promise<void>;
     busy: boolean;
-    /** Phone composer: compact floating beam with mobile font sizing. */
+    /** Phone composer: mobile font sizing, and a resting row of its own. */
     compact?: boolean;
     /** The session's slash commands; a line starting with one runs it instead of sending. */
     commands?: Command[];
@@ -1269,11 +1269,6 @@
     border-radius: 14px;
     transition: box-shadow 120ms ease;
   }
-  .composer.compact {
-    padding: 7px 12px;
-    border-radius: 16px;
-    box-shadow: var(--shadow);
-  }
   .composer:focus-within {
     box-shadow: 0 0 0 2px var(--focus-ring);
   }
@@ -1574,11 +1569,10 @@
     gap: 4px;
     padding: 5px 6px;
   }
+  /* The phone rests in the same row as a window, without a glance. */
   .composer.compact.resting {
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas: 'editor tool stop send';
-    padding: 6px;
-    border-radius: 30px;
   }
   .resting .editor {
     grid-area: editor;
@@ -1591,7 +1585,7 @@
     text-overflow: ellipsis;
   }
   .compact.resting .editor {
-    padding-left: 10px;
+    padding-left: 6px;
   }
   .resting .actions {
     display: contents;
@@ -1599,13 +1593,6 @@
   .resting .tools,
   .resting .popout {
     display: none;
-  }
-  .compact.resting .tool,
-  .compact.resting .stop,
-  .compact.resting .send {
-    min-width: 44px;
-    height: 44px;
-    border-radius: 50%;
   }
   .resting .tool {
     grid-area: tool;
