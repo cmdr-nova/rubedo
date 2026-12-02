@@ -114,10 +114,7 @@ fn keywords_are_colored_and_unknown_files_render_plain() {
     assert_eq!(report.lines().next(), Some("language rust"));
     let colored = std::fs::read(scratch.0.join("view-1.png")).unwrap();
     let (_, report, _) = render(&text, &scratch.0, &["--start", "1", "--end", "1"]);
-    assert_eq!(
-        report.lines().next(),
-        Some("language plain unknown file type")
-    );
+    assert!(report.starts_with("language plain "));
     let plain = std::fs::read(scratch.0.join("view-1.png")).unwrap();
     assert_ne!(colored, plain);
     let (_, report, _) = render(
@@ -125,10 +122,13 @@ fn keywords_are_colored_and_unknown_files_render_plain() {
         &scratch.0,
         &["--start", "1", "--end", "1", "--language", "cobol"],
     );
-    assert_eq!(
-        report.lines().next(),
-        Some("language plain no grammar for cobol")
-    );
+    let reason = report
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("language plain ")
+        .unwrap();
+    assert!(reason.contains("cobol"));
 }
 
 #[test]

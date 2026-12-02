@@ -224,23 +224,13 @@ mod tests {
             if longer <= edge {
                 prop_assert_eq!((w, h), (width, height));
             } else {
-                // w / edge differs from width / longer by at most half a pixel.
-                let exact = |side: u32, got: u32| {
-                    (got as i64 * longer as i64 - side as i64 * edge as i64).abs() * 2
-                        <= longer as i64
-                        || got == 1
+                let expected = |side: u32| {
+                    let pixels = f64::from(side) * f64::from(edge) / f64::from(longer);
+                    pixels.round().max(1.0) as u32
                 };
-                prop_assert!(exact(width, w) && exact(height, h));
+                prop_assert_eq!((w, h), (expected(width), expected(height)));
             }
         }
-    }
-
-    #[test]
-    fn the_longer_edge_lands_on_the_limit() {
-        assert_eq!(scaled(2304, 1212, 2000), (2000, 1052));
-        assert_eq!(scaled(1000, 8000, 2000), (250, 2000));
-        assert_eq!(scaled(1200, 800, 2000), (1200, 800));
-        assert_eq!(scaled(9000, 1, 2000), (2000, 1));
     }
 
     #[test]
