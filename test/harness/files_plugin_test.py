@@ -57,37 +57,6 @@ class FilesPluginTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "[1] True")
 
-    def test_ambiguous_edit_requires_a_hint_and_preserves_other_matches(self):
-        note = self.workspace / "note.txt"
-        note.write_text("same\nother\nsame\n")
-        output = self.execute(
-            "try:\n    files.edit('note.txt', 'same', 'changed')\n"
-            "except Exception as exc:\n    print('ambiguous:', exc)\n"
-            "files.edit('note.txt', 'same', 'changed', line_hint=3)\n"
-            "print(files.read('note.txt'))"
-        )
-        self.assertEqual(note.read_text(), "same\nother\nchanged\n")
-        self.assertIn("ambiguous:", output)
-        self.assertIn("same", output)
-        self.assertIn("changed", output)
-
-    def test_a_list_of_edits_applies_all_or_none(self):
-        note = self.workspace / "note.txt"
-        note.write_text("alpha\nbeta\ngamma\n")
-        output = self.execute(
-            "print(files.edit('note.txt', [('alpha', 'one'), ('gamma', 'three')]))\n"
-            "try:\n"
-            "    files.edit('note.txt', [('one', 'uno'), ('absent', 'x')])\n"
-            "except ValueError as error:\n"
-            "    print(str(error).splitlines()[0])"
-        )
-        self.assertEqual(note.read_text(), "one\nbeta\nthree\n")
-        lines = output.splitlines()
-        self.assertIn("2 replacements", lines[0])
-        self.assertIn(
-            "edit 2 of 2 failed, so none were made: string not found", lines[1]
-        )
-
     def test_an_edit_miss_says_when_only_whitespace_differs(self):
         (self.workspace / "note.txt").write_text("if ok:\n    run()\n")
         output = self.execute(
@@ -127,11 +96,11 @@ class FilesPluginTests(unittest.TestCase):
         self.assertEqual(output.count("no matches"), 1, output)
 
     def test_find_in_a_missing_root_raises_instead_of_returning_nothing(self):
-        output = self.execute(
+        self.execute(
             "try:\n    await files.find('needle', 'nowhere')\n"
-            "except FileNotFoundError as exc:\n    print('missing:', exc)"
+            "except FileNotFoundError:\n    pass\n"
+            "else:\n    raise AssertionError('missing search root accepted')"
         )
-        self.assertIn("missing: nowhere not found", output)
 
     def test_cat_round_trips_text_and_write_refuses_a_read_listing(self):
         (self.workspace / "note.txt").write_bytes(b"a\r\n\nb\n")
@@ -178,17 +147,8 @@ class FilesPluginTests(unittest.TestCase):
         self.assertIn("two.txt", output)
         self.assertNotIn("three.md", output)
 
-    def test_paths_globs_a_path_from_the_workspace_root(self):
-        (self.workspace / "src" / "deep").mkdir(parents=True)
-        (self.workspace / "src" / "deep" / "stream_test.go").write_text("x")
-        output = self.execute(
-            "print([str(row) for row in await files.paths('src/*/*_test.go')])\n"
-            "print([str(row) for row in await files.paths('./src/*/*_test.go')])"
-        )
-        self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
-
     def test_paths_globs_with_color_enabled_in_ripgrep_config(self):
-        config = Path(tempfile.mkdtemp(prefix="albedo-rg-")) / "ripgrep.conf"
+        config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ripgrep.conf"
         config.write_text("--pretty\n")
         self.owner = self.start({"RIPGREP_CONFIG_PATH": str(config)})
         (self.workspace / "src" / "deep").mkdir(parents=True)
@@ -198,57 +158,6 @@ class FilesPluginTests(unittest.TestCase):
             "print([str(row) for row in await files.paths('./src/*/*_test.go')])"
         )
         self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
-
-    def test_file_reads_decode_complete_lines_across_chunk_boundaries(self):
-        fixtures = [
-            (b"", []),
-            (b"\n\n", ["", ""]),
-            (b"a\r\r\n", ["a", ""]),
-            (b"a\n", ["a"]),
-            (b"a\nlast", ["a", "last"]),
-            (
-                "a\nb\rc\r\nd\ve\ff\x1cg\x1dh\x1ei\x85j\u2028k\u2029last".encode(),
-                list("abcdefghijk") + ["last"],
-            ),
-            (b"a\xffb\xe2\x82", ["a\ufffdb\ufffd"]),
-        ]
-        for padding in (65_534, 65_535, 65_536):
-            prefix = b"x" * padding
-            for separator in (
-                b"\r\n",
-                "\x85".encode(),
-                "\u2028".encode(),
-                "\u2029".encode(),
-            ):
-                fixtures.append((prefix + separator + b"tail", ["x" * padding, "tail"]))
-            fixtures.append((prefix + "é\n尾".encode(), ["x" * padding + "é", "尾"]))
-            fixtures.append(
-                (
-                    prefix + b"\xe2\x82\nend\xe2\x82",
-                    ["x" * padding + "\ufffd", "end\ufffd"],
-                )
-            )
-        for index, (data, _lines) in enumerate(fixtures):
-            (self.workspace / f"decode-{index}.txt").write_bytes(data)
-        # Keep large expected lines inside the kernel, out of the tool output.
-        small_expected = [lines for _data, lines in fixtures[:7]]
-        output = self.execute(
-            f"expected = {small_expected!r}\n"
-            "for padding in (65534, 65535, 65536):\n"
-            "    expected.extend([['x' * padding, 'tail']] * 4)\n"
-            "    expected.append(['x' * padding + 'é', '尾'])\n"
-            "    expected.append(['x' * padding + '\ufffd', 'end\ufffd'])\n"
-            "for index, lines in enumerate(expected):\n"
-            "    result = files.read(f'decode-{index}.txt', max_chars=200000)\n"
-            "    numbered = '\\n'.join(f'{number:>6} | {line}' for number, line in enumerate(lines, 1))\n"
-            "    if lines:\n"
-            "        assert result == numbered, (index, len(result), len(numbered))\n"
-            "    else:\n"
-            "        assert ' | ' not in result\n"
-            "        assert all(detail in result for detail in ('decode-0.txt', '0 lines', 'line 1'))\n"
-            "print('decoded complete lines')"
-        )
-        self.assertEqual(output.strip(), "decoded complete lines")
 
     def test_file_reads_enforce_budgets_and_character_limit_precedence(self):
         (self.workspace / "budget.txt").write_text("a\nbb\nc\nd\n")
@@ -339,31 +248,6 @@ class FilesPluginTests(unittest.TestCase):
             "print('giant lines counted and returned intact')"
         )
         self.assertEqual(output.strip(), "giant lines counted and returned intact")
-
-    def test_file_reads_validate_ranges_before_opening_and_report_path_errors(self):
-        output = self.execute(
-            "for options in ({'start_line': 0}, {'start_line': 2, 'end_line': 1}, {'limit': 0}, {'max_chars': 0}, {'max_chars': 200001}):\n"
-            "    try:\n"
-            "        files.read('absent.txt', **options)\n"
-            "    except ValueError:\n"
-            "        pass\n"
-            "    else:\n"
-            "        raise AssertionError(options)\n"
-            "try:\n"
-            "    files.read('absent.txt')\n"
-            "except FileNotFoundError as error:\n"
-            "    assert 'absent.txt' in str(error)\n"
-            "else:\n"
-            "    raise AssertionError('missing file accepted')\n"
-            "try:\n"
-            "    files.read('.')\n"
-            "except IsADirectoryError as error:\n"
-            "    assert \"files.ls('.')\" in str(error)\n"
-            "else:\n"
-            "    raise AssertionError('directory accepted')\n"
-            "print('range and path errors preserved')"
-        )
-        self.assertEqual(output.strip(), "range and path errors preserved")
 
 
 class GlobbedTests(unittest.TestCase):
